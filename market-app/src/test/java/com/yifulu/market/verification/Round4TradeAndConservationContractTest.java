@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
@@ -147,7 +148,7 @@ class Round4TradeAndConservationContractTest {
             var quote = f.checkout.preview(BUYER, f.key(), new Commands.Preview(List.of(
                     new Commands.Selection(first.id(), 2, ""), new Commands.Selection(second.id(), 2, "")),
                     delivery("SHIP")));
-            var order = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            var order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             var payment = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(order.id(), "TEST"));
             var ids = order.lines().stream().map(OrderLine::stockId).sorted().toList();
             var firstBefore = f.get(InventoryItem.class, ids.get(0));
@@ -226,7 +227,7 @@ class Round4TradeAndConservationContractTest {
             var qAcc = f.quotations.acceptQuote(BUYER, f.key(), new ScalarRequests.QuoteId(qIss.id()));
             var prev = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 3, qAcc.id())), delivery("PICKUP")));
-            var ord = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(prev.id()));
+            var ord = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(prev));
             f.paid(ord);
             var ev = f.proof(BUYER, "AFTERSALES");
             String lineId = ord.lines().get(0).lineId();
@@ -290,13 +291,14 @@ class Round4TradeAndConservationContractTest {
                     new ScalarRequests.StockAdjust(takeAll.id(), restored.version(), 1, "额度耗尽再补")));
 
             f.listings.suspendListing(SELLER, f.key(), new ScalarRequests.ListingSuspend(takeAll.id(), "重编披露"));
+            var suspendedTakeAll = f.get(ClearanceLot.class, takeAll.id());
             var revised = f.listings.reviseClearance(SELLER, f.key(), new Commands.ClearanceRevise(
-                    takeAll.id(), takeAll.version(), "整批清仓重上架", 2800L, true, takeAll.disclosure(),
+                    takeAll.id(), suspendedTakeAll.version(), "整批清仓重上架", 2800L, true, takeAll.disclosure(),
                     takeAll.deliveryMethods(), takeAll.deliveryFeeCents(), f.time.instant().plus(Duration.ofDays(5))));
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ScalarRequests.ListingReview(takeAll.id(), revised.version(), true, "重审上架"));
             var rebuyOrd = f.checkout.place(OTHER, f.key(),
-                    new ScalarRequests.PlaceOrder(f.preview(OTHER, takeAll.id(), 1).id()));
+                    Commands.PlaceOrder.fromQuote(f.preview(OTHER, takeAll.id(), 1)));
             f.paid(rebuyOrd);
             assertEquals(1, f.get(InventoryItem.class, takeAll.id()).sold());
         }
@@ -425,7 +427,7 @@ class Round4TradeAndConservationContractTest {
                     new ScalarRequests.SupplierStateChange(sup.id(), "DISABLED", "停用供应商"));
             assertBizError("SUPPLIER_DISABLED", () -> f.preview(BUYER, drop.id(), 2));
             assertBizError("SUPPLIER_DISABLED",
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(preQuote.id())));
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preQuote)));
             f.suppliers.setState(SELLER, f.key(),
                     new ScalarRequests.SupplierStateChange(sup.id(), "ACTIVE", "恢复供应商"));
 

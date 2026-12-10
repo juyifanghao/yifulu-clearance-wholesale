@@ -323,17 +323,17 @@ public final class EvidenceCases {
 
     public Evidence publicProductEvidence(String listingId, String evidenceId) {
         return runtime.uow().readOnly(tx -> {
-            var listing = tx.get(com.yifulu.market.domain.catalog.model.aggregate.Listing.class, listingId);
-            listing.purchasable();
-            var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
-            require(runtime.settings().isSceneEnabled(listing.scene())
-                    && runtime.settings().isSellerTypeAllowed(merchant.sellerType()),
-                    CommonErrorCode.NOT_FOUND);
+            var target = ListingLifecycleCases.resolveListingTarget(tx, listingId);
+            String scene;
             List<String> imageIds;
-            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-                var lot = tx.get(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class,
-                        listing.targetId());
+            if (target instanceof com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot lot) {
+                lot.purchasable();
+                scene = MarketScene.CLEARANCE.name();
+                var merchant = tx.get(Merchant.class, lot.merchantId());
+                require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
+                require(runtime.settings().isSceneEnabled(scene)
+                        && runtime.settings().isSellerTypeAllowed(merchant.sellerType()),
+                        CommonErrorCode.NOT_FOUND);
                 require(runtime.now().isBefore(lot.expiresAt()), CommonErrorCode.NOT_FOUND);
                 require(merchant.categories().contains(lot.category())
                         && runtime.validation().categoryAllowed(tx, lot.category(), "CLEARANCE"),
@@ -341,20 +341,26 @@ public final class EvidenceCases {
                 if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                     var supplier = tx.find(Supplier.class, lot.supplierId())
                             .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
-                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(),
+                    require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(),
                             CommonErrorCode.NOT_FOUND);
                 }
                 imageIds = lot.disclosure().images();
             } else {
-                var offer = tx.get(com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.class,
-                        listing.targetId());
+                var offer = (com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer) target;
+                offer.purchasable();
+                scene = MarketScene.WHOLESALE.name();
+                var merchant = tx.get(Merchant.class, offer.merchantId());
+                require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
+                require(runtime.settings().isSceneEnabled(scene)
+                        && runtime.settings().isSellerTypeAllowed(merchant.sellerType()),
+                        CommonErrorCode.NOT_FOUND);
                 require(merchant.categories().contains(offer.category())
                         && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE"),
                         CommonErrorCode.NOT_FOUND);
                 if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                     var supplier = tx.find(Supplier.class, offer.supplierId())
                             .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
-                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(),
+                    require(supplier.merchantId().equals(offer.merchantId()) && supplier.active(),
                             CommonErrorCode.NOT_FOUND);
                 }
                 imageIds = offer.images();

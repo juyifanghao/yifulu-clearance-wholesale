@@ -9,6 +9,7 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.Money;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
@@ -76,24 +77,23 @@ class Phase2Pr02CatalogCartSnapshotTest {
             var prog2 = g2.mixedProgress().get(0);
             assertTrue(prog2.skuMinimumWaived());
 
-            // Decoupled asymmetric Listing.id != Listing.targetId in cartView
+            // Decoupled asymmetric offer.id != offer.stockId in cartView
             String imgId = f.proof(SELLER, "PRODUCT").id();
+            var asymStock = new InventoryItem("stk_asym_target", 0, f.merchant.id(), 20, 0, 0, true);
             var asymOffer = new WholesaleOffer("off_asym_target", 0, f.merchant.id(), "spu-asym", "sku-asym",
                     "非对称ID批发品", "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 500)), "",
-                    Set.of(DeliveryMethod.SHIP), 0, "说明", List.of(imgId));
-            var asymStock = new InventoryItem("stk_asym_target", 0, f.merchant.id(), 20, 0, 0, true);
-            var asymListing = new Listing("lst_asym_id", 0, f.merchant.id(), "WHOLESALE", asymOffer.id(),
-                    asymOffer.version(), "PUBLISHED", "approved", f.time.instant(), asymStock.id());
+                    Set.of(DeliveryMethod.SHIP), 0, "说明", List.of(imgId), Map.of(),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                    "PUBLISHED", "approved", f.time.instant(), asymStock.id());
             f.db.transact(tx -> {
-                tx.save(asymOffer, -1);
                 tx.save(asymStock, -1);
-                tx.save(asymListing, -1);
+                tx.save(asymOffer, -1);
                 return null;
             });
-            var c4 = f.cart.cart(BUYER, f.key(), new CartChange(asymListing.id(), 2, c3.version(), true));
+            var c4 = f.cart.cart(BUYER, f.key(), new CartChange(asymOffer.id(), 2, c3.version(), true));
             var gAsym = f.query.cartView(BUYER).merchantGroups().get(0);
             var asymLine = gAsym.lines().stream()
-                    .filter(row -> asymListing.id().equals(row.listingId()))
+                    .filter(row -> asymOffer.id().equals(row.listingId()))
                     .findFirst().orElseThrow();
             assertEquals("非对称ID批发品", asymLine.title());
             assertEquals("OK", asymLine.statusCode());
@@ -132,8 +132,9 @@ class Phase2Pr02CatalogCartSnapshotTest {
 
             // Revise offer to set supplierCostCents = 1350L BEFORE buyer pays historicalOrder
             f.listings.suspendListing(SELLER, f.key(), new ListingSuspend(nullCostOffer.id(), "补录底价"));
+            var suspendedNullCost = f.get(WholesaleOffer.class, nullCostOffer.id());
             var withCostOffer = f.listings.reviseWholesale(SELLER, f.key(), new WholesaleRevise(
-                    nullCostOffer.id(), nullCostOffer.version(), "补录底价后代发品", "说明", List.of(imgId),
+                    nullCostOffer.id(), suspendedNullCost.version(), "补录底价后代发品", "说明", List.of(imgId),
                     Set.of(DeliveryMethod.SHIP), 0, Map.of(), "SUPPLIER_DROPSHIP", sup.id(), "NC-01", 1350L));
             assertEquals(1350L, withCostOffer.supplierCostCents());
 

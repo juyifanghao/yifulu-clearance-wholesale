@@ -90,6 +90,11 @@ class CartCheckoutConsistencyTest {
         }
     }
 
+    private static Commands.PlaceOrder placeOf(Commands.Preview preview, Map<String, Object> previewData) {
+        return new Commands.PlaceOrder(preview.selections(), preview.delivery(), preview.pickupPointId(),
+                preview.fromCart(), ((Number) previewData.get("totalCents")).longValue());
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void cartReductionBlocksStalePlaceWithoutReservingAndAllowsReconfirmedOrder() {
@@ -99,10 +104,9 @@ class CartCheckoutConsistencyTest {
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", true),
                     Map.of("listingId", s.otherShopSku.id(), "quantity", 4, "selected", false))), 200);
 
-            var preview1 = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
-                            delivery("SHIP"), null, true),
-                    200).get("data");
+            var previewReq1 = new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
+                    delivery("SHIP"), null, true);
+            var preview1 = (Map<String, Object>) s.postCommand("checkout.preview", previewReq1, 200).get("data");
             assertEquals(28000, ((Number) preview1.get("goodsCents")).intValue());
             assertEquals(1000, ((Number) preview1.get("freightCents")).intValue());
             assertEquals(29000, ((Number) preview1.get("totalCents")).intValue());
@@ -112,7 +116,7 @@ class CartCheckoutConsistencyTest {
                     Map.of("listingId", s.mainSku.id(), "quantity", 5, "selected", true))), 200);
 
             // Window A stale submit must be rejected with 409 CART_CHANGED_REPREVIEW and zero side effects
-            var err = s.postCommand("order.place", new PlaceOrder((String) preview1.get("id")), 409);
+            var err = s.postCommand("order.place", placeOf(previewReq1, preview1), 409);
             assertEquals("CART_CHANGED_REPREVIEW", err.get("code"));
             assertEquals(0, f.count(TradeOrder.class));
             assertEquals(0, f.count(StockReservation.class));
@@ -126,17 +130,16 @@ class CartCheckoutConsistencyTest {
             assertEquals("CART_CHANGED_REPREVIEW", stalePreviewErr.get("code"));
 
             // Window A refreshes preview for 5 units -> 140 + 10 = 150 yuan, then confirms and places order
-            var preview2 = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 5, "")),
-                            delivery("SHIP"), null, true),
-                    200).get("data");
+            var previewReq2 = new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 5, "")),
+                    delivery("SHIP"), null, true);
+            var preview2 = (Map<String, Object>) s.postCommand("checkout.preview", previewReq2, 200).get("data");
             assertEquals(14000, ((Number) preview2.get("goodsCents")).intValue());
             assertEquals(1000, ((Number) preview2.get("freightCents")).intValue());
             assertEquals(15000, ((Number) preview2.get("totalCents")).intValue());
 
             String placeKey = f.key();
             var order = (Map<String, Object>) s.postCommand("order.place",
-                    new PlaceOrder((String) preview2.get("id")), placeKey, 200).get("data");
+                    placeOf(previewReq2, preview2), placeKey, 200).get("data");
             assertEquals(15000, ((Number) order.get("totalCents")).intValue());
             assertEquals(5, ((Number) ((Map<?, ?>) ((List<?>) order.get("lines")).get(0)).get("quantity")).intValue());
             assertEquals(1, f.count(TradeOrder.class));
@@ -144,7 +147,7 @@ class CartCheckoutConsistencyTest {
 
             // Idempotent replay with same key after cart deduction must still return committed order
             var replay = (Map<String, Object>) s.postCommand("order.place",
-                    new PlaceOrder((String) preview2.get("id")), placeKey, 200).get("data");
+                    placeOf(previewReq2, preview2), placeKey, 200).get("data");
             assertEquals(order.get("id"), replay.get("id"));
             assertEquals(1, f.count(TradeOrder.class));
 
@@ -166,16 +169,15 @@ class CartCheckoutConsistencyTest {
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", true),
                     Map.of("listingId", s.otherShopSku.id(), "quantity", 4, "selected", false))), 200);
 
-            var preview1 = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
-                            delivery("SHIP"), null, true),
-                    200).get("data");
+            var previewReq1 = new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
+                    delivery("SHIP"), null, true);
+            var preview1 = (Map<String, Object>) s.postCommand("checkout.preview", previewReq1, 200).get("data");
 
             // Case A: Window B unselects mainSku
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", false))), 200);
 
-            var unselectErr = s.postCommand("order.place", new PlaceOrder((String) preview1.get("id")), 409);
+            var unselectErr = s.postCommand("order.place", placeOf(previewReq1, preview1), 409);
             assertEquals("CART_CHANGED_REPREVIEW", unselectErr.get("code"));
             assertEquals(0, f.count(TradeOrder.class));
             assertEquals(0, f.count(StockReservation.class));
@@ -192,15 +194,14 @@ class CartCheckoutConsistencyTest {
             // Case B: Re-select, preview, then Window B removes mainSku
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", true))), 200);
-            var preview2 = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
-                            delivery("SHIP"), null, true),
-                    200).get("data");
+            var previewReq2 = new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
+                    delivery("SHIP"), null, true);
+            var preview2 = (Map<String, Object>) s.postCommand("checkout.preview", previewReq2, 200).get("data");
 
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.mainSku.id(), "quantity", 0))), 200);
 
-            var removeErr = s.postCommand("order.place", new PlaceOrder((String) preview2.get("id")), 409);
+            var removeErr = s.postCommand("order.place", placeOf(previewReq2, preview2), 409);
             assertEquals("CART_CHANGED_REPREVIEW", removeErr.get("code"));
             assertEquals(0, f.count(TradeOrder.class));
             assertEquals(0, f.count(StockReservation.class));
@@ -219,27 +220,27 @@ class CartCheckoutConsistencyTest {
                     Map.of("listingId", s.otherShopSku.id(), "quantity", 4, "selected", false))), 200);
 
             // 1) Multi-line checkout: removing one of two lines rejects entire place with 0 reservations on both SKUs
-            var multiPreview = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(
-                            new Commands.Selection(s.mainSku.id(), 10, ""),
-                            new Commands.Selection(s.secondSameShopSku.id(), 5, "")),
-                            delivery("SHIP"), null, true),
-                    200).get("data");
+            var multiPreviewReq = new Commands.Preview(List.of(
+                    new Commands.Selection(s.mainSku.id(), 10, ""),
+                    new Commands.Selection(s.secondSameShopSku.id(), 5, "")),
+                    delivery("SHIP"), null, true);
+            var multiPreview = (Map<String, Object>) s.postCommand("checkout.preview", multiPreviewReq, 200)
+                    .get("data");
 
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.secondSameShopSku.id(), "quantity", 0))), 200);
 
-            var multiErr = s.postCommand("order.place", new PlaceOrder((String) multiPreview.get("id")), 409);
+            var multiErr = s.postCommand("order.place", placeOf(multiPreviewReq, multiPreview), 409);
             assertEquals("CART_CHANGED_REPREVIEW", multiErr.get("code"));
             assertEquals(0, f.count(TradeOrder.class));
             assertEquals(0, s.reservedQty(s.mainSku));
             assertEquals(0, s.reservedQty(s.secondSameShopSku));
 
             // 2) Modifying another shop's item and increasing mainSku (10 -> 15) both allow checkout of 10 units
-            var singlePreview = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
-                            delivery("SHIP"), null, true),
-                    200).get("data");
+            var singlePreviewReq = new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
+                    delivery("SHIP"), null, true);
+            var singlePreview = (Map<String, Object>) s.postCommand("checkout.preview", singlePreviewReq, 200)
+                    .get("data");
 
             // Edit other shop's item (qty 4 -> 9, selected -> true)
             s.postCommand("cart.batchChange", Map.of("items", List.of(
@@ -249,7 +250,7 @@ class CartCheckoutConsistencyTest {
                     Map.of("listingId", s.mainSku.id(), "delta", 5, "selected", true))), 200);
 
             var placed = (Map<String, Object>) s.postCommand("order.place",
-                    new PlaceOrder((String) singlePreview.get("id")), 200).get("data");
+                    placeOf(singlePreviewReq, singlePreview), 200).get("data");
             assertEquals(29000, ((Number) placed.get("totalCents")).intValue());
             assertEquals(10, s.reservedQty(s.mainSku));
 
@@ -263,11 +264,11 @@ class CartCheckoutConsistencyTest {
             assertEquals(9, ((Number) remainingOther.get("quantity")).intValue());
 
             // 3) Direct buy (fromCart=false) is completely unaffected by cart state and does not deduct cart
-            var directPreview = (Map<String, Object>) s.postCommand("checkout.preview",
-                    new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
-                            delivery("SHIP"), null, false),
-                    200).get("data");
-            s.postCommand("order.place", new PlaceOrder((String) directPreview.get("id")), 200);
+            var directPreviewReq = new Commands.Preview(List.of(new Commands.Selection(s.mainSku.id(), 10, "")),
+                    delivery("SHIP"), null, false);
+            var directPreview = (Map<String, Object>) s.postCommand("checkout.preview", directPreviewReq, 200)
+                    .get("data");
+            s.postCommand("order.place", placeOf(directPreviewReq, directPreview), 200);
             var afterDirect = (List<Map<String, Object>>) s.getCart().get("items");
             var mainAfterDirect = afterDirect.stream()
                     .filter(it -> s.mainSku.id().equals(it.get("listingId"))).findFirst().orElseThrow();

@@ -284,6 +284,14 @@ export interface CommandRequestsMerchantSellerTypeChangeRequestDTO {
   sellerType: "SELF_OPERATED" | "FACTORY" | "MERCHANT";
 }
 
+export interface CommandRequestsPlaceOrderRequestDTO {
+  delivery: CommandRequestsDelivery;
+  expectedTotalCents: number;
+  fromCart?: boolean | null;
+  pickupPointId?: string | null;
+  selections: Array<CommandRequestsSelection>;
+}
+
 export interface CommandRequestsPreviewRequestDTO {
   delivery: CommandRequestsDelivery;
   fromCart?: boolean | null;
@@ -421,7 +429,11 @@ export interface CommandResponsesClearanceLot {
   id: string;
   merchantId: string;
   negotiable: boolean;
+  publishedAt: string | null;
+  reviewReason: string;
   saleMode: string;
+  state: string;
+  stockId: string;
   supplierCostCents: number | null;
   supplierId: string;
   supplierSkuCode: string;
@@ -785,10 +797,14 @@ export interface CommandResponsesWholesaleOffer {
   merchantId: string;
   minOrderQty: number;
   mixedGroupId: string;
+  publishedAt: string | null;
   purchaseStep: number;
+  reviewReason: string;
   skuCode: string;
   specs?: Record<string, string> | null;
   spuId: string;
+  state: string;
+  stockId: string;
   supplierCostCents: number | null;
   supplierId: string;
   supplierSkuCode: string;
@@ -1840,10 +1856,6 @@ export interface ScalarRequestsPickupPointUpdate {
   pickupPointId: string;
 }
 
-export interface ScalarRequestsPlaceOrder {
-  checkoutQuoteId: string;
-}
-
 export interface ScalarRequestsQuoteId {
   quotationId?: string | null;
 }
@@ -2219,7 +2231,7 @@ export interface CommandPayloads {
   "merchant.storefront": ScalarRequestsStorefrontSave;
   "merchant.suspend": ScalarRequestsMerchantStatusReason;
   "order.cancel": ScalarRequestsOrderId;
-  "order.place": ScalarRequestsPlaceOrder;
+  "order.place": CommandRequestsPlaceOrderRequestDTO;
   "payment.claimBank": ScalarRequestsBankClaim;
   "payment.closeUnpaid": ScalarRequestsCloseUnpaid;
   "payment.create": ScalarRequestsPaymentCreate;

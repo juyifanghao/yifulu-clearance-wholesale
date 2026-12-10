@@ -141,7 +141,7 @@ public class CommerceCommandController {
     public TradeOrderResponseDTO placeOrder(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.PlaceOrder request) {
-        return trade.from(checkout.place(actor, idempotencyKey, request));
+            @RequestBody CommandRequests.PlaceOrderRequestDTO request) {
+        return trade.from(checkout.place(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 }

@@ -5,7 +5,6 @@ import static com.yifulu.market.types.BusinessException.require;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -20,6 +19,7 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -164,62 +164,87 @@ final class CatalogDetailHydrator {
         return new PageFacts(source);
     }
 
-    PageFacts prefetchCatalogPage(ReadRepository source, Collection<String> listingIds) {
+    PageFacts prefetchCatalogPage(ReadRepository source, Collection<String> itemIds) {
         PageFacts pageFacts = source instanceof PageFacts existing ? existing : new PageFacts(source);
-        if (listingIds == null || listingIds.isEmpty()) {
+        if (itemIds == null || itemIds.isEmpty()) {
             return pageFacts;
         }
-        var listings = pageFacts.findAll(Listing.class, listingIds);
-        var activeListings = filterPublishedSceneEnabled(listings.values());
-        if (activeListings.isEmpty()) {
+        var loadedOffers = pageFacts.findAll(WholesaleOffer.class, itemIds);
+        var remainingIds = new ArrayList<String>();
+        for (String id : itemIds) {
+            if (id != null && !id.isBlank() && !loadedOffers.containsKey(id)) {
+                remainingIds.add(id);
+            }
+        }
+        var loadedLots = remainingIds.isEmpty()
+                ? Map.<String, ClearanceLot>of()
+                : pageFacts.findAll(ClearanceLot.class, remainingIds);
+
+        var activeOffers = new ArrayList<WholesaleOffer>();
+        if (runtime.settings().isSceneEnabled(MarketScene.WHOLESALE.name())) {
+            for (var offer : loadedOffers.values()) {
+                if (offer.reviewState() == ListingState.PUBLISHED) {
+                    activeOffers.add(offer);
+                }
+            }
+        }
+        var activeLots = new ArrayList<ClearanceLot>();
+        if (runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
+            for (var lot : loadedLots.values()) {
+                if (lot.reviewState() == ListingState.PUBLISHED) {
+                    activeLots.add(lot);
+                }
+            }
+        }
+        if (activeOffers.isEmpty() && activeLots.isEmpty()) {
             return pageFacts;
         }
         var stockIds = new LinkedHashSet<String>();
         var merchantIds = new LinkedHashSet<String>();
-        for (var listing : activeListings) {
-            stockIds.add(listing.stockId());
-            merchantIds.add(listing.merchantId());
+        for (var offer : activeOffers) {
+            stockIds.add(offer.stockId());
+            merchantIds.add(offer.merchantId());
+        }
+        for (var lot : activeLots) {
+            stockIds.add(lot.stockId());
+            merchantIds.add(lot.merchantId());
         }
         pageFacts.findAll(InventoryItem.class, stockIds);
         var merchants = pageFacts.findAll(Merchant.class, merchantIds);
-        prefetchActiveMerchantTargets(pageFacts, activeListings, merchants);
+        prefetchActiveMerchantDependencies(pageFacts, activeOffers, activeLots, merchants);
         return pageFacts;
     }
 
-    private List<Listing> filterPublishedSceneEnabled(Collection<Listing> listings) {
-        var active = new ArrayList<Listing>(listings.size());
-        for (var listing : listings) {
-            if (listing.stateEnum() == ListingState.PUBLISHED
-                    && runtime.settings().isSceneEnabled(listing.scene())) {
-                active.add(listing);
+    private void prefetchActiveMerchantDependencies(
+            PageFacts pageFacts,
+            List<WholesaleOffer> activeOffers,
+            List<ClearanceLot> activeLots,
+            Map<String, Merchant> merchants) {
+        var activeMerchantIds = new LinkedHashSet<String>();
+        var eligibleOffers = new ArrayList<WholesaleOffer>();
+        for (var offer : activeOffers) {
+            var merchant = merchants.get(offer.merchantId());
+            if (isMerchantPubliclyVisible(merchant)) {
+                activeMerchantIds.add(merchant.id());
+                eligibleOffers.add(offer);
             }
         }
-        return active;
-    }
-
-    private void prefetchActiveMerchantTargets(
-            PageFacts pageFacts, List<Listing> activeListings, Map<String, Merchant> merchants) {
-        var activeMerchantIds = new LinkedHashSet<String>();
-        var wholesaleIds = new LinkedHashSet<String>();
-        var clearanceIds = new LinkedHashSet<String>();
-        for (var listing : activeListings) {
-            var merchant = merchants.get(listing.merchantId());
-            if (merchant == null
-                    || merchant.stateEnum() != MerchantState.ACTIVE
-                    || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
-                continue;
-            }
-            activeMerchantIds.add(merchant.id());
-            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-                clearanceIds.add(listing.targetId());
-            } else {
-                wholesaleIds.add(listing.targetId());
+        var eligibleLots = new ArrayList<ClearanceLot>();
+        for (var lot : activeLots) {
+            var merchant = merchants.get(lot.merchantId());
+            if (isMerchantPubliclyVisible(merchant)) {
+                activeMerchantIds.add(merchant.id());
+                eligibleLots.add(lot);
             }
         }
         pageFacts.findAll(Storefront.class, activeMerchantIds);
-        var offers = pageFacts.findAll(WholesaleOffer.class, wholesaleIds);
-        var lots = pageFacts.findAll(ClearanceLot.class, clearanceIds);
-        prefetchTargetDependencies(pageFacts, offers.values(), lots.values());
+        prefetchTargetDependencies(pageFacts, eligibleOffers, eligibleLots);
+    }
+
+    private boolean isMerchantPubliclyVisible(Merchant merchant) {
+        return merchant != null
+                && merchant.stateEnum() == MerchantState.ACTIVE
+                && runtime.settings().isSellerTypeAllowed(merchant.sellerType());
     }
 
     private void prefetchTargetDependencies(
@@ -271,49 +296,91 @@ final class CatalogDetailHydrator {
     }
 
     CatalogItemView hydrateDetail(CatalogReadRepository tx, String id) {
-        Listing listing = tx.get(Listing.class, id);
+        Aggregate target = ListingLifecycleCases.resolveListingTarget(tx, id);
         CommandValidation validation = runtime.validation();
-        validation.requireSceneEnabled(listing.scene());
-        listing.purchasable();
-        Merchant merchant = tx.get(Merchant.class, listing.merchantId());
+        boolean clearanceScene = target instanceof ClearanceLot;
+        String scene = clearanceScene ? MarketScene.CLEARANCE.name() : MarketScene.WHOLESALE.name();
+        validation.requireSceneEnabled(scene);
+        if (clearanceScene) {
+            ((ClearanceLot) target).purchasable();
+        } else {
+            ((WholesaleOffer) target).purchasable();
+        }
+        Merchant merchant = tx.get(Merchant.class, target.merchantId());
         require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
         validation.requireSellerTypeAllowed(merchant.sellerType());
-        CatalogItemView hydrated = publicView(tx, listing);
+        CatalogItemView hydrated = clearanceScene
+                ? publicView(tx, (ClearanceLot) target)
+                : publicView(tx, (WholesaleOffer) target);
         require(hydrated != null, CommonErrorCode.NOT_FOUND);
-        List<CatalogQueryService.PickupPointView> pickupPoints = enabledPickupPoints(tx, listing.merchantId());
+        List<CatalogQueryService.PickupPointView> pickupPoints = enabledPickupPoints(tx, target.merchantId());
         if (hydrated instanceof CatalogItemView.WholesaleView wholesale) {
             return wholesale.withDetailAttachments(
-                    pickupPoints, hydrateSiblingSkus(tx, listing, merchant, wholesale.spuId()));
+                    pickupPoints, hydrateSiblingSkus(tx, (WholesaleOffer) target, merchant));
         }
         return ((CatalogItemView.ClearanceView) hydrated).withPickupPoints(pickupPoints);
     }
 
-    CatalogItemView publicView(ReadRepository tx, Listing listing) {
-        if (listing.stateEnum() != ListingState.PUBLISHED || !runtime.settings().isSceneEnabled(listing.scene())) {
+    CatalogItemView publicView(ReadRepository tx, String id) {
+        var offer = tx.find(WholesaleOffer.class, id);
+        if (offer.isPresent()) {
+            return publicView(tx, offer.get());
+        }
+        var lot = tx.find(ClearanceLot.class, id);
+        if (lot.isPresent()) {
+            return publicView(tx, lot.get());
+        }
+        throw new BusinessException(CommonErrorCode.NOT_FOUND);
+    }
+
+    CatalogItemView publicView(ReadRepository tx, ClearanceLot lot) {
+        if (lot.reviewState() != ListingState.PUBLISHED
+                || !runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
             return null;
         }
-        var stock = tx.get(InventoryItem.class, listing.stockId());
-        var merchant = tx.get(Merchant.class, listing.merchantId());
-        if (merchant.stateEnum() != MerchantState.ACTIVE
-                || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
+        var stock = tx.get(InventoryItem.class, lot.stockId());
+        var merchant = tx.get(Merchant.class, lot.merchantId());
+        if (!isMerchantPubliclyVisible(merchant)) {
             return null;
         }
-        String displayName = tx.find(Storefront.class, listing.merchantId())
+        String displayName = tx.find(Storefront.class, lot.merchantId())
                 .map(Storefront::shopName)
                 .orElse(merchant.legalName());
         var base = new BaseCatalogFields(
-                listing.id(),
-                listing.scene(),
-                listing.merchantId(),
+                lot.id(),
+                MarketScene.CLEARANCE.name(),
+                lot.merchantId(),
                 displayName,
                 merchant.sellerType().name(),
-                listing.version(),
+                lot.version(),
                 stock.available(),
                 availabilityState(stock));
-        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-            return hydrateClearanceView(tx, listing, merchant, base);
+        return hydrateClearanceView(tx, lot, merchant, base);
+    }
+
+    CatalogItemView publicView(ReadRepository tx, WholesaleOffer offer) {
+        if (offer.reviewState() != ListingState.PUBLISHED
+                || !runtime.settings().isSceneEnabled(MarketScene.WHOLESALE.name())) {
+            return null;
         }
-        return hydrateWholesaleView(tx, listing, merchant, stock, base);
+        var stock = tx.get(InventoryItem.class, offer.stockId());
+        var merchant = tx.get(Merchant.class, offer.merchantId());
+        if (!isMerchantPubliclyVisible(merchant)) {
+            return null;
+        }
+        String displayName = tx.find(Storefront.class, offer.merchantId())
+                .map(Storefront::shopName)
+                .orElse(merchant.legalName());
+        var base = new BaseCatalogFields(
+                offer.id(),
+                MarketScene.WHOLESALE.name(),
+                offer.merchantId(),
+                displayName,
+                merchant.sellerType().name(),
+                offer.version(),
+                stock.available(),
+                availabilityState(stock));
+        return hydrateWholesaleView(tx, offer, merchant, stock, base);
     }
 
     List<CatalogQueryService.PickupPointView> enabledPickupPoints(ReadRepository tx, String merchantId) {
@@ -350,15 +417,13 @@ final class CatalogDetailHydrator {
 
     private CatalogItemView.ClearanceSummaryView hydrateClearanceView(
             ReadRepository tx,
-            Listing listing,
+            ClearanceLot lot,
             Merchant merchant,
             BaseCatalogFields base) {
-        var lot = tx.get(ClearanceLot.class, listing.targetId());
-        if (listing.contentVersion() != lot.version()
-                || !runtime.now().isBefore(lot.expiresAt())
+        if (!runtime.now().isBefore(lot.expiresAt())
                 || !merchant.categories().contains(lot.category())
                 || !runtime.validation().categoryAllowed(tx, lot.category(), MarketScene.CLEARANCE.name())
-                || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
+                || !dropshipSupplierActive(tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
             return null;
         }
         var publicAssets = lot.assets().stream()
@@ -388,12 +453,10 @@ final class CatalogDetailHydrator {
     }
 
     private CatalogItemView.WholesaleView hydrateWholesaleView(
-            ReadRepository tx, Listing listing, Merchant merchant, InventoryItem stock, BaseCatalogFields base) {
-        var offer = tx.get(WholesaleOffer.class, listing.targetId());
-        if (listing.contentVersion() != offer.version()
-                || !merchant.categories().contains(offer.category())
+            ReadRepository tx, WholesaleOffer offer, Merchant merchant, InventoryItem stock, BaseCatalogFields base) {
+        if (!merchant.categories().contains(offer.category())
                 || !runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name())
-                || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
+                || !dropshipSupplierActive(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
             return null;
         }
         MixedBatchPolicy mixedPolicy = offer.mixedGroupId().isBlank()
@@ -435,13 +498,11 @@ final class CatalogDetailHydrator {
     }
 
     private List<CatalogItemView.SiblingSkuView> hydrateSiblingSkus(
-            CatalogReadRepository tx, Listing listing, Merchant merchant, String spuId) {
-        List<String> siblingIds = loadSiblingIds(tx, listing.merchantId(), spuId);
-        var siblingListings = tx.findAll(Listing.class, siblingIds);
-        var targetIds = siblingListings.values().stream().map(Listing::targetId).toList();
-        var stockIds = siblingListings.values().stream().map(Listing::stockId).toList();
-        var offers = tx.findAll(WholesaleOffer.class, targetIds);
-        var stocks = tx.findAll(InventoryItem.class, stockIds);
+            CatalogReadRepository tx, WholesaleOffer currentOffer, Merchant merchant) {
+        List<String> siblingIds = loadSiblingIds(tx, currentOffer.merchantId(), currentOffer.spuId());
+        var offers = tx.findAll(WholesaleOffer.class, siblingIds);
+        var stockIds = offers.values().stream().map(WholesaleOffer::stockId).distinct().toList();
+        var stocks = stockIds.isEmpty() ? Map.<String, InventoryItem>of() : tx.findAll(InventoryItem.class, stockIds);
         var mixedGroupIds = offers.values().stream()
                 .map(WholesaleOffer::mixedGroupId)
                 .filter(id -> id != null && !id.isBlank())
@@ -452,21 +513,19 @@ final class CatalogDetailHydrator {
                 : tx.findAll(MixedBatchPolicy.class, mixedGroupIds);
         var siblings = new ArrayList<CatalogItemView.SiblingSkuView>();
         for (String siblingId : siblingIds) {
-            var siblingListing = siblingListings.get(siblingId);
-            if (siblingListing == null) {
+            var offer = offers.get(siblingId);
+            if (offer == null) {
                 continue;
             }
-            var offer = offers.get(siblingListing.targetId());
-            MixedBatchPolicy mixedPolicy = offer == null || offer.mixedGroupId().isBlank()
+            MixedBatchPolicy mixedPolicy = offer.mixedGroupId().isBlank()
                     ? null
                     : mixedPolicies.get(offer.mixedGroupId());
             var sibling = buildSiblingSkuView(
                     tx,
-                    listing.merchantId(),
+                    currentOffer.merchantId(),
                     merchant,
-                    siblingListing,
                     offer,
-                    stocks.get(siblingListing.stockId()),
+                    stocks.get(offer.stockId()),
                     mixedPolicy);
             if (sibling != null) {
                 siblings.add(sibling);
@@ -505,14 +564,12 @@ final class CatalogDetailHydrator {
             ReadRepository tx,
             String merchantId,
             Merchant merchant,
-            Listing siblingListing,
             WholesaleOffer offer,
             InventoryItem stock,
             MixedBatchPolicy mixedPolicy) {
         if (offer == null
                 || stock == null
-                || siblingListing.stateEnum() != ListingState.PUBLISHED
-                || siblingListing.contentVersion() != offer.version()) {
+                || offer.reviewState() != ListingState.PUBLISHED) {
             return null;
         }
         if (!merchant.categories().contains(offer.category())
@@ -521,7 +578,7 @@ final class CatalogDetailHydrator {
             return null;
         }
         return new CatalogItemView.SiblingSkuView(
-                siblingListing.id(),
+                offer.id(),
                 offer.id(),
                 offer.skuCode(),
                 offer.title(),

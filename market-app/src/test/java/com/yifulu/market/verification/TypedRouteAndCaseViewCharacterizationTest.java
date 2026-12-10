@@ -1,7 +1,6 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests.MemberChange;
-import com.yifulu.market.api.dto.ScalarRequests.PlaceOrder;
 import com.yifulu.market.api.dto.ScalarRequests.RoleBindingChange;
 import com.yifulu.market.api.dto.ScalarRequests.RoleCreate;
 import com.yifulu.market.api.dto.ScalarRequests.Ship;
@@ -160,7 +159,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
             String offerId = f.offer(1, 1, 5).id();
             var quote = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offerId, 2, "")), delivery("PICKUP")));
-            var order = f.checkout.place(BUYER, f.key(), new PlaceOrder(quote.id()));
+            var order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             f.paid(order);
             var shipment = f.fulfill.ship(SELLER, f.key(), new Ship(order.id(), Map.of(offerId, 2),
                     "", "", "萧山自提仓", f.time.instant().plusSeconds(600)));

@@ -42,30 +42,31 @@ class TxOutcomeAndReplayContractTest {
             var lot = f.lot("PIECE", 10);
             var router = driverOf(f);
 
-            var previewEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, "")),
-                            MarketTestWorld.delivery("SHIP")),
-                    200);
+            var preview1 = new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, "")),
+                    MarketTestWorld.delivery("SHIP"));
+            var previewEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), preview1, 200);
             assertEquals("COMMITTED", previewEnv.get("txOutcome"));
             assertEquals(Boolean.FALSE, previewEnv.get("replayed"));
             @SuppressWarnings("unchecked")
-            String quoteId = (String) ((Map<String, Object>) previewEnv.get("data")).get("id");
+            long total1 = ((Number) ((Map<String, Object>) previewEnv.get("data")).get("totalCents")).longValue();
+            var place1 = new Commands.PlaceOrder(preview1.selections(), preview1.delivery(),
+                    preview1.pickupPointId(), preview1.fromCart(), total1);
 
             String placeKey = f.key();
-            var placeEnv = postCommand(f, router, buyer.token(), "order.place", placeKey,
-                    new ScalarRequests.PlaceOrder(quoteId), 200);
+            var placeEnv = postCommand(f, router, buyer.token(), "order.place", placeKey, place1, 200);
             assertEquals("COMMITTED", placeEnv.get("txOutcome"));
             assertEquals(Boolean.FALSE, placeEnv.get("replayed"));
             @SuppressWarnings("unchecked")
             String orderId = (String) ((Map<String, Object>) placeEnv.get("data")).get("id");
 
-            // Prepare a second valid quote BEFORE admin disables CLEARANCE & restricts sellerType
-            var previewEnv2 = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, "")),
-                            MarketTestWorld.delivery("SHIP")),
-                    200);
+            // Prepare a second valid preview BEFORE admin disables CLEARANCE & restricts sellerType
+            var preview2 = new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, "")),
+                    MarketTestWorld.delivery("SHIP"));
+            var previewEnv2 = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), preview2, 200);
             @SuppressWarnings("unchecked")
-            String quoteId2 = (String) ((Map<String, Object>) previewEnv2.get("data")).get("id");
+            long total2 = ((Number) ((Map<String, Object>) previewEnv2.get("data")).get("totalCents")).longValue();
+            var place2 = new Commands.PlaceOrder(preview2.selections(), preview2.delivery(),
+                    preview2.pickupPointId(), preview2.fromCart(), total2);
 
             // Admin disables CLEARANCE and restricts allowedSellerTypes to SELF_OPERATED only
             var restrictedSettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
@@ -77,7 +78,7 @@ class TxOutcomeAndReplayContractTest {
 
             // 1. Historical COMMITTED receipt replay MUST SUCCEED even after scene disabled!
             var replayed = postCommand(restrictedFixture, restrictedRouter, buyer.token(), "order.place", placeKey,
-                    new ScalarRequests.PlaceOrder(quoteId), 200);
+                    place1, 200);
             assertEquals("COMMITTED", replayed.get("txOutcome"));
             assertEquals(Boolean.TRUE, replayed.get("replayed"));
             @SuppressWarnings("unchecked")
@@ -87,7 +88,7 @@ class TxOutcomeAndReplayContractTest {
 
             // 2. Brand-new order.place with NO prior receipt MUST be rejected as REJECTED!
             var rejectedNew = postCommand(restrictedFixture, restrictedRouter, buyer.token(), "order.place", f.key(),
-                    new ScalarRequests.PlaceOrder(quoteId2), 422);
+                    place2, 422);
             assertEquals("SCENE_NOT_ENABLED", rejectedNew.get("code"));
             assertEquals("REJECTED", rejectedNew.get("txOutcome"));
             assertEquals(1, f.count(TradeOrder.class));
@@ -131,29 +132,26 @@ class TxOutcomeAndReplayContractTest {
             f.cart.batchCart(buyerActor, f.key(), new ScalarRequests.CartBatchChange(
                     List.of(new ScalarRequests.CartItemMutation(offer.id(), 3, null, true)), null));
 
-            // Simulate dual-tab repreview producing TWO distinct quotes for the exact same 3 cart units
-            var q1Env = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
-                            MarketTestWorld.delivery("SHIP"), null, true),
-                    200);
-            var q2Env = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
-                            MarketTestWorld.delivery("SHIP"), null, true),
-                    200);
+            // Simulate dual-tab repreview producing deterministic stateless previews for the exact same 3 cart units
+            var cartPreview = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
+                    MarketTestWorld.delivery("SHIP"), null, true);
+            var q1Env = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), cartPreview, 200);
+            var q2Env = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), cartPreview, 200);
             @SuppressWarnings("unchecked")
-            String q1 = (String) ((Map<String, Object>) q1Env.get("data")).get("id");
+            Map<String, Object> q1Data = (Map<String, Object>) q1Env.get("data");
             @SuppressWarnings("unchecked")
-            String q2 = (String) ((Map<String, Object>) q2Env.get("data")).get("id");
-            assertNotEquals(q1, q2);
+            Map<String, Object> q2Data = (Map<String, Object>) q2Env.get("data");
+            assertEquals(q1Data.get("id"), q2Data.get("id"));
+            var placeFromCart = new Commands.PlaceOrder(cartPreview.selections(), cartPreview.delivery(),
+                    cartPreview.pickupPointId(), cartPreview.fromCart(),
+                    ((Number) q1Data.get("totalCents")).longValue());
 
             // Tab 1 succeeds and deducts 3 from cart -> cart now has 0
-            var first = postCommand(f, router, buyer.token(), "order.place", f.key(),
-                    new ScalarRequests.PlaceOrder(q1), 200);
+            var first = postCommand(f, router, buyer.token(), "order.place", f.key(), placeFromCart, 200);
             assertEquals("COMMITTED", first.get("txOutcome"));
 
-            // Tab 2 tries to submit q2 (fromCart=true) -> MUST be rejected at DB tx level!
-            var second = postCommand(f, router, buyer.token(), "order.place", f.key(),
-                    new ScalarRequests.PlaceOrder(q2), 409);
+            // Tab 2 tries to submit again with a new key (fromCart=true) -> MUST be rejected at DB tx level!
+            var second = postCommand(f, router, buyer.token(), "order.place", f.key(), placeFromCart, 409);
             assertEquals("CART_CHANGED_REPREVIEW", second.get("code"));
             assertEquals("REJECTED", second.get("txOutcome"));
             assertEquals(1, f.count(TradeOrder.class));
@@ -166,10 +164,11 @@ class TxOutcomeAndReplayContractTest {
             var buyer = f.identity.register("tx04_buyer", "TxContractPass#1234");
             var offer = f.offer(1, 1, 5);
             var router = driverOf(f);
+            var probePlace = new Commands.PlaceOrder(List.of(new Commands.Selection(offer.id(), 2, "")),
+                    MarketTestWorld.delivery("SHIP"), 2300L);
 
             // Stage-0 failures MUST report txOutcome=UNKNOWN
-            var unauth = postCommand(f, router, null, "order.place", f.key(),
-                    new ScalarRequests.PlaceOrder("q_missing"), 401);
+            var unauth = postCommand(f, router, null, "order.place", f.key(), probePlace, 401);
             assertEquals("UNKNOWN", unauth.get("txOutcome"));
 
             var badJson = postCommand(f, router, buyer.token(), "order.place", f.key(),
@@ -177,54 +176,53 @@ class TxOutcomeAndReplayContractTest {
             assertEquals("INVALID_JSON", badJson.get("code"));
             assertEquals("UNKNOWN", badJson.get("txOutcome"));
 
-            var missingKey = postCommand(f, router, buyer.token(), "order.place", null,
-                    new ScalarRequests.PlaceOrder("q_missing"), 422);
+            var missingKey = postCommand(f, router, buyer.token(), "order.place", null, probePlace, 422);
             assertEquals("UNKNOWN", missingKey.get("txOutcome"));
 
             var unknownCmd = postCommand(f, router, buyer.token(), "nonexistent.command", f.key(),
                     "{}", 404);
             assertEquals("UNKNOWN", unknownCmd.get("txOutcome"));
 
-            // Create two quotes
-            var qCommittedEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
-                            MarketTestWorld.delivery("SHIP")),
-                    200);
-            var qExpiredEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
-                            MarketTestWorld.delivery("SHIP")),
-                    200);
+            // Preview two distinct payloads
+            var preview1 = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
+                    MarketTestWorld.delivery("SHIP"));
+            var preview2 = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")),
+                    MarketTestWorld.delivery("SHIP"));
+            var qCommittedEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), preview1, 200);
+            var qOtherEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), preview2, 200);
             @SuppressWarnings("unchecked")
-            String qCommitted = (String) ((Map<String, Object>) qCommittedEnv.get("data")).get("id");
+            long total1 = ((Number) ((Map<String, Object>) qCommittedEnv.get("data")).get("totalCents")).longValue();
             @SuppressWarnings("unchecked")
-            String qExpired = (String) ((Map<String, Object>) qExpiredEnv.get("data")).get("id");
+            long total2 = ((Number) ((Map<String, Object>) qOtherEnv.get("data")).get("totalCents")).longValue();
+            var place1 = new Commands.PlaceOrder(preview1.selections(), preview1.delivery(),
+                    preview1.pickupPointId(), preview1.fromCart(), total1);
+            var place2 = new Commands.PlaceOrder(preview2.selections(), preview2.delivery(),
+                    preview2.pickupPointId(), preview2.fromCart(), total2);
 
             String committedKey = f.key();
-            var ok1 = postCommand(f, router, buyer.token(), "order.place", committedKey,
-                    new ScalarRequests.PlaceOrder(qCommitted), 200);
+            var ok1 = postCommand(f, router, buyer.token(), "order.place", committedKey, place1, 200);
             assertEquals("COMMITTED", ok1.get("txOutcome"));
             assertEquals(Boolean.FALSE, ok1.get("replayed"));
 
             // Same key, different payload -> 409 IDEMPOTENCY_CONFLICT -> txOutcome=UNKNOWN!
-            var conflict = postCommand(f, router, buyer.token(), "order.place", committedKey,
-                    new ScalarRequests.PlaceOrder(qExpired), 409);
+            var conflict = postCommand(f, router, buyer.token(), "order.place", committedKey, place2, 409);
             assertEquals("IDEMPOTENCY_CONFLICT", conflict.get("code"));
             assertEquals("UNKNOWN", conflict.get("txOutcome"));
 
-            // Advance clock past 5-minute quote expiry
+            // Advance clock past 5 minutes
             f.time.add(600);
 
-            // 1. Committed order replay AFTER quote expiry MUST return COMMITTED + replayed=true
-            var replayedAfterExpiry = postCommand(f, router, buyer.token(), "order.place", committedKey,
-                    new ScalarRequests.PlaceOrder(qCommitted), 200);
+            // 1. Committed order replay AFTER 5 minutes MUST return COMMITTED + replayed=true
+            var replayedAfterExpiry = postCommand(f, router, buyer.token(), "order.place", committedKey, place1, 200);
             assertEquals("COMMITTED", replayedAfterExpiry.get("txOutcome"));
             assertEquals(Boolean.TRUE, replayedAfterExpiry.get("replayed"));
 
-            // 2. Never-committed expired quote -> 422 CHECKOUT_QUOTE_EXPIRED -> txOutcome=REJECTED!
-            var rejectedExpired = postCommand(f, router, buyer.token(), "order.place", f.key(),
-                    new ScalarRequests.PlaceOrder(qExpired), 422);
-            assertEquals("CHECKOUT_QUOTE_EXPIRED", rejectedExpired.get("code"));
-            assertEquals("REJECTED", rejectedExpired.get("txOutcome"));
+            // 2. Never-committed order with stale expectedTotalCents -> 409 PRICE_CHANGED -> txOutcome=REJECTED!
+            var stalePricePlace = new Commands.PlaceOrder(preview2.selections(), preview2.delivery(),
+                    preview2.pickupPointId(), preview2.fromCart(), total2 + 100L);
+            var rejectedPrice = postCommand(f, router, buyer.token(), "order.place", f.key(), stalePricePlace, 409);
+            assertEquals("PRICE_CHANGED", rejectedPrice.get("code"));
+            assertEquals("REJECTED", rejectedPrice.get("txOutcome"));
         }
     }
 
@@ -298,12 +296,13 @@ class TxOutcomeAndReplayContractTest {
             var buyer = f.identity.register("tx06_buyer", "TxContractPass#1234");
             var offer = f.offer(1, 1, 10);
             var router = driverOf(f);
-            var preview = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
-                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")),
-                            MarketTestWorld.delivery("SHIP")),
-                    200);
+            var previewReq = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")),
+                    MarketTestWorld.delivery("SHIP"));
+            var preview = postCommand(f, router, buyer.token(), "checkout.preview", f.key(), previewReq, 200);
             @SuppressWarnings("unchecked")
-            String quoteId = (String) ((Map<String, Object>) preview.get("data")).get("id");
+            long expectedTotal = ((Number) ((Map<String, Object>) preview.get("data")).get("totalCents")).longValue();
+            var placeReq = new Commands.PlaceOrder(previewReq.selections(), previewReq.delivery(),
+                    previewReq.pickupPointId(), previewReq.fromCart(), expectedTotal);
 
             var mode = new String[]{"NORMAL"};
             com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork faultDb = new com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork.DelegatingUnitOfWork(
@@ -335,7 +334,7 @@ class TxOutcomeAndReplayContractTest {
             // 1. MySQL 1205 lock timeout -> 409 DATABASE_RETRYABLE_CONFLICT, txOutcome=UNKNOWN!
             mode[0] = "LOCK_TIMEOUT";
             var lockErr = postCommand(faultFixture, faultRouter, buyer.token(), "order.place", f.key(),
-                    new ScalarRequests.PlaceOrder(quoteId), 409);
+                    placeReq, 409);
             assertEquals("DATABASE_RETRYABLE_CONFLICT", lockErr.get("code"));
             assertEquals("UNKNOWN", lockErr.get("txOutcome"));
 
@@ -343,7 +342,7 @@ class TxOutcomeAndReplayContractTest {
             mode[0] = "COMMIT_LOST";
             String commitLostKey = f.key();
             var commitLostErr = postCommand(faultFixture, faultRouter, buyer.token(), "order.place", commitLostKey,
-                    new ScalarRequests.PlaceOrder(quoteId), 500);
+                    placeReq, 500);
             assertEquals("INTERNAL_ERROR", commitLostErr.get("code"));
             assertEquals("UNKNOWN", commitLostErr.get("txOutcome"));
             assertEquals(1, f.count(TradeOrder.class));
@@ -351,7 +350,7 @@ class TxOutcomeAndReplayContractTest {
             // 3. Recovery replay on healthy router with exact same key returns COMMITTED + replayed=true!
             mode[0] = "NORMAL";
             var recovered = postCommand(f, router, buyer.token(), "order.place", commitLostKey,
-                    new ScalarRequests.PlaceOrder(quoteId), 200);
+                    placeReq, 200);
             assertEquals("COMMITTED", recovered.get("txOutcome"));
             assertEquals(Boolean.TRUE, recovered.get("replayed"));
             assertEquals(1, f.count(TradeOrder.class));

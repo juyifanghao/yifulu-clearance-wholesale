@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import type { CommandPayloads } from "../../../generated/contracts";
 import type { LiveUser } from "../../../types";
 import type {
   BuyerOrder,
@@ -31,6 +32,34 @@ import type { PriceDiffDetectionMode } from "./useCheckoutQuotePreview";
 interface PendingTxState {
   handle: TxRecoveryHandle | null;
   canReplay: boolean;
+}
+
+function buildPlaceOrderPayload(
+  activeQuote: CheckoutQuoteView,
+  isFromCart: boolean,
+): CommandPayloads["order.place"] {
+  const deliveryMethod =
+    activeQuote.delivery.method === "PICKUP" ? "PICKUP" : "SHIP";
+  return {
+    selections: activeQuote.lines.map((line) => ({
+      listingId: line.listingId,
+      quantity: line.quantity,
+      ...(line.quotationId ? { quotationId: line.quotationId } : {}),
+    })),
+    delivery: {
+      method: deliveryMethod,
+      receiver: activeQuote.delivery.receiver,
+      phone: activeQuote.delivery.phone,
+      address: activeQuote.delivery.address ?? null,
+      pickupPointId: activeQuote.delivery.pickupPointId ?? null,
+      pickupPointName: activeQuote.delivery.pickupPointName ?? null,
+      pickupPointPhone: activeQuote.delivery.pickupPointPhone ?? null,
+      pickupPointHours: activeQuote.delivery.pickupPointHours ?? null,
+    },
+    pickupPointId: activeQuote.delivery.pickupPointId || null,
+    fromCart: isFromCart,
+    expectedTotalCents: activeQuote.totalCents,
+  };
 }
 
 export interface UseCheckoutOrderSubmissionParams {
@@ -127,7 +156,8 @@ export function useCheckoutOrderSubmission({
       await syncFromLatestCartAndRePreview(contactInput);
     } else if (
       code === "CHECKOUT_QUOTE_EXPIRED" ||
-      code === "CHECKOUT_CHANGED_REPREVIEW"
+      code === "CHECKOUT_CHANGED_REPREVIEW" ||
+      code === "PRICE_CHANGED"
     ) {
       const refreshed = await requestServerPreview(contactInput, true, true);
       if (shouldOverwriteRepreviewError(refreshed)) {
@@ -211,6 +241,14 @@ export function useCheckoutOrderSubmission({
     ) {
       return;
     }
+    if (!quote) {
+      setError("原试算快照已失效，请重新试算并确认最新价格后下单");
+      return;
+    }
+    const replayPayload = buildPlaceOrderPayload(
+      quote,
+      Boolean(activeHandle.fromCart),
+    );
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
@@ -222,7 +260,8 @@ export function useCheckoutOrderSubmission({
         fromCart: activeHandle.fromCart,
         summary: activeHandle.summary,
         existingHandle: activeHandle,
-        placeOrder: storefrontApi.placeOrder,
+        placeOrder: (_quoteId, idempotencyKey) =>
+          storefrontApi.placeOrder(replayPayload, idempotencyKey),
       });
       if (!mountedRef.current) return;
       if (outcome.outcome === "COMMITTED") {
@@ -296,13 +335,15 @@ export function useCheckoutOrderSubmission({
       if (!mountedRef.current) return;
 
       clearDiffNotices();
+      const placePayload = buildPlaceOrderPayload(activeQuote, fromCart);
       const outcome = await executeCheckoutSubmit({
         userId: user?.id ?? "",
         quoteId: activeQuote.id,
         quoteExpiresAt: activeQuote.expiresAt,
         fromCart,
         summary: `${activeSelectionsRef.current.length || activeQuote.lines.length} 款商品`,
-        placeOrder: storefrontApi.placeOrder,
+        placeOrder: (_quoteId, idempotencyKey) =>
+          storefrontApi.placeOrder(placePayload, idempotencyKey),
       });
 
       if (!mountedRef.current) return;

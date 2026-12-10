@@ -3,7 +3,6 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests.MemberChange;
 import com.yifulu.market.api.dto.ScalarRequests.Pickup;
 import com.yifulu.market.api.dto.ScalarRequests.PickupLookup;
-import com.yifulu.market.api.dto.ScalarRequests.PlaceOrder;
 import com.yifulu.market.api.dto.ScalarRequests.Ship;
 import com.yifulu.market.cases.Commands;
 import java.nio.charset.StandardCharsets;
@@ -38,7 +37,7 @@ class PickupLookupAndDispatcherCharacterizationTest {
             String offerId = f.offer(1, 1, 10).id();
             var quote = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offerId, 5, "")), delivery("PICKUP")));
-            var order = f.checkout.place(BUYER, f.key(), new PlaceOrder(quote.id()));
+            var order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             f.paid(order);
 
             // 1) Partial pickup (2 of 5): willCompleteOrder=false

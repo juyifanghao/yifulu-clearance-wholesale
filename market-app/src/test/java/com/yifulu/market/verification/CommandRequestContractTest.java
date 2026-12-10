@@ -43,7 +43,7 @@ class CommandRequestContractTest {
         }
         assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
                 "clearance.revise", "wholesale.create", "wholesale.revise", "wholesale.reprice",
-                "checkout.preview"), mapped);
+                "checkout.preview", "order.place"), mapped);
     }
 
     private static void assertWireShape(Type published, Type input) {
@@ -113,10 +113,10 @@ class CommandRequestContractTest {
             http.replay("wholesale.reprice", SELLER, new Commands.Reprice(offer.id(), revised.version(), 2, 1, tiers),
                     f.listings::reprice);
             var published = f.offer(1, 1, 4);
-            http.replay("checkout.preview", BUYER,
-                    new Commands.Preview(List.of(new Commands.Selection(published.id(), 2, "")),
-                            delivery("SHIP")),
-                    f.checkout::preview);
+            var preview = new Commands.Preview(List.of(new Commands.Selection(published.id(), 2, "")),
+                    delivery("SHIP"));
+            var quoted = f.checkout.preview(BUYER, f.key(), preview);
+            http.replay("order.place", BUYER, Commands.PlaceOrder.fromPreview(preview, quoted), f.checkout::place);
         }
     }
 
@@ -169,7 +169,7 @@ class CommandRequestContractTest {
     }
 
     @Test
-    void freshPreviewWithLegacyOmissionsAndWhitespaceReplaysThroughTheCase() {
+    void freshPreviewIsStatelessAndWritesZeroReceiptsOrQuotes() {
         try (var f = new MarketTestWorld()) {
             var http = new Http(f);
             String id = f.offer(1, 1, 4).id();
@@ -185,9 +185,9 @@ class CommandRequestContractTest {
             assertEquals(replay.id(), ((Map<?, ?>) body.get("data")).get("id"));
             var changed = new Commands.Preview(List.of(new Commands.Selection(id, 1, null)), original.delivery(),
                     original.pickupPointId(), original.fromCart());
-            assertEquals("IDEMPOTENCY_CONFLICT",
-                    http.post("checkout.preview", BUYER, key, f.json.encode(changed), 409).get("code"));
-            assertEquals(receipts + 1, f.count(CommandReceipt.class));
+            var changedResp = http.post("checkout.preview", BUYER, key, f.json.encode(changed), 200);
+            assertNotEquals(replay.totalCents(), ((Map<?, ?>) changedResp.get("data")).get("totalCents"));
+            assertEquals(receipts, f.count(CommandReceipt.class));
         }
     }
 
@@ -233,18 +233,24 @@ class CommandRequestContractTest {
             var routes = new HashSet<String>();
             for (var sample : samples) {
                 assertTrue(routes.add(sample.route()));
+                if (sample.route().equals("checkout.preview")) {
+                    // Phase B-2: checkout.preview is pure stateless read-only calculation (no receipt replay).
+                    continue;
+                }
                 var actor = new Actor(sample.actor());
                 var receipt = f.get(CommandReceipt.class, sample.receiptId());
                 assertEquals(receipt.id(),
                         f.s.security.hash(actor.userId() + "\n" + receipt.command() + "\n" + sample.key()));
                 var reply = http.post(sample.route(), actor, sample.key(), sample.wire(), 200);
-                assertEquals(f.json.encode(sample.data()), f.json.encode(reply.get("data")), sample.route());
-                if (sample.route().equals("checkout.preview")) {
-                    String changed = sample.wire().replace("\"quantity\":2", "\"quantity\":1");
-                    assertNotEquals(sample.wire(), changed);
-                    assertEquals("IDEMPOTENCY_CONFLICT",
-                            http.post(sample.route(), actor, sample.key(), changed, 409).get("code"));
+                var expectedData = new LinkedHashMap<>(sample.data());
+                var actualData = new LinkedHashMap<>((Map<String, Object>) reply.get("data"));
+                // Folded Listing fields (state/reviewReason/publishedAt/stockId) were added to ClearanceLot/WholesaleOffer responses.
+                for (String addedField : List.of("state", "reviewReason", "publishedAt", "stockId")) {
+                    if (!expectedData.containsKey(addedField)) {
+                        actualData.remove(addedField);
+                    }
                 }
+                assertEquals(f.json.encode(expectedData), f.json.encode(actualData), sample.route());
             }
             assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
                     "clearance.revise", "wholesale.create", "wholesale.revise", "wholesale.reprice",
@@ -279,7 +285,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(68, routes.size());
+            assertEquals(67, routes.size());
             assertEquals(allCommands.stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(CommandEndpointMetadata.CommandEntry::name).collect(java.util.stream.Collectors.toSet()),
                     routes);

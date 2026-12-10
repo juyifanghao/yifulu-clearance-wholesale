@@ -1,6 +1,7 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -633,7 +634,7 @@ class WechatShippingAcknowledgementTest {
     void refundCancellingRemainingReadyPickupFinalizesHandedOverParcelOnly() {
         try (var f = new MarketTestWorld()) {
             var quote = f.previewPickup(f.offer(1, 1, 5).id(), 2);
-            var order = f.checkout.place(BUYER, f.key(), new PlaceOrder(quote.id()));
+            var order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             f.paid(order);
             var handed = f.ship(order, 1);
             var ready = f.ship(order, 1);

@@ -77,8 +77,6 @@ public final class ScalarRequests {
 
     public record AppointmentId(String appointmentId) {}
 
-    public record PlaceOrder(String checkoutQuoteId) {}
-
     public record PickupLookup(String merchantId, String code) {}
 
     public record WaybillIssue(

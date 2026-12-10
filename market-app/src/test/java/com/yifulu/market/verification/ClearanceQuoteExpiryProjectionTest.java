@@ -38,7 +38,7 @@ class ClearanceQuoteExpiryProjectionTest {
             var preview = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, qConsumed.id())),
                             new Delivery(DeliveryMethod.SHIP, "Buyer", "13800000000", "Warehouse"), null, false));
-            f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(preview.id()));
+            f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preview));
 
             var api = MockMvcApiDriver.of(f);
 
@@ -121,9 +121,10 @@ class ClearanceQuoteExpiryProjectionTest {
             assertEquals(0L, f.query.dashboard(SELLER, "merchant", lot.merchantId(), "7d").get("pendingQuotes"));
 
             // Revise lot (version 0 -> 1) and re-approve -> LOT_REVISED
+            var suspendedLot = f.get(ClearanceLot.class, lot.id());
             var revised = f.listings.reviseClearance(SELLER, f.key(), new Commands.ClearanceRevise(
-                    lot.id(), lot.version(), lot.title() + " v2", lot.unitOrLotPriceCents() + 5000, lot.negotiable(),
-                    lot.disclosure(), lot.deliveryMethods(), lot.deliveryFeeCents(),
+                    lot.id(), suspendedLot.version(), lot.title() + " v2", lot.unitOrLotPriceCents() + 5000,
+                    lot.negotiable(), lot.disclosure(), lot.deliveryMethods(), lot.deliveryFeeCents(),
                     f.time.instant().plusSeconds(14 * 86400)));
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ScalarRequests.ListingReview(lot.id(), revised.version(), true, "re-approved"));

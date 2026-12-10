@@ -214,12 +214,12 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             f.merchantCases.saveCategory(REVIEWER, f.key(),
                     new CategorySave("GENERAL", "General", "", Set.of(MarketScene.WHOLESALE), 1, false));
             assertBizError("CATEGORY_NOT_ALLOWED",
-                    () -> f.checkout.place(BUYER, f.key(), new PlaceOrder(catQuote.id())));
+                    () -> f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(catQuote)));
             f.merchantCases.saveCategory(REVIEWER, f.key(),
                     new CategorySave("GENERAL", "General", "", Set.of(MarketScene.WHOLESALE, MarketScene.CLEARANCE), 1,
                             true));
 
-            // 2. Supplier mutated between preview and place triggers re-preview via boundVersions
+            // 2. Supplier disabled between preview and place is rejected inside the single write transaction
             Supplier sup = f.suppliers.create(SELLER, f.key(),
                     new SupplierCreate(f.merchant.id(), "Factory A", "Contact", "13800000000", ""));
             var img = f.proof(SELLER, "PRODUCT");
@@ -232,13 +232,12 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
             var dropQuote = f.checkout.preview(BUYER, f.key(),
                     new Preview(List.of(new Selection(dropOffer.id(), 1, "")), delivery("SHIP")));
-            f.suppliers.update(SELLER, f.key(),
-                    new SupplierUpdate(sup.id(), "Factory A Renamed", "Contact", "13800000001", "changed"));
-            assertBizError("CHECKOUT_CHANGED_REPREVIEW",
-                    () -> f.checkout.place(BUYER, f.key(), new PlaceOrder(dropQuote.id())));
+            f.suppliers.setState(SELLER, f.key(),
+                    new SupplierStateChange(sup.id(), "DISABLED", "pause supplier before place"));
+            assertBizError("SUPPLIER_DISABLED",
+                    () -> f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(dropQuote)));
 
-            // 3. Initial empty Storefront pickupAddress -> saveStorefront invalidates stale quote, and non-empty
-            // Storefront pickupAddress cannot be overridden by client address
+            // 3. Authoritative Storefront pickupAddress cannot be overridden by client address across preview and place
             var pickupOffer = f.listings.wholesale(SELLER, f.key(),
                     new WholesaleCreate(f.merchant.id(), "spu-pk", "sku-pk", "Pickup Goods", "GENERAL", "box", 1, 1,
                             List.of(new WholesaleOffer.Tier(1, 600)), "",
@@ -251,8 +250,8 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             f.merchantCases.saveStorefront(SELLER, f.key(),
                     new StorefrontSave(f.merchant.id(), "Official Shop", "", "intro", "400-800",
                             "杭州市萧山区官方仓库1号自提门"));
-            assertBizError("CHECKOUT_CHANGED_REPREVIEW",
-                    () -> f.checkout.place(BUYER, f.key(), new PlaceOrder(preStorefrontQuote.id())));
+            var resolvedOrder = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(preStorefrontQuote));
+            assertEquals("杭州市萧山区官方仓库1号自提门", resolvedOrder.delivery().address());
 
             var forgedDelivery = new Delivery(DeliveryMethod.PICKUP, "Buyer Zhang", "13912345678", "买家伪造任意地址");
             var pkQuote = f.checkout.preview(BUYER, f.key(),
@@ -263,7 +262,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             f.merchantCases.createPickupPoint(SELLER, f.key(),
                     new PickupPointCreate(f.merchant.id(), "萧山自提点", "萧山路88号", "13900002222", "9:00-18:00"));
             assertBizError("PICKUP_POINT_REQUIRED",
-                    () -> f.checkout.place(BUYER, f.key(), new PlaceOrder(pkQuote.id())));
+                    () -> f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(pkQuote)));
         }
     }
 

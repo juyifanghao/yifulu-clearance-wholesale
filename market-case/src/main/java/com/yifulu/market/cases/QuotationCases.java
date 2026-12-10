@@ -13,7 +13,6 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
@@ -60,8 +59,7 @@ public final class QuotationCases {
                     CommandValidation validation = runtime.validation();
                     validation.requireSceneEnabled("CLEARANCE");
                     ClearanceLot lot = tx.get(ClearanceLot.class, command.lotId());
-                    Listing listing = tx.get(Listing.class, lot.id());
-                    listing.purchasable();
+                    lot.purchasable();
                     Merchant merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
                     validation.requireSellerTypeAllowed(merchant.sellerType());
@@ -71,7 +69,7 @@ public final class QuotationCases {
                     require(lot.negotiable(), QuotationErrorCode.NEGOTIATION_DISABLED);
                     lot.total(command.quantity());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
-                    requireQuotationStock(tx, lot, listing, command.quantity());
+                    requireQuotationStock(tx, lot, command.quantity());
                     var quote = new Quotation(
                             runtime.id("quote"),
                             0,
@@ -121,8 +119,7 @@ public final class QuotationCases {
                     require(!merchantOperator.userId().equals(quote.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                     ClearanceLot lot = tx.get(ClearanceLot.class, quote.lotId());
-                    Listing listing = tx.get(Listing.class, lot.id());
-                    listing.purchasable();
+                    lot.purchasable();
                     Merchant merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
                     validation.requireSellerTypeAllowed(merchant.sellerType());
@@ -131,7 +128,7 @@ public final class QuotationCases {
                             tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
-                    requireQuotationStock(tx, lot, listing, quote.quantity());
+                    requireQuotationStock(tx, lot, quote.quantity());
                     var next = quote.issue(command.goodsCents(), command.expiresAt(), runtime.now());
                     tx.save(next, quote.version());
                     eventJournal.emit(tx, merchantOperator, OutboxEventType.CLEARANCE_QUOTE_ISSUED, next);
@@ -162,8 +159,7 @@ public final class QuotationCases {
                     validation.requireSceneEnabled("CLEARANCE");
                     Quotation quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     ClearanceLot lot = tx.get(ClearanceLot.class, quote.lotId());
-                    Listing listing = tx.get(Listing.class, lot.id());
-                    listing.purchasable();
+                    lot.purchasable();
                     Merchant merchant = tx.get(Merchant.class, quote.merchantId());
                     require(merchant.stateEnum() == MerchantState.ACTIVE, MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     merchant.sell(lot.category());
@@ -173,7 +169,7 @@ public final class QuotationCases {
                             tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
-                    requireQuotationStock(tx, lot, listing, quote.quantity());
+                    requireQuotationStock(tx, lot, quote.quantity());
                     var next = quote.accept(runtime.now());
                     tx.save(next, quote.version());
                     eventJournal.emit(tx, buyer, OutboxEventType.CLEARANCE_QUOTE_ACCEPTED, next);
@@ -211,9 +207,8 @@ public final class QuotationCases {
                 });
     }
 
-    private static void requireQuotationStock(
-            ReadRepository tx, ClearanceLot lot, Listing listing, int quantity) {
-        InventoryItem stock = tx.get(InventoryItem.class, listing.stockId());
+    private static void requireQuotationStock(ReadRepository tx, ClearanceLot lot, int quantity) {
+        InventoryItem stock = tx.get(InventoryItem.class, lot.stockId());
         require(stock.available() > 0,
                 lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL && stock.sold() > 0
                         ? (ErrorCode) CatalogErrorCode.LOT_ALREADY_SOLD

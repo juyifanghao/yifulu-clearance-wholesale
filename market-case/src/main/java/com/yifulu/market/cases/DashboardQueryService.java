@@ -5,8 +5,8 @@ import static com.yifulu.market.types.BusinessException.require;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -361,20 +361,25 @@ public final class DashboardQueryService {
             applyProjectedPlatformCatalogMetrics(context, projected.get(), clearance, wholesale);
             return;
         }
-        var listings = scanAll(context.tx(), Listing.class, null, null).stream()
-                .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE ? clearance : wholesale)
-                .toList();
-        var clearanceLots = clearance ? clearanceLotsById(context.tx(), listings) : Map.<String, ClearanceLot>of();
+        var lots = clearance ? scanAll(context.tx(), ClearanceLot.class, null, null) : List.<ClearanceLot>of();
+        var offers = wholesale ? scanAll(context.tx(), WholesaleOffer.class, null, null) : List.<WholesaleOffer>of();
+        long pendingClearance = lots.stream().filter(l -> l.reviewState() == ListingState.PENDING_REVIEW).count();
+        long suspendedClearance = lots.stream().filter(l -> l.reviewState() == ListingState.SUSPENDED).count();
+        long publishedClearance = lots.stream()
+                .filter(l -> l.isPublished() && !l.isExpired(context.now())).count();
+        long pendingWholesale = offers.stream().filter(o -> o.reviewState() == ListingState.PENDING_REVIEW).count();
+        long suspendedWholesale = offers.stream().filter(o -> o.reviewState() == ListingState.SUSPENDED).count();
+        long publishedWholesale = offers.stream().filter(WholesaleOffer::isPublished).count();
         var result = context.result();
-        result.put("pendingListingReviews", listingCount(listings, ListingState.PENDING_REVIEW));
-        result.put("suspendedListings", listingCount(listings, ListingState.SUSPENDED));
+        result.put("pendingListingReviews", Math.addExact(pendingClearance, pendingWholesale));
+        result.put("suspendedListings", Math.addExact(suspendedClearance, suspendedWholesale));
         if (clearance) {
-            listingMetrics(context, listings, clearanceLots, MarketScene.CLEARANCE,
-                    "pendingClearanceReviews", "publishedClearanceListings");
+            result.put("pendingClearanceReviews", pendingClearance);
+            result.put("publishedClearanceListings", publishedClearance);
         }
         if (wholesale) {
-            listingMetrics(context, listings, Map.of(), MarketScene.WHOLESALE,
-                    "pendingWholesaleReviews", "publishedWholesaleListings");
+            result.put("pendingWholesaleReviews", pendingWholesale);
+            result.put("publishedWholesaleListings", publishedWholesale);
         }
     }
 
@@ -439,10 +444,14 @@ public final class DashboardQueryService {
                     Math.addExact(summary.pendingClearance(), summary.pendingWholesale()));
             return;
         }
-        var listings = scanAll(context.tx(), Listing.class, context.merchantId(), null);
-        var clearanceLots = clearanceLotsById(context.tx(), listings);
-        result.put("publishedListings", activePublishedCount(listings, clearanceLots, context.now()));
-        result.put("pendingListings", listingCount(listings, ListingState.PENDING_REVIEW));
+        var lots = scanAll(context.tx(), ClearanceLot.class, context.merchantId(), null);
+        var offers = scanAll(context.tx(), WholesaleOffer.class, context.merchantId(), null);
+        long published = lots.stream().filter(l -> l.isPublished() && !l.isExpired(context.now())).count()
+                + offers.stream().filter(WholesaleOffer::isPublished).count();
+        long pending = lots.stream().filter(l -> l.reviewState() == ListingState.PENDING_REVIEW).count()
+                + offers.stream().filter(o -> o.reviewState() == ListingState.PENDING_REVIEW).count();
+        result.put("publishedListings", published);
+        result.put("pendingListings", pending);
     }
 
     private static void populateMerchantInventoryMetrics(
@@ -653,63 +662,21 @@ public final class DashboardQueryService {
         return counts.getOrDefault(state.name(), 0L);
     }
 
-    private static long listingCount(List<Listing> listings, ListingState state) {
-        return listings.stream().filter(row -> row.stateEnum() == state).count();
-    }
-
-    private static Map<String, ClearanceLot> clearanceLotsById(ReadRepository tx, List<Listing> listings) {
-        var ids = listings.stream()
-                .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE && row.isPublished())
-                .map(Listing::targetId)
-                .distinct()
-                .toList();
-        return ids.isEmpty() ? Map.of() : tx.findAll(ClearanceLot.class, ids);
-    }
-
-    private static long activePublishedCount(List<Listing> listings, Map<String, ClearanceLot> clearanceLots,
-            Instant now) {
-        return listings.stream().filter(row -> {
-            if (!row.isPublished()) {
-                return false;
-            }
-            if (row.sceneEnum() != MarketScene.CLEARANCE) {
-                return true;
-            }
-            var lot = clearanceLots.get(row.targetId());
-            return lot == null || !lot.isExpired(now);
-        }).count();
-    }
-
     private static long actionablePendingQuoteCount(ReadRepository tx, List<Quotation> quotes, Instant now) {
         if (quotes.isEmpty()) {
             return 0L;
         }
         var lotIds = quotes.stream().map(Quotation::lotId).distinct().toList();
         var lots = tx.findAll(ClearanceLot.class, lotIds);
-        var listings = tx.findAll(Listing.class, lotIds);
         return quotes.stream().filter(quote -> {
             var lot = lots.get(quote.lotId());
-            var listing = listings.get(quote.lotId());
             return quote.validity(
                     lot != null,
                     lot != null ? lot.version() : -1L,
                     lot != null ? lot.expiresAt() : null,
-                    listing != null && listing.isPublished(),
+                    lot != null && lot.isPublished(),
                     now).actionable();
         }).count();
-    }
-
-    private static void listingMetrics(
-            DashboardContext context,
-            List<Listing> listings,
-            Map<String, ClearanceLot> clearanceLots,
-            MarketScene scene,
-            String pendingKey,
-            String publishedKey) {
-        var scoped = listings.stream().filter(row -> row.sceneEnum() == scene).toList();
-        var result = context.result();
-        result.put(pendingKey, listingCount(scoped, ListingState.PENDING_REVIEW));
-        result.put(publishedKey, activePublishedCount(scoped, clearanceLots, context.now()));
     }
 
     private static void applyProjectedFinancialMetrics(

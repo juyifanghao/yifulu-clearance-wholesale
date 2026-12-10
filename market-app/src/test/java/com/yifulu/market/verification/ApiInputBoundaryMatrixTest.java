@@ -646,7 +646,7 @@ public class ApiInputBoundaryMatrixTest {
                     new Commands.Preview(List.of(new Commands.Selection(publishedOfferId, 1, "")),
                             MarketTestWorld.delivery("PICKUP"), pickupPointId, false));
             TradeOrder pickupOrder = f.checkout.place(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.PlaceOrder(pickupQuote.id()));
+                    Commands.PlaceOrder.fromQuote(pickupQuote));
             f.paid(pickupOrder);
             Shipment pickupShip = f.fulfill.ship(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.Ship(pickupOrder.id(), Map.of(pickupOrder.lines().get(0).lineId(), 1),

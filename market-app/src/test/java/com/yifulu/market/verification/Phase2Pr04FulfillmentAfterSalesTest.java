@@ -435,7 +435,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ListingReview(pickupOffer.id(), pickupOffer.version(), true, "ok"));
 
-            var ord = f.checkout.place(BUYER, f.key(), new PlaceOrder(f.previewPickup(pickupOffer.id(), 4).id()));
+            var ord = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(f.previewPickup(pickupOffer.id(), 4)));
             f.paid(ord);
             String lineId = ord.lines().get(0).lineId();
 
@@ -530,7 +530,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
             // 2. 0-freight pickup order with includeFreight=true succeeds cleanly without FREIGHT_ALREADY_REFUNDED!
             var pkOrd = f.checkout.place(BUYER, f.key(),
-                    new PlaceOrder(f.previewPickup(offerWithFreight.id(), 2).id()));
+                    PlaceOrder.fromQuote(f.previewPickup(offerWithFreight.id(), 2)));
             f.paid(pkOrd);
             String pkLine = pkOrd.lines().get(0).lineId();
             var asZeroFr = f.after.open(BUYER, f.key(), new AfterSalesOpen(

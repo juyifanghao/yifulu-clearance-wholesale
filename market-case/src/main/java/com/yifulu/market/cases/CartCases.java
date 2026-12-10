@@ -10,7 +10,7 @@ import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -112,30 +112,29 @@ public final class CartCases {
             ScalarRequests.CartChange command,
             Boolean resolvedSelected) {
         CommandValidation validation = runtime.validation();
-        Listing listing = tx.get(Listing.class, listingId);
-        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
+        if (tx.find(ClearanceLot.class, listingId).isPresent()) {
             validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
             throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
         }
-        WholesaleOffer offer = tx.get(WholesaleOffer.class, listing.targetId());
-        validation.requireSceneEnabled(listing.scene());
-        validateWholesaleOfferForCart(tx, validation, listing, offer, command.quantity());
+        WholesaleOffer offer = tx.get(WholesaleOffer.class, listingId);
+        validation.requireSceneEnabled(MarketScene.WHOLESALE.name());
+        validateWholesaleOfferForCart(tx, validation, offer, command.quantity());
         Cart next = currentCart == null
                 ? new Cart(
                         buyer.userId(),
                         0,
                         buyer.userId(),
                         List.of(new Cart.Item(
-                                listing.id(),
+                                offer.id(),
                                 offer.merchantId(),
                                 command.quantity(),
-                                listing.contentVersion(),
+                                offer.version(),
                                 resolvedSelected)))
                 : currentCart.change(
-                        listing.id(),
+                        offer.id(),
                         offer.merchantId(),
                         command.quantity(),
-                        listing.contentVersion(),
+                        offer.version(),
                         command.selected());
         tx.save(next, version);
         eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
@@ -200,16 +199,15 @@ public final class CartCases {
             return;
         }
         CommandValidation validation = runtime.validation();
-        Listing listing = tx.get(Listing.class, listingId);
-        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
+        if (tx.find(ClearanceLot.class, listingId).isPresent()) {
             validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
             throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
         }
-        validation.requireSceneEnabled(listing.scene());
-        WholesaleOffer offer = tx.get(WholesaleOffer.class, listing.targetId());
-        validateWholesaleOfferForCart(tx, validation, listing, offer, nextQty);
-        working.put(listing.id(),
-                new Cart.Item(listing.id(), offer.merchantId(), nextQty, listing.contentVersion(), selected));
+        validation.requireSceneEnabled(MarketScene.WHOLESALE.name());
+        WholesaleOffer offer = tx.get(WholesaleOffer.class, listingId);
+        validateWholesaleOfferForCart(tx, validation, offer, nextQty);
+        working.put(offer.id(),
+                new Cart.Item(offer.id(), offer.merchantId(), nextQty, offer.version(), selected));
     }
 
     private static int resolveBatchNextQuantity(
@@ -227,31 +225,29 @@ public final class CartCases {
     }
 
     private static void rejectClearanceListingIfPresent(ReadRepository tx, String listingId) {
-        var listingOpt = tx.find(Listing.class, listingId);
-        if (listingOpt.isPresent() && listingOpt.get().sceneEnum() == MarketScene.CLEARANCE) {
+        if (tx.find(ClearanceLot.class, listingId).isPresent()) {
             throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
         }
     }
 
     private static long resolveDeselectedSeenVersion(
             ReadRepository tx, String listingId, long fallbackSeenVersion) {
-        var listingOpt = tx.find(Listing.class, listingId);
-        if (listingOpt.isPresent() && listingOpt.get().sceneEnum() == MarketScene.CLEARANCE) {
+        if (tx.find(ClearanceLot.class, listingId).isPresent()) {
             throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
         }
-        return listingOpt.map(Listing::contentVersion).orElse(fallbackSeenVersion);
+        return tx.find(WholesaleOffer.class, listingId).map(WholesaleOffer::version).orElse(fallbackSeenVersion);
     }
 
     private void validateWholesaleOfferForCart(
-            Repository tx, CommandValidation validation, Listing listing, WholesaleOffer offer, int quantity) {
-        listing.purchasable();
+            Repository tx, CommandValidation validation, WholesaleOffer offer, int quantity) {
+        offer.purchasable();
         Merchant merchant = tx.get(Merchant.class, offer.merchantId());
         merchant.sell(offer.category());
         validation.requireSellerTypeAllowed(merchant.sellerType());
         validation.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
         validation.requireActiveDropshipSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
         validateOfferQuantity(tx, offer, quantity);
-        InventoryItem stock = tx.get(InventoryItem.class, listing.stockId());
+        InventoryItem stock = tx.get(InventoryItem.class, offer.stockId());
         require(stock.available() >= quantity, InventoryErrorCode.OUT_OF_STOCK);
     }
 

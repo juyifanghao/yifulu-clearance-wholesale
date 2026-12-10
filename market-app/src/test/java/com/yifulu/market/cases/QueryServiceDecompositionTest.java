@@ -377,10 +377,13 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null);
+                    null,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "off_b");
             insert(tx, offerB);
             insert(tx, new InventoryItem("off_b", 0, merchantId, 40, 0, 0, true, 0));
-            insert(tx, new Listing("off_b", 0, merchantId, "WHOLESALE", "off_b", 0, "PUBLISHED", "ok", NOW));
 
             // Published sibling A (dropship from active supplier, skuCode sorts first)
             var offerA = new WholesaleOffer(
@@ -404,10 +407,13 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.SUPPLIER_DROPSHIP,
                     activeSupplierId,
                     "SUP-A",
-                    700L);
+                    700L,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "off_a");
             insert(tx, offerA);
             insert(tx, new InventoryItem("off_a", 0, merchantId, 30, 0, 0, true, 0));
-            insert(tx, new Listing("off_a", 0, merchantId, "WHOLESALE", "off_a", 0, "PUBLISHED", "ok", NOW));
 
             // Counterexample 1: published listing whose dropship supplier is DISABLED
             var offerDisabledSup = new WholesaleOffer(
@@ -431,11 +437,13 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.SUPPLIER_DROPSHIP,
                     disabledSupplierId,
                     "SUP-C",
-                    500L);
+                    500L,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "off_sup_disabled");
             insert(tx, offerDisabledSup);
             insert(tx, new InventoryItem("off_sup_disabled", 0, merchantId, 10, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "off_sup_disabled", 0, merchantId, "WHOLESALE", "off_sup_disabled", 0, "PUBLISHED", "ok", NOW));
 
             // Counterexample 2: suspended listing
             var offerSuspended = new WholesaleOffer(
@@ -459,11 +467,13 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null);
+                    null,
+                    "SUSPENDED",
+                    "paused",
+                    NOW,
+                    "off_suspended");
             insert(tx, offerSuspended);
             insert(tx, new InventoryItem("off_suspended", 0, merchantId, 10, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "off_suspended", 0, merchantId, "WHOLESALE", "off_suspended", 0, "SUSPENDED", "paused", NOW));
             return null;
         });
 
@@ -598,7 +608,11 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null));
+                    null,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "sku_mix_1"));
             tx.save(new WholesaleOffer(
                     "sku_mix_1",
                     1,
@@ -620,10 +634,12 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null), 0L);
+                    null,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "sku_mix_1"), 0L);
             insert(tx, new InventoryItem("sku_mix_1", 0, activeMerchantId, 50, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "sku_mix_1", 0, activeMerchantId, "WHOLESALE", "sku_mix_1", 1, "PUBLISHED", "ok", NOW));
 
             insert(tx, new WholesaleOffer(
                     "sku_mix_2",
@@ -646,10 +662,12 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null));
+                    null,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "sku_mix_2"));
             insert(tx, new InventoryItem("sku_mix_2", 0, activeMerchantId, 50, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "sku_mix_2", 0, activeMerchantId, "WHOLESALE", "sku_mix_2", 0, "PUBLISHED", "ok", NOW));
 
             // Counterexample A: unit conflict in mixed group (箱 vs 件)
             insert(tx, new WholesaleOffer(
@@ -673,11 +691,12 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null));
+                    null,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "sku_unit_conflict"));
             insert(tx, new InventoryItem("sku_unit_conflict", 0, activeMerchantId, 20, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "sku_unit_conflict", 0, activeMerchantId, "WHOLESALE", "sku_unit_conflict", 0, "PUBLISHED", "ok",
-                    NOW));
 
             // Counterexample B: disabled dropship supplier
             insert(tx, new WholesaleOffer(
@@ -701,10 +720,12 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.SUPPLIER_DROPSHIP,
                     disabledSupplierId,
                     "DS-1",
-                    400L));
+                    400L,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "sku_sup_off"));
             insert(tx, new InventoryItem("sku_sup_off", 0, activeMerchantId, 20, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "sku_sup_off", 0, activeMerchantId, "WHOLESALE", "sku_sup_off", 0, "PUBLISHED", "ok", NOW));
 
             // Counterexample C: inactive merchant line
             insert(tx, new WholesaleOffer(
@@ -728,11 +749,12 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.COMPANY_WAREHOUSE,
                     "",
                     "",
-                    null));
+                    null,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "sku_inactive_m"));
             insert(tx, new InventoryItem("sku_inactive_m", 0, suspendedMerchantId, 10, 0, 0, true, 0));
-            insert(tx, new Listing(
-                    "sku_inactive_m", 0, suspendedMerchantId, "WHOLESALE", "sku_inactive_m", 0, "PUBLISHED", "ok",
-                    NOW));
             return null;
         });
 
@@ -902,10 +924,13 @@ class QueryServiceDecompositionTest {
                     FulfillmentMode.SUPPLIER_DROPSHIP,
                     supplierId,
                     "SUP-E2E",
-                    1000L);
+                    1000L,
+                    "PUBLISHED",
+                    "ok",
+                    NOW,
+                    "off_e2e");
             insert(tx, offer);
             insert(tx, new InventoryItem("off_e2e", 0, merchantId, 20, 0, 0, true, 0));
-            insert(tx, new Listing("off_e2e", 0, merchantId, "WHOLESALE", "off_e2e", 0, "PUBLISHED", "ok", NOW));
             insert(tx, new Cart(
                     BUYER.userId(),
                     0,

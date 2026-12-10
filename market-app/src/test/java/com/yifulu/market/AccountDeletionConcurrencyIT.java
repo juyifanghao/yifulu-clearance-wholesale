@@ -202,7 +202,7 @@ class AccountDeletionConcurrencyIT {
                                     () -> invokeRaw(rt, buyer.token(), "identity.deleteAccount",
                                             new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, buyer.token(), "order.place",
-                                            new ScalarRequests.PlaceOrder(quote.id())));
+                                            Commands.PlaceOrder.fromQuote(quote)));
 
                             assertEquals(200, pair.deleteOutcome.status(), pair.deleteOutcome.body());
                             assertEquals(403, pair.competingOutcome.status(), pair.competingOutcome.body());
@@ -233,7 +233,7 @@ class AccountDeletionConcurrencyIT {
 
                             var pair = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyer.token(), "order.place",
-                                            new ScalarRequests.PlaceOrder(quote.id())),
+                                            Commands.PlaceOrder.fromQuote(quote)),
                                     () -> invokeRaw(rt, buyer.token(), "identity.deleteAccount",
                                             new ScalarRequests.AccountDelete("DELETE")));
 
@@ -591,7 +591,7 @@ class AccountDeletionConcurrencyIT {
                                             shipDelivery()),
                                     CheckoutQuote.class);
                             TradeOrder claimOrder = invokeAs(rt, claimBuyer.token(), "order.place",
-                                    new ScalarRequests.PlaceOrder(claimQuote.id()), TradeOrder.class);
+                                    Commands.PlaceOrder.fromQuote(claimQuote), TradeOrder.class);
                             invokeOk(rt, claimBuyer.token(), "order.cancel",
                                     new ScalarRequests.OrderId(claimOrder.id()));
                             assertEquals("CANCELLED",
@@ -649,7 +649,7 @@ class AccountDeletionConcurrencyIT {
 
                                 int buyerCount = 8;
                                 List<IdentityCasesLogin> buyers = new ArrayList<>();
-                                List<String> quoteIds = new ArrayList<>();
+                                List<CheckoutQuote> quotes = new ArrayList<>();
                                 for (int i = 0; i < buyerCount; i++) {
                                     var b = rt.identity.register("pr57_mb_" + i + "_" + suffix, USER_PASS);
                                     buyers.add(new IdentityCasesLogin(b.userId(), b.token()));
@@ -657,7 +657,7 @@ class AccountDeletionConcurrencyIT {
                                             new Commands.Preview(List.of(new Commands.Selection(hotOffer.id(), 1, "")),
                                                     shipDelivery()),
                                             CheckoutQuote.class);
-                                    quoteIds.add(q.id());
+                                    quotes.add(q);
                                 }
 
                                 CountDownLatch startRace = new CountDownLatch(1);
@@ -669,12 +669,12 @@ class AccountDeletionConcurrencyIT {
                                 long burstStartNs = System.nanoTime();
                                 for (int i = 0; i < buyerCount; i++) {
                                     final String tok = buyers.get(i).token();
-                                    final String qId = quoteIds.get(i);
+                                    final CheckoutQuote q = quotes.get(i);
                                     futures.add(executor.submit(() -> {
                                         try {
                                             assertTrue(startRace.await(5, TimeUnit.SECONDS));
                                             HttpOutcome out = invokeRaw(rt, tok, "order.place",
-                                                    new ScalarRequests.PlaceOrder(qId));
+                                                    Commands.PlaceOrder.fromQuote(q));
                                             if (out.status() == 200) {
                                                 placedOk.incrementAndGet();
                                             } else if (out.status() == 409 && "OUT_OF_STOCK".equals(out.code())) {
@@ -963,7 +963,7 @@ class AccountDeletionConcurrencyIT {
                 new Commands.Preview(List.of(new Commands.Selection(offerId, qty, "")), shipDelivery()),
                 CheckoutQuote.class);
         TradeOrder order = invokeAs(rt, buyerToken, "order.place",
-                new ScalarRequests.PlaceOrder(quote.id()), TradeOrder.class);
+                Commands.PlaceOrder.fromQuote(quote), TradeOrder.class);
         PaymentOrder pay = invokeAs(rt, buyerToken, "payment.create",
                 new ScalarRequests.PaymentCreate(order.id(), "TEST"), PaymentOrder.class);
         invokeOk(rt, financeToken, "payment.testConfirm",
@@ -987,7 +987,7 @@ class AccountDeletionConcurrencyIT {
                 new Commands.Preview(List.of(new Commands.Selection(offerId, 1, "")), shipDelivery()),
                 CheckoutQuote.class);
         TradeOrder order = invokeAs(rt, buyerToken, "order.place",
-                new ScalarRequests.PlaceOrder(quote.id()), TradeOrder.class);
+                Commands.PlaceOrder.fromQuote(quote), TradeOrder.class);
         PaymentOrder pay = invokeAs(rt, buyerToken, "payment.create",
                 new ScalarRequests.PaymentCreate(order.id(), "TEST"), PaymentOrder.class);
         invokeOk(rt, buyerToken, "order.cancel", new ScalarRequests.OrderId(order.id()));

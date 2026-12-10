@@ -71,51 +71,62 @@ public final class ListingLifecycleCases {
         return commandKernel.write(actor, CommandId.LISTING_REVIEW, key, command, Listing.class, tx -> {
             authorization.platformAny(tx, actor,
                     Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW));
-            var listing = tx.get(Listing.class, command.listingId());
-            boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
+            Aggregate target = resolveListingTarget(tx, command.listingId());
+            boolean clearanceScene = target instanceof ClearanceLot;
+            String scene = clearanceScene ? MarketScene.CLEARANCE.name() : MarketScene.WHOLESALE.name();
             authorization.platform(
                     tx,
                     actor,
                     clearanceScene
                             ? PermissionCatalog.PLATFORM_CLEARANCE_REVIEW
                             : PermissionCatalog.PLATFORM_WHOLESALE_REVIEW);
-            require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
+            require(!authorization.isMerchantMember(tx, actor, target.merchantId()),
                     CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             if (command.approve()) {
                 CommandValidation validation = runtime.validation();
-                validation.requireSceneEnabled(listing.scene());
-                validation.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
-                validateListingTargetInGuard(tx, listing);
+                validation.requireSceneEnabled(scene);
+                validation.requireSellerTypeAllowed(tx.get(Merchant.class, target.merchantId()).sellerType());
+                validateListingTargetInGuard(tx, target);
             }
         }, tx -> {
-            // 1. 按库存 -> 挂牌 -> 内容聚合顺序加锁，校验商家经营态与内容版本防 TOCTOU
-            var listingPeek = tx.get(Listing.class, command.listingId());
-            var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-            var listing = tx.getForUpdate(Listing.class, command.listingId());
-            var merchant = tx.get(Merchant.class, listing.merchantId());
+            // 1. 按库存 -> 商品聚合（ClearanceLot / WholesaleOffer）顺序加锁，直接驱动商品审核状态流转
+            Aggregate peek = resolveListingTarget(tx, command.listingId());
+            boolean clearanceScene = peek instanceof ClearanceLot;
+            String stockId = clearanceScene ? ((ClearanceLot) peek).stockId() : ((WholesaleOffer) peek).stockId();
+            tx.getForUpdate(InventoryItem.class, stockId);
+            Aggregate content = clearanceScene
+                    ? tx.getForUpdate(ClearanceLot.class, command.listingId())
+                    : tx.getForUpdate(WholesaleOffer.class, command.listingId());
+            String scene = clearanceScene ? MarketScene.CLEARANCE.name() : MarketScene.WHOLESALE.name();
+            var merchant = tx.get(Merchant.class, content.merchantId());
             require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             if (command.approve()) {
-                runtime.validation().requireSceneEnabled(listing.scene());
+                runtime.validation().requireSceneEnabled(scene);
                 runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             }
-            boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
-            Aggregate content = clearanceScene
-                    ? tx.getForUpdate(ClearanceLot.class, listing.targetId())
-                    : tx.getForUpdate(WholesaleOffer.class, listing.targetId());
             long current = content.version();
             require(current == command.expectedContentVersion(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
-            // 2. 审核通过时复核类目、有效期、供应商与历史清仓成色复核状态并落库
+            // 2. 审核通过时复核类目、有效期与代发供应商，直接更新商品自身审核状态并落库
             if (command.approve()) {
-                validateApprovedContent(tx, merchant, listing, content);
+                validateApprovedContent(tx, merchant, content);
             }
-            var next = listing.review(command.approve(), command.reason(), current, runtime.now());
-            tx.save(next, listing.version());
+            Listing next;
+            if (content instanceof ClearanceLot lot) {
+                var reviewed = lot.review(command.approve(), command.reason(), current, runtime.now());
+                tx.save(reviewed, lot.version());
+                next = reviewed.toListing();
+            } else {
+                var offer = (WholesaleOffer) content;
+                var reviewed = offer.review(command.approve(), command.reason(), current, runtime.now());
+                tx.save(reviewed, offer.version());
+                next = reviewed.toListing();
+            }
             eventJournal.recordReview(
                     tx,
                     actor,
-                    listing.merchantId(),
-                    listing.scene() + "_LISTING",
-                    listing.id(),
+                    next.merchantId(),
+                    next.scene() + "_LISTING",
+                    next.id(),
                     current,
                     command.approve() ? "APPROVED" : "REJECTED",
                     command.reason(),
@@ -126,53 +137,58 @@ public final class ListingLifecycleCases {
         });
     }
 
-    private void validateListingTargetInGuard(ReadRepository tx, Listing listing) {
-        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-            var lot = tx.find(ClearanceLot.class, listing.targetId());
-            if (lot.isPresent()) {
-                runtime.validation().requireCategory(tx, lot.get().category(), MarketScene.CLEARANCE.name());
-                validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
-            }
+    private void validateListingTargetInGuard(ReadRepository tx, Aggregate target) {
+        if (target instanceof ClearanceLot lot) {
+            runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
+            validateSupplier(tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
             return;
         }
-        var offer = tx.find(WholesaleOffer.class, listing.targetId());
-        if (offer.isPresent()) {
-            runtime.validation().requireCategory(tx, offer.get().category(), MarketScene.WHOLESALE.name());
-            validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(), offer.get().supplierId());
-        }
+        var offer = (WholesaleOffer) target;
+        runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
+        validateSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
     }
 
-    private void validateApprovedContent(
-            ReadRepository tx, Merchant merchant, Listing listing, Aggregate content) {
+    private void validateApprovedContent(ReadRepository tx, Merchant merchant, Aggregate content) {
         if (content instanceof ClearanceLot lot) {
             merchant.sell(lot.category());
             runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
             require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
-            validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+            validateSupplier(tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
         } else if (content instanceof WholesaleOffer offer) {
             merchant.sell(offer.category());
             runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
-            validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
+            validateSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
         }
     }
 
     public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {
         return commandKernel.write(actor, CommandId.LISTING_SUSPEND, key, command, Listing.class, tx -> {
-            var listing = tx.get(Listing.class, command.listingId());
-            String merchantPermission = listing.sceneEnum() == MarketScene.CLEARANCE
+            Aggregate target = resolveListingTarget(tx, command.listingId());
+            String merchantPermission = target instanceof ClearanceLot
                     ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
                     : PermissionCatalog.MERCHANT_WHOLESALE_EDIT;
-            if (!authorization.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPermission)) {
+            if (!authorization.hasMerchantPermission(tx, actor, target.merchantId(), merchantPermission)) {
                 authorization.platform(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
-                require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
+                require(!authorization.isMerchantMember(tx, actor, target.merchantId()),
                         CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             }
         }, tx -> {
-            var listingPeek = tx.get(Listing.class, command.listingId());
-            tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-            var listing = tx.getForUpdate(Listing.class, command.listingId());
-            var next = listing.suspend(command.reason());
-            tx.save(next, listing.version());
+            Aggregate peek = resolveListingTarget(tx, command.listingId());
+            boolean clearanceScene = peek instanceof ClearanceLot;
+            String stockId = clearanceScene ? ((ClearanceLot) peek).stockId() : ((WholesaleOffer) peek).stockId();
+            tx.getForUpdate(InventoryItem.class, stockId);
+            Listing next;
+            if (clearanceScene) {
+                var lot = tx.getForUpdate(ClearanceLot.class, command.listingId());
+                var suspended = lot.suspend(command.reason());
+                tx.save(suspended, lot.version());
+                next = suspended.toListing();
+            } else {
+                var offer = tx.getForUpdate(WholesaleOffer.class, command.listingId());
+                var suspended = offer.suspend(command.reason());
+                tx.save(suspended, offer.version());
+                next = suspended.toListing();
+            }
             eventJournal.emit(tx, actor, OutboxEventType.LISTING_SUSPENDED, next);
             return next;
         });
@@ -180,46 +196,53 @@ public final class ListingLifecycleCases {
 
     public Listing resubmitListing(Actor actor, String key, ScalarRequests.ListingResubmit command) {
         return commandKernel.write(actor, CommandId.LISTING_RESUBMIT, key, command, Listing.class, tx -> {
-            var listing = tx.get(Listing.class, command.listingId());
-            boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
+            Aggregate target = resolveListingTarget(tx, command.listingId());
+            boolean clearanceScene = target instanceof ClearanceLot;
+            String scene = clearanceScene ? MarketScene.CLEARANCE.name() : MarketScene.WHOLESALE.name();
             var merchant = authorization.merchant(
                     tx,
                     actor,
-                    listing.merchantId(),
+                    target.merchantId(),
                     clearanceScene
                             ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
                             : PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
-            runtime.validation().requireSceneEnabled(listing.scene());
+            runtime.validation().requireSceneEnabled(scene);
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-            validateListingTargetInGuard(tx, listing);
+            validateListingTargetInGuard(tx, target);
         }, tx -> {
-            // 1. 按库存 -> 挂牌顺序加锁，校验板块、商家与目标商品可重新送审条件
-            var listingPeek = tx.get(Listing.class, command.listingId());
-            var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-            var listing = tx.getForUpdate(Listing.class, command.listingId());
-            runtime.validation().requireSceneEnabled(listing.scene());
-            var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
-            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-            long version;
-            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-                var lot = tx.get(ClearanceLot.class, listing.targetId());
+            // 1. 按库存 -> 商品聚合顺序加锁，校验板块、商家与目标商品可重新送审条件
+            Aggregate peek = resolveListingTarget(tx, command.listingId());
+            boolean clearanceScene = peek instanceof ClearanceLot;
+            String stockId = clearanceScene ? ((ClearanceLot) peek).stockId() : ((WholesaleOffer) peek).stockId();
+            var stock = tx.getForUpdate(InventoryItem.class, stockId);
+            String scene = clearanceScene ? MarketScene.CLEARANCE.name() : MarketScene.WHOLESALE.name();
+            runtime.validation().requireSceneEnabled(scene);
+            Listing next;
+            if (clearanceScene) {
+                var lot = tx.getForUpdate(ClearanceLot.class, command.listingId());
+                var merchant = tx.get(Merchant.class, lot.merchantId());
+                require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 merchant.sell(lot.category());
                 runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                 require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                 require(!lot.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
-                validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
-                version = lot.version();
+                validateSupplier(tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+                var resubmitted = lot.resubmit();
+                tx.save(resubmitted, lot.version());
+                next = resubmitted.toListing();
             } else {
-                var offer = tx.get(WholesaleOffer.class, listing.targetId());
+                var offer = tx.getForUpdate(WholesaleOffer.class, command.listingId());
+                var merchant = tx.get(Merchant.class, offer.merchantId());
+                require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 merchant.sell(offer.category());
                 runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
-                validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
-                version = offer.version();
+                validateSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
+                var resubmitted = offer.resubmit();
+                tx.save(resubmitted, offer.version());
+                next = resubmitted.toListing();
             }
-            // 2. 绑定最新内容版本并重新进入待审核态
-            var next = listing.resubmit(version);
-            tx.save(next, listing.version());
             eventJournal.emit(tx, actor, OutboxEventType.LISTING_RESUBMITTED, next);
             return next;
         });
@@ -237,22 +260,24 @@ public final class ListingLifecycleCases {
         return wholesaleFlow.reviseWholesale(actor, key, command);
     }
 
-    static void requireEditableTarget(Repository tx, Listing listing, Aggregate target, MarketScene scene) {
-        require(listing.targetId().equals(target.id()) && listing.sceneEnum() == scene
-                && listing.merchantId().equals(target.merchantId()), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
-        // A missing projection row must not hide a published alias from a content edit.
-        String cursor = null;
-        while (true) {
-            var page = tx.query(Listing.class,
-                    new Repository.Query(null, target.merchantId(), ListingState.PUBLISHED.name(), cursor, 100));
-            for (var other : page) {
-                require(other.id().equals(listing.id()) || other.sceneEnum() != scene
-                        || !other.targetId().equals(target.id()), CommonErrorCode.SUSPEND_BEFORE_REVISION);
-            }
-            if (page.size() < 100)
-                return;
-            cursor = page.get(page.size() - 1).id();
+    static Aggregate resolveListingTarget(ReadRepository tx, String listingId) {
+        if (listingId == null || listingId.isBlank()) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
+        if (listingId.startsWith("off")) {
+            var offer = tx.find(WholesaleOffer.class, listingId);
+            if (offer.isPresent()) {
+                return offer.get();
+            }
+            return tx.find(ClearanceLot.class, listingId)
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+        }
+        var lot = tx.find(ClearanceLot.class, listingId);
+        if (lot.isPresent()) {
+            return lot.get();
+        }
+        return tx.find(WholesaleOffer.class, listingId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
     }
 
     record RevisedFulfillment(
@@ -284,39 +309,6 @@ public final class ListingLifecycleCases {
                 : (requestedSupplierCostCents == null ? existingSupplierCostCents : requestedSupplierCostCents);
         validateSupplier(tx, merchantId, resolvedMode, resolvedSupplier);
         return new RevisedFulfillment(resolvedMode, resolvedSupplier, resolvedSku, resolvedCost);
-    }
-
-    static void saveInitialPendingListing(
-            Repository tx, String targetId, String merchantId, MarketScene scene, long contentVersion) {
-        tx.save(
-                new Listing(
-                        targetId,
-                        0,
-                        merchantId,
-                        scene.name(),
-                        targetId,
-                        contentVersion,
-                        ListingState.PENDING_REVIEW.name(),
-                        "",
-                        null,
-                        targetId),
-                -1);
-    }
-
-    static void savePendingReviewListing(Repository tx, Listing listing, long nextContentVersion, String reviewNote) {
-        tx.save(
-                new Listing(
-                        listing.id(),
-                        listing.version() + 1,
-                        listing.merchantId(),
-                        listing.scene(),
-                        listing.targetId(),
-                        nextContentVersion,
-                        ListingState.PENDING_REVIEW.name(),
-                        reviewNote,
-                        null,
-                        listing.stockId()),
-                listing.version());
     }
 
     static void validateSupplier(ReadRepository tx, String merchantId, FulfillmentMode fulfillmentMode,

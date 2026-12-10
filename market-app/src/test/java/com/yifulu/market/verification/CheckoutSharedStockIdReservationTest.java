@@ -9,6 +9,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -45,7 +46,7 @@ class CheckoutSharedStockIdReservationTest {
                             new Commands.Selection(shared.listingA(), 2, ""),
                             new Commands.Selection(shared.listingB(), 3, "")),
                     MarketTestWorld.delivery("SHIP"), null, false));
-            TradeOrder order = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            TradeOrder order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
 
             StockReservation hold = f.get(StockReservation.class, order.id());
             assertEquals(Map.of(shared.stockId(), 5), hold.quantities());
@@ -72,7 +73,7 @@ class CheckoutSharedStockIdReservationTest {
                             new Commands.Selection(shared.listingA(), 2, ""),
                             new Commands.Selection(shared.listingB(), 3, "")),
                     MarketTestWorld.delivery("SHIP"), null, false));
-            TradeOrder order = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            TradeOrder order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             f.paid(order);
 
             InventoryItem afterPaid = f.get(InventoryItem.class, shared.stockId());
@@ -115,10 +116,10 @@ class CheckoutSharedStockIdReservationTest {
             CheckoutQuote buyerBQuote = f.checkout.preview(OTHER, f.key(), new Commands.Preview(
                     List.of(new Commands.Selection(shared.listingA(), 7, "")),
                     MarketTestWorld.delivery("SHIP"), null, false));
-            f.checkout.place(OTHER, f.key(), new ScalarRequests.PlaceOrder(buyerBQuote.id()));
+            f.checkout.place(OTHER, f.key(), Commands.PlaceOrder.fromQuote(buyerBQuote));
 
             BusinessException ex = assertThrows(BusinessException.class,
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(buyerAQuote.id())));
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(buyerAQuote)));
             assertEquals("OUT_OF_STOCK", ex.code());
             InventoryItem afterReject = f.get(InventoryItem.class, shared.stockId());
             assertEquals(7, afterReject.reserved());
@@ -130,26 +131,28 @@ class CheckoutSharedStockIdReservationTest {
     void sharedStockIdPlaceLocksDistinctStocksOnceInAscendingOrder() {
         try (var f = new MarketTestWorld()) {
             SharedStockFixture shared = setupSharedStockListings(f, "stk_m_shared", 10);
-            String lowListingId = "lst_d_low";
-            String highListingId = "lst_b_high";
+            String lowListingId = "off_d_low";
+            String highListingId = "off_b_high";
             String lowStockId = "stk_a_low";
             String highStockId = "stk_z_high";
             String img = f.proof(SELLER, "PRODUCT").id();
-            var offerLow = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                    f.merchant.id(), "spu-low", "SKU-LOW", "低序库存商品", "GENERAL", "件",
+            var offerLow = new WholesaleOffer(
+                    lowListingId, 0, f.merchant.id(), "spu-low", "SKU-LOW", "低序库存商品", "GENERAL", "件",
                     1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
-                    Set.of(DeliveryMethod.SHIP), 100, "说明", List.of(img), 10));
-            var offerHigh = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                    f.merchant.id(), "spu-high", "SKU-HIGH", "高序库存商品", "GENERAL", "件",
+                    Set.of(DeliveryMethod.SHIP), 100, "说明", List.of(img), Map.of(),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                    "PUBLISHED", "通过", f.time.instant(), lowStockId);
+            var offerHigh = new WholesaleOffer(
+                    highListingId, 0, f.merchant.id(), "spu-high", "SKU-HIGH", "高序库存商品", "GENERAL", "件",
                     1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
-                    Set.of(DeliveryMethod.SHIP), 100, "说明", List.of(img), 10));
+                    Set.of(DeliveryMethod.SHIP), 100, "说明", List.of(img), Map.of(),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                    "PUBLISHED", "通过", f.time.instant(), highStockId);
             f.db.transact(tx -> {
                 tx.save(new InventoryItem(lowStockId, 0, f.merchant.id(), 10, 0, 0, true), -1);
                 tx.save(new InventoryItem(highStockId, 0, f.merchant.id(), 10, 0, 0, true), -1);
-                tx.save(new Listing(lowListingId, 0, f.merchant.id(), "WHOLESALE", offerLow.id(), offerLow.version(),
-                        "PUBLISHED", "通过", f.time.instant(), lowStockId), -1);
-                tx.save(new Listing(highListingId, 0, f.merchant.id(), "WHOLESALE", offerHigh.id(),
-                        offerHigh.version(), "PUBLISHED", "通过", f.time.instant(), highStockId), -1);
+                tx.save(offerLow, -1);
+                tx.save(offerHigh, -1);
                 return null;
             });
 
@@ -163,7 +166,7 @@ class CheckoutSharedStockIdReservationTest {
                             new Commands.Selection(shared.listingB(), 3, "")),
                     MarketTestWorld.delivery("SHIP"), null, false));
 
-            TradeOrder order = instrumented.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            TradeOrder order = instrumented.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             assertEquals(List.of(lowStockId, shared.stockId(), highStockId), lockedOrder);
             assertEquals(Map.of(lowStockId, 4, shared.stockId(), 5, highStockId, 1),
                     f.get(StockReservation.class, order.id()).quantities());
@@ -177,22 +180,24 @@ class CheckoutSharedStockIdReservationTest {
     private static SharedStockFixture setupSharedStockListings(
             MarketTestWorld f, String stockId, int onHand) {
         String img = f.proof(SELLER, "PRODUCT").id();
-        var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                f.merchant.id(), "spu-sh-a-" + stockId, "SKU-SH-A", "共享库存商品A", "GENERAL", "件",
-                1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
-                Set.of(DeliveryMethod.SHIP), 200, "说明A", List.of(img), onHand));
-        var offerB = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                f.merchant.id(), "spu-sh-b-" + stockId, "SKU-SH-B", "共享库存商品B", "GENERAL", "件",
-                1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
-                Set.of(DeliveryMethod.SHIP), 300, "说明B", List.of(img), onHand));
-        String listingA = "lst_a_" + stockId;
-        String listingB = "lst_c_" + stockId;
+        String listingA = "off_a_" + stockId;
+        String listingB = "off_c_" + stockId;
+        var offerA = new WholesaleOffer(
+                listingA, 0, f.merchant.id(), "spu-sh-a-" + stockId, "SKU-SH-A-" + stockId, "共享库存商品A",
+                "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
+                Set.of(DeliveryMethod.SHIP), 200, "说明A", List.of(img), Map.of(),
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                "PUBLISHED", "通过", f.time.instant(), stockId);
+        var offerB = new WholesaleOffer(
+                listingB, 0, f.merchant.id(), "spu-sh-b-" + stockId, "SKU-SH-B-" + stockId, "共享库存商品B",
+                "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
+                Set.of(DeliveryMethod.SHIP), 300, "说明B", List.of(img), Map.of(),
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                "PUBLISHED", "通过", f.time.instant(), stockId);
         f.db.transact(tx -> {
             tx.save(new InventoryItem(stockId, 0, f.merchant.id(), onHand, 0, 0, true), -1);
-            tx.save(new Listing(listingA, 0, f.merchant.id(), "WHOLESALE", offerA.id(), offerA.version(),
-                    "PUBLISHED", "通过", f.time.instant(), stockId), -1);
-            tx.save(new Listing(listingB, 0, f.merchant.id(), "WHOLESALE", offerB.id(), offerB.version(),
-                    "PUBLISHED", "通过", f.time.instant(), stockId), -1);
+            tx.save(offerA, -1);
+            tx.save(offerB, -1);
             return null;
         });
         return new SharedStockFixture(stockId, listingA, listingB);

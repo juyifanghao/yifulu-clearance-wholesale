@@ -66,11 +66,11 @@ public record Quotation(String id, long version, String ownerId, String merchant
         if (lotExists && lotExpiresAt != null && !now.isBefore(lotExpiresAt)) {
             return new QuotationValidity("EXPIRED", true, "LOT_EXPIRED", false);
         }
-        if (lotExists && currentLotVersion != lotVersion) {
-            return new QuotationValidity("INVALIDATED", false, "LOT_REVISED", false);
-        }
         if (!lotExists || !listingPublished) {
             return new QuotationValidity("INVALIDATED", false, "LOT_UNAVAILABLE", false);
+        }
+        if (currentLotVersion != lotVersion) {
+            return new QuotationValidity("INVALIDATED", false, "LOT_REVISED", false);
         }
         return new QuotationValidity(state, false, null, true);
     }

@@ -154,16 +154,18 @@ class Phase2Pr02SnapshotIsolationIT {
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
                                 new ScalarRequests.ListingReview(dropOffer.id(), dropOffer.version(), true, "通过"));
 
+                        var dropPreview = new Commands.Preview(List.of(new Commands.Selection(dropOffer.id(), 2, "")),
+                                new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区88号"));
                         CheckoutPreviewResponseDTO quote = invokeAs(rt, buyerAuth.token(), "checkout.preview",
-                                new Commands.Preview(List.of(new Commands.Selection(dropOffer.id(), 2, "")),
-                                        new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区88号")),
+                                dropPreview,
                                 CheckoutPreviewResponseDTO.class);
 
                         CyclicBarrier supBarrier = new CyclicBarrier(2);
                         Future<HttpOutcome> placeFuture = executor.submit(() -> {
                             supBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, buyerAuth.token(), "order.place",
-                                    new ScalarRequests.PlaceOrder(quote.id()));
+                                    new Commands.PlaceOrder(dropPreview.selections(), dropPreview.delivery(),
+                                            dropPreview.pickupPointId(), dropPreview.fromCart(), quote.totalCents()));
                         });
                         Future<HttpOutcome> disableSupFuture = executor.submit(() -> {
                             supBarrier.await(10, TimeUnit.SECONDS);
@@ -201,16 +203,18 @@ class Phase2Pr02SnapshotIsolationIT {
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
                                 new ScalarRequests.ListingReview(catOffer.id(), catOffer.version(), true, "通过"));
 
+                        var catPreview = new Commands.Preview(List.of(new Commands.Selection(catOffer.id(), 4, "")),
+                                new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区99号"));
                         CheckoutPreviewResponseDTO quote = invokeAs(rt, buyerAuth.token(), "checkout.preview",
-                                new Commands.Preview(List.of(new Commands.Selection(catOffer.id(), 4, "")),
-                                        new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区99号")),
+                                catPreview,
                                 CheckoutPreviewResponseDTO.class);
 
                         CyclicBarrier catBarrier = new CyclicBarrier(2);
                         Future<HttpOutcome> placeFuture = executor.submit(() -> {
                             catBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, buyerAuth.token(), "order.place",
-                                    new ScalarRequests.PlaceOrder(quote.id()));
+                                    new Commands.PlaceOrder(catPreview.selections(), catPreview.delivery(),
+                                            catPreview.pickupPointId(), catPreview.fromCart(), quote.totalCents()));
                         });
                         Future<HttpOutcome> disableCatFuture = executor.submit(() -> {
                             catBarrier.await(10, TimeUnit.SECONDS);
@@ -246,12 +250,15 @@ class Phase2Pr02SnapshotIsolationIT {
                     invokeOk(rt, reviewerAuth.token(), "listing.review",
                             new ScalarRequests.ListingReview(nullCostDrop.id(), nullCostDrop.version(), true, "通过"));
 
+                    var p3p = new Commands.Preview(List.of(new Commands.Selection(nullCostDrop.id(), 1, "")),
+                            new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区100号"));
                     CheckoutPreviewResponseDTO q3p = invokeAs(rt, buyerAuth.token(), "checkout.preview",
-                            new Commands.Preview(List.of(new Commands.Selection(nullCostDrop.id(), 1, "")),
-                                    new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区100号")),
+                            p3p,
                             CheckoutPreviewResponseDTO.class);
                     TradeOrderResponseDTO ord3p = invokeAs(rt, buyerAuth.token(), "order.place",
-                            new ScalarRequests.PlaceOrder(q3p.id()), TradeOrderResponseDTO.class);
+                            new Commands.PlaceOrder(p3p.selections(), p3p.delivery(), p3p.pickupPointId(),
+                                    p3p.fromCart(), q3p.totalCents()),
+                            TradeOrderResponseDTO.class);
                     assertEquals("MERCHANT", ord3p.sellerType());
                     assertEquals("MERCHANT",
                             rt.support.uow.readOnly(tx -> tx.get(TradeOrder.class, ord3p.id()).sellerType()));
@@ -259,8 +266,10 @@ class Phase2Pr02SnapshotIsolationIT {
                     // Revise offer to add supplierCostCents=1500 and change merchant to SELF_OPERATED BEFORE paying ord3p
                     invokeOk(rt, sellerAuth.token(), "listing.suspend",
                             new ScalarRequests.ListingSuspend(nullCostDrop.id(), "补录底价"));
+                    long suspendedOfferVersion = rt.support.uow
+                            .readOnly(tx -> tx.get(WholesaleOffer.class, nullCostDrop.id()).version());
                     invokeOk(rt, sellerAuth.token(), "wholesale.revise",
-                            new Commands.WholesaleRevise(nullCostDrop.id(), nullCostDrop.version(), "隔离测试代发品", "desc",
+                            new Commands.WholesaleRevise(nullCostDrop.id(), suspendedOfferVersion, "隔离测试代发品", "desc",
                                     List.of(prodImg.id()), Set.of(DeliveryMethod.SHIP), 0, Map.of(),
                                     "SUPPLIER_DROPSHIP", sup.id(), "ISO-01", 1500L));
                     invokeOk(rt, reviewerAuth.token(), "merchant.sellerType",

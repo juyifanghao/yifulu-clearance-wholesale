@@ -128,9 +128,9 @@ class CatalogQueryBatchHydrationTest {
     void filteredItemsAcrossTwoScanBatchesTopUpToHundredWithExactCursorAndZeroPointFinds() {
         try (var uow = new MemoryUnitOfWork()) {
             seedFilteredMultiBatchCatalog(uow);
-            // Simulate catalog_projection returning all PUBLISHED listing IDs in ID order (including a newly expired lot)
+            // Simulate catalog_projection returning all 110 candidate IDs in ID order (including expired / unpublished items)
             var countingReads = new CountingCatalogReads(uow,
-                    CatalogQueryBatchHydrationTest::publishedListingIdsByOrder);
+                    CatalogQueryBatchHydrationTest::allCandidateListingIdsByOrder);
             var service = new CatalogQueryService(newSupport(uow), countingReads);
 
             ReadPage page1 = service.catalog(null, null, null, null);
@@ -230,14 +230,16 @@ class CatalogQueryBatchHydrationTest {
                 var hydrator = new CatalogDetailHydrator(newSupport(uow));
                 CatalogDetailHydrator.PageFacts facts = hydrator.newPageFacts(tx);
                 hydrator.prefetchCatalogPage(facts, List.of("lst_000", "lst_010", "lst_040", "lst_070"));
-                assertTrue(facts.cachedCount(Listing.class) > 0, "Batch prefetch should populate item snapshots");
+                assertTrue(facts.cachedCount(WholesaleOffer.class) > 0,
+                        "Batch prefetch should populate WholesaleOffer snapshots");
+                assertTrue(facts.cachedCount(ClearanceLot.class) > 0,
+                        "Batch prefetch should populate ClearanceLot snapshots");
                 assertTrue(facts.cachedCount(InventoryItem.class) > 0);
                 assertTrue(facts.cachedCount(Merchant.class) > 0, "Batch prefetch should populate shared facts");
                 assertTrue(facts.cachedCount(Category.class) > 0);
 
                 facts.clearBatchSnapshots();
 
-                assertEquals(0, facts.cachedCount(Listing.class), "Item-local Listing cache must be evicted per batch");
                 assertEquals(0, facts.cachedCount(InventoryItem.class),
                         "Item-local InventoryItem cache must be evicted per batch");
                 assertEquals(0, facts.cachedCount(WholesaleOffer.class),
@@ -346,37 +348,13 @@ class CatalogQueryBatchHydrationTest {
                             3000L,
                             FIXED_NOW.minusSeconds(1));
                 } else if (i == 25) {
-                    // Offer at version 1 while Listing still points to contentVersion 0
+                    // Offer transitioned to SUSPENDED while stale catalog_projection still holds its ID
                     var offerV0 = buildWholesaleOffer(
                             id, "m_1", "GENERAL", "", FulfillmentMode.COMPANY_WAREHOUSE, "", 2000L);
-                    var offerV1 = new WholesaleOffer(
-                            offerV0.id(),
-                            1L,
-                            offerV0.merchantId(),
-                            offerV0.spuId(),
-                            offerV0.skuCode(),
-                            offerV0.title(),
-                            offerV0.category(),
-                            offerV0.unit(),
-                            offerV0.minOrderQty(),
-                            offerV0.purchaseStep(),
-                            offerV0.tiers(),
-                            offerV0.mixedGroupId(),
-                            offerV0.deliveryMethods(),
-                            offerV0.deliveryFeeCents(),
-                            offerV0.description(),
-                            offerV0.images(),
-                            offerV0.specs(),
-                            offerV0.fulfillmentMode(),
-                            offerV0.supplierId(),
-                            offerV0.supplierSkuCode(),
-                            offerV0.supplierCostCents());
+                    var offerV1 = offerV0.suspend("paused");
                     insert(tx, offerV0);
                     tx.save(offerV1, 0L);
                     insert(tx, new InventoryItem(id, 0, "m_1", 10, 0, 0, true));
-                    insert(tx, new Listing(
-                            id, 0, "m_1", MarketScene.WHOLESALE.name(), id, 0L, ListingState.PUBLISHED.name(), "ok",
-                            FIXED_NOW));
                 } else if (i == 40) {
                     saveWholesaleItem(
                             tx, id, "m_1", "GENERAL", "", FulfillmentMode.SUPPLIER_DROPSHIP, "sup_disabled", 10, 0, 0L,
@@ -529,7 +507,11 @@ class CatalogQueryBatchHydrationTest {
                 fulfillmentMode,
                 supplierId,
                 fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP ? "SUP-SKU-" + id : "",
-                fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP ? 500L : null);
+                fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP ? 500L : null,
+                ListingState.PUBLISHED.name(),
+                "approved",
+                FIXED_NOW,
+                id);
     }
 
     private static void saveClearanceItem(
@@ -571,32 +553,26 @@ class CatalogQueryBatchHydrationTest {
                 fulfillmentMode,
                 supplierId,
                 fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP ? "SUP-LOT-" + id : "",
-                fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP ? 2000L : null);
-        insert(tx, lot);
-        insert(tx, new InventoryItem(id, 0, merchantId, onHand, 0, 1, false));
-        insert(tx, new Listing(
-                id,
-                0,
-                merchantId,
-                MarketScene.CLEARANCE.name(),
-                id,
-                0L,
+                fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP ? 2000L : null,
                 ListingState.PUBLISHED.name(),
                 "approved",
-                FIXED_NOW));
+                FIXED_NOW,
+                id);
+        insert(tx, lot);
+        insert(tx, new InventoryItem(id, 0, merchantId, onHand, 0, 1, false));
     }
 
-    private static List<String> publishedListingIdsByOrder(
+    private static List<String> allCandidateListingIdsByOrder(
             CatalogReadRepository tx, CatalogReadRepository.CatalogQuery query) {
-        var allPublished = new ArrayList<Listing>();
+        var all = new ArrayList<Listing>();
         String cursor = null;
         do {
             var page = tx.query(Listing.class,
-                    new Repository.Query(null, query.merchantId(), ListingState.PUBLISHED.name(), cursor, 200));
-            allPublished.addAll(page);
+                    new Repository.Query(null, query.merchantId(), null, cursor, 200));
+            all.addAll(page);
             cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        return allPublished.stream()
+        return all.stream()
                 .filter(listing -> query.afterId() == null || listing.id().compareTo(query.afterId()) > 0)
                 .filter(listing -> query.scene() == null || listing.scene().equals(query.scene()))
                 .sorted(Comparator.comparing(Listing::id))

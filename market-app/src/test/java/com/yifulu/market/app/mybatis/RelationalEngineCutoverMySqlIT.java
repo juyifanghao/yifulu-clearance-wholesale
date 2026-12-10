@@ -360,7 +360,14 @@ class RelationalEngineCutoverMySqlIT {
                                 "phone", "13900139000",
                                 "address", "上海市浦东新区张江路100号")));
                 Map<String, Object> order1 = postCommandOk(runtime, "order.place", buyerToken, Map.of(
-                        "checkoutQuoteId", str(preview1.get("id"))));
+                        "fromCart", true,
+                        "selections", List.of(Map.of("listingId", wholesaleListingId, "quantity", 3)),
+                        "delivery", Map.of(
+                                "method", "SHIP",
+                                "receiver", "张三",
+                                "phone", "13900139000",
+                                "address", "上海市浦东新区张江路100号"),
+                        "expectedTotalCents", ((Number) preview1.get("totalCents")).longValue()));
                 completedOrderId = str(order1.get("id"));
                 String line1Id = str(asMap(asList(order1.get("lines")).get(0)).get("lineId"));
                 Map<String, Object> pay1 = postCommandOk(runtime, "payment.create", buyerToken, Map.of(
@@ -410,7 +417,14 @@ class RelationalEngineCutoverMySqlIT {
                                 "phone", "13900139001",
                                 "address", "苏州市工业园区星湖街99号")));
                 Map<String, Object> order2 = postCommandOk(runtime, "order.place", buyerToken, Map.of(
-                        "checkoutQuoteId", str(preview2.get("id"))));
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", clearanceListingId, "quantity", 2)),
+                        "delivery", Map.of(
+                                "method", "SHIP",
+                                "receiver", "李四",
+                                "phone", "13900139001",
+                                "address", "苏州市工业园区星湖街99号"),
+                        "expectedTotalCents", ((Number) preview2.get("totalCents")).longValue()));
                 String order2Id = str(order2.get("id"));
                 String line2Id = str(asMap(asList(order2.get("lines")).get(0)).get("lineId"));
                 Map<String, Object> pay2 = postCommandOk(runtime, "payment.create", buyerToken, Map.of(
@@ -810,7 +824,14 @@ class RelationalEngineCutoverMySqlIT {
                         "phone", "13900139388",
                         "address", "杭州市西湖区文三路388号")));
         Map<String, Object> order = postCommandOk(runtime, "order.place", buyerToken, Map.of(
-                "checkoutQuoteId", str(preview.get("id"))));
+                "fromCart", false,
+                "selections", selections,
+                "delivery", Map.of(
+                        "method", "SHIP",
+                        "receiver", "测试买家",
+                        "phone", "13900139388",
+                        "address", "杭州市西湖区文三路388号"),
+                "expectedTotalCents", ((Number) preview.get("totalCents")).longValue()));
         String paymentId = str(postCommandOk(runtime, "payment.create", buyerToken, Map.of(
                 "orderId", str(order.get("id")),
                 "channel", "TEST")).get("id"));

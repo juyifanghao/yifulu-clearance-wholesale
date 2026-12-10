@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import type { LiveUser, ToastMessage } from "../../../types";
 import type { BuyerOrder } from "../storefrontTypes";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
-import { executeCheckoutSubmit } from "../checkoutTxController";
 import {
   readPendingCheckoutHandle,
   reconcilePendingCheckoutHandle,
+  removeTxHandle,
   subscribeTxHandles,
   type TxRecoveryHandle,
 } from "../../../services/txRecoveryStore";
@@ -104,43 +104,13 @@ export function StorefrontRecoveryBanner({
     }
   }, [activeUserIdRef, onNotify, onOrderCommitted, pendingCheckoutHandle, user?.id]);
 
-  const handleReplayBannerPending = useCallback(async () => {
-    if (!user?.id || !pendingCheckoutHandle?.quoteId || recoveryBusyRef.current) return;
-    const expectedUserId = user.id;
-    const seq = ++recoverySeqRef.current;
-    recoveryBusyRef.current = true;
-    setRecoveryBusy(true);
-    try {
-      const outcome = await executeCheckoutSubmit({
-        userId: expectedUserId,
-        quoteId: pendingCheckoutHandle.quoteId,
-        quoteExpiresAt: pendingCheckoutHandle.quoteExpiresAt,
-        fromCart: pendingCheckoutHandle.fromCart,
-        summary: pendingCheckoutHandle.summary,
-        existingHandle: pendingCheckoutHandle,
-        placeOrder: storefrontApi.placeOrder,
-      });
-      if (recoverySeqRef.current !== seq || activeUserIdRef.current !== expectedUserId) return;
-      if (outcome.outcome === "COMMITTED") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
-        onOrderCommitted(outcome.order);
-        onNotify("订单提交成功，请完成支付", "success");
-      } else if (outcome.outcome === "REJECTED") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
-        onNotify(translateStorefrontError(outcome.error, "原结算单已变更或失效，请重新下单"), "warning");
-      } else if (outcome.outcome === "UNKNOWN") {
-        setCanReplayPendingBanner(false);
-        onNotify("提交结果仍未确认，请稍后点击「立即核对结果」", "warning");
-      }
-    } finally {
-      if (recoverySeqRef.current === seq) {
-        recoveryBusyRef.current = false;
-        setRecoveryBusy(false);
-      }
-    }
-  }, [activeUserIdRef, onNotify, onOrderCommitted, pendingCheckoutHandle, user?.id]);
+  const handleReplayBannerPending = useCallback(() => {
+    if (!user?.id || !pendingCheckoutHandle || recoveryBusyRef.current) return;
+    removeTxHandle(user.id, pendingCheckoutHandle.key);
+    setPendingCheckoutHandle(null);
+    setCanReplayPendingBanner(false);
+    onNotify("未查到已成交订单，已解除提交锁定，请重新确认价格后下单", "info");
+  }, [onNotify, pendingCheckoutHandle, user?.id]);
 
   if (!user || !pendingCheckoutHandle || hidden) return null;
 

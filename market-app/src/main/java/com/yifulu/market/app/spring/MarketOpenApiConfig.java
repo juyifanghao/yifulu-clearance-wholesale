@@ -415,8 +415,9 @@ public class MarketOpenApiConfig {
             case "CommandResponsesReconciliation" ->
                 Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
             case "CommandResponsesWechatShippingSync" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
-            case "ReadResponsesDispatchLine", "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" ->
-                "supplierCostCents".equals(field);
+            case "ReadResponsesDispatchLine" -> "supplierCostCents".equals(field);
+            case "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" ->
+                "supplierCostCents".equals(field) || "publishedAt".equals(field);
             case "BuyerOrderLineResponseDTO", "FinanceOrderLineResponseDTO" ->
                 "quotationId".equals(field) || "supplierCostCents".equals(field);
             case "CommandResponsesEvidence" -> "publicUrl".equals(field);
@@ -441,7 +442,8 @@ public class MarketOpenApiConfig {
             case "FinanceOrderLineResponseDTO" -> "supplierCostCents".equals(field);
             case "HealthResponseDTO" -> "bankPayee".equals(field);
             case "ScalarRequestsCartBatchChange" -> "expectedVersion".equals(field);
-            case "CommandRequestsPreviewRequestDTO" -> "pickupPointId".equals(field) || "fromCart".equals(field);
+            case "CommandRequestsPreviewRequestDTO", "CommandRequestsPlaceOrderRequestDTO" ->
+                "pickupPointId".equals(field) || "fromCart".equals(field);
             case "ScalarRequestsShip" -> Set.of("pickupLocation", "carrierCode").contains(field);
             case "CommandRequestsClearanceCreateRequestDTO",
                     "CommandRequestsClearanceReviseRequestDTO",

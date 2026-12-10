@@ -13,7 +13,7 @@ import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
-/** 已持久化的短期结算快照。不是锁货，提交时必须复核所有绑定版本。 */
+/** 结算试算只读值对象（纯内存计算结果，不落库；保留 @AggregateCode 仅用于过渡期历史数据兼容）。 */
 @AggregateCode("CheckoutQuote")
 public record CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
         List<OrderLine> lines,

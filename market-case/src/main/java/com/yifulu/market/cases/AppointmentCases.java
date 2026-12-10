@@ -10,7 +10,6 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -60,15 +59,14 @@ public final class AppointmentCases {
                     CommandValidation validation = runtime.validation();
                     validation.requireSceneEnabled("CLEARANCE");
                     ClearanceLot lot = tx.get(ClearanceLot.class, command.lotId());
-                    Listing listing = tx.get(Listing.class, lot.id());
-                    listing.purchasable();
+                    lot.purchasable();
                     Merchant merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
                     validation.requireSellerTypeAllowed(merchant.sellerType());
                     validation.requireCategory(tx, lot.category(), "CLEARANCE");
                     validation.requireActiveDropshipSupplier(
                             tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
-                    InventoryItem stock = tx.get(InventoryItem.class, listing.stockId());
+                    InventoryItem stock = tx.get(InventoryItem.class, lot.stockId());
                     require(stock.available() > 0,
                             lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL && stock.sold() > 0
                                     ? (ErrorCode) CatalogErrorCode.LOT_ALREADY_SOLD

@@ -7,7 +7,7 @@ import com.yifulu.market.types.Checks;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
-/** 审核状态与库存可售状态分离。审核绑定内容版本，禁止 TOCTOU 放行旧版。 */
+/** 统一只读商品挂牌投影视图（审核/上下架真实状态已并入 ClearanceLot 与 WholesaleOffer，本类型仅保留只读查询投影与 Phase C 删表过渡兼容）。 */
 @AggregateCode("Listing")
 public record Listing(String id, long version, String merchantId, String scene, String targetId, long contentVersion,
         String state, String reviewReason, Instant publishedAt, String stockId) implements Aggregate {

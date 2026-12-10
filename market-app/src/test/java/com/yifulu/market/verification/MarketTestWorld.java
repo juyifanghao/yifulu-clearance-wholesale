@@ -293,7 +293,7 @@ public final class MarketTestWorld implements AutoCloseable {
                         clock.instant().plusSeconds(86400)));
         listings.reviewListing(REVIEWER, key(),
                 new ScalarRequests.ListingReview(lot.id(), lot.version(), true, "披露审核通过"));
-        return lot;
+        return get(ClearanceLot.class, lot.id());
     }
 
     public WholesaleOffer offer(int minimum, int step, int stock, String group, String unit) {
@@ -307,7 +307,7 @@ public final class MarketTestWorld implements AutoCloseable {
                 stock));
         listings.reviewListing(REVIEWER, key(),
                 new ScalarRequests.ListingReview(o.id(), o.version(), true, "审核通过"));
-        return o;
+        return get(WholesaleOffer.class, o.id());
     }
 
     public WholesaleOffer offer(int minimum, int step, int stock) {
@@ -325,7 +325,7 @@ public final class MarketTestWorld implements AutoCloseable {
     }
 
     public TradeOrder order(String id, int qty) {
-        return checkout.place(BUYER, key(), new ScalarRequests.PlaceOrder(preview(BUYER, id, qty).id()));
+        return checkout.place(BUYER, key(), Commands.PlaceOrder.fromQuote(preview(BUYER, id, qty)));
     }
 
     public PaymentOrder paid(TradeOrder order) {

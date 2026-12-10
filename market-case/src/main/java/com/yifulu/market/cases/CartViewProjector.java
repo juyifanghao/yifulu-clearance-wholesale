@@ -1,7 +1,6 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -32,18 +31,17 @@ final class CartViewProjector {
 
     private record ResolvedCartItem(
             Cart.Item item,
-            Listing listing,
             WholesaleOffer offer,
             InventoryItem stock,
             boolean published,
             boolean categoryAllowed,
             boolean supplierActive) {
         boolean eligibleForMixedGroup() {
-            return listing != null && offer != null && published && categoryAllowed && supplierActive;
+            return offer != null && published && categoryAllowed && supplierActive;
         }
 
         boolean hasCompleteFacts() {
-            return listing != null && offer != null && stock != null;
+            return offer != null && stock != null;
         }
     }
 
@@ -189,23 +187,19 @@ final class CartViewProjector {
             Optional<Merchant> merchant,
             boolean merchantActive,
             Cart.Item item) {
-        Optional<Listing> listingOptional = tx.find(Listing.class, item.listingId());
-        Optional<WholesaleOffer> offerOptional = listingOptional
-                .filter(listing -> listing.sceneEnum() == MarketScene.WHOLESALE)
-                .flatMap(listing -> tx.find(WholesaleOffer.class, listing.targetId()));
-        if (listingOptional.isEmpty() || offerOptional.isEmpty()) {
-            return new ResolvedCartItem(item, null, null, null, false, false, false);
+        Optional<WholesaleOffer> offerOptional = tx.find(WholesaleOffer.class, item.listingId());
+        if (offerOptional.isEmpty()) {
+            return new ResolvedCartItem(item, null, null, false, false, false);
         }
-        Listing listing = listingOptional.get();
         WholesaleOffer offer = offerOptional.get();
-        InventoryItem stock = tx.find(InventoryItem.class, listing.stockId()).orElse(null);
-        boolean published = merchantActive && listing.isPublished();
+        InventoryItem stock = tx.find(InventoryItem.class, offer.stockId()).orElse(null);
+        boolean published = merchantActive && offer.isPublished();
         boolean categoryAllowed = merchant.isPresent()
                 && merchant.get().categories().contains(offer.category())
                 && runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name());
         boolean supplierActive = CatalogDetailHydrator.dropshipSupplierActive(
                 tx, merchantId, offer.fulfillmentMode(), offer.supplierId());
-        return new ResolvedCartItem(item, listing, offer, stock, published, categoryAllowed, supplierActive);
+        return new ResolvedCartItem(item, offer, stock, published, categoryAllowed, supplierActive);
     }
 
     private MixedBatchEvaluation evaluateMixedGroups(ReadRepository tx, List<ResolvedCartItem> resolvedItems) {

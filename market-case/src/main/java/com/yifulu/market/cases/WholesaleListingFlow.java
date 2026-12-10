@@ -7,7 +7,6 @@ import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -117,7 +116,6 @@ final class WholesaleListingFlow {
                             runtime.security().hash(
                                     offer.merchantId() + ":" + offer.skuCode().strip().toUpperCase(Locale.ROOT)),
                             offer.id());
-                    tx.save(offer, -1);
                     tx.save(
                             new InventoryItem(
                                     offer.id(),
@@ -128,8 +126,7 @@ final class WholesaleListingFlow {
                                     0,
                                     true),
                             -1);
-                    ListingLifecycleCases.saveInitialPendingListing(
-                            tx, offer.id(), offer.merchantId(), MarketScene.WHOLESALE, offer.version());
+                    tx.save(offer, -1);
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, offer);
                     return offer;
                 });
@@ -154,11 +151,9 @@ final class WholesaleListingFlow {
                 },
                 tx -> {
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
-                    var listingPeek = tx.get(Listing.class, command.offerId());
-                    tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-                    var listing = tx.getForUpdate(Listing.class, command.offerId());
+                    var offerPeek = tx.get(WholesaleOffer.class, command.offerId());
+                    tx.getForUpdate(InventoryItem.class, offerPeek.stockId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
-                    ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
                     require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
@@ -168,7 +163,6 @@ final class WholesaleListingFlow {
                             tx, old.merchantId(), old.fulfillmentMode(), old.supplierId());
                     var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
                     tx.save(next, old.version());
-                    ListingLifecycleCases.savePendingReviewListing(tx, listing, next.version(), "价规变更重新审核");
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
                 });
@@ -190,14 +184,13 @@ final class WholesaleListingFlow {
                     runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
                 },
                 tx -> {
-                    // 1. 按库存 -> 挂牌 -> 批发 Offer 顺序加锁，校验版本与未上架状态
+                    // 1. 按库存 -> 批发 Offer 顺序加锁，校验版本与未上架状态
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
-                    var listingPeek = tx.get(Listing.class, command.offerId());
-                    tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-                    var listing = tx.getForUpdate(Listing.class, command.offerId());
+                    var offerPeek = tx.get(WholesaleOffer.class, command.offerId());
+                    tx.getForUpdate(InventoryItem.class, offerPeek.stockId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
-                    validateWholesaleRevision(tx, actor, listing, old, command);
-                    // 2. 校验代发供应商并落库新版内容，同时重置挂牌为待审核
+                    validateWholesaleRevision(tx, actor, old, command);
+                    // 2. 校验代发供应商并落库新版内容，同时直接切回待审核态
                     ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
                             tx,
                             old.merchantId(),
@@ -221,7 +214,6 @@ final class WholesaleListingFlow {
                             command.supplierSkuCode(),
                             command.supplierCostCents());
                     tx.save(next, old.version());
-                    ListingLifecycleCases.savePendingReviewListing(tx, listing, next.version(), "修订内容，须重新审核");
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
                 });
@@ -252,14 +244,13 @@ final class WholesaleListingFlow {
     }
 
     private void validateWholesaleRevision(
-            Repository tx, Actor actor, Listing listing, WholesaleOffer old, Commands.WholesaleRevise command) {
-        ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
+            Repository tx, Actor actor, WholesaleOffer old, Commands.WholesaleRevise command) {
         require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
         var merchant = tx.get(Merchant.class, old.merchantId());
         merchant.sell(old.category());
         runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         runtime.validation().requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
-        require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
+        require(!old.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
         runtime.validation().productImages(tx, actor, command.images());
     }
 }

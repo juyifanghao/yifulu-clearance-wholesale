@@ -66,7 +66,7 @@ import org.junit.jupiter.api.Test;
  * </ol>
  */
 class CatalogInventoryRelationalMySqlIT {
-    private static final int EXPECTED_EXPLAINABLE_STATEMENTS = 44;
+    private static final int EXPECTED_EXPLAINABLE_STATEMENTS = 46;
 
     @Test
     void fullCatalogInventoryRelationalLifecycleConcurrencyAndExplainGateOnRealMysql() throws Exception {
@@ -830,7 +830,7 @@ class CatalogInventoryRelationalMySqlIT {
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, fixture.dataSource(), sampleParams);
         assertEquals(EXPECTED_EXPLAINABLE_STATEMENTS, report.statements().size(),
-                "catalog/ 下全部 44 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
+                "catalog/ 下全部 46 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
         for (MyBatisExplainGate.StatementExplainResult stmt : report.statements()) {
             assertFalse(stmt.tablePlans().isEmpty(), stmt.statementId() + " 未产出表访问计划");
             for (MyBatisExplainGate.TableAccessPlan plan : stmt.tablePlans()) {

@@ -9,6 +9,7 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.verification.MockMvcApiDriver.ApiResponse;
 import java.time.Duration;
@@ -100,7 +101,7 @@ class CommandReceiptQueryContractTest {
                 new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")), delivery("SHIP")));
 
         String placeKey = "k-rcpt-place-01";
-        var placedResp = postCommand("order.place", placeKey, buyer, new ScalarRequests.PlaceOrder(quote.id()));
+        var placedResp = postCommand("order.place", placeKey, buyer, Commands.PlaceOrder.fromQuote(quote));
         assertEquals(200, placedResp.status());
         String orderId = String.valueOf(((Map<?, ?>) json(placedResp).get("data")).get("id"));
 
@@ -162,7 +163,7 @@ class CommandReceiptQueryContractTest {
                 new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
 
         String placeKey = "k-cross-buyer";
-        var placedResp = postCommand("order.place", placeKey, buyerA, new ScalarRequests.PlaceOrder(quote.id()));
+        var placedResp = postCommand("order.place", placeKey, buyerA, Commands.PlaceOrder.fromQuote(quote));
         assertEquals(200, placedResp.status());
         String orderId = String.valueOf(((Map<?, ?>) json(placedResp).get("data")).get("id"));
         var order = f.db.readOnly(tx -> tx.get(TradeOrder.class, orderId));
@@ -204,7 +205,7 @@ class CommandReceiptQueryContractTest {
         var offer = f.offer(1, 1, 10);
         var quote = f.checkout.preview(buyer.actor(), f.key(),
                 new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
-        var order = f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+        var order = f.checkout.place(buyer.actor(), f.key(), Commands.PlaceOrder.fromQuote(quote));
         var payment = f.pay.create(buyer.actor(), f.key(),
                 new ScalarRequests.PaymentCreate(order.id(), "TEST"));
 
@@ -272,38 +273,55 @@ class CommandReceiptQueryContractTest {
     }
 
     @Test
-    void receipt04_notFoundReportsQuoteStatusActiveVsExpiredUnclaimedVsClaimed() {
+    void receipt04_notFoundReportsStatelessPreviewUnknownAndLegacyQuoteStatusActiveVsExpiredUnclaimedVsClaimed() {
         var buyer = register("rcpt_buyer_04");
         var offer = f.offer(1, 1, 10);
-        var activeQuote = f.checkout.preview(buyer.actor(), f.key(),
+        var statelessQuote = f.checkout.preview(buyer.actor(), f.key(),
                 new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
 
-        // Before expiry and unclaimed -> ACTIVE
-        var activeResp = queryReceipt(buyer, "order.place", "k-never-committed", activeQuote.id());
+        // Stateless preview writes 0 CheckoutQuote rows -> receipt query reports UNKNOWN quoteStatus
+        assertEquals(0, f.count(CheckoutQuote.class));
+        var statelessResp = queryReceipt(buyer, "order.place", "k-never-committed", statelessQuote.id());
+        assertEquals(200, statelessResp.status());
+        var statelessData = (Map<?, ?>) json(statelessResp).get("data");
+        assertEquals("NOT_FOUND", statelessData.get("status"));
+        assertEquals("UNKNOWN", statelessData.get("quoteStatus"));
+        assertNull(statelessData.get("resultId"));
+        assertNull(statelessData.get("committedAt"));
+
+        // Transitional compatibility: legacy persisted CheckoutQuote rows still report ACTIVE / EXPIRED_UNCLAIMED / CLAIMED
+        var legacyActive = new CheckoutQuote(
+                "qt_legacy_active", 0, buyer.actor().userId(), offer.merchantId(), "WHOLESALE",
+                statelessQuote.lines(), statelessQuote.pricingBreakdown(), statelessQuote.delivery(),
+                statelessQuote.goodsCents(), statelessQuote.freightCents(), statelessQuote.totalCents(),
+                statelessQuote.boundVersions(), statelessQuote.payeeRef(), statelessQuote.expiresAt(), false,
+                statelessQuote.sellerType());
+        var legacyClaimed = new CheckoutQuote(
+                "qt_legacy_claimed", 0, buyer.actor().userId(), offer.merchantId(), "WHOLESALE",
+                statelessQuote.lines(), statelessQuote.pricingBreakdown(), statelessQuote.delivery(),
+                statelessQuote.goodsCents(), statelessQuote.freightCents(), statelessQuote.totalCents(),
+                statelessQuote.boundVersions(), statelessQuote.payeeRef(), statelessQuote.expiresAt(), false,
+                statelessQuote.sellerType());
+        f.db.transact(tx -> {
+            tx.save(legacyActive, -1);
+            tx.save(legacyClaimed, -1);
+            tx.claim("checkoutQuote", legacyClaimed.id(), "ord_legacy_1");
+            return null;
+        });
+
+        var activeResp = queryReceipt(buyer, "order.place", "k-never-committed", legacyActive.id());
         assertEquals(200, activeResp.status());
-        var activeData = (Map<?, ?>) json(activeResp).get("data");
-        assertEquals("NOT_FOUND", activeData.get("status"));
-        assertEquals("ACTIVE", activeData.get("quoteStatus"));
-        assertNull(activeData.get("resultId"));
-        assertNull(activeData.get("committedAt"));
+        assertEquals("ACTIVE", ((Map<?, ?>) json(activeResp).get("data")).get("quoteStatus"));
+
+        var claimedResp = queryReceipt(buyer, "order.place", "k-different-key", legacyClaimed.id());
+        assertEquals(200, claimedResp.status());
+        assertEquals("CLAIMED", ((Map<?, ?>) json(claimedResp).get("data")).get("quoteStatus"));
 
         // Advance time past quote expiry -> EXPIRED_UNCLAIMED
         f.time.add(2_000);
-        var expiredResp = queryReceipt(buyer, "order.place", "k-never-committed", activeQuote.id());
+        var expiredResp = queryReceipt(buyer, "order.place", "k-never-committed", legacyActive.id());
         assertEquals(200, expiredResp.status());
-        var expiredData = (Map<?, ?>) json(expiredResp).get("data");
-        assertEquals("NOT_FOUND", expiredData.get("status"));
-        assertEquals("EXPIRED_UNCLAIMED", expiredData.get("quoteStatus"));
-
-        // Claimed by a different key -> CLAIMED
-        var claimedQuote = f.checkout.preview(buyer.actor(), f.key(),
-                new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
-        f.checkout.place(buyer.actor(), "k-real-key", new ScalarRequests.PlaceOrder(claimedQuote.id()));
-        var claimedResp = queryReceipt(buyer, "order.place", "k-different-key", claimedQuote.id());
-        assertEquals(200, claimedResp.status());
-        var claimedData = (Map<?, ?>) json(claimedResp).get("data");
-        assertEquals("NOT_FOUND", claimedData.get("status"));
-        assertEquals("CLAIMED", claimedData.get("quoteStatus"));
+        assertEquals("EXPIRED_UNCLAIMED", ((Map<?, ?>) json(expiredResp).get("data")).get("quoteStatus"));
 
         // Validation errors: unknown command / blank key -> 422
         assertEquals(422, queryReceipt(buyer, "phantom.command", "k-1", null).status());
