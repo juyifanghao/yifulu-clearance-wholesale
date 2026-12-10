@@ -1,8 +1,10 @@
 package com.yifulu.market.infrastructure.json;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.types.BusinessException;
@@ -14,13 +16,19 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-class RecordJsonCodecUnitTest {
+class StrictJacksonJsonCodecUnitTest {
 
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
 
-    record SampleDto(String name, int count, boolean active, Instant at, DeliveryMethod method, Set<String> tags) {}
+    record SampleDto(String name, int count, boolean active, Instant at, DeliveryMethod method, Set<String> tags) {
+        public boolean isHelperMethodIgnored() {
+            return true;
+        }
+    }
 
     record WithUnsupportedGeneric(Optional<String> opt) {}
+
+    record NullableDto(String a, String b) {}
 
     @Test
     void encodesDeterministicallyAndRejectsFloatsNonStringKeysDepthAndUnsupportedTypes() {
@@ -48,6 +56,10 @@ class RecordJsonCodecUnitTest {
         Object deepAllowed = buildNestedList(64);
         assertEquals("[".repeat(64) + "]".repeat(64), codec.encode(deepAllowed));
         assertCode(CodecErrorCode.JSON_TOO_DEEP.code(), () -> codec.encode(buildNestedList(65)));
+
+        var omitting = codec.omittingNullFieldsFor(NullableDto.class);
+        assertEquals("{\"a\":\"only\"}", omitting.encode(new NullableDto("only", null)));
+        assertEquals("{\"a\":\"only\",\"b\":null}", codec.encode(new NullableDto("only", null)));
     }
 
     @Test
@@ -75,6 +87,16 @@ class RecordJsonCodecUnitTest {
     void enforcesStrictDecodeInvariantsAndSupportsSnapshotEvolutionAndReceipt() {
         assertCode(CodecErrorCode.JSON_INTEGER_REQUIRED.code(),
                 () -> codec.decode("{\"name\":\"x\",\"count\":1.5,\"active\":true}", SampleDto.class));
+        assertCode(CodecErrorCode.JSON_INTEGER_REQUIRED.code(),
+                () -> codec.decode("{\"name\":\"x\",\"count\":1.0,\"active\":true}", SampleDto.class));
+        assertCode(CodecErrorCode.JSON_INTEGER_REQUIRED.code(),
+                () -> codec.decode("{\"name\":\"x\",\"count\":\"7\",\"active\":true}", SampleDto.class));
+        assertCode(CodecErrorCode.JSON_EXPECTED_BOOLEAN.code(),
+                () -> codec.decode("{\"name\":\"x\",\"count\":1,\"active\":\"true\"}", SampleDto.class));
+        assertCode(CodecErrorCode.JSON_EXPECTED_BOOLEAN.code(),
+                () -> codec.decode("{\"name\":\"x\",\"count\":1,\"active\":1}", SampleDto.class));
+        assertCode(CodecErrorCode.JSON_EXPECTED_STRING.code(),
+                () -> codec.decode("{\"name\":123,\"count\":1,\"active\":true}", SampleDto.class));
         assertCode(CodecErrorCode.DUPLICATE_SET_VALUE.code(),
                 () -> codec.decode("{\"name\":\"x\",\"count\":1,\"active\":true,\"tags\":[\"a\",\"a\"]}",
                         SampleDto.class));
@@ -94,11 +116,14 @@ class RecordJsonCodecUnitTest {
         SampleDto snapshot = codec.decodeSnapshot(snapshotJson, SampleDto.class);
         assertEquals("current", snapshot.name());
         assertEquals(0, snapshot.count());
-        assertEquals(false, snapshot.active());
+        assertFalse(snapshot.active());
         assertNull(snapshot.method());
 
         SampleDto receipt = codec.decodeReceipt(snapshotJson, SampleDto.class);
         assertEquals(snapshot, receipt);
+
+        assertTrue(codec.strictObjectMapper().getFactory().isEnabled(
+                com.fasterxml.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION.mappedFeature()));
     }
 
     private static List<Object> buildNestedList(int depth) {

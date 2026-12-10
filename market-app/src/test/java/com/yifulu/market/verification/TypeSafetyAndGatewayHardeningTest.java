@@ -25,7 +25,7 @@ import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.http.PaymentCommandController;
@@ -56,7 +56,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TypeSafetyAndGatewayHardeningTest {
     private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
 
     @Test
     void trackingAdapterRejectsMalformedJsonAndInvalidTimestampsWithControlledBusinessException() {

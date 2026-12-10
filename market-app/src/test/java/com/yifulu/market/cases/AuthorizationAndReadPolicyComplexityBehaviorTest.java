@@ -21,7 +21,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -56,7 +56,7 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
 
     @Test
     void bindEnforcesLockOrderLastAdminGuardSubsetAuthorityAndDeduplication() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
         var lockOrder = new ArrayList<String>();
@@ -151,7 +151,7 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
 
     @Test
     void authorizeResourceEnforcesAntiEnumerationSceneListingAndSupplierRules() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
 

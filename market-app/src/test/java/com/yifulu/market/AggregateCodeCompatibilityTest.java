@@ -35,9 +35,8 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.Map;
-import java.nio.charset.StandardCharsets;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import java.time.Instant;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -104,17 +103,16 @@ class AggregateCodeCompatibilityTest {
     }
 
     @Test
-    void readsTheEncryptedCommandReceiptWrittenBy750b967() throws Exception {
-        var codec = new RecordJsonCodec();
-        var cipher = AggregateEnvelopeCipher.fromDerivedSecret("unit-test-750b967-only-never-a-live-key", codec, false);
-        try (var input = getClass().getResourceAsStream("/compat/750b967-command-receipt.json")) {
-            assertNotNull(input);
-            var envelope = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-            var plaintext = cipher.decrypt(AggregateTypes.name(CommandReceipt.class), "frozen-id", envelope);
-            var receipt = codec.decodeSnapshot(plaintext, CommandReceipt.class);
-            assertEquals("fixed-fingerprint", receipt.fingerprint());
-            assertSame(Cart.class, AggregateTypes.type(receipt.resultType()));
-            assertEquals("frozen-buyer", codec.decodeSnapshot(receipt.resultJson(), Cart.class).ownerId());
-        }
+    void commandReceiptSnapshotRoundTripsWithStrictJacksonCodec() {
+        var codec = new StrictJacksonJsonCodec();
+        var cart = new Cart("cart-frozen", 1L, "frozen-buyer", java.util.List.of());
+        var now = Instant.parse("2026-04-01T00:00:00Z");
+        var receipt = new CommandReceipt(
+                "frozen-id", 1L, "frozen-buyer", "cart.set", "fixed-fingerprint",
+                AggregateTypes.name(Cart.class), codec.encode(cart), now);
+        var restored = codec.decodeSnapshot(codec.encode(receipt), CommandReceipt.class);
+        assertEquals("fixed-fingerprint", restored.fingerprint());
+        assertSame(Cart.class, AggregateTypes.type(restored.resultType()));
+        assertEquals("frozen-buyer", codec.decodeSnapshot(restored.resultJson(), Cart.class).ownerId());
     }
 }

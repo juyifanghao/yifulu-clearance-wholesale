@@ -32,7 +32,7 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -77,11 +77,11 @@ class MerchantPayeeBackfillTest {
             CaseSupport support,
             AuthorizationCases authorization,
             MerchantOnboardingCases merchantCases,
-            RecordJsonCodec codec,
+            StrictJacksonJsonCodec codec,
             SecurityAdapter security) {}
 
     private static Harness harness(UnitOfWork uow, boolean narrowConstructor) {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
         var support = new CaseSupport(uow, codec, security, clock, Settings.local(), DiagnosticLogPort.NOOP);
@@ -232,7 +232,7 @@ class MerchantPayeeBackfillTest {
         // 2. 通过原生 Spring MVC 审批首家商家后重启 RuntimeWiring，验证收款户唯一占位持久生效 -> 409 UNIQUE_CLAIM_CONFLICT
         Path persistDir = tempDir.resolve("persist");
         Files.createDirectories(persistDir);
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var sharedStore = new MemoryUnitOfWork();
 
         String reviewerToken;
@@ -431,7 +431,7 @@ class MerchantPayeeBackfillTest {
         }
     }
 
-    private static String applyViaHttp(RuntimeWiring rt, RecordJsonCodec codec, String token, String legalName) {
+    private static String applyViaHttp(RuntimeWiring rt, StrictJacksonJsonCodec codec, String token, String legalName) {
         MockMvcApiDriver.ApiResponse evRes = postCmd(
                 rt, token, "evidence.upload",
                 new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"));

@@ -20,8 +20,7 @@ import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import com.yifulu.market.types.Codec;
@@ -51,18 +50,12 @@ public class MarketPersistenceConfig {
 
     @Bean
     Codec marketCodec() {
-        return new RecordJsonCodec();
+        return new StrictJacksonJsonCodec();
     }
 
     @Bean
     SecurityPort securityPort() {
         return new SecurityAdapter();
-    }
-
-    @Bean
-    AggregateEnvelopeCipher aggregateEnvelopeCipher(MarketEnvironment marketEnv, Codec codec) {
-        return AggregateEnvelopeCipher.fromEnvironment(
-                marketEnv.env(), marketEnv.live(), marketEnv.pickupSecret(), codec);
     }
 
     @Bean
@@ -78,7 +71,7 @@ public class MarketPersistenceConfig {
     @Bean
     CaseRuntime caseRuntime(
             CatalogUnitOfWork uow,
-            AggregateEnvelopeCipher envelopeCipher,
+            MarketEnvironment marketEnv,
             Codec codec,
             SecurityPort security,
             Clock clock,
@@ -91,7 +84,9 @@ public class MarketPersistenceConfig {
             ReviewRecordStore reviewRecordStore,
             UserSessionStore userSessionStore,
             UserRoleStore userRoleStore) {
-        MarketRuntimeConfig.verifyPiiPlaintextGate(uow, envelopeCipher, diagnosticLogPort);
+        boolean allowPlaintextRead = MarketRuntimeConfig.parseAllowPlaintextRead(
+                marketEnv.env(), marketEnv.live());
+        MarketRuntimeConfig.verifyPiiPlaintextGate(uow, allowPlaintextRead, diagnosticLogPort);
         return new DefaultCaseRuntime(
                 uow,
                 codec,

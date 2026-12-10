@@ -40,7 +40,7 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.Tier;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.types.BusinessException;
 import java.time.Clock;
 import java.time.Instant;
@@ -55,7 +55,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class LogisticsAdapterAndMapperTest {
     private static final Instant NOW = Instant.parse("2026-12-01T10:00:00Z");
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
 
     @Test
     void logisticsFactoryRejectsSimulatorInLiveModeAndFailsClosedWhenUnconfigured() {

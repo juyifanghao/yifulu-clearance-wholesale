@@ -8,14 +8,14 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BuyerTradeResponseTest {
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
     private final ReadContracts reads = new ReadContracts(codec);
 
     @Test

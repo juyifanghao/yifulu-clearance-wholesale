@@ -21,7 +21,7 @@ import com.yifulu.market.api.dto.identity.LogoutResponseDTO;
 import com.yifulu.market.api.dto.fulfillment.PickupCodeResponseDTO;
 import com.yifulu.market.app.spring.CommandOutcomeResponseBodyAdvice;
 import com.yifulu.market.cases.CommandExecutionOutcome;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.trigger.http.RequestContext;
 import com.yifulu.market.trigger.http.SampleTypedTestController;
 import com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter;
@@ -203,7 +203,7 @@ class CommandOutcomeResponseBodyAdviceTest {
                 new SampleTypedTestController(), new OutsideTriggerHttpController())
                 .setMessageConverters(
                         new ByteArrayHttpMessageConverter(),
-                        new StrictRecordJsonHttpMessageConverter(new RecordJsonCodec()))
+                        new StrictRecordJsonHttpMessageConverter(new StrictJacksonJsonCodec()))
                 .setControllerAdvice(new CommandOutcomeResponseBodyAdvice())
                 .build();
 

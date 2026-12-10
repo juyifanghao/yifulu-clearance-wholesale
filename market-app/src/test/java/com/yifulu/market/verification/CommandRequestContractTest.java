@@ -13,7 +13,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.CodedEnum;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.AggregateTypes;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.io.*;
@@ -200,7 +200,8 @@ class CommandRequestContractTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static MemoryUnitOfWork loadReplayStore(InputStream stream, RecordJsonCodec codec) throws IOException {
+    private static MemoryUnitOfWork loadReplayStore(InputStream stream, StrictJacksonJsonCodec codec)
+            throws IOException {
         var doc = (Map<String, Object>) codec.parse(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
         var db = new MemoryUnitOfWork();
         var aggregates = (List<Map<String, Object>>) doc.getOrDefault("aggregates", List.of());
@@ -219,7 +220,7 @@ class CommandRequestContractTest {
 
     @Test
     void replaysAllNineFrozenHttpRequestsFromE347345() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         MemoryUnitOfWork replayDb;
         try (var seed = resource("e347345-replay-store.json")) {
             replayDb = loadReplayStore(seed, codec);

@@ -23,7 +23,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -96,7 +96,7 @@ class CommerceCasesNarrowInterfaceTest {
 
     @Test
     void supplierCasesExecutesAndRejectsUnauthorizedActorWithNarrowStubsOnly() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         try (var uow = new MemoryUnitOfWork()) {
@@ -138,7 +138,7 @@ class CommerceCasesNarrowInterfaceTest {
 
     @Test
     void inventoryCasesAdjustsStockAndRejectsTakeAllReductionWithNarrowStubsOnly() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         try (var uow = new MemoryUnitOfWork()) {
@@ -197,7 +197,7 @@ class CommerceCasesNarrowInterfaceTest {
 
     @Test
     void decomposedListingLifecycleFlowsExecuteAndRejectExpiredClearanceWithoutCaseSupport() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         try (var uow = new MemoryUnitOfWork()) {

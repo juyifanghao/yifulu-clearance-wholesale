@@ -15,7 +15,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import java.time.Clock;
@@ -100,9 +100,10 @@ class JobLeaseFencingTest {
         var logA = new CapturingLogPort();
         try (var db = new MemoryUnitOfWork()) {
             var supportA = new CaseSupport(
-                    db, new RecordJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local(), logA);
+                    db, new StrictJacksonJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local(),
+                    logA);
             var supportB = new CaseSupport(
-                    db, new RecordJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local());
+                    db, new StrictJacksonJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local());
             var coordinatorA = new JobLeaseCoordinator(supportA, "instance-A");
             var coordinatorB = new JobLeaseCoordinator(supportB, "instance-B");
 
@@ -165,7 +166,7 @@ class JobLeaseFencingTest {
         var logA = new CapturingLogPort();
         try (var db = new MemoryUnitOfWork()) {
             var supportB = new CaseSupport(
-                    db, new RecordJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local());
+                    db, new StrictJacksonJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local());
             var coordinatorB = new JobLeaseCoordinator(supportB, "expire-B");
 
             // 预置 4 笔已超时的待支付订单及对应库存预占
@@ -213,7 +214,7 @@ class JobLeaseFencingTest {
             };
             var supportA = new CaseSupport(
                     hookedDbA,
-                    new RecordJsonCodec(),
+                    new StrictJacksonJsonCodec(),
                     new SecurityAdapter(TEST_PICKUP_SECRET),
                     clock,
                     Settings.local(),

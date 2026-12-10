@@ -36,7 +36,7 @@ import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -120,7 +120,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
 
     @Test
     void afterSalesCasesGuardRejectionsAndReturnRefundFlowsWorkWithoutCaseSupport() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
 
@@ -313,7 +313,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
 
     @Test
     void fulfillmentCasesGuardRejectionPickupRateLimitAndSupplierApiWorkWithoutCaseSupport() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
 

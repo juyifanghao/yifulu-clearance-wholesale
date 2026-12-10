@@ -51,7 +51,7 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.zaxxer.hikari.HikariConfig;
@@ -432,7 +432,7 @@ class MultiInstanceJobCoordinationMySqlIT {
         config.setPassword(password);
         config.setMaximumPoolSize(4);
         var pool = new HikariDataSource(config);
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var uow = RelationalEngineFactory.createUnitOfWork(pool, Map.of(
                 "LIVE_MODE", "false",
                 "STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2,

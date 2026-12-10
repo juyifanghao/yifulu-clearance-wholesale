@@ -40,7 +40,7 @@ import com.yifulu.market.api.dto.merchant.SupplierApiKeyResponseDTO;
 import com.yifulu.market.api.dto.fulfillment.SupplierReconciliationReportResponseDTO;
 import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.infrastructure.json.CodecErrorCode;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter;
 import com.yifulu.market.types.BusinessException;
 import java.io.ByteArrayInputStream;
@@ -62,7 +62,7 @@ import org.springframework.http.MediaType;
 
 public class StrictRecordJsonHttpMessageConverterTest {
 
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
     private final StrictRecordJsonHttpMessageConverter converter = new StrictRecordJsonHttpMessageConverter(codec);
 
     public enum PlainTestEnum {

@@ -1,13 +1,13 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HistoricalSnapshotTest {
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
 
     @Test
     void legacyClearancePreservesPartialDocumentsAndSelectsNestedFields() {
