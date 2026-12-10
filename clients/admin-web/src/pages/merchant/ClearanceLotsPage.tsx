@@ -1,45 +1,98 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
-  type AccessContext,
+  Alert,
+  Button,
+  Card,
+  Col,
+  Input,
+  Row,
+  Select,
+  Space,
+  Statistic,
+  Tabs,
+  Tag,
+  type TableProps,
+} from "antd";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { MerchantProductVisual } from "../../components/MerchantProductVisual";
+import {
   ANONYMOUS_ACCESS,
   canSeeSection,
   hasPermission,
+  type AccessContext,
 } from "../../domain/accessControl";
+import type { ClearanceLotEffectiveState } from "../../domain/clearanceValidity";
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { formatMoneyFromCents } from "../../domain/money";
+import {
+  flattenMerchantClearancePages,
+  formatMerchantClientError,
+  useAdjustMerchantInventoryMutation,
+  useMerchantClearanceLotsQuery,
+  useMerchantSceneCategoriesQuery,
+  useMerchantStorefrontQuery,
+  useMerchantSuppliersQuery,
+  useResubmitMerchantListingMutation,
+  useSuspendMerchantListingMutation,
+  type MerchantClearanceLotRecord,
+} from "../../queries/merchantQueries";
 import type { Product, ToastMessage } from "../../types";
-import type { ClearanceLotRecord } from "./api/merchantClearanceApi";
+import { formatCategory } from "../../utils/format";
 import { ClearanceCreateDrawer } from "./clearance/ClearanceCreateDrawer";
-import { ClearanceLotsTableSection } from "./clearance/ClearanceLotsTableSection";
-import { ClearanceLotsToolbarSection } from "./clearance/ClearanceLotsToolbarSection";
 import { ClearanceReviseDrawer } from "./clearance/ClearanceReviseDrawer";
-import { effectiveLotState, type LotTab } from "./clearance/clearanceHelpers";
+import {
+  conditionLabel,
+  effectiveLotState,
+  isLotExpired,
+  lotVisualProduct,
+  statusLabel,
+  type LotTab,
+} from "./clearance/clearanceHelpers";
 import {
   CLOSED_CLEARANCE_DRAWER,
   INITIAL_CLEARANCE_LOTS_FILTERS,
-  type ClearanceDrawerState,
-  type ClearanceLotsFilterState,
-  type ClearanceSaleModeFilter,
   computeClearanceInventorySummary,
   computeClearanceLotCounts,
   filterClearanceLots,
+  resolveAbnormalClearanceTab,
+  type ClearanceDrawerState,
+  type ClearanceLotsFilterState,
+  type ClearanceSaleModeFilter,
 } from "./clearance/clearanceLotsModel";
-import { useClearanceLotActions } from "./clearance/useClearanceLotActions";
-import { useClearanceLotsCatalog } from "./clearance/useClearanceLotsCatalog";
-import { useClearanceReferenceData } from "./clearance/useClearanceReferenceData";
+
+const LOT_STATE_TAG_COLOR: Readonly<
+  Record<
+    ClearanceLotEffectiveState,
+    "success" | "warning" | "error" | "default"
+  >
+> = {
+  PUBLISHED: "success",
+  PENDING_REVIEW: "warning",
+  REJECTED: "error",
+  EXPIRED: "error",
+  SUSPENDED: "default",
+};
 
 export interface ClearanceLotsPageProps {
+  liveUserId?: string;
   merchantId?: string;
   merchantState?: string;
-  products: Product[];
+  products?: Product[];
   access?: AccessContext;
   onRefreshProducts?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
-/** 商家工作台清仓批次管理主页面（瘦入口协调组件）。 */
+/**
+ * 商家工作台清仓批次管理主页面（ConsoleTableCard + Ant Design v6 Table/Tabs/Drawer/Form.List + TanStack Query）：
+ * 完整保留整批打包 `TAKE_ALL` / 按件拆卖 `PIECE` 模式、资产明细列表、成色瑕疵披露、凭证上传与审核流转。
+ */
 export function ClearanceLotsPage({
+  liveUserId,
   merchantId,
   merchantState,
-  products,
+  products = [],
   access = ANONYMOUS_ACCESS,
   onRefreshProducts,
   onNotify,
@@ -58,152 +111,623 @@ export function ClearanceLotsPage({
   const [drawer, setDrawer] = useState<ClearanceDrawerState>(
     CLOSED_CLEARANCE_DRAWER,
   );
+  const [lotNowMs, setLotNowMs] = useState<number>(() => Date.now());
 
-  // 切换商户时收起既有抽屉，防止跨商户误提交 (#320)
   useEffect(() => {
     setDrawer(CLOSED_CLEARANCE_DRAWER);
   }, [effectiveMerchantId]);
 
-  const reference = useClearanceReferenceData({
+  const lotsQuery = useMerchantClearanceLotsQuery(
+    liveUserId,
     effectiveMerchantId,
-    merchantState,
-  });
-
-  const catalog = useClearanceLotsCatalog({
+    { canReadInventory },
+  );
+  const categoriesQuery = useMerchantSceneCategoriesQuery(
+    liveUserId,
     effectiveMerchantId,
-    canReadInventory,
-    onNotify,
-  });
-
-  const openCreateDrawer = useCallback(() => {
-    setDrawer({ kind: "create" });
-  }, []);
-
-  const openReviseDrawer = useCallback((lot: ClearanceLotRecord) => {
-    setDrawer({ kind: "revise", lot });
-  }, []);
-
-  const closeDrawer = useCallback(() => {
-    setDrawer(CLOSED_CLEARANCE_DRAWER);
-  }, []);
-
-  const actions = useClearanceLotActions({
+    "CLEARANCE",
+  );
+  const storefrontQuery = useMerchantStorefrontQuery(
+    liveUserId,
     effectiveMerchantId,
-    canEdit,
-    updateLot: catalog.updateLot,
-    reload: catalog.reload,
-    onRefreshProducts,
-    onOpenRevise: openReviseDrawer,
-    onCloseDrawer: closeDrawer,
-    onNotify,
-  });
+    { merchantState },
+  );
+  const suppliersQuery = useMerchantSuppliersQuery(
+    liveUserId,
+    effectiveMerchantId,
+  );
+
+  const suspendMutation = useSuspendMerchantListingMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const resubmitMutation = useResubmitMerchantListingMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const restockMutation = useAdjustMerchantInventoryMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+
+  const lots = useMemo(
+    () => flattenMerchantClearancePages(lotsQuery.data?.pages),
+    [lotsQuery.data?.pages],
+  );
+
+  useEffect(() => {
+    setLotNowMs(Date.now());
+  }, [lots]);
+
+  const categoryOptions = useMemo(
+    () => categoriesQuery.data ?? [],
+    [categoriesQuery.data],
+  );
+  const approvedCategories = useMemo(
+    () => storefrontQuery.data?.categories ?? [],
+    [storefrontQuery.data?.categories],
+  );
+  const suppliers = useMemo(
+    () => suppliersQuery.data ?? [],
+    [suppliersQuery.data],
+  );
+
+  const categoryNameMap = useMemo(
+    () => new Map(categoryOptions.map((c) => [c.code, c.name])),
+    [categoryOptions],
+  );
+  const supplierNameMap = useMemo(
+    () => new Map(suppliers.map((s) => [s.id, s.name])),
+    [suppliers],
+  );
 
   const counts = useMemo(
-    () =>
-      computeClearanceLotCounts(
-        catalog.lots,
-        catalog.lotNowMs,
-        effectiveLotState,
-      ),
-    [catalog.lots, catalog.lotNowMs],
+    () => computeClearanceLotCounts(lots, lotNowMs, effectiveLotState),
+    [lots, lotNowMs],
   );
-
   const inventorySummary = useMemo(
-    () => computeClearanceInventorySummary(catalog.lots, canReadInventory),
-    [catalog.lots, canReadInventory],
+    () => computeClearanceInventorySummary(lots, canReadInventory),
+    [canReadInventory, lots],
   );
-
   const filtered = useMemo(
     () =>
-      filterClearanceLots(catalog.lots, filters, {
-        nowMs: catalog.lotNowMs,
-        categoryNameMap: reference.categoryNameMap,
-        supplierNameMap: reference.supplierNameMap,
+      filterClearanceLots(lots, filters, {
+        nowMs: lotNowMs,
+        categoryNameMap,
+        supplierNameMap,
         resolveState: effectiveLotState,
       }),
+    [categoryNameMap, filters, lotNowMs, lots, supplierNameMap],
+  );
+
+  const handleReload = useCallback(() => {
+    setLotNowMs(Date.now());
+    void lotsQuery.refetch();
+  }, [lotsQuery]);
+
+  const handleSuspend = useCallback(
+    async (lot: MerchantClearanceLotRecord) => {
+      if (!canEdit) {
+        onNotify("当前岗位无清仓批次下架权限", "warning");
+        return;
+      }
+      try {
+        const outcome = await suspendMutation.submitAsync({
+          listingId: lot.listingId,
+          reason: "商家下架调整清仓信息",
+        });
+        if (!outcome.executed) return;
+        await onRefreshProducts?.();
+        onNotify("清仓批次已下架", "success");
+      } catch (cause) {
+        onNotify(
+          formatMerchantClientError(cause, "下架清仓批次失败"),
+          "warning",
+        );
+      }
+    },
+    [canEdit, onNotify, onRefreshProducts, suspendMutation],
+  );
+
+  const handleResubmit = useCallback(
+    async (lot: MerchantClearanceLotRecord) => {
+      if (!canEdit) {
+        onNotify("当前岗位无清仓批次提审权限", "warning");
+        return;
+      }
+      try {
+        const outcome = await resubmitMutation.submitAsync({
+          listingId: lot.listingId,
+        });
+        if (!outcome.executed) return;
+        await onRefreshProducts?.();
+        onNotify("清仓批次已重新提交平台审核", "success");
+      } catch (cause) {
+        onNotify(formatMerchantClientError(cause, "重新提审失败"), "warning");
+      }
+    },
+    [canEdit, onNotify, onRefreshProducts, resubmitMutation],
+  );
+
+  const handleRestock = useCallback(
+    async (
+      lot: MerchantClearanceLotRecord,
+      quantity: number,
+      reason: string,
+    ) => {
+      const outcome = await restockMutation.submitAsync({
+        stockId: lot.stockId,
+        expectedVersion: lot.inventoryVersion,
+        delta: quantity,
+        reason,
+      });
+      if (!outcome.executed) return;
+      setDrawer(CLOSED_CLEARANCE_DRAWER);
+      await onRefreshProducts?.();
+      onNotify("已登记清仓实物返仓", "success");
+    },
+    [onNotify, onRefreshProducts, restockMutation],
+  );
+
+  const columns = useMemo<
+    NonNullable<TableProps<MerchantClearanceLotRecord>["columns"]>
+  >(
+    () => [
+      {
+        title: "清仓商品与资产明细",
+        key: "lot",
+        render: (_, lot) => {
+          const isDropship = lot.fulfillmentMode === "SUPPLIER_DROPSHIP";
+          const supplierName = lot.supplierId
+            ? (supplierNameMap.get(lot.supplierId) ?? "合作厂家")
+            : "合作厂家";
+          const assetSummary =
+            lot.assets.length > 0
+              ? lot.assets
+                  .slice(0, 2)
+                  .map((a) => `${a.name} × ${a.quantity}${a.unit}`)
+                  .join("、")
+              : "";
+          return (
+            <div className="flex min-w-0 items-center gap-3">
+              <MerchantProductVisual product={lotVisualProduct(lot)} />
+              <div className="min-w-0 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setDrawer({ kind: "revise", lot })}
+                  className="block max-w-64 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
+                >
+                  {lot.title}
+                </button>
+                <Space size={[4, 4]} wrap>
+                  <span className="text-caption text-ink-muted">
+                    {categoryNameMap.get(lot.category) ??
+                      formatCategory(lot.category)}{" "}
+                    ·{" "}
+                    {lot.saleMode === "TAKE_ALL"
+                      ? `含 ${lot.assets.length} 项物品`
+                      : `按${lot.assets[0]?.unit ?? "件"}售卖`}
+                  </span>
+                  {isDropship && (
+                    <Tag
+                      color="orange"
+                      variant="filled"
+                      className="m-0 text-2xs"
+                    >
+                      代发 · {supplierName}
+                    </Tag>
+                  )}
+                </Space>
+                {assetSummary && (
+                  <div className="max-w-64 truncate text-caption text-ink-secondary">
+                    明细：{assetSummary}
+                    {lot.assets.length > 2 ? ` 等 ${lot.assets.length} 项` : ""}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        title: "售卖方式",
+        key: "saleMode",
+        render: (_, lot) => (
+          <div className="space-y-1">
+            <Tag
+              color={lot.saleMode === "TAKE_ALL" ? "blue" : "default"}
+              variant="filled"
+              className="m-0 font-medium"
+            >
+              {lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"}
+            </Tag>
+            <div className="text-caption text-ink-muted">
+              {lot.negotiable ? "支持议价" : "一口价"}
+            </div>
+          </div>
+        ),
+      },
+      {
+        title: "价格",
+        key: "price",
+        render: (_, lot) => (
+          <div className="space-y-0.5">
+            <strong className="text-console font-semibold text-ink-primary">
+              {formatMoneyFromCents(lot.unitOrLotPriceCents)}
+            </strong>
+            <div className="text-caption text-ink-muted">
+              {lot.saleMode === "TAKE_ALL"
+                ? "整批总价"
+                : `每${lot.assets[0]?.unit ?? "件"}`}
+            </div>
+          </div>
+        ),
+      },
+      {
+        title: "可售 / 锁定待发",
+        key: "stock",
+        render: (_, lot) => {
+          const showStock = canReadInventory && lot.hasInventory;
+          if (!showStock) {
+            return (
+              <div className="space-y-0.5">
+                <div className="text-console text-ink-muted">—</div>
+                <div className="text-caption text-ink-muted">
+                  {canReadInventory ? "库存待同步" : "无库存权限"}
+                </div>
+              </div>
+            );
+          }
+          const available = Math.max(0, lot.onHand - lot.reserved);
+          return (
+            <div className="space-y-0.5">
+              <strong className="text-console font-semibold text-ink-primary">
+                可售 {available}
+              </strong>
+              <div className="text-caption text-ink-muted">
+                锁定 {lot.reserved} · 已售 {lot.sold}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        title: "成色与截止日",
+        key: "disclosure",
+        render: (_, lot) => {
+          const state = effectiveLotState(lot, lotNowMs);
+          return (
+            <div className="space-y-0.5">
+              <div className="text-console font-medium text-ink-primary">
+                {conditionLabel(lot.disclosure.condition)}
+              </div>
+              <div className="text-caption text-ink-muted">
+                截止 {formatShanghaiDate(lot.expiresAt) || "—"}
+                {isLotExpired(lot, lotNowMs) && state !== "EXPIRED"
+                  ? " · 已过截止日"
+                  : ""}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        title: "状态",
+        key: "status",
+        render: (_, lot) => {
+          const state = effectiveLotState(lot, lotNowMs);
+          return (
+            <div className="space-y-1">
+              <Tag
+                color={LOT_STATE_TAG_COLOR[state]}
+                variant="filled"
+                className="m-0 font-medium"
+              >
+                {statusLabel(state)}
+              </Tag>
+              {lot.reviewReason && (
+                <div className="max-w-44 truncate text-caption text-ink-muted">
+                  {lot.reviewReason}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        title: "操作",
+        key: "actions",
+        align: "right",
+        render: (_, lot) => (
+          <Space size={4} wrap>
+            <Button
+              size="small"
+              onClick={() => setDrawer({ kind: "revise", lot })}
+            >
+              编辑
+            </Button>
+            {lot.listingState === "PUBLISHED" && (
+              <Button
+                size="small"
+                danger
+                disabled={!canEdit || suspendMutation.isPending}
+                onClick={() => void handleSuspend(lot)}
+              >
+                下架
+              </Button>
+            )}
+            {(lot.listingState === "SUSPENDED" ||
+              lot.listingState === "REJECTED") && (
+              <Button
+                size="small"
+                disabled={!canEdit || resubmitMutation.isPending}
+                onClick={() => void handleResubmit(lot)}
+              >
+                重新提审
+              </Button>
+            )}
+          </Space>
+        ),
+      },
+    ],
     [
-      catalog.lots,
-      filters,
-      catalog.lotNowMs,
-      reference.categoryNameMap,
-      reference.supplierNameMap,
+      canEdit,
+      canReadInventory,
+      categoryNameMap,
+      handleResubmit,
+      handleSuspend,
+      lotNowMs,
+      resubmitMutation.isPending,
+      supplierNameMap,
+      suspendMutation.isPending,
     ],
   );
 
-  const handleSelectTab = useCallback((tab: LotTab) => {
-    setFilters((prev) => ({ ...prev, tab }));
-  }, []);
-
-  const handleQueryChange = useCallback((query: string) => {
-    setFilters((prev) => ({ ...prev, query }));
-  }, []);
-
-  const handleSaleModeChange = useCallback(
-    (saleModeFilter: ClearanceSaleModeFilter) => {
-      setFilters((prev) => ({ ...prev, saleModeFilter }));
-    },
-    [],
-  );
-
-  const handleResetFilters = useCallback(() => {
-    setFilters((prev) => ({ ...prev, query: "", saleModeFilter: "ALL" }));
-  }, []);
-
   const editingLot = drawer.kind === "revise" ? drawer.lot : null;
+  const abnormalTotal = counts.expired + counts.suspended + counts.rejected;
 
   return (
-    <div className="supplier-list-page clearance-lots-page">
-      <ClearanceLotsToolbarSection
-        loading={catalog.loading}
-        canCreate={canCreate}
-        isMerchantActive={isMerchantActive}
-        canReadInventory={canReadInventory}
-        loadError={catalog.loadError}
-        counts={counts}
-        inventorySummary={inventorySummary}
-        filters={filters}
-        onReload={() => void catalog.reload()}
-        onOpenCreate={openCreateDrawer}
-        onSelectTab={handleSelectTab}
-        onQueryChange={handleQueryChange}
-        onSaleModeChange={handleSaleModeChange}
-        onResetFilters={handleResetFilters}
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">
+            清仓批次管理
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            管理尾货按件销售与整批打包买断批次、资产明细披露与截止有效期
+          </p>
+        </div>
+        <Space size={8} wrap>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={lotsQuery.isFetching}
+            onClick={handleReload}
+          >
+            刷新
+          </Button>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!canCreate || !isMerchantActive}
+            title={
+              !canCreate
+                ? "当前岗位无发布清仓批次权限"
+                : !isMerchantActive
+                  ? "店铺激活后即可发布清仓商品"
+                  : undefined
+            }
+            onClick={() => setDrawer({ kind: "create" })}
+          >
+            发布清仓批次
+          </Button>
+        </Space>
+      </div>
 
-      <ClearanceLotsTableSection
-        tab={filters.tab}
-        counts={counts}
-        lotsCount={catalog.lots.length}
-        filtered={filtered}
-        lotNowMs={catalog.lotNowMs}
-        loading={catalog.loading}
-        loadingMore={catalog.loadingMore}
-        loadError={catalog.loadError}
-        nextCursor={catalog.nextCursor}
-        canReadInventory={canReadInventory}
-        canEdit={canEdit}
-        busyLotId={actions.busyLotId}
-        categoryNameMap={reference.categoryNameMap}
-        supplierNameMap={reference.supplierNameMap}
-        onTabChange={handleSelectTab}
-        onReload={() => void catalog.reload()}
-        onLoadMore={() => void catalog.handleLoadMore()}
-        onEditLot={openReviseDrawer}
-        onSuspendLot={(lot) => void actions.handleSuspend(lot, false)}
-        onResubmitLot={(lot) => void actions.handleResubmit(lot)}
+      <Row gutter={[12, 12]}>
+        <Col xs={12} sm={8} xl={4}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => setFilters((prev) => ({ ...prev, tab: "all" }))}
+            className={[
+              "cursor-pointer border transition",
+              filters.tab === "all"
+                ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                : "border-line shadow-2xs",
+            ].join(" ")}
+          >
+            <Statistic
+              title={<span className="text-caption text-ink-muted">全部清仓批次</span>}
+              value={lotsQuery.isError ? "—" : counts.all}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} xl={5}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() =>
+              setFilters((prev) => ({ ...prev, tab: "published" }))
+            }
+            className={[
+              "cursor-pointer border transition",
+              filters.tab === "published"
+                ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                : "border-line shadow-2xs",
+            ].join(" ")}
+          >
+            <Statistic
+              title={<span className="text-caption text-ink-muted">在售中</span>}
+              value={lotsQuery.isError ? "—" : counts.published}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} xl={5}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => setFilters((prev) => ({ ...prev, tab: "pending" }))}
+            className={[
+              "cursor-pointer border transition",
+              filters.tab === "pending"
+                ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                : "border-line shadow-2xs",
+            ].join(" ")}
+          >
+            <Statistic
+              title={<span className="text-caption text-ink-muted">待平台审核</span>}
+              value={lotsQuery.isError ? "—" : counts.pending}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={12} xl={5}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() =>
+              setFilters((prev) => ({
+                ...prev,
+                tab: resolveAbnormalClearanceTab(counts),
+              }))
+            }
+            className={[
+              "cursor-pointer border transition",
+              filters.tab === "expired" ||
+              filters.tab === "suspended" ||
+              filters.tab === "rejected"
+                ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                : "border-line shadow-2xs",
+            ].join(" ")}
+          >
+            <Statistic
+              title={
+                <span className="text-caption text-ink-muted">
+                  已过期 / 下架 / 驳回
+                </span>
+              }
+              value={lotsQuery.isError ? "—" : abnormalTotal}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} xl={5}>
+          <Card size="small" className="border-line shadow-2xs">
+            <Statistic
+              title={<span className="text-caption text-ink-muted">当前可售库存</span>}
+              value={
+                lotsQuery.isError || !inventorySummary.anyInventoryKnown
+                  ? "—"
+                  : inventorySummary.totalAvailableUnits
+              }
+              suffix={
+                !canReadInventory ? (
+                  <span className="text-caption text-ink-muted">无库存权限</span>
+                ) : undefined
+              }
+            />
+          </Card>
+        </Col>
+      </Row>
+
+      <ConsoleTableCard<MerchantClearanceLotRecord>
+        header={
+          <Tabs
+            activeKey={filters.tab}
+            onChange={(key) =>
+              setFilters((prev) => ({ ...prev, tab: key as LotTab }))
+            }
+            className="-mb-px"
+            items={[
+              { key: "all", label: `全部 (${counts.all})` },
+              { key: "published", label: `在售 (${counts.published})` },
+              { key: "expired", label: `已过期 (${counts.expired})` },
+              { key: "pending", label: `待审核 (${counts.pending})` },
+              { key: "suspended", label: `已下架 (${counts.suspended})` },
+              { key: "rejected", label: `已驳回 (${counts.rejected})` },
+            ]}
+          />
+        }
+        toolbar={
+          <>
+            <Input.Search
+              allowClear
+              value={filters.query}
+              onChange={(e) =>
+                setFilters((prev) => ({ ...prev, query: e.target.value }))
+              }
+              placeholder="搜索清仓标题 / 物品名称 / 代发厂家"
+              aria-label="搜索清仓批次"
+              className="w-72"
+            />
+            <Select<ClearanceSaleModeFilter>
+              value={filters.saleModeFilter}
+              aria-label="售卖模式筛选"
+              className="w-40"
+              onChange={(val) =>
+                setFilters((prev) => ({ ...prev, saleModeFilter: val }))
+              }
+              options={[
+                { value: "ALL", label: "全部售卖方式" },
+                { value: "PIECE", label: "按件销售" },
+                { value: "TAKE_ALL", label: "整批打包" },
+              ]}
+            />
+            {(filters.query || filters.saleModeFilter !== "ALL") && (
+              <Button
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    query: "",
+                    saleModeFilter: "ALL",
+                  }))
+                }
+              >
+                重置筛选
+              </Button>
+            )}
+          </>
+        }
+        banner={
+          lotsQuery.isError ? (
+            <Alert
+              type="error"
+              showIcon
+              title="清仓批次目录读取失败"
+              description={formatMerchantClientError(
+                lotsQuery.error,
+                "请检查网络连接后重试",
+              )}
+              action={
+                <Button size="small" onClick={handleReload}>
+                  重新加载
+                </Button>
+              }
+            />
+          ) : undefined
+        }
+        columns={columns}
+        dataSource={filtered}
+        rowKey="lotId"
+        loading={lotsQuery.isPending}
+        hasMore={Boolean(lotsQuery.hasNextPage)}
+        loadingMore={lotsQuery.isFetchingNextPage}
+        onLoadMore={() => void lotsQuery.fetchNextPage()}
+        loadedSummary={`已加载 ${lots.length} 个清仓批次（当前筛选 ${filtered.length} 条）`}
+        loadMoreText="加载更多清仓批次"
+        emptyTitle="暂无清仓批次记录"
+        emptyDescription="点击右上角「发布清仓批次」可创建按件销售或整批打包清仓批次"
       />
 
       {drawer.kind === "create" && (
         <ClearanceCreateDrawer
+          liveUserId={liveUserId}
           merchantId={effectiveMerchantId}
-          categoryOptions={reference.categoryOptions}
-          approvedCategories={reference.approvedCategories}
-          suppliers={reference.suppliers}
+          categoryOptions={categoryOptions}
+          approvedCategories={approvedCategories}
+          suppliers={suppliers}
           canCreate={canCreate && isMerchantActive}
-          onClose={closeDrawer}
+          onClose={() => setDrawer(CLOSED_CLEARANCE_DRAWER)}
           onCreated={async () => {
-            closeDrawer();
-            await catalog.reload();
+            setDrawer(CLOSED_CLEARANCE_DRAWER);
             await onRefreshProducts?.();
             onNotify("清仓批次已发布并提交平台审核", "success");
           }}
@@ -212,24 +736,24 @@ export function ClearanceLotsPage({
 
       {editingLot && (
         <ClearanceReviseDrawer
+          liveUserId={liveUserId}
           lot={editingLot}
-          suppliers={reference.suppliers}
+          suppliers={suppliers}
           canEdit={canEdit}
           canReadInventory={canReadInventory}
           onRestock={
             isMerchantActive && canAdjustInventory
               ? (quantity, reason) =>
-                  actions.handleRestock(editingLot, quantity, reason)
+                  handleRestock(editingLot, quantity, reason)
               : undefined
           }
-          onClose={closeDrawer}
+          onClose={() => setDrawer(CLOSED_CLEARANCE_DRAWER)}
           onResubmit={async () => {
-            await actions.handleResubmit(editingLot);
-            closeDrawer();
+            await handleResubmit(editingLot);
+            setDrawer(CLOSED_CLEARANCE_DRAWER);
           }}
           onRevised={async (autoSuspended) => {
-            closeDrawer();
-            await catalog.reload();
+            setDrawer(CLOSED_CLEARANCE_DRAWER);
             await onRefreshProducts?.();
             onNotify(
               autoSuspended

@@ -1,12 +1,19 @@
+import { useMemo } from "react";
+import { ArrowRightOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Empty, Row, Table, Tag, type TableProps } from "antd";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
+import { CopyId } from "../../../components/primitives";
 import {
   resolveDashboardOrderVisualProduct,
   type MerchantStockAlertState,
 } from "../../../domain/merchantStockAlert";
-import { getOrderStatusTone, isOrderToShip } from "../../../domain/orderModel";
-import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
-import { CopyId, EmptyState, Icon } from "../../../components/ui";
+import { formatMoneyYuan } from "../../../domain/money";
+import {
+  isOrderToShip,
+  resolveOrderStatusCode,
+} from "../../../domain/orderModel";
 import type { Order, Product, Quote, Section } from "../../../types";
-import { price } from "../shared";
 
 export interface MerchantDashboardBottomPanelsProps {
   products: Product[];
@@ -17,12 +24,13 @@ export interface MerchantDashboardBottomPanelsProps {
   canOrders: boolean;
   canQuotes: boolean;
   canInventory: boolean;
+  ordersLoading?: boolean;
   loadingMoreProducts: boolean;
   onLoadMoreProducts?: () => void;
   onNavigate: (section: Section) => void;
 }
 
-/** 商家经营看板底部三栏面板：最近订单、待处理询价与库存预警。 */
+/** 商家经营看板底部三栏面板：最近订单（Antd Table）、待处理询价与库存预警。 */
 export function MerchantDashboardBottomPanels({
   products,
   orders,
@@ -32,198 +40,290 @@ export function MerchantDashboardBottomPanels({
   canOrders,
   canQuotes,
   canInventory,
+  ordersLoading = false,
   loadingMoreProducts,
   onLoadMoreProducts,
   onNavigate,
 }: MerchantDashboardBottomPanelsProps) {
-  return (
-    <div className="dashboard-bottom-grid">
-      <section className="supplier-dashboard-panel recent-orders-panel">
-        <div className="dashboard-panel-head">
-          <h2>最近订单</h2>
-          <button
-            type="button"
+  const orderColumns = useMemo<NonNullable<TableProps<Order>["columns"]>>(
+    () => [
+      {
+        title: "订单编号",
+        dataIndex: "id",
+        key: "id",
+        render: (id: string) => <CopyId id={id} />,
+      },
+      {
+        title: "商品信息",
+        key: "item",
+        render: (_, order) => (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <MerchantProductVisual
+              product={resolveDashboardOrderVisualProduct(order, products)}
+            />
+            <div className="min-w-0">
+              <div className="max-w-48 truncate text-console font-semibold text-ink-primary">
+                {order.item}
+              </div>
+              <div className="truncate text-caption text-ink-muted">
+                {order.buyer}
+              </div>
+            </div>
+          </div>
+        ),
+      },
+      {
+        title: "金额",
+        dataIndex: "amount",
+        key: "amount",
+        align: "right",
+        render: (amount: number) => (
+          <strong className="font-semibold text-ink-primary">
+            {formatMoneyYuan(amount)}
+          </strong>
+        ),
+      },
+      {
+        title: "状态",
+        key: "status",
+        render: (_, order) => (
+          <ConsoleStatusTag
+            domain="order"
+            code={resolveOrderStatusCode(order)}
+            labelOverride={order.status}
+          />
+        ),
+      },
+      {
+        title: "操作",
+        key: "action",
+        align: "right",
+        render: (_, order) => (
+          <Button
+            type="link"
+            size="small"
             disabled={!canOrders}
-            title={canOrders ? undefined : "当前岗位无订单访问权限"}
             onClick={() => onNavigate("orders")}
           >
-            全部订单 <Icon name="chevron" size={14} />
-          </button>
-        </div>
-        <div className="dashboard-mini-table">
-          <div className="dashboard-mini-head">
-            <span>订单编号</span>
-            <span>商品信息</span>
-            <span>金额</span>
-            <span>状态</span>
-            <span>操作</span>
-          </div>
-          {orders.slice(0, 5).map((order) => (
-            <div className="dashboard-mini-row" key={order.id}>
-              <span>
-                <CopyId id={order.id} />
-              </span>
-              <span>
-                <MerchantProductVisual
-                  product={resolveDashboardOrderVisualProduct(order, products)}
+            {isOrderToShip(order) ? "去发货" : "查看"}
+          </Button>
+        ),
+      },
+    ],
+    [canOrders, onNavigate, products],
+  );
+
+  return (
+    <Row gutter={[16, 16]}>
+      <Col xs={24} xl={12}>
+        <Card
+          title="最近订单"
+          className="h-full border-line shadow-card"
+          extra={
+            <Button
+              type="link"
+              size="small"
+              disabled={!canOrders}
+              title={canOrders ? undefined : "当前岗位无订单访问权限"}
+              onClick={() => onNavigate("orders")}
+            >
+              全部订单 <ArrowRightOutlined />
+            </Button>
+          }
+        >
+          <Table<Order>
+            columns={orderColumns}
+            dataSource={orders.slice(0, 5)}
+            rowKey="id"
+            size="small"
+            loading={ordersLoading}
+            pagination={false}
+            scroll={{ x: "max-content" }}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    <div className="space-y-1 py-1">
+                      <div className="text-console font-medium text-ink-secondary">
+                        {canOrders ? "暂无订单" : "无订单读取权限"}
+                      </div>
+                      <div className="text-dense text-ink-muted">
+                        {canOrders
+                          ? "订单生成后会展示在这里"
+                          : "当前岗位未授权读取订单列表"}
+                      </div>
+                    </div>
+                  }
                 />
-                <span>
-                  <b>{order.item}</b>
-                  <small>{order.buyer}</small>
-                </span>
-              </span>
-              <b>{price(order.amount)}</b>
-              <span>
-                <i
-                  className={`supplier-status-pill tone-${getOrderStatusTone(order)}`}
-                >
-                  {order.status}
-                </i>
-              </span>
-              <button
-                type="button"
-                disabled={!canOrders}
-                onClick={() => onNavigate("orders")}
-              >
-                {isOrderToShip(order) ? "去发货" : "查看"}
-              </button>
-            </div>
-          ))}
-          {orders.length === 0 && (
-            <EmptyState
-              title={canOrders ? "暂无订单" : "无订单读取权限"}
-              desc={
-                canOrders
-                  ? "订单生成后会展示在这里"
-                  : "当前岗位未授权读取订单列表"
-              }
-            />
-          )}
-        </div>
-      </section>
-      <section className="supplier-dashboard-panel dashboard-quotes-panel">
-        <div className="dashboard-panel-head">
-          <h2>
-            待处理询价 <em>({pendingQuoteCount})</em>
-          </h2>
-          <button
-            type="button"
-            disabled={!canQuotes}
-            title={canQuotes ? undefined : "当前岗位无询盘访问权限"}
-            onClick={() => onNavigate("quotes")}
-          >
-            全部询盘 <Icon name="chevron" size={14} />
-          </button>
-        </div>
-        <div className="dashboard-quote-list">
-          {pendingQuotes.slice(0, 4).map((quote) => (
-            <button
-              type="button"
-              key={quote.id}
+              ),
+            }}
+          />
+        </Card>
+      </Col>
+
+      <Col xs={24} md={12} xl={6}>
+        <Card
+          title={`待处理询价 (${pendingQuoteCount})`}
+          className="h-full border-line shadow-card"
+          extra={
+            <Button
+              type="link"
+              size="small"
               disabled={!canQuotes}
+              title={canQuotes ? undefined : "当前岗位无询盘访问权限"}
               onClick={() => onNavigate("quotes")}
             >
-              <span>
-                <b>{quote.product}</b>
-                <small>{quote.buyer}</small>
-              </span>
-              <span>
-                <small>截止</small>
-                <b>{quote.expires}</b>
-              </span>
-              <em>去报价</em>
-            </button>
-          ))}
-          {pendingQuotes.length === 0 && (
-            <EmptyState
-              title={canQuotes ? "暂无待处理询价" : "无询盘读取权限"}
-              desc={
-                canQuotes
-                  ? "新的客户询价会显示在这里"
-                  : "当前岗位未授权读取客户询盘"
+              全部询盘 <ArrowRightOutlined />
+            </Button>
+          }
+        >
+          {pendingQuotes.length > 0 ? (
+            <div className="space-y-2.5">
+              {pendingQuotes.slice(0, 4).map((quote) => (
+                <button
+                  type="button"
+                  key={quote.id}
+                  disabled={!canQuotes}
+                  onClick={() => onNavigate("quotes")}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-line bg-canvas-subtle px-3 py-2.5 text-left transition hover:border-brand-merchant-border hover:bg-brand-merchant-soft disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-console font-semibold text-ink-primary">
+                      {quote.product}
+                    </div>
+                    <div className="mt-0.5 truncate text-caption text-ink-muted">
+                      {quote.buyer} · 截止 {quote.expires}
+                    </div>
+                  </div>
+                  <Tag color="orange" variant="filled" className="m-0 shrink-0">
+                    去报价
+                  </Tag>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <div className="space-y-1 py-1">
+                  <div className="text-console font-medium text-ink-secondary">
+                    {canQuotes ? "暂无待处理询价" : "无询盘读取权限"}
+                  </div>
+                  <div className="text-dense text-ink-muted">
+                    {canQuotes
+                      ? "新的客户询价会显示在这里"
+                      : "当前岗位未授权读取客户询盘"}
+                  </div>
+                </div>
               }
             />
           )}
-        </div>
-      </section>
-      <section className="supplier-dashboard-panel stock-alert-panel">
-        <div className="dashboard-panel-head">
-          <h2>库存预警 ({stockAlert.headerCount})</h2>
-          <button
-            type="button"
-            disabled={!canInventory}
-            title={canInventory ? undefined : "当前岗位无库存访问权限"}
-            onClick={() => onNavigate("inventory")}
-          >
-            库存明细 <Icon name="chevron" size={14} />
-          </button>
-        </div>
-        <div className="dashboard-stock-list">
-          {stockAlert.items.map((product) => (
-            <button
-              type="button"
-              key={product.id}
+        </Card>
+      </Col>
+
+      <Col xs={24} md={12} xl={6}>
+        <Card
+          title={`库存预警 (${stockAlert.headerCount})`}
+          className="h-full border-line shadow-card"
+          extra={
+            <Button
+              type="link"
+              size="small"
               disabled={!canInventory}
+              title={canInventory ? undefined : "当前岗位无库存访问权限"}
               onClick={() => onNavigate("inventory")}
             >
-              <MerchantProductVisual product={product} />
-              <span>
-                <b>{product.title}</b>
-                <small>
-                  当前可售 <em>{product.stock.toLocaleString()}</em>{" "}
-                  {product.unit ?? "件"}
-                </small>
-              </span>
-              <strong>补货</strong>
-            </button>
-          ))}
-          {stockAlert.kind === "list" && stockAlert.desc && (
-            <div className="dashboard-stock-more">
-              <small>{stockAlert.desc}</small>
-              {stockAlert.primaryAction === "load_more" && onLoadMoreProducts && (
+              库存明细 <ArrowRightOutlined />
+            </Button>
+          }
+        >
+          {stockAlert.items.length > 0 ? (
+            <div className="space-y-2.5">
+              {stockAlert.items.map((product) => (
                 <button
                   type="button"
-                  className="btn btn-secondary btn-xs"
-                  disabled={loadingMoreProducts}
-                  onClick={onLoadMoreProducts}
-                >
-                  {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
-                </button>
-              )}
-            </div>
-          )}
-          {stockAlert.kind !== "list" && stockAlert.primaryAction === null && (
-            <EmptyState title={stockAlert.title} desc={stockAlert.desc} />
-          )}
-          {stockAlert.kind !== "list" && stockAlert.primaryAction !== null && (
-            <div className="empty-state">
-              <div className="empty-illustration">
-                <Icon name="box" size={28} strokeWidth={1.5} />
-              </div>
-              <b>{stockAlert.title}</b>
-              <span>{stockAlert.desc}</span>
-              {stockAlert.primaryAction === "load_more" && onLoadMoreProducts ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  disabled={loadingMoreProducts}
-                  onClick={onLoadMoreProducts}
-                >
-                  {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
+                  key={product.id}
+                  disabled={!canInventory}
                   onClick={() => onNavigate("inventory")}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-left transition hover:border-brand-merchant-border hover:bg-brand-merchant-soft disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  前往库存明细
+                  <MerchantProductVisual product={product} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-console font-semibold text-ink-primary">
+                      {product.title}
+                    </div>
+                    <div className="mt-0.5 text-caption text-ink-muted">
+                      当前可售{" "}
+                      <strong className="text-status-danger">
+                        {product.stock.toLocaleString()}
+                      </strong>{" "}
+                      {product.unit ?? "件"}
+                    </div>
+                  </div>
+                  <Tag color="warning" variant="filled" className="m-0 shrink-0">
+                    补货
+                  </Tag>
                 </button>
+              ))}
+              {stockAlert.kind === "list" && stockAlert.desc && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-line px-3 py-2 text-caption text-ink-muted">
+                  <span>{stockAlert.desc}</span>
+                  {stockAlert.primaryAction === "load_more" &&
+                    onLoadMoreProducts && (
+                      <Button
+                        size="small"
+                        loading={loadingMoreProducts}
+                        onClick={onLoadMoreProducts}
+                      >
+                        {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
+                      </Button>
+                    )}
+                </div>
               )}
             </div>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <div className="space-y-1.5 py-1">
+                  <div className="text-console font-medium text-ink-secondary">
+                    {stockAlert.title}
+                  </div>
+                  {stockAlert.desc && (
+                    <div className="text-dense text-ink-muted">
+                      {stockAlert.desc}
+                    </div>
+                  )}
+                  {stockAlert.primaryAction !== null && (
+                    <div className="pt-1">
+                      {stockAlert.primaryAction === "load_more" &&
+                      onLoadMoreProducts ? (
+                        <Button
+                          size="small"
+                          loading={loadingMoreProducts}
+                          onClick={onLoadMoreProducts}
+                        >
+                          {loadingMoreProducts
+                            ? "正在加载…"
+                            : "立即加载更多商品"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="small"
+                          onClick={() => onNavigate("inventory")}
+                        >
+                          前往库存明细
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              }
+            />
           )}
-        </div>
-      </section>
-    </div>
+        </Card>
+      </Col>
+    </Row>
   );
 }

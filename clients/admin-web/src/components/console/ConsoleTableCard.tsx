@@ -6,9 +6,11 @@ export interface ConsoleTableCardProps<RecordType extends object> {
   toolbar?: ReactNode;
   toolbarExtra?: ReactNode;
   banner?: ReactNode;
+  selectionBar?: ReactNode;
   columns: TableProps<RecordType>["columns"];
   dataSource: readonly RecordType[];
   rowKey: TableProps<RecordType>["rowKey"];
+  rowSelection?: TableProps<RecordType>["rowSelection"];
   loading?: boolean;
   size?: TableProps<RecordType>["size"];
   pagination?: TableProps<RecordType>["pagination"];
@@ -25,16 +27,18 @@ export interface ConsoleTableCardProps<RecordType extends object> {
 /**
  * 统一后台筛选栏 + Ant Design v6 Table 薄封装原语：
  * - 默认开启 `scroll={{ x: "max-content" }}`，根治 1366×768 高密度列挤压折行；
- * - 内置游标分页“加载更多”底栏、受控分页与统一空态。
+ * - 内置批量选择操作栏、游标分页“加载更多”底栏、受控分页与统一空态。
  */
 export function ConsoleTableCard<RecordType extends object>({
   header,
   toolbar,
   toolbarExtra,
   banner,
+  selectionBar,
   columns,
   dataSource,
   rowKey,
+  rowSelection,
   loading = false,
   size = "middle",
   pagination = false,
@@ -50,7 +54,7 @@ export function ConsoleTableCard<RecordType extends object>({
   return (
     <section
       className={[
-        "rounded-xl border border-line bg-surface shadow-card overflow-hidden",
+        "overflow-hidden rounded-xl border border-line bg-surface shadow-card",
         className,
       ]
         .filter(Boolean)
@@ -62,8 +66,16 @@ export function ConsoleTableCard<RecordType extends object>({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-canvas-subtle px-4 py-3">
           <div className="flex flex-wrap items-center gap-2.5">{toolbar}</div>
           {toolbarExtra && (
-            <div className="flex flex-wrap items-center gap-2">{toolbarExtra}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              {toolbarExtra}
+            </div>
           )}
+        </div>
+      )}
+
+      {selectionBar && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand-merchant-border bg-brand-merchant-soft px-4 py-2 text-dense">
+          {selectionBar}
         </div>
       )}
 
@@ -73,6 +85,7 @@ export function ConsoleTableCard<RecordType extends object>({
         columns={columns}
         dataSource={[...dataSource]}
         rowKey={rowKey}
+        rowSelection={rowSelection}
         loading={loading}
         size={size}
         pagination={pagination}

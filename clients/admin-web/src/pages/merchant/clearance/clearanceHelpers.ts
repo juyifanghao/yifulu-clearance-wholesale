@@ -9,7 +9,7 @@ import {
   type ClearanceLotEffectiveState,
 } from "../../../domain/clearanceValidity";
 import type { Product, Quote } from "../../../types";
-import type { ClearanceLotRecord } from "../api/merchantClearanceApi";
+import type { MerchantClearanceLotRecord as ClearanceLotRecord } from "../../../queries/merchantQueries";
 
 export type LotTab =
   | "all"

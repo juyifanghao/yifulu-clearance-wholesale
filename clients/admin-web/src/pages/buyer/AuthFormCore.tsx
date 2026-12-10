@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import { ThunderboltOutlined } from "@ant-design/icons";
+import { Alert, Button, Form, Input, Segmented, Space, Tag } from "antd";
+import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvider";
 import { api } from "../../services/api";
 import type { HealthStatus, LiveUser } from "../../types";
 import { translateStorefrontError } from "../storefront/storefrontApi";
-import { SfIcon } from "../storefront/StorefrontIcons";
 
-const DEMO_QUICK_LOGINS: Array<{ login: string; role: string }> = [
+const DEMO_QUICK_LOGINS: ReadonlyArray<{ login: string; role: string }> = [
   { login: "demo_buyer_shop", role: "门店买家" },
   { login: "demo_buyer_personal", role: "个体买家" },
   { login: "demo_seller_self", role: "自营卖家" },
@@ -71,6 +73,12 @@ export function isWeakPassword(raw: string): boolean {
   return /^[a-z]+$/.test(lower) && isCyclicStepOne(lower, 97, 26);
 }
 
+interface AuthAntdFormValues {
+  login: string;
+  password: string;
+  confirmPassword?: string;
+}
+
 export function AuthFormCore({
   initialMode = "login",
   headingContext = "storefront",
@@ -84,23 +92,14 @@ export function AuthFormCore({
   onLoggedIn: (user: LiveUser, registered?: boolean) => void;
   onGoStorefront?: () => void;
 }) {
+  const [form] = Form.useForm<AuthAntdFormValues>();
   const [mode, setMode] = useState<"login" | "register">(initialMode);
-  const [creds, setCreds] = useState({
-    login: "",
-    password: "",
-    confirmPassword: "",
-  });
-  const [visibility, setVisibility] = useState({
-    password: false,
-    confirm: false,
-  });
   const [submitMode, setSubmitMode] = useState<"idle" | "form" | "instant">(
     "idle",
   );
   const [error, setError] = useState("");
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [showQuickAccounts, setShowQuickAccounts] = useState(false);
-  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   const busy = submitMode === "form";
   const instantBusy = submitMode === "instant";
@@ -128,6 +127,7 @@ export function AuthFormCore({
   }, []);
 
   const isDemoEnv = health?.liveMode === false;
+  const watchedLogin = Form.useWatch("login", form) ?? "";
 
   const switchMode = (next: "login" | "register") => {
     if (next === "register" && !registrationAllowed) return;
@@ -149,9 +149,22 @@ export function AuthFormCore({
     }
   };
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const normalized = creds.login.trim().toLowerCase();
+  const handleSubmit = async () => {
+    const vals = form.getFieldsValue();
+    const rawLogin = vals.login ?? "";
+    const password = vals.password ?? "";
+    const confirmPassword = vals.confirmPassword ?? "";
+    const normalized = rawLogin.trim().toLowerCase();
+
+    if (!normalized) {
+      setError("请输入会员账号");
+      return;
+    }
+    if (!password) {
+      setError("请输入登录密码");
+      return;
+    }
+
     if (effectiveMode === "register") {
       const isAlwaysReserved =
         normalized.startsWith("wx_") || normalized.startsWith("deleted_");
@@ -172,33 +185,34 @@ export function AuthFormCore({
         );
         return;
       }
-      if (creds.password.length < 12) {
+      if (password.length < 12) {
         setError("密码请至少设置 12 位字符");
         return;
       }
-      if (creds.password.length > 200) {
+      if (password.length > 200) {
         setError("密码不能为空且长度不能超过 200 位");
         return;
       }
-      if (isWeakPassword(creds.password)) {
+      if (isWeakPassword(password)) {
         setError(
           "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度",
         );
         return;
       }
-      if (creds.password !== creds.confirmPassword) {
+      if (password !== confirmPassword) {
         setError("两次输入的密码不一致，请核对后再试");
         return;
       }
     }
+
     setError("");
     setSubmitMode("form");
     try {
       if (effectiveMode === "register") {
-        await api.register(normalized, creds.password);
+        await api.register(normalized, password);
         onLoggedIn(await api.me(), true);
       } else {
-        await api.login(normalized, creds.password);
+        await api.login(normalized, password);
         onLoggedIn(await api.me(), false);
       }
     } catch (cause) {
@@ -216,225 +230,180 @@ export function AuthFormCore({
   };
 
   return (
-    <div className="sf-auth-card-inner">
-      <div className="sf-auth-brand">
-        <span className="sf-brand-mark">易</span>
-        <div>
-          <strong>易富路 · 源头批发清仓网</strong>
-          <small>
-            {headingContext === "storefront"
-              ? "企业集采 · 门店进货 · 尾货清仓"
-              : "卖家中心与平台运营工作台"}
-          </small>
+    <ConsoleThemeProvider surface="merchant">
+      <div className="space-y-4">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-merchant text-base font-bold text-white shadow-xs">
+            易
+          </span>
+          <div>
+            <strong className="block text-base font-bold text-ink-primary">
+              易富路 · 源头批发清仓网
+            </strong>
+            <span className="text-caption text-ink-muted">
+              {headingContext === "storefront"
+                ? "企业集采 · 门店进货 · 尾货清仓"
+                : "卖家中心与平台运营工作台"}
+            </span>
+          </div>
         </div>
-      </div>
 
-      {isDemoEnv && registrationAllowed && headingContext === "storefront" && (
-        <button
-          type="button"
-          className="sf-demo-instant-btn"
-          disabled={busy || instantBusy}
-          onClick={() => void handleInstantDemoBuyer()}
-        >
-          <SfIcon name="spark" size={16} />
-          <span>
-            {instantBusy ? "正在创建体验买家号…" : "一键生成体验买家号并登录"}
-          </span>
-        </button>
-      )}
-
-      <div
-        className="sf-auth-tabs"
-        role="tablist"
-        aria-label={registrationAllowed ? "登录与注册切换" : "会员登录"}
-        style={registrationAllowed ? undefined : { gridTemplateColumns: "1fr" }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={effectiveMode === "login"}
-          className={effectiveMode === "login" ? "is-active" : ""}
-          onClick={() => switchMode("login")}
-        >
-          会员登录
-        </button>
-        {registrationAllowed && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveMode === "register"}
-            className={effectiveMode === "register" ? "is-active" : ""}
-            onClick={() => switchMode("register")}
+        {isDemoEnv && registrationAllowed && headingContext === "storefront" && (
+          <Button
+            block
+            icon={<ThunderboltOutlined />}
+            disabled={busy}
+            loading={instantBusy}
+            onClick={() => void handleInstantDemoBuyer()}
           >
-            免费注册
-          </button>
+            {instantBusy
+              ? "正在创建体验买家号…"
+              : "一键生成体验买家号并登录"}
+          </Button>
         )}
-      </div>
 
-      <form className="sf-auth-form" onSubmit={handleSubmit}>
-        <label className="sf-auth-field">
-          <span>账号名</span>
-          <input
-            type="text"
-            value={creds.login}
-            maxLength={80}
-            onChange={(e) => {
-              setCreds((prev) => ({ ...prev, login: e.target.value }));
-              setError("");
-            }}
-            autoComplete="username"
-            required
-            placeholder={
-              effectiveMode === "register"
-                ? "请设置 3~80 位字母、数字、_ . - 账号"
-                : "请输入会员账号"
-            }
+        {registrationAllowed ? (
+          <Segmented<"login" | "register">
+            block
+            value={effectiveMode}
+            aria-label="登录与注册切换"
+            options={[
+              { label: "会员登录", value: "login" },
+              { label: "免费注册", value: "register" },
+            ]}
+            onChange={(val) => switchMode(val)}
           />
-        </label>
+        ) : (
+          <div className="rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-center text-console font-semibold text-ink-primary">
+            会员登录
+          </div>
+        )}
 
-        <label className="sf-auth-field">
-          <span>
-            {effectiveMode === "register"
-              ? "设置登录密码（12位以上）"
-              : "登录密码"}
-          </span>
-          <div className="sf-pwd-input-wrap">
-            <input
-              ref={passwordInputRef}
-              type={visibility.password ? "text" : "password"}
-              value={creds.password}
+        <Form<AuthAntdFormValues>
+          form={form}
+          layout="vertical"
+          initialValues={{ login: "", password: "", confirmPassword: "" }}
+          onValuesChange={() => setError("")}
+          onFinish={() => void handleSubmit()}
+        >
+          <Form.Item name="login" label="账号名" required>
+            <Input
+              maxLength={80}
+              autoComplete="username"
+              aria-label="账号名"
+              placeholder={
+                effectiveMode === "register"
+                  ? "请设置 3~80 位字母、数字、_ . - 账号"
+                  : "请输入会员账号"
+              }
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="password"
+            label={
+              effectiveMode === "register"
+                ? "设置登录密码（12位以上）"
+                : "登录密码"
+            }
+            required
+          >
+            <Input.Password
               maxLength={200}
-              onChange={(e) => {
-                setCreds((prev) => ({ ...prev, password: e.target.value }));
-                setError("");
-              }}
               autoComplete={
                 effectiveMode === "register"
                   ? "new-password"
                   : "current-password"
               }
-              required
+              aria-label="登录密码"
               placeholder={
                 effectiveMode === "register"
                   ? "请输入至少 12 位密码"
                   : "请输入登录密码"
               }
             />
-            <button
-              type="button"
-              className="sf-pwd-eye-btn"
-              onClick={() =>
-                setVisibility((prev) => ({ ...prev, password: !prev.password }))
-              }
-              aria-label={visibility.password ? "隐藏密码" : "显示密码"}
-            >
-              <SfIcon name={visibility.password ? "eyeOff" : "eye"} size={17} />
-            </button>
-          </div>
-        </label>
+          </Form.Item>
 
-        {effectiveMode === "register" && (
-          <label className="sf-auth-field">
-            <span>确认登录密码</span>
-            <div className="sf-pwd-input-wrap">
-              <input
-                type={visibility.confirm ? "text" : "password"}
-                value={creds.confirmPassword}
+          {effectiveMode === "register" && (
+            <Form.Item
+              name="confirmPassword"
+              label="确认登录密码"
+              required
+            >
+              <Input.Password
                 maxLength={200}
-                onChange={(e) => {
-                  setCreds((prev) => ({
-                    ...prev,
-                    confirmPassword: e.target.value,
-                  }));
-                  setError("");
-                }}
                 autoComplete="new-password"
-                required
+                aria-label="确认登录密码"
                 placeholder="请再次输入密码"
               />
-              <button
-                type="button"
-                className="sf-pwd-eye-btn"
-                onClick={() =>
-                  setVisibility((prev) => ({ ...prev, confirm: !prev.confirm }))
-                }
-                aria-label={visibility.confirm ? "隐藏确认密码" : "显示确认密码"}
-              >
-                <SfIcon
-                  name={visibility.confirm ? "eyeOff" : "eye"}
-                  size={17}
-                />
-              </button>
-            </div>
-          </label>
-        )}
+            </Form.Item>
+          )}
 
-        {error && <div className="sf-inline-alert">{error}</div>}
-
-        <button
-          type="submit"
-          className="sf-btn sf-btn-primary sf-btn-block sf-auth-submit"
-          disabled={busy || instantBusy}
-        >
-          {busy
-            ? effectiveMode === "register"
-              ? "正在注册…"
-              : "正在登录…"
-            : effectiveMode === "register"
-              ? "立即免费注册"
-              : "立即登录"}
-        </button>
-      </form>
-
-      {!registrationAllowed && (
-        <div className="sf-inline-notice" role="status">
-          当前仅开放内部工作台登录，内部员工账号请联系管理员开通
-        </div>
-      )}
-
-      {isDemoEnv && effectiveMode === "login" && (
-        <div className="sf-demo-quick-box">
-          <button
-            type="button"
-            className="sf-demo-quick-toggle"
-            onClick={() => setShowQuickAccounts((prev) => !prev)}
-          >
-            <span>演示角色账号快捷填入</span>
-            <span>{showQuickAccounts ? "收起 ▴" : "展开 ▾"}</span>
-          </button>
-          {showQuickAccounts && (
-            <div className="sf-demo-quick-chips">
-              {DEMO_QUICK_LOGINS.map((item) => (
-                <button
-                  key={item.login}
-                  type="button"
-                  className={`sf-demo-account-chip ${creds.login === item.login ? "is-active" : ""}`}
-                  onClick={() => {
-                    setCreds((prev) => ({ ...prev, login: item.login }));
-                    setError("");
-                    passwordInputRef.current?.focus();
-                  }}
-                >
-                  <b>{item.role}</b>
-                  <small>{item.login}</small>
-                </button>
-              ))}
+          {error && (
+            <div className="mb-3">
+              <Alert type="error" showIcon title={error} />
             </div>
           )}
-        </div>
-      )}
 
-      {onGoStorefront && (
-        <div className="sf-auth-foot-link">
-          <button
-            type="button"
-            className="sf-link-btn"
-            onClick={onGoStorefront}
+          <Button
+            type="primary"
+            htmlType="submit"
+            block
+            size="large"
+            disabled={instantBusy}
+            loading={busy}
           >
-            返回源头批发与清仓采购商城 &gt;
-          </button>
-        </div>
-      )}
-    </div>
+            {effectiveMode === "register" ? "立即免费注册" : "立即登录"}
+          </Button>
+        </Form>
+
+        {!registrationAllowed && (
+          <Alert
+            type="info"
+            showIcon
+            title="当前仅开放内部工作台登录，内部员工账号请联系管理员开通"
+          />
+        )}
+
+        {isDemoEnv && effectiveMode === "login" && (
+          <div className="rounded-lg border border-line bg-canvas-subtle p-3">
+            <Button
+              type="link"
+              size="small"
+              className="h-auto w-full justify-between p-0 text-dense"
+              onClick={() => setShowQuickAccounts((prev) => !prev)}
+            >
+              <span>演示角色账号快捷填入</span>
+              <span>{showQuickAccounts ? "收起 ▴" : "展开 ▾"}</span>
+            </Button>
+            {showQuickAccounts && (
+              <Space size={[6, 6]} wrap className="mt-2.5">
+                {DEMO_QUICK_LOGINS.map((item) => (
+                  <Tag
+                    key={item.login}
+                    color={watchedLogin === item.login ? "orange" : "default"}
+                    className="m-0 cursor-pointer select-none px-2 py-1"
+                    onClick={() => {
+                      form.setFieldsValue({ login: item.login });
+                      setError("");
+                    }}
+                  >
+                    <strong>{item.role}</strong> · {item.login}
+                  </Tag>
+                ))}
+              </Space>
+            )}
+          </div>
+        )}
+
+        {onGoStorefront && (
+          <div className="text-center">
+            <Button type="link" size="small" onClick={onGoStorefront}>
+              返回源头批发与清仓采购商城 &gt;
+            </Button>
+          </div>
+        )}
+      </div>
+    </ConsoleThemeProvider>
   );
 }

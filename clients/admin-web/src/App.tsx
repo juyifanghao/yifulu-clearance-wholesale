@@ -13,11 +13,9 @@ import {
   resolveWorkspaceIdentity,
   resolveWorkspaceSwitchDecision,
 } from "./app/AppWorkspaceHelpers";
-import { MerchantWorkspaceContent } from "./app/MerchantWorkspaceContent";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
 import {
   ConsoleThemeProvider,
-  MerchantDashboardPage,
   SupplierPortalPage,
   WorkspaceLoadingFallback,
 } from "./app/workspaceLazyPages";
@@ -36,6 +34,11 @@ import type { LiveUser, PlatformSection, Workspace } from "./types";
 const PlatformWorkspaceContent = lazy(() =>
   import("./app/PlatformWorkspaceContent").then((m) => ({
     default: m.PlatformWorkspaceContent,
+  })),
+);
+const MerchantWorkspaceContent = lazy(() =>
+  import("./app/MerchantWorkspaceContent").then((m) => ({
+    default: m.MerchantWorkspaceContent,
   })),
 );
 const StorefrontApp = lazy(() =>
@@ -309,17 +312,6 @@ function AppConsoleShell() {
                     onUpdateQuote={updateQuote} onUpdateOrder={updateOrder} onUpdateMerchant={updateMerchant}
                     onUpdateProduct={updateProduct} onReplaceMerchantProducts={replaceMerchantProducts}
                     onShopSaved={setShopInfo} onNotify={notify}
-                    renderDashboardPage={(onNavigate) => (
-                      <MerchantDashboardPage
-                        products={merchantProducts} orders={orderList} quotes={quoteList} afterSales={afterSalesList}
-                        summary={dashboardSummary?.scope === "merchant" && dashboardSummary.merchantId === identity.merchantId ? dashboardSummary : null}
-                        access={access} userName={identity.userName} merchantName={identity.merchantName}
-                        hasMoreProducts={Boolean(nextCursors.products)} loadingMoreProducts={loadingMoreKey === "products"}
-                        onLoadMoreProducts={() => void handleLoadMoreResource("products")}
-                        windowValue={dashboardWindow} onWindowChange={setDashboardWindow}
-                        onRefresh={retryWorkspaceLoad} onNavigate={onNavigate}
-                      />
-                    )}
                   />
                 )}
               />

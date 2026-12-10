@@ -1,14 +1,15 @@
 import { SHANGHAI_TIME_ZONE } from "../../../domain/dateTime";
 import { centsToYuan } from "../../../domain/money";
-import { type AccessContext, hasPermission } from "../../../domain/accessControl";
+import {
+  type AccessContext,
+  canSeeSection,
+  hasPermission,
+} from "../../../domain/accessControl";
 import {
   resolveMerchantStockAlertState,
   type MerchantStockAlertState,
 } from "../../../domain/merchantStockAlert";
-import {
-  isOrderAwaitingShipment,
-} from "../../../domain/orderModel";
-import { canSeeSection } from "../../../components/ui";
+import { isOrderAwaitingShipment } from "../../../domain/orderModel";
 import { dashboardSales } from "../../dashboardSales";
 import type {
   AfterSalesItem,

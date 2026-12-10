@@ -1,18 +1,42 @@
-import { parseYuanToCents } from "../../../domain/money";
 import { useMemo, useState } from "react";
-import { CopyId, EmptyState, Icon } from "../../../components/ui";
-import { formatMerchantError } from "../merchantApi";
 import {
-  createMerchantMixedPolicy,
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Drawer,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Segmented,
+  Tag,
+} from "antd";
+import { CopyId } from "../../../components/primitives";
+import { parseYuanToCents } from "../../../domain/money";
+import {
+  UNIT_MAX_LENGTH,
+  saveRecentCustomUnit,
+} from "../../../domain/unitDictionary";
+import {
+  formatMerchantClientError,
+  useCreateMixedBatchPolicyMutation,
   type MerchantMixedPolicy,
   type MerchantWholesaleDetail,
-} from "../api/merchantWholesaleApi";
-import { UNIT_MAX_LENGTH, saveRecentCustomUnit } from "../../../domain/unitDictionary";
-import { SupplierDrawer } from "../shared";
+} from "../../../queries/merchantQueries";
 import { UnitFieldAssist } from "../shared/UnitFieldAssist";
 import { WHOLESALE_UNIT_PILLS, formatMixedPolicySummary } from "./offerHelpers";
 
+interface MixedPolicyFormValues {
+  thresholdType: "QUANTITY" | "AMOUNT";
+  minimumQty: number | null;
+  minimumAmountYuan: string;
+  quantityUnit: string;
+  waiveSkuMinimum: boolean;
+}
+
 export function MixedBatchPolicyDrawer({
+  liveUserId,
   merchantId,
   policies,
   offerDetails,
@@ -21,28 +45,26 @@ export function MixedBatchPolicyDrawer({
   onPublishWithPolicy,
   onClose,
 }: {
+  liveUserId?: string;
   merchantId: string;
   policies: MerchantMixedPolicy[];
   offerDetails: Map<string, MerchantWholesaleDetail>;
   canCreate: boolean;
-  onPolicyCreated: (policy: MerchantMixedPolicy) => void;
+  onPolicyCreated?: (policy: MerchantMixedPolicy) => void;
   onPublishWithPolicy: (policyId: string) => void;
   onClose: () => void;
 }) {
-  const [thresholdType, setThresholdType] = useState<"QUANTITY" | "AMOUNT">(
-    "QUANTITY",
-  );
-  const [minimumInput, setMinimumInput] = useState("20");
-  const [quantityUnit, setQuantityUnit] = useState("箱");
-  const [waiveSkuMinimum, setWaiveSkuMinimum] = useState(true);
-  const [creating, setCreating] = useState(false);
+  const [form] = Form.useForm<MixedPolicyFormValues>();
   const [error, setError] = useState("");
 
-  const dirty =
-    thresholdType !== "QUANTITY" ||
-    minimumInput !== "20" ||
-    quantityUnit !== "箱" ||
-    !waiveSkuMinimum;
+  const thresholdType =
+    Form.useWatch("thresholdType", form) ?? "QUANTITY";
+  const quantityUnit = Form.useWatch("quantityUnit", form) ?? "箱";
+
+  const createPolicyMutation = useCreateMixedBatchPolicyMutation(
+    liveUserId,
+    merchantId,
+  );
 
   const boundCountMap = useMemo(() => {
     const counts = new Map<string, number>();
@@ -57,25 +79,26 @@ export function MixedBatchPolicyDrawer({
     return counts;
   }, [offerDetails]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (values: MixedPolicyFormValues) => {
     if (!canCreate) {
       setError("当前岗位无创建混批规则权限或店铺尚未激活");
       return;
     }
+
     let minimumValue = 0;
-    if (thresholdType === "QUANTITY") {
-      const parsed = Number(minimumInput);
+    if (values.thresholdType === "QUANTITY") {
+      const parsed = Number(values.minimumQty);
       if (!Number.isInteger(parsed) || parsed < 2) {
         setError("按件数混批的最低总数量须为大于等于 2 的整数");
         return;
       }
-      if (!quantityUnit.trim()) {
+      if (!values.quantityUnit?.trim()) {
         setError("请选择或填写混批统一计价单位（如：箱、件）");
         return;
       }
       minimumValue = parsed;
     } else {
-      const cents = parseYuanToCents(minimumInput);
+      const cents = parseYuanToCents(values.minimumAmountYuan);
       if (cents === null || cents <= 0) {
         setError("按金额混批的最低货款金额须大于 0 元");
         return;
@@ -84,217 +107,222 @@ export function MixedBatchPolicyDrawer({
     }
 
     setError("");
-    setCreating(true);
     try {
-      const created = await createMerchantMixedPolicy({
+      const outcome = await createPolicyMutation.submitAsync({
         merchantId,
-        thresholdType,
+        thresholdType: values.thresholdType,
         minimum: minimumValue,
-        waiveSkuMinimum,
+        waiveSkuMinimum: Boolean(values.waiveSkuMinimum),
         quantityUnit:
-          thresholdType === "QUANTITY" ? quantityUnit.trim() : "",
+          values.thresholdType === "QUANTITY"
+            ? values.quantityUnit.trim()
+            : "",
       });
-      onPolicyCreated(created);
-      setMinimumInput(thresholdType === "QUANTITY" ? "20" : "1000");
+      if (!outcome.executed) return;
+      onPolicyCreated?.(outcome.data);
+      form.setFieldsValue({
+        minimumQty: 20,
+        minimumAmountYuan: "1000",
+      });
     } catch (cause) {
-      setError(formatMerchantError(cause, "创建同店混批规则失败"));
-    } finally {
-      setCreating(false);
+      setError(formatMerchantClientError(cause, "创建同店混批规则失败"));
     }
   };
 
   return (
-    <SupplierDrawer
+    <Drawer
+      open
+      size="large"
       title="同店混批规则设置"
-      dirty={dirty}
-      busy={creating}
-      onClose={onClose}
-      className="quote-editor-drawer mixed-policy-drawer"
+      onClose={() => !createPolicyMutation.isPending && onClose()}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            disabled={createPolicyMutation.isPending}
+            onClick={onClose}
+          >
+            关闭
+          </Button>
+        </div>
+      }
     >
-      <div className="quote-editor-scroll">
-        <div className="quote-editor-section">
-          <div className="quote-tier-heading">
-            <b>新建混批规则组</b>
-          </div>
-
-          <div className="quote-mode-options">
-            <label>
-              <input
-                type="radio"
-                checked={thresholdType === "QUANTITY"}
-                onChange={() => {
-                  setThresholdType("QUANTITY");
-                  setMinimumInput("20");
-                }}
+      <div className="space-y-4">
+        <Card
+          size="small"
+          title="新建混批规则组"
+          className="border-line shadow-2xs"
+        >
+          <Form<MixedPolicyFormValues>
+            form={form}
+            layout="vertical"
+            initialValues={{
+              thresholdType: "QUANTITY",
+              minimumQty: 20,
+              minimumAmountYuan: "1000",
+              quantityUnit: "箱",
+              waiveSkuMinimum: true,
+            }}
+            onFinish={(vals) => void handleSubmit(vals)}
+          >
+            <Form.Item name="thresholdType" label="混批门槛计算方式">
+              <Segmented<"QUANTITY" | "AMOUNT">
+                block
+                options={[
+                  { label: "按混批最低总件数", value: "QUANTITY" },
+                  { label: "按混批最低总金额", value: "AMOUNT" },
+                ]}
               />
-              <i />
-              <span>按混批最低总件数</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                checked={thresholdType === "AMOUNT"}
-                onChange={() => {
-                  setThresholdType("AMOUNT");
-                  setMinimumInput("1000");
-                }}
-              />
-              <i />
-              <span>按混批最低总金额</span>
-            </label>
-          </div>
+            </Form.Item>
 
-          <div className="quote-field-grid">
             {thresholdType === "QUANTITY" ? (
-              <>
-                <label className="supplier-form-field">
-                  <span>
-                    混批最低总数量 <em>*</em>
-                  </span>
-                  <div className="supplier-suffix-input">
-                    <input
-                      value={minimumInput}
-                      inputMode="numeric"
-                      onChange={(e) => setMinimumInput(e.target.value)}
-                      aria-label="混批最低总数量"
-                    />
-                    <i>{quantityUnit || "件"}</i>
-                  </div>
-                </label>
-                <div className="supplier-form-field">
-                  <span>
-                    统一计价单位 <em>*</em>
-                  </span>
-                  <input
-                    value={quantityUnit}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Form.Item
+                  name="minimumQty"
+                  label="混批最低总数量"
+                  required
+                >
+                  <InputNumber
+                    min={2}
+                    step={1}
+                    precision={0}
+                    className="w-full"
+                    aria-label="混批最低总数量"
+                    suffix={quantityUnit || "件"}
+                  />
+                </Form.Item>
+
+                <Form.Item
+                  name="quantityUnit"
+                  label="统一计价单位"
+                  required
+                >
+                  <Input
                     maxLength={UNIT_MAX_LENGTH}
-                    onChange={(e) => setQuantityUnit(e.target.value)}
+                    aria-label="混批计价单位"
+                    placeholder="须与关联商品计价单位完全一致"
                     onBlur={() => {
-                      if (quantityUnit.trim()) {
+                      const cur = form.getFieldValue("quantityUnit");
+                      if (typeof cur === "string" && cur.trim()) {
                         saveRecentCustomUnit(
-                          quantityUnit,
+                          cur,
                           "wholesale",
                           WHOLESALE_UNIT_PILLS,
                         );
                       }
                     }}
-                    placeholder="点击下方标签或输入（须与关联商品计价单位完全一致）"
-                    aria-label="混批计价单位"
                   />
+                </Form.Item>
+
+                <div className="-mt-2 sm:col-span-2">
                   <UnitFieldAssist
                     value={quantityUnit}
                     builtInUnits={WHOLESALE_UNIT_PILLS}
                     storageScope="wholesale"
-                    onSelectUnit={setQuantityUnit}
-                    extraHint="支持任意自定义单位（≤30字符），请确保与参与本混批规则的各商品计价单位写法完全一致（如 kg 与 公斤 不可混用）。"
+                    onSelectUnit={(nextUnit) =>
+                      form.setFieldsValue({ quantityUnit: nextUnit })
+                    }
+                    extraHint="支持任意自定义单位（≤30字符），请确保与参与本混批规则的各商品计价单位写法完全一致。"
                   />
                 </div>
-              </>
+              </div>
             ) : (
-              <label className="supplier-form-field supplier-field-span-2">
-                <span>
-                  混批最低货款总金额（元，不含运费） <em>*</em>
-                </span>
-                <div className="supplier-prefix-input">
-                  <i>¥</i>
-                  <input
-                    value={minimumInput}
-                    inputMode="decimal"
-                    onChange={(e) => setMinimumInput(e.target.value)}
-                    placeholder="例如：1000"
-                    aria-label="混批最低总金额"
-                  />
-                </div>
-              </label>
+              <Form.Item
+                name="minimumAmountYuan"
+                label="混批最低货款总金额（元，不含运费）"
+                required
+              >
+                <Input
+                  prefix="¥"
+                  inputMode="decimal"
+                  placeholder="例如：1000"
+                  aria-label="混批最低总金额"
+                />
+              </Form.Item>
             )}
-          </div>
 
-          <label className="merchant-check-chip merchant-inline-toggle">
-            <input
-              type="checkbox"
-              checked={waiveSkuMinimum}
-              onChange={(e) => setWaiveSkuMinimum(e.target.checked)}
-            />
-            <span>达标后免单款起批限制</span>
-          </label>
+            <Form.Item name="waiveSkuMinimum" valuePropName="checked">
+              <Checkbox>达标后免单款起批限制</Checkbox>
+            </Form.Item>
 
-          <div className="merchant-action-pair">
-            <button
-              type="button"
-              className="supplier-primary-button"
-              disabled={!canCreate || creating}
-              onClick={() => void handleSubmit()}
+            {error && (
+              <div className="mb-3">
+                <Alert type="error" showIcon title={error} />
+              </div>
+            )}
+
+            <Button
+              type="primary"
+              htmlType="submit"
+              disabled={!canCreate}
+              loading={createPolicyMutation.isPending}
             >
-              {creating ? "保存中…" : "保存新增混批规则"}
-            </button>
-          </div>
-        </div>
+              保存新增混批规则
+            </Button>
+          </Form>
+        </Card>
 
-        <div className="quote-editor-section">
-          <div className="quote-tier-heading">
-            <b>已启用混批规则 ({policies.length})</b>
-          </div>
+        <Card
+          size="small"
+          title={`已启用混批规则 (${policies.length})`}
+          className="border-line shadow-2xs"
+        >
           {policies.length === 0 ? (
-            <EmptyState
-              title="暂未配置同店混批规则"
-              desc="在上方创建按总件数或按总金额混批规则后，发布同款多规格商品时可直接选用"
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <div className="space-y-1 py-1">
+                  <div className="text-console font-medium text-ink-secondary">
+                    暂未配置同店混批规则
+                  </div>
+                  <div className="text-dense text-ink-muted">
+                    在上方创建按总件数或按总金额混批规则后，发布同款多规格商品时可直接选用
+                  </div>
+                </div>
+              }
             />
           ) : (
-            <div className="mixed-policy-list">
+            <div className="space-y-2.5">
               {policies.map((policy) => {
                 const boundCount = boundCountMap.get(policy.id) ?? 0;
                 return (
-                  <div className="mixed-policy-card" key={policy.id}>
-                    <div>
-                      <div className="mixed-policy-title">
-                        <b>{formatMixedPolicySummary(policy)}</b>
-                        <i
-                          className={`supplier-status-pill tone-${
-                            policy.enabled ? "green" : "gray"
-                          }`}
+                  <div
+                    key={policy.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas-subtle px-3.5 py-2.5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-console font-semibold text-ink-primary">
+                          {formatMixedPolicySummary(policy)}
+                        </strong>
+                        <Tag
+                          color={policy.enabled ? "success" : "default"}
+                          variant="filled"
+                          className="m-0"
                         >
                           {policy.enabled ? "生效中" : "已停用"}
-                        </i>
+                        </Tag>
                       </div>
-                      <small>
+                      <div className="text-caption text-ink-muted">
                         规则编号 <CopyId id={policy.id} /> · 当前已关联{" "}
-                        {boundCount} 款商品
-                      </small>
+                        <strong>{boundCount}</strong> 款商品
+                      </div>
                     </div>
+
                     {canCreate && policy.enabled && (
-                      <button
-                        type="button"
-                        className="supplier-outline-button supplier-btn-xs"
+                      <Button
+                        size="small"
                         onClick={() => onPublishWithPolicy(policy.id)}
                       >
                         用此规则批量发品
-                      </button>
+                      </Button>
                     )}
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
-
-        {error && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            {error}
-          </div>
-        )}
+        </Card>
       </div>
-
-      <div className="supplier-drawer-footer">
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={creating}
-          onClick={onClose}
-        >
-          关闭
-        </button>
-      </div>
-    </SupplierDrawer>
+    </Drawer>
   );
 }

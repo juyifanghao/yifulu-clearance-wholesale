@@ -11,7 +11,7 @@ import type { GalleryImageItem } from "../ProductGalleryUploader";
 import type {
   MerchantMixedPolicy,
   MerchantWholesaleDetail,
-} from "../api/merchantWholesaleApi";
+} from "../../../queries/merchantQueries";
 import {
   makeBatchRow,
   makeIdempotencyKey,

@@ -1,3 +1,4 @@
+import { formatDateTimeInput } from "../../../domain/dateTime";
 import { parseYuanToCents } from "../../../domain/money";
 import type {
   ClearanceLotAssetLine,
@@ -7,7 +8,6 @@ import type {
 } from "../../../generated/contracts";
 import type { SupplierItem } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import { formatDateTimeInput } from "../shared";
 import { STANDARD_OWNERSHIP_DECLARATION } from "./clearanceHelpers";
 
 export interface BundleAssetDraft {
@@ -43,28 +43,6 @@ export interface ClearanceCreateFormState {
   images: GalleryImageItem[];
 }
 
-export type ClearanceCreateFormAction =
-  | { type: "SET_FIELD"; patch: Partial<ClearanceCreateFormState> }
-  | {
-      type: "SET_FULFILLMENT_MODE";
-      mode: FulfillmentMode;
-      suppliers: SupplierItem[];
-    }
-  | { type: "TOGGLE_DELIVERY"; method: DeliveryMethod }
-  | { type: "APPLY_EXPIRY_PRESET"; days: number }
-  | { type: "SET_EXPIRES_AT"; value: string }
-  | { type: "SELECT_CONDITION"; code: string; defaultDefects: string }
-  | {
-      type: "UPDATE_BUNDLE_ROW";
-      index: number;
-      patch: Partial<BundleAssetDraft>;
-    }
-  | { type: "REMOVE_BUNDLE_ROW"; index: number }
-  | { type: "ADD_BUNDLE_ROW" }
-  | { type: "APPEND_IMAGES"; items: GalleryImageItem[] }
-  | { type: "SET_PRIMARY_IMAGE"; id: string }
-  | { type: "REMOVE_IMAGE"; id: string };
-
 export function promotePrimaryGalleryImage(
   prev: GalleryImageItem[],
   id: string,
@@ -76,7 +54,7 @@ export function promotePrimaryGalleryImage(
 
 export function createInitialClearanceCreateState(
   initialCategory: string,
-  suppliers: SupplierItem[],
+  suppliers: readonly SupplierItem[],
 ): ClearanceCreateFormState {
   return {
     saleMode: "PIECE",
@@ -107,103 +85,6 @@ export function createInitialClearanceCreateState(
     expiresAt: formatDateTimeInput(new Date(Date.now() + 30 * 86400_000)),
     images: [],
   };
-}
-
-export function clearanceCreateFormReducer(
-  state: ClearanceCreateFormState,
-  action: ClearanceCreateFormAction,
-): ClearanceCreateFormState {
-  switch (action.type) {
-    case "SET_FIELD":
-      return { ...state, ...action.patch };
-    case "SET_FULFILLMENT_MODE": {
-      if (action.mode !== "SUPPLIER_DROPSHIP") {
-        return { ...state, fulfillmentMode: action.mode };
-      }
-      const nextSupplierId =
-        state.supplierId ||
-        action.suppliers.find((s) => s.state === "ACTIVE")?.id ||
-        "";
-      return {
-        ...state,
-        fulfillmentMode: action.mode,
-        deliveryMethods: new Set<DeliveryMethod>(["SHIP"]),
-        supplierId: nextSupplierId,
-      };
-    }
-    case "TOGGLE_DELIVERY": {
-      if (
-        state.fulfillmentMode === "SUPPLIER_DROPSHIP" &&
-        action.method === "PICKUP"
-      ) {
-        return state;
-      }
-      const next = new Set(state.deliveryMethods);
-      if (next.has(action.method)) next.delete(action.method);
-      else next.add(action.method);
-      return { ...state, deliveryMethods: next };
-    }
-    case "APPLY_EXPIRY_PRESET":
-      return {
-        ...state,
-        selectedExpiryDays: action.days,
-        expiresAt: formatDateTimeInput(
-          new Date(Date.now() + action.days * 86400_000),
-        ),
-      };
-    case "SET_EXPIRES_AT":
-      return { ...state, selectedExpiryDays: null, expiresAt: action.value };
-    case "SELECT_CONDITION":
-      return {
-        ...state,
-        condition: action.code,
-        defects: action.defaultDefects,
-      };
-    case "UPDATE_BUNDLE_ROW":
-      return {
-        ...state,
-        bundleAssets: state.bundleAssets.map((item, i) =>
-          i === action.index ? { ...item, ...action.patch } : item,
-        ),
-      };
-    case "REMOVE_BUNDLE_ROW":
-      return {
-        ...state,
-        bundleAssets: state.bundleAssets.filter((_, i) => i !== action.index),
-      };
-    case "ADD_BUNDLE_ROW":
-      return {
-        ...state,
-        bundleAssets: [
-          ...state.bundleAssets,
-          { name: "", quantity: "1", unit: "台" },
-        ],
-      };
-    case "APPEND_IMAGES":
-      return { ...state, images: [...state.images, ...action.items] };
-    case "SET_PRIMARY_IMAGE":
-      return {
-        ...state,
-        images: promotePrimaryGalleryImage(state.images, action.id),
-      };
-    case "REMOVE_IMAGE":
-      return {
-        ...state,
-        images: state.images.filter((item) => item.id !== action.id),
-      };
-  }
-}
-
-export function isClearanceCreateDirty(
-  form: ClearanceCreateFormState,
-): boolean {
-  return Boolean(
-    form.title.trim() ||
-      form.images.length > 0 ||
-      form.supplierSkuCode.trim() ||
-      form.supplierCostYuan.trim() ||
-      form.bundleAssets.some((row) => row.name.trim()),
-  );
 }
 
 export function validateClearanceCreateForm(args: {
@@ -302,9 +183,9 @@ export function validateClearanceCreateForm(args: {
     }
     for (let i = 0; i < form.bundleAssets.length; i += 1) {
       const row = form.bundleAssets[i];
-      const nm = row.name.trim();
-      const qty = Number(row.quantity);
-      const u = row.unit.trim() || "件";
+      const nm = (row?.name ?? "").trim();
+      const qty = Number(row?.quantity);
+      const u = (row?.unit ?? "").trim() || "件";
       if (!nm) {
         return { ok: false, error: `请填写第 ${i + 1} 行物品的名称` };
       }

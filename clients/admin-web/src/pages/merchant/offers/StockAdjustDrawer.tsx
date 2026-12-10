@@ -1,28 +1,58 @@
-import { useEffect, useState } from "react";
-import { Icon } from "../../../components/ui";
-import type { Product } from "../../../types";
-import { formatMerchantError } from "../merchantApi";
+import { useState } from "react";
 import {
-  adjustMerchantStock,
-  loadInventoryItem,
-  type InventorySnapshot,
-} from "../api/merchantListingApi";
-import { SupplierDrawer } from "../shared";
+  Alert,
+  Button,
+  Card,
+  Col,
+  Drawer,
+  Input,
+  InputNumber,
+  Row,
+  Segmented,
+  Space,
+  Statistic,
+  Tag,
+} from "antd";
+import {
+  formatMerchantClientError,
+  useAdjustMerchantInventoryMutation,
+  useMerchantInventoryItemQuery,
+  type MerchantInventorySnapshot,
+} from "../../../queries/merchantQueries";
+import type { Product } from "../../../types";
 import { STOCK_DELTA_PILLS, STOCK_REASON_PILLS } from "./offerHelpers";
 
 export function StockAdjustDrawer({
+  liveUserId,
   product,
   canAdjust,
   onClose,
   onAdjusted,
 }: {
+  liveUserId?: string;
   product: Product;
   canAdjust: boolean;
   onClose: () => void;
-  onAdjusted: (snapshot: InventorySnapshot) => Promise<void> | void;
+  onAdjusted: (snapshot: MerchantInventorySnapshot) => Promise<void> | void;
 }) {
   const stockId = product.stockId || product.offerId || product.id;
-  const [snapshot, setSnapshot] = useState<InventorySnapshot>(() => ({
+  const [direction, setDirection] = useState<"ADD" | "SUB">("ADD");
+  const [quantity, setQuantity] = useState<number | null>(50);
+  const [reason, setReason] = useState("新批次到货入库");
+  const [error, setError] = useState("");
+
+  const inventoryQuery = useMerchantInventoryItemQuery(
+    liveUserId,
+    product.merchantId,
+    stockId,
+    Boolean(stockId),
+  );
+  const adjustMutation = useAdjustMerchantInventoryMutation(
+    liveUserId,
+    product.merchantId,
+  );
+
+  const snapshot: MerchantInventorySnapshot = inventoryQuery.data ?? {
     id: stockId,
     version: product.inventoryVersion ?? 0,
     merchantId: product.merchantId,
@@ -31,36 +61,18 @@ export function StockAdjustDrawer({
     sold: product.sold ?? 0,
     refundRestockQuota: product.refundRestockQuota ?? 0,
     replenishable: product.replenishable ?? product.mode !== "clearance",
-  }));
-  const [loadingSnap, setLoadingSnap] = useState(true);
-  const [direction, setDirection] = useState<"ADD" | "SUB">("ADD");
-  const [quantity, setQuantity] = useState("50");
-  const [reason, setReason] = useState("新批次到货入库");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  };
 
-  const dirty =
-    direction !== "ADD" || quantity !== "50" || reason !== "新批次到货入库";
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoadingSnap(true);
-    loadInventoryItem(stockId)
-      .then((item) => {
-        if (!cancelled) setSnapshot(item);
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setError(formatMerchantError(cause, "读取实时库存失败"));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingSnap(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [stockId]);
+  const available = Math.max(0, snapshot.onHand - snapshot.reserved);
+  const nextAvailable =
+    quantity != null && Number.isInteger(quantity) && quantity > 0
+      ? Math.max(
+          0,
+          snapshot.onHand +
+            (direction === "ADD" ? quantity : -quantity) -
+            snapshot.reserved,
+        )
+      : null;
 
   const submit = async () => {
     if (!canAdjust) {
@@ -87,182 +99,171 @@ export function StockAdjustDrawer({
       setError("请选择或填写库存变动原因");
       return;
     }
+
     setError("");
-    setBusy(true);
     try {
-      const updated = await adjustMerchantStock({
+      const outcome = await adjustMutation.submitAsync({
         stockId: snapshot.id,
         expectedVersion: snapshot.version,
         delta,
         reason: reason.trim(),
       });
-      await onAdjusted(updated);
+      if (!outcome.executed) return;
+      await onAdjusted(outcome.data);
     } catch (cause) {
-      setError(formatMerchantError(cause, "库存调整失败"));
-    } finally {
-      setBusy(false);
+      setError(formatMerchantClientError(cause, "库存调整失败"));
     }
   };
 
-  const available = Math.max(0, snapshot.onHand - snapshot.reserved);
-  const nextAvailable =
-    Number.isInteger(Number(quantity)) && Number(quantity) > 0
-      ? Math.max(
-          0,
-          snapshot.onHand +
-            (direction === "ADD" ? Number(quantity) : -Number(quantity)) -
-            snapshot.reserved,
-        )
-      : null;
+  const queryErrText = inventoryQuery.error
+    ? formatMerchantClientError(inventoryQuery.error, "读取实时库存失败")
+    : "";
 
   return (
-    <SupplierDrawer
-      title="快捷调整库存"
-      subtitle={product.title}
-      dirty={dirty}
-      busy={busy}
-      onClose={onClose}
-      className="quote-editor-drawer stock-adjust-drawer"
+    <Drawer
+      open
+      size="default"
+      title={`快捷调整库存 · ${product.title}`}
+      onClose={() => !adjustMutation.isPending && onClose()}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button disabled={adjustMutation.isPending} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            type="primary"
+            disabled={!canAdjust || inventoryQuery.isPending}
+            loading={adjustMutation.isPending}
+            onClick={() => void submit()}
+          >
+            确认更新库存
+          </Button>
+        </div>
+      }
     >
-      <div className="quote-editor-scroll">
-        <div className="merchant-stat-boxes">
-          <div>
-            <span>实物在库</span>
-            <b>{loadingSnap ? "…" : snapshot.onHand.toLocaleString()}</b>
-          </div>
-          <div>
-            <span>锁定待发</span>
-            <b>{loadingSnap ? "…" : snapshot.reserved.toLocaleString()}</b>
-          </div>
-          <div>
-            <span>当前可售</span>
-            <b className="is-accent">
-              {loadingSnap ? "…" : available.toLocaleString()}
-            </b>
-          </div>
-          <div>
-            <span>调整后可售</span>
-            <b className="is-accent">
-              {nextAvailable != null
-                ? `${nextAvailable.toLocaleString()} ${product.unit ?? "件"}`
-                : "—"}
-            </b>
-          </div>
-        </div>
-
-        <div className="quote-editor-section">
-          <h3>一键选择变动原因</h3>
-          <div className="quick-pill-bar mb-10">
-            {STOCK_REASON_PILLS.map((item) => (
-              <button
-                type="button"
-                key={item.label}
-                className={`quick-pill ${
-                  reason === item.text && direction === item.dir
-                    ? "is-active"
-                    : ""
-                }`}
-                onClick={() => {
-                  setDirection(item.dir);
-                  setReason(item.text);
-                }}
-              >
-                {item.dir === "ADD" ? `+ ${item.label}` : `- ${item.label}`}
-              </button>
-            ))}
-          </div>
-
-          <div className="quote-mode-options">
-            <label>
-              <input
-                type="radio"
-                checked={direction === "ADD"}
-                onChange={() => setDirection("ADD")}
+      <div className="space-y-4">
+        <Row gutter={[10, 10]}>
+          <Col span={12}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">实物在库</span>}
+                value={inventoryQuery.isPending ? "…" : snapshot.onHand}
               />
-              <i />
-              <span>增加入库（+）</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                checked={direction === "SUB"}
-                onChange={() => setDirection("SUB")}
+            </Card>
+          </Col>
+          <Col span={12}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">锁定待发</span>}
+                value={inventoryQuery.isPending ? "…" : snapshot.reserved}
               />
-              <i />
-              <span>盘亏核减（-）</span>
-            </label>
-          </div>
+            </Card>
+          </Col>
+          <Col span={12}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">当前可售</span>}
+                value={inventoryQuery.isPending ? "…" : available}
+              />
+            </Card>
+          </Col>
+          <Col span={12}>
+            <Card size="small" className="border-brand-merchant-border bg-brand-merchant-soft">
+              <Statistic
+                title={<span className="text-caption text-ink-secondary">调整后可售</span>}
+                value={
+                  nextAvailable != null
+                    ? `${nextAvailable.toLocaleString()} ${product.unit ?? "件"}`
+                    : "—"
+                }
+              />
+            </Card>
+          </Col>
+        </Row>
 
-          <div className="quote-field-grid">
-            <div className="supplier-form-field supplier-field-span-2">
-              <span>
-                本次{direction === "ADD" ? "入库补货" : "盘亏核减"}数量{" "}
-                <em>*</em>
-              </span>
-              <div className="supplier-suffix-input">
-                <input
-                  value={quantity}
-                  inputMode="numeric"
-                  onChange={(e) => setQuantity(e.target.value)}
-                  aria-label="本次调整数量"
-                />
-                <i>{product.unit ?? "件"}</i>
-              </div>
-              <div className="quick-pill-bar">
-                {STOCK_DELTA_PILLS.map((deltaVal) => (
-                  <button
-                    type="button"
-                    key={deltaVal}
-                    className={`quick-pill ${
-                      Number(quantity) === deltaVal ? "is-active" : ""
-                    }`}
-                    onClick={() => setQuantity(String(deltaVal))}
-                  >
-                    {direction === "ADD" ? `+${deltaVal}` : `-${deltaVal}`}
-                  </button>
-                ))}
-              </div>
+        <div className="space-y-3">
+          <div>
+            <div className="mb-1.5 text-dense font-medium text-ink-secondary">
+              一键选择变动原因
             </div>
+            <Space size={[6, 6]} wrap>
+              {STOCK_REASON_PILLS.map((item) => {
+                const active = reason === item.text && direction === item.dir;
+                return (
+                  <Tag
+                    key={item.label}
+                    color={active ? "orange" : "default"}
+                    className="m-0 cursor-pointer select-none"
+                    onClick={() => {
+                      setDirection(item.dir);
+                      setReason(item.text);
+                    }}
+                  >
+                    {item.dir === "ADD"
+                      ? `+ ${item.label}`
+                      : `- ${item.label}`}
+                  </Tag>
+                );
+              })}
+            </Space>
+          </div>
 
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>
-                变动备注 <em>*</em>
-              </span>
-              <input
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="例如：新批次到货入库 / 仓库盘点核减"
-                aria-label="库存调整原因"
-              />
-            </label>
+          <Segmented<"ADD" | "SUB">
+            block
+            value={direction}
+            options={[
+              { label: "增加入库（+）", value: "ADD" },
+              { label: "盘亏核减（-）", value: "SUB" },
+            ]}
+            onChange={(val) => setDirection(val)}
+          />
+
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              本次{direction === "ADD" ? "入库补货" : "盘亏核减"}数量{" "}
+              <span className="text-status-danger">*</span>
+            </div>
+            <InputNumber
+              min={1}
+              step={1}
+              precision={0}
+              value={quantity}
+              onChange={(val) => setQuantity(val)}
+              aria-label="本次调整数量"
+              suffix={product.unit ?? "件"}
+              className="w-full"
+            />
+            <Space size={[6, 6]} wrap className="mt-2">
+              {STOCK_DELTA_PILLS.map((deltaVal) => (
+                <Tag
+                  key={deltaVal}
+                  color={quantity === deltaVal ? "orange" : "default"}
+                  className="m-0 cursor-pointer select-none"
+                  onClick={() => setQuantity(deltaVal)}
+                >
+                  {direction === "ADD" ? `+${deltaVal}` : `-${deltaVal}`}
+                </Tag>
+              ))}
+            </Space>
+          </div>
+
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              变动备注 <span className="text-status-danger">*</span>
+            </div>
+            <Input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="例如：新批次到货入库 / 仓库盘点核减"
+              aria-label="库存调整原因"
+            />
           </div>
         </div>
 
-        {error && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            {error}
-          </div>
+        {(error || queryErrText) && (
+          <Alert type="error" showIcon title={error || queryErrText} />
         )}
       </div>
-      <div className="supplier-drawer-footer">
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={busy}
-          onClick={onClose}
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          className="supplier-primary-button"
-          disabled={!canAdjust || loadingSnap || busy}
-          onClick={() => void submit()}
-        >
-          {busy ? "提交中…" : "确认更新库存"}
-        </button>
-      </div>
-    </SupplierDrawer>
+    </Drawer>
   );
 }

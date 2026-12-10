@@ -1,13 +1,13 @@
+import { useEffect, useRef, useState } from "react";
 import {
-  useEffect,
-  useState,
-  type ChangeEvent,
-  type DragEvent,
-} from "react";
-import { ImageLightbox } from "../../components/Overlays";
-import { Icon } from "../../components/ui";
+  DeleteOutlined,
+  InboxOutlined,
+  PictureOutlined,
+} from "@ant-design/icons";
+import { Alert, Button, Image, Tag, Upload } from "antd";
+import { validateEvidenceFile } from "../../components/console/ConsoleEvidenceUpload";
+import { fetchAuthorizedMerchantEvidenceUrl } from "../../queries/merchantQueries";
 import { api } from "../../services/api";
-import { fetchAuthorizedEvidenceUrl } from "./merchantApi";
 
 export interface GalleryImageItem {
   id: string;
@@ -15,6 +15,10 @@ export interface GalleryImageItem {
   previewUrl?: string;
 }
 
+/**
+ * 商品实拍图集上传与主图切换组件（Ant Design v6 Upload.Dragger + Image.PreviewGroup）：
+ * 复用 `validateEvidenceFile` 统一校验（<= 2MB 安全光栅图片），支持首图主图切换与鉴权缩略图解析。
+ */
 export function ProductGalleryUploader({
   images,
   listingId,
@@ -23,7 +27,7 @@ export function ProductGalleryUploader({
   maxCount = 8,
   disabled = false,
   uploading = false,
-  label = "上传商品图",
+  label = "上传商品实拍图",
   onAddFiles,
   onSetPrimary,
   onRemove,
@@ -40,10 +44,11 @@ export function ProductGalleryUploader({
   onSetPrimary: (id: string) => void;
   onRemove: (id: string) => void;
 }) {
-  const [dragActive, setDragActive] = useState(false);
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
-  const [zoomSrc, setZoomSrc] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState("");
+  const pendingBatchRef = useRef<File[]>([]);
+  const batchScheduledRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,7 +63,7 @@ export function ProductGalleryUploader({
 
     void Promise.all(
       missing.map(async (img) => {
-        const url = await fetchAuthorizedEvidenceUrl(img.id);
+        const url = await fetchAuthorizedMerchantEvidenceUrl(img.id);
         return [img.id, url] as const;
       }),
     ).then((pairs) => {
@@ -89,142 +94,134 @@ export function ProductGalleryUploader({
     return "";
   };
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const list = event.target.files ? Array.from(event.target.files) : [];
-    event.target.value = "";
-    if (list.length > 0 && !disabled && !uploading) {
-      void onAddFiles(list);
-    }
-  };
-
-  const handleDragOver = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault();
-    if (!disabled && !uploading && images.length < maxCount) {
-      setDragActive(true);
-    }
-  };
-
-  const handleDragLeave = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault();
-    setDragActive(false);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault();
-    setDragActive(false);
-    if (disabled || uploading || images.length >= maxCount) return;
-    const dropped = Array.from(event.dataTransfer.files || []);
-    if (dropped.length > 0) {
-      void onAddFiles(dropped);
-    }
-  };
-
   const canAddMore = !disabled && images.length < maxCount;
 
   return (
-    <div className="gallery-uploader">
+    <div className="space-y-3">
       {canAddMore && (
-        <label
-          className={`gallery-dropzone ${dragActive ? "is-dragover" : ""} ${
-            uploading ? "is-uploading" : ""
-          }`.trim()}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
+        <Upload.Dragger
+          accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+          multiple
+          showUploadList={false}
+          disabled={disabled || uploading || images.length >= maxCount}
+          aria-label="上传商品实拍图片"
+          beforeUpload={(file) => {
+            const checked = validateEvidenceFile(file, "image");
+            if (!checked.ok) {
+              setValidationError(checked.error);
+              return Upload.LIST_IGNORE;
+            }
+            const remaining = maxCount - images.length - pendingBatchRef.current.length;
+            if (remaining <= 0) {
+              setValidationError(`最多可上传 ${maxCount} 张实拍图片`);
+              return Upload.LIST_IGNORE;
+            }
+            setValidationError("");
+            pendingBatchRef.current.push(file);
+            if (!batchScheduledRef.current) {
+              batchScheduledRef.current = true;
+              queueMicrotask(() => {
+                batchScheduledRef.current = false;
+                const batch = pendingBatchRef.current.splice(0);
+                if (batch.length > 0 && !disabled && !uploading) {
+                  void onAddFiles(batch);
+                }
+              });
+            }
+            return false;
+          }}
         >
-          <input
-            type="file"
-            accept="image/png,image/jpeg"
-            multiple
-            disabled={disabled || uploading || images.length >= maxCount}
-            onChange={handleFileChange}
-            aria-label="上传商品实拍图片"
-          />
-          <span className="gallery-dropzone-icon">
-            <Icon name="plus" size={18} />
-          </span>
-          <span className="gallery-dropzone-text">
-            <b>
+          <div className="py-1.5">
+            <p className="ant-upload-drag-icon mb-1">
+              <InboxOutlined />
+            </p>
+            <p className="m-0 text-console font-medium text-ink-primary">
               {uploading
-                ? "上传中…"
+                ? "正在上传实拍图片…"
                 : `${label}（${images.length}/${maxCount}）`}
-            </b>
-            <small>PNG / JPG，首图为主图，支持拖拽</small>
-          </span>
-        </label>
+            </p>
+            <p className="mt-0.5 mb-0 text-caption text-ink-muted">
+              支持 JPG / PNG / WebP（单张不超过 2MB），首图作为商品主图，支持多选拖拽
+            </p>
+          </div>
+        </Upload.Dragger>
+      )}
+
+      {validationError && (
+        <Alert type="error" showIcon title={validationError} />
       )}
 
       {images.length > 0 && (
-        <div className="gallery-thumb-grid">
-          {images.map((item, idx) => {
-            const src = getThumbSrc(item);
-            const isPrimary = idx === 0;
-            return (
-              <div
-                className={`gallery-thumb-card ${isPrimary ? "is-primary" : ""}`.trim()}
-                key={item.id}
-              >
-                <button
-                  type="button"
-                  className="gallery-thumb-preview"
-                  onClick={() => {
-                    if (src) setZoomSrc(src);
-                  }}
-                  title={src ? "点击查看大图" : `实拍图 ${idx + 1}`}
+        <Image.PreviewGroup>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {images.map((item, idx) => {
+              const src = getThumbSrc(item);
+              const isPrimary = idx === 0;
+              return (
+                <div
+                  key={item.id}
+                  className={[
+                    "relative flex flex-col justify-between rounded-lg border p-2",
+                    isPrimary
+                      ? "border-brand-merchant bg-brand-merchant-soft"
+                      : "border-line bg-canvas-subtle",
+                  ].join(" ")}
                 >
-                  {src ? (
-                    <img
-                      src={src}
-                      alt={item.name || `商品实拍图 ${idx + 1}`}
-                      onError={() =>
-                        setFailedIds((prev) => ({ ...prev, [item.id]: true }))
-                      }
-                    />
-                  ) : (
-                    <span className="gallery-thumb-fallback">
-                      <Icon name="box" size={22} />
-                      <small>实拍图 {idx + 1}</small>
-                    </span>
-                  )}
-                </button>
+                  <div className="flex h-24 items-center justify-center overflow-hidden rounded bg-surface">
+                    {src ? (
+                      <Image
+                        src={src}
+                        alt={item.name || `商品实拍图 ${idx + 1}`}
+                        height={92}
+                        className="object-contain"
+                        onError={() =>
+                          setFailedIds((prev) => ({ ...prev, [item.id]: true }))
+                        }
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-1 text-caption text-ink-muted">
+                        <PictureOutlined className="text-base" />
+                        <span>实拍图 {idx + 1}</span>
+                      </div>
+                    )}
+                  </div>
 
-                {isPrimary ? (
-                  <span className="gallery-primary-badge">主图</span>
-                ) : (
-                  !disabled && (
-                    <button
-                      type="button"
-                      className="gallery-set-primary-btn"
-                      onClick={() => onSetPrimary(item.id)}
-                    >
-                      设为主图
-                    </button>
-                  )
-                )}
+                  <div className="mt-2 flex items-center justify-between gap-1">
+                    {isPrimary ? (
+                      <Tag color="orange" variant="filled" className="m-0 text-2xs">
+                        主图
+                      </Tag>
+                    ) : !disabled ? (
+                      <Button
+                        size="small"
+                        type="link"
+                        className="h-auto p-0 text-caption"
+                        onClick={() => onSetPrimary(item.id)}
+                      >
+                        设为主图
+                      </Button>
+                    ) : (
+                      <span className="text-2xs text-ink-muted">附图</span>
+                    )}
 
-                {!disabled && (
-                  <button
-                    type="button"
-                    className="gallery-remove-btn"
-                    onClick={() => onRemove(item.id)}
-                    aria-label={`移除第${idx + 1}张图片`}
-                    title="移除图片"
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                    {!disabled && (
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={() => onRemove(item.id)}
+                        aria-label={`移除第${idx + 1}张图片`}
+                        title="移除图片"
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Image.PreviewGroup>
       )}
-
-      <ImageLightbox
-        src={zoomSrc}
-        alt="商品实拍大图预览"
-        caption="商品实拍高清预览"
-        onClose={() => setZoomSrc(null)}
-      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Icon } from "../../components/ui";
+import { Alert, Input, Segmented, Select } from "antd";
 import type { FulfillmentMode, SupplierItem } from "../../types";
 
 export function FulfillmentModeFields({
@@ -29,91 +29,83 @@ export function FulfillmentModeFields({
   );
 
   return (
-    <div className="fulfillment-config-block">
-      <div className="quote-tier-heading">
-        <b>发货方式</b>
-      </div>
-      <div className="fulfillment-mode-switch" role="radiogroup" aria-label="履约模式">
-        <button
-          type="button"
-          className={mode === "COMPANY_WAREHOUSE" ? "is-active" : ""}
+    <div className="space-y-3 rounded-lg border border-line bg-canvas-subtle p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-console font-semibold text-ink-primary">
+          发货履约方式
+        </span>
+        <Segmented<FulfillmentMode>
+          value={mode}
           disabled={disabled}
-          onClick={() => onModeChange("COMPANY_WAREHOUSE")}
-        >
-          <Icon name="warehouse" size={15} />
-          <span>自有仓现货</span>
-        </button>
-        <button
-          type="button"
-          className={mode === "SUPPLIER_DROPSHIP" ? "is-active" : ""}
-          disabled={disabled}
-          onClick={() => onModeChange("SUPPLIER_DROPSHIP")}
-        >
-          <Icon name="truck" size={15} />
-          <span>厂家一件代发</span>
-        </button>
+          aria-label="履约模式"
+          options={[
+            { label: "自有仓现货", value: "COMPANY_WAREHOUSE" },
+            { label: "厂家一件代发", value: "SUPPLIER_DROPSHIP" },
+          ]}
+          onChange={(val) => onModeChange(val)}
+        />
       </div>
 
       {mode === "SUPPLIER_DROPSHIP" && (
-        <div className="dropship-config-panel">
+        <div className="space-y-3 pt-1">
           {selectableSuppliers.length === 0 ? (
-            <div className="supplier-readonly-note">
-              <Icon name="alert" size={15} />
-              <span>
-                尚未启用代发供应商，请先前往「代发与对账」新增供应商。
-              </span>
-            </div>
+            <Alert
+              type="warning"
+              showIcon
+              title="尚未启用代发供应商，请先前往「代发与对账」新增合作供应商。"
+            />
           ) : (
-            <div className="quote-field-grid">
-              <label className="supplier-form-field supplier-field-span-2">
-                <span>
-                  合作代发供应商 <em>*</em>
-                </span>
-                <select
-                  value={supplierId}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <div className="mb-1 text-dense font-medium text-ink-primary">
+                  合作代发供应商 <span className="text-status-danger">*</span>
+                </div>
+                <Select
+                  value={supplierId || undefined}
                   disabled={disabled}
-                  onChange={(e) => onSupplierIdChange(e.target.value)}
+                  placeholder="请选择启用中的代发供应商"
                   aria-label="选择代发供应商"
-                >
-                  <option value="">请选择启用中的代发供应商</option>
-                  {selectableSuppliers.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                      {item.state !== "ACTIVE" ? "（已停用）" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="supplier-form-field">
-                <span>厂家货号 (SKU)</span>
-                <input
+                  className="w-full"
+                  onChange={(val) => onSupplierIdChange(val)}
+                  options={selectableSuppliers.map((item) => ({
+                    value: item.id,
+                    label: `${item.name}${item.state !== "ACTIVE" ? "（已停用）" : ""}`,
+                  }))}
+                />
+              </div>
+              <div>
+                <div className="mb-1 text-dense font-medium text-ink-primary">
+                  厂家货号 (SKU)
+                </div>
+                <Input
                   value={supplierSkuCode}
-                  readOnly={disabled}
+                  disabled={disabled}
                   onChange={(e) => onSupplierSkuCodeChange(e.target.value)}
                   placeholder="选填，便于厂家拣货核对"
                   aria-label="厂家货号"
                 />
-              </label>
-              <label className="supplier-form-field">
-                <span>代发结算底价 (元)</span>
-                <div className="supplier-prefix-input">
-                  <i>¥</i>
-                  <input
-                    value={supplierCostYuan}
-                    readOnly={disabled}
-                    inputMode="decimal"
-                    onChange={(e) => onSupplierCostYuanChange(e.target.value)}
-                    placeholder="选填"
-                    aria-label="代发结算底价"
-                  />
+              </div>
+              <div>
+                <div className="mb-1 text-dense font-medium text-ink-primary">
+                  代发结算底价 (元)
                 </div>
-              </label>
+                <Input
+                  prefix="¥"
+                  value={supplierCostYuan}
+                  disabled={disabled}
+                  inputMode="decimal"
+                  onChange={(e) => onSupplierCostYuanChange(e.target.value)}
+                  placeholder="选填"
+                  aria-label="代发结算底价"
+                />
+              </div>
             </div>
           )}
-          <div className="dropship-rule-hint">
-            <Icon name="shield" size={14} />
-            <span>代发不支持自提，结算底价对买家不可见</span>
-          </div>
+          <Alert
+            type="info"
+            showIcon
+            title="代发商品不支持到店自提，结算底价仅对商家与厂家可见、对买家不可见。"
+          />
         </div>
       )}
     </div>

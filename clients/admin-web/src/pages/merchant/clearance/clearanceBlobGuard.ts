@@ -1,6 +1,6 @@
+import { uploadMerchantProductEvidence as uploadProductImage } from "../../../queries/merchantQueries";
 import { api } from "../../../services/api";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import { uploadProductImage } from "../merchantApi";
 
 export interface ClearanceBlobRegistry {
   track: (url: string) => void;
