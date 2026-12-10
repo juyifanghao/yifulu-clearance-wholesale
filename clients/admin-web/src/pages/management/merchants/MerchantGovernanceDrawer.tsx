@@ -6,7 +6,7 @@ import {
   useChangeMerchantSellerTypeMutation,
   useRestoreMerchantMutation,
   useSuspendMerchantMutation,
-} from "../../../queries/platformQueries";
+} from "../../../queries/platform/platformMerchantsQueries";
 import type { Merchant, SellerType, ToastMessage } from "../../../types";
 import type { MerchantGovAction } from "./MerchantDetailDrawer";
 import { SELLER_TYPE_CARD_OPTIONS } from "./MerchantReviewDrawer";

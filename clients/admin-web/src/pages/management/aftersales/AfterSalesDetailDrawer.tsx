@@ -9,7 +9,7 @@ import { resolveAfterSalesTimelineLabel } from "../../../domain/afterSalesTimeli
 import {
   useRequestAfterSalesRefundMutation,
   useReviewAfterSalesMutation,
-} from "../../../queries/platformQueries";
+} from "../../../queries/platform/platformAfterSalesQueries";
 import type {
   AfterSalesItem,
   PlatformSection,

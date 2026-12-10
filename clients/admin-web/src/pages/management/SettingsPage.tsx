@@ -8,15 +8,15 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import { formatShanghaiTimeOnly } from "../../domain/dateTime";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { usePlatformHealthQuery } from "../../queries/platform/platformDashboardQueries";
 import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
   usePlatformAuditLogsQuery,
-  usePlatformHealthQuery,
   usePlatformPiiStatusQuery,
   useReencryptPiiMutation,
   useRunSystemJobsMutation,
-} from "../../queries/platformQueries";
+} from "../../queries/platform/platformGovernanceQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type {
   LiveUser,
   ShopInfo,

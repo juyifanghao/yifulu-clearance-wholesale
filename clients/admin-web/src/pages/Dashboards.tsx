@@ -12,13 +12,11 @@ import {
   buildPlatformDashboardViewModel,
   type PlatformDashboardWindow,
 } from "../domain/platformDashboardModel";
-import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
-  usePlatformDashboardSummaryQuery,
-  usePlatformOrdersQuery,
-  usePlatformProductsQuery,
-} from "../queries/platformQueries";
+import { isForbiddenQueryError } from "../queries/financeQueries";
+import { usePlatformProductsQuery } from "../queries/platform/platformCatalogQueries";
+import { usePlatformDashboardSummaryQuery } from "../queries/platform/platformDashboardQueries";
+import { usePlatformOrdersQuery } from "../queries/platform/platformOrdersQueries";
+import { flattenInfinitePages } from "../queries/supplierQueries";
 import type {
   AfterSalesItem,
   DashboardSummary,

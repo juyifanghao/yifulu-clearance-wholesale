@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
-import {
-  fetchPlatformOrderDetail,
-  platformQueryKeys,
-} from "../../../queries/platformQueries";
+import { platformQueryKeys } from "../../../queries/platform/platformDashboardQueries";
+import { fetchPlatformOrderDetail } from "../../../queries/platform/platformOrdersQueries";
 import { api } from "../../../services/api";
 import type { Order, OrderLineItem, Product, ToastMessage } from "../../../types";
 import {

@@ -8,7 +8,7 @@ import {
 import {
   useCreateRoleMutation,
   useUpdateRoleMutation,
-} from "../../../queries/platformQueries";
+} from "../../../queries/platform/platformGovernanceQueries";
 import type { ToastMessage } from "../../../types";
 
 export interface RemoteRoleItem {

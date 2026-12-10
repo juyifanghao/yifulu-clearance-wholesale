@@ -6,7 +6,7 @@ import {
   formatSelectedAccountHint,
   type MemberAccountMeta,
 } from "../../../domain/permissionMembers";
-import { useRoleBindingMutation } from "../../../queries/platformQueries";
+import { useRoleBindingMutation } from "../../../queries/platform/platformGovernanceQueries";
 import type { Merchant, ToastMessage } from "../../../types";
 import { shortId } from "../../../utils/format";
 import type { RemoteRoleItem } from "./RoleEditorDrawer";

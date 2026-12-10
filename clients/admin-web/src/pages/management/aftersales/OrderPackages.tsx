@@ -5,7 +5,7 @@ import type { CommandResponsesShipment } from "../../../generated/contracts";
 import {
   fetchPlatformOrderShipmentsPage,
   fetchPlatformShipmentDetail,
-} from "../../../queries/platformQueries";
+} from "../../../queries/platform/platformOrdersQueries";
 
 export function OrderPackages({ orderId }: { orderId: string }) {
   const [ids, setIds] = useState<string[]>([]);

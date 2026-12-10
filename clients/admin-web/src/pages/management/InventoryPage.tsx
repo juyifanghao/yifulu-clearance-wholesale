@@ -6,11 +6,9 @@ import {
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
-import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
-  usePlatformInventoryQuery,
-} from "../../queries/platformQueries";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { usePlatformInventoryQuery } from "../../queries/platform/platformCatalogQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { Product, ToastMessage } from "../../types";
 import { InventoryAdjustModal } from "./inventory/InventoryAdjustModal";
 import {

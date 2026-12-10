@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useAdjustInventoryMutation } from "../../../queries/platformQueries";
+import { useAdjustInventoryMutation } from "../../../queries/platform/platformCatalogQueries";
 import type { Product, ToastMessage } from "../../../types";
 import {
   STOCK_REASON_PRESETS,

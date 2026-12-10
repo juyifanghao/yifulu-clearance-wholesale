@@ -22,13 +22,13 @@ import {
   formatMemberTargetLabel,
   type RoleBindingMemberItem,
 } from "../../domain/permissionMembers";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
 import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
   useGovernanceRolesQuery,
-  usePlatformMerchantsQuery,
   useRoleBindingMutation,
-} from "../../queries/platformQueries";
+} from "../../queries/platform/platformGovernanceQueries";
+import { usePlatformMerchantsQuery } from "../../queries/platform/platformMerchantsQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
 import { classifyQueryError } from "../../utils/useRequestEpoch";
 import { PlatformRoleGrantModal } from "./permissions/PlatformRoleGrantModal";

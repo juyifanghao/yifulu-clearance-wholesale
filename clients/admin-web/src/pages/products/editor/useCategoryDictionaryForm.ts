@@ -8,7 +8,7 @@ import {
 import {
   usePlatformCategoriesQuery,
   useSaveCategoryMutation,
-} from "../../../queries/platformQueries";
+} from "../../../queries/platform/platformCatalogQueries";
 import type { CategoryOption, MarketScene, ToastMessage } from "../../../types";
 import { validateCategoryDraft, type CategoryPreset } from "../productHelpers";
 import {

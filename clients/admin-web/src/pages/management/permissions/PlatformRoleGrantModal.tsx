@@ -9,7 +9,7 @@ import {
   formatSelectedAccountHint,
   type MemberAccountMeta,
 } from "../../../domain/permissionMembers";
-import { useGrantPlatformRolesMutation } from "../../../queries/platformQueries";
+import { useGrantPlatformRolesMutation } from "../../../queries/platform/platformGovernanceQueries";
 import type { ToastMessage } from "../../../types";
 
 export function PlatformRoleGrantModal({
