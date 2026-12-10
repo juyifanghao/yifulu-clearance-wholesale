@@ -1,7 +1,6 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.cases.*;
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketConfiguration;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
@@ -76,7 +75,7 @@ public class JobCursorRecoveryTest {
                 }
                 return null;
             });
-            var wx = new WechatPaymentCases(f.s, f.pay, f.after, new WechatVerification.FakePort());
+            var wx = new WechatPaymentCases(f.s, f.pay, f.after, new FakeWechatPayPort());
             int first = wx.sweep().get("abnormalRefunds"), second = wx.sweep().get("abnormalRefunds");
             eq(first, 21);
             eq(second, 21);
@@ -245,7 +244,7 @@ public class JobCursorRecoveryTest {
                 return null;
             });
             var calls = new AtomicInteger();
-            var port = new WechatVerification.FakePort() {
+            var port = new FakeWechatPayPort() {
                 @Override
                 public PaymentFact query(String merchant, String payee, String reference) {
                     calls.incrementAndGet();
@@ -259,7 +258,7 @@ public class JobCursorRecoveryTest {
         }
     }
     static int health(RuntimeWiring r) {
-        return r.router.handle(new Request("GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1")).status();
+        return MockMvcApiDriver.forRuntime(r).get("/api/health").status();
     }
     static void heartbeat(String dir) throws Exception {
         var entered = new CountDownLatch(1);

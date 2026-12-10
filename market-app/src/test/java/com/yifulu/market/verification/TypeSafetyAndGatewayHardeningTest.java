@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.cases.*;
@@ -25,13 +24,11 @@ import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.PaymentCommandRegistry;
 import com.yifulu.market.types.BusinessException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -50,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Phase 3 FINAL-03 专项守护测试：
  * 1) 4 个外部 HTTP 网关适配器面对畸形 JSON / 非法字段类型 / 非法时间格式均收敛为受控 BusinessException；
  * 2) SupplierCases.rotateApiKey 与 WechatPaymentCases.executeRefund 在写事务内按序加排他锁并阻断停用态；
- * 3) RuntimeWiring 走窄能力接口装配且消除 ApiRouter 内重复 ReconciliationCases 实例与胖 CaseSupport 字段。
+ * 3) RuntimeWiring 走窄能力接口装配且原生 Spring MVC 协作组件均不持有胖 CaseSupport 字段。
  */
 class TypeSafetyAndGatewayHardeningTest {
     private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
@@ -353,63 +350,36 @@ class TypeSafetyAndGatewayHardeningTest {
                 "DISK_MIN_FREE_BYTES", "0");
 
         try (var wiring = new RuntimeWiring(env, null, null, null, new MemoryUnitOfWork(), null)) {
-            assertNoCaseSupportInstanceField(ApiRouter.class);
             assertNoCaseSupportInstanceField(QueryFacade.class);
             assertNoCaseSupportInstanceField(PaymentCommandRegistry.class);
             for (String triggerInternal : List.of(
-                    "com.yifulu.market.trigger.PublicRouteHandler",
-                    "com.yifulu.market.trigger.SpecialRouteDispatcher",
-                    "com.yifulu.market.trigger.TradeResponseMapper")) {
+                    "com.yifulu.market.trigger.TradeResponseMapper",
+                    "com.yifulu.market.trigger.http.ApiRequestPreflightFilter",
+                    "com.yifulu.market.trigger.http.QueryResourceController",
+                    "com.yifulu.market.trigger.http.GovernanceCommandController",
+                    "com.yifulu.market.trigger.http.PlatformOpsController",
+                    "com.yifulu.market.trigger.http.PublicCatalogController")) {
                 assertNoCaseSupportInstanceField(Class.forName(triggerInternal));
             }
 
-            // ApiRouter holds ReadOnlyCaseRuntime (focused DefaultCaseRuntime, not fat CaseSupport) and reuses ReconciliationCases
-            Field runtimeField = ApiRouter.class.getDeclaredField("runtime");
-            runtimeField.setAccessible(true);
-            assertSame(ReadOnlyCaseRuntime.class, runtimeField.getType());
-            Object routerRuntime = runtimeField.get(wiring.router);
-            assertInstanceOf(DefaultCaseRuntime.class, routerRuntime);
-            assertSame(wiring.support.runtime(), routerRuntime);
-            assertNotSame(wiring.support, routerRuntime);
+            assertInstanceOf(DefaultCaseRuntime.class, wiring.support.runtime());
+            assertNotSame(wiring.support, wiring.support.runtime());
 
-            Field reconField = ApiRouter.class.getDeclaredField("reconciliation");
-            reconField.setAccessible(true);
-            Object routerRecon = reconField.get(wiring.router);
-            assertNotNull(routerRecon);
-
-            var healthRes = wiring.router
-                    .handle(new Request("GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
+            var api = MockMvcApiDriver.fromRuntime(wiring);
+            var healthRes = api.get("/api/health");
             assertEquals(200, healthRes.status());
 
-            var loginRes = wiring.router.handle(new Request(
-                    "POST",
-                    "/api/auth/login",
-                    Map.of(),
-                    Map.of("content-type", "application/json"),
-                    codec.encode(Map.of("login", "wiring_admin", "password", "WiringAdmin#2026")),
-                    "127.0.0.1"));
+            var loginRes = api.post("/api/auth/login",
+                    codec.encode(Map.of("login", "wiring_admin", "password", "WiringAdmin#2026")));
             assertEquals(200, loginRes.status());
-            var loginBody = (Map<?, ?>) codec.parse(new String(loginRes.body(), StandardCharsets.UTF_8));
-            String token = (String) ((Map<?, ?>) loginBody.get("data")).get("token");
+            String token = (String) loginRes.dataMap(codec).get("token");
 
-            var csvRes = wiring.router.handle(new Request(
-                    "GET",
-                    "/api/reports/supplier-reconciliation",
-                    Map.of("format", "csv"),
-                    Map.of("authorization", "Bearer " + token),
-                    "",
-                    "127.0.0.1"));
+            var csvRes = api.get("/api/reports/supplier-reconciliation", Map.of("format", "csv"), token);
             assertEquals(200, csvRes.status());
-            String csvText = new String(csvRes.body(), StandardCharsets.UTF_8);
+            String csvText = csvRes.bodyText();
             assertTrue(csvText.startsWith("\uFEFFdispatchId,merchantId,supplierId,"));
 
-            var piiRes = wiring.router.handle(new Request(
-                    "GET",
-                    "/api/admin/pii-encryption-status",
-                    Map.of(),
-                    Map.of("authorization", "Bearer " + token),
-                    "",
-                    "127.0.0.1"));
+            var piiRes = api.get("/api/admin/pii-encryption-status", token);
             assertEquals(200, piiRes.status());
         }
     }

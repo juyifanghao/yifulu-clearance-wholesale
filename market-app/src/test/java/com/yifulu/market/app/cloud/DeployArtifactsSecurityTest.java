@@ -115,8 +115,8 @@ class DeployArtifactsSecurityTest {
         Path repoRoot = resolveRepoRoot();
         String dockerfile = Files.readString(repoRoot.resolve("deploy/Dockerfile"), StandardCharsets.UTF_8);
 
-        assertTrue(dockerfile.contains("COPY verification/java verification/java"),
-                "Dockerfile 必须复制 verification/java 以满足 market-app test-compile 依赖");
+        assertFalse(dockerfile.contains("verification/java"),
+                "Dockerfile 不得再复制已退役的 verification/java 目录");
         assertTrue(dockerfile.contains("test -s /workspace/app.jar"), "Dockerfile 必须校验产出的 fat-jar 非空");
         assertTrue(dockerfile.contains("AS builder"), "Dockerfile 必须使用多阶段构建");
         assertTrue(dockerfile.contains("AS runtime"), "Dockerfile 必须分离精简运行镜像阶段");

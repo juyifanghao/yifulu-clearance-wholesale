@@ -185,15 +185,11 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
                     () -> modeAFixture.listings.reviewListing(REVIEWER, reviewLotKey, reviewLotCmd));
 
             // 5. PC_STOREFRONT_ENABLED=false blocks anonymous /api/auth/register while allowing ADMIN provisioning
-            var modeARouter = new com.yifulu.market.trigger.ApiRouter(
-                    modeAFixture.s, modeAFixture.identity, modeAFixture.fulfill, modeAFixture.suppliers,
-                    modeAFixture.evidenceCases, modeAFixture.query, modeAFixture.jobs, modeAFixture.commands);
-            var anonRegRes = modeARouter.handle(new com.yifulu.market.api.Transport.Request(
-                    "POST", "/api/auth/register", Map.of(), Map.of(),
-                    "{\"login\":\"anon_modea_buyer\",\"password\":\"SafePass_123456!\"}", "127.0.0.1"));
+            var modeAApi = MockMvcApiDriver.of(modeAFixture);
+            var anonRegRes = modeAApi.post("/api/auth/register",
+                    "{\"login\":\"anon_modea_buyer\",\"password\":\"SafePass_123456!\"}");
             assertEquals(403, anonRegRes.status());
-            assertTrue(new String(anonRegRes.body(), java.nio.charset.StandardCharsets.UTF_8)
-                    .contains("PC_STOREFRONT_DISABLED"));
+            assertTrue(anonRegRes.bodyText().contains("PC_STOREFRONT_DISABLED"));
 
             String adminToken = modeAFixture.s.security.token();
             modeAFixture.db.transact(tx -> {
@@ -202,10 +198,8 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
                         modeAFixture.time.instant().plusSeconds(3600), false));
                 return null;
             });
-            var adminRegRes = modeARouter.handle(new com.yifulu.market.api.Transport.Request(
-                    "POST", "/api/auth/register", Map.of(),
-                    Map.of("authorization", "Bearer " + adminToken),
-                    "{\"login\":\"staff_provisioned_modea\",\"password\":\"SafePass_123456!\"}", "127.0.0.1"));
+            var adminRegRes = modeAApi.post("/api/auth/register", adminToken,
+                    "{\"login\":\"staff_provisioned_modea\",\"password\":\"SafePass_123456!\"}");
             assertEquals(200, adminRegRes.status());
         }
     }

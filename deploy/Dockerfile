@@ -23,7 +23,6 @@ RUN mvn -B -ntp -pl market-app -am dependency:go-offline
 # 复制各模块源码与数据库迁移脚本并执行打包（CI 流水线负责全量门禁，此处不禁用测试框架编译）
 COPY config config
 COPY db db
-COPY verification/java verification/java
 COPY market-types market-types
 COPY market-api market-api
 COPY market-domain market-domain

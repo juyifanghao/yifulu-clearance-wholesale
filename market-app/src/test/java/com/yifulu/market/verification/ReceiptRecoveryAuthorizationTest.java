@@ -1,13 +1,10 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -132,7 +129,7 @@ class ReceiptRecoveryAuthorizationTest {
             var messages = new ArrayList<String>();
             var support = new CaseSupport(db, f.json, f.s.security, f.time, f.s.settings,
                     new StructuredJsonLogger(f.time, messages::add));
-            var router = new ApiRouter(support, f.identity, f.fulfill, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.builder(f).withCaseSupport(support).build();
             var user = f.identity.register("receipt_http", "ContractPass#1234");
             var actor = new Actor(user.userId());
             f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(actor.userId(), Set.of("FINANCE")));
@@ -143,16 +140,15 @@ class ReceiptRecoveryAuthorizationTest {
                     : new ScalarRequests.Reconcile(f.merchant.id(), "other-statement", List.of());
             String code = change == UserChange.REVOKE ? "FORBIDDEN" : "IDEMPOTENCY_CONFLICT";
             int status = change == UserChange.REVOKE ? 403 : 409;
-            var request = new Request("POST", "/api/commands/finance.reconcile", Map.of(),
-                    Map.of("authorization", "Bearer " + user.token(), "idempotency-key", key, "x-request-id",
-                            "receipt-http"),
-                    f.json.encode(payload), "local");
+            var headers = Map.of("authorization", "Bearer " + user.token(), "idempotency-key", key, "x-request-id",
+                    "receipt-http");
+            String bodyJson = f.json.encode(payload);
             db.verify(() -> {
-                var response = router.handle(request);
+                var response = api.post("/api/commands/finance.reconcile", headers, bodyJson);
                 assertEquals(status, response.status());
                 assertEquals(
                         Map.of("requestId", "receipt-http", "code", code, "message", code, "txOutcome", "UNKNOWN"),
-                        f.json.parse(new String(response.body(), StandardCharsets.UTF_8)));
+                        f.json.parse(response.bodyText()));
                 return null;
             }, () -> {
                 f.reconciliation.reconcile(actor, key, winner);
@@ -474,8 +470,7 @@ class ReceiptRecoveryAuthorizationTest {
             throws Exception {
         var db = new ContendedStore();
         try (var f = new MarketTestWorld(db, Settings.local())) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
             var supplier = f.suppliers.create(SELLER, f.key(),
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "http supplier", "", "", ""));
             var otherSupplier = f.suppliers.create(SELLER, f.key(),
@@ -493,17 +488,13 @@ class ReceiptRecoveryAuthorizationTest {
                             : payload;
 
             // Cross-supplier attempt before and after must fail closed with 404 NOT_FOUND
-            var crossReq = new Request("POST", "/api/supplier-api/shipments", Map.of(),
-                    Map.of("x-supplier-id", otherSupplier.id(), "x-supplier-key", otherKey),
-                    f.json.encode(payload), "local");
-            assertEquals(404, router.handle(crossReq).status());
+            var crossHeaders = Map.of("x-supplier-id", otherSupplier.id(), "x-supplier-key", otherKey);
+            String payloadJson = f.json.encode(payload);
+            String winningPayloadJson = f.json.encode(winningPayload);
+            assertEquals(404, api.post("/api/supplier-api/shipments", crossHeaders, payloadJson).status());
 
-            var httpReq = new Request("POST", "/api/supplier-api/shipments", Map.of(),
-                    Map.of("x-supplier-id", supplier.id(), "x-supplier-key", key, "x-request-id", "sup-http-eq"),
-                    f.json.encode(payload), "local");
-            var winHttpReq = new Request("POST", "/api/supplier-api/shipments", Map.of(),
-                    Map.of("x-supplier-id", supplier.id(), "x-supplier-key", key, "x-request-id", "sup-http-eq"),
-                    f.json.encode(winningPayload), "local");
+            var supHeaders = Map.of("x-supplier-id", supplier.id(), "x-supplier-key", key, "x-request-id",
+                    "sup-http-eq");
 
             int expectedStatus = switch (change) {
                 case KEEP -> 200;
@@ -519,18 +510,18 @@ class ReceiptRecoveryAuthorizationTest {
             };
 
             db.verify(() -> {
-                var resp = router.handle(httpReq);
+                var resp = api.post("/api/supplier-api/shipments", supHeaders, payloadJson);
                 assertEquals(expectedStatus, resp.status());
-                var body = (Map<?, ?>) f.json.parse(new String(resp.body(), StandardCharsets.UTF_8));
+                var body = resp.jsonMap(f.json);
                 if (expectedCode == null) {
                     return body.get("data");
                 }
                 assertEquals(expectedCode, body.get("code"));
                 return null;
             }, () -> {
-                var resp = router.handle(winHttpReq);
+                var resp = api.post("/api/supplier-api/shipments", supHeaders, winningPayloadJson);
                 assertEquals(200, resp.status());
-                var body = (Map<?, ?>) f.json.parse(new String(resp.body(), StandardCharsets.UTF_8));
+                var body = resp.jsonMap(f.json);
                 return expectedCode == null ? body.get("data") : null;
             }, () -> {
                 if (change == SupplierChange.ROTATE_KEY || change == SupplierChange.ROTATE_KEY_AND_DIFFERENT_PAYLOAD)
@@ -540,7 +531,7 @@ class ReceiptRecoveryAuthorizationTest {
                             new ScalarRequests.SupplierStateChange(supplier.id(), "DISABLED", "fixture"));
             }, null);
 
-            assertEquals(404, router.handle(crossReq).status());
+            assertEquals(404, api.post("/api/supplier-api/shipments", crossHeaders, payloadJson).status());
             assertEquals(1, f.count(Shipment.class));
         }
     }

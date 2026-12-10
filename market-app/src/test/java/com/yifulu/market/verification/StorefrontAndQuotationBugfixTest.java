@@ -13,8 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.api.dto.ScalarRequests.CartBatchChange;
 import com.yifulu.market.api.dto.ScalarRequests.CartChange;
@@ -43,10 +41,8 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.ErrorCode;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.EnumSet;
@@ -210,8 +206,7 @@ class StorefrontAndQuotationBugfixTest {
     @Test
     void publicShopLogoRouteEnforcesActiveMerchantProductEvidenceAndPathBounds() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             String shopA = f.merchant.id();
 
             // 尚未保存店铺档案 / 空 logoRef -> 404
@@ -227,8 +222,8 @@ class StorefrontAndQuotationBugfixTest {
             var okA = get(router, "/api/shops/" + shopA + "/logo");
             assertEquals(200, okA.status());
             assertEquals("image/png", okA.contentType());
-            assertEquals("no-store", okA.headers().get("Cache-Control"));
-            assertEquals("nosniff", okA.headers().get("X-Content-Type-Options"));
+            assertEquals("no-store", okA.header("Cache-Control"));
+            assertEquals("nosniff", okA.header("X-Content-Type-Options"));
             assertArrayEquals(Base64.getDecoder().decode(PNG), okA.body());
 
             // 多余路径段一律 404
@@ -310,12 +305,12 @@ class StorefrontAndQuotationBugfixTest {
         assertEquals(expectedAvailability, matched.availability());
     }
 
-    private static Response get(ApiRouter router, String path) {
-        return router.handle(new Request("GET", path, Map.of(), Map.of(), "", "local"));
+    private static MockMvcApiDriver.ApiResponse get(MockMvcApiDriver api, String path) {
+        return api.get(path);
     }
 
-    private static void assertNotFound(Response response) {
-        assertEquals(404, response.status(), () -> new String(response.body(), StandardCharsets.UTF_8));
+    private static void assertNotFound(MockMvcApiDriver.ApiResponse response) {
+        assertEquals(404, response.status(), response::bodyText);
     }
 
     private static void assertErrorCode(ErrorCode expected, Runnable action) {

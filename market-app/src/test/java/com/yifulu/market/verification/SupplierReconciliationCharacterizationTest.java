@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -15,8 +14,6 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -80,8 +77,7 @@ public class SupplierReconciliationCharacterizationTest {
     @Test
     void missingSupplierCostPreservesNullableKeysAsNullAcrossServiceHttpJsonAndCsv() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(
-                    f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.of(f);
             var staff = f.identity.register("rec_char_staff", "SafePass#1234");
             f.merchantCases.member(SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), staff.userId(), Set.of("FULFILLMENT")));
@@ -125,17 +121,12 @@ public class SupplierReconciliationCharacterizationTest {
 
             var serviceReport = f.query.supplierReconciliation(SELLER, f.merchant.id(), supplier.id(), null, null);
 
-            var httpJsonResp = router.handle(new Request(
-                    "GET",
+            var httpJsonResp = api.get(
                     "/api/reports/supplier-reconciliation",
                     Map.of("merchantId", f.merchant.id(), "supplierId", supplier.id()),
-                    Map.of("authorization", "Bearer " + staff.token()),
-                    "",
-                    "local"));
+                    staff.token());
             assertEquals(200, httpJsonResp.status());
-            var envelope = (Map<?, ?>) f.json.parse(new String(httpJsonResp.body(), StandardCharsets.UTF_8));
-            @SuppressWarnings("unchecked")
-            var httpData = (Map<String, Object>) envelope.get("data");
+            var httpData = httpJsonResp.dataMap(f.json);
             assertEquals(f.json.parse(f.json.encode(serviceReport)), httpData);
             assertEquals(TOP_KEYS, httpData.keySet());
 
@@ -157,15 +148,12 @@ public class SupplierReconciliationCharacterizationTest {
             assertNull(row.get("shippedCostCents"));
             assertNull(row.get("receivedCostCents"));
 
-            var httpCsvResp = router.handle(new Request(
-                    "GET",
+            var httpCsvResp = api.get(
                     "/api/reports/supplier-reconciliation",
                     Map.of("merchantId", f.merchant.id(), "supplierId", supplier.id(), "format", "csv"),
-                    Map.of("authorization", "Bearer " + staff.token()),
-                    "",
-                    "local"));
+                    staff.token());
             assertEquals(200, httpCsvResp.status());
-            String httpCsv = new String(httpCsvResp.body(), StandardCharsets.UTF_8);
+            String httpCsv = httpCsvResp.bodyText();
             assertEquals(f.query.supplierReconciliationCsv(serviceReport), httpCsv);
             assertTrue(httpCsv.startsWith("\uFEFFdispatchId,"));
             assertTrue(httpCsv.contains("'=NullCostDropship"));

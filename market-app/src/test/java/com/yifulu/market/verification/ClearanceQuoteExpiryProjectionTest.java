@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -9,8 +8,6 @@ import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -43,12 +40,11 @@ class ClearanceQuoteExpiryProjectionTest {
                             new Delivery(DeliveryMethod.SHIP, "Buyer", "13800000000", "Warehouse"), null, false));
             f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(preview.id()));
 
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
 
             // Before expiry: Q2 is ISSUED & actionable, Q4 is ACCEPTED & actionable, Q_consumed is CONSUMED
             for (var actor : List.of(BUYER, SELLER)) {
-                var rows = queryEnrichedById(f, router, actor, "quotes",
+                var rows = queryEnrichedById(f, api, actor, "quotes",
                         actor.equals(BUYER) ? "buyer" : "merchant", lot.merchantId());
                 assertEquals("ISSUED", rows.get(q2.id()).get("_effectiveState"));
                 assertEquals(false, rows.get(q2.id()).get("_expired"));
@@ -70,7 +66,7 @@ class ClearanceQuoteExpiryProjectionTest {
             f.time.add(6);
 
             for (var actor : List.of(BUYER, SELLER)) {
-                var rows = queryEnrichedById(f, router, actor, "quotes",
+                var rows = queryEnrichedById(f, api, actor, "quotes",
                         actor.equals(BUYER) ? "buyer" : "merchant", lot.merchantId());
                 assertEquals("ISSUED", rows.get(q2.id()).get("state"));
                 assertEquals("EXPIRED", rows.get(q2.id()).get("_effectiveState"));
@@ -108,13 +104,12 @@ class ClearanceQuoteExpiryProjectionTest {
 
             assertEquals(1L, f.query.dashboard(SELLER, "merchant", lot.merchantId(), "7d").get("pendingQuotes"));
 
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
 
             // Suspend lot without revising yet -> LOT_UNAVAILABLE
             f.listings.suspendListing(SELLER, f.key(), new ScalarRequests.ListingSuspend(lot.id(), "adjust"));
             for (var actor : List.of(BUYER, SELLER)) {
-                var rows = queryEnrichedById(f, router, actor, "quotes",
+                var rows = queryEnrichedById(f, api, actor, "quotes",
                         actor.equals(BUYER) ? "buyer" : "merchant", lot.merchantId());
                 assertEquals("INVALIDATED", rows.get(qReq.id()).get("_effectiveState"));
                 assertEquals("LOT_UNAVAILABLE", rows.get(qReq.id()).get("_invalidReason"));
@@ -134,7 +129,7 @@ class ClearanceQuoteExpiryProjectionTest {
                     new ScalarRequests.ListingReview(lot.id(), revised.version(), true, "re-approved"));
 
             for (var actor : List.of(BUYER, SELLER)) {
-                var rows = queryEnrichedById(f, router, actor, "quotes",
+                var rows = queryEnrichedById(f, api, actor, "quotes",
                         actor.equals(BUYER) ? "buyer" : "merchant", lot.merchantId());
                 assertEquals("INVALIDATED", rows.get(qReq.id()).get("_effectiveState"));
                 assertEquals(false, rows.get(qReq.id()).get("_expired"));
@@ -167,10 +162,9 @@ class ClearanceQuoteExpiryProjectionTest {
             var qReq = f.quotations.requestQuote(BUYER, f.key(),
                     new ScalarRequests.QuoteRequest(lot.id(), 1, "before lot expires"));
 
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
 
-            var beforeListings = queryEnrichedById(f, router, SELLER, "listings", "merchant", lot.merchantId());
+            var beforeListings = queryEnrichedById(f, api, SELLER, "listings", "merchant", lot.merchantId());
             assertEquals("PUBLISHED", beforeListings.get(lot.id()).get("state"));
             assertEquals("PUBLISHED", beforeListings.get(lot.id()).get("_effectiveState"));
             assertEquals(false, beforeListings.get(lot.id()).get("_expired"));
@@ -181,14 +175,14 @@ class ClearanceQuoteExpiryProjectionTest {
             // Advance past lot expiry
             f.time.add(8);
 
-            var afterListings = queryEnrichedById(f, router, SELLER, "listings", "merchant", lot.merchantId());
+            var afterListings = queryEnrichedById(f, api, SELLER, "listings", "merchant", lot.merchantId());
             assertEquals("PUBLISHED", afterListings.get(lot.id()).get("state"));
             assertEquals("EXPIRED", afterListings.get(lot.id()).get("_effectiveState"));
             assertEquals(true, afterListings.get(lot.id()).get("_expired"));
             assertEquals(0L, f.query.dashboard(SELLER, "merchant", lot.merchantId(), "7d").get("publishedListings"));
             assertEquals(0L, f.query.dashboard(REVIEWER, "platform", null, "7d").get("publishedClearanceListings"));
 
-            var afterQuotes = queryEnrichedById(f, router, BUYER, "quotes", "buyer", lot.merchantId());
+            var afterQuotes = queryEnrichedById(f, api, BUYER, "quotes", "buyer", lot.merchantId());
             assertEquals("EXPIRED", afterQuotes.get(qReq.id()).get("_effectiveState"));
             assertEquals(true, afterQuotes.get(qReq.id()).get("_expired"));
             assertEquals("LOT_EXPIRED", afterQuotes.get(qReq.id()).get("_invalidReason"));
@@ -198,8 +192,8 @@ class ClearanceQuoteExpiryProjectionTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Map<String, Object>> queryEnrichedById(MarketTestWorld f, ApiRouter router, Actor actor,
-            String view, String scope, String merchantId) {
+    private static Map<String, Map<String, Object>> queryEnrichedById(MarketTestWorld f, MockMvcApiDriver api,
+            Actor actor, String view, String scope, String merchantId) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
             f.s.userSessionStore().insert(
@@ -214,11 +208,9 @@ class ClearanceQuoteExpiryProjectionTest {
         if ("merchant".equals(scope)) {
             query.put("merchantId", merchantId);
         }
-        var response = router.handle(new Request("GET", "/api/query", query,
-                Map.of("authorization", "Bearer " + token), "", "local"));
-        assertEquals(200, response.status(), () -> new String(response.body(), StandardCharsets.UTF_8));
-        var body = (Map<String, Object>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
-        var page = (Map<String, Object>) body.get("data");
+        var response = api.get("/api/query", query, token);
+        assertEquals(200, response.status(), response::bodyText);
+        var page = response.dataMap(f.json);
         var byId = new LinkedHashMap<String, Map<String, Object>>();
         for (var item : (List<Object>) page.get("items")) {
             var row = (Map<String, Object>) item;

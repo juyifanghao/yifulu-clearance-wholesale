@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.Commands.*;
@@ -21,9 +20,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -53,8 +50,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
     @Test
     void activeAfterSalesBlocksExpressReceiptAndPostReceiptRefundOnlyPreservesUnshippedAndInTransitPools() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
             String buyerTok = issueToken(f, BUYER);
 
             var offer = f.offer(1, 1, 20);
@@ -106,20 +102,17 @@ class Phase2Pr04FulfillmentAfterSalesTest {
                     new AfterSalesOpen(ord2.id(), "REFUND_ONLY", Map.of(line2, 2), false, "未指明池",
                             List.of(f.proof(BUYER, "AFTERSALES").id()))));
 
-            var openPostRes = router.handle(new Request("POST", "/api/commands/aftersales.open", Map.of(),
-                    Map.of("authorization", "Bearer " + buyerTok, "idempotency-key", f.key()),
-                    f.json.encode(Map.of(
+            var openPostRes = api.command("aftersales.open", buyerTok, f.key(),
+                    Map.of(
                             "orderId", ord2.id(),
                             "type", "REFUND_ONLY",
                             "quantities", Map.of(line2, 2),
                             "includeFreight", false,
                             "reason", "首包2箱碎裂免寄回仅退款",
                             "evidenceIds", List.of(f.proof(BUYER, "AFTERSALES").id()),
-                            "refundPool", "POST_RECEIPT")),
-                    "local"));
-            assertEquals(200, openPostRes.status(), new String(openPostRes.body(), StandardCharsets.UTF_8));
-            String asPostId = (String) ((Map<?, ?>) ((Map<?, ?>) f.json
-                    .parse(new String(openPostRes.body(), StandardCharsets.UTF_8))).get("data")).get("id");
+                            "refundPool", "POST_RECEIPT"));
+            assertEquals(200, openPostRes.status(), openPostRes.bodyText());
+            String asPostId = (String) openPostRes.dataMap(f.json).get("id");
 
             f.after.review(SELLER, f.key(), new AfterSalesReview(asPostId, true, "同意免寄回仅退首包"));
             var rfPost = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(asPostId));
@@ -216,9 +209,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
                 }
             };
             var logistics = new LogisticsQueryCases(f.s, null, waybillPort);
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
-            router.enableLogistics(logistics);
+            var api = MockMvcApiDriver.builder(f).withLogistics(logistics).build();
 
             var sup = f.suppliers.create(SELLER, f.key(),
                     new SupplierCreate(f.merchant.id(), "面单代发厂", "李", "13900002222", ""));
@@ -255,11 +246,9 @@ class Phase2Pr04FulfillmentAfterSalesTest {
             var rf = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(asUnship.id()));
             f.after.confirmRefund(FINANCE, f.key(), new RefundConfirm(rf.id(), "RF-WB-04", rf.amountCents()));
 
-            var dispRes = router.handle(new Request("GET", "/api/resources/dispatches/" + disp.id(), Map.of(),
-                    Map.of("authorization", "Bearer " + supTok), "", "local"));
+            var dispRes = api.get("/api/resources/dispatches/" + disp.id(), supTok);
             assertEquals(200, dispRes.status());
-            var dispJson = (Map<?, ?>) ((Map<?, ?>) f.json.parse(new String(dispRes.body(), StandardCharsets.UTF_8)))
-                    .get("data");
+            var dispJson = dispRes.dataMap(f.json);
             var refundedMap = (Map<?, ?>) dispJson.get("refunded");
             assertNotNull(refundedMap, "FulfillmentDispatch DTO must expose refunded map");
             assertEquals(4, ((Number) refundedMap.get(lineId)).intValue());
@@ -267,19 +256,18 @@ class Phase2Pr04FulfillmentAfterSalesTest {
             // Idempotent waybill issue with Idempotency-Key invokes external provider only ONCE!
             String wbKey = f.key();
             String wbBody = f.json.encode(Map.of("supplierId", sup.id(), "dispatchId", disp.id(), "carrierCode", "SF"));
-            var wb1 = router.handle(new Request("POST", "/api/waybills/issue", Map.of(),
-                    Map.of("authorization", "Bearer " + supTok, "idempotency-key", wbKey), wbBody, "local"));
-            var wb2 = router.handle(new Request("POST", "/api/waybills/issue", Map.of(),
-                    Map.of("authorization", "Bearer " + supTok, "idempotency-key", wbKey), wbBody, "local"));
+            var wb1 = api.post("/api/waybills/issue",
+                    Map.of("authorization", "Bearer " + supTok, "idempotency-key", wbKey), wbBody);
+            var wb2 = api.post("/api/waybills/issue",
+                    Map.of("authorization", "Bearer " + supTok, "idempotency-key", wbKey), wbBody);
             assertEquals(200, wb1.status());
             assertEquals(200, wb2.status());
             assertEquals(1, waybillCalls.get());
 
             // Merchant order has ONLY dropship lines (0 COMPANY_WAREHOUSE unshipped) -> merchant waybill rejected!
-            var merWb = router.handle(new Request("POST", "/api/waybills/issue", Map.of(),
+            var merWb = api.post("/api/waybills/issue",
                     Map.of("authorization", "Bearer " + sellerTok, "idempotency-key", f.key()),
-                    f.json.encode(Map.of("merchantId", f.merchant.id(), "orderId", ord.id(), "carrierCode", "SF")),
-                    "local"));
+                    f.json.encode(Map.of("merchantId", f.merchant.id(), "orderId", ord.id(), "carrierCode", "SF")));
             assertEquals(422, merWb.status());
         }
     }
@@ -439,8 +427,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
     @Test
     void expiredPickupCanBeExtendedEarliestPickupCancelledFirstReturnRequiredExpiresAndApprovedCanWithdraw() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
             var pickupOffer = f.listings.wholesale(SELLER, f.key(), new WholesaleCreate(
                     f.merchant.id(), "spu-pk-04", "sku-pk-04", "自提周转箱", "GENERAL", "个", 1, 1,
                     List.of(new WholesaleOffer.Tier(1, 800)), "", Set.of(DeliveryMethod.PICKUP, DeliveryMethod.SHIP),
@@ -477,12 +464,10 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
             Instant newExp = f.time.instant().plus(Duration.ofDays(3));
             String sellerTok = issueToken(f, SELLER);
-            var extRes = router.handle(new Request("POST", "/api/commands/shipment.extendPickup", Map.of(),
-                    Map.of("authorization", "Bearer " + sellerTok, "idempotency-key", f.key()),
-                    f.json.encode(Map.of("shipmentId", pkLate.id(), "pickupExpiresAt", newExp.toString(),
-                            "reason", "客户顺延提货")),
-                    "local"));
-            assertEquals(200, extRes.status(), new String(extRes.body(), StandardCharsets.UTF_8));
+            var extRes = api.command("shipment.extendPickup", sellerTok, f.key(),
+                    Map.of("shipmentId", pkLate.id(), "pickupExpiresAt", newExp.toString(),
+                            "reason", "客户顺延提货"));
+            assertEquals(200, extRes.status(), extRes.bodyText());
             f.fulfill.pickup(SELLER, f.key(), new Pickup(pkLate.id(), code));
             assertEquals("COMPLETED", f.get(TradeOrder.class, ord.id()).state());
 

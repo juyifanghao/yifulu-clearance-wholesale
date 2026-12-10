@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
@@ -10,8 +9,6 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -78,8 +75,7 @@ class RoleBindingMemberEnrichmentTest {
         };
 
         try (var f = new MarketTestWorld(countingDb)) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
-                    f.query, f.jobs, f.commands);
+            var router = MockMvcApiDriver.of(f);
 
             // Merchant A staff roles & bindings
             var roleCatalog = f.authorization.create(SELLER, f.key(), new ScalarRequests.RoleCreate(
@@ -361,23 +357,19 @@ class RoleBindingMemberEnrichmentTest {
         }
     }
 
-    private static Map<?, ?> okData(MarketTestWorld f, ApiRouter router, String token, String path,
+    private static Map<?, ?> okData(MarketTestWorld f, MockMvcApiDriver api, String token, String path,
             Map<String, String> query) {
-        var headers = token == null ? Map.<String, String>of() : Map.of("authorization", "Bearer " + token);
-        var response = router.handle(new Request("GET", path, query, headers, "", "local"));
+        var response = api.get(path, query, token);
         assertEquals(200, response.status(), path + " " + query);
-        var body = assertInstanceOf(Map.class,
-                f.json.parse(new String(response.body(), StandardCharsets.UTF_8)));
+        var body = assertInstanceOf(Map.class, f.json.parse(response.bodyText()));
         return assertInstanceOf(Map.class, body.get("data"));
     }
 
-    private static void assertDenied(MarketTestWorld f, ApiRouter router, String token, String path,
+    private static void assertDenied(MarketTestWorld f, MockMvcApiDriver api, String token, String path,
             Map<String, String> query, int expectedStatus, String expectedCode) {
-        var headers = token == null ? Map.<String, String>of() : Map.of("authorization", "Bearer " + token);
-        var response = router.handle(new Request("GET", path, query, headers, "", "local"));
+        var response = api.get(path, query, token);
         assertEquals(expectedStatus, response.status(), path + " " + query);
-        var body = assertInstanceOf(Map.class,
-                f.json.parse(new String(response.body(), StandardCharsets.UTF_8)));
+        var body = assertInstanceOf(Map.class, f.json.parse(response.bodyText()));
         assertEquals(expectedCode, body.get("code"), path + " " + query);
         assertFalse(body.containsKey("data"), path + " " + query);
     }

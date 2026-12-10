@@ -269,7 +269,7 @@ class DashboardFactsTest {
     void approvedAfterSalesAndExecutingWechatRefundStayInTheirWorkQueues() {
         try (var f = new MarketTestWorld()) {
             f.bindBuyerWechatOpenId();
-            var port = new WechatVerification.FakePort();
+            var port = new FakeWechatPayPort();
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var order = f.order(f.offer(1, 1, 3).id(), 1);

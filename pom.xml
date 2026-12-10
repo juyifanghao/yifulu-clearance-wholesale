@@ -60,7 +60,6 @@
             <includes>
               <include>src/main/java/**/*.java</include>
               <include>src/test/java/**/*.java</include>
-              <include>verification/java/**/*.java</include>
             </includes>
             <eclipse>
               <version>4.33</version>

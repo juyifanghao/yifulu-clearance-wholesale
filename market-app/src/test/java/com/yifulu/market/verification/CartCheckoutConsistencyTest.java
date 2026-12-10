@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -10,8 +9,6 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,7 +27,7 @@ class CartCheckoutConsistencyTest {
 
     private static final class Scenario {
         final MarketTestWorld f;
-        final ApiRouter router;
+        final MockMvcApiDriver api;
         final String buyerToken;
         final Listing mainSku;
         final Listing secondSameShopSku;
@@ -38,8 +35,7 @@ class CartCheckoutConsistencyTest {
 
         Scenario(MarketTestWorld f) {
             this.f = f;
-            this.router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
-                    f.evidenceCases, f.query, f.jobs, f.commands);
+            this.api = MockMvcApiDriver.of(f);
             var buyerSession = f.identity.register("cart_sync_buyer", "CartSyncPass#1234");
             this.buyerToken = buyerSession.token();
 
@@ -72,31 +68,21 @@ class CartCheckoutConsistencyTest {
                     new ListingReview(otherOffer.id(), otherOffer.version(), true, "通过"));
         }
 
-        @SuppressWarnings("unchecked")
         Map<String, Object> postCommand(String command, Object payload, String idempotencyKey, int expectedStatus) {
-            var req = new Request("POST", "/api/commands/" + command, Map.of(),
-                    Map.of("authorization", "Bearer " + buyerToken, "idempotency-key", idempotencyKey),
-                    f.json.encode(payload), "127.0.0.1");
-            var resp = router.handle(req);
+            var resp = api.command(command, buyerToken, idempotencyKey, payload);
             assertEquals(expectedStatus, resp.status(),
-                    "Unexpected HTTP status for " + command + ": "
-                            + new String(resp.body(), StandardCharsets.UTF_8));
-            return (Map<String, Object>) f.json.parse(new String(resp.body(), StandardCharsets.UTF_8));
+                    "Unexpected HTTP status for " + command + ": " + resp.bodyText());
+            return resp.jsonMap(f.json);
         }
 
-        @SuppressWarnings("unchecked")
         Map<String, Object> postCommand(String command, Object payload, int expectedStatus) {
             return postCommand(command, payload, f.key(), expectedStatus);
         }
 
-        @SuppressWarnings("unchecked")
         Map<String, Object> getCart() {
-            var req = new Request("GET", "/api/cart", Map.of(),
-                    Map.of("authorization", "Bearer " + buyerToken), "", "127.0.0.1");
-            var resp = router.handle(req);
+            var resp = api.get("/api/cart", buyerToken);
             assertEquals(200, resp.status());
-            var body = (Map<String, Object>) f.json.parse(new String(resp.body(), StandardCharsets.UTF_8));
-            return (Map<String, Object>) body.get("data");
+            return resp.dataMap(f.json);
         }
 
         int reservedQty(Listing listing) {

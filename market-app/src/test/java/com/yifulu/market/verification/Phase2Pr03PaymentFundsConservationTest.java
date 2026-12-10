@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.Commands.*;
@@ -19,7 +18,6 @@ import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Crypto;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -432,8 +430,7 @@ class Phase2Pr03PaymentFundsConservationTest {
             var port = new StubWechatPort();
             var payCases = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wxCases = new WechatPaymentCases(f.s, payCases, f.after, port);
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
             String finToken = f.s.security.token();
             f.db.transact(tx -> {
                 f.s.userSessionStore().insert(new Session(f.s.security.hash(finToken), 0, FINANCE_CHECKER.userId(),
@@ -460,10 +457,9 @@ class Phase2Pr03PaymentFundsConservationTest {
             var refReq = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(asReq.id()));
             assertTrue(f.get(TradeOrder.class, ord.id()).refundBudget().held() > 0);
 
-            var cancelReqRes = router.handle(new Request("POST", "/api/commands/refund.cancel", Map.of(),
-                    Map.of("authorization", "Bearer " + finToken, "idempotency-key", f.key()),
-                    f.json.encode(Map.of("refundId", refReq.id(), "reason", "买家协商撤回未出金退款单")), "local"));
-            assertEquals(200, cancelReqRes.status(), new String(cancelReqRes.body(), StandardCharsets.UTF_8));
+            var cancelReqRes = api.command("refund.cancel", finToken, f.key(),
+                    Map.of("refundId", refReq.id(), "reason", "买家协商撤回未出金退款单"));
+            assertEquals(200, cancelReqRes.status(), cancelReqRes.bodyText());
             assertEquals("CANCELLED", f.get(RefundOrder.class, refReq.id()).state());
             assertEquals("CLOSED", f.get(AfterSalesCase.class, asReq.id()).state());
             assertEquals(0L, f.get(TradeOrder.class, ord.id()).refundBudget().held());
@@ -477,9 +473,8 @@ class Phase2Pr03PaymentFundsConservationTest {
             port.refundFact = null;
             assertBizError("WECHAT_RESULT_UNKNOWN", () -> wxCases.executeRefund(FINANCE, refUnk.id()));
 
-            var cancelUnkRes = router.handle(new Request("POST", "/api/commands/refund.cancel", Map.of(),
-                    Map.of("authorization", "Bearer " + finToken, "idempotency-key", f.key()),
-                    f.json.encode(Map.of("refundId", refUnk.id(), "reason", "未知结果禁取消")), "local"));
+            var cancelUnkRes = api.command("refund.cancel", finToken, f.key(),
+                    Map.of("refundId", refUnk.id(), "reason", "未知结果禁取消"));
             assertEquals(409, cancelUnkRes.status());
 
             // Transition via queryRefund -> CLOSED (zero payout confirmed by WeChat) -> now refund.cancel succeeds!
@@ -490,10 +485,9 @@ class Phase2Pr03PaymentFundsConservationTest {
             wxCases.sweep();
             assertEquals("ABNORMAL", f.get(RefundOrder.class, refUnk.id()).state());
 
-            var cancelClosedRes = router.handle(new Request("POST", "/api/commands/refund.cancel", Map.of(),
-                    Map.of("authorization", "Bearer " + finToken, "idempotency-key", f.key()),
-                    f.json.encode(Map.of("refundId", refUnk.id(), "reason", "微信已确认CLOSED零出金，释放预算重开")), "local"));
-            assertEquals(200, cancelClosedRes.status(), new String(cancelClosedRes.body(), StandardCharsets.UTF_8));
+            var cancelClosedRes = api.command("refund.cancel", finToken, f.key(),
+                    Map.of("refundId", refUnk.id(), "reason", "微信已确认CLOSED零出金，释放预算重开"));
+            assertEquals(200, cancelClosedRes.status(), cancelClosedRes.bodyText());
             assertEquals("CANCELLED", f.get(RefundOrder.class, refUnk.id()).state());
             assertEquals("CLOSED", f.get(AfterSalesCase.class, asUnk.id()).state());
             assertEquals(0L, f.get(TradeOrder.class, ord.id()).refundBudget().held());
