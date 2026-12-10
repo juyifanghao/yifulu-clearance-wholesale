@@ -129,7 +129,7 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             or p == "tools/generate_client_contracts.py"
         ):
             api_or_contract = True
-        if p.startswith("clients/") or p.startswith("verification/js/") or p.startswith("docs/api/"):
+        if p.startswith("clients/") or p.startswith("docs/api/"):
             frontend = True
         if p in TOOL_TO_PYTHON_TESTS:
             python_or_git = True

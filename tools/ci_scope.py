@@ -46,7 +46,6 @@ JAVA_PREFIXES = (
 
 FRONTEND_PREFIXES = (
     "clients/",
-    "verification/js/",
 )
 
 DOCKER_PREFIXES = (
