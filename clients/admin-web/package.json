@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test:arch": "node scripts/verify-fe-architecture.mjs",
     "test:mp-checkjs": "tsc --noEmit -p ../mini-program/jsconfig.json",
-    "test:unit": "node --test --test-concurrency=4 tests/dashboard-sales.test.mjs tests/fe-access-control.test.mjs tests/fe-api-boundary.test.mjs tests/fe-checkout-cart-sync.test.mjs tests/fe-error-catalog.test.mjs tests/fe-merchant-api.test.mjs tests/fe-money-datetime.test.mjs tests/fe-navigation.test.mjs tests/fe-order-model.test.mjs tests/fe-products-helpers.test.mjs tests/reconciliation-window.test.mjs",
+    "test:unit": "node --test --test-concurrency=4 tests/dashboard-sales.test.mjs tests/fe-access-control.test.mjs tests/fe-api-boundary.test.mjs tests/fe-checkout-cart-sync.test.mjs tests/fe-error-catalog.test.mjs tests/fe-merchant-api.test.mjs tests/fe-money-datetime.test.mjs tests/fe-navigation.test.mjs tests/fe-order-model.test.mjs tests/fe-products-helpers.test.mjs tests/mp-checkout-expected-total.test.mjs tests/reconciliation-window.test.mjs",
     "test:vitest": "vitest run",
     "test:fe-all": "npm run test:arch && npm run test:mp-checkjs && npm run test:unit && npm run test:vitest"
   },

@@ -1,14 +1,6 @@
 const config = require("../config");
 const commands = require("../generated/commands");
 const errors = require("./errors");
-const {
-  fnvHash,
-  parseTxOutcome,
-  classifyCommandOutcome,
-  saveTxHandle,
-  removeTxHandle,
-  listTxHandles,
-} = require("./txHandleStore");
 const SESSION = "market.session.v2";
 const TAB_PAGES = [
   "/pages/home/index",
@@ -24,6 +16,38 @@ const TAB_PAGES = [
 let sessionEpoch = 1;
 /** @type {Map<string, string>} */
 const pendingCommandKeys = new Map();
+
+function fnvHash(input) {
+  let h = 0x811c9dc5;
+  const text = String(input || "");
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/**
+ * @param {any} payload
+ * @returns {"COMMITTED"|"REJECTED"|"UNKNOWN"|undefined}
+ */
+function parseTxOutcome(payload) {
+  if (!payload || typeof payload !== "object") return undefined;
+  const raw = payload.txOutcome;
+  if (raw === "COMMITTED" || raw === "REJECTED" || raw === "UNKNOWN") {
+    return raw;
+  }
+  return undefined;
+}
+
+/**
+ * @param {any} err
+ * @returns {"REJECTED"|"UNKNOWN"}
+ */
+function classifyCommandOutcome(err) {
+  return err && err.txOutcome === "REJECTED" ? "REJECTED" : "UNKNOWN";
+}
+
 function session() {
   return /** @type {Session} */ (wx.getStorageSync(SESSION)) || null;
 }
@@ -36,10 +60,8 @@ const orderMediaTempCache = new Map();
 function clearSession() {
   const prev = session();
   sessionEpoch += 1;
+  pendingCommandKeys.clear();
   orderMediaTempCache.clear();
-  // Decouple auth session lifecycle from unresolved zero-PII transaction handles:
-  // NEVER delete market.txHandle.v2.* entries during logout or 401 refresh.
-  // Purge only legacy PII-bearing market.pending.v2.* and contact drafts.
   if (prev && prev.userId) {
     for (const userKey of [
       "market.pending.v2." + prev.userId,
@@ -84,6 +106,34 @@ function go(targetUrl, options = {}) {
   }
   return wx.navigateTo({ url: targetUrl });
 }
+
+function maybeClearSessionOn401(capturedToken, capturedEpoch) {
+  const current = session();
+  if (
+    capturedToken &&
+    current &&
+    current.token === capturedToken &&
+    capturedEpoch === sessionEpoch
+  ) {
+    clearSession();
+  }
+}
+
+function buildNetworkError(err) {
+  const raw = String((err && err.errMsg) || "");
+  const isDomainBlocked = /domain list|合法域名/i.test(raw);
+  const msg = isDomainBlocked
+    ? config.allowDevelopmentPassword
+      ? "请求被微信域名校验拦截，请在开发者工具右上角「详情→本地设置」勾选「不校验合法域名」后重试"
+      : "网络请求受限，请稍后重试"
+    : "网络超时，请重试";
+  /** @type {MiniApiError} */
+  const e = new Error(msg);
+  e.network = true;
+  e.txOutcome = "UNKNOWN";
+  return e;
+}
+
 /**
  * @template [T=any]
  * @param {string} path
@@ -150,31 +200,12 @@ function request(path, method = "GET", data, headers = {}, options = {}) {
         const error = errors.fromResponse(r.statusCode, r.data);
         error.txOutcome = parseTxOutcome(r.data) || "UNKNOWN";
         if (r.statusCode === 401) {
-          const current = session();
-          if (
-            capturedToken &&
-            current &&
-            current.token === capturedToken &&
-            capturedEpoch === sessionEpoch
-          ) {
-            clearSession();
-          }
+          maybeClearSessionOn401(capturedToken, capturedEpoch);
         }
         reject(error);
       },
       fail(err) {
-        const raw = String((err && err.errMsg) || "");
-        const isDomainBlocked = /domain list|合法域名/i.test(raw);
-        const msg = isDomainBlocked
-          ? config.allowDevelopmentPassword
-            ? "请求被微信域名校验拦截，请在开发者工具右上角「详情→本地设置」勾选「不校验合法域名」后重试"
-            : "网络请求受限，请稍后重试"
-          : "网络超时，请重试";
-        /** @type {MiniApiError} */
-        const e = new Error(msg);
-        e.network = true;
-        e.txOutcome = "UNKNOWN";
-        reject(e);
+        reject(buildNetworkError(err));
       },
     });
   });
@@ -213,7 +244,6 @@ function command(name, body, scope = name, explicitKey) {
   }
   const s = session();
   if (!s) return Promise.reject(loginRequired());
-  // Purge deprecated legacy PII blob if present from earlier client versions.
   try {
     if (wx.getStorageSync("market.pending.v2." + s.userId)) {
       wx.removeStorageSync("market.pending.v2." + s.userId);
@@ -255,16 +285,6 @@ function command(name, body, scope = name, explicitKey) {
       throw e;
     });
 }
-function queryCommandReceipt(commandName, key, quoteId) {
-  const parts = [
-    "command=" + encodeURIComponent(commandName),
-    "key=" + encodeURIComponent(key),
-  ];
-  if (quoteId) {
-    parts.push("quoteId=" + encodeURIComponent(quoteId));
-  }
-  return request("/api/command-receipts?" + parts.join("&"), "GET");
-}
 function requireLogin() {
   if (session()) return true;
   go("/pages/login/index");
@@ -293,6 +313,7 @@ async function all(view, extra = {}) {
 }
 /**
  * 选择单张本地图片并完成 2MB 与 PNG/JPG 文件头前置校验（不触发任何后端写入命令）。
+ * 优先走 wx.uploadFile 直传 multipart，仅在无 wx.uploadFile 能力时按需编码 base64。
  * @returns {Promise<{mediaType: string, base64: string, tempFilePath: string}>}
  */
 async function pickImage() {
@@ -314,26 +335,108 @@ async function pickImage() {
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
   else if (data[0] === 0xff && data[1] === 0xd8) mediaType = "image/jpeg";
   else throw new Error("仅支持上传 JPG 或 PNG 格式图片");
+  const needsBase64 = typeof wx.uploadFile !== "function";
   return {
     mediaType,
-    base64: wx.arrayBufferToBase64(bytes),
+    base64: needsBase64 ? wx.arrayBufferToBase64(bytes) : "",
     tempFilePath: file.tempFilePath || "",
   };
 }
 /**
+ * 通过 wx.uploadFile 以 multipart/form-data 直传 POST /api/evidence/upload（零 Base64 膨胀）。
+ * @param {string} filePath
  * @param {string} purpose
- * @param {{mediaType: string, base64: string, tempFilePath?: string}} [prepared]
- * @returns {Promise<{id: string, tempFilePath: string}>}
+ * @returns {Promise<{id: string, publicUrl?: string | null}>}
+ */
+function uploadMultipart(filePath, purpose) {
+  const s = session();
+  if (!s) return Promise.reject(loginRequired());
+  const capturedToken = s.token || "";
+  const capturedEpoch = sessionEpoch;
+  const idemKey = uid();
+  return new Promise((resolve, reject) => {
+    wx.uploadFile({
+      url: url("/api/evidence/upload"),
+      filePath,
+      name: "file",
+      formData: { purpose },
+      header: {
+        Authorization: "Bearer " + s.token,
+        "Idempotency-Key": idemKey,
+      },
+      timeout: 20000,
+      success(r) {
+        let payload = null;
+        if (typeof r.data === "string") {
+          try {
+            payload = JSON.parse(r.data);
+          } catch (ignored) {
+            payload = null;
+          }
+        } else if (r.data && typeof r.data === "object") {
+          payload = r.data;
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300) {
+          const serverOutcome = parseTxOutcome(payload);
+          const hasData =
+            payload &&
+            typeof payload === "object" &&
+            Object.prototype.hasOwnProperty.call(payload, "data") &&
+            payload.data !== undefined &&
+            payload.data !== null;
+          if (
+            r.statusCode === 204 ||
+            !hasData ||
+            (serverOutcome !== undefined && serverOutcome !== "COMMITTED")
+          ) {
+            /** @type {MiniApiError} */
+            const invalid = new Error("图片上传响应异常，请稍后重试");
+            invalid.code = "INVALID_RESPONSE";
+            invalid.status = r.statusCode;
+            invalid.txOutcome = "UNKNOWN";
+            return reject(invalid);
+          }
+          return resolve(payload.data);
+        }
+        /** @type {MiniApiError} */
+        const error = errors.fromResponse(r.statusCode, payload);
+        error.txOutcome = parseTxOutcome(payload) || "UNKNOWN";
+        if (r.statusCode === 401) {
+          maybeClearSessionOn401(capturedToken, capturedEpoch);
+        }
+        reject(error);
+      },
+      fail(err) {
+        reject(buildNetworkError(err));
+      },
+    });
+  });
+}
+/**
+ * @param {string} purpose
+ * @param {{mediaType: string, base64?: string, tempFilePath?: string}} [prepared]
+ * @returns {Promise<{id: string, publicUrl: string | null, tempFilePath: string}>}
  */
 async function upload(purpose, prepared) {
   const picked = prepared || (await pickImage());
-  /** @type {{id: string}} */
-  const uploaded = await command(
-    "evidence.upload",
-    { mediaType: picked.mediaType, base64: picked.base64, purpose },
-    "upload." + uid(),
-  );
+  /** @type {{id: string, publicUrl?: string | null}} */
+  let uploaded;
+  if (picked.tempFilePath && typeof wx.uploadFile === "function") {
+    uploaded = await uploadMultipart(picked.tempFilePath, purpose);
+  } else {
+    let base64 = picked.base64 || "";
+    if (!base64 && picked.tempFilePath && typeof wx.getFileSystemManager === "function") {
+      const bytes = wx.getFileSystemManager().readFileSync(picked.tempFilePath);
+      base64 = wx.arrayBufferToBase64(bytes);
+    }
+    uploaded = await command(
+      "evidence.upload",
+      { mediaType: picked.mediaType, base64, purpose },
+      "upload." + uid(),
+    );
+  }
   return Object.assign({}, uploaded, {
+    publicUrl: (uploaded && uploaded.publicUrl) || null,
     tempFilePath: picked.tempFilePath || "",
   });
 }
@@ -407,11 +510,7 @@ module.exports = {
   go,
   request,
   command,
-  queryCommandReceipt,
   classifyCommandOutcome,
-  saveTxHandle,
-  removeTxHandle,
-  listTxHandles,
   uid,
   session,
   setSession,
@@ -420,6 +519,7 @@ module.exports = {
   loginRequired,
   all,
   pickImage,
+  uploadMultipart,
   upload,
   url,
   cachedOrderMedia,

@@ -46,8 +46,14 @@ declare const wx: {
     signType: string;
     paySign: string;
   } & WxCallbacks): void;
-  uploadFile(options: { url: string; filePath: string; name: string; header?: WxHeaders }
-    & WxCallbacks<{ statusCode: number; data: string }>): void;
+  uploadFile(options: {
+    url: string;
+    filePath: string;
+    name: string;
+    header?: WxHeaders;
+    formData?: Record<string, string>;
+    timeout?: number;
+  } & WxCallbacks<{ statusCode: number; data: string }>): void;
   downloadFile(options: { url: string; header?: WxHeaders } & WxCallbacks<WxDownload>): void;
   openDocument(options: { filePath: string; fileType?: string; showMenu?: boolean } & WxCallbacks): void;
   chooseMedia(options: { count?: number; mediaType?: ("image" | "video" | "mix")[];

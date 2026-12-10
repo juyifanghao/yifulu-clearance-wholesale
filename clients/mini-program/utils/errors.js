@@ -71,6 +71,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INVALID_ADDRESS: "请填写详细收货地址（1～500 个字符）",
   CHECKOUT_QUOTE_EXPIRED: "价格已刷新，请重新确认",
   CHECKOUT_CHANGED_REPREVIEW: "价格或库存有变动，请重新确认",
+  PRICE_CHANGED: "商品价格或阶梯价已变动，请刷新最新试算金额后重新下单",
   CART_CHANGED_REPREVIEW: "购物车已变更，请核对最新商品明细和应付金额后重新提交",
   DELIVERY_NOT_SUPPORTED: "当前商品不支持该配送方式",
   QUOTE_EXPIRED_OR_UNAVAILABLE: "该议价单已失效",
