@@ -6,8 +6,10 @@ import type {
   WaybillIssueResult,
 } from "../../types";
 import { downloadCsvFile } from "../../utils/csv";
-import { dispatchQuantity } from "../merchant/api/merchantSupplierApi";
-import { EXPRESS_CARRIER_OPTIONS } from "../merchant/merchantApi";
+import {
+  EXPRESS_CARRIER_OPTIONS,
+  dispatchQuantity,
+} from "../../constants/trackingSources";
 
 export type PortalTab = "dispatches" | "shipments";
 export type DispatchFilter = "ALL" | "PENDING" | "PARTIAL" | "SHIPPED" | "CANCELLED";

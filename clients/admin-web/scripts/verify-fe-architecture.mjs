@@ -14,7 +14,7 @@ if (!files.length) throw new Error(`No TypeScript sources in ${root}`);
 
 const graph = new Map(files.map(file => [file, new Map()]));
 const violations = new Set();
-const baseUI = new Set(["Overlays.tsx", "overlayStack.ts", "primitives.tsx", "ui.tsx"]
+const baseUI = new Set(["primitives.tsx", "ui.tsx"]
   .map(file => `components/${file}`));
 const headlessInfraPackagePattern = /^(?:react-router(?:-dom)?|@tanstack\/(?:react-query|query-core))(?:\/|$)/;
 const headlessInfraForbiddenLayerPattern = /^(?:domain|constants|utils|services)\//;

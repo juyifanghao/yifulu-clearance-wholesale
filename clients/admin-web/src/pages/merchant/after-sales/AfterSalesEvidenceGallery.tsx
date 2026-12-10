@@ -1,21 +1,20 @@
 import { useEffect, useState } from "react";
-import { fetchAuthorizedEvidenceUrl } from "../merchantApi";
+import { PictureOutlined } from "@ant-design/icons";
+import { Image } from "antd";
+import { fetchAuthorizedMerchantEvidenceUrl } from "../../../queries/merchantQueries";
 
 export interface AfterSalesEvidenceGalleryProps {
   reason: string;
   evidenceIds: ReadonlyArray<string>;
-  onZoom: (url: string) => void;
 }
 
 /**
- * 买家申请原因与举证图片画廊：
- * 通过 fetchAuthorizedEvidenceUrl 加载受鉴权凭证图（由 apiCore 有界缓存统一管理 ObjectURL 生命周期与会话重置回收），
- * 并在卸载或凭证变更时阻止过期异步回写。
+ * 买家申请原因与举证图片画廊（Ant Design v6 Image.PreviewGroup）：
+ * 通过 fetchAuthorizedMerchantEvidenceUrl 加载受鉴权凭证图，并在卸载或凭证变更时阻止过期异步回写。
  */
 export function AfterSalesEvidenceGallery({
   reason,
   evidenceIds,
-  onZoom,
 }: AfterSalesEvidenceGalleryProps) {
   const [evidenceUrls, setEvidenceUrls] = useState<Record<string, string>>({});
 
@@ -24,7 +23,7 @@ export function AfterSalesEvidenceGallery({
     let cancelled = false;
     void Promise.all(
       evidenceIds.map(async (evId) => {
-        const url = await fetchAuthorizedEvidenceUrl(evId);
+        const url = await fetchAuthorizedMerchantEvidenceUrl(evId);
         return [evId, url] as const;
       }),
     ).then((entries) => {
@@ -43,37 +42,42 @@ export function AfterSalesEvidenceGallery({
   }, [evidenceIds]);
 
   return (
-    <>
-      <div className="order-section-title">买家申请原因与举证图片</div>
-      <div className="merchant-reason-box">
-        <p>{reason}</p>
+    <div className="space-y-2">
+      <div className="text-console font-semibold text-ink-primary">
+        买家申请原因与举证图片
+      </div>
+      <div className="space-y-3 rounded-lg border border-line bg-canvas-subtle p-3.5">
+        <p className="m-0 text-dense text-ink-primary">{reason || "—"}</p>
         {evidenceIds.length > 0 && (
-          <div className="aftersales-evidence-grid">
-            {evidenceIds.map((evId, idx) => (
-              <button
-                type="button"
-                key={evId}
-                className="aftersales-evidence-thumb"
-                onClick={() => {
-                  if (evidenceUrls[evId]) {
-                    onZoom(evidenceUrls[evId]);
-                  }
-                }}
-                title="点击放大查看买家举证"
-              >
-                {evidenceUrls[evId] ? (
-                  <img
-                    src={evidenceUrls[evId]}
-                    alt={`买家举证 ${idx + 1}`}
-                  />
-                ) : (
-                  <span>举证图 {idx + 1}</span>
-                )}
-              </button>
-            ))}
-          </div>
+          <Image.PreviewGroup>
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
+              {evidenceIds.map((evId, idx) => {
+                const src = evidenceUrls[evId];
+                return (
+                  <div
+                    key={evId}
+                    className="flex h-20 items-center justify-center overflow-hidden rounded-md border border-line bg-surface p-1"
+                  >
+                    {src ? (
+                      <Image
+                        src={src}
+                        alt={`买家举证 ${idx + 1}`}
+                        height={70}
+                        className="object-contain"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-1 text-2xs text-ink-muted">
+                        <PictureOutlined className="text-sm" />
+                        <span>举证图 {idx + 1}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </Image.PreviewGroup>
         )}
       </div>
-    </>
+    </div>
   );
 }

@@ -164,11 +164,14 @@ export function MerchantProductVisual({
 
   if (product.imageUrl && !failed) {
     return (
-      <span className={`mp-visual mp-visual-photo ${className}`.trim()}>
+      <span
+        className={`mp-visual mp-visual-photo inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
+      >
         <img
           src={product.imageUrl}
           alt={product.title}
           loading="lazy"
+          className="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
       </span>
@@ -177,8 +180,10 @@ export function MerchantProductVisual({
 
   const kind = visualKind(product);
   return (
-    <span className={`mp-visual mp-visual-${kind} ${className}`.trim()}>
-      <svg viewBox="0 0 100 100" aria-hidden="true">
+    <span
+      className={`mp-visual mp-visual-${kind} inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
+    >
+      <svg viewBox="0 0 100 100" className="h-8 w-8" aria-hidden="true">
         <Artwork kind={kind} />
       </svg>
     </span>

@@ -8,9 +8,7 @@ import {
   hashFromRouterLocation,
   hashToRouterPath,
   resolveBackofficeFallbackWorkspace,
-  resolvePendingOrderCount,
   resolvePostLoginWorkspace,
-  resolveWorkspaceIdentity,
   resolveWorkspaceSwitchDecision,
 } from "./app/AppWorkspaceHelpers";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
@@ -23,11 +21,18 @@ import { Toasts } from "./components/ui";
 import { backofficeWorkspacesForUser, resolveAccessContext } from "./domain/accessControl";
 import { pickPreferredMerchant } from "./domain/merchantEntry";
 import { resolveSyncedHash, sectionFromHash, workspaceFromHash } from "./domain/navigation";
-import { isOrderPaidActive } from "./domain/orderModel";
-import { createAppQueryClient, registerAppQueryClient } from "./hooks/useAppQueryClient";
-import { computeAvailableWorkspaces, useConsoleSession, useConsoleSessionExpiry } from "./hooks/useConsoleSession";
+import {
+  createAppQueryClient,
+  registerAppQueryClient,
+  useAppQueryClient,
+} from "./hooks/useAppQueryClient";
+import {
+  computeAvailableWorkspaces,
+  useConsoleSession,
+  useConsoleSessionExpiry,
+} from "./hooks/useConsoleSession";
 import { useConsoleToasts } from "./hooks/useConsoleToasts";
-import { useWorkspaceDatasets } from "./hooks/useWorkspaceDatasets";
+import { queryKeys } from "./queries/queryKeys";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
 import type { LiveUser, PlatformSection, Workspace } from "./types";
 
@@ -42,33 +47,65 @@ const MerchantWorkspaceContent = lazy(() =>
   })),
 );
 const StorefrontApp = lazy(() =>
-  import("./pages/storefront/StorefrontApp").then((m) => ({ default: m.StorefrontApp })),
+  import("./pages/storefront/StorefrontApp").then((m) => ({
+    default: m.StorefrontApp,
+  })),
 );
 
 function AppConsoleShell() {
+  const queryClient = useAppQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const routeHash = hashFromRouterLocation(location);
   const workspace = workspaceFromHash(routeHash);
   const section: PlatformSection = sectionFromHash(routeHash) ?? "dashboard";
 
-  const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(false);
 
-  const { healthChecking, allowedSellerTypes } = useRuntimeHealth(setPcStorefrontEnabled);
+  const { healthChecking, allowedSellerTypes } =
+    useRuntimeHealth(setPcStorefrontEnabled);
   const { toastMessages, notify } = useConsoleToasts();
   const {
-    liveUser, setLiveUser, currentMerchant, setSelectedMerchantId,
-    sessionChecking, availableWorkspaces, logout, resetSession,
+    liveUser,
+    setLiveUser,
+    currentMerchant,
+    setSelectedMerchantId,
+    sessionChecking,
+    availableWorkspaces,
+    logout,
+    resetSession,
   } = useConsoleSession(pcStorefrontEnabled);
-  const access = useMemo(() => resolveAccessContext({
-    sessionChecking, workspace, liveUser, currentMerchant,
-  }), [sessionChecking, workspace, liveUser, currentMerchant]);
+
+  const access = useMemo(
+    () =>
+      resolveAccessContext({
+        sessionChecking,
+        workspace,
+        liveUser,
+        currentMerchant,
+      }),
+    [sessionChecking, workspace, liveUser, currentMerchant],
+  );
+
+  const workspaceScopeKey = `${liveUser?.id ?? "guest"}:${workspace}:${
+    workspace === "merchant" ? (currentMerchant?.id ?? "none") : "global"
+  }`;
+
+  const resetBackofficeQueryCache = useCallback(() => {
+    void queryClient.cancelQueries({ queryKey: queryKeys.platform.all() });
+    void queryClient.cancelQueries({ queryKey: queryKeys.merchant.all() });
+    void queryClient.cancelQueries({ queryKey: queryKeys.supplier.all() });
+    queryClient.removeQueries({ queryKey: queryKeys.platform.all() });
+    queryClient.removeQueries({ queryKey: queryKeys.merchant.all() });
+    queryClient.removeQueries({ queryKey: queryKeys.supplier.all() });
+  }, [queryClient]);
 
   const syncWorkspaceRoute = useCallback(
     (targetWorkspace: Workspace, resetSection = false) => {
       if (resetSection && targetWorkspace !== "buyer") {
-        navigate(buildWorkspaceSectionPath(targetWorkspace, "dashboard"), { replace: true });
+        navigate(buildWorkspaceSectionPath(targetWorkspace, "dashboard"), {
+          replace: true,
+        });
         return;
       }
       const currentActualHash =
@@ -85,7 +122,9 @@ function AppConsoleShell() {
 
   const handleSectionChange = useCallback(
     (nextSection: PlatformSection) => {
-      navigate(buildWorkspaceSectionPath(workspace, nextSection), { replace: true });
+      navigate(buildWorkspaceSectionPath(workspace, nextSection), {
+        replace: true,
+      });
     },
     [navigate, workspace],
   );
@@ -98,26 +137,23 @@ function AppConsoleShell() {
       return;
     }
     syncWorkspaceRoute(workspace, false);
-  }, [workspace, pcStorefrontEnabled, healthChecking, liveUser, syncWorkspaceRoute]);
+  }, [
+    workspace,
+    pcStorefrontEnabled,
+    healthChecking,
+    liveUser,
+    syncWorkspaceRoute,
+  ]);
 
-  const onRedirect = useCallback((next: Workspace) => {
-    syncWorkspaceRoute(next, true);
-  }, [syncWorkspaceRoute]);
-
-  const {
-    merchantList, products, orderList, quoteList, afterSalesList, dashboardSummary,
-    shopInfo, setShopInfo, nextCursors, loadingMoreKey,
-    workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
-    retryWorkspaceLoad, handleLoadMoreResource, refreshMerchantProducts, refreshMerchantAfterSales,
-    updateStatus, updateQuote, updateOrder, updateMerchant, updateProduct,
-    replaceMerchantProducts, workspaceScopeKey,
-  } = useWorkspaceDatasets({
-    workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow, notify, onRedirect,
-  });
+  const onRedirect = useCallback(
+    (next: Workspace) => {
+      syncWorkspaceRoute(next, true);
+    },
+    [syncWorkspaceRoute],
+  );
 
   useConsoleSessionExpiry(resetSession, (reason) => {
-    bumpWorkspaceEpoch();
-    clearLiveDatasets();
+    resetBackofficeQueryCache();
     if (workspace !== "buyer" && section !== "dashboard") {
       syncWorkspaceRoute(workspace, true);
     }
@@ -128,123 +164,158 @@ function AppConsoleShell() {
     }
   });
 
-  const changeWorkspace = useCallback((next: Workspace, userOverride?: LiveUser | null) => {
-    const effectiveUser = userOverride !== undefined ? userOverride : liveUser;
-    const effectiveWorkspaces =
-      userOverride !== undefined
-        ? computeAvailableWorkspaces(pcStorefrontEnabled, effectiveUser)
-        : availableWorkspaces;
-    const decision = resolveWorkspaceSwitchDecision({
-      next, pcStorefrontEnabled,
-      liveUser: effectiveUser, availableWorkspaces: effectiveWorkspaces,
-    });
-    if (decision.action === "deny") {
-      if (decision.warningMessage) notify(decision.warningMessage, "warning");
-      return;
-    }
-    if (userOverride !== undefined && next === "merchant") {
-      const preferredMerchant = pickPreferredMerchant(userOverride?.merchants);
-      if (preferredMerchant) setSelectedMerchantId(preferredMerchant.id);
-    }
-    if (decision.workspace) {
-      syncWorkspaceRoute(decision.workspace, Boolean(decision.resetSection));
-    }
-  }, [availableWorkspaces, liveUser, notify, pcStorefrontEnabled, setSelectedMerchantId, syncWorkspaceRoute]);
+  const changeWorkspace = useCallback(
+    (next: Workspace, userOverride?: LiveUser | null) => {
+      const effectiveUser =
+        userOverride !== undefined ? userOverride : liveUser;
+      const effectiveWorkspaces =
+        userOverride !== undefined
+          ? computeAvailableWorkspaces(pcStorefrontEnabled, effectiveUser)
+          : availableWorkspaces;
+      const decision = resolveWorkspaceSwitchDecision({
+        next,
+        pcStorefrontEnabled,
+        liveUser: effectiveUser,
+        availableWorkspaces: effectiveWorkspaces,
+      });
+      if (decision.action === "deny") {
+        if (decision.warningMessage) notify(decision.warningMessage, "warning");
+        return;
+      }
+      if (userOverride !== undefined && next === "merchant") {
+        const preferredMerchant = pickPreferredMerchant(
+          userOverride?.merchants,
+        );
+        if (preferredMerchant) setSelectedMerchantId(preferredMerchant.id);
+      }
+      if (decision.workspace) {
+        syncWorkspaceRoute(decision.workspace, Boolean(decision.resetSection));
+      }
+    },
+    [
+      availableWorkspaces,
+      liveUser,
+      notify,
+      pcStorefrontEnabled,
+      setSelectedMerchantId,
+      syncWorkspaceRoute,
+    ],
+  );
 
-  const handleSelectMerchant = useCallback((nextMerchantId: string) => {
-    if (!nextMerchantId || nextMerchantId === currentMerchant?.id) return;
-    bumpWorkspaceEpoch();
-    clearLiveDatasets();
-    setSelectedMerchantId(nextMerchantId);
-  }, [currentMerchant?.id, bumpWorkspaceEpoch, clearLiveDatasets, setSelectedMerchantId]);
+  const handleSelectMerchant = useCallback(
+    (nextMerchantId: string) => {
+      if (!nextMerchantId || nextMerchantId === currentMerchant?.id) return;
+      resetBackofficeQueryCache();
+      setSelectedMerchantId(nextMerchantId);
+    },
+    [currentMerchant?.id, resetBackofficeQueryCache, setSelectedMerchantId],
+  );
 
-  const handleMerchantResubmitted = useCallback((updatedUser: LiveUser) => {
-    bumpWorkspaceEpoch();
-    clearLiveDatasets();
-    setLiveUser(updatedUser);
-  }, [bumpWorkspaceEpoch, clearLiveDatasets, setLiveUser]);
+  const handleMerchantResubmitted = useCallback(
+    (updatedUser: LiveUser) => {
+      resetBackofficeQueryCache();
+      setLiveUser(updatedUser);
+    },
+    [resetBackofficeQueryCache, setLiveUser],
+  );
 
   const handleLogout = useCallback(() => {
-    bumpWorkspaceEpoch();
+    resetBackofficeQueryCache();
     return logout(() => {
-      clearLiveDatasets();
+      resetBackofficeQueryCache();
       onRedirect(!pcStorefrontEnabled ? "platform" : "buyer");
       notify("已安全退出登录", "info");
     });
-  }, [bumpWorkspaceEpoch, clearLiveDatasets, logout, notify, onRedirect, pcStorefrontEnabled]);
+  }, [
+    logout,
+    notify,
+    onRedirect,
+    pcStorefrontEnabled,
+    resetBackofficeQueryCache,
+  ]);
 
-  const handleLoggedIn = useCallback((user: LiveUser, registered?: boolean) => {
-    bumpWorkspaceEpoch();
-    clearLiveDatasets();
-    setLiveUser(user);
-    setSelectedMerchantId(pickPreferredMerchant(user.merchants)?.id ?? "");
-    const nextWs = resolvePostLoginWorkspace({ user, currentWorkspace: workspace, pcStorefrontEnabled });
-    syncWorkspaceRoute(nextWs, true);
-    if (registered) notify("账号注册成功", "success");
-  }, [bumpWorkspaceEpoch, clearLiveDatasets, setLiveUser, setSelectedMerchantId, workspace, pcStorefrontEnabled, syncWorkspaceRoute, notify]);
+  const handleLoggedIn = useCallback(
+    (user: LiveUser, registered?: boolean) => {
+      resetBackofficeQueryCache();
+      setLiveUser(user);
+      setSelectedMerchantId(pickPreferredMerchant(user.merchants)?.id ?? "");
+      const nextWs = resolvePostLoginWorkspace({
+        user,
+        currentWorkspace: workspace,
+        pcStorefrontEnabled,
+      });
+      syncWorkspaceRoute(nextWs, true);
+      if (registered) notify("账号注册成功", "success");
+    },
+    [
+      notify,
+      pcStorefrontEnabled,
+      resetBackofficeQueryCache,
+      setLiveUser,
+      setSelectedMerchantId,
+      syncWorkspaceRoute,
+      workspace,
+    ],
+  );
 
-  const handleRefreshOnboardingUser = useCallback((next: LiveUser) => {
-    bumpWorkspaceEpoch();
-    setLiveUser(next);
-    setSelectedMerchantId(pickPreferredMerchant(next.merchants)?.id ?? "");
-    const allowed = backofficeWorkspacesForUser(next);
-    if (allowed.length > 0) {
-      syncWorkspaceRoute(allowed[0], true);
-    }
-  }, [bumpWorkspaceEpoch, setLiveUser, setSelectedMerchantId, syncWorkspaceRoute]);
+  const handleRefreshOnboardingUser = useCallback(
+    (next: LiveUser) => {
+      resetBackofficeQueryCache();
+      setLiveUser(next);
+      setSelectedMerchantId(pickPreferredMerchant(next.merchants)?.id ?? "");
+      const allowed = backofficeWorkspacesForUser(next);
+      if (allowed.length > 0) {
+        syncWorkspaceRoute(allowed[0], true);
+      }
+    },
+    [
+      resetBackofficeQueryCache,
+      setLiveUser,
+      setSelectedMerchantId,
+      syncWorkspaceRoute,
+    ],
+  );
 
-  const enrichedMerchants = useMemo(() => {
-    return merchantList.map((merchant) => {
-      const mProducts = products.filter((item) => item.merchantId === merchant.id);
-      const publishedCount = mProducts.filter((item) => item.status === "PUBLISHED").length;
-      const mPaidOrders = orderList.filter(
-        (order) => order.merchantId === merchant.id &&
-          (order.paymentState ? order.paymentState === "PAID" : isOrderPaidActive(order)),
-      );
-      return {
-        ...merchant,
-        products: mProducts.length,
-        publishedProducts: publishedCount,
-        paidAmount: mPaidOrders.reduce((sum, order) => sum + order.amount, 0),
-        paidOrderCount: mPaidOrders.length,
-      };
-    });
-  }, [merchantList, products, orderList]);
-
-  if (workspace === "buyer" && healthChecking) return <WorkspaceLoadingFallback />;
+  if (workspace === "buyer" && healthChecking) {
+    return <WorkspaceLoadingFallback />;
+  }
   if (workspace === "buyer" && pcStorefrontEnabled) {
     return (
       <>
         <Suspense fallback={<WorkspaceLoadingFallback />}>
           <StorefrontApp
-            user={liveUser} sessionChecking={sessionChecking} onUserChange={setLiveUser}
-            onSwitchWorkspace={changeWorkspace} onLogout={handleLogout} onNotify={notify}
+            user={liveUser}
+            sessionChecking={sessionChecking}
+            onUserChange={setLiveUser}
+            onSwitchWorkspace={changeWorkspace}
+            onLogout={handleLogout}
+            onNotify={notify}
           />
         </Suspense>
         <Toasts messages={toastMessages} />
       </>
     );
   }
-  if (workspace === "buyer" || sessionChecking) return <WorkspaceLoadingFallback />;
+  if (workspace === "buyer" || sessionChecking) {
+    return <WorkspaceLoadingFallback />;
+  }
   if (!liveUser || needsBackofficeOnboarding(liveUser)) {
     return (
       <AppAuthGate
-        mode={liveUser ? "onboarding" : "login"} liveUser={liveUser}
-        pcStorefrontEnabled={pcStorefrontEnabled} allowedSellerTypes={allowedSellerTypes}
-        toastMessages={toastMessages} onGoStorefront={() => changeWorkspace("buyer")}
-        onLoggedIn={handleLoggedIn} onRefreshUser={handleRefreshOnboardingUser}
-        onLogout={() => void handleLogout()} onNotify={notify}
+        mode={liveUser ? "onboarding" : "login"}
+        liveUser={liveUser}
+        pcStorefrontEnabled={pcStorefrontEnabled}
+        allowedSellerTypes={allowedSellerTypes}
+        toastMessages={toastMessages}
+        onGoStorefront={() => changeWorkspace("buyer")}
+        onLoggedIn={handleLoggedIn}
+        onRefreshUser={handleRefreshOnboardingUser}
+        onLogout={() => void handleLogout()}
+        onNotify={notify}
       />
     );
   }
-  if (liveLoading) return <WorkspaceLoadingFallback />;
 
-  const isPlatform = workspace === "platform";
-  const identity = resolveWorkspaceIdentity({
-    isPlatform, liveUser, currentMerchant, shopInfo,
-  });
-  const merchantProducts = products.filter((p) => p.merchantId === identity.merchantId);
-  const pendingOrderCount = resolvePendingOrderCount({ isPlatform, orderList, dashboardSummary });
   const liveLogout = () => void handleLogout();
 
   const consoleThemeSurface =
@@ -262,7 +333,7 @@ function AppConsoleShell() {
             <Routes>
               <Route
                 path="/supplier/*"
-                element={(
+                element={
                   <SupplierPortalPage
                     key={workspaceScopeKey}
                     liveUser={liveUser}
@@ -271,11 +342,11 @@ function AppConsoleShell() {
                     onLogout={liveLogout}
                     onNotify={notify}
                   />
-                )}
+                }
               />
               <Route
                 path="/platform/*"
-                element={(
+                element={
                   <PlatformWorkspaceContent
                     workspaceScopeKey={workspaceScopeKey}
                     section={section}
@@ -287,33 +358,26 @@ function AppConsoleShell() {
                     onLogout={liveLogout}
                     onNotify={notify}
                   />
-                )}
+                }
               />
               <Route
                 path="/merchant/*"
-                element={(
+                element={
                   <MerchantWorkspaceContent
-                    workspaceScopeKey={workspaceScopeKey} section={section} access={access} liveUser={liveUser}
-                    currentMerchant={currentMerchant} merchantId={identity.merchantId}
-                    merchantName={identity.merchantName} userName={identity.userName}
-                    userRoleLabel={identity.userRoleLabel} memberMerchantIds={identity.memberMerchantIds}
-                    pendingOrderCount={pendingOrderCount} dashboardWindow={dashboardWindow} products={products}
-                    merchantProducts={merchantProducts} enrichedMerchants={enrichedMerchants} orderList={orderList}
-                    quoteList={quoteList} afterSalesList={afterSalesList} dashboardSummary={dashboardSummary}
-                    shopInfo={shopInfo} searchSeed={null} nextCursors={nextCursors}
-                    loadingMoreKey={loadingMoreKey} workspaceLoadError={workspaceLoadError}
-                    availableWorkspaces={availableWorkspaces} onSelectMerchant={handleSelectMerchant}
+                    workspaceScopeKey={workspaceScopeKey}
+                    section={section}
+                    access={access}
+                    liveUser={liveUser}
+                    currentMerchant={currentMerchant}
+                    availableWorkspaces={availableWorkspaces}
+                    onSelectMerchant={handleSelectMerchant}
                     onMerchantResubmitted={handleMerchantResubmitted}
-                    onWorkspaceChange={changeWorkspace} onSectionChange={handleSectionChange}
-                    onDashboardWindowChange={setDashboardWindow} onLogout={liveLogout}
-                    onRetryLoad={retryWorkspaceLoad} onLoadMoreResource={(k) => void handleLoadMoreResource(k)}
-                    onRefreshMerchantProducts={refreshMerchantProducts}
-                    onRefreshMerchantAfterSales={refreshMerchantAfterSales} onUpdateStatus={updateStatus}
-                    onUpdateQuote={updateQuote} onUpdateOrder={updateOrder} onUpdateMerchant={updateMerchant}
-                    onUpdateProduct={updateProduct} onReplaceMerchantProducts={replaceMerchantProducts}
-                    onShopSaved={setShopInfo} onNotify={notify}
+                    onWorkspaceChange={changeWorkspace}
+                    onSectionChange={handleSectionChange}
+                    onLogout={liveLogout}
+                    onNotify={notify}
                   />
-                )}
+                }
               />
               <Route path="*" element={<WorkspaceLoadingFallback />} />
             </Routes>
@@ -328,7 +392,10 @@ function AppConsoleShell() {
 export default function App() {
   const [queryClient] = useState(() => createAppQueryClient());
   const routerWindow = useMemo(
-    () => (typeof window !== "undefined" ? createHashRouterWindow(window) : undefined),
+    () =>
+      typeof window !== "undefined"
+        ? createHashRouterWindow(window)
+        : undefined,
     [],
   );
 

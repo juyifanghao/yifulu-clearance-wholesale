@@ -1,6 +1,8 @@
+import type {
+  MerchantAfterSalesDetail,
+  MerchantStorefrontView,
+} from "../../../queries/merchantQueries";
 import { shortCode } from "../../../utils/format";
-import type { MerchantAfterSalesDetail } from "../api/merchantAfterSalesApi";
-import type { MerchantStorefrontView } from "../api/merchantStoreApi";
 
 /** 商家端售后列表筛选页签类型 */
 export type AfterSalesTab =
@@ -19,7 +21,10 @@ export interface AfterSalesStateMeta {
 }
 
 /** 商家退货验货处置动作 */
-export type AfterSalesInspectDecision = "accept" | "reject" | "acceptAndRefund";
+export type AfterSalesInspectDecision =
+  | "accept"
+  | "reject"
+  | "acceptAndRefund";
 
 /** 各页签计数汇总 */
 export type AfterSalesTabCounts = Record<AfterSalesTab, number>;
@@ -125,18 +130,9 @@ export function filterAfterSalesCases(
   });
 }
 
-/** 游标分页追加合并售后列表并按工单 ID 去重 */
-export function mergeAfterSalesPages(
-  prev: ReadonlyArray<MerchantAfterSalesDetail>,
-  incoming: ReadonlyArray<MerchantAfterSalesDetail>,
-): MerchantAfterSalesDetail[] {
-  const seen = new Set(prev.map((item) => item.id));
-  return [...prev, ...incoming.filter((item) => !seen.has(item.id))];
-}
-
 /** 拼接商家默认退货收件地址摘要 */
 export function formatReturnAddressSummary(
-  storefront: MerchantStorefrontView | null,
+  storefront: MerchantStorefrontView | null | undefined,
 ): string {
   if (!storefront) return "";
   return [

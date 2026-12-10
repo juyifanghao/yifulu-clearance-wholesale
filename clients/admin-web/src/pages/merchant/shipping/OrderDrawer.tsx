@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { shortCode } from "../../../components/ui";
-import { api } from "../../../services/api";
-import type { HealthStatus, Order, Product, ToastMessage } from "../../../types";
-import { formatMerchantError, resolveCarrierCode } from "../merchantApi";
-import { correctMerchantShipmentTracking, shipMerchantOrder, type MerchantShipment } from "../api/merchantShippingApi";
-import { SupplierDrawer, copyTextToClipboard } from "../shared";
+import { Alert, Button, Drawer, Space } from "antd";
 import {
-  availableToShip,
-  formatReceiverCopyText,
-  quantityToShip,
-  resolveOrderShipmentValidation,
-  warehouseLines,
-  type DrawerMode,
-} from "./shippingHelpers";
+  fetchMerchantShipmentTracking,
+  formatMerchantClientError,
+  resolveCarrierCode,
+  useCorrectMerchantTrackingMutation,
+  useExtendMerchantPickupMutation,
+  useIssueMerchantWaybillMutation,
+  useShipMerchantOrderMutation,
+  type MerchantShipment,
+} from "../../../queries/merchantQueries";
+import type {
+  HealthStatus,
+  Order,
+  Product,
+  ToastMessage,
+  WechatShippingSyncItem,
+} from "../../../types";
+import { copyTextToClipboard } from "../../../utils/clipboard";
+import { shortCode } from "../../../utils/format";
+import { OrderDetailSummary, OrderDrawerFooter } from "./OrderDetailSummary";
+import { OrderShipForm } from "./OrderShipForm";
+import { OrderShipmentList } from "./OrderShipmentList";
 import {
   INITIAL_CORRECTION,
   INITIAL_EXTENSION,
@@ -26,14 +35,22 @@ import {
   type ShipmentTrackingState,
   type TrackingCorrectionState,
 } from "./orderDrawerModel";
-import { OrderDetailSummary, OrderDrawerFooter } from "./OrderDetailSummary";
-import { OrderShipForm } from "./OrderShipForm";
-import { OrderShipmentList } from "./OrderShipmentList";
+import {
+  availableToShip,
+  formatReceiverCopyText,
+  quantityToShip,
+  resolveOrderShipmentValidation,
+  warehouseLines,
+  type DrawerMode,
+} from "./shippingHelpers";
 
 export function OrderDrawer({
+  liveUserId,
+  merchantId,
   order,
   product,
   orderShipments,
+  wechatSyncByShipment,
   mode,
   canShip,
   canVerifyPickup,
@@ -45,9 +62,12 @@ export function OrderDrawer({
   onNotify,
   onClose,
 }: {
+  liveUserId?: string;
+  merchantId?: string;
   order: Order;
   product: Product;
-  orderShipments: MerchantShipment[];
+  orderShipments: ReadonlyArray<MerchantShipment>;
+  wechatSyncByShipment?: ReadonlyMap<string, WechatShippingSyncItem>;
   mode: DrawerMode;
   canShip: boolean;
   canVerifyPickup: boolean;
@@ -59,11 +79,13 @@ export function OrderDrawer({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }) {
+  const effectiveMerchantId = merchantId || order.merchantId || "";
   const lines = warehouseLines(order);
   const [shipForm, setShipForm] = useState<OrderShipFormState>(() =>
     createInitialShipForm(order, lines),
   );
   const [copiedAddr, setCopiedAddr] = useState(false);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [extension, setExtension] =
     useState<PickupExtensionState>(INITIAL_EXTENSION);
   const [correction, setCorrection] =
@@ -73,16 +95,24 @@ export function OrderDrawer({
   const [trackingMap, setTrackingMap] = useState<
     Record<string, ShipmentTrackingState>
   >({});
+
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<number | null>(null);
-  const inFlightRef = useRef({
-    ship: false,
-    waybill: false,
-    extend: false,
-    correct: false,
-    verify: false,
-    tracking: new Set<string>(),
-  });
+  const trackingInFlightRef = useRef(new Set<string>());
+
+  const shipMutation = useShipMerchantOrderMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const waybillMutation = useIssueMerchantWaybillMutation();
+  const correctMutation = useCorrectMerchantTrackingMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const extendMutation = useExtendMerchantPickupMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -100,17 +130,19 @@ export function OrderDrawer({
   };
 
   const handleIssueWaybill = async () => {
-    if (!canShip || !order.merchantId) return;
-    if (inFlightRef.current.waybill || inFlightRef.current.ship) return;
-    inFlightRef.current.waybill = true;
+    if (!canShip || !effectiveMerchantId) return;
+    if (waybillMutation.isPending || shipMutation.isPending) return;
     const resolvedCode = resolveCarrierCode(shipForm.carrier.trim()) || "SF";
     patchShipForm({ error: "", waybillBusy: true });
     try {
-      const res = await api.issueWaybill(
-        { merchantId: order.merchantId, orderId: order.id, carrierCode: resolvedCode },
-        lines.reduce((total, line) => total + line.shipped, 0),
-      );
-      if (!mountedRef.current) return;
+      const outcome = await waybillMutation.submitAsync({
+        merchantId: effectiveMerchantId,
+        orderId: order.id,
+        carrierCode: resolvedCode,
+        shippedQuantity: lines.reduce((sum, line) => sum + line.shipped, 0),
+      });
+      if (!outcome.executed || !mountedRef.current) return;
+      const res = outcome.data;
       patchShipForm({ trackingNo: res.trackingNo, issuedWaybill: res });
       onNotify(
         res.provider === "SIMULATOR"
@@ -121,20 +153,25 @@ export function OrderDrawer({
     } catch (cause) {
       if (!mountedRef.current) return;
       patchShipForm({
-        error: formatMerchantError(cause, "获取电子面单失败，请手动输入运单号"),
+        error: formatMerchantClientError(
+          cause,
+          "获取电子面单失败，请手动输入运单号",
+        ),
       });
     } finally {
-      inFlightRef.current.waybill = false;
       if (mountedRef.current) patchShipForm({ waybillBusy: false });
     }
   };
 
   const handleLoadShipmentTracking = async (shipmentId: string) => {
-    if (inFlightRef.current.tracking.has(shipmentId)) return;
-    inFlightRef.current.tracking.add(shipmentId);
-    setTrackingMap((prev) => ({ ...prev, [shipmentId]: { loading: true, error: "" } }));
+    if (trackingInFlightRef.current.has(shipmentId)) return;
+    trackingInFlightRef.current.add(shipmentId);
+    setTrackingMap((prev) => ({
+      ...prev,
+      [shipmentId]: { loading: true, error: "" },
+    }));
     try {
-      const res = await api.loadShipmentTracking(shipmentId);
+      const res = await fetchMerchantShipmentTracking(shipmentId);
       if (!mountedRef.current) return;
       setTrackingMap((prev) => ({
         ...prev,
@@ -152,11 +189,14 @@ export function OrderDrawer({
         ...prev,
         [shipmentId]: {
           loading: false,
-          error: formatMerchantError(cause, "当前环境暂未开通实时物流轨迹查询"),
+          error: formatMerchantClientError(
+            cause,
+            "当前环境暂未开通实时物流轨迹查询",
+          ),
         },
       }));
     } finally {
-      inFlightRef.current.tracking.delete(shipmentId);
+      trackingInFlightRef.current.delete(shipmentId);
     }
   };
 
@@ -168,12 +208,33 @@ export function OrderDrawer({
     (mode === "ship" && Boolean(shipForm.trackingNo.trim())) ||
     Boolean(correction.shipmentId && correction.reason.trim());
 
+  const anyBusy =
+    shipForm.busy ||
+    shipMutation.isPending ||
+    waybillMutation.isPending ||
+    correctMutation.isPending ||
+    extendMutation.isPending ||
+    correction.busy ||
+    pickupVerify.verifyingShipmentId !== null;
+
+  const requestClose = () => {
+    if (anyBusy) return;
+    if (dirty && !dirtyConfirmOpen) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    setDirtyConfirmOpen(false);
+    onClose();
+  };
+
   const handleCopyReceiver = async () => {
     const ok = await copyTextToClipboard(formatReceiverCopyText(order));
     if (!mountedRef.current) return;
     if (ok) {
       setCopiedAddr(true);
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
         if (mountedRef.current) setCopiedAddr(false);
@@ -185,7 +246,7 @@ export function OrderDrawer({
   };
 
   const confirmShipment = async () => {
-    if (inFlightRef.current.ship || inFlightRef.current.waybill) return;
+    if (shipMutation.isPending || waybillMutation.isPending) return;
     if (!canShip) {
       patchShipForm({ error: "当前账号没有发货权限" });
       return;
@@ -206,140 +267,214 @@ export function OrderDrawer({
       patchShipForm({ error: shipmentCheck.error });
       return;
     }
-    inFlightRef.current.ship = true;
     patchShipForm({ error: "", busy: true });
     try {
-      const expiresIso = shipmentCheck.pickupExpiresIso;
       const resolvedCarrier = shipForm.carrier.trim();
       const resolvedCode = resolveCarrierCode(resolvedCarrier);
-      const updated = await shipMerchantOrder(order, {
+      const outcome = await shipMutation.submitAsync({
+        order,
         quantities: qtyCheck.active,
         carrier: resolvedCarrier,
         carrierCode: resolvedCode,
         trackingNo: shipForm.trackingNo.trim(),
         pickupLocation: shipForm.pickupLocation.trim(),
-        pickupExpiresAt: expiresIso,
+        pickupExpiresAt: shipmentCheck.pickupExpiresIso,
       });
-      if (!mountedRef.current) return;
-      await onShipmentCreated(updated);
+      if (!outcome.executed || !mountedRef.current) return;
+      await onShipmentCreated(outcome.data);
       if (!mountedRef.current) return;
       onNotify(
-        order.delivery === "自提" ? "已通知买家到店凭码自提" : "物流单号已录入并完成发货",
+        order.delivery === "自提"
+          ? "已通知买家到店凭码自提"
+          : "物流单号已录入并完成发货",
         "success",
       );
     } catch (cause) {
       if (!mountedRef.current) return;
-      patchShipForm({ error: formatMerchantError(cause, "发货提交失败，请重试") });
+      patchShipForm({
+        error: formatMerchantClientError(cause, "发货提交失败，请重试"),
+      });
     } finally {
-      inFlightRef.current.ship = false;
       if (mountedRef.current) patchShipForm({ busy: false });
     }
   };
 
   const handleConfirmExtension = async (shipment: MerchantShipment) => {
-    if (inFlightRef.current.extend || inFlightRef.current.ship) return;
-    const check = validatePickupExtension(extension.expiresAt, extension.reason);
+    if (extendMutation.isPending || shipMutation.isPending) return;
+    const check = validatePickupExtension(
+      extension.expiresAt,
+      extension.reason,
+    );
     if (check.error || !check.expiresIso) {
       onNotify(check.error || "自提延期时间无效", "warning");
       return;
     }
-    inFlightRef.current.extend = true;
     patchShipForm({ busy: true });
     try {
-      await api.runCommand("shipment.extendPickup", {
+      const outcome = await extendMutation.submitAsync({
         shipmentId: shipment.id,
         pickupExpiresAt: check.expiresIso,
         reason: extension.reason.trim(),
       });
-      if (!mountedRef.current) return;
-      await onShipmentUpdated({ ...shipment, pickupExpiresAt: check.expiresIso });
+      if (!outcome.executed || !mountedRef.current) return;
+      await onShipmentUpdated({
+        ...shipment,
+        pickupExpiresAt: check.expiresIso,
+      });
       if (!mountedRef.current) return;
       setExtension(INITIAL_EXTENSION);
       onNotify("自提期限已更新，原提货码继续有效", "success");
     } catch (cause) {
       if (!mountedRef.current) return;
-      onNotify(formatMerchantError(cause, "自提延期失败"), "warning");
+      onNotify(formatMerchantClientError(cause, "自提延期失败"), "warning");
     } finally {
-      inFlightRef.current.extend = false;
       if (mountedRef.current) patchShipForm({ busy: false });
     }
   };
 
   const submitTrackingCorrection = async (shipment: MerchantShipment) => {
-    if (inFlightRef.current.correct) return;
+    if (correctMutation.isPending) return;
     if (!canShip) {
-      setCorrection((prev) => ({ ...prev, error: "当前岗位无修改物流单号权限" }));
+      setCorrection((prev) => ({
+        ...prev,
+        error: "当前岗位无修改物流单号权限",
+      }));
       return;
     }
-    if (!correction.carrier.trim() || !correction.trackingNo.trim() || !correction.reason.trim()) {
-      setCorrection((prev) => ({ ...prev, error: "请完整填写快递公司、新运单号及更正原因" }));
+    if (
+      !correction.carrier.trim() ||
+      !correction.trackingNo.trim() ||
+      !correction.reason.trim()
+    ) {
+      setCorrection((prev) => ({
+        ...prev,
+        error: "请完整填写快递公司、新运单号及更正原因",
+      }));
       return;
     }
-    inFlightRef.current.correct = true;
     setCorrection((prev) => ({ ...prev, error: "", busy: true }));
     try {
       const resolvedCarrier = correction.carrier.trim();
       const resolvedCode = resolveCarrierCode(resolvedCarrier);
-      const nextTrackingNo = correction.trackingNo.trim();
-      const updatedShipment = await correctMerchantShipmentTracking({
+      const outcome = await correctMutation.submitAsync({
         shipmentId: shipment.id,
         carrier: resolvedCarrier,
         carrierCode: resolvedCode,
-        trackingNo: nextTrackingNo,
+        trackingNo: correction.trackingNo.trim(),
         reason: correction.reason.trim(),
       });
-      if (!mountedRef.current) return;
-      await onShipmentUpdated(updatedShipment);
+      if (!outcome.executed || !mountedRef.current) return;
+      await onShipmentUpdated(outcome.data);
       if (!mountedRef.current) return;
       setCorrection((prev) => ({ ...prev, shipmentId: null }));
       onNotify("物流运单号已更正", "success");
     } catch (cause) {
       if (!mountedRef.current) return;
-      setCorrection((prev) => ({ ...prev, error: formatMerchantError(cause, "更正物流单号失败") }));
+      setCorrection((prev) => ({
+        ...prev,
+        error: formatMerchantClientError(cause, "更正物流单号失败"),
+      }));
     } finally {
-      inFlightRef.current.correct = false;
-      if (mountedRef.current) setCorrection((prev) => ({ ...prev, busy: false }));
+      if (mountedRef.current) {
+        setCorrection((prev) => ({ ...prev, busy: false }));
+      }
     }
   };
 
   const handleVerifyPickup = async (shipment: MerchantShipment) => {
-    if (inFlightRef.current.verify) return;
+    if (pickupVerify.verifyingShipmentId !== null) return;
     if (!canVerifyPickup) {
-      setPickupVerify((prev) => ({ ...prev, error: "当前岗位无核销提货码权限" }));
+      setPickupVerify((prev) => ({
+        ...prev,
+        error: "当前岗位无核销提货码权限",
+      }));
       return;
     }
     const code = (pickupVerify.codes[shipment.id] ?? "").trim();
     if (!code) {
-      setPickupVerify((prev) => ({ ...prev, error: "请输入买家出示的自提核销码" }));
+      setPickupVerify((prev) => ({
+        ...prev,
+        error: "请输入买家出示的自提核销码",
+      }));
       return;
     }
-    inFlightRef.current.verify = true;
-    setPickupVerify((prev) => ({ ...prev, error: "", verifyingShipmentId: shipment.id }));
+    setPickupVerify((prev) => ({
+      ...prev,
+      error: "",
+      verifyingShipmentId: shipment.id,
+    }));
     try {
       await onPickupLookup(shipment, code);
     } catch (cause) {
       if (!mountedRef.current) return;
-      setPickupVerify((prev) => ({ ...prev, error: formatMerchantError(cause, "提货码核销未通过") }));
+      setPickupVerify((prev) => ({
+        ...prev,
+        error: formatMerchantClientError(cause, "提货码核销未通过"),
+      }));
     } finally {
-      inFlightRef.current.verify = false;
-      if (mountedRef.current) setPickupVerify((prev) => ({ ...prev, verifyingShipmentId: null }));
+      if (mountedRef.current) {
+        setPickupVerify((prev) => ({ ...prev, verifyingShipmentId: null }));
+      }
     }
   };
 
   return (
-    <SupplierDrawer
-      title={mode === "detail" ? "订单详情" : "录单发货"}
-      subtitle={`订单 #${shortCode(order.id)} · ${order.status}`}
-      dirty={dirty}
-      busy={
-        shipForm.busy ||
-        correction.busy ||
-        pickupVerify.verifyingShipmentId !== null
+    <Drawer
+      open
+      size="large"
+      destroyOnHidden
+      onClose={requestClose}
+      title={
+        <div>
+          <div className="text-base font-semibold text-ink-primary">
+            {mode === "detail" ? "订单详情" : "录单发货"}
+          </div>
+          <div className="text-caption font-normal text-ink-muted">
+            订单 #{shortCode(order.id)} · {order.status}
+          </div>
+        </div>
       }
-      onClose={onClose}
-      className="order-drawer"
+      footer={
+        <OrderDrawerFooter
+          order={order}
+          mode={mode}
+          canShip={canShip}
+          busy={shipForm.busy || shipMutation.isPending}
+          onModeChange={onModeChange}
+          onConfirmShipment={() => void confirmShipment()}
+          onClose={requestClose}
+        />
+      }
     >
-      <div className="order-drawer-scroll">
+      <div className="space-y-4">
+        {dirty && dirtyConfirmOpen && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前录入的运单信息尚未提交保存，确认放弃已填写内容吗？"
+            action={
+              <Space size={6}>
+                <Button
+                  size="small"
+                  onClick={() => setDirtyConfirmOpen(false)}
+                >
+                  继续填写
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => {
+                    setDirtyConfirmOpen(false);
+                    onClose();
+                  }}
+                >
+                  放弃修改
+                </Button>
+              </Space>
+            }
+          />
+        )}
+
         <OrderDetailSummary
           order={order}
           product={product}
@@ -354,9 +489,10 @@ export function OrderDrawer({
         {mode === "detail" ? (
           <OrderShipmentList
             orderShipments={orderShipments}
+            wechatSyncByShipment={wechatSyncByShipment}
             canShip={canShip}
             canVerifyPickup={canVerifyPickup}
-            busy={shipForm.busy}
+            busy={shipForm.busy || extendMutation.isPending}
             trackingMap={trackingMap}
             extension={extension}
             correction={correction}
@@ -417,16 +553,6 @@ export function OrderDrawer({
           />
         )}
       </div>
-
-      <OrderDrawerFooter
-        order={order}
-        mode={mode}
-        canShip={canShip}
-        busy={shipForm.busy}
-        onModeChange={onModeChange}
-        onConfirmShipment={() => void confirmShipment()}
-        onClose={onClose}
-      />
-    </SupplierDrawer>
+    </Drawer>
   );
 }

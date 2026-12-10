@@ -1,6 +1,8 @@
 import type { RefObject } from "react";
+import { CheckCircleOutlined, QrcodeOutlined, ShopOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Input, Space, Tag } from "antd";
+import { CopyId } from "../../../components/primitives";
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
-import { CopyId, Icon } from "../../../components/ui";
 import type { PickupStationState } from "./shippingPageModel";
 
 export function PickupVerificationStation({
@@ -11,144 +13,159 @@ export function PickupVerificationStation({
   onCodeChange,
   onLookup,
   onResetPreview,
-  handleStationConfirmHandover,
+  onConfirmHandover,
 }: {
-  stationRef: RefObject<HTMLElement | null>;
+  stationRef: RefObject<HTMLDivElement | null>;
   readyPickupCount: number;
   canVerifyPickup: boolean;
   station: PickupStationState;
   onCodeChange: (value: string) => void;
   onLookup: () => void;
   onResetPreview: () => void;
-  handleStationConfirmHandover: () => Promise<void> | void;
+  onConfirmHandover: () => Promise<void> | void;
 }) {
   const { code, lookupBusy, verifyBusy, preview, error } = station;
 
   return (
-    <section
-      ref={stationRef}
-      className="pickup-station-banner"
-      aria-label="到店自提核销台"
-    >
-      <div className="pickup-station-top">
-        <div className="pickup-station-info">
-          <span className="pickup-station-icon">
-            <Icon name="shop" size={20} />
-          </span>
-          <div>
-            <b>到店自提核销台</b>
-            <small>
-              {readyPickupCount > 0
-                ? `待自提 ${readyPickupCount} 笔`
-                : "扫码或输 8 位提货码"}
-            </small>
+    <div ref={stationRef} aria-label="到店自提核销台">
+      <Card
+        size="small"
+        className="border-brand-merchant-border bg-brand-merchant-soft/50 shadow-card"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-brand-merchant text-white">
+              <ShopOutlined className="text-base" />
+            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <strong className="text-console font-semibold text-ink-primary">
+                  到店自提核销台
+                </strong>
+                {readyPickupCount > 0 && (
+                  <Tag color="orange" variant="filled" className="m-0">
+                    待自提 {readyPickupCount} 笔
+                  </Tag>
+                )}
+              </div>
+              <div className="text-caption text-ink-muted">
+                {readyPickupCount > 0
+                  ? "买家出示 8 位数字提货码后，先核对交付明细再确认当面交接"
+                  : "支持扫码枪录入或手动输入 8 位数字自提核销码"}
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="pickup-station-controls">
-          <input
-            value={code}
-            maxLength={10}
-            inputMode="numeric"
-            disabled={!canVerifyPickup || lookupBusy || verifyBusy}
-            onChange={(e) => onCodeChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              prefix={<QrcodeOutlined className="text-ink-placeholder" />}
+              value={code}
+              maxLength={10}
+              inputMode="numeric"
+              disabled={!canVerifyPickup || lookupBusy || verifyBusy}
+              onChange={(e) => onCodeChange(e.target.value)}
+              onPressEnter={(e) => {
                 e.preventDefault();
                 onLookup();
-              }
-            }}
-            placeholder="输入或扫码 8 位提货码（回车核查）"
-            aria-label="自提核销台提货码"
-          />
-          <button
-            type="button"
-            className="supplier-primary-button"
-            disabled={!canVerifyPickup || lookupBusy || verifyBusy}
-            title={canVerifyPickup ? undefined : "当前岗位无自提核销权限"}
-            onClick={onLookup}
+              }}
+              placeholder="输入或扫码 8 位提货码（回车核查）"
+              aria-label="自提核销台提货码"
+              className="w-64"
+            />
+            <Button
+              type="primary"
+              loading={lookupBusy}
+              disabled={!canVerifyPickup || verifyBusy}
+              title={canVerifyPickup ? undefined : "当前岗位无自提核销权限"}
+              onClick={onLookup}
+            >
+              {lookupBusy ? "核查中…" : "核查提货单"}
+            </Button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mt-3">
+            <Alert type="error" showIcon title={error} />
+          </div>
+        )}
+
+        {preview && (
+          <div
+            role="region"
+            aria-label="待交付商品核对卡片"
+            className="mt-3 space-y-3 rounded-lg border border-line bg-surface p-3.5"
           >
-            {lookupBusy ? "核查中…" : "核查提货单"}
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="supplier-inline-error pickup-station-error" role="alert">
-          <Icon name="alert" size={15} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {preview && (
-        <div
-          className="pickup-preview-card"
-          role="region"
-          aria-label="待交付商品核对卡片"
-        >
-          <div className="pickup-preview-head">
-            <div className="pickup-preview-meta">
-              <span>
-                订单 <CopyId id={preview.orderId} />
-              </span>
-              <b>
-                提货人：{preview.receiver || "自提客户"}
-                {preview.phone && preview.phone !== "—"
-                  ? ` · ${preview.phone}`
-                  : ""}
-              </b>
-              <small>
-                自提点：{preview.pickupLocation || "门店自提处"}
-                {preview.pickupExpiresAt
-                  ? ` · 有效期至 ${formatShanghaiDateTime(preview.pickupExpiresAt)}`
-                  : ""}
-              </small>
-            </div>
-            <span
-              className={`supplier-status-pill ${
-                preview.willCompleteOrder ? "tone-green" : "tone-blue"
-              }`}
-            >
-              {preview.willCompleteOrder
-                ? "核销后整单完结"
-                : "分批提货 · 本次核销后订单仍有未结明细"}
-            </span>
-          </div>
-
-          <div className="pickup-preview-lines">
-            {preview.lines.map((line) => (
-              <div className="pickup-preview-line" key={line.lineId}>
-                <b>{line.title}</b>
-                <span>
-                  本次交付 <strong>{line.shipmentQty}</strong> 件 / 订购总件数{" "}
-                  {line.orderedQty} 件
-                  {line.receivedQty > 0
-                    ? `（此前已交接 ${line.receivedQty} 件）`
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-dense text-ink-muted">
+                  <span>关联订单</span>
+                  <CopyId id={preview.orderId} />
+                </div>
+                <div className="text-console font-semibold text-ink-primary">
+                  提货人：{preview.receiver || "自提客户"}
+                  {preview.phone && preview.phone !== "—"
+                    ? ` · ${preview.phone}`
                     : ""}
-                </span>
+                </div>
+                <div className="text-caption text-ink-muted">
+                  自提点：{preview.pickupLocation || "门店自提处"}
+                  {preview.pickupExpiresAt
+                    ? ` · 有效期至 ${formatShanghaiDateTime(preview.pickupExpiresAt)}`
+                    : ""}
+                </div>
               </div>
-            ))}
-          </div>
+              <Tag
+                color={preview.willCompleteOrder ? "success" : "processing"}
+                variant="filled"
+                className="m-0"
+              >
+                {preview.willCompleteOrder
+                  ? "核销后整单完结"
+                  : "分批提货 · 本次核销后订单仍有未结明细"}
+              </Tag>
+            </div>
 
-          <div className="pickup-preview-actions">
-            <button
-              type="button"
-              className="supplier-outline-button"
-              disabled={verifyBusy}
-              onClick={onResetPreview}
-            >
-              重新输入
-            </button>
-            <button
-              type="button"
-              className="supplier-primary-button"
-              disabled={verifyBusy || !canVerifyPickup}
-              onClick={() => void handleStationConfirmHandover()}
-            >
-              {verifyBusy ? "核销交接中…" : "确认当面交付并核销"}
-            </button>
+            <div className="divide-y divide-line rounded-md border border-line bg-canvas-subtle px-3 py-1">
+              {preview.lines.map((line) => (
+                <div
+                  key={line.lineId}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-dense"
+                >
+                  <strong className="text-ink-primary">{line.title}</strong>
+                  <span className="text-ink-secondary">
+                    本次交付{" "}
+                    <strong className="text-brand-merchant">
+                      {line.shipmentQty}
+                    </strong>{" "}
+                    件 / 订购总件数 {line.orderedQty} 件
+                    {line.receivedQty > 0
+                      ? `（此前已交接 ${line.receivedQty} 件）`
+                      : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end">
+              <Space>
+                <Button disabled={verifyBusy} onClick={onResetPreview}>
+                  重新输入
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<CheckCircleOutlined />}
+                  loading={verifyBusy}
+                  disabled={!canVerifyPickup}
+                  onClick={() => void onConfirmHandover()}
+                >
+                  {verifyBusy ? "核销交接中…" : "确认当面交付并核销"}
+                </Button>
+              </Space>
+            </div>
           </div>
-        </div>
-      )}
-    </section>
+        )}
+      </Card>
+    </div>
   );
 }

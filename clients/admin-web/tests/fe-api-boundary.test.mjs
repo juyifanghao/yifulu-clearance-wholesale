@@ -103,7 +103,8 @@ test("platform, merchant and buyer clients preserve their 401 session rules", as
   } });
   const load = async path => (await runnerImport(fileURLToPath(new URL(path, source)), { configFile: false })).module;
   const { api } = await load("./api.ts");
-  const { merchantRequest } = await load("../pages/merchant/merchantApi.ts");
+  const { httpClient } = await load("./httpClient.ts");
+  const merchantRequest = path => httpClient.request(path, {}, { surface: "merchant" });
   const { storefrontApi } = await load("../pages/storefront/storefrontApi.ts");
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response("Unauthorized", { status: 401 }));
   await assert.rejects(storefrontApi.loadShop("m"), { status: 401 });

@@ -1,6 +1,19 @@
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Space,
+  Tag,
+  Timeline,
+} from "antd";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
-import { Icon, shortCode } from "../../../components/ui";
-import type { MerchantShipment } from "../api/merchantShippingApi";
+import type { MerchantShipment } from "../../../queries/merchantQueries";
+import type { WechatShippingSyncItem } from "../../../types";
+import { shortCode } from "../../../utils/format";
 import {
   CARRIER_PILLS,
   type PickupExtensionState,
@@ -11,6 +24,7 @@ import {
 
 export function OrderShipmentList({
   orderShipments,
+  wechatSyncByShipment,
   canShip,
   canVerifyPickup,
   busy,
@@ -28,7 +42,8 @@ export function OrderShipmentList({
   onPickupCodeChange,
   onVerifyPickup,
 }: {
-  orderShipments: MerchantShipment[];
+  orderShipments: ReadonlyArray<MerchantShipment>;
+  wechatSyncByShipment?: ReadonlyMap<string, WechatShippingSyncItem>;
   canShip: boolean;
   canVerifyPickup: boolean;
   busy: boolean;
@@ -48,35 +63,52 @@ export function OrderShipmentList({
 }) {
   if (orderShipments.length === 0) return null;
 
-  return (
-    <>
-      <div className="order-section-title">包裹与自提记录</div>
-      <div className="merchant-shipment-list">
-        {orderShipments.map((shipment) => {
-          const isReadyPickup =
-            shipment.method === "PICKUP" && shipment.state === "READY";
-          const canCorrectExpress =
-            shipment.method === "SHIP" &&
-            shipment.state === "SHIPPED" &&
-            (shipment.trackingCorrectionCount ?? 0) < 1 &&
-            canShip;
-          const isEditingCorrect = correction.shipmentId === shipment.id;
-          const tracking = trackingMap[shipment.id];
+  const correctingShipment = correction.shipmentId
+    ? (orderShipments.find((item) => item.id === correction.shipmentId) ?? null)
+    : null;
 
-          return (
-            <div className="merchant-shipment-card" key={shipment.id}>
-              <div className="merchant-shipment-head">
-                <b>
+  return (
+    <div className="space-y-3">
+      <div className="text-console font-semibold text-ink-primary">
+        包裹与自提记录
+      </div>
+
+      {orderShipments.map((shipment) => {
+        const isReadyPickup =
+          shipment.method === "PICKUP" && shipment.state === "READY";
+        const canCorrectExpress =
+          shipment.method === "SHIP" &&
+          shipment.state === "SHIPPED" &&
+          (shipment.trackingCorrectionCount ?? 0) < 1 &&
+          canShip;
+        const tracking = trackingMap[shipment.id];
+        const wxSync = wechatSyncByShipment?.get(shipment.id);
+
+        return (
+          <Card
+            size="small"
+            key={shipment.id}
+            className="border-line bg-surface shadow-card"
+          >
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-console font-semibold text-ink-primary">
                   {shipment.method === "PICKUP"
                     ? `门店自提单 #${shortCode(shipment.id)}`
                     : `${shipment.carrier} · ${shipment.trackingNo}`}
-                </b>
-                <div className="merchant-shipment-badges">
+                </strong>
+
+                <Space size={6} wrap>
+                  {wxSync && (
+                    <ConsoleStatusTag
+                      domain="wechatShipping"
+                      code={wxSync.state}
+                    />
+                  )}
                   {shipment.method === "SHIP" && (
-                    <button
-                      type="button"
-                      className="copy-action-btn"
-                      disabled={Boolean(tracking?.loading)}
+                    <Button
+                      size="small"
+                      loading={Boolean(tracking?.loading)}
                       onClick={() => onLoadTracking(shipment.id)}
                     >
                       {tracking?.loading
@@ -84,248 +116,293 @@ export function OrderShipmentList({
                         : tracking
                           ? "刷新轨迹"
                           : "查看物流轨迹"}
-                    </button>
+                    </Button>
                   )}
-                  {canCorrectExpress && !isEditingCorrect && (
-                    <button
-                      type="button"
-                      className="copy-action-btn"
+                  {canCorrectExpress && (
+                    <Button
+                      size="small"
                       onClick={() => onStartCorrection(shipment)}
                     >
                       更正单号
-                    </button>
+                    </Button>
                   )}
-                  <i
-                    className={`supplier-status-pill ${
+                  <Tag
+                    color={
                       shipment.state === "RECEIVED"
-                        ? "tone-green"
+                        ? "success"
                         : isReadyPickup
-                          ? "tone-orange"
-                          : "tone-blue"
-                    }`}
+                          ? "warning"
+                          : "processing"
+                    }
+                    className="m-0"
                   >
                     {shipment.state === "READY"
                       ? "待自提"
                       : shipment.state === "RECEIVED"
                         ? "已交接"
                         : "运输中"}
-                  </i>
-                </div>
+                  </Tag>
+                </Space>
               </div>
 
               {shipment.previousTrackingNo && (
-                <small>
+                <div className="text-caption text-ink-muted">
                   更正前原单号：{shipment.previousCarrier}{" "}
                   {shipment.previousTrackingNo}
-                </small>
+                </div>
+              )}
+
+              {wxSync?.lastError && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={`微信发货同步提示：${wxSync.lastError}`}
+                />
               )}
 
               {shipment.method === "SHIP" && tracking && (
-                <div className="merchant-tracking-box">
+                <div className="rounded-md border border-line bg-canvas-subtle p-3">
                   {tracking.loading ? (
-                    <small>正在查询物流轨迹节点…</small>
+                    <span className="text-caption text-ink-muted">
+                      正在查询物流轨迹节点…
+                    </span>
                   ) : tracking.error ? (
-                    <small>{tracking.error}</small>
+                    <span className="text-caption text-status-warning">
+                      {tracking.error}
+                    </span>
                   ) : (
-                    <>
+                    <div className="space-y-2.5">
                       {tracking.provider === "SIMULATOR" && (
-                        <div className="merchant-tracking-sandbox">
-                          模拟物流沙箱轨迹（SIMULATOR）· 非真实快递数据
-                        </div>
+                        <Alert
+                          type="info"
+                          showIcon
+                          title="模拟物流沙箱轨迹（SIMULATOR）· 非真实快递数据"
+                        />
                       )}
-                      <ul className="merchant-tracking-list">
-                        {(tracking.events ?? []).map((ev, idx) => (
-                          <li key={idx}>
-                            {ev.description || "轨迹更新"}
-                            <small>
-                              {formatShanghaiDateTime(ev.time)}
-                              {ev.location ? ` · ${ev.location}` : ""}
-                            </small>
-                          </li>
-                        ))}
-                      </ul>
-                    </>
+                      {(tracking.events ?? []).length > 0 ? (
+                        <Timeline
+                          items={(tracking.events ?? []).map((ev, idx) => ({
+                            key: String(idx),
+                            color: idx === 0 ? "green" : "gray",
+                            content: (
+                              <div className="space-y-0.5 text-dense">
+                                <div className="font-medium text-ink-primary">
+                                  {ev.description || "轨迹更新"}
+                                </div>
+                                <div className="text-caption text-ink-muted">
+                                  {formatShanghaiDateTime(ev.time)}
+                                  {ev.location ? ` · ${ev.location}` : ""}
+                                </div>
+                              </div>
+                            ),
+                          }))}
+                        />
+                      ) : (
+                        <span className="text-caption text-ink-muted">
+                          暂无最新物流揽收轨迹
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
 
               {shipment.method === "PICKUP" && (
-                <small>
-                  自提门店：{shipment.pickupLocation || "门店自提处"} ·
-                  有效期至 {formatShanghaiDateTime(shipment.pickupExpiresAt) || "—"}
-                </small>
+                <div className="text-caption text-ink-secondary">
+                  自提门店：{shipment.pickupLocation || "门店自提处"} · 有效期至{" "}
+                  {formatShanghaiDateTime(shipment.pickupExpiresAt) || "—"}
+                </div>
               )}
 
               {canShip && isReadyPickup && (
-                extension.shipmentId !== shipment.id ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onExtensionChange({
-                        shipmentId: shipment.id,
-                        expiresAt: "",
-                        reason: "",
-                      })
-                    }
-                  >
-                    延长自提期限
-                  </button>
-                ) : (
-                  <div className="merchant-pickup-verify-box">
-                    <label>
-                      新截止时间
-                      <input
-                        type="datetime-local"
-                        value={extension.expiresAt}
-                        onChange={(e) =>
-                          onExtensionChange({ expiresAt: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label>
-                      延期原因
-                      <input
-                        value={extension.reason}
-                        onChange={(e) =>
-                          onExtensionChange({ reason: e.target.value })
-                        }
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={
-                        busy || !extension.reason.trim() || !extension.expiresAt
+                <div>
+                  {extension.shipmentId !== shipment.id ? (
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        onExtensionChange({
+                          shipmentId: shipment.id,
+                          expiresAt: "",
+                          reason: "",
+                        })
                       }
-                      onClick={() => onConfirmExtension(shipment)}
                     >
-                      确认延期
-                    </button>
-                  </div>
-                )
-              )}
-
-              {isEditingCorrect && (
-                <div className="merchant-pickup-verify-box">
-                  <div className="quick-pill-bar">
-                    {CARRIER_PILLS.map((pill) => (
-                      <button
-                        type="button"
-                        key={pill}
-                        className={`quick-pill ${
-                          correction.carrier === pill ? "is-active" : ""
-                        }`}
-                        onClick={() => onCorrectionChange({ carrier: pill })}
-                      >
-                        {pill}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="quote-field-grid">
-                    <label className="supplier-form-field">
-                      <span>快递公司 *</span>
-                      <input
-                        value={correction.carrier}
-                        onChange={(e) =>
-                          onCorrectionChange({ carrier: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="supplier-form-field">
-                      <span>新物流单号 *</span>
-                      <input
-                        value={correction.trackingNo}
-                        onChange={(e) =>
-                          onCorrectionChange({ trackingNo: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="supplier-form-field supplier-field-span-2">
-                      <span>更正原因 *</span>
-                      <input
-                        value={correction.reason}
-                        onChange={(e) =>
-                          onCorrectionChange({ reason: e.target.value })
-                        }
-                        placeholder="例如：重打面单更换运单号"
-                      />
-                    </label>
-                  </div>
-                  {correction.error && (
-                    <div className="supplier-inline-error">
-                      <Icon name="alert" size={15} />
-                      {correction.error}
+                      延长自提期限
+                    </Button>
+                  ) : (
+                    <div className="mt-2 space-y-2.5 rounded-md border border-line bg-canvas-subtle p-3">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <div className="mb-1 text-caption text-ink-secondary">
+                            新截止时间
+                          </div>
+                          <Input
+                            type="datetime-local"
+                            value={extension.expiresAt}
+                            onChange={(e) =>
+                              onExtensionChange({ expiresAt: e.target.value })
+                            }
+                            aria-label="新截止时间"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-1 text-caption text-ink-secondary">
+                            延期原因
+                          </div>
+                          <Input
+                            value={extension.reason}
+                            onChange={(e) =>
+                              onExtensionChange({ reason: e.target.value })
+                            }
+                            placeholder="填写买家协商顺延说明"
+                            aria-label="延期原因"
+                          />
+                        </div>
+                      </div>
+                      <Space size={6}>
+                        <Button
+                          size="small"
+                          onClick={() => onExtensionChange({ shipmentId: "" })}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          size="small"
+                          type="primary"
+                          loading={busy}
+                          disabled={
+                            !extension.reason.trim() || !extension.expiresAt
+                          }
+                          onClick={() => onConfirmExtension(shipment)}
+                        >
+                          确认延期
+                        </Button>
+                      </Space>
                     </div>
                   )}
-                  <div className="merchant-action-pair">
-                    <button
-                      type="button"
-                      className="supplier-outline-button supplier-btn-xs"
-                      disabled={correction.busy}
-                      onClick={onCancelCorrection}
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      className="supplier-primary-button supplier-btn-xs"
-                      disabled={correction.busy}
-                      onClick={() => onSubmitCorrection(shipment)}
-                    >
-                      {correction.busy ? "保存中…" : "确认更正"}
-                    </button>
-                  </div>
                 </div>
               )}
 
               {isReadyPickup && (
-                <div className="merchant-pickup-verify-box">
-                  <label className="supplier-form-field">
-                    <span>8位提货码核销</span>
-                    <div className="merchant-pickup-verify-row">
-                      <input
-                        value={pickupVerify.codes[shipment.id] ?? ""}
-                        onChange={(e) =>
-                          onPickupCodeChange(shipment.id, e.target.value)
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            onVerifyPickup(shipment);
-                          }
-                        }}
-                        placeholder="输入提货码"
-                        aria-label="核销提货码输入框"
-                      />
-                      <button
-                        type="button"
-                        className="supplier-primary-button"
-                        disabled={
-                          !canVerifyPickup ||
-                          pickupVerify.verifyingShipmentId === shipment.id
-                        }
-                        title={
-                          canVerifyPickup ? undefined : "当前岗位无自提核销权限"
-                        }
-                        onClick={() => onVerifyPickup(shipment)}
-                      >
-                        {pickupVerify.verifyingShipmentId === shipment.id
-                          ? "核查中…"
-                          : "核对交付数量"}
-                      </button>
-                    </div>
-                  </label>
+                <div className="space-y-2 rounded-md border border-line bg-canvas-subtle p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      value={pickupVerify.codes[shipment.id] ?? ""}
+                      maxLength={10}
+                      inputMode="numeric"
+                      disabled={
+                        !canVerifyPickup ||
+                        pickupVerify.verifyingShipmentId === shipment.id
+                      }
+                      onChange={(e) =>
+                        onPickupCodeChange(shipment.id, e.target.value)
+                      }
+                      onPressEnter={(e) => {
+                        e.preventDefault();
+                        onVerifyPickup(shipment);
+                      }}
+                      placeholder="输入买家 8 位自提核销码"
+                      aria-label="抽屉内提货码核查"
+                      className="w-56"
+                    />
+                    <Button
+                      type="primary"
+                      size="small"
+                      loading={
+                        pickupVerify.verifyingShipmentId === shipment.id
+                      }
+                      disabled={!canVerifyPickup}
+                      onClick={() => onVerifyPickup(shipment)}
+                    >
+                      核查并转至核销台
+                    </Button>
+                  </div>
                   {pickupVerify.error && (
-                    <div className="supplier-inline-error pickup-verify-error">
-                      <Icon name="alert" size={15} />
-                      {pickupVerify.error}
-                    </div>
+                    <Alert type="error" showIcon title={pickupVerify.error} />
                   )}
                 </div>
               )}
             </div>
-          );
-        })}
-      </div>
-    </>
+          </Card>
+        );
+      })}
+
+      <Modal
+        open={Boolean(correctingShipment)}
+        width={520}
+        destroyOnHidden
+        mask={{ closable: !correction.busy }}
+        closable={!correction.busy}
+        title="更正快递物流运单号"
+        onCancel={() => !correction.busy && onCancelCorrection()}
+        footer={
+          <Space>
+            <Button disabled={correction.busy} onClick={onCancelCorrection}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              loading={correction.busy}
+              onClick={() =>
+                correctingShipment && onSubmitCorrection(correctingShipment)
+              }
+            >
+              确认保存新单号
+            </Button>
+          </Space>
+        }
+      >
+        {correctingShipment && (
+          <Form layout="vertical" component="div" className="space-y-3 pt-1">
+            <Alert
+              type="info"
+              showIcon
+              title="每个已发包裹仅允许在买家签收前更正 1 次运单号，更正后将同步刷新微信发货信息。"
+            />
+            <Space size={[6, 6]} wrap>
+              {CARRIER_PILLS.map((pill) => (
+                <Tag
+                  key={pill}
+                  color={correction.carrier === pill ? "orange" : "default"}
+                  className="m-0 cursor-pointer select-none"
+                  onClick={() => onCorrectionChange({ carrier: pill })}
+                >
+                  {pill}
+                </Tag>
+              ))}
+            </Space>
+            <Form.Item label="快递公司" required className="mb-0">
+              <Input
+                value={correction.carrier}
+                onChange={(e) =>
+                  onCorrectionChange({ carrier: e.target.value })
+                }
+                aria-label="更正快递公司"
+              />
+            </Form.Item>
+            <Form.Item label="新物流单号" required className="mb-0">
+              <Input
+                value={correction.trackingNo}
+                onChange={(e) =>
+                  onCorrectionChange({ trackingNo: e.target.value })
+                }
+                aria-label="新物流单号"
+              />
+            </Form.Item>
+            <Form.Item label="更正原因" required className="mb-0">
+              <Input
+                value={correction.reason}
+                onChange={(e) => onCorrectionChange({ reason: e.target.value })}
+                placeholder="例如：重打面单更换运单号"
+                aria-label="更正原因"
+              />
+            </Form.Item>
+            {correction.error && (
+              <Alert type="error" showIcon title={correction.error} />
+            )}
+          </Form>
+        )}
+      </Modal>
+    </div>
   );
 }

@@ -32,13 +32,13 @@ export function CopyId({
     };
   }, []);
 
-  if (!id) return <span className="muted-inline">—</span>;
+  if (!id) return <span className="muted-inline text-ink-muted">—</span>;
   const display = label ?? shortId(id, len);
   const stateClass = copied
-    ? "is-copied"
+    ? "is-copied border-status-success bg-status-success-soft text-status-success-ink"
     : copyFailed
-      ? "is-copy-failed"
-      : "";
+      ? "is-copy-failed border-status-danger bg-status-danger-soft text-status-danger"
+      : "border-line bg-canvas-subtle text-ink-secondary hover:border-line-strong hover:text-ink-primary";
 
   const handleCopy = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -69,7 +69,7 @@ export function CopyId({
   return (
     <button
       type="button"
-      className={`copy-id-pill ${stateClass} ${className}`.trim()}
+      className={`copy-id-pill inline-flex cursor-pointer items-center rounded border px-1.5 py-0.5 font-mono text-2xs leading-tight transition ${stateClass} ${className}`.trim()}
       title={`点击复制完整编号：${id}`}
       onClick={(event) => {
         void handleCopy(event);

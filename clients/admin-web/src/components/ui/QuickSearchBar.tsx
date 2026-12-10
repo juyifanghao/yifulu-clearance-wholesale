@@ -12,8 +12,14 @@ import {
   shortCode,
   shortId,
 } from "../../utils/format";
-import { hasOpenOverlay } from "../overlayStack";
 import { Icon } from "../primitives";
+
+function hasActiveModalOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  return Boolean(
+    document.querySelector('[aria-modal="true"], .ant-drawer-open'),
+  );
+}
 
 /** 全局快捷搜索命中项结构 */
 export interface SearchHit {
@@ -67,9 +73,9 @@ export function QuickSearchBar({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "/" && hasOpenOverlay()) return;
+      if (event.key === "/" && hasActiveModalOverlay()) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        if (hasOpenOverlay()) return;
+        if (hasActiveModalOverlay()) return;
         event.preventDefault();
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -183,11 +189,21 @@ export function QuickSearchBar({
   };
 
   return (
-    <div className={`quick-search-wrap ${className}`.trim()} ref={wrapRef}>
-      <div className={`global-search ${focused ? "is-focused" : ""}`}>
+    <div
+      className={`quick-search-wrap relative ${className}`.trim()}
+      ref={wrapRef}
+    >
+      <div
+        className={`global-search flex h-8 w-64 items-center gap-2 rounded-lg border px-2.5 text-dense transition sm:w-72 ${
+          focused
+            ? "is-focused border-brand-merchant bg-surface shadow-sm"
+            : "border-line bg-canvas-subtle text-ink-secondary"
+        }`}
+      >
         <Icon name="search" size={15} />
         <input
           ref={inputRef}
+          className="min-w-0 flex-1 border-0 bg-transparent text-dense text-ink-primary outline-none placeholder:text-ink-placeholder"
           value={q}
           onFocus={() => setFocused(true)}
           onChange={(e) => {
@@ -217,11 +233,15 @@ export function QuickSearchBar({
           }
           aria-label="全局快捷搜索"
         />
-        {!q && !focused && <kbd className="search-kbd">Ctrl K</kbd>}
+        {!q && !focused && (
+          <kbd className="search-kbd rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-2xs text-ink-muted">
+            Ctrl K
+          </kbd>
+        )}
         {q && (
           <button
             type="button"
-            className="quick-search-clear"
+            className="quick-search-clear inline-flex items-center justify-center rounded border-0 bg-transparent p-0.5 text-ink-muted hover:text-ink-primary"
             onClick={() => {
               setQ("");
               inputRef.current?.focus();
@@ -233,7 +253,10 @@ export function QuickSearchBar({
         )}
       </div>
       {focused && q.trim().length > 0 && (
-        <div className="quick-search-dropdown" role="listbox">
+        <div
+          className="quick-search-dropdown absolute top-full right-0 left-0 z-50 mt-1.5 overflow-hidden rounded-xl border border-line bg-surface shadow-modal"
+          role="listbox"
+        >
           {hits.length > 0 ? (
             <>
               {hits.map((hit, idx) => (
@@ -242,24 +265,36 @@ export function QuickSearchBar({
                   key={hit.key}
                   role="option"
                   aria-selected={idx === activeIndex}
-                  className={`quick-search-item ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  className={`quick-search-item flex w-full cursor-pointer items-center gap-2.5 border-0 px-3 py-2 text-left transition ${
+                    idx === activeIndex
+                      ? "is-highlighted bg-canvas-subtle"
+                      : "bg-surface"
+                  }`}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => selectHit(hit)}
                 >
-                  <span className="quick-search-tag">{hit.kind}</span>
-                  <span className="quick-search-main">
-                    <b>{hit.title}</b>
-                    <small>{hit.sub}</small>
+                  <span className="quick-search-tag shrink-0 rounded bg-canvas-muted px-1.5 py-0.5 text-2xs font-medium text-ink-secondary">
+                    {hit.kind}
+                  </span>
+                  <span className="quick-search-main flex min-w-0 flex-1 flex-col">
+                    <b className="truncate text-dense font-semibold text-ink-primary">
+                      {hit.title}
+                    </b>
+                    <small className="truncate text-caption text-ink-muted">
+                      {hit.sub}
+                    </small>
                   </span>
                   <Icon name="chevron" size={14} />
                 </button>
               ))}
-              <div className="quick-search-foot">
+              <div className="quick-search-foot border-t border-line bg-canvas-subtle px-3 py-1.5 text-2xs text-ink-muted">
                 <span>↑↓ 选择 · Enter 直达筛选 · Esc 关闭</span>
               </div>
             </>
           ) : (
-            <div className="quick-search-empty">未找到匹配项，试试其他关键词</div>
+            <div className="quick-search-empty px-3 py-4 text-center text-dense text-ink-muted">
+              未找到匹配项，试试其他关键词
+            </div>
           )}
         </div>
       )}

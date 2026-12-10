@@ -1,17 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { multiplyYuanQtyToCents } from "../../../domain/money";
+import { Alert, Button, Descriptions, Drawer, Form, Input, Space, Tag } from "antd";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
-import { Icon, formatCategory, shortCode } from "../../../components/ui";
-import { api } from "../../../services/api";
+import { formatDateTimeInput } from "../../../domain/dateTime";
+import {
+  centsToYuanInput,
+  formatMoneyYuan,
+  multiplyYuanQtyToCents,
+  parseYuanToCents,
+} from "../../../domain/money";
+import {
+  formatMerchantClientError,
+  useIssueMerchantQuoteMutation,
+} from "../../../queries/merchantQueries";
 import type { Product, Quote, ToastMessage } from "../../../types";
-import { SupplierDrawer, formatDateTimeInput, price } from "../shared";
+import { formatCategory, shortCode } from "../../../utils/format";
 import {
   computeQuoteReplyPreview,
   resolveQuoteReplyExpiryMs,
 } from "../clearance/clearanceHelpers";
 import { VALIDITY_PRESETS, quoteStatusTone } from "./inquiryHelpers";
 
+const QUOTE_TONE_COLOR: Readonly<
+  Record<string, "warning" | "success" | "processing" | "default">
+> = {
+  orange: "warning",
+  green: "success",
+  blue: "processing",
+  gray: "default",
+};
+
 export interface InquiryReplyDrawerProps {
+  liveUserId?: string;
+  merchantId?: string;
   quote: Quote;
   product: Product;
   canReply: boolean;
@@ -21,6 +41,8 @@ export interface InquiryReplyDrawerProps {
 }
 
 export function InquiryReplyDrawer({
+  liveUserId,
+  merchantId,
   quote,
   product,
   canReply,
@@ -40,11 +62,17 @@ export function InquiryReplyDrawer({
   const [expiresAt, setExpiresAt] = useState(() =>
     formatDateTimeInput(new Date(resolveQuoteReplyExpiryMs(quote))),
   );
-  const [busy, setBusy] = useState(false);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [error, setError] = useState("");
-  const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const readonly = quote.status !== "待回复";
+
+  const effectiveMerchantId =
+    merchantId || quote.merchantId || product.merchantId || "";
+  const issueQuoteMutation = useIssueMerchantQuoteMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -75,32 +103,44 @@ export function InquiryReplyDrawer({
   const pricePresets = useMemo(() => {
     const list: Array<{ label: string; value: string }> = [];
     if (quote.target > 0) {
+      const targetStr = centsToYuanInput(parseYuanToCents(quote.target) ?? 0);
       list.push({
-        label: `按客户期望价 ¥${quote.target.toFixed(2)}`,
-        value: quote.target.toFixed(2),
+        label: `按客户期望价 ${formatMoneyYuan(quote.target)}`,
+        value: targetStr,
       });
     }
-    if (referencePrice > 0) {
+    const refCents = parseYuanToCents(referencePrice);
+    if (refCents != null && refCents > 0) {
       list.push(
         {
           label: "日常价98折",
-          value: Math.max(0.01, referencePrice * 0.98).toFixed(2),
+          value: centsToYuanInput(Math.max(1, Math.round((refCents * 98) / 100))),
         },
         {
           label: "95折",
-          value: Math.max(0.01, referencePrice * 0.95).toFixed(2),
+          value: centsToYuanInput(Math.max(1, Math.round((refCents * 95) / 100))),
         },
         {
           label: "9折",
-          value: Math.max(0.01, referencePrice * 0.9).toFixed(2),
+          value: centsToYuanInput(Math.max(1, Math.round((refCents * 90) / 100))),
         },
       );
     }
     return list;
   }, [quote.target, referencePrice]);
 
+  const requestClose = () => {
+    if (issueQuoteMutation.isPending) return;
+    if (dirty && !dirtyConfirmOpen) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    setDirtyConfirmOpen(false);
+    onClose();
+  };
+
   const submit = async () => {
-    if (submittingRef.current) return;
+    if (issueQuoteMutation.isPending) return;
     if (!canReply) {
       setError("当前账号没有报价权限");
       return;
@@ -119,190 +159,231 @@ export function InquiryReplyDrawer({
       setError("报价有效期最长为 7 天");
       return;
     }
-    submittingRef.current = true;
     setError("");
-    setBusy(true);
     try {
-      const updated = await api.issueQuote(quote, {
+      const outcome = await issueQuoteMutation.submitAsync({
+        quote,
         unitPrice,
         expiresAt: expiry.toISOString(),
       });
-      if (!mountedRef.current) return;
-      onChange(updated);
+      if (!outcome.executed || !mountedRef.current) return;
+      onChange(outcome.data);
       onNotify("专属报价已发送，等待买家确认下单", "success");
     } catch (cause) {
       if (mountedRef.current) {
-        setError(
-          cause instanceof Error ? cause.message : "报价提交失败，请重试",
-        );
+        setError(formatMerchantClientError(cause, "报价提交失败，请重试"));
       }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setBusy(false);
     }
   };
 
+  const tone = quoteStatusTone(quote.status);
+
   return (
-    <SupplierDrawer
-      title={readonly ? "报价详情" : "回复询价"}
-      subtitle={`#${shortCode(quote.id)} · ${quote.buyer}`}
-      dirty={dirty}
-      busy={busy}
-      onClose={onClose}
-      className="inquiry-reply-drawer"
-    >
-      <div className="inquiry-reply-scroll">
-        <div className="inquiry-product-summary">
-          <MerchantProductVisual product={product} />
-          <div>
-            <b>{quote.product}</b>
-            <span>
-              {product.specs || formatCategory(product.category)}
-              {referencePrice > 0 ? ` · 日常价 ${price(referencePrice)}` : ""}
-            </span>
-            <small>
-              询购数量 {quote.quantity.toLocaleString()} {quote.unit ?? "件"}
-              {quote.target > 0 ? ` · 期望单价 ${price(quote.target)}` : ""}
-            </small>
+    <Drawer
+      open
+      size="default"
+      destroyOnHidden
+      onClose={requestClose}
+      title={
+        <div>
+          <div className="text-base font-semibold text-ink-primary">
+            {readonly ? "报价详情" : "回复询价"}
           </div>
-          <i
-            className={`supplier-status-pill tone-${quoteStatusTone(
-              quote.status,
-            )}`}
+          <div className="text-caption font-normal text-ink-muted">
+            #{shortCode(quote.id)} · {quote.buyer}
+          </div>
+        </div>
+      }
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            disabled={issueQuoteMutation.isPending}
+            onClick={requestClose}
           >
-            {quote.status}
-          </i>
+            关闭
+          </Button>
+          {!readonly && (
+            <Button
+              type="primary"
+              loading={issueQuoteMutation.isPending}
+              disabled={!canReply}
+              onClick={() => void submit()}
+            >
+              {issueQuoteMutation.isPending ? "提交中…" : "提交报价"}
+            </Button>
+          )}
         </div>
-
-        <div className="inquiry-info-strip">
-          <div>
-            <span>交接与配送</span>
-            <b>{quote.region || "物流直发 / 门店自提"}</b>
-          </div>
-          <div>
-            <span>运费结算</span>
-            <b>下单时按商品运费标准自动核算</b>
-          </div>
-        </div>
-
-        {quote.message && (
-          <div className="inquiry-message">
-            <Icon name="inquiry" size={16} />
-            <span>买家留言：{quote.message}</span>
-          </div>
+      }
+    >
+      <div className="space-y-4">
+        {dirty && dirtyConfirmOpen && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前修改的报价单价尚未提交，确认放弃已填写内容吗？"
+            action={
+              <Space size={6}>
+                <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
+                  继续编辑
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => {
+                    setDirtyConfirmOpen(false);
+                    onClose();
+                  }}
+                >
+                  放弃修改
+                </Button>
+              </Space>
+            }
+          />
         )}
 
-        <div className="inquiry-form-section">
-          <h3>专属报价方案</h3>
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-line bg-canvas-subtle p-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <MerchantProductVisual product={product} />
+            <div className="min-w-0 space-y-0.5">
+              <div className="truncate text-console font-semibold text-ink-primary">
+                {quote.product}
+              </div>
+              <div className="text-caption text-ink-secondary">
+                {product.specs || formatCategory(product.category)}
+                {referencePrice > 0
+                  ? ` · 日常价 ${formatMoneyYuan(referencePrice)}`
+                  : ""}
+              </div>
+              <div className="text-caption text-ink-muted">
+                询购数量 {quote.quantity.toLocaleString()} {quote.unit ?? "件"}
+                {quote.target > 0
+                  ? ` · 期望单价 ${formatMoneyYuan(quote.target)}`
+                  : ""}
+              </div>
+            </div>
+          </div>
+          <Tag color={QUOTE_TONE_COLOR[tone] ?? "default"} className="m-0">
+            {quote.status}
+          </Tag>
+        </div>
+
+        <Descriptions
+          size="small"
+          bordered
+          column={1}
+          items={[
+            {
+              key: "region",
+              label: "交接与配送",
+              children: quote.region || "物流直发 / 门店自提",
+            },
+            {
+              key: "freight",
+              label: "运费结算",
+              children: "下单时按商品运费标准自动核算",
+            },
+          ]}
+        />
+
+        {quote.message && (
+          <Alert
+            type="info"
+            showIcon
+            title={`买家留言：${quote.message}`}
+          />
+        )}
+
+        <Form layout="vertical" component="div" className="space-y-3">
+          <div className="text-console font-semibold text-ink-primary">
+            专属报价方案
+          </div>
 
           {!readonly && pricePresets.length > 0 && (
-            <div className="quick-pill-bar">
+            <Space size={[6, 6]} wrap>
               {pricePresets.map((preset) => (
-                <button
-                  type="button"
+                <Tag
                   key={preset.label}
-                  className={`quick-pill ${
-                    unitPrice === preset.value ? "is-active" : ""
-                  }`}
+                  color={unitPrice === preset.value ? "orange" : "default"}
+                  className="m-0 cursor-pointer select-none"
                   onClick={() => setUnitPrice(preset.value)}
                 >
                   {preset.label}
-                </button>
+                </Tag>
               ))}
-            </div>
+            </Space>
           )}
 
-          <label className="supplier-form-field">
-            <span>
-              含税报价单价（元/{quote.unit ?? "件"}） <em>*</em>
-            </span>
-            <div className="supplier-prefix-input">
-              <i>¥</i>
-              <input
-                value={unitPrice}
-                inputMode="decimal"
+          <Form.Item
+            label={`含税报价单价（元/${quote.unit ?? "件"}）`}
+            required
+            className="mb-0"
+          >
+            <Input
+              prefix="¥"
+              value={unitPrice}
+              inputMode="decimal"
+              readOnly={readonly}
+              onChange={(event) => setUnitPrice(event.target.value)}
+              placeholder="请输入含税单价"
+              aria-label="含税报价单价"
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="报价有效期（最长 7 天）"
+            required
+            className="mb-0"
+          >
+            <div className="space-y-2">
+              {!readonly && (
+                <Space size={[6, 6]} wrap>
+                  {VALIDITY_PRESETS.map((preset) => (
+                    <Tag
+                      key={preset.label}
+                      color={
+                        selectedHours === preset.hours ? "orange" : "default"
+                      }
+                      className="m-0 cursor-pointer select-none"
+                      onClick={() => applyValidityHours(preset.hours)}
+                    >
+                      {preset.label}有效
+                    </Tag>
+                  ))}
+                </Space>
+              )}
+              <Input
+                type="datetime-local"
+                value={expiresAt}
                 readOnly={readonly}
-                onChange={(event) => setUnitPrice(event.target.value)}
-                placeholder="请输入含税单价"
+                onChange={(event) => {
+                  setSelectedHours(null);
+                  setExpiresAt(event.target.value);
+                }}
+                aria-label="报价有效期"
               />
             </div>
-          </label>
+          </Form.Item>
 
-          <div className="supplier-form-field">
-            <span>
-              报价有效期（最长 7 天） <em>*</em>
-            </span>
-            {!readonly && (
-              <div className="quick-pill-bar">
-                {VALIDITY_PRESETS.map((preset) => (
-                  <button
-                    type="button"
-                    key={preset.label}
-                    className={`quick-pill ${
-                      selectedHours === preset.hours ? "is-active" : ""
-                    }`}
-                    onClick={() => applyValidityHours(preset.hours)}
-                  >
-                    {preset.label}有效
-                  </button>
-                ))}
-              </div>
-            )}
-            <input
-              type="datetime-local"
-              value={expiresAt}
-              readOnly={readonly}
-              onChange={(event) => {
-                setSelectedHours(null);
-                setExpiresAt(event.target.value);
-              }}
-            />
-          </div>
-
-          <div className="inquiry-estimate">
-            <div>
-              <span>
+          <div className="flex items-center justify-between rounded-lg border border-brand-merchant-border bg-brand-merchant-soft px-3.5 py-2.5">
+            <div className="space-y-0.5">
+              <div className="text-dense text-ink-secondary">
                 货品总价试算（{quote.quantity.toLocaleString()}{" "}
                 {quote.unit ?? "件"}）
-              </span>
+              </div>
               {discountFold && (
-                <em className="tier-discount-tag">
+                <Tag color="orange" variant="filled" className="m-0 text-2xs">
                   相当于日常价 {discountFold}折
-                </em>
+                </Tag>
               )}
             </div>
-            <b>{price(total)}</b>
+            <strong className="text-lg font-bold text-brand-merchant">
+              {formatMoneyYuan(total)}
+            </strong>
           </div>
-        </div>
+        </Form>
 
-        {error && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            {error}
-          </div>
-        )}
+        {error && <Alert type="error" showIcon title={error} />}
       </div>
-
-      <div className="supplier-drawer-footer inquiry-footer">
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={busy}
-          onClick={onClose}
-        >
-          关闭
-        </button>
-        {!readonly && (
-          <button
-            type="button"
-            className="supplier-primary-button"
-            disabled={busy || !canReply}
-            onClick={() => void submit()}
-          >
-            {busy ? "提交中…" : "提交报价"}
-          </button>
-        )}
-      </div>
-    </SupplierDrawer>
+    </Drawer>
   );
 }

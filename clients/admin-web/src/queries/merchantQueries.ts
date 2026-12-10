@@ -56,9 +56,11 @@ import type {
 } from "../types";
 import { isForbiddenQueryError } from "./financeQueries";
 import { queryKeys } from "./queryKeys";
+import { merchantOpsQueryKeys } from "./merchantOpsQueries";
 import { flattenInfinitePages } from "./supplierQueries";
 import { useCommandMutation } from "./useCommandMutation";
 
+export * from "./merchantOpsQueries";
 export { flattenInfinitePages, isForbiddenQueryError };
 
 /* ==========================================================================
@@ -307,6 +309,7 @@ export const merchantQueryKeys = {
     }),
   allCategories: (userId?: string | null) =>
     queryKeys.merchant.resource(userId, "global", "allCategories"),
+  ...merchantOpsQueryKeys,
 } as const;
 
 /* ==========================================================================
@@ -1603,6 +1606,20 @@ export function useMerchantSceneCategoriesQuery(
 /* ==========================================================================
    Command Mutations (useCommandMutation with synchronous mutex + targeted invalidation)
    ========================================================================== */
+
+export async function createWholesaleOfferWithKey(
+  payload: CommandPayloads["wholesale.create"],
+  idempotencyKey: string,
+): Promise<CommandResponsesWholesaleOffer> {
+  return httpClient.command<"wholesale.create", CommandResponsesWholesaleOffer>(
+    "wholesale.create",
+    payload,
+    {
+      surface: "merchant",
+      idempotencyKey,
+    },
+  );
+}
 
 export function useCreateWholesaleOfferMutation(
   userId: string | null | undefined,

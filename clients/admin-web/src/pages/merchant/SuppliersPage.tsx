@@ -1,39 +1,56 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type AccessContext, ANONYMOUS_ACCESS, hasAnyPermission, hasPermission } from "../../domain/accessControl";
-import { Icon, QueryErrorBanner } from "../../components/ui";
-import { api } from "../../services/api";
-import type {
-  FulfillmentDispatchItem,
-  SupplierItem,
-  SupplierReconciliationReport,
-  ToastMessage,
-} from "../../types";
-import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../../utils/useRequestEpoch";
-import { formatMerchantError, isAbortError } from "./merchantApi";
-import { loadMerchantDispatchesPage, loadMerchantSuppliers } from "./api/merchantSupplierApi";
-import { SupplierKpiStrip, SupplierPageHeading, SupplierTableSkeleton, SupplierTabs } from "./shared";
-import { type IssuedSupplierKeyInfo, SupplierApiKeyModal } from "./suppliers/SupplierApiKeyModal";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  DownloadOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Input,
+  Row,
+  Select,
+  Space,
+  Statistic,
+  Tabs,
+} from "antd";
+import {
+  ANONYMOUS_ACCESS,
+  hasAnyPermission,
+  hasPermission,
+  type AccessContext,
+} from "../../domain/accessControl";
+import {
+  downloadMerchantSupplierReconciliationCsv,
+  flattenInfinitePages,
+  formatMerchantClientError,
+  useMerchantDispatchesQuery,
+  useMerchantSupplierReconciliationQuery,
+  useMerchantSuppliersQuery,
+} from "../../queries/merchantQueries";
+import type { SupplierItem, ToastMessage } from "../../types";
+import { classifyQueryError } from "../../utils/useRequestEpoch";
+import {
+  type IssuedSupplierKeyInfo,
+  SupplierApiKeyModal,
+} from "./suppliers/SupplierApiKeyModal";
 import { SupplierDirectoryTab } from "./suppliers/SupplierDirectoryTab";
 import { SupplierFormDrawer } from "./suppliers/SupplierFormDrawer";
-import { SupplierDispatchesTab, SupplierReconciliationTab } from "./suppliers/SupplierFulfillmentTabs";
+import {
+  SupplierDispatchesTab,
+  SupplierReconciliationTab,
+} from "./suppliers/SupplierFulfillmentTabs";
 import { SupplierMembersDrawer } from "./suppliers/SupplierMembersDrawer";
 import { SupplierStateDrawer } from "./suppliers/SupplierStateDrawer";
 import {
-  type SuppliersTab,
   buildSupplierKpiItems,
   filterDispatches,
   filterSuppliers,
+  type SuppliersTab,
 } from "./suppliers/supplierHelpers";
-
-interface SuppliersFeedState {
-  loading: boolean;
-  loadError: QueryErrorInfo | null;
-  suppliers: SupplierItem[];
-  dispatches: FulfillmentDispatchItem[];
-  dispatchesNextCursor: string | null;
-  loadingMoreDispatches: boolean;
-  report: SupplierReconciliationReport | null;
-}
 
 type ActiveSupplierOverlay =
   | { kind: "edit"; mode: "create" | "edit"; item?: SupplierItem }
@@ -42,162 +59,122 @@ type ActiveSupplierOverlay =
   | { kind: "issuedKey"; info: IssuedSupplierKeyInfo }
   | null;
 
-export function SuppliersPage({
-  merchantId,
-  access = ANONYMOUS_ACCESS,
-  onNotify,
-}: {
+export interface SuppliersPageProps {
+  liveUserId?: string;
   merchantId?: string;
   access?: AccessContext;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
+}
+
+export function SuppliersPage({
+  liveUserId,
+  merchantId,
+  access = ANONYMOUS_ACCESS,
+  onNotify,
+}: SuppliersPageProps) {
   const [tab, setTab] = useState<SuppliersTab>("suppliers");
   const [query, setQuery] = useState("");
   const [filterSupplierId, setFilterSupplierId] = useState("");
   const [csvBusy, setCsvBusy] = useState(false);
-  const [keyOpBusy, setKeyOpBusy] = useState(false);
   const [overlay, setOverlay] = useState<ActiveSupplierOverlay>(null);
-  const [feed, setFeed] = useState<SuppliersFeedState>(() => ({
-    loading: true,
-    loadError: null,
-    suppliers: [],
-    dispatches: [],
-    dispatchesNextCursor: null,
-    loadingMoreDispatches: false,
-    report: null,
-  }));
 
   const effectiveMerchantId = merchantId || "m-001";
   const canManageSuppliers = hasPermission(access, "merchant.staff.manage");
-  const canReadDispatches = hasAnyPermission(access, ["merchant.order.read", "merchant.order.ship"]);
-  const { nextEpoch, isCurrent } = useRequestEpoch(
-    `${effectiveMerchantId}:${filterSupplierId}`,
-  );
-  const loadingMoreRef = useRef(false);
+  const canReadDispatches = hasAnyPermission(access, [
+    "merchant.order.read",
+    "merchant.order.ship",
+  ]);
+
   const csvBusyRef = useRef(false);
-  const keyOpBusyRef = useRef(false);
   const mountedRef = useRef(true);
-  const merchantRef = useRef(effectiveMerchantId);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
-    merchantRef.current = effectiveMerchantId;
-    loadingMoreRef.current = false;
-    keyOpBusyRef.current = false;
-    setKeyOpBusy(false);
-    setFeed({ loading: true, loadError: null, suppliers: [], dispatches: [], dispatchesNextCursor: null, loadingMoreDispatches: false, report: null });
     setFilterSupplierId("");
     setOverlay(null);
   }, [effectiveMerchantId]);
 
-  useEffect(() => { loadingMoreRef.current = false; }, [filterSupplierId]);
-
-  const supplierNames = useMemo(
-    () => new Map(feed.suppliers.map((item) => [item.id, item.name])),
-    [feed.suppliers],
+  const suppliersQuery = useMerchantSuppliersQuery(
+    liveUserId,
+    merchantId,
+    Boolean(merchantId),
+  );
+  const dispatchesQuery = useMerchantDispatchesQuery(
+    liveUserId,
+    merchantId,
+    filterSupplierId || undefined,
+    Boolean(merchantId && canReadDispatches),
+  );
+  const reconciliationQuery = useMerchantSupplierReconciliationQuery(
+    liveUserId,
+    merchantId,
+    filterSupplierId || undefined,
+    Boolean(merchantId && canReadDispatches),
   );
 
-  const loadAll = useCallback(async () => {
-    const { epoch, signal } = nextEpoch();
-    if (!merchantId) {
-      setFeed((prev) => ({ ...prev, loading: false }));
-      return;
-    }
-    setFeed((prev) => ({
-      ...prev,
-      loading: true,
-      loadingMoreDispatches: false,
-      loadError: null,
-    }));
-    loadingMoreRef.current = false;
-    try {
-      const [supItems, dispPage, reconReport] = await Promise.all([
-        loadMerchantSuppliers(merchantId, signal),
-        canReadDispatches
-          ? loadMerchantDispatchesPage(merchantId, { supplierId: filterSupplierId || undefined, signal })
-          : Promise.resolve({ items: [] as FulfillmentDispatchItem[], nextCursor: null }),
-        canReadDispatches
-          ? api.loadSupplierReconciliation(merchantId, filterSupplierId || undefined)
-          : Promise.resolve(null),
-      ]);
-      if (!isCurrent(epoch)) return;
-      setFeed((prev) => ({
-        ...prev,
-        suppliers: supItems,
-        dispatches: dispPage.items,
-        dispatchesNextCursor: dispPage.nextCursor,
-        report: reconReport,
-        loadError: null,
-      }));
-    } catch (cause) {
-      if (isAbortError(cause) || !isCurrent(epoch)) return;
-      setFeed((prev) => ({
-        ...prev,
-        loadError: classifyQueryError(cause, "读取代发供应商与对账数据失败，请重试"),
-      }));
-    } finally {
-      if (isCurrent(epoch)) setFeed((prev) => ({ ...prev, loading: false }));
-    }
-  }, [canReadDispatches, filterSupplierId, merchantId, nextEpoch, isCurrent]);
+  const suppliers = useMemo(
+    () => suppliersQuery.data ?? [],
+    [suppliersQuery.data],
+  );
+  const dispatches = useMemo(
+    () => flattenInfinitePages(dispatchesQuery.data?.pages),
+    [dispatchesQuery.data?.pages],
+  );
+  const report = reconciliationQuery.data ?? null;
 
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+  const rawError =
+    suppliersQuery.error ??
+    (canReadDispatches
+      ? (dispatchesQuery.error ?? reconciliationQuery.error)
+      : null);
+  const loadError = useMemo(
+    () =>
+      rawError
+        ? classifyQueryError(
+            rawError,
+            "读取代发供应商与对账数据失败，请重试",
+          )
+        : null,
+    [rawError],
+  );
 
-  const handleLoadMoreDispatches = async () => {
-    if (
-      loadingMoreRef.current ||
-      feed.loading ||
-      !feed.dispatchesNextCursor ||
-      feed.loadingMoreDispatches ||
-      !merchantId
-    ) {
-      return;
-    }
-    const activeMerchant = merchantId;
-    const cursor = feed.dispatchesNextCursor;
-    const { epoch, signal } = nextEpoch();
-    loadingMoreRef.current = true;
-    setFeed((prev) => ({ ...prev, loadingMoreDispatches: true }));
-    try {
-      const next = await loadMerchantDispatchesPage(activeMerchant, {
-        supplierId: filterSupplierId || undefined,
-        cursor,
-        signal,
-      });
-      if (!isCurrent(epoch)) return;
-      setFeed((prev) => {
-        const seen = new Set(prev.dispatches.map((d) => d.id));
-        return {
-          ...prev,
-          dispatches: [
-            ...prev.dispatches,
-            ...next.items.filter((d) => !seen.has(d.id)),
-          ],
-          dispatchesNextCursor: next.nextCursor,
-        };
-      });
-    } catch (cause) {
-      if (isAbortError(cause) || !isCurrent(epoch)) return;
-      onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
-    } finally {
-      if (isCurrent(epoch)) {
-        loadingMoreRef.current = false;
-        setFeed((prev) => ({ ...prev, loadingMoreDispatches: false }));
-      }
-    }
+  const isLoading =
+    Boolean(merchantId) &&
+    ((suppliersQuery.isLoading && suppliers.length === 0) ||
+      (canReadDispatches &&
+        dispatchesQuery.isLoading &&
+        dispatches.length === 0));
+
+  const isFetchingAny =
+    suppliersQuery.isFetching ||
+    dispatchesQuery.isFetching ||
+    reconciliationQuery.isFetching;
+
+  const reloadAll = async () => {
+    await Promise.all([
+      suppliersQuery.refetch(),
+      canReadDispatches ? dispatchesQuery.refetch() : Promise.resolve(),
+      canReadDispatches ? reconciliationQuery.refetch() : Promise.resolve(),
+    ]);
   };
+
+  const supplierNames = useMemo(
+    () => new Map(suppliers.map((item) => [item.id, item.name])),
+    [suppliers],
+  );
 
   const handleDownloadCsv = async () => {
     if (csvBusyRef.current || !merchantId) return;
     csvBusyRef.current = true;
     setCsvBusy(true);
     try {
-      await api.downloadSupplierReconciliationCsv(
+      await downloadMerchantSupplierReconciliationCsv(
         merchantId,
         filterSupplierId || undefined,
       );
@@ -206,7 +183,10 @@ export function SuppliersPage({
       }
     } catch (cause) {
       if (mountedRef.current) {
-        onNotify(formatMerchantError(cause, "导出对账 CSV 失败"), "warning");
+        onNotify(
+          formatMerchantClientError(cause, "导出对账 CSV 失败"),
+          "warning",
+        );
       }
     } finally {
       csvBusyRef.current = false;
@@ -214,76 +194,152 @@ export function SuppliersPage({
     }
   };
 
-  const pendingDispatchCount = feed.dispatches.filter(
-    (d) =>
-      d.state === "PENDING" || d.state === "PARTIALLY_SHIPPED" || d.state === "PARTIAL",
-  ).length;
-  const filteredSuppliers = filterSuppliers(feed.suppliers, query);
-  const filteredDispatches = filterDispatches(feed.dispatches, filterSupplierId, query, supplierNames);
-  const kpiItems = buildSupplierKpiItems({
-    hasError: Boolean(feed.loadError),
-    suppliers: feed.suppliers,
-    dispatchesCount: feed.dispatches.length,
-    pendingDispatchCount,
-    report: feed.report,
-    tab,
-    onSelectTab: setTab,
-  });
+  const pendingDispatchCount = useMemo(
+    () =>
+      dispatches.filter(
+        (d) =>
+          d.state === "PENDING" ||
+          d.state === "PARTIALLY_SHIPPED" ||
+          d.state === "PARTIAL",
+      ).length,
+    [dispatches],
+  );
+
+  const filteredSuppliers = useMemo(
+    () => filterSuppliers(suppliers, query),
+    [suppliers, query],
+  );
+  const filteredDispatches = useMemo(
+    () => filterDispatches(dispatches, filterSupplierId, query, supplierNames),
+    [dispatches, filterSupplierId, query, supplierNames],
+  );
+
+  const kpiItems = useMemo(
+    () =>
+      buildSupplierKpiItems({
+        hasError: Boolean(loadError),
+        suppliers,
+        dispatchesCount: dispatches.length,
+        pendingDispatchCount,
+        report,
+        tab,
+        onSelectTab: setTab,
+      }),
+    [loadError, suppliers, dispatches.length, pendingDispatchCount, report, tab],
+  );
 
   return (
-    <div className="supplier-list-page suppliers-manage-page">
-      <SupplierPageHeading
-        title="代发供应商与对账"
-        action={
-          <>
-            <button
-              type="button"
-              className="supplier-outline-button"
-              disabled={feed.loading}
-              onClick={() => void loadAll()}
-            >
-              <Icon name="refresh" size={15} />
-              {feed.loading ? "同步中…" : "刷新"}
-            </button>
-            <button
-              type="button"
-              className="supplier-primary-button"
-              disabled={!canManageSuppliers}
-              title={canManageSuppliers ? undefined : "需商家成员管理权限"}
-              onClick={() => setOverlay({ kind: "edit", mode: "create" })}
-            >
-              <Icon name="plus" size={16} />
-              新增代发供应商
-            </button>
-          </>
-        }
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-semibold text-ink-primary">
+            代发供应商与对账
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            管理合作厂家一件代发档案、签发/轮换打单回调 API 密钥、授权门户操作员并导出代发成本对账单
+          </p>
+        </div>
 
-      {feed.loadError && (
-        <QueryErrorBanner
-          error={feed.loadError}
-          onRetry={() => void loadAll()}
+        <Space wrap>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={isFetchingAny}
+            onClick={() => void reloadAll()}
+          >
+            {isFetchingAny ? "同步中…" : "刷新"}
+          </Button>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!canManageSuppliers}
+            title={canManageSuppliers ? undefined : "需商家成员管理权限"}
+            onClick={() => setOverlay({ kind: "edit", mode: "create" })}
+          >
+            新增代发供应商
+          </Button>
+        </Space>
+      </div>
+
+      {loadError && (
+        <Alert
+          type="error"
+          showIcon
           title="代发供应商与对账数据加载失败"
+          description={loadError.message}
+          action={
+            <Button size="small" onClick={() => void reloadAll()}>
+              重试
+            </Button>
+          }
         />
       )}
 
-      <SupplierKpiStrip className="suppliers-kpis" items={kpiItems} />
+      <Row gutter={[12, 12]}>
+        {kpiItems.map((item) => (
+          <Col xs={12} sm={6} key={item.label}>
+            <Card
+              size="small"
+              hoverable
+              onClick={item.onClick}
+              className={
+                item.active
+                  ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                  : "border-line bg-surface shadow-card"
+              }
+            >
+              <Statistic
+                title={
+                  <span className="text-caption text-ink-secondary">
+                    {item.label}
+                  </span>
+                }
+                value={item.value}
+                styles={{
+                  content: {
+                    color: item.dot === "orange" ? "#ff5000" : undefined,
+                    fontSize: 20,
+                    fontWeight: 700,
+                  },
+                }}
+              />
+              {item.helper && (
+                <div className="mt-1 text-caption text-ink-muted">
+                  {item.helper}
+                </div>
+              )}
+            </Card>
+          </Col>
+        ))}
+      </Row>
 
-      <section className="supplier-table-card">
-        <SupplierTabs
-          value={tab}
-          onChange={setTab}
-          items={[
-            { value: "suppliers", label: "代发供应商", count: feed.loadError ? undefined : feed.suppliers.length },
-            { value: "dispatches", label: "代发派单", count: feed.loadError ? undefined : feed.dispatches.length },
-            { value: "reconciliation", label: "代发对账单", count: feed.loadError ? undefined : (feed.report?.rows.length ?? 0) },
-          ]}
-        />
+      <section className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+        <div className="border-b border-line px-4 pt-2">
+          <Tabs
+            activeKey={tab}
+            onChange={(key) => setTab(key as SuppliersTab)}
+            className="mb-0"
+            items={[
+              {
+                key: "suppliers",
+                label: `代发供应商${loadError ? "" : ` (${suppliers.length})`}`,
+              },
+              {
+                key: "dispatches",
+                label: `代发派单${loadError ? "" : ` (${dispatches.length})`}`,
+              },
+              {
+                key: "reconciliation",
+                label: `代发对账单${loadError ? "" : ` (${report?.rows.length ?? 0})`}`,
+              },
+            ]}
+          />
+        </div>
 
-        <div className="shipping-filter-row">
-          <label className="supplier-search">
-            <Icon name="search" size={17} />
-            <input
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-canvas-subtle px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
@@ -292,54 +348,42 @@ export function SuppliersPage({
                   : "搜索派单号 / 订单号 / 收件人 / 商品"
               }
               aria-label="搜索代发数据"
+              className="w-72"
             />
-          </label>
-          {(tab === "dispatches" || tab === "reconciliation") && (
-            <select
-              value={filterSupplierId}
-              onChange={(e) => setFilterSupplierId(e.target.value)}
-              aria-label="按供应商筛选"
-            >
-              <option value="">全部代发供应商</option>
-              {feed.suppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          )}
+            {(tab === "dispatches" || tab === "reconciliation") && (
+              <Select
+                value={filterSupplierId}
+                onChange={(val) => setFilterSupplierId(val)}
+                aria-label="按供应商筛选"
+                className="w-52"
+                options={[
+                  { value: "", label: "全部代发供应商" },
+                  ...suppliers.map((s) => ({ value: s.id, label: s.name })),
+                ]}
+              />
+            )}
+          </div>
+
           {tab === "reconciliation" && (
-            <button
-              type="button"
-              className="supplier-primary-button"
-              disabled={csvBusy || feed.loading || Boolean(feed.loadError) || !canReadDispatches}
+            <Button
+              type="primary"
+              icon={<DownloadOutlined />}
+              loading={csvBusy}
+              disabled={isLoading || Boolean(loadError) || !canReadDispatches}
               onClick={() => void handleDownloadCsv()}
             >
-              <Icon name="download" size={15} />
               {csvBusy ? "导出中…" : "导出对账 CSV"}
-            </button>
+            </Button>
           )}
         </div>
 
-        {feed.loading ? (
-          <SupplierTableSkeleton rows={5} />
-        ) : feed.loadError ? (
-          <div className="supplier-card-error-pad">
-            <QueryErrorBanner
-              error={feed.loadError}
-              onRetry={() => void loadAll()}
-              title="列表数据加载失败"
-            />
-          </div>
-        ) : tab === "suppliers" ? (
+        {tab === "suppliers" ? (
           <SupplierDirectoryTab
             key={effectiveMerchantId}
+            liveUserId={liveUserId}
             effectiveMerchantId={effectiveMerchantId}
-            keyOpBusy={keyOpBusy}
-            keyOpBusyRef={keyOpBusyRef}
-            onKeyOpBusyChange={(v) => { if (mountedRef.current) setKeyOpBusy(v); }}
-            isPageActive={(mId) => mountedRef.current && merchantRef.current === mId}
-            suppliers={filteredSuppliers}
+            suppliers={loadError ? [] : filteredSuppliers}
+            loading={isLoading}
             canManageSuppliers={canManageSuppliers}
             onEdit={(item) => setOverlay({ kind: "edit", mode: "edit", item })}
             onManageMembers={(item) => setOverlay({ kind: "members", item })}
@@ -351,30 +395,37 @@ export function SuppliersPage({
               })
             }
             onKeyIssued={(info) => setOverlay({ kind: "issuedKey", info })}
-            onLiveMutated={loadAll}
+            onLiveMutated={reloadAll}
             onNotify={onNotify}
           />
         ) : tab === "dispatches" ? (
           <SupplierDispatchesTab
-            dispatches={filteredDispatches}
-            totalLoadedCount={feed.dispatches.length}
+            dispatches={loadError ? [] : filteredDispatches}
+            totalLoadedCount={dispatches.length}
             supplierNames={supplierNames}
-            nextCursor={feed.dispatchesNextCursor}
-            loadingMore={feed.loadingMoreDispatches}
-            onLoadMore={handleLoadMoreDispatches}
+            hasMore={Boolean(dispatchesQuery.hasNextPage)}
+            loading={isLoading}
+            loadingMore={dispatchesQuery.isFetchingNextPage}
+            onLoadMore={() =>
+              dispatchesQuery.fetchNextPage().then(() => undefined)
+            }
           />
         ) : (
-          <SupplierReconciliationTab report={feed.report} />
+          <SupplierReconciliationTab
+            report={loadError ? null : report}
+            loading={isLoading}
+          />
         )}
       </section>
 
       {overlay?.kind === "edit" && (
         <SupplierFormDrawer
           key={`${overlay.mode}-${overlay.item?.id ?? "new"}`}
+          liveUserId={liveUserId}
           mode={overlay.mode}
           item={overlay.item}
           merchantId={merchantId}
-          onLiveSaved={loadAll}
+          onLiveSaved={reloadAll}
           onNotify={onNotify}
           onClose={() => setOverlay(null)}
         />
@@ -383,8 +434,10 @@ export function SuppliersPage({
       {overlay?.kind === "members" && (
         <SupplierMembersDrawer
           key={overlay.item.id}
+          liveUserId={liveUserId}
+          merchantId={merchantId}
           supplier={overlay.item}
-          onLiveSaved={loadAll}
+          onLiveSaved={reloadAll}
           onNotify={onNotify}
           onClose={() => setOverlay(null)}
         />
@@ -393,9 +446,11 @@ export function SuppliersPage({
       {overlay?.kind === "state" && (
         <SupplierStateDrawer
           key={`${overlay.item.id}-${overlay.nextState}`}
+          liveUserId={liveUserId}
+          merchantId={merchantId}
           item={overlay.item}
           nextState={overlay.nextState}
-          onLiveSaved={loadAll}
+          onLiveSaved={reloadAll}
           onNotify={onNotify}
           onClose={() => setOverlay(null)}
         />

@@ -1,8 +1,13 @@
-import { isOrderAwaitingShipment, isOrderPartiallyShipped } from "../../../domain/orderModel";
+import { CopyOutlined } from "@ant-design/icons";
+import { Button, Descriptions, Progress, Space, Tag } from "antd";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
-import { CopyId } from "../../../components/ui";
+import { CopyId } from "../../../components/primitives";
+import { formatMoneyYuan } from "../../../domain/money";
+import {
+  isOrderAwaitingShipment,
+  isOrderPartiallyShipped,
+} from "../../../domain/orderModel";
 import type { Order, OrderLineItem, Product } from "../../../types";
-import { price } from "../shared";
 import {
   deliveryDisplayLabel,
   quantityToShip,
@@ -36,119 +41,149 @@ export function OrderDetailSummary({
       ? ` · ${order.deliveryInfo.phone}`
       : ""
   }`;
+  const percent = total > 0 ? Math.min(100, Math.round((shipped / total) * 100)) : 0;
 
   return (
-    <>
-      <div className="order-drawer-product">
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas-subtle p-3">
         <MerchantProductVisual product={product} />
-        <div>
-          <b>{lines[0]?.title ?? order.item}</b>
-          <span>{receiverAddress}</span>
-          <small>
-            应发 {total.toLocaleString()} · 已发 {shipped.toLocaleString()}
-          </small>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="truncate text-console font-semibold text-ink-primary">
+            {lines[0]?.title ?? order.item}
+          </div>
+          <div className="truncate text-dense text-ink-secondary">
+            {receiverAddress}
+          </div>
+          <div className="text-caption text-ink-muted">
+            应发 {total.toLocaleString()} 件 · 已发 {shipped.toLocaleString()} 件
+          </div>
         </div>
       </div>
 
-      <div className="order-section-head">
-        <span className="order-section-title">收件与交付信息</span>
-        <button
-          type="button"
-          className="copy-action-btn"
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-console font-semibold text-ink-primary">
+          收件与交付信息
+        </span>
+        <Button
+          size="small"
+          icon={<CopyOutlined />}
           onClick={onCopyReceiver}
         >
           {copiedAddr ? "已复制收件信息" : "复制收件信息"}
-        </button>
+        </Button>
       </div>
 
       {mode === "detail" ? (
-        <dl className="order-info-list">
-          <div>
-            <dt>订单编号</dt>
-            <dd>
-              <CopyId id={order.id} />
-            </dd>
-          </div>
-          <div>
-            <dt>收货联系人</dt>
-            <dd>{receiverContact}</dd>
-          </div>
-          <div>
-            <dt>收货 / 自提地址</dt>
-            <dd>{receiverAddress}</dd>
-          </div>
-          <div>
-            <dt>交付方式</dt>
-            <dd>{deliveryDisplayLabel(order.delivery)}</dd>
-          </div>
-          <div>
-            <dt>订单总额</dt>
-            <dd className="is-price">{price(order.amount)}</dd>
-          </div>
-        </dl>
+        <Descriptions
+          size="small"
+          bordered
+          column={1}
+          items={[
+            {
+              key: "orderId",
+              label: "订单编号",
+              children: <CopyId id={order.id} />,
+            },
+            {
+              key: "receiver",
+              label: "收货联系人",
+              children: receiverContact,
+            },
+            {
+              key: "address",
+              label: "收货 / 自提地址",
+              children: receiverAddress,
+            },
+            {
+              key: "delivery",
+              label: "交付方式",
+              children: deliveryDisplayLabel(order.delivery),
+            },
+            {
+              key: "amount",
+              label: "订单总额",
+              children: (
+                <strong className="text-brand-merchant">
+                  {formatMoneyYuan(order.amount)}
+                </strong>
+              ),
+            },
+          ]}
+        />
       ) : (
-        <div className="shipment-compact-info">
-          <div>
-            <span>收货联系人</span>
-            <b>{receiverContact}</b>
-          </div>
-          <div>
-            <span>详细地址</span>
-            <b>{order.deliveryInfo?.address ?? "—"}</b>
-          </div>
-        </div>
+        <Descriptions
+          size="small"
+          bordered
+          column={1}
+          items={[
+            {
+              key: "receiver",
+              label: "收货联系人",
+              children: receiverContact,
+            },
+            {
+              key: "address",
+              label: "详细地址",
+              children: order.deliveryInfo?.address ?? "—",
+            },
+          ]}
+        />
       )}
 
-      <div className="fulfillment-progress">
-        <div>
-          <span>商品发货进度</span>
-          <b>
+      <div className="rounded-lg border border-line bg-canvas-subtle px-3.5 py-2.5">
+        <div className="mb-1 flex items-center justify-between text-dense">
+          <span className="text-ink-secondary">商品发货进度</span>
+          <strong className="text-ink-primary">
             {shipped.toLocaleString()} / {total.toLocaleString()} 件
-          </b>
+          </strong>
         </div>
-        <svg
-          className="fulfillment-progress-svg"
-          viewBox="0 0 100 6"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <rect x="0" y="0" width="100" height="6" rx="3" fill="#ebeff5" />
-          <rect
-            x="0"
-            y="0"
-            width={total ? Math.min(100, (shipped / total) * 100) : 0}
-            height="6"
-            rx="3"
-            fill="#ff5b0a"
-          />
-        </svg>
+        <Progress
+          percent={percent}
+          showInfo={false}
+          strokeColor="#ff5000"
+          size="small"
+        />
       </div>
 
       {mode === "detail" && (
-        <>
-          <div className="order-section-title">商品明细</div>
-          <div className="order-line-list">
+        <div className="space-y-2">
+          <div className="text-console font-semibold text-ink-primary">
+            商品明细
+          </div>
+          <div className="divide-y divide-line rounded-lg border border-line bg-surface">
             {lines.map((line) => (
-              <div key={line.id}>
-                <span>
-                  <b>{line.title}</b>
-                  <small>
-                    应发 {quantityToShip(line).toLocaleString()} · 已发{" "}
-                    {line.shipped.toLocaleString()}
-                    {(line.frozenUnshippedQty ?? 0) > 0 &&
-                      ` · 待核实暂缓发货 ${line.frozenUnshippedQty} 件`}
-                    {line.received > 0
-                      ? ` · 已签收 ${line.received.toLocaleString()}`
-                      : ""}
-                  </small>
-                </span>
-                <b>{price(line.amount)}</b>
+              <div
+                key={line.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+              >
+                <div className="space-y-0.5">
+                  <div className="text-dense font-medium text-ink-primary">
+                    {line.title}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
+                    <span>
+                      应发 {quantityToShip(line).toLocaleString()} · 已发{" "}
+                      {line.shipped.toLocaleString()}
+                      {line.received > 0
+                        ? ` · 已签收 ${line.received.toLocaleString()}`
+                        : ""}
+                    </span>
+                    {(line.frozenUnshippedQty ?? 0) > 0 && (
+                      <Tag color="warning" className="m-0 text-2xs">
+                        待核实暂缓发货 {line.frozenUnshippedQty} 件
+                      </Tag>
+                    )}
+                  </div>
+                </div>
+                <strong className="text-dense font-semibold text-ink-primary">
+                  {formatMoneyYuan(line.amount)}
+                </strong>
               </div>
             ))}
           </div>
-        </>
+        </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -170,34 +205,23 @@ export function OrderDrawerFooter({
   onClose: () => void;
 }) {
   return (
-    <div className="supplier-drawer-footer order-drawer-footer">
+    <div className="flex items-center justify-end gap-2">
       {mode === "detail" ? (
-        <>
-          <button
-            type="button"
-            className="supplier-outline-button"
-            onClick={onClose}
-          >
-            关闭
-          </button>
+        <Space>
+          <Button onClick={onClose}>关闭</Button>
           {isOrderAwaitingShipment(order) &&
             (order.delivery === "自提" ? (
-              <button
-                type="button"
-                className="supplier-primary-button wide"
-                disabled={!canShip || busy}
+              <Button
+                type="primary"
+                loading={busy}
+                disabled={!canShip}
                 onClick={onConfirmShipment}
               >
-                {busy
-                  ? "通知中…"
-                  : canShip
-                    ? "备妥通知自提"
-                    : "无发货权限"}
-              </button>
+                {busy ? "通知中…" : canShip ? "备妥通知自提" : "无发货权限"}
+              </Button>
             ) : (
-              <button
-                type="button"
-                className="supplier-primary-button wide"
+              <Button
+                type="primary"
                 disabled={!canShip}
                 onClick={() => onModeChange("ship")}
               >
@@ -206,28 +230,23 @@ export function OrderDrawerFooter({
                     ? "继续发货"
                     : "去发货"
                   : "无发货权限"}
-              </button>
+              </Button>
             ))}
-        </>
+        </Space>
       ) : (
-        <>
-          <button
-            type="button"
-            className="supplier-outline-button"
-            disabled={busy}
-            onClick={() => onModeChange("detail")}
-          >
+        <Space>
+          <Button disabled={busy} onClick={() => onModeChange("detail")}>
             返回详情
-          </button>
-          <button
-            type="button"
-            className="supplier-primary-button"
-            disabled={!canShip || busy}
+          </Button>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={!canShip}
             onClick={onConfirmShipment}
           >
             {busy ? "提交中…" : "确认发货"}
-          </button>
-        </>
+          </Button>
+        </Space>
       )}
     </div>
   );

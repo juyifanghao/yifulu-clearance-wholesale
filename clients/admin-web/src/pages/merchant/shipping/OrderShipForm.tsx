@@ -1,8 +1,9 @@
-import { Icon } from "../../../components/ui";
+import { BarcodeOutlined } from "@ant-design/icons";
+import { Alert, Button, Form, Input, InputNumber, Space, Tag } from "antd";
+import { WaybillPreviewCard } from "../../../components/console/WaybillPreviewCard";
 import type { HealthStatus, Order, OrderLineItem } from "../../../types";
-import { WaybillPreviewCard } from "../shared";
-import { availableToShip } from "./shippingHelpers";
 import { CARRIER_PILLS, type OrderShipFormState } from "./orderDrawerModel";
+import { availableToShip } from "./shippingHelpers";
 
 export function OrderShipForm({
   order,
@@ -28,138 +29,144 @@ export function OrderShipForm({
   onIssueWaybill: () => void;
 }) {
   return (
-    <>
+    <Form layout="vertical" component="div" className="space-y-4">
       {order.delivery === "物流" ? (
-        <>
-          <div className="shipment-carrier-section">
-            <div className="order-section-title">物流公司</div>
-            <div className="quick-pill-bar mb-10">
+        <div className="space-y-3 rounded-lg border border-line bg-surface p-3.5">
+          <div className="space-y-2">
+            <div className="text-dense font-semibold text-ink-primary">
+              常用承运物流快捷选择
+            </div>
+            <Space size={[6, 6]} wrap>
               {CARRIER_PILLS.map((pill) => (
-                <button
-                  type="button"
+                <Tag
                   key={pill}
-                  className={`quick-pill ${
-                    shipForm.carrier === pill ? "is-active" : ""
-                  }`}
+                  color={shipForm.carrier === pill ? "orange" : "default"}
+                  className="m-0 cursor-pointer select-none"
                   onClick={() => onPatchForm({ carrier: pill })}
                 >
                   {pill}
-                </button>
+                </Tag>
               ))}
-            </div>
-            <label className="supplier-form-field">
-              <span>
-                快递物流公司 <em>*</em>
-              </span>
-              <input
-                value={shipForm.carrier}
-                onChange={(event) =>
-                  onPatchForm({ carrier: event.target.value })
-                }
-                placeholder="输入快递或快运公司名称"
-              />
-            </label>
+            </Space>
           </div>
 
-          <div className="shipment-logistics">
-            <label className="supplier-form-field">
-              <span>
-                物流运单号 <em>*</em>
+          <Form.Item label="快递物流公司" required className="mb-0">
+            <Input
+              value={shipForm.carrier}
+              onChange={(event) => onPatchForm({ carrier: event.target.value })}
+              placeholder="输入快递或快运公司名称"
+              aria-label="快递物流公司"
+            />
+          </Form.Item>
+
+          <Form.Item label="物流运单号" required className="mb-0">
+            <Input
+              value={shipForm.trackingNo}
+              onChange={(event) =>
+                onPatchForm({ trackingNo: event.target.value })
+              }
+              placeholder="请填写真实物流单号"
+              aria-label="物流运单号"
+            />
+          </Form.Item>
+
+          {health?.waybillConfigured && canShip && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-canvas-subtle px-3 py-2">
+              <span className="text-caption text-ink-secondary">
+                {health.waybillProvider === "SIMULATOR"
+                  ? "模拟电子面单沙箱（支持自动生成测试运单号）"
+                  : "在线电子面单直连取号"}
               </span>
-              <input
-                value={shipForm.trackingNo}
-                data-autofocus="true"
-                onChange={(event) =>
-                  onPatchForm({ trackingNo: event.target.value })
-                }
-                placeholder="请填写真实物流单号"
-              />
-            </label>
-            {health?.waybillConfigured && canShip && (
-              <div className="waybill-action-row">
-                <span>
-                  {health.waybillProvider === "SIMULATOR"
-                    ? "模拟电子面单沙箱"
-                    : "在线电子面单"}
-                </span>
-                <button
-                  type="button"
-                  className="supplier-outline-button supplier-btn-xs"
-                  disabled={shipForm.waybillBusy || shipForm.busy}
-                  onClick={onIssueWaybill}
-                >
-                  {shipForm.waybillBusy
-                    ? "取号中…"
-                    : health.waybillProvider === "SIMULATOR"
-                      ? "一键获取模拟电子面单"
-                      : "一键获取电子面单"}
-                </button>
-              </div>
-            )}
-            {shipForm.issuedWaybill && (
-              <WaybillPreviewCard waybill={shipForm.issuedWaybill} />
-            )}
-          </div>
-        </>
+              <Button
+                size="small"
+                icon={<BarcodeOutlined />}
+                loading={shipForm.waybillBusy}
+                disabled={shipForm.busy}
+                onClick={onIssueWaybill}
+              >
+                {shipForm.waybillBusy
+                  ? "取号中…"
+                  : health.waybillProvider === "SIMULATOR"
+                    ? "一键获取模拟电子面单"
+                    : "一键获取电子面单"}
+              </Button>
+            </div>
+          )}
+
+          {shipForm.issuedWaybill && (
+            <WaybillPreviewCard waybill={shipForm.issuedWaybill} />
+          )}
+        </div>
       ) : (
-        <div className="supplier-form-grid-2 mt-12">
-          <label className="supplier-form-field">
-            <span>自提门店地点</span>
-            <input
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface p-3.5 sm:grid-cols-2">
+          <Form.Item label="自提门店地点" required className="mb-0">
+            <Input
               value={shipForm.pickupLocation}
               onChange={(event) =>
                 onPatchForm({ pickupLocation: event.target.value })
               }
+              aria-label="自提门店地点"
             />
-          </label>
-          <label className="supplier-form-field">
-            <span>自提有效期（默认7天）</span>
-            <input
+          </Form.Item>
+          <Form.Item label="自提有效期（默认7天）" required className="mb-0">
+            <Input
               type="datetime-local"
               value={shipForm.pickupExpiresAt}
               onChange={(event) =>
                 onPatchForm({ pickupExpiresAt: event.target.value })
               }
+              aria-label="自提有效期"
             />
-          </label>
+          </Form.Item>
         </div>
       )}
 
-      <div className="split-ship-box">
-        <div className="split-ship-summary">
-          <span>
-            本次可发：共 <b>{remaining.toLocaleString()}</b> 件
+      <div className="space-y-3 rounded-lg border border-line bg-canvas-subtle p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-dense text-ink-primary">
+            本次可发：共 <strong>{remaining.toLocaleString()}</strong> 件
           </span>
-          <button
-            type="button"
-            className="copy-action-btn"
+          <Button
+            size="small"
+            type="link"
+            className="h-auto p-0"
             onClick={onToggleSplitShipping}
           >
             {shipForm.splitShipping ? "收起分批设置" : "拆单分批发货"}
-          </button>
+          </Button>
         </div>
+
         {shipForm.splitShipping && (
-          <div className="shipment-quantity-list mt-10">
+          <div className="space-y-2 border-t border-line pt-2.5">
             {lines.map((line) => {
               const max = availableToShip(line);
               return (
-                <label key={line.id}>
-                  <span>
-                    <b>{line.title}</b>
-                    <small>待发 {max.toLocaleString()} 件</small>
-                  </span>
-                  <div className="supplier-suffix-input">
-                    <input
+                <div
+                  key={line.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-dense font-medium text-ink-primary">
+                      {line.title}
+                    </div>
+                    <div className="text-caption text-ink-muted">
+                      待发 {max.toLocaleString()} 件
+                    </div>
+                  </div>
+                  <Space size={6}>
+                    <InputNumber
+                      min={0}
+                      max={max}
+                      precision={0}
                       value={shipForm.quantities[line.id] ?? 0}
-                      inputMode="numeric"
                       aria-label={`${line.title}本次发货数量`}
-                      onChange={(event) =>
-                        onQuantityChange(line.id, Number(event.target.value))
+                      onChange={(val) =>
+                        onQuantityChange(line.id, Number(val ?? 0))
                       }
                     />
-                    <i>件</i>
-                  </div>
-                </label>
+                    <span className="text-caption text-ink-muted">件</span>
+                  </Space>
+                </div>
               );
             })}
           </div>
@@ -167,11 +174,8 @@ export function OrderShipForm({
       </div>
 
       {shipForm.error && (
-        <div className="supplier-inline-error">
-          <Icon name="alert" size={15} />
-          {shipForm.error}
-        </div>
+        <Alert type="error" showIcon title={shipForm.error} />
       )}
-    </>
+    </Form>
   );
 }

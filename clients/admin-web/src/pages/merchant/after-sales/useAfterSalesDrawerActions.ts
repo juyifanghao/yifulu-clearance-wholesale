@@ -1,12 +1,12 @@
 import { useState } from "react";
-import type { ToastMessage } from "../../../types";
-import { formatMerchantError } from "../merchantApi";
 import {
-  inspectMerchantReturn,
-  requestMerchantRefund,
-  reviewMerchantAfterSales,
+  formatMerchantClientError,
+  useInspectMerchantReturnMutation,
+  useRequestMerchantRefundMutation,
+  useReviewMerchantAfterSalesMutation,
   type MerchantAfterSalesDetail,
-} from "../api/merchantAfterSalesApi";
+} from "../../../queries/merchantQueries";
+import type { ToastMessage } from "../../../types";
 import {
   DEFAULT_INSPECT_NOTE,
   resolveInspectSubmission,
@@ -15,29 +15,46 @@ import {
 } from "./afterSalesModel";
 
 export interface UseAfterSalesDrawerActionsOptions {
+  liveUserId?: string;
+  merchantId?: string;
   detail: MerchantAfterSalesDetail;
   canReview: boolean;
   canRefundRequest: boolean;
-  onChanged: () => Promise<void>;
+  onChanged?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
 /**
- * 商家售后抽屉处置动作 Hook：
+ * 商家售后抽屉处置动作 Hook（基于 useCommandMutation 防双点锁 + 多租户缓存自动失效）：
  * 封装初审同意/驳回、退货拆箱验货（含拒收/同意并退款）、以及发起退款单的表单状态与提交流程。
  */
 export function useAfterSalesDrawerActions({
+  liveUserId,
+  merchantId,
   detail,
   canReview,
   canRefundRequest,
   onChanged,
   onNotify,
 }: UseAfterSalesDrawerActionsOptions) {
-  // 审核说明默认置空，防止驳回时误提交预填的同意话术
+  const effectiveMerchantId = merchantId || detail.merchantId || "";
   const [reviewNote, setReviewNote] = useState("");
   const [inspectNote, setInspectNote] = useState(DEFAULT_INSPECT_NOTE);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  const reviewMutation = useReviewMerchantAfterSalesMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const inspectMutation = useInspectMerchantReturnMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const refundMutation = useRequestMerchantRefundMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
 
   const handleReview = async (approve: boolean, alsoRequestRefund = false) => {
     const decision = resolveReviewSubmission({
@@ -55,18 +72,17 @@ export function useAfterSalesDrawerActions({
     setError("");
     setBusyAction(decision.busyKey);
     try {
-      await reviewMerchantAfterSales({
+      const outcome = await reviewMutation.submitAsync({
         afterSalesId: detail.id,
         approve,
         reason: decision.effectiveReason,
+        alsoRequestRefund: approve && alsoRequestRefund && canRefundRequest,
       });
-      if (approve && alsoRequestRefund && canRefundRequest) {
-        await requestMerchantRefund(detail.id);
-      }
-      await onChanged();
+      if (!outcome.executed) return;
+      await onChanged?.();
       onNotify(decision.successMessage, "success");
     } catch (cause) {
-      setError(formatMerchantError(cause, "售后审核提交失败"));
+      setError(formatMerchantClientError(cause, "售后审核提交失败"));
     } finally {
       setBusyAction(null);
     }
@@ -86,18 +102,17 @@ export function useAfterSalesDrawerActions({
     setError("");
     setBusyAction(resolved.busyKey);
     try {
-      await inspectMerchantReturn({
+      const outcome = await inspectMutation.submitAsync({
         afterSalesId: detail.id,
         approved: decision !== "reject",
         note: resolved.trimmedNote,
+        alsoRequestRefund: resolved.alsoRequestRefund && canRefundRequest,
       });
-      if (resolved.alsoRequestRefund && canRefundRequest) {
-        await requestMerchantRefund(detail.id);
-      }
-      await onChanged();
+      if (!outcome.executed) return;
+      await onChanged?.();
       onNotify(resolved.successMessage, "success");
     } catch (cause) {
-      setError(formatMerchantError(cause, "退货验货提交失败"));
+      setError(formatMerchantClientError(cause, "退货验货提交失败"));
     } finally {
       setBusyAction(null);
     }
@@ -111,11 +126,14 @@ export function useAfterSalesDrawerActions({
     setError("");
     setBusyAction("refund");
     try {
-      await requestMerchantRefund(detail.id);
-      await onChanged();
+      const outcome = await refundMutation.submitAsync({
+        afterSalesId: detail.id,
+      });
+      if (!outcome.executed) return;
+      await onChanged?.();
       onNotify("退款申请已提交，等待平台财务执行退回", "success");
     } catch (cause) {
-      setError(formatMerchantError(cause, "发起退款申请失败"));
+      setError(formatMerchantClientError(cause, "发起退款申请失败"));
     } finally {
       setBusyAction(null);
     }

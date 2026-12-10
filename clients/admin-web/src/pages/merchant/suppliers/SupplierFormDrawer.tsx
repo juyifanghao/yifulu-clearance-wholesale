@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Form, Input, Modal, Space } from "antd";
+import {
+  formatMerchantClientError,
+  useSaveMerchantSupplierMutation,
+} from "../../../queries/merchantQueries";
 import type { SupplierItem, ToastMessage } from "../../../types";
-import { formatMerchantError } from "../merchantApi";
-import { SupplierDrawer } from "../shared";
 
 export interface SupplierFormDrawerProps {
+  liveUserId?: string;
   mode: "create" | "edit";
   item?: SupplierItem;
   merchantId?: string;
-  onLiveSaved: () => Promise<void>;
+  onLiveSaved?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
 
 export function SupplierFormDrawer({
+  liveUserId,
   mode,
   item,
   merchantId,
@@ -34,10 +37,10 @@ export function SupplierFormDrawer({
   const [formNote, setFormNote] = useState(() =>
     mode === "edit" ? (item?.note ?? "") : "",
   );
-  const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
-  const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+
+  const saveMutation = useSaveMerchantSupplierMutation(liveUserId, merchantId);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -46,53 +49,44 @@ export function SupplierFormDrawer({
     };
   }, []);
 
-  const dirty =
-    mode === "create"
-      ? Boolean(
-          formName.trim() ||
-            formContact.trim() ||
-            formPhone.trim() ||
-            formNote.trim(),
-        )
-      : Boolean(
-          item &&
-            (formName !== item.name ||
-              formContact !== (item.contactName ?? "") ||
-              formPhone !== (item.contactPhone ?? "") ||
-              formNote !== (item.note ?? "")),
-        );
-
-  const submitSupplierForm = async (event: FormEvent) => {
-    event.preventDefault();
-    if (submittingRef.current) return;
+  const submitSupplierForm = async () => {
+    if (saveMutation.isPending) return;
     if (!formName.trim()) {
       setModalError("请填写代发供应商名称");
       return;
     }
-    submittingRef.current = true;
-    setBusy(true);
+    if (!merchantId && mode === "create") {
+      setModalError("缺少当前商家标识");
+      return;
+    }
     setModalError("");
     try {
-      if (!merchantId) throw new Error("缺少当前商家标识");
-      if (mode === "create") {
-        await api.runCommand("supplier.create", {
-          merchantId,
-          name: formName.trim(),
-          contactName: formContact.trim() || null,
-          contactPhone: formPhone.trim() || null,
-          note: formNote.trim() || null,
-        });
-      } else if (item) {
-        await api.runCommand("supplier.update", {
-          supplierId: item.id,
-          name: formName.trim(),
-          contactName: formContact.trim() || null,
-          contactPhone: formPhone.trim() || null,
-          note: formNote.trim() || null,
-        });
-      }
-      if (!mountedRef.current) return;
-      await onLiveSaved();
+      const outcome =
+        mode === "create"
+          ? await saveMutation.submitAsync({
+              mode: "create",
+              payload: {
+                merchantId: merchantId ?? "",
+                name: formName.trim(),
+                contactName: formContact.trim() || null,
+                contactPhone: formPhone.trim() || null,
+                note: formNote.trim() || null,
+              },
+            })
+          : item
+            ? await saveMutation.submitAsync({
+                mode: "edit",
+                payload: {
+                  supplierId: item.id,
+                  name: formName.trim(),
+                  contactName: formContact.trim() || null,
+                  contactPhone: formPhone.trim() || null,
+                  note: formNote.trim() || null,
+                },
+              })
+            : { executed: false as const };
+      if (!outcome.executed || !mountedRef.current) return;
+      await onLiveSaved?.();
       if (!mountedRef.current) return;
       onNotify(
         mode === "create" ? "代发供应商已建档" : "代发供应商资料已更新",
@@ -101,89 +95,82 @@ export function SupplierFormDrawer({
       onClose();
     } catch (cause) {
       if (mountedRef.current) {
-        setModalError(formatMerchantError(cause, "保存代发供应商失败"));
+        setModalError(
+          formatMerchantClientError(cause, "保存代发供应商失败"),
+        );
       }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setBusy(false);
     }
   };
 
   return (
-    <SupplierDrawer
+    <Modal
+      open
+      width={560}
+      destroyOnHidden
+      mask={{ closable: !saveMutation.isPending }}
+      closable={!saveMutation.isPending}
       title={mode === "create" ? "新增代发供应商" : "编辑代发供应商资料"}
-      dirty={dirty}
-      busy={busy}
-      onClose={onClose}
-      className="quote-editor-drawer"
-    >
-      <form className="supplier-drawer-form" onSubmit={submitSupplierForm}>
-        <div className="quote-editor-scroll">
-          <div className="quote-field-grid">
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>
-                供应商名称 <em>*</em>
-              </span>
-              <input
-                value={formName}
-                data-autofocus="true"
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="例如：义乌源头日百直发一厂"
-                required
-              />
-            </label>
-            <label className="supplier-form-field">
-              <span>对接联系人</span>
-              <input
-                value={formContact}
-                onChange={(e) => setFormContact(e.target.value)}
-                placeholder="选填，如：陈厂长"
-              />
-            </label>
-            <label className="supplier-form-field">
-              <span>联系电话</span>
-              <input
-                value={formPhone}
-                onChange={(e) => setFormPhone(e.target.value)}
-                placeholder="选填，如：13800138000"
-              />
-            </label>
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>发货截单与合作备注</span>
-              <textarea
-                className="merchant-textarea"
-                rows={3}
-                value={formNote}
-                onChange={(e) => setFormNote(e.target.value)}
-                placeholder="例如：每日 16:00 截单，默认发中通/顺丰，月结对账"
-              />
-            </label>
-          </div>
-          {modalError && (
-            <div className="supplier-inline-error">
-              <Icon name="alert" size={15} />
-              {modalError}
-            </div>
-          )}
-        </div>
-        <div className="supplier-drawer-footer">
-          <button
-            type="button"
-            className="supplier-outline-button"
-            disabled={busy}
-            onClick={onClose}
-          >
+      onCancel={() => !saveMutation.isPending && onClose()}
+      footer={
+        <Space>
+          <Button disabled={saveMutation.isPending} onClick={onClose}>
             取消
-          </button>
-          <button
-            type="submit"
-            className="supplier-primary-button"
-            disabled={busy}
+          </Button>
+          <Button
+            type="primary"
+            loading={saveMutation.isPending}
+            onClick={() => void submitSupplierForm()}
           >
-            {busy ? "保存中…" : "确认保存"}
-          </button>
+            {saveMutation.isPending ? "保存中…" : "确认保存"}
+          </Button>
+        </Space>
+      }
+    >
+      <Form
+        layout="vertical"
+        component="div"
+        className="space-y-3 pt-1"
+      >
+        <Form.Item label="供应商名称" required className="mb-0">
+          <Input
+            value={formName}
+            onChange={(e) => setFormName(e.target.value)}
+            placeholder="例如：义乌源头日百直发一厂"
+            aria-label="供应商名称"
+          />
+        </Form.Item>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Form.Item label="对接联系人" className="mb-0">
+            <Input
+              value={formContact}
+              onChange={(e) => setFormContact(e.target.value)}
+              placeholder="选填，如：陈厂长"
+              aria-label="对接联系人"
+            />
+          </Form.Item>
+          <Form.Item label="联系电话" className="mb-0">
+            <Input
+              value={formPhone}
+              onChange={(e) => setFormPhone(e.target.value)}
+              placeholder="选填，如：13800138000"
+              aria-label="联系电话"
+            />
+          </Form.Item>
         </div>
-      </form>
-    </SupplierDrawer>
+
+        <Form.Item label="发货截单与合作备注" className="mb-0">
+          <Input.TextArea
+            rows={3}
+            value={formNote}
+            onChange={(e) => setFormNote(e.target.value)}
+            placeholder="例如：每日 16:00 截单，默认发中通/顺丰，月结对账"
+            aria-label="发货截单与合作备注"
+          />
+        </Form.Item>
+
+        {modalError && <Alert type="error" showIcon title={modalError} />}
+      </Form>
+    </Modal>
   );
 }

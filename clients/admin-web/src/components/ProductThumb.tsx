@@ -24,9 +24,11 @@ export function ProductThumb({
 
   return (
     <div
-      className={`product-thumb ${large ? "thumb-large" : ""} ${
-        showPhoto ? "thumb-has-photo" : `thumb-${product.accent}`
-      } ${canZoom ? "thumb-zoomable" : ""}`}
+      className={`product-thumb relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${
+        large ? "thumb-large h-20 w-20" : "h-11 w-11"
+      } ${showPhoto ? "thumb-has-photo" : `thumb-${product.accent}`} ${
+        canZoom ? "thumb-zoomable cursor-pointer" : ""
+      }`}
       onClick={zoomUrl ? () => onZoom?.(zoomUrl) : undefined}
       role={canZoom ? "button" : undefined}
       tabIndex={canZoom ? 0 : undefined}
@@ -46,19 +48,26 @@ export function ProductThumb({
         <img
           src={product.imageUrl}
           alt={product.title}
-          className="product-thumb-img"
+          className="product-thumb-img h-full w-full object-cover"
           loading="lazy"
           onError={() => setFailed(true)}
         />
       ) : (
-        <MerchantProductVisual product={product} className="thumb-fallback-svg" />
+        <MerchantProductVisual
+          product={product}
+          className={`thumb-fallback-svg border-0 ${large ? "h-16 w-16" : "h-9 w-9"}`}
+        />
       )}
       {canZoom && (
-        <span className="thumb-zoom-pill">
+        <span className="thumb-zoom-pill absolute right-1 bottom-1 inline-flex items-center gap-0.5 rounded bg-black/65 px-1.5 py-0.5 text-2xs text-white">
           <Icon name="eye" size={12} /> 放大
         </span>
       )}
-      {large && <i>{product.mode === "clearance" ? "清仓" : "批发"}</i>}
+      {large && (
+        <i className="absolute top-1 left-1 rounded bg-surface/90 px-1.5 py-0.5 text-2xs font-medium not-italic text-ink-primary shadow-sm">
+          {product.mode === "clearance" ? "清仓" : "批发"}
+        </i>
+      )}
     </div>
   );
 }

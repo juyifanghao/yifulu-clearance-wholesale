@@ -1,13 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImageLightbox } from "../../../components/Overlays";
-import { CopyId, Icon, shortCode } from "../../../components/ui";
+import { CopyOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Drawer,
+  Space,
+  Tag,
+  Timeline,
+} from "antd";
+import { CopyId } from "../../../components/primitives";
 import { resolveAfterSalesTimelineLabel } from "../../../domain/afterSalesTimeline";
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
 import { formatMoneyFromCents } from "../../../domain/money";
+import type {
+  MerchantAfterSalesDetail,
+  MerchantStorefrontView,
+} from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
-import type { MerchantAfterSalesDetail } from "../api/merchantAfterSalesApi";
-import type { MerchantStorefrontView } from "../api/merchantStoreApi";
-import { SupplierDrawer, copyTextToClipboard } from "../shared";
+import { copyTextToClipboard } from "../../../utils/clipboard";
+import { shortCode } from "../../../utils/format";
 import { AfterSalesActionForms } from "./AfterSalesActionForms";
 import { AfterSalesEvidenceGallery } from "./AfterSalesEvidenceGallery";
 import {
@@ -18,18 +30,32 @@ import {
 } from "./afterSalesModel";
 import { useAfterSalesDrawerActions } from "./useAfterSalesDrawerActions";
 
+const TONE_TAG_COLOR: Readonly<
+  Record<string, "warning" | "processing" | "success" | "error" | "default">
+> = {
+  orange: "warning",
+  blue: "processing",
+  green: "success",
+  red: "error",
+  gray: "default",
+};
+
 export interface AfterSalesCaseDrawerProps {
+  liveUserId?: string;
+  merchantId?: string;
   detail: MerchantAfterSalesDetail;
-  storefront: MerchantStorefrontView | null;
+  storefront: MerchantStorefrontView | null | undefined;
   canReview: boolean;
   canRefundRequest: boolean;
-  onChanged: () => Promise<void>;
+  onChanged?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
 
-/** 商家端售后工单详情与处置抽屉 */
+/** 商家端售后工单详情与处置抽屉（Ant Design v6 Drawer + Descriptions + Image.PreviewGroup + Timeline + Form） */
 export function AfterSalesCaseDrawer({
+  liveUserId,
+  merchantId,
   detail,
   storefront,
   canReview,
@@ -38,11 +64,13 @@ export function AfterSalesCaseDrawer({
   onNotify,
   onClose,
 }: AfterSalesCaseDrawerProps) {
-  const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [copiedReturnAddr, setCopiedReturnAddr] = useState(false);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   const actions = useAfterSalesDrawerActions({
+    liveUserId,
+    merchantId,
     detail,
     canReview,
     canRefundRequest,
@@ -82,86 +110,161 @@ export function AfterSalesCaseDrawer({
   };
 
   const meta = resolveAfterSalesStateMeta(detail.state);
+  const busy = actions.busyAction !== null;
+
+  const requestClose = () => {
+    if (busy) return;
+    if (actions.dirty && !dirtyConfirmOpen) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    setDirtyConfirmOpen(false);
+    onClose();
+  };
 
   return (
-    <SupplierDrawer
-      title="售后工单详情"
-      subtitle={`#${shortCode(detail.id)} · ${meta.label}`}
-      dirty={actions.dirty}
-      busy={actions.busyAction !== null}
-      onClose={onClose}
-      className="order-drawer aftersales-drawer"
+    <Drawer
+      open
+      size="large"
+      destroyOnHidden
+      onClose={requestClose}
+      title={
+        <div>
+          <div className="text-base font-semibold text-ink-primary">
+            售后工单详情
+          </div>
+          <div className="text-caption font-normal text-ink-muted">
+            #{shortCode(detail.id)} · {meta.label}
+          </div>
+        </div>
+      }
+      footer={
+        <div className="flex items-center justify-end">
+          <Button disabled={busy} onClick={requestClose}>
+            关闭
+          </Button>
+        </div>
+      }
     >
-      <div className="order-drawer-scroll">
-        <dl className="order-info-list">
-          <div>
-            <dt>关联订单</dt>
-            <dd>
-              <CopyId id={detail.orderId} />
-            </dd>
-          </div>
-          <div>
-            <dt>申请买家</dt>
-            <dd>{detail.buyerDisplay || <CopyId id={detail.ownerId} />}</dd>
-          </div>
-          <div>
-            <dt>售后类型</dt>
-            <dd>{detail.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}</dd>
-          </div>
-          <div>
-            <dt>涉及商品</dt>
-            <dd>{detail.orderLinesSummary}</dd>
-          </div>
-          <div>
-            <dt>申请退款金额</dt>
-            <dd className="is-price">
-              {formatMoneyFromCents(detail.totalRefundCents)}
-              {detail.freightCents > 0
-                ? `（含运费 ${formatMoneyFromCents(detail.freightCents)}）`
-                : ""}
-            </dd>
-          </div>
-          <div>
-            <dt>当前状态</dt>
-            <dd>
-              <i className={`supplier-status-pill tone-${meta.tone}`}>
-                {meta.label}
-              </i>
-            </dd>
-          </div>
-        </dl>
+      <div className="space-y-4">
+        {actions.dirty && dirtyConfirmOpen && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前填写的审核说明尚未提交，确认放弃已填写内容吗？"
+            action={
+              <Space size={6}>
+                <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
+                  继续处理
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => {
+                    setDirtyConfirmOpen(false);
+                    onClose();
+                  }}
+                >
+                  放弃修改
+                </Button>
+              </Space>
+            }
+          />
+        )}
+
+        <Descriptions
+          size="small"
+          bordered
+          column={1}
+          items={[
+            {
+              key: "orderId",
+              label: "关联订单",
+              children: <CopyId id={detail.orderId} />,
+            },
+            {
+              key: "buyer",
+              label: "申请买家",
+              children: detail.buyerDisplay || <CopyId id={detail.ownerId} />,
+            },
+            {
+              key: "type",
+              label: "售后类型",
+              children: (
+                <Tag
+                  color={detail.type === "RETURN_REFUND" ? "blue" : "default"}
+                  className="m-0"
+                >
+                  {detail.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}
+                </Tag>
+              ),
+            },
+            {
+              key: "lines",
+              label: "涉及商品",
+              children: detail.orderLinesSummary,
+            },
+            {
+              key: "refundAmount",
+              label: "申请退款金额",
+              children: (
+                <strong className="text-brand-merchant">
+                  {formatMoneyFromCents(detail.totalRefundCents)}
+                  {detail.freightCents > 0
+                    ? `（含运费 ${formatMoneyFromCents(detail.freightCents)}）`
+                    : ""}
+                </strong>
+              ),
+            },
+            {
+              key: "state",
+              label: "当前状态",
+              children: (
+                <Tag
+                  color={TONE_TAG_COLOR[meta.tone] ?? "default"}
+                  className="m-0"
+                >
+                  {meta.label}
+                </Tag>
+              ),
+            },
+          ]}
+        />
 
         <AfterSalesEvidenceGallery
           reason={detail.reason}
           evidenceIds={detail.evidenceIds}
-          onZoom={setZoomUrl}
         />
 
         {detail.type === "RETURN_REFUND" && returnAddressSummary && (
-          <div className="return-address-helper">
-            <div>
-              <span>本店默认退货收件地址</span>
-              <b>{returnAddressSummary}</b>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas-subtle p-3">
+            <div className="space-y-0.5">
+              <div className="text-caption text-ink-muted">
+                本店默认退货收件地址
+              </div>
+              <div className="text-dense font-medium text-ink-primary">
+                {returnAddressSummary}
+              </div>
             </div>
-            <button
-              type="button"
-              className="copy-action-btn"
+            <Button
+              size="small"
+              icon={<CopyOutlined />}
               onClick={() => void handleCopyReturnAddress()}
             >
               {copiedReturnAddr ? "已复制地址" : "复制退货地址"}
-            </button>
+            </Button>
           </div>
         )}
 
         {(detail.returnCarrier || detail.returnTracking) && (
-          <>
-            <div className="order-section-title">买家退货物流单号</div>
-            <div className="merchant-reason-box">
-              <b>
-                {detail.returnCarrier} · {detail.returnTracking}
-              </b>
+          <div className="space-y-1.5">
+            <div className="text-console font-semibold text-ink-primary">
+              买家退货物流单号
             </div>
-          </>
+            <div className="rounded-lg border border-line bg-canvas-subtle px-3.5 py-2.5 text-dense font-semibold text-ink-primary">
+              {detail.returnCarrier} · {detail.returnTracking}
+            </div>
+          </div>
         )}
 
         <AfterSalesActionForms
@@ -182,59 +285,50 @@ export function AfterSalesCaseDrawer({
         />
 
         {detail.timeline.length > 0 && (
-          <>
-            <div className="order-section-title">处理进度时间线</div>
-            <div className="merchant-timeline">
-              {detail.timeline.map((entry, idx) => {
-                const { actorLabel, actionLabel } =
-                  resolveAfterSalesTimelineLabel(
-                    entry.actorRole,
-                    entry.action,
-                    "merchant",
-                    STATE_META[entry.targetState]?.label ?? "状态更新",
-                  );
-                return (
-                  <div className="merchant-timeline-item" key={idx}>
-                    <div>
-                      <b>
-                        [{actorLabel}] {actionLabel}
-                      </b>
-                      <small>
-                        {formatShanghaiDateTime(entry.occurredAt, true)}
-                      </small>
-                    </div>
-                    {entry.note && <p>{formatTimelineNote(entry.note)}</p>}
-                  </div>
-                );
-              })}
+          <div className="space-y-2.5">
+            <div className="text-console font-semibold text-ink-primary">
+              处理进度时间线
             </div>
-          </>
-        )}
-
-        {actions.error && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            {actions.error}
+            <div className="rounded-lg border border-line bg-canvas-subtle px-4 pt-4 pb-1">
+              <Timeline
+                items={detail.timeline.map((entry, idx) => {
+                  const { actorLabel, actionLabel } =
+                    resolveAfterSalesTimelineLabel(
+                      entry.actorRole,
+                      entry.action,
+                      "merchant",
+                      STATE_META[entry.targetState]?.label ?? "状态更新",
+                    );
+                  return {
+                    key: `${entry.occurredAt}-${idx}`,
+                    color:
+                      idx === detail.timeline.length - 1 ? "orange" : "gray",
+                    content: (
+                      <div className="space-y-0.5 text-dense">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <strong className="text-ink-primary">
+                            [{actorLabel}] {actionLabel}
+                          </strong>
+                          <span className="text-caption text-ink-muted">
+                            {formatShanghaiDateTime(entry.occurredAt, true)}
+                          </span>
+                        </div>
+                        {entry.note && (
+                          <div className="text-caption text-ink-secondary">
+                            {formatTimelineNote(entry.note)}
+                          </div>
+                        )}
+                      </div>
+                    ),
+                  };
+                })}
+              />
+            </div>
           </div>
         )}
-      </div>
 
-      <div className="supplier-drawer-footer">
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={actions.busyAction !== null}
-          onClick={onClose}
-        >
-          关闭
-        </button>
+        {actions.error && <Alert type="error" showIcon title={actions.error} />}
       </div>
-
-      <ImageLightbox
-        src={zoomUrl}
-        alt="买家售后举证大图"
-        onClose={() => setZoomUrl(null)}
-      />
-    </SupplierDrawer>
+    </Drawer>
   );
 }

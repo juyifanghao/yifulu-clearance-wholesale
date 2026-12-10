@@ -1,257 +1,459 @@
-import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
-import { isOrderPaidActive } from "../../domain/orderModel";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../services/api";
-import type { HealthStatus, Order, Product, ToastMessage } from "../../types";
-import { classifyQueryError, useRequestEpoch } from "../../utils/useRequestEpoch";
-import { formatMerchantError, isAbortError } from "./merchantApi";
+import { useCallback, useEffect, useMemo, useRef, useState, type Key } from "react";
 import {
-  loadMerchantOrdersPage,
-  loadMerchantShipmentsPage,
-  shipMerchantOrder,
-} from "./api/merchantShippingApi";
+  DownloadOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  WechatOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Input,
+  Row,
+  Select,
+  Space,
+  Statistic,
+  Tabs,
+  Tag,
+  type TableProps,
+} from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { MerchantProductVisual } from "../../components/MerchantProductVisual";
+import { CopyId } from "../../components/primitives";
+import {
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  hasPermission,
+  type AccessContext,
+} from "../../domain/accessControl";
+import { formatMoneyYuan } from "../../domain/money";
+import {
+  isOrderAwaitingShipment,
+  isOrderCompleted,
+  isOrderPartiallyShipped,
+} from "../../domain/orderModel";
+import {
+  flattenInfinitePages,
+  formatMerchantClientError,
+  lookupPickupCode,
+  useMerchantOrdersQuery,
+  useMerchantRuntimeHealthQuery,
+  useMerchantShipmentsQuery,
+  useMerchantWechatShippingQuery,
+  useShipMerchantOrderMutation,
+  useVerifyMerchantPickupMutation,
+  type MerchantShipment,
+} from "../../queries/merchantQueries";
+import type { Order, Product, SearchSeed, ToastMessage } from "../../types";
+import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { OrderDrawer } from "./shipping/OrderDrawer";
+import { PickupVerificationStation } from "./shipping/PickupVerificationStation";
+import { WechatShippingSyncModal } from "./shipping/WechatShippingSyncModal";
 import {
   availableToShip,
+  deliveryDisplayLabel,
   exportOrders,
+  orderStatusTone,
   orderVisualProduct,
+  quantityToShip,
   shouldApplyAutoTabAfterRefresh,
   tabForOrder,
   warehouseLines,
   type ShippingTab,
 } from "./shipping/shippingHelpers";
-import { OrderDrawer } from "./shipping/OrderDrawer";
-import { PickupVerificationStation } from "./shipping/PickupVerificationStation";
-import { ShippingHeaderAndKpis, ShippingTabsAndFilters } from "./shipping/ShippingKpiAndFilters";
-import { ShippingOrderTable } from "./shipping/ShippingOrderTable";
 import {
-  INITIAL_DATA_STATE,
   INITIAL_DRAWER_STATE,
   INITIAL_FILTER_STATE,
   INITIAL_QUICK_STATE,
+  INITIAL_STATION_STATE,
   buildShipmentsByOrderMap,
+  buildWechatSyncMaps,
   computeShippingCounts,
-  createShippingWriteGate,
   filterShippingOrders,
   mergeActiveWarehouseOrders,
-  mergeOrdersPage,
-  mergeShipmentsPage,
   resolveQuickPickupFallbackLocation,
-  type ShippingDataState,
+  type PickupStationState,
   type ShippingDrawerState,
   type ShippingFilterState,
   type ShippingQuickState,
-  type ShippingWriteGate,
 } from "./shipping/shippingPageModel";
-import { usePickupVerificationStation } from "./shipping/usePickupVerificationStation";
 import { useShippingAutoTab } from "./shipping/useShippingAutoTab";
 
-export function ShippingPage({
-  orders,
-  products,
-  merchantId,
-  access = ANONYMOUS_ACCESS,
-  loading = false,
-  onOrderChange,
-  onNotify,
-}: {
-  orders: Order[];
-  products: Product[];
+const ORDER_TONE_TAG_COLOR: Readonly<
+  Record<string, "warning" | "processing" | "success" | "error" | "default">
+> = {
+  orange: "warning",
+  blue: "processing",
+  green: "success",
+  red: "error",
+  gray: "default",
+};
+
+export interface ShippingPageProps {
+  liveUserId?: string;
   merchantId?: string;
+  merchantName?: string;
+  orders?: Order[];
+  products?: Product[];
+  searchSeed?: SearchSeed | null;
   access?: AccessContext;
   loading?: boolean;
-  onOrderChange: (order: Order) => void;
+  onOrderChange?: (order: Order) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
-  const [filters, setFilters] = useState<ShippingFilterState>(INITIAL_FILTER_STATE);
+}
+
+export function ShippingPage({
+  liveUserId,
+  merchantId,
+  merchantName,
+  orders: propOrders,
+  products: propProducts,
+  searchSeed,
+  access = ANONYMOUS_ACCESS,
+  loading: propLoading = false,
+  onOrderChange,
+  onNotify,
+}: ShippingPageProps) {
+  const products = useMemo(() => propProducts ?? [], [propProducts]);
+  const initialOrders = useMemo(() => propOrders ?? [], [propOrders]);
+
+  const effectiveMerchantId =
+    merchantId || initialOrders[0]?.merchantId || products[0]?.merchantId || "";
+  const canReadOrders = canReadWorkspaceResource(access, "orders");
+  const canShip = hasPermission(access, "merchant.order.ship");
+  const canVerifyPickup = hasPermission(access, "merchant.pickup.verify");
+
+  const [filters, setFilters] =
+    useState<ShippingFilterState>(INITIAL_FILTER_STATE);
+  const [selectedKeys, setSelectedKeys] = useState<Key[]>([]);
+  const [drawer, setDrawer] =
+    useState<ShippingDrawerState>(INITIAL_DRAWER_STATE);
+  const [quick, setQuick] = useState<ShippingQuickState>(INITIAL_QUICK_STATE);
+  const [station, setStation] =
+    useState<PickupStationState>(INITIAL_STATION_STATE);
+  const [wechatModalOpen, setWechatModalOpen] = useState(false);
+  const [localUpdatedOrders, setLocalUpdatedOrders] = useState<Order[]>([]);
+
   const manualTabEpochRef = useRef(0);
+  const stationRef = useRef<HTMLDivElement | null>(null);
+  const stationLookupBusyRef = useRef(false);
+
+  useEffect(() => {
+    if (searchSeed?.section === "orders" && searchSeed.keyword) {
+      setFilters((prev) => ({ ...prev, query: searchSeed.keyword }));
+    }
+  }, [searchSeed]);
+
+  useEffect(() => {
+    manualTabEpochRef.current += 1;
+    setDrawer(INITIAL_DRAWER_STATE);
+    setQuick(INITIAL_QUICK_STATE);
+    setStation(INITIAL_STATION_STATE);
+    setSelectedKeys([]);
+    setLocalUpdatedOrders([]);
+  }, [effectiveMerchantId]);
+
   const selectTabManually = useCallback((nextTab: ShippingTab) => {
     manualTabEpochRef.current += 1;
     setFilters((prev) => ({ ...prev, tab: nextTab }));
   }, []);
+
   const applyAutoTab = useCallback(
-    (nextTab: ShippingTab) => setFilters((prev) => ({ ...prev, tab: nextTab })),
+    (nextTab: ShippingTab) =>
+      setFilters((prev) => ({ ...prev, tab: nextTab })),
     [],
   );
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [drawer, setDrawer] = useState<ShippingDrawerState>(INITIAL_DRAWER_STATE);
-  const [data, setData] = useState<ShippingDataState>(INITIAL_DATA_STATE);
-  const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [quick, setQuick] = useState<ShippingQuickState>(INITIAL_QUICK_STATE);
 
   const patchFilters = (patch: Partial<ShippingFilterState>) =>
     setFilters((prev) => ({ ...prev, ...patch }));
+
   const clearDrawerSelection = useCallback(
     () => setDrawer((prev) => ({ ...prev, selectedId: null })),
     [],
   );
 
-  const effectiveMerchantId =
-    merchantId || orders[0]?.merchantId || products[0]?.merchantId || "";
-  const canShip = hasPermission(access, "merchant.order.ship");
-  const canVerifyPickup = hasPermission(access, "merchant.pickup.verify");
+  const ordersQuery = useMerchantOrdersQuery(
+    liveUserId,
+    effectiveMerchantId,
+    {
+      merchantName: merchantName || initialOrders[0]?.merchant,
+      enabled: Boolean(effectiveMerchantId && canReadOrders),
+    },
+  );
+  const shipmentsQuery = useMerchantShipmentsQuery(
+    liveUserId,
+    effectiveMerchantId,
+    Boolean(effectiveMerchantId && canReadOrders),
+  );
+  const wechatShippingQuery = useMerchantWechatShippingQuery(
+    liveUserId,
+    effectiveMerchantId,
+    Boolean(effectiveMerchantId && canReadOrders),
+  );
+  const healthQuery = useMerchantRuntimeHealthQuery(liveUserId, true);
 
-  const gateRef = useRef<ShippingWriteGate | null>(null);
-  const getGate = useCallback(() => (gateRef.current ??= createShippingWriteGate()), []);
-
-  useEffect(() => {
-    const gate = getGate();
-    gate.activate();
-    return () => gate.dispose();
-  }, [getGate]);
-
-  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } = useRequestEpoch(effectiveMerchantId);
-  const setLoadingMore = useCallback((loadingMore: boolean) => setData((prev) => ({ ...prev, loadingMore })), []);
-
-  useEffect(() => {
-    manualTabEpochRef.current += 1;
-    getGate().resetMerchant(effectiveMerchantId);
-    setData((prev) => ({ ...prev, ...INITIAL_DATA_STATE }));
-    setDrawer((prev) => ({ ...prev, selectedId: null }));
-    setQuick(INITIAL_QUICK_STATE);
-    setSelected(new Set());
-  }, [effectiveMerchantId, getGate]);
-
-  const mergedOrders = useMemo(
-    () => mergeActiveWarehouseOrders(orders, data.pagedOrders),
-    [orders, data.pagedOrders],
+  const quickShipMutation = useShipMerchantOrderMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const verifyPickupMutation = useVerifyMerchantPickupMutation(
+    liveUserId,
+    effectiveMerchantId,
   );
 
-  const reloadFulfillment = useCallback(async () => {
-    if (!effectiveMerchantId) return;
-    const { epoch, signal } = nextEpoch();
-    setData((prev) => ({ ...prev, loadError: null }));
-    try {
-      const existingById = new Map(orders.map((o) => [o.id, o]));
-      const [shipPage, ordPage] = await Promise.all([
-        loadMerchantShipmentsPage(effectiveMerchantId, { signal }),
-        loadMerchantOrdersPage(effectiveMerchantId, {
-          existingById,
-          fallbackMerchantName: orders[0]?.merchant,
-          signal,
-        }),
-      ]);
-      if (!isCurrent(epoch)) return;
-      resetLoadMore();
-      setData((prev) => ({
-        ...prev,
-        shipments: shipPage.items,
-        shipmentsNextCursor: shipPage.nextCursor,
-        pagedOrders: ordPage.items.filter(isOrderPaidActive),
-        ordersNextCursor: ordPage.nextCursor,
-        loadError: null,
-      }));
-    } catch (cause) {
-      if (isAbortError(cause) || !isCurrent(epoch)) return;
-      setData((prev) => ({
-        ...prev,
-        loadError: classifyQueryError(cause, "读取订单包裹与自提核销状态失败，请重试"),
-      }));
-    }
-  }, [effectiveMerchantId, orders, nextEpoch, isCurrent, resetLoadMore]);
+  const queriedOrders = useMemo(
+    () => flattenInfinitePages(ordersQuery.data?.pages),
+    [ordersQuery.data?.pages],
+  );
+  const shipments = useMemo(
+    () => flattenInfinitePages(shipmentsQuery.data?.pages),
+    [shipmentsQuery.data?.pages],
+  );
+  const wechatSyncItems = useMemo(
+    () => flattenInfinitePages(wechatShippingQuery.data?.pages),
+    [wechatShippingQuery.data?.pages],
+  );
 
-  useEffect(() => {
-    void reloadFulfillment();
-  }, [reloadFulfillment]);
+  const mergedOrders = useMemo(() => {
+    const base = mergeActiveWarehouseOrders(initialOrders, queriedOrders);
+    return localUpdatedOrders.length > 0
+      ? mergeActiveWarehouseOrders(base, localUpdatedOrders)
+      : base;
+  }, [initialOrders, queriedOrders, localUpdatedOrders]);
 
-  useEffect(() => {
-    let active = true;
-    void api.health().then((h) => { if (active) setHealth(h); }).catch(() => {});
-    return () => { active = false; };
-  }, []);
+  const shipmentsByOrder = useMemo(
+    () => buildShipmentsByOrderMap(shipments),
+    [shipments],
+  );
+  const wechatSyncMaps = useMemo(
+    () => buildWechatSyncMaps(wechatSyncItems),
+    [wechatSyncItems],
+  );
 
-  const handleLoadMore = () => {
-    if (!effectiveMerchantId || (!data.ordersNextCursor && !data.shipmentsNextCursor)) return;
-    const activeMerchant = effectiveMerchantId;
-    const ordCursor = data.ordersNextCursor;
-    const shipCursor = data.shipmentsNextCursor;
-    return runLoadMore(
-      setLoadingMore,
-      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
-        const existingById = new Map(mergedOrders.map((o) => [o.id, o]));
-        const [moreOrders, moreShips] = await Promise.all([
-          ordCursor
-            ? loadMerchantOrdersPage(activeMerchant, { cursor: ordCursor, existingById, fallbackMerchantName: mergedOrders[0]?.merchant, signal })
-            : Promise.resolve(null),
-          shipCursor ? loadMerchantShipmentsPage(activeMerchant, { cursor: shipCursor, signal }) : Promise.resolve(null),
-        ]);
-        if (!isLoadMoreCurrent()) return;
-        setData((prev) => ({
-          ...prev,
-          pagedOrders: moreOrders ? mergeOrdersPage(prev.pagedOrders, moreOrders.items) : prev.pagedOrders,
-          ordersNextCursor: moreOrders ? moreOrders.nextCursor : prev.ordersNextCursor,
-          shipments: moreShips ? mergeShipmentsPage(prev.shipments, moreShips.items) : prev.shipments,
-          shipmentsNextCursor: moreShips ? moreShips.nextCursor : prev.shipmentsNextCursor,
-        }));
-      },
-      (cause) => onNotify(formatMerchantError(cause, "加载更多订单记录失败"), "warning"),
-    );
-  };
-
-  const shipmentsByOrder = useMemo(() => buildShipmentsByOrderMap(data.shipments), [data.shipments]);
   const readyPickupShipments = useMemo(
-    () => data.shipments.filter((s) => s.method === "PICKUP" && s.state === "READY"),
-    [data.shipments],
+    () =>
+      shipments.filter((s) => s.method === "PICKUP" && s.state === "READY"),
+    [shipments],
   );
   const readyPickupOrderIds = useMemo(
     () => new Set(readyPickupShipments.map((s) => s.orderId)),
     [readyPickupShipments],
   );
-  const counts = computeShippingCounts(mergedOrders, readyPickupOrderIds);
-  useShippingAutoTab({ loading, loadError: data.loadError, manualTabEpochRef, currentTab: filters.tab, waitCount: counts.WAIT, partialCount: counts.PARTIAL, applyAutoTab });
+
+  const rawError = ordersQuery.error ?? shipmentsQuery.error;
+  const loadError = useMemo(
+    () =>
+      rawError
+        ? classifyQueryError(
+            rawError,
+            "读取订单包裹与自提核销状态失败，请重试",
+          )
+        : null,
+    [rawError],
+  );
+
+  const isInitialLoading =
+    propLoading ||
+    (mergedOrders.length === 0 &&
+      (ordersQuery.isLoading || shipmentsQuery.isLoading));
+
+  const counts = useMemo(
+    () => computeShippingCounts(mergedOrders, readyPickupOrderIds),
+    [mergedOrders, readyPickupOrderIds],
+  );
+
+  useShippingAutoTab({
+    loading: isInitialLoading,
+    loadError,
+    manualTabEpochRef,
+    currentTab: filters.tab,
+    waitCount: counts.WAIT,
+    partialCount: counts.PARTIAL,
+    applyAutoTab,
+  });
+
   const warehouses = useMemo(
-    () => Array.from(new Set(mergedOrders.map((o) => o.warehouse).filter(Boolean))) as string[],
+    () =>
+      Array.from(
+        new Set(mergedOrders.map((o) => o.warehouse).filter(Boolean)),
+      ) as string[],
     [mergedOrders],
   );
-  const filtered = filterShippingOrders(mergedOrders, filters, readyPickupOrderIds);
+
+  const filtered = useMemo(
+    () => filterShippingOrders(mergedOrders, filters, readyPickupOrderIds),
+    [mergedOrders, filters, readyPickupOrderIds],
+  );
+
   const selectedOrder = drawer.selectedId
     ? (mergedOrders.find((order) => order.id === drawer.selectedId) ?? null)
     : null;
+
   const selectedProduct = useMemo(
     () => (selectedOrder ? orderVisualProduct(selectedOrder, products) : null),
     [selectedOrder, products],
   );
 
-  const openDetail = (id: string) =>
-    setDrawer((prev) => ({ selectedId: id, mode: "detail", editorKey: prev.editorKey + 1 }));
-  const openShip = (id: string) =>
-    setDrawer((prev) => ({ selectedId: id, mode: "ship", editorKey: prev.editorKey + 1 }));
+  const reloadFulfillment = useCallback(async () => {
+    await Promise.all([
+      ordersQuery.refetch(),
+      shipmentsQuery.refetch(),
+      wechatShippingQuery.refetch(),
+    ]);
+  }, [ordersQuery, shipmentsQuery, wechatShippingQuery]);
 
   const syncUpdatedOrder = useCallback(
     (updated: Order) => {
-      setData((prev) => {
-        const exists = prev.pagedOrders.some((item) => item.id === updated.id);
-        return {
-          ...prev,
-          pagedOrders: exists
-            ? prev.pagedOrders.map((item) => (item.id === updated.id ? updated : item))
-            : [updated, ...prev.pagedOrders],
-        };
+      setLocalUpdatedOrders((prev) => {
+        const exists = prev.some((item) => item.id === updated.id);
+        return exists
+          ? prev.map((item) => (item.id === updated.id ? updated : item))
+          : [updated, ...prev];
       });
-      onOrderChange(updated);
+      onOrderChange?.(updated);
     },
     [onOrderChange],
   );
 
-  const {
-    station,
-    stationRef,
-    handleCodeChange,
-    handleResetPreview,
-    handleStationLookup,
-    handleStationConfirmHandover,
-  } = usePickupVerificationStation({
-    effectiveMerchantId,
-    canVerifyPickup,
-    mergedOrders,
-    manualTabEpochRef,
-    getGate,
-    setData,
-    setQuick,
-    onClearDrawerSelection: clearDrawerSelection,
-    onApplyAutoTab: applyAutoTab,
-    syncUpdatedOrder,
-    onNotify,
-  });
+  const handleStationLookup = useCallback(
+    async (rawCode = station.code, targetShipment?: MerchantShipment) => {
+      const cleanCode = rawCode.replace(/\s+/g, "");
+      if (
+        !canVerifyPickup ||
+        !effectiveMerchantId ||
+        !/^\d{8}$/.test(cleanCode)
+      ) {
+        if (stationLookupBusyRef.current || verifyPickupMutation.isPending) {
+          return;
+        }
+        setStation((prev) => ({
+          ...prev,
+          preview: null,
+          verifiedCode: "",
+          code: cleanCode,
+          error: !canVerifyPickup
+            ? "当前岗位无提货码核销权限"
+            : !effectiveMerchantId
+              ? "未识别当前店铺身份，请刷新后重试"
+              : "请输入买家出示的 8 位数字自提核销码",
+        }));
+        clearDrawerSelection();
+        stationRef.current?.scrollIntoView?.({ block: "start" });
+        return;
+      }
+      if (stationLookupBusyRef.current || verifyPickupMutation.isPending) {
+        return;
+      }
+      stationLookupBusyRef.current = true;
+      const capturedMerchant = effectiveMerchantId;
+      setStation((prev) => ({
+        ...prev,
+        preview: null,
+        verifiedCode: "",
+        code: cleanCode,
+        error: "",
+        lookupBusy: true,
+      }));
+      clearDrawerSelection();
+      stationRef.current?.scrollIntoView?.({ block: "start" });
+      try {
+        const preview = await lookupPickupCode(capturedMerchant, cleanCode);
+        if (capturedMerchant !== effectiveMerchantId) return;
+        if (targetShipment && preview.shipmentId !== targetShipment.id) {
+          setStation((prev) => ({
+            ...prev,
+            error: "提货码与所选包裹不符，请重新核对",
+          }));
+          return;
+        }
+        setStation((prev) => ({
+          ...prev,
+          preview,
+          verifiedCode: cleanCode,
+        }));
+        if (targetShipment) {
+          setQuick((prev) => ({
+            ...prev,
+            rowPickupCodes: { ...prev.rowPickupCodes, [targetShipment.id]: "" },
+          }));
+        }
+      } catch (cause) {
+        if (capturedMerchant !== effectiveMerchantId) return;
+        const msg = formatMerchantClientError(cause, "核查提货码失败");
+        setStation((prev) => ({ ...prev, error: msg }));
+        onNotify(msg, "warning");
+      } finally {
+        stationLookupBusyRef.current = false;
+        setStation((prev) => ({ ...prev, lookupBusy: false }));
+      }
+    },
+    [
+      canVerifyPickup,
+      clearDrawerSelection,
+      effectiveMerchantId,
+      onNotify,
+      station.code,
+      verifyPickupMutation.isPending,
+    ],
+  );
+
+  const handleStationConfirmHandover = async () => {
+    const currentPreview = station.preview;
+    const currentCode = station.verifiedCode;
+    if (!currentPreview || !currentCode) return;
+    if (!canVerifyPickup) {
+      setStation((prev) => ({ ...prev, error: "当前岗位无提货码核销权限" }));
+      return;
+    }
+    const tabEpochAtHandover = manualTabEpochRef.current;
+    setStation((prev) => ({ ...prev, error: "", verifyBusy: true }));
+    try {
+      const fallbackOrder = mergedOrders.find(
+        (o) => o.id === currentPreview.orderId,
+      );
+      const outcome = await verifyPickupMutation.submitAsync({
+        shipmentId: currentPreview.shipmentId,
+        code: currentCode,
+        orderId: currentPreview.orderId,
+        fallbackOrder,
+      });
+      if (!outcome.executed) return;
+      setStation(INITIAL_STATION_STATE);
+      if (outcome.data.order) {
+        syncUpdatedOrder(outcome.data.order);
+        const completedWhole =
+          outcome.data.order.state === "COMPLETED" ||
+          isOrderCompleted(outcome.data.order);
+        if (
+          shouldApplyAutoTabAfterRefresh(
+            tabEpochAtHandover,
+            manualTabEpochRef.current,
+          )
+        ) {
+          applyAutoTab(
+            completedWhole ? "DONE" : tabForOrder(outcome.data.order),
+          );
+        }
+        onNotify(
+          completedWhole
+            ? "核销成功 · 整单已完成"
+            : "本批提货核销成功 · 订单仍有剩余明细待交付",
+          "success",
+        );
+      } else {
+        onNotify("自提核销交接已完成", "success");
+      }
+    } catch (cause) {
+      const msg = formatMerchantClientError(cause, "确认当面交付核销失败");
+      setStation((prev) => ({ ...prev, error: msg }));
+      onNotify(msg, "warning");
+    } finally {
+      setStation((prev) => ({ ...prev, verifyBusy: false }));
+    }
+  };
 
   const quickReadyPickup = async (order: Order) => {
     if (!canShip) {
@@ -267,14 +469,14 @@ export function ShippingPage({
       onNotify("该订单商品已全部备妥", "info");
       return;
     }
-    const guard = getGate().beginQuickShip(effectiveMerchantId);
-    if (!guard) return;
+    if (quickShipMutation.isPending) return;
     const fallbackLoc = resolveQuickPickupFallbackLocation(order);
     const expiresIso = new Date(Date.now() + 7 * 86400_000).toISOString();
     const tabEpochAtAction = manualTabEpochRef.current;
     setQuick((prev) => ({ ...prev, busyOrderId: order.id }));
     try {
-      const updated = await shipMerchantOrder(order, {
+      const outcome = await quickShipMutation.submitAsync({
+        order,
         quantities: active,
         carrier: "",
         carrierCode: "",
@@ -282,143 +484,541 @@ export function ShippingPage({
         pickupLocation: fallbackLoc,
         pickupExpiresAt: expiresIso,
       });
-      if (!guard.isCurrent()) return;
-      syncUpdatedOrder(updated);
-      await reloadFulfillment();
-      if (!guard.isCurrent()) return;
-      if (shouldApplyAutoTabAfterRefresh(tabEpochAtAction, manualTabEpochRef.current)) {
+      if (!outcome.executed) return;
+      syncUpdatedOrder(outcome.data);
+      if (
+        shouldApplyAutoTabAfterRefresh(
+          tabEpochAtAction,
+          manualTabEpochRef.current,
+        )
+      ) {
         applyAutoTab("PICKUP_WAIT");
       }
       onNotify("已备妥并通知买家到店自提（7天内有效）", "success");
     } catch (cause) {
-      if (!guard.isCurrent()) return;
-      onNotify(formatMerchantError(cause, "自提备货提交失败"), "warning");
+      onNotify(
+        formatMerchantClientError(cause, "自提备货提交失败"),
+        "warning",
+      );
     } finally {
-      guard.finish(() => setQuick((prev) => ({ ...prev, busyOrderId: null })));
+      setQuick((prev) => ({ ...prev, busyOrderId: null }));
     }
   };
 
-  const hasMoreCursor = Boolean(data.ordersNextCursor || data.shipmentsNextCursor);
+  const hasMoreCursor = Boolean(
+    ordersQuery.hasNextPage || shipmentsQuery.hasNextPage,
+  );
+  const loadingMore = Boolean(
+    ordersQuery.isFetchingNextPage || shipmentsQuery.isFetchingNextPage,
+  );
+
+  const handleLoadMore = async () => {
+    await Promise.all([
+      ordersQuery.hasNextPage ? ordersQuery.fetchNextPage() : Promise.resolve(),
+      shipmentsQuery.hasNextPage
+        ? shipmentsQuery.fetchNextPage()
+        : Promise.resolve(),
+    ]);
+  };
+
+  const openDetail = (id: string) =>
+    setDrawer((prev) => ({
+      selectedId: id,
+      mode: "detail",
+      editorKey: prev.editorKey + 1,
+    }));
+  const openShip = (id: string) =>
+    setDrawer((prev) => ({
+      selectedId: id,
+      mode: "ship",
+      editorKey: prev.editorKey + 1,
+    }));
+
+  const wechatFailedCount = useMemo(
+    () =>
+      wechatSyncItems.filter(
+        (item) => item.state === "FAILED" || item.state === "RETRYING",
+      ).length,
+    [wechatSyncItems],
+  );
+
+  const columns: TableProps<Order>["columns"] = [
+    {
+      title: "订单与网点",
+      key: "order",
+      render: (_, order) => (
+        <div className="space-y-0.5">
+          <CopyId id={order.id} />
+          <div className="text-caption text-ink-muted">
+            {deliveryDisplayLabel(order.delivery)}
+            {order.deliveryInfo?.pickupPointName
+              ? ` · ${order.deliveryInfo.pickupPointName}`
+              : order.warehouse
+                ? ` · ${order.warehouse}`
+                : ""}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "收货联系人",
+      dataIndex: "buyer",
+      key: "buyer",
+      render: (buyer: string) => (
+        <span className="text-dense font-medium text-ink-primary">{buyer}</span>
+      ),
+    },
+    {
+      title: "商品与发货进度",
+      key: "product",
+      render: (_, order) => {
+        const lines = warehouseLines(order);
+        const total = lines.reduce(
+          (sum, line) => sum + quantityToShip(line),
+          0,
+        );
+        const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
+        return (
+          <div className="flex items-center gap-2.5">
+            <MerchantProductVisual
+              product={orderVisualProduct(order, products)}
+            />
+            <div className="min-w-0 space-y-0.5">
+              <div className="max-w-xs truncate text-dense font-semibold text-ink-primary">
+                {lines[0]?.title ?? order.item}
+              </div>
+              <div className="text-caption text-ink-muted">
+                应发 {total.toLocaleString()} · 已发 {shipped.toLocaleString()}
+              </div>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "订单金额",
+      key: "amount",
+      render: (_, order) => (
+        <strong className="text-console font-semibold text-ink-primary">
+          {formatMoneyYuan(order.amount)}
+        </strong>
+      ),
+    },
+    {
+      title: "履约与微信同步状态",
+      key: "status",
+      render: (_, order) => {
+        const orderShips = shipmentsByOrder.get(order.id) ?? [];
+        const hasReadyPickup = orderShips.some(
+          (s) => s.method === "PICKUP" && s.state === "READY",
+        );
+        const tone = orderStatusTone(order, hasReadyPickup);
+        const wxRecords = wechatSyncMaps.byOrder.get(order.id) ?? [];
+        const latestWx = wxRecords[0];
+        return (
+          <Space orientation="vertical" size={4}>
+            <Tag
+              color={ORDER_TONE_TAG_COLOR[tone] ?? "default"}
+              className="m-0"
+            >
+              {hasReadyPickup ? "待自提" : order.status}
+            </Tag>
+            {latestWx && (
+              <ConsoleStatusTag
+                domain="wechatShipping"
+                code={latestWx.state}
+              />
+            )}
+          </Space>
+        );
+      },
+    },
+    {
+      title: "下单时间",
+      dataIndex: "createdAt",
+      key: "createdAt",
+      render: (val: string) => (
+        <span className="text-caption text-ink-muted">{val}</span>
+      ),
+    },
+    {
+      title: "快捷操作",
+      key: "actions",
+      fixed: "right",
+      render: (_, order) => {
+        const lines = warehouseLines(order);
+        const orderShips = shipmentsByOrder.get(order.id) ?? [];
+        const readyPickupShipment = orderShips.find(
+          (s) => s.method === "PICKUP" && s.state === "READY",
+        );
+        const canShipNow =
+          isOrderAwaitingShipment(order) &&
+          lines.some((line) => availableToShip(line) > 0);
+
+        return (
+          <Space size={6} wrap onClick={(e) => e.stopPropagation()}>
+            {canShipNow &&
+              (order.delivery === "自提" && !readyPickupShipment ? (
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={quick.busyOrderId === order.id}
+                  disabled={!canShip || Boolean(quick.busyOrderId)}
+                  onClick={() => void quickReadyPickup(order)}
+                >
+                  {quick.busyOrderId === order.id
+                    ? "通知中…"
+                    : "备妥通知自提"}
+                </Button>
+              ) : order.delivery === "物流" ? (
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={() => openShip(order.id)}
+                >
+                  {isOrderPartiallyShipped(order) ? "继续发货" : "去发货"}
+                </Button>
+              ) : null)}
+
+            {readyPickupShipment ? (
+              <Space.Compact size="small">
+                <Input
+                  value={quick.rowPickupCodes[readyPickupShipment.id] ?? ""}
+                  onChange={(e) =>
+                    setQuick((prev) => ({
+                      ...prev,
+                      rowPickupCodes: {
+                        ...prev.rowPickupCodes,
+                        [readyPickupShipment.id]: e.target.value,
+                      },
+                    }))
+                  }
+                  onPressEnter={(e) => {
+                    e.preventDefault();
+                    void handleStationLookup(
+                      quick.rowPickupCodes[readyPickupShipment.id] ?? "",
+                      readyPickupShipment,
+                    );
+                  }}
+                  placeholder="提货码"
+                  aria-label="列表快捷提货码输入"
+                  className="w-24"
+                />
+                <Button
+                  type="primary"
+                  disabled={
+                    !canVerifyPickup ||
+                    station.lookupBusy ||
+                    station.verifyBusy
+                  }
+                  onClick={() =>
+                    void handleStationLookup(
+                      quick.rowPickupCodes[readyPickupShipment.id] ?? "",
+                      readyPickupShipment,
+                    )
+                  }
+                >
+                  核对交付数量
+                </Button>
+              </Space.Compact>
+            ) : (
+              <Button size="small" onClick={() => openDetail(order.id)}>
+                查看详情
+              </Button>
+            )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const kpiCards: Array<{
+    key: ShippingTab;
+    label: string;
+    value: string | number;
+    highlight?: boolean;
+  }> = [
+    {
+      key: "WAIT",
+      label: "待发货订单",
+      value: counts.WAIT,
+      highlight: counts.WAIT > 0,
+    },
+    { key: "PARTIAL", label: "部分发货", value: counts.PARTIAL },
+    {
+      key: "PICKUP_WAIT",
+      label: "待自提核销",
+      value: loadError ? "—" : counts.PICKUP_WAIT,
+      highlight: counts.PICKUP_WAIT > 0,
+    },
+    { key: "SHIPPED", label: "已发 / 运输中", value: counts.SHIPPED },
+    { key: "DONE", label: "已完成", value: counts.DONE },
+  ];
 
   return (
-    <div className="supplier-list-page shipping-page">
-      <ShippingHeaderAndKpis
-        loading={loading}
-        filteredCount={filtered.length}
-        loadError={data.loadError}
-        counts={counts}
-        tab={filters.tab}
-        onExportCsv={() => {
-          exportOrders(filtered);
-          onNotify("订单发货明细 CSV 已导出", "success");
-        }}
-        onRetry={() => void reloadFulfillment()}
-        onSelectTab={selectTabManually}
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-semibold text-ink-primary">
+            订单发货与自提核销
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            支持拆单分批发货、电子面单取号打印、运单号更正、到店自提核销及微信小程序发货信息同步核对
+          </p>
+        </div>
+
+        <Space wrap>
+          <Button
+            icon={<WechatOutlined className="text-wechat" />}
+            onClick={() => setWechatModalOpen(true)}
+          >
+            微信发货同步状态
+            {wechatFailedCount > 0
+              ? ` (${wechatFailedCount} 异常)`
+              : wechatSyncItems.length > 0
+                ? ` (${wechatSyncItems.length})`
+                : ""}
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            disabled={isInitialLoading || filtered.length === 0}
+            onClick={() => {
+              exportOrders(filtered);
+              onNotify("订单发货明细 CSV 已导出", "success");
+            }}
+          >
+            导出订单 CSV
+          </Button>
+        </Space>
+      </div>
+
+      {loadError && (
+        <Alert
+          type="error"
+          showIcon
+          title="订单包裹状态同步失败"
+          description={loadError.message}
+          action={
+            <Button size="small" onClick={() => void reloadFulfillment()}>
+              重试
+            </Button>
+          }
+        />
+      )}
+
+      <Row gutter={[12, 12]}>
+        {kpiCards.map((item) => (
+          <Col xs={12} sm={8} lg={4} xl={4} key={item.key} className="flex-1">
+            <Card
+              size="small"
+              hoverable
+              onClick={() => selectTabManually(item.key)}
+              className={
+                filters.tab === item.key
+                  ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                  : "border-line bg-surface shadow-card"
+              }
+            >
+              <Statistic
+                title={
+                  <span className="text-caption text-ink-secondary">
+                    {item.label}
+                  </span>
+                }
+                value={item.value}
+                styles={{
+                  content: {
+                    color: item.highlight ? "#ff5000" : undefined,
+                    fontSize: 22,
+                    fontWeight: 700,
+                  },
+                }}
+              />
+            </Card>
+          </Col>
+        ))}
+      </Row>
 
       <PickupVerificationStation
         stationRef={stationRef}
         readyPickupCount={readyPickupShipments.length}
         canVerifyPickup={canVerifyPickup}
         station={station}
-        onCodeChange={handleCodeChange}
+        onCodeChange={(value) =>
+          setStation((prev) => ({
+            ...prev,
+            code: value,
+            preview: null,
+            verifiedCode: "",
+            error: prev.error ? "" : prev.error,
+          }))
+        }
         onLookup={() => void handleStationLookup()}
-        onResetPreview={handleResetPreview}
-        handleStationConfirmHandover={handleStationConfirmHandover}
+        onResetPreview={() =>
+          setStation((prev) => ({
+            ...prev,
+            preview: null,
+            verifiedCode: "",
+            error: "",
+          }))
+        }
+        onConfirmHandover={handleStationConfirmHandover}
       />
 
-      <div className="shipping-workspace">
-        <section className="supplier-table-card shipping-table-card">
-          <ShippingTabsAndFilters
-            filters={filters}
-            counts={counts}
-            warehouses={warehouses}
-            onSelectTab={selectTabManually}
-            onPatchFilters={patchFilters}
-            onRefresh={() => {
+      <ConsoleTableCard<Order>
+        header={
+          <Tabs
+            activeKey={filters.tab}
+            onChange={(key) => selectTabManually(key as ShippingTab)}
+            className="mb-0"
+            items={[
+              { key: "WAIT", label: `待发货 (${counts.WAIT})` },
+              { key: "PARTIAL", label: `部分发货 (${counts.PARTIAL})` },
+              { key: "PICKUP_WAIT", label: `待自提 (${counts.PICKUP_WAIT})` },
+              { key: "SHIPPED", label: `已发货 (${counts.SHIPPED})` },
+              { key: "DONE", label: `已完成 (${counts.DONE})` },
+            ]}
+          />
+        }
+        toolbar={
+          <>
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-ink-placeholder" />}
+              value={filters.query}
+              onChange={(e) => patchFilters({ query: e.target.value })}
+              placeholder="搜索订单号 / 收货联系人 / 商品名称"
+              aria-label="搜索订单"
+              className="w-72"
+            />
+            <Select
+              value={filters.warehouse}
+              onChange={(val) => patchFilters({ warehouse: val })}
+              aria-label="发货仓库"
+              className="w-40"
+              options={[
+                { value: "全部仓库", label: "全部仓库" },
+                ...warehouses.map((item) => ({ value: item, label: item })),
+              ]}
+            />
+            <Select
+              value={filters.delivery}
+              onChange={(val) => patchFilters({ delivery: val })}
+              aria-label="发货方式"
+              className="w-36"
+              options={[
+                { value: "全部方式", label: "全部方式" },
+                { value: "物流", label: "快递发货" },
+                { value: "自提", label: "到店自提" },
+              ]}
+            />
+          </>
+        }
+        toolbarExtra={
+          <Button
+            icon={<ReloadOutlined />}
+            loading={ordersQuery.isFetching || shipmentsQuery.isFetching}
+            onClick={() => {
               void reloadFulfillment();
               onNotify("已同步最新发货与自提状态", "info");
             }}
-          />
-          <ShippingOrderTable
-            loading={loading}
-            filtered={filtered}
-            products={products}
-            shipmentsByOrder={shipmentsByOrder}
-            selected={selected}
-            selectedOrderId={selectedOrder?.id ?? null}
-            canShip={canShip}
-            canVerifyPickup={canVerifyPickup}
-            quickBusyOrderId={quick.busyOrderId}
-            rowPickupCodes={quick.rowPickupCodes}
-            stationBusy={station.lookupBusy || station.verifyBusy}
-            hasMoreCursor={hasMoreCursor}
-            loadingMore={data.loadingMore}
-            onToggleSelectAll={(checked) =>
-              setSelected(checked ? new Set(filtered.map((o) => o.id)) : new Set())
-            }
-            onToggleSelectOrder={(orderId) =>
-              setSelected((prev) => {
-                const next = new Set(prev);
-                if (next.has(orderId)) next.delete(orderId);
-                else next.add(orderId);
-                return next;
-              })
-            }
-            onOpenDetail={openDetail}
-            onOpenShip={openShip}
-            onQuickReadyPickup={(order) => void quickReadyPickup(order)}
-            onRowPickupCodeChange={(shipmentId, code) =>
-              setQuick((prev) => ({
-                ...prev,
-                rowPickupCodes: { ...prev.rowPickupCodes, [shipmentId]: code },
-              }))
-            }
-            onInlinePickupLookup={(code, shipment) => void handleStationLookup(code, shipment)}
-            onExportSelected={() => {
-              exportOrders(mergedOrders.filter((o) => selected.has(o.id)));
-              onNotify("已选订单 CSV 已导出", "success");
-            }}
-            onLoadMore={() => void handleLoadMore()}
-          />
-        </section>
+          >
+            刷新
+          </Button>
+        }
+        selectionBar={
+          selectedKeys.length > 0 ? (
+            <>
+              <span>已选 {selectedKeys.length} 笔订单</span>
+              <Space size={8}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    const set = new Set(selectedKeys.map(String));
+                    exportOrders(mergedOrders.filter((o) => set.has(o.id)));
+                    onNotify("已选订单 CSV 已导出", "success");
+                  }}
+                >
+                  导出已选订单
+                </Button>
+                <Button size="small" type="link" onClick={() => setSelectedKeys([])}>
+                  清空选择
+                </Button>
+              </Space>
+            </>
+          ) : undefined
+        }
+        columns={columns}
+        dataSource={filtered}
+        rowKey="id"
+        rowSelection={{
+          selectedRowKeys: selectedKeys,
+          onChange: (keys) => setSelectedKeys(keys),
+        }}
+        loading={isInitialLoading}
+        hasMore={hasMoreCursor}
+        loadingMore={loadingMore}
+        onLoadMore={() => void handleLoadMore()}
+        loadedSummary={`当前筛选 ${filtered.length} 单（累计加载 ${mergedOrders.length} 单）`}
+        loadMoreText="加载更多"
+        emptyTitle="当前没有匹配订单"
+        emptyDescription="切换状态标签或调整筛选条件后再试"
+      />
 
-        {selectedOrder && selectedProduct && (
-          <OrderDrawer
-            key={`${selectedOrder.id}-${drawer.mode}-${drawer.editorKey}`}
-            order={selectedOrder}
-            product={selectedProduct}
-            orderShipments={shipmentsByOrder.get(selectedOrder.id) ?? []}
-            mode={drawer.mode}
-            canShip={canShip}
-            canVerifyPickup={canVerifyPickup}
-            health={health}
-            onModeChange={(nextMode) => setDrawer((prev) => ({ ...prev, mode: nextMode }))}
-            onShipmentCreated={async (updated) => {
-              const capturedMerchant = effectiveMerchantId;
-              const tabEpochAtAction = manualTabEpochRef.current;
-              if (!getGate().isCurrentMerchant(capturedMerchant)) return;
-              syncUpdatedOrder(updated);
-              await reloadFulfillment();
-              if (!getGate().isCurrentMerchant(capturedMerchant)) return;
-              if (shouldApplyAutoTabAfterRefresh(tabEpochAtAction, manualTabEpochRef.current)) {
-                applyAutoTab(
-                  updated.delivery === "自提" ? "PICKUP_WAIT" : tabForOrder(updated),
-                );
-              }
-              setDrawer((prev) => ({ ...prev, mode: "detail" }));
-            }}
-            onShipmentUpdated={async () => {
-              const capturedMerchant = effectiveMerchantId;
-              if (!getGate().isCurrentMerchant(capturedMerchant)) return;
-              await reloadFulfillment();
-            }}
-            onPickupLookup={(shipment, code) => handleStationLookup(code, shipment)}
-            onNotify={onNotify}
-            onClose={clearDrawerSelection}
-          />
-        )}
-      </div>
+      {selectedOrder && selectedProduct && (
+        <OrderDrawer
+          key={`${selectedOrder.id}-${drawer.mode}-${drawer.editorKey}`}
+          liveUserId={liveUserId}
+          merchantId={effectiveMerchantId}
+          order={selectedOrder}
+          product={selectedProduct}
+          orderShipments={shipmentsByOrder.get(selectedOrder.id) ?? []}
+          wechatSyncByShipment={wechatSyncMaps.byShipment}
+          mode={drawer.mode}
+          canShip={canShip}
+          canVerifyPickup={canVerifyPickup}
+          health={healthQuery.data}
+          onModeChange={(nextMode) =>
+            setDrawer((prev) => ({ ...prev, mode: nextMode }))
+          }
+          onShipmentCreated={async (updated) => {
+            const tabEpochAtAction = manualTabEpochRef.current;
+            syncUpdatedOrder(updated);
+            await reloadFulfillment();
+            if (
+              shouldApplyAutoTabAfterRefresh(
+                tabEpochAtAction,
+                manualTabEpochRef.current,
+              )
+            ) {
+              applyAutoTab(
+                updated.delivery === "自提"
+                  ? "PICKUP_WAIT"
+                  : tabForOrder(updated),
+              );
+            }
+            setDrawer((prev) => ({ ...prev, mode: "detail" }));
+          }}
+          onShipmentUpdated={async () => {
+            await reloadFulfillment();
+          }}
+          onPickupLookup={(shipment, code) => handleStationLookup(code, shipment)}
+          onNotify={onNotify}
+          onClose={clearDrawerSelection}
+        />
+      )}
+
+      <WechatShippingSyncModal
+        open={wechatModalOpen}
+        items={wechatSyncItems}
+        loading={wechatShippingQuery.isLoading}
+        hasMore={Boolean(wechatShippingQuery.hasNextPage)}
+        loadingMore={wechatShippingQuery.isFetchingNextPage}
+        health={healthQuery.data}
+        onReload={() => void wechatShippingQuery.refetch()}
+        onLoadMore={() => void wechatShippingQuery.fetchNextPage()}
+        onClose={() => setWechatModalOpen(false)}
+      />
     </div>
   );
 }

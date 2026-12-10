@@ -63,8 +63,8 @@ async function withLiveMerchantEnv(t, modules) {
 }
 
 test("merchant wholesale API: catalog hides stock without inventory permission and createWithKey sends explicit Idempotency-Key", async (t) => {
-  const { wholesale } = await withLiveMerchantEnv(t, {
-    wholesale: "pages/merchant/api/merchantWholesaleApi.ts",
+  const { queries } = await withLiveMerchantEnv(t, {
+    queries: "queries/merchantQueries.ts",
   });
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -118,18 +118,20 @@ test("merchant wholesale API: catalog hides stock without inventory permission a
     return Response.json({ ok: true, txOutcome: "COMMITTED", data: { id: "off_created" } });
   });
 
-  const page = await wholesale.loadMerchantWholesaleCatalog("mer_1", {
+  const page = await queries.fetchMerchantWholesaleCatalogPage({
+    merchantId: "mer_1",
     canReadInventory: false,
   });
   assert.equal(page.nextCursor, "cur_w2");
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].stock, 0);
-  assert.equal(page.inventoryKnownIds.size, 0);
+  assert.equal(page.inventoryKnownIds.length, 0);
+  assert.equal(queries.flattenMerchantWholesalePages([page]).inventoryKnownIds.size, 0);
   assert.equal(page.items[0].status, "SUSPENDED");
   assert.equal(page.items[0].quoteStatus, "NORMAL");
   assert.equal(page.items[0].imageUrl, undefined);
 
-  const created = await wholesale.createWholesaleOfferWithKey(
+  const created = await queries.createWholesaleOfferWithKey(
     {
       merchantId: "mer_1",
       spuId: "SPU-1",
@@ -160,8 +162,8 @@ test("merchant wholesale API: catalog hides stock without inventory permission a
 });
 
 test("merchant clearance & appointments API: expired lots omit public media and appointments hydrate lot title + mask phone", async (t) => {
-  const { clearance } = await withLiveMerchantEnv(t, {
-    clearance: "pages/merchant/api/merchantClearanceApi.ts",
+  const { queries } = await withLiveMerchantEnv(t, {
+    queries: "queries/merchantQueries.ts",
   });
   t.mock.method(globalThis, "fetch", async (url) => {
     const u = String(url);
@@ -229,7 +231,8 @@ test("merchant clearance & appointments API: expired lots omit public media and 
     throw new Error(`Unexpected URL: ${u}`);
   });
 
-  const lotsPage = await clearance.loadMerchantClearanceLotsPage("mer_1", {
+  const lotsPage = await queries.fetchMerchantClearanceLotsPage({
+    merchantId: "mer_1",
     canReadInventory: false,
   });
   assert.equal(lotsPage.items.length, 1);
@@ -239,15 +242,15 @@ test("merchant clearance & appointments API: expired lots omit public media and 
   assert.equal(lotsPage.items[0].onHand, 0);
   assert.equal(lotsPage.items[0].imageUrl, undefined);
 
-  const apts = await clearance.loadMerchantAppointments("mer_1");
+  const apts = await queries.loadMerchantAppointments("mer_1");
   assert.equal(apts.items.length, 1);
   assert.equal(apts.items[0].lotTitle, "撤场冷柜批次");
   assert.match(apts.items[0].buyerDisplay, /138\*\*\*\*5678/);
 });
 
 test("merchant store API: 404 storefront falls back to resource for ACTIVE and returns empty for APPLIED", async (t) => {
-  const { store } = await withLiveMerchantEnv(t, {
-    store: "pages/merchant/api/merchantStoreApi.ts",
+  const { queries } = await withLiveMerchantEnv(t, {
+    queries: "queries/merchantQueries.ts",
   });
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -270,14 +273,20 @@ test("merchant store API: 404 storefront falls back to resource for ACTIVE and r
     throw new Error(`Unexpected URL: ${u}`);
   });
 
-  const applied = await store.loadMerchantStorefront("mer_applied", "FACTORY", "待审店铺", {
+  const applied = await queries.fetchMerchantStorefront({
+    merchantId: "mer_applied",
+    fallbackSellerType: "FACTORY",
+    fallbackName: "待审店铺",
     merchantState: "APPLIED",
   });
   assert.equal(applied.shopName, "待审店铺");
   assert.equal(applied.sellerType, "FACTORY");
   assert.equal(calls.length, 1);
 
-  const active = await store.loadMerchantStorefront("mer_active", "SELF_OPERATED", "默认名", {
+  const active = await queries.fetchMerchantStorefront({
+    merchantId: "mer_active",
+    fallbackSellerType: "SELF_OPERATED",
+    fallbackName: "默认名",
     merchantState: "ACTIVE",
   });
   assert.equal(active.shopName, "回退店铺名");
@@ -287,7 +296,7 @@ test("merchant store API: 404 storefront falls back to resource for ACTIVE and r
 
 test("merchant shipping API: validates 8-digit pickup code and ships express order with null pickupExpiresAt", async (t) => {
   const { shipping } = await withLiveMerchantEnv(t, {
-    shipping: "pages/merchant/api/merchantShippingApi.ts",
+    shipping: "queries/merchantOpsQueries.ts",
   });
 
   await assert.rejects(
@@ -374,13 +383,12 @@ test("merchant shipping API: validates 8-digit pickup code and ships express ord
 });
 
 test("merchant supplier & after-sales API: dispatchQuantity deducts refunded qty and after-sales sums allocation cents", async (t) => {
-  const { supplier, afterSales } = await withLiveMerchantEnv(t, {
-    supplier: "pages/merchant/api/merchantSupplierApi.ts",
-    afterSales: "pages/merchant/api/merchantAfterSalesApi.ts",
+  const { ops } = await withLiveMerchantEnv(t, {
+    ops: "queries/merchantOpsQueries.ts",
   });
 
   assert.equal(
-    supplier.dispatchQuantity(
+    ops.dispatchQuantity(
       {
         id: "disp_1",
         version: 1,
@@ -432,7 +440,7 @@ test("merchant supplier & after-sales API: dispatchQuantity deducts refunded qty
     throw new Error(`Unexpected URL: ${u}`);
   });
 
-  const page = await afterSales.loadMerchantAfterSales("mer_1");
+  const page = await ops.loadMerchantAfterSales("mer_1");
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].totalRefundCents, 4500);
   assert.equal(page.items[0].orderLinesSummary, "保温箱 × 2");
