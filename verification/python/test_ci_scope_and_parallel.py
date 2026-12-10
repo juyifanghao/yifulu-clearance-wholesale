@@ -36,7 +36,6 @@ class CiScopeClassifierTests(unittest.TestCase):
             "pom.xml",
             "Dockerfile",
             ".github/workflows/quality-gate.yml",
-            "db/migration/V9__add_index.sql",
             "db/migration-v2/V6__add_index.sql",
             "tools/check_delivery.py",
         ):
@@ -135,8 +134,10 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertIn("Quality Gate Dashboard", qg)
         for gate in ("gate-backend-unit:", "gate-frontend:", "gate-mysql-it:", "gate-docker-smoke:"):
             self.assertIn(gate, qg)
-        for retired in ("check_readability_ratchet.py", "tools/verify.py", "tools/naming/audit.py"):
+        for retired in ("check_readability_ratchet.py", "tools/verify.py", "tools/naming/audit.py", "find db/migration", "deploy/Dockerfile"):
             self.assertNotIn(retired, qg)
+        self.assertNotIn("find db/migration", nightly)
+        self.assertNotIn("deploy/Dockerfile", nightly)
 
 
 if __name__ == "__main__":

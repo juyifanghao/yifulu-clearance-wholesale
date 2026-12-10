@@ -1,10 +1,7 @@
 {
-  "V1__market_aggregate_store.sql": "ba55a96b4b3d80aa8e49886967fb2b06d4c1b70a4609f88c284f63dcc34dd4d5",
-  "V2__catalog_search_projection.sql": "e0183d6f863e32a581c4573c995c617f9022ca6e06f00062b55a4ed29918d92b",
-  "V3__aggregate_payload_schema_version.sql": "e28988cdeb675be37b80730f0383cc66f17692093497fe1dee9a64e9574df1a1",
-  "V4__aggregate_updated_at_index.sql": "3ebe6108173727a450f5d0d9c8aa2f427cf1f8cd1c5342eb7b54eac9b77a9e39",
-  "V5__catalog_source_keys.sql": "af4e5c954895e5823248433f5cb119f671177890c3415b08c632721bff465ff4",
-  "V7__dashboard_financial_projection.sql": "e57c4f33491f3d6d031b2e321b64c4431770850f0d250a1b92ce08a45b152977",
-  "V8__dashboard_projection_version_guard.sql": "5bef200a53a8cb2d79757eed49754391983d857d3aa49ebfd9bbe9058c0b28d7",
-  "V9__query_and_projection_covering_indexes.sql": "e6912490f6f7e904ebebb63ce2a16c15fcafdb6513622b4feeb069beb6a7292e"
+  "V1__identity_and_merchant.sql": "16814722fa5d3979b4e7dca036340f68226e5ed06a0b90b531b02e172cb2af45",
+  "V2__catalog_inventory_and_quote.sql": "5c98272103ca55f59bb28b044173210ae398cd754f69ac5c2fb2531f7858817c",
+  "V3__trade_payment_fulfillment_aftersales_invoice.sql": "b9c1d415681c2b8b1e245b7ce1fb68afd8d5825248ca70e7fab14956e7fb3c31",
+  "V4__operations_receipt_outbox_audit_claims.sql": "2201351b0bb5b82f403e9bbf11ffa6370e940b07a82d0f7ddf79fc4c05ba446f",
+  "V5__query_pushdown_indexes.sql": "95b9116a95ea9b8ea7e79076dba46e4e8a4d810c9575fbcb76ff0201b2d5dbd1"
 }

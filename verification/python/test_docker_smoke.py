@@ -174,6 +174,15 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn('ARG MAVEN_SETTINGS_ARG=""', dockerfile)
         self.assertIn("clean package -DskipTests", dockerfile)
         self.assertIn('ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"', dockerfile)
+        self.assertIn("STORE_BACKEND=mysql-v2", dockerfile)
+        self.assertNotRegex(dockerfile, r"STORE_BACKEND=mysql(?![-\w])")
+        self.assertIn("HEALTHCHECK", dockerfile)
+        self.assertIn("/actuator/health/readiness", dockerfile)
+        self.assertIn("file: ./Dockerfile", qg)
+        self.assertNotIn("find db/migration", qg)
+        self.assertNotIn("deploy/Dockerfile", qg)
+        self.assertFalse((ROOT / "deploy" / "Dockerfile").exists())
+        self.assertFalse((ROOT / "db" / "migration").exists())
 
     def test_production_container_hardening_and_security_dependency_pins(self) -> None:
         def parse_version(raw: str) -> tuple[int, ...]:

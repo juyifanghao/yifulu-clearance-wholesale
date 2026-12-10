@@ -94,6 +94,11 @@ def check_dockerfile_version():
     assert 'command -v curl >/dev/null' in dockerfile, 'Dockerfile runtime stage must verify curl availability for readiness healthcheck'
     assert '-XX:MaxRAMPercentage=70.0' in dockerfile, 'Dockerfile must configure container-aware JVM MaxRAMPercentage'
     assert '-XX:+ExitOnOutOfMemoryError' in dockerfile, 'Dockerfile must configure -XX:+ExitOnOutOfMemoryError fail-fast'
+    assert 'STORE_BACKEND=mysql-v2' in dockerfile, 'Dockerfile must default STORE_BACKEND to mysql-v2'
+    assert not re.search(r'STORE_BACKEND=mysql(?![-\w])', dockerfile), 'Dockerfile must not drift back to retired STORE_BACKEND=mysql (v1)'
+    assert 'HEALTHCHECK' in dockerfile and '/actuator/health/readiness' in dockerfile, 'Dockerfile must declare HEALTHCHECK probing /actuator/health/readiness'
+    assert not (R / 'deploy/Dockerfile').exists(), 'Retired deploy/Dockerfile must remain deleted (root Dockerfile is the single source of truth)'
+    assert not (R / 'db/migration').exists(), 'Retired v1 db/migration/ directory must remain deleted (only db/migration-v2/ is active)'
     assert '2.0.0-candidate' not in dockerfile, 'Stale 2.0.0-candidate reference in Dockerfile'
 
 
@@ -178,6 +183,9 @@ def check_prod_compose_hygiene():
     dev_text = dev_compose_path.read_text(encoding='utf-8')
     assert 'LIVE_MODE=false' in dev_text and 'LIVE_MODE: "false"' in dev_text, (
         'compose.yaml must remain local/demo only (LIVE_MODE=false)'
+    )
+    assert 'STORE_BACKEND: mysql-v2' in dev_text, (
+        'compose.yaml must use STORE_BACKEND: mysql-v2'
     )
 
     prod_text = prod_compose_path.read_text(encoding='utf-8')

@@ -32,7 +32,6 @@ FULL_TRIGGER_PREFIXES = (
     "Dockerfile",
     "compose.yaml",
     "compose.prod.yaml",
-    "db/migration/",
     "db/migration-v2/",
     "tools/check_delivery.py",
     "tools/ci_scope.py",

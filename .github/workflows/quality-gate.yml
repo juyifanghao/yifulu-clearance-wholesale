@@ -149,19 +149,12 @@ jobs:
           java-version: "17"
           cache: maven
 
-      - name: Initialize isolated MySQL schema
-        env:
-          MYSQL_PWD: root
+      - name: Ensure MySQL client tools available
         run: |
           if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y default-mysql-client
           fi
-          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
-          for migration in "${migrations[@]}"; do
-            echo "Applying $migration"
-            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
-          done
 
       - name: Run real MySQL 8.4 integration tests (including mysql-v2 ITs)
         env:
@@ -217,6 +210,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: ./Dockerfile
           push: false
           load: true
           tags: yifulu-clearance-wholesale:ci-smoke

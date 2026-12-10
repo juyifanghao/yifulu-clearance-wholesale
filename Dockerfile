@@ -11,12 +11,19 @@ WORKDIR /src
 COPY . .
 COPY --from=web /src/clients/admin-web/dist ./market-app/src/main/resources/static/console
 RUN mvn -B -ntp ${MAVEN_SETTINGS_ARG} clean package -DskipTests && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
-FROM eclipse-temurin:17-jre
+FROM eclipse-temurin:17-jre AS runtime
 WORKDIR /app
-ENV LIVE_MODE=true STORE_BACKEND=mysql TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false WECHAT_SHIPPING_SIMULATOR_ENABLED=false LOGISTICS_TRACKING_PROVIDER=NONE WAYBILL_PROVIDER=NONE
+ENV PORT=8080 TZ=UTC LIVE_MODE=true STORE_BACKEND=mysql-v2 TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false WECHAT_SHIPPING_SIMULATOR_ENABLED=false LOGISTICS_TRACKING_PROVIDER=NONE WAYBILL_PROVIDER=NONE
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"
-RUN command -v curl >/dev/null && mkdir -p /app/runtime-data && chown 10001:10001 /app/runtime-data
+RUN command -v curl >/dev/null \
+    && groupadd --system --gid 10001 yifulu \
+    && useradd --system --uid 10001 --gid yifulu --home-dir /app --shell /usr/sbin/nologin yifulu \
+    && mkdir -p /app/runtime-data \
+    && chown 10001:10001 /app/runtime-data
 COPY --from=build /src/market-app/target/market-app-2.1.0-candidate.jar /app/market.jar
-USER 10001:10001
+USER yifulu:yifulu
 EXPOSE 8080
-ENTRYPOINT ["java","-Dfile.encoding=UTF-8","-jar","/app/market.jar"]
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT}/actuator/health/readiness" >/dev/null || exit 1
+ENTRYPOINT ["java","-Dfile.encoding=UTF-8","-Duser.timezone=UTC","-jar","/app/market.jar"]

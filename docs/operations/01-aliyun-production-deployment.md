@@ -23,7 +23,7 @@
 | 资产路径 | 职责 | 强制安全加固基线（由 `DeployArtifactsSecurityTest` 与 `check_delivery.py` 守护） |
 |---|---|---|
 | [compose.prod.yaml](../../compose.prod.yaml) / `.env.prod.example` / `.env.backup.example` | **仓库唯一生产 Compose 编排入口**（`LIVE_MODE=true` + `STORE_BACKEND=mysql-v2`）与宿主机环境模板 | 全必填敏感变量 `${VAR:?...}` 零默认值（含 `JDBC_URL`、`DB_USER`、`DB_PASSWORD`、`PICKUP_SECRET`、`PII_KEYS`、`PII_ACTIVE_KEY_ID`、`PII_BLIND_INDEX_KEY`、`TRUSTED_PROXY_CIDRS`、`FUNDS_APPROVAL_REF`、`CATEGORY_APPROVAL_REF`）、严禁向在线容器注入 `BACKUP_ENCRYPTION_KEY`、`user: "10001:10001"`、`cap_drop: [ALL]`、`pids_limit: 256`、`read_only: true`、`tmpfs` 强制 `rw,noexec,nosuid,nodev`、`no-new-privileges:true`、`/actuator/health/readiness` 就绪探针 |
-| [Dockerfile](../../Dockerfile) / [deploy/Dockerfile](../../deploy/Dockerfile) | Node 22 前端构建（`VITE_LIVE_MODE=true`）+ Maven/JDK 17 编译打包 + JRE 17 生产运行镜像 | 非 root UID/GID `10001:10001`、`JAVA_TOOL_OPTIONS` `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError`、强制 UTC 时区与 UTF-8 编码、exec 数组 `ENTRYPOINT` 接收 `SIGTERM` 优雅停机 |
+| [Dockerfile](../../Dockerfile) | **仓库唯一多阶段构建入口**：Node 22 前端构建（`VITE_LIVE_MODE=true`）+ Maven/JDK 17 编译打包 + JRE 17 生产运行镜像（默认 `STORE_BACKEND=mysql-v2`） | 非 root 用户 `yifulu`（UID/GID `10001:10001`）、`JAVA_TOOL_OPTIONS` `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError`、强制 UTC 时区与 UTF-8 编码、`/actuator/health/readiness` 健康检查、exec 数组 `ENTRYPOINT` 接收 `SIGTERM` 优雅停机 |
 | [deploy/nginx-cdn-oss.conf](../../deploy/nginx-cdn-oss.conf) | TLS 终止、CSP、边缘限流、API 反代与 OSS WebP 透传 | TLS 1.2+/1.3、HSTS、零 `'unsafe-inline'` 脚本 CSP、`limit_req_zone`、`/api/` 透传链路追踪头、静态与商品图缓存策略 |
 
 ---

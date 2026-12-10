@@ -1,6 +1,6 @@
 # 易富路 B2B 平台生产部署资产说明
 
-生产环境统一使用仓库根目录的 [`compose.prod.yaml`](../compose.prod.yaml) 作为唯一生产 Compose 编排入口（配合独立宿主机环境文件 `.env.prod.example` / `.env.backup.example` 与 `python3 tools/check_prod_env.py` 启动前自检）。本目录保留容器构建模板与 Nginx/CDN/OSS 边缘网关参考配置。
+生产环境统一使用仓库根目录的 [`compose.prod.yaml`](../compose.prod.yaml) 与 [`Dockerfile`](../Dockerfile) 作为唯一生产 Compose 编排与容器构建入口（配合独立宿主机环境文件 `.env.prod.example` / `.env.backup.example` 与 `python3 tools/check_prod_env.py` 启动前自检）。本目录保留 Nginx/CDN/OSS 边缘网关参考配置与上线核对清单。
 
 ---
 
@@ -9,7 +9,7 @@
 | 文件 | 用途 | 核心安全基线 |
 | --- | --- | --- |
 | `compose.prod.yaml`（仓库根目录） | **唯一生产 Compose 编排入口**（`LIVE_MODE=true` + `STORE_BACKEND=mysql-v2`） | 敏感密钥强制 `${VAR:?...}` 注入（含 `JDBC_URL`、`DB_USER`、`DB_PASSWORD`、`PICKUP_SECRET`、`PII_KEYS`、`PII_ACTIVE_KEY_ID`、`PII_BLIND_INDEX_KEY`、`TRUSTED_PROXY_CIDRS`、`FUNDS_APPROVAL_REF`、`CATEGORY_APPROVAL_REF`）、严禁注入 `BACKUP_ENCRYPTION_KEY`、`user: "10001:10001"`、`read_only: true`、`cap_drop: [ALL]`、`pids_limit: 256`、`noexec,nosuid,nodev` tmpfs、`no-new-privileges:true` |
-| `deploy/Dockerfile` | 多阶段构建（Maven/JDK 17 编译 + JRE 17 运行） | 非 root 用户 `yifulu`（UID/GID `10001`）、`JAVA_TOOL_OPTIONS` `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError`、`-Duser.timezone=UTC`、`SIGTERM` 优雅停机、`/api/health` 健康检查 |
+| `Dockerfile`（仓库根目录） | **唯一多阶段生产构建入口**（Node 22 前端构建 + Maven/JDK 17 编译 + JRE 17 运行，默认 `STORE_BACKEND=mysql-v2`） | 非 root 用户 `yifulu`（UID/GID `10001`）、`JAVA_TOOL_OPTIONS` `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError`、`-Duser.timezone=UTC`、`SIGTERM` 优雅停机、`/actuator/health/readiness` 健康检查 |
 | `deploy/nginx-cdn-oss.conf` | TLS 终止、严格 CSP、边缘限流、API 反代与 OSS WebP 透传 | TLS 1.2+/1.3、HSTS、零 `'unsafe-inline'` 脚本 CSP、`limit_req_zone`、`/api/` 透传追踪头、公有图 WebP + `Vary: Accept` |
 
 ---
