@@ -1,6 +1,10 @@
 import { useCallback, useRef } from "react";
 import { useMutation, type QueryKey } from "@tanstack/react-query";
-import type { CommandName, CommandPayloads } from "../generated/contracts";
+import type {
+  CommandName,
+  CommandPayloads,
+  CommandResultMap,
+} from "../generated/contracts";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import {
   httpClient,
@@ -28,7 +32,7 @@ interface BaseCommandMutationConfig<TData, TVariables> {
 
 export interface TypedCommandMutationOptions<
   N extends CommandName,
-  TData = unknown,
+  TData = CommandResultMap[N],
 > extends BaseCommandMutationConfig<TData, CommandPayloads[N]> {
   command: N;
   surface?: ClientSurface;
@@ -79,7 +83,10 @@ export interface CommandMutationHandle<TVariables, TData> {
  * 1. 内置同步 `inFlightRef` 互斥锁，在同一事件循环内拦截并发双点，替代手写 `useFinanceWriteGuard` / `createSupplierWriteGate`；
  * 2. 命令成功后自动按领域前缀调用 `queryClient.invalidateQueries({ queryKey })` 刷新关联视图。
  */
-export function useCommandMutation<N extends CommandName, TData = unknown>(
+export function useCommandMutation<
+  N extends CommandName,
+  TData = CommandResultMap[N],
+>(
   options: TypedCommandMutationOptions<N, TData>,
 ): CommandMutationHandle<CommandPayloads[N], TData>;
 export function useCommandMutation<TVariables, TData = unknown>(

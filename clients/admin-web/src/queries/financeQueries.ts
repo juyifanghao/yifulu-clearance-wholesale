@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type {
   CommandName,
-  CommandsBankClaim,
-  CommandsBankVerify,
+  BankClaimRequestDTO,
+  BankVerifyRequestDTO,
   FinanceOrderResponseDTO,
 } from "../generated/contracts";
 import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQueryClient";
@@ -282,7 +282,7 @@ async function checkOrderBecameException(orderId: string): Promise<boolean> {
 
 export interface VerifyBankVoucherVariables {
   orderId: string;
-  payload: CommandsBankVerify;
+  payload: BankVerifyRequestDTO;
 }
 
 export interface VerifyBankVoucherResult {
@@ -314,7 +314,7 @@ export function useClaimBankPaymentMutation(
   userId: string | null | undefined,
   options?: MutationCallbacks<{ orderBecamePaymentException: boolean }>,
 ) {
-  return useCommandMutation<CommandsBankClaim, { orderBecamePaymentException: boolean }>({
+  return useCommandMutation<BankClaimRequestDTO, { orderBecamePaymentException: boolean }>({
     mutationFn: async (payload) => {
       await httpClient.command("payment.claimBank", payload, { surface: "platform" });
       return { orderBecamePaymentException: await checkOrderBecameException(payload.orderId) };

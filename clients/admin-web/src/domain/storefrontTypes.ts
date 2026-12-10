@@ -1,7 +1,7 @@
 import type { BuyerOrderBucket as CanonicalBuyerOrderBucket } from "./buyerOrderView";
 import type {
-  CommandResponsesTimelineEntry,
-  ReadResponsesInvoiceDocument,
+  TimelineEntryResponseDTO,
+  InvoiceDocumentResponseDTO,
 } from "../generated/contracts";
 import type { HealthStatus, MarketScene, SellerType } from "../types";
 
@@ -471,7 +471,7 @@ export interface BuyerAppointment {
 }
 
 export type BuyerAfterSalesTimelineItem = Omit<
-  CommandResponsesTimelineEntry,
+  TimelineEntryResponseDTO,
   "actorRole" | "note"
 > & {
   actorRole: "BUYER" | "MERCHANT" | "PLATFORM" | "SYSTEM" | (string & {});
@@ -521,7 +521,7 @@ export interface InvoiceProfileItem {
 
 export interface InvoiceRequestItem {
   redAmountVerificationRequired?: boolean;
-  history?: ReadResponsesInvoiceDocument[];
+  history?: InvoiceDocumentResponseDTO[];
   id: string;
   version: number;
   ownerId: string;

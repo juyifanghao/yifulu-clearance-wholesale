@@ -1,5 +1,12 @@
 import { formatSurfaceError, type ErrorSurface } from "../domain/errorCatalog";
-import type { CommandName, CommandPayloads } from "../generated/contracts";
+import type {
+  CommandName,
+  CommandPayloads,
+  CommandResultMap,
+  EvidenceResponseDTO,
+  KnownApiPath,
+  ResolveApiPathResponse,
+} from "../generated/contracts";
 import {
   classifyCommandOutcome,
   normalizePageResponse,
@@ -95,17 +102,26 @@ export function formatClientError(
   });
 }
 
-export interface UnifiedHttpClient {
-  readonly idempotencyPool: BoundedIdempotencyPool;
-  request: <T>(
+export interface TypedHttpRequest {
+  <P extends KnownApiPath>(
+    path: P,
+    init?: RequestInit,
+    options?: HttpRequestOptions,
+  ): Promise<ResolveApiPathResponse<P>>;
+  <T = unknown>(
     path: string,
     init?: RequestInit,
     options?: HttpRequestOptions,
-  ) => Promise<T>;
+  ): Promise<T>;
+}
+
+export interface UnifiedHttpClient {
+  readonly idempotencyPool: BoundedIdempotencyPool;
+  request: TypedHttpRequest;
   queryPage: <T = unknown>(
     params: UnifiedQueryPageParams,
   ) => Promise<PagedResponse<T>>;
-  command: <N extends CommandName, T = unknown>(
+  command: <N extends CommandName, T = CommandResultMap[N]>(
     name: N,
     payload: CommandPayloads[N],
     options?: ExecuteCommandOptions,
@@ -114,7 +130,7 @@ export interface UnifiedHttpClient {
     file: File,
     purpose: string,
     options?: ExecuteCommandOptions,
-  ) => Promise<{ id: string; publicUrl?: string | null }>;
+  ) => Promise<EvidenceResponseDTO>;
   queryCommandReceipt: (
     commandName: string,
     idempotencyKey: string,
@@ -153,6 +169,16 @@ export function createUnifiedHttpClient(
     resetCallback();
   };
 
+  function request<P extends KnownApiPath>(
+    path: P,
+    init?: RequestInit,
+    options?: HttpRequestOptions,
+  ): Promise<ResolveApiPathResponse<P>>;
+  function request<T = unknown>(
+    path: string,
+    init?: RequestInit,
+    options?: HttpRequestOptions,
+  ): Promise<T>;
   async function request<T>(
     path: string,
     init: RequestInit = {},
@@ -228,7 +254,7 @@ export function createUnifiedHttpClient(
     return normalizePageResponse<T>(raw);
   }
 
-  async function command<N extends CommandName, T = unknown>(
+  async function command<N extends CommandName, T = CommandResultMap[N]>(
     name: N,
     payload: CommandPayloads[N],
     options: ExecuteCommandOptions = {},
@@ -343,7 +369,7 @@ export function createUnifiedHttpClient(
     file: File,
     purpose: string,
     options: ExecuteCommandOptions = {},
-  ): Promise<{ id: string; publicUrl?: string | null }> {
+  ): Promise<EvidenceResponseDTO> {
     const surface = options.surface ?? "platform";
     const fingerprint = `${surface}:evidence.upload:${purpose}:${file.name}:${file.size}:${file.lastModified}`;
     const { key: idempotencyKey, managed } = idempotencyPool.resolve(
@@ -355,7 +381,7 @@ export function createUnifiedHttpClient(
     formData.append("purpose", purpose);
 
     try {
-      const result = await request<{ id: string; publicUrl?: string | null }>(
+      const result = await request(
         "/api/evidence/upload",
         {
           method: "POST",

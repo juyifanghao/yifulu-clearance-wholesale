@@ -13,7 +13,6 @@ import {
   Space,
   Tag,
 } from "antd";
-import type { CommandResponsesWholesaleOffer } from "../../../generated/contracts";
 import {
   UNIT_MAX_LENGTH,
   saveRecentCustomUnit,
@@ -524,7 +523,7 @@ export function WholesaleCreateDrawer({
         onItemCreated: handleItemCreated,
         onCompleted,
         createOfferWithKey: (payload, idempotencyKey) =>
-          httpClient.command<"wholesale.create", CommandResponsesWholesaleOffer>(
+          httpClient.command(
             "wholesale.create",
             payload,
             { surface: "merchant", idempotencyKey },

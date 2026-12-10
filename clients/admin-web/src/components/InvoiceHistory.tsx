@@ -2,10 +2,10 @@ import { useState } from "react";
 import { ChevronDown, ChevronUp, FileText } from "lucide-react";
 import { describeInvoiceHistoryDocument } from "../domain/invoicePresentation";
 import { centsToYuanInput } from "../domain/money";
-import type { ReadResponsesInvoiceDocument } from "../generated/contracts";
+import type { InvoiceDocumentResponseDTO } from "../generated/contracts";
 
 type Props = {
-  load: () => Promise<{ history?: ReadResponsesInvoiceDocument[] }>;
+  load: () => Promise<{ history?: InvoiceDocumentResponseDTO[] }>;
   download: (id: string, label: string) => Promise<void>;
   currentState?: string | null;
   currentInvoiceNo?: string | null;
@@ -19,7 +19,7 @@ export function InvoiceHistory({
   currentInvoiceNo,
   variant = "console",
 }: Props) {
-  const [documents, setDocuments] = useState<ReadResponsesInvoiceDocument[]>();
+  const [documents, setDocuments] = useState<InvoiceDocumentResponseDTO[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 

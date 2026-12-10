@@ -1,9 +1,11 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { normalizeSellerType } from "../../domain/merchantEntry";
 import { isOrderPaidActive } from "../../domain/orderModel";
 import type {
   CommandPayloads,
-  CommandResponsesMerchant,
   EnrichedMERCHANTSStaff,
+  MerchantResponseDTO,
 } from "../../generated/contracts";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import type {
@@ -13,17 +15,82 @@ import type {
   SellerType,
   ShopInfo,
 } from "../../types";
-import { firstChar, mapMerchant, normalizeSellerType } from "../../services/apiMappers";
 import {
   httpClient,
   type ClientSurface,
   type PagedResponse,
 } from "../../services/httpClient";
+import { formatCategories, shortId } from "../../utils/format";
 import { useCommandMutation } from "../useCommandMutation";
 import {
   platformQueryKeys,
   type PlatformMutationCallbacks,
 } from "./platformDashboardQueries";
+
+const firstGlyph = (value: string) => value.trim().slice(0, 1) || "货";
+
+type RawPlatformMerchantRecord = (
+  | EnrichedMERCHANTSStaff
+  | MerchantResponseDTO
+) & {
+  servicePhone?: string;
+  pickupPointCount?: number;
+  products?: number;
+  paidAmount?: number;
+  createdAt?: string;
+};
+
+function formatMerchantSummary(raw: RawPlatformMerchantRecord): Merchant {
+  const rawState = raw.state ?? "APPLIED";
+  const status: Merchant["status"] =
+    rawState === "ACTIVE"
+      ? "ACTIVE"
+      : rawState === "SUSPENDED"
+        ? "SUSPENDED"
+        : rawState === "REJECTED"
+          ? "REJECTED"
+          : "PENDING";
+  const ownerId = raw.ownerId ?? "";
+  const rawCats = Array.isArray(raw.categories)
+    ? raw.categories.filter((c): c is string => Boolean(c))
+    : [];
+  const enrichedShopName =
+    "_shopName" in raw ? (raw._shopName ?? "").trim() : "";
+  const displayName = enrichedShopName || (raw.legalName ?? "未命名商家");
+  const enrichedPhone = (
+    ("_servicePhone" in raw ? raw._servicePhone : undefined) ||
+    raw.servicePhone ||
+    ""
+  ).trim();
+  const pickupCount =
+    "_pickupPointCount" in raw && raw._pickupPointCount != null
+      ? raw._pickupPointCount
+      : raw.pickupPointCount != null
+        ? raw.pickupPointCount
+        : undefined;
+  return {
+    id: raw.id ?? "",
+    name: displayName,
+    owner: ownerId ? `账号 ${shortId(ownerId, 6)}` : "主账号",
+    ownerId,
+    categories: rawCats,
+    category: rawCats.length > 0 ? formatCategories(rawCats) : "综合百货",
+    status,
+    rawState,
+    sellerType: normalizeSellerType(raw.sellerType, raw.selfOperated),
+    payeeRef: raw.payeeRef ?? "",
+    qualificationRef: raw.qualificationRef ?? "",
+    reason: raw.reason ?? "",
+    products: raw.products ?? 0,
+    paidAmount: raw.paidAmount ?? 0,
+    servicePhone: enrichedPhone || undefined,
+    pickupPointCount: pickupCount,
+    joinedAt: raw.createdAt
+      ? formatShanghaiDate(raw.createdAt) || "已核准"
+      : "已核准",
+    logo: firstGlyph(displayName || "商"),
+  };
+}
 
 export function enrichPlatformMerchants(
   merchants: readonly Merchant[],
@@ -118,7 +185,7 @@ export async function fetchPlatformMerchantsPage(options: {
     cursor: options.cursor ?? null,
     signal: options.signal,
   });
-  const items = page.items.map(mapMerchant);
+  const items = page.items.map(formatMerchantSummary);
   const needsFallbackShop = page.items.some(
     (raw) => !("_shopName" in raw) && !("_storefront" in raw),
   );
@@ -130,7 +197,7 @@ export async function fetchPlatformMerchantsPage(options: {
         if (!shop) return;
         if (shop.shopName) {
           m.name = shop.shopName;
-          m.logo = firstChar(shop.shopName);
+          m.logo = firstGlyph(shop.shopName);
         }
         if (shop.servicePhone) m.servicePhone = shop.servicePhone;
         const pts = (shop as ShopInfo & { pickupPoints?: unknown[] })
@@ -171,11 +238,10 @@ export function useReviewMerchantMutation(
 ) {
   return useCommandMutation<CommandPayloads["merchant.review"], Merchant>({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
-        "merchant.review",
-        CommandResponsesMerchant
-      >("merchant.review", payload, { surface: "platform" });
-      return mapMerchant(raw);
+      const raw = await httpClient.command("merchant.review", payload, {
+        surface: "platform",
+      });
+      return formatMerchantSummary(raw);
     },
     invalidateKeys: [
       platformQueryKeys.merchantsPrefix(userId),
@@ -197,11 +263,10 @@ export function useChangeMerchantSellerTypeMutation(
 ) {
   return useCommandMutation<CommandPayloads["merchant.sellerType"], Merchant>({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
-        "merchant.sellerType",
-        CommandResponsesMerchant
-      >("merchant.sellerType", payload, { surface: "platform" });
-      return mapMerchant(raw);
+      const raw = await httpClient.command("merchant.sellerType", payload, {
+        surface: "platform",
+      });
+      return formatMerchantSummary(raw);
     },
     invalidateKeys: [
       platformQueryKeys.merchantsPrefix(userId),
@@ -222,11 +287,10 @@ export function useSuspendMerchantMutation(
 ) {
   return useCommandMutation<CommandPayloads["merchant.suspend"], Merchant>({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
-        "merchant.suspend",
-        CommandResponsesMerchant
-      >("merchant.suspend", payload, { surface: "platform" });
-      return mapMerchant(raw);
+      const raw = await httpClient.command("merchant.suspend", payload, {
+        surface: "platform",
+      });
+      return formatMerchantSummary(raw);
     },
     invalidateKeys: [
       platformQueryKeys.merchantsPrefix(userId),
@@ -248,11 +312,10 @@ export function useRestoreMerchantMutation(
 ) {
   return useCommandMutation<CommandPayloads["merchant.restore"], Merchant>({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
-        "merchant.restore",
-        CommandResponsesMerchant
-      >("merchant.restore", payload, { surface: "platform" });
-      return mapMerchant(raw);
+      const raw = await httpClient.command("merchant.restore", payload, {
+        surface: "platform",
+      });
+      return formatMerchantSummary(raw);
     },
     invalidateKeys: [
       platformQueryKeys.merchantsPrefix(userId),

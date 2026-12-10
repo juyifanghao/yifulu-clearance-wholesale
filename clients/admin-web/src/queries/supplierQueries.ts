@@ -1,8 +1,10 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import type { ReadResponsesTrackingResult } from "../generated/contracts";
+import type {
+  ShipmentResponseDTO,
+  TrackingResultResponseDTO,
+} from "../generated/contracts";
 import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
-import { isRecord } from "../services/apiBoundary";
 import { httpClient, type PagedResponse } from "../services/httpClient";
 import type {
   FulfillmentDispatchItem,
@@ -13,26 +15,28 @@ import type {
 import { queryKeys } from "./queryKeys";
 import { useCommandMutation } from "./useCommandMutation";
 
-export function normalizeSupplierShipment(raw: unknown): SupplierShipmentItem {
-  const r = isRecord(raw) ? raw : {};
-  const strOrNull = (v: unknown) => (typeof v === "string" ? v : null);
+export function normalizeSupplierShipment(
+  raw: Partial<ShipmentResponseDTO>,
+): SupplierShipmentItem {
   return {
-    id: String(r.id ?? ""),
-    version: typeof r.version === "number" ? r.version : 0,
-    orderId: String(r.orderId ?? ""),
-    merchantId: String(r.merchantId ?? ""),
-    supplierId: strOrNull(r.supplierId),
-    dispatchId: strOrNull(r.dispatchId),
-    fulfillmentMode: strOrNull(r.fulfillmentMode),
-    trackingSource: strOrNull(r.trackingSource),
-    carrier: typeof r.carrier === "string" ? r.carrier : "",
-    carrierCode: strOrNull(r.carrierCode),
-    trackingNo: typeof r.trackingNo === "string" ? r.trackingNo : "",
+    id: raw.id ?? "",
+    version: typeof raw.version === "number" ? raw.version : 0,
+    orderId: raw.orderId ?? "",
+    merchantId: raw.merchantId ?? "",
+    supplierId: raw.supplierId ?? null,
+    dispatchId: raw.dispatchId ?? null,
+    fulfillmentMode: raw.fulfillmentMode ?? null,
+    trackingSource: raw.trackingSource ?? null,
+    carrier: raw.carrier ?? "",
+    carrierCode: raw.carrierCode ?? null,
+    trackingNo: raw.trackingNo ?? "",
     trackingCorrectionCount:
-      typeof r.trackingCorrectionCount === "number" ? r.trackingCorrectionCount : 0,
-    previousTrackingNo: strOrNull(r.previousTrackingNo),
-    quantities: isRecord(r.quantities) ? (r.quantities as Record<string, number>) : undefined,
-    received: isRecord(r.received) ? (r.received as Record<string, number>) : undefined,
+      typeof raw.trackingCorrectionCount === "number"
+        ? raw.trackingCorrectionCount
+        : 0,
+    previousTrackingNo: raw.previousTrackingNo ?? null,
+    quantities: raw.quantities,
+    received: raw.received,
   };
 }
 
@@ -88,7 +92,7 @@ export function useSupplierShipmentsQuery(userId: string | null | undefined, sup
       enabled: Boolean(supplierId),
       initialPageParam: null as string | null,
       queryFn: async ({ pageParam, signal }) => {
-        const page = await httpClient.queryPage<unknown>({
+        const page = await httpClient.queryPage<ShipmentResponseDTO>({
           view: "shipments",
           scope: "supplier",
           surface: "supplier",
@@ -109,14 +113,14 @@ export function useSupplierShipmentTrackingQuery(
   supplierId: string,
   shipmentId: string | null,
 ) {
-  return useQuery<ReadResponsesTrackingResult>(
+  return useQuery<TrackingResultResponseDTO>(
     {
       queryKey: queryKeys.supplier.resource(userId, supplierId, "tracking", {
         shipmentId: shipmentId ?? "",
       }),
       enabled: Boolean(supplierId && shipmentId),
       queryFn: ({ signal }) =>
-        httpClient.request<ReadResponsesTrackingResult>(
+        httpClient.request(
           `/api/shipments/${encodeURIComponent(shipmentId ?? "")}/tracking`,
           { signal },
           { surface: "supplier" },
@@ -139,7 +143,7 @@ export function useIssueSupplierWaybillMutation(options?: {
 }) {
   return useCommandMutation<IssueSupplierWaybillVariables, WaybillIssueResult>({
     mutationFn: (vars) =>
-      httpClient.request<WaybillIssueResult>(
+      httpClient.request(
         "/api/waybills/issue",
         {
           method: "POST",

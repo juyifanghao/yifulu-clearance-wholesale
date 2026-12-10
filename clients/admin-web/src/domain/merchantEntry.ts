@@ -1,4 +1,19 @@
-import type { LiveUser } from "../types";
+import type { LiveUser, SellerType } from "../types";
+
+export function normalizeSellerType(
+  value?: string | null,
+  selfOperated?: boolean | null,
+): SellerType | undefined {
+  if (
+    value === "SELF_OPERATED" ||
+    value === "FACTORY" ||
+    value === "MERCHANT"
+  ) {
+    return value;
+  }
+  if (selfOperated === true) return "SELF_OPERATED";
+  return undefined;
+}
 
 export type UserMerchantSummary = LiveUser["merchants"][number];
 

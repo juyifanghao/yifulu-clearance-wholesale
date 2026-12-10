@@ -17,7 +17,7 @@ import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { CopyId, formatBuyerContact } from "../../components/ui";
 import { formatShanghaiDateTime } from "../../domain/dateTime";
-import type { ReadResponsesTrackingResult } from "../../generated/contracts";
+import type { TrackingResultResponseDTO } from "../../generated/contracts";
 import type { FulfillmentDispatchItem, SupplierShipmentItem } from "../../types";
 import type { QueryErrorInfo } from "../../utils/queryError";
 import { dispatchQuantity } from "../../constants/trackingSources";
@@ -69,7 +69,7 @@ export function SupplierPortalContentCard({
   hasMoreDispatches: boolean;
   hasMoreShipments: boolean;
   trackingTarget: SupplierShipmentItem | null;
-  trackingData?: ReadResponsesTrackingResult;
+  trackingData?: TrackingResultResponseDTO;
   trackingLoading: boolean;
   trackingError: string;
   onPatchView: (patch: Partial<PortalViewState>) => void;

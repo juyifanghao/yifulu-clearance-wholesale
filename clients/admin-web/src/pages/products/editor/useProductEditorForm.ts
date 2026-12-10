@@ -1,8 +1,8 @@
 import { useCallback, useReducer } from "react";
 import { parseYuanToCents } from "../../../domain/money";
 import type {
-  CommandResponsesClearanceLot,
-  CommandResponsesWholesaleOffer,
+  ClearanceLotResponseDTO,
+  WholesaleOfferResponseDTO,
 } from "../../../generated/contracts";
 import {
   platformQueryKeys,
@@ -78,13 +78,10 @@ export function useProductEditorForm({
     mutationFn: async (vars) => {
       const evidence = await uploadImageEvidence(vars.imageFile, "platform");
       let created:
-        | CommandResponsesClearanceLot
-        | CommandResponsesWholesaleOffer;
+        | ClearanceLotResponseDTO
+        | WholesaleOfferResponseDTO;
       if (mode === "clearance") {
-        created = await httpClient.command<
-          "clearance.create",
-          CommandResponsesClearanceLot
-        >(
+        created = await httpClient.command(
           "clearance.create",
           buildClearanceCreatePayload({
             merchantId: vars.merchantId,
@@ -95,10 +92,7 @@ export function useProductEditorForm({
           { surface: "platform" },
         );
       } else {
-        created = await httpClient.command<
-          "wholesale.create",
-          CommandResponsesWholesaleOffer
-        >(
+        created = await httpClient.command(
           "wholesale.create",
           buildWholesaleCreatePayload({
             merchantId: vars.merchantId,

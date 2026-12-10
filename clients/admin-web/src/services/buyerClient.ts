@@ -20,7 +20,14 @@ import {
   type StorefrontCapabilities,
   type TrackingResultView,
 } from "../domain/storefrontTypes";
-import type { CommandName, CommandPayloads } from "../generated/contracts";
+import type {
+  CategoryResponseDTO,
+  CommandName,
+  CommandPayloads,
+  CommandResultMap,
+  KnownApiPath,
+  ResolveApiPathResponse,
+} from "../generated/contracts";
 import type { CategoryOption, HealthStatus } from "../types";
 import { api } from "./api";
 import { normalizePageResponse } from "./apiBoundary";
@@ -109,11 +116,22 @@ export async function collectBuyerCursorPages<T>(
   return items;
 }
 
-export function buyerRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export function buyerRequest<P extends KnownApiPath>(
+  path: P,
+  init?: RequestInit,
+): Promise<ResolveApiPathResponse<P>>;
+export function buyerRequest<T = unknown>(
+  path: string,
+  init?: RequestInit,
+): Promise<T>;
+export function buyerRequest<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
   return httpClient.request<T>(path, init, { surface: "buyer" });
 }
 
-export function buyerCommand<N extends CommandName, T = unknown>(
+export function buyerCommand<N extends CommandName, T = CommandResultMap[N]>(
   name: N,
   payload: CommandPayloads[N],
   idempotencyKey?: string,
@@ -143,8 +161,12 @@ export const buyerClient = {
       return DEFAULT_STOREFRONT_CAPABILITIES;
     }
   },
-  loadCategories: (scene?: string): Promise<CategoryOption[]> =>
-    api.loadCategories(scene),
+  loadCategories(scene?: string): Promise<CategoryOption[]> {
+    const query = scene ? `?scene=${encodeURIComponent(scene)}` : "";
+    return buyerRequest<
+      Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>
+    >(`/api/categories${query}`);
+  },
 
   async loadCatalogPage(
     params: CatalogQueryParams = {},

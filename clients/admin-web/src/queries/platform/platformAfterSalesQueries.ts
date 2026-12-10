@@ -1,11 +1,11 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { formatAfterSalesSummary } from "../../domain/afterSalesTimeline";
 import type {
-  CommandResponsesAfterSalesCase,
+  AfterSalesCaseResponseDTO,
   EnrichedAFTER_SALESStaff,
   FinanceOrderResponseDTO,
 } from "../../generated/contracts";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
-import { mapAfterSales, text } from "../../services/apiMappers";
 import { httpClient, type PagedResponse } from "../../services/httpClient";
 import type { AfterSalesItem } from "../../types";
 import { financeQueryKeys } from "../financeQueries";
@@ -30,16 +30,16 @@ export async function fetchPlatformAfterSalesPage(options: {
   const items = await Promise.all(
     page.items.map(async (row) => {
       if ("_order" in row) {
-        return mapAfterSales(row, row._order);
+        return formatAfterSalesSummary(row, row._order);
       }
       const order = await httpClient
         .request<FinanceOrderResponseDTO>(
-          `/api/resources/orders/${encodeURIComponent(text(row.orderId))}`,
+          `/api/resources/orders/${encodeURIComponent(row.orderId ?? "")}`,
           { signal: options.signal },
           { surface: "platform" },
         )
         .catch(() => undefined);
-      return mapAfterSales(row, order);
+      return formatAfterSalesSummary(row, order);
     }),
   );
   return { items, nextCursor: page.nextCursor ?? null };
@@ -86,10 +86,7 @@ export function useReviewAfterSalesMutation(
       returnDisposition,
       reason,
     }) => {
-      const raw = await httpClient.command<
-        "aftersales.review",
-        CommandResponsesAfterSalesCase
-      >(
+      const raw = await httpClient.command(
         "aftersales.review",
         {
           afterSalesId: activeCase.id,
@@ -99,7 +96,7 @@ export function useReviewAfterSalesMutation(
         },
         { surface: "platform" },
       );
-      const mapped = mapAfterSales(raw);
+      const mapped = formatAfterSalesSummary(raw);
       return {
         ...mapped,
         item: activeCase.item,
@@ -129,14 +126,14 @@ export function useRequestAfterSalesRefundMutation(
         { surface: "platform" },
       );
       const refreshed = await httpClient
-        .request<CommandResponsesAfterSalesCase>(
+        .request<AfterSalesCaseResponseDTO>(
           `/api/resources/aftersales/${encodeURIComponent(activeCase.id)}`,
           {},
           { surface: "platform" },
         )
         .catch(() => null);
       return refreshed
-        ? { ...mapAfterSales(refreshed), item: activeCase.item }
+        ? { ...formatAfterSalesSummary(refreshed), item: activeCase.item }
         : { ...activeCase, rawState: "REFUNDING", status: "处理中" };
     },
     invalidateKeys: [

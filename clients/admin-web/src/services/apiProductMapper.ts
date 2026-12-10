@@ -1,4 +1,5 @@
 import { formatShanghaiDateTime } from "../domain/dateTime";
+import { normalizeSellerType } from "../domain/merchantEntry";
 import { centsToYuan } from "../domain/money";
 import { resolveClearanceLotState } from "../domain/clearanceValidity";
 import type {
@@ -11,14 +12,15 @@ import type {
   SellerType,
 } from "../types";
 import type {
-  CommandResponsesCategory,
-  CommandResponsesClearanceLot,
-  CommandResponsesInventoryItem,
-  CommandResponsesWholesaleOffer,
+  CategoryResponseDTO,
+  ClearanceLotResponseDTO,
   EnrichedLISTINGSStaff,
+  InventoryItemResponseDTO,
+  WholesaleOfferResponseDTO,
 } from "../generated/contracts";
 import { configuredBase, getCachedEvidenceUrl } from "./apiCore";
-import { firstChar, normalizeSellerType, text } from "./apiMappers";
+
+const firstGlyph = (value: string) => value.trim().slice(0, 1) || "货";
 
 const accentFor = (scene: string, index: number) =>
   scene === "CLEARANCE"
@@ -39,39 +41,39 @@ type ListingDetail = EnrichedLISTINGSStaff["_detail"];
 function isWholesaleDetail(
   detail: ListingDetail,
   mode: ProductMode,
-): detail is CommandResponsesWholesaleOffer {
+): detail is WholesaleOfferResponseDTO {
   return detail != null && mode === "wholesale";
 }
 
 function isClearanceDetail(
   detail: ListingDetail,
   mode: ProductMode,
-): detail is CommandResponsesClearanceLot {
+): detail is ClearanceLotResponseDTO {
   return detail != null && mode === "clearance";
 }
 
 export const mapProduct = (
   listing: EnrichedLISTINGSStaff,
   detail:
-    | ((CommandResponsesWholesaleOffer | CommandResponsesClearanceLot) & {
+    | ((WholesaleOfferResponseDTO | ClearanceLotResponseDTO) & {
         updatedAt?: string;
       })
     | null
     | undefined,
-  inventory: CommandResponsesInventoryItem | null | undefined,
+  inventory: InventoryItemResponseDTO | null | undefined,
   merchantName: string,
   index: number,
   sellerType?: SellerType,
   merchantActive = true,
   stockRestricted = false,
 ): Product => {
-  const scene = text(listing.scene, "CLEARANCE").toUpperCase();
+  const scene = (listing.scene ?? "CLEARANCE").toUpperCase();
   const mode: ProductMode = scene === "WHOLESALE" ? "wholesale" : "clearance";
   const offer = isWholesaleDetail(detail, mode) ? detail : undefined;
   const lot = isClearanceDetail(detail, mode) ? detail : undefined;
   const rawTiers = Array.isArray(offer?.tiers) ? offer.tiers : [];
   const tiers = rawTiers.map((tier) => ({
-    threshold: Number(tier.threshold ?? 1),
+    threshold: tier.threshold ?? 1,
     unitPrice: centsToYuan(tier.unitPriceCents),
   }));
   const priceCents =
@@ -79,34 +81,37 @@ export const mapProduct = (
       ? (rawTiers[rawTiers.length - 1]?.unitPriceCents ??
         rawTiers[0]?.unitPriceCents)
       : lot?.unitOrLotPriceCents;
-  const saleMode =
+  const saleMode: "PIECE" | "TAKE_ALL" | undefined =
     mode === "clearance"
-      ? (text(lot?.saleMode, "PIECE") as "PIECE" | "TAKE_ALL")
+      ? lot?.saleMode === "TAKE_ALL"
+        ? "TAKE_ALL"
+        : "PIECE"
       : undefined;
   const fallbackOnHand =
-    saleMode === "TAKE_ALL" ? 1 : Number(lot?.assets?.[0]?.quantity ?? 0);
+    saleMode === "TAKE_ALL" ? 1 : (lot?.assets?.[0]?.quantity ?? 0);
   const onHand = stockRestricted
     ? 0
     : inventory != null
-      ? Number(inventory.onHand ?? 0)
+      ? (inventory.onHand ?? 0)
       : fallbackOnHand;
-  const reserved = stockRestricted ? 0 : Number(inventory?.reserved ?? 0);
+  const reserved = stockRestricted ? 0 : (inventory?.reserved ?? 0);
   const specs =
     offer?.specs && typeof offer.specs === "object"
       ? Object.entries(offer.specs)
-          .map(([key, value]) => `${key}：${text(value)}`)
+          .map(([key, value]) => `${key}：${value ?? ""}`)
           .join(" · ")
       : "";
   const rawImages =
     mode === "wholesale" ? offer?.images : lot?.disclosure?.images;
   const firstImage =
-    Array.isArray(rawImages) && rawImages.length > 0 ? text(rawImages[0]) : "";
-  const listingId = text(listing.id);
-  const isPublished = text(listing.state) === "PUBLISHED" && merchantActive;
+    Array.isArray(rawImages) && rawImages.length > 0 ? (rawImages[0] ?? "") : "";
+  const listingId = listing.id ?? "";
+  const listingState = listing.state ?? "";
+  const isPublished = listingState === "PUBLISHED" && merchantActive;
   const notExpired =
     mode === "wholesale" ||
     !lot?.expiresAt ||
-    new Date(String(lot.expiresAt)).getTime() > Date.now();
+    new Date(lot.expiresAt).getTime() > Date.now();
   const cachedEvidenceUrl = firstImage
     ? getCachedEvidenceUrl(firstImage)
     : undefined;
@@ -114,32 +119,33 @@ export const mapProduct = (
     firstImage && listingId && isPublished && notExpired
       ? `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(firstImage)}`
       : cachedEvidenceUrl;
-  const rawUpdated = text(listing.publishedAt ?? detail?.updatedAt, "");
+  const rawUpdated = listing.publishedAt ?? detail?.updatedAt ?? "";
   const clearanceState =
     mode === "clearance"
       ? resolveClearanceLotState({
-          listingState: statusOf(text(listing.state)),
+          listingState: statusOf(listingState),
           effectiveState: listing._effectiveState,
           expired: listing._expired,
           expiresAt: lot?.expiresAt,
         })
       : null;
+  const targetOrListingId = listing.targetId ?? listingId;
   return {
-    id: text(listing.targetId, listing.id),
+    id: targetOrListingId,
     listingId,
-    stockId: text(listing.stockId, text(listing.targetId, listing.id)),
-    offerId: mode === "wholesale" ? text(detail?.id, listing.targetId) : undefined,
-    offerVersion: mode === "wholesale" ? Number(detail?.version ?? 0) : undefined,
-    listingVersion: Number(listing.version ?? 0),
-    contentVersion: Number(detail?.version ?? listing.contentVersion ?? 0),
-    inventoryVersion: Number(inventory?.version ?? 0),
-    title: text(detail?.title, "待补充商品标题"),
+    stockId: listing.stockId ?? targetOrListingId,
+    offerId: mode === "wholesale" ? (detail?.id ?? listing.targetId) : undefined,
+    offerVersion: mode === "wholesale" ? (detail?.version ?? 0) : undefined,
+    listingVersion: listing.version ?? 0,
+    contentVersion: detail?.version ?? listing.contentVersion ?? 0,
+    inventoryVersion: inventory?.version ?? 0,
+    title: detail?.title ?? "待补充商品标题",
     mode,
-    status: statusOf(text(listing.state)),
-    merchantId: text(listing.merchantId),
+    status: statusOf(listingState),
+    merchantId: listing.merchantId ?? "",
     merchantName,
     sellerType,
-    category: text(detail?.category, "GENERAL"),
+    category: detail?.category ?? "GENERAL",
     price: centsToYuan(priceCents),
     stock: stockRestricted ? 0 : Math.max(0, onHand - reserved),
     stockRestricted: stockRestricted || undefined,
@@ -150,77 +156,81 @@ export const mapProduct = (
         : mode !== "clearance",
     refundRestockQuota: stockRestricted
       ? undefined
-      : Number(inventory?.refundRestockQuota ?? 0),
-    sold: Number(inventory?.sold ?? 0),
+      : (inventory?.refundRestockQuota ?? 0),
+    sold: inventory?.sold ?? 0,
     updatedAt: rawUpdated ? formatShanghaiDateTime(rawUpdated) : "刚刚更新",
-    cover: firstChar(text(detail?.title, "品")),
+    cover: firstGlyph(detail?.title ?? "品"),
     accent: accentFor(scene, index),
     imageUrl,
     evidenceId: firstImage || undefined,
     condition:
       mode === "clearance"
-        ? text(lot?.disclosure?.condition, "待补充成色")
+        ? (lot?.disclosure?.condition ?? "待补充成色")
         : undefined,
     saleMode,
-    minOrderQty: mode === "wholesale" ? Number(offer?.minOrderQty ?? 0) : undefined,
-    purchaseStep: mode === "wholesale" ? Number(offer?.purchaseStep ?? 0) : undefined,
+    minOrderQty: mode === "wholesale" ? (offer?.minOrderQty ?? 0) : undefined,
+    purchaseStep: mode === "wholesale" ? (offer?.purchaseStep ?? 0) : undefined,
     skuCount: mode === "wholesale" ? 1 : undefined,
-    skuCode: mode === "wholesale" ? text(offer?.skuCode, "") : undefined,
+    skuCode: mode === "wholesale" ? (offer?.skuCode ?? "") : undefined,
     specs: mode === "wholesale" ? specs : undefined,
-    unit: mode === "wholesale" ? text(offer?.unit, "件") : undefined,
+    unit: mode === "wholesale" ? (offer?.unit ?? "件") : undefined,
     tiers: mode === "wholesale" ? tiers : undefined,
     quoteStatus:
-      text(listing.state) === "REJECTED"
+      listingState === "REJECTED"
         ? "ABNORMAL"
-        : text(listing.state) === "PENDING_REVIEW"
+        : listingState === "PENDING_REVIEW"
           ? "PENDING"
           : "NORMAL",
     stockSource: detail?.fulfillmentMode === "SUPPLIER_DROPSHIP" ? "DROPSHIP" : "SELF",
     fulfillmentMode: (detail?.fulfillmentMode === "SUPPLIER_DROPSHIP"
       ? "SUPPLIER_DROPSHIP"
       : "COMPANY_WAREHOUSE") as FulfillmentMode,
-    supplierId: text(detail?.supplierId) || undefined,
-    supplierSkuCode: text(detail?.supplierSkuCode) || undefined,
+    supplierId: detail?.supplierId || undefined,
+    supplierSkuCode: detail?.supplierSkuCode || undefined,
     supplierCostCents:
-      detail?.supplierCostCents != null ? Number(detail.supplierCostCents) : undefined,
+      detail?.supplierCostCents != null ? detail.supplierCostCents : undefined,
     deliveryMethods: Array.isArray(detail?.deliveryMethods)
-      ? (detail.deliveryMethods.filter(
-          (m: unknown) => m === "SHIP" || m === "PICKUP",
-        ) as DeliveryMethod[])
+      ? detail.deliveryMethods.filter(
+          (m): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
+        )
       : undefined,
     deliveryFeeCents:
-      detail?.deliveryFeeCents != null ? Number(detail.deliveryFeeCents) : undefined,
+      detail?.deliveryFeeCents != null ? detail.deliveryFeeCents : undefined,
     description:
-      mode === "wholesale" ? text(offer?.description) || undefined : undefined,
+      mode === "wholesale" ? offer?.description || undefined : undefined,
     images: Array.isArray(rawImages)
-      ? rawImages.map((img: unknown) => text(img)).filter(Boolean)
+      ? rawImages.filter((img): img is string => Boolean(img))
       : undefined,
     assets:
       mode === "clearance" && Array.isArray(lot?.assets)
         ? lot.assets.map((asset) => ({
-            assetRef: text(asset?.assetRef) || undefined,
-            name: text(asset?.name, "清仓物资"),
-            quantity: Number(asset?.quantity ?? 0),
-            unit: text(asset?.unit, "件"),
+            assetRef: asset?.assetRef || undefined,
+            name: asset?.name ?? "清仓物资",
+            quantity: asset?.quantity ?? 0,
+            unit: asset?.unit ?? "件",
           }))
         : undefined,
     defects:
-      mode === "clearance" ? text(lot?.disclosure?.defects) || undefined : undefined,
+      mode === "clearance" ? lot?.disclosure?.defects || undefined : undefined,
     publicLocation:
-      mode === "clearance" ? text(lot?.disclosure?.publicLocation) || undefined : undefined,
+      mode === "clearance"
+        ? lot?.disclosure?.publicLocation || undefined
+        : undefined,
     handoverTerms:
-      mode === "clearance" ? text(lot?.disclosure?.handoverTerms) || undefined : undefined,
+      mode === "clearance"
+        ? lot?.disclosure?.handoverTerms || undefined
+        : undefined,
     expiresAt:
       mode === "clearance" && lot?.expiresAt
-        ? formatShanghaiDateTime(text(lot.expiresAt))
+        ? formatShanghaiDateTime(lot.expiresAt)
         : undefined,
     expiresAtIso:
-      mode === "clearance" && lot?.expiresAt ? text(lot.expiresAt) : undefined,
+      mode === "clearance" && lot?.expiresAt ? lot.expiresAt : undefined,
     expired: clearanceState ? clearanceState.expired : false,
     effectiveState: clearanceState
       ? clearanceState.effectiveState
-      : statusOf(text(listing.state)),
-    reason: text(listing.reviewReason, "") || undefined,
+      : statusOf(listingState),
+    reason: listing.reviewReason || undefined,
   };
 };
 
@@ -231,26 +241,26 @@ export type CategoryOptionFallback = Partial<
 
 export function mapCategoryOption(
   code: string,
-  raw: Partial<CommandResponsesCategory> & { scenes?: unknown },
+  raw: Partial<CategoryResponseDTO>,
   fallback: CategoryOptionFallback,
 ): CategoryOption {
   return {
     code,
-    name: text(raw.name, fallback.name ?? code),
-    parentCode: text(raw.parentCode, fallback.parentCode ?? ""),
+    name: raw.name ?? fallback.name ?? code,
+    parentCode: raw.parentCode ?? fallback.parentCode ?? "",
     scenes: Array.isArray(raw.scenes)
       ? (raw.scenes as CategoryOption["scenes"])
       : fallback.scenes,
-    sortOrder: Number(raw.sortOrder ?? fallback.sortOrder ?? 10),
+    sortOrder: raw.sortOrder ?? fallback.sortOrder ?? 10,
     enabled: raw.enabled != null ? Boolean(raw.enabled) : fallback.enabled,
-    version: Number(raw.version ?? 0),
+    version: raw.version ?? 0,
   };
 }
 
 export function mapResolvedListingProduct(options: {
   listing: EnrichedLISTINGSStaff;
-  detail: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
-  inventory: CommandResponsesInventoryItem | null | undefined;
+  detail: ClearanceLotResponseDTO | WholesaleOfferResponseDTO;
+  inventory: InventoryItemResponseDTO | null | undefined;
   index: number;
   canReadInventory: boolean;
   names: ReadonlyMap<string, string>;
@@ -267,10 +277,10 @@ export function mapResolvedListingProduct(options: {
     activeFlags,
     sellerTypes,
   } = options;
-  const mId = text(listing.merchantId);
+  const mId = listing.merchantId ?? "";
   const enriched = "_detail" in listing;
   const resolvedName = enriched
-    ? text(listing._merchantName).trim() || names.get(mId) || "入驻商家"
+    ? (listing._merchantName ?? "").trim() || names.get(mId) || "入驻商家"
     : (names.get(mId) ?? "入驻商家");
   const resolvedSellerType =
     (enriched ? normalizeSellerType(listing._sellerType) : undefined) ??
@@ -328,7 +338,7 @@ export function applyListingStatusToProduct(
 export function applyAdjustedInventoryToProduct(
   product: Product,
   signedDelta: number,
-  raw: CommandResponsesInventoryItem | null | undefined,
+  raw: InventoryItemResponseDTO | null | undefined,
 ): Product {
   const onHand = Number(raw?.onHand ?? product.stock + signedDelta);
   const reserved = Number(raw?.reserved ?? 0);

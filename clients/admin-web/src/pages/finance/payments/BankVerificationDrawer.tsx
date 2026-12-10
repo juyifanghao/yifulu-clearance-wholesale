@@ -15,7 +15,7 @@ import { CopyId } from "../../../components/ui";
 import { formatPayeeAccount } from "../../../constants/domainLabels";
 import { resolveFinanceMerchantName } from "../../../domain/financeMerchant";
 import { formatMoneyFromCents } from "../../../domain/money";
-import type { CommandsBankVerify } from "../../../generated/contracts";
+import type { BankVerifyRequestDTO } from "../../../generated/contracts";
 import {
   BANK_REJECT_PRESETS,
   EMPTY_BANK_VERIFICATION_DRAFT,
@@ -38,7 +38,7 @@ export function BankVerificationDrawer({
   submitError: string;
   onClose: () => void;
   onSubmitVerify: (
-    payload: CommandsBankVerify,
+    payload: BankVerifyRequestDTO,
     target: BankVerificationTarget,
   ) => void;
 }) {

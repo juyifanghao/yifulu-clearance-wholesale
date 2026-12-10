@@ -1,14 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type {
+  CategoryResponseDTO,
+  ClearanceLotResponseDTO,
   CommandPayloads,
-  CommandResponsesCategory,
-  CommandResponsesClearanceLot,
-  CommandResponsesInventoryItem,
-  CommandResponsesWholesaleOffer,
   EnrichedLISTINGSStaff,
+  InventoryItemResponseDTO,
+  WholesaleOfferResponseDTO,
 } from "../../generated/contracts";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
-import { text } from "../../services/apiMappers";
 import {
   applyAdjustedInventoryToProduct,
   applyListingStatusToProduct,
@@ -39,34 +38,34 @@ export async function fetchScopedProductsPage(
   });
 
   const unlabeledMerchantIds = page.items
-    .filter((it) => !("_merchantName" in it) || !text(it._merchantName))
-    .map((it) => text(it.merchantId));
+    .filter((it) => !("_merchantName" in it) || !it._merchantName)
+    .map((it) => it.merchantId ?? "");
   const { names, activeFlags, sellerTypes } = await resolveMerchantLookupMaps({
     merchants, unlabeledMerchantIds, surface: scope, signal,
   });
 
   const mapped = await Promise.all(
     page.items.map(async (listing, index) => {
-      let detail: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer | null | undefined;
-      let inventory: CommandResponsesInventoryItem | null | undefined;
+      let detail: ClearanceLotResponseDTO | WholesaleOfferResponseDTO | null | undefined;
+      let inventory: InventoryItemResponseDTO | null | undefined;
       if ("_detail" in listing) {
         detail = listing._detail;
         inventory = canReadInventory ? listing._inventory : null;
       } else {
-        const kind = text(listing.scene) === "WHOLESALE" ? "offers" : "lots";
-        const targetId = text(listing.targetId);
-        const stockId = text(listing.stockId, targetId);
+        const kind = listing.scene === "WHOLESALE" ? "offers" : "lots";
+        const targetId = listing.targetId ?? "";
+        const stockId = listing.stockId ?? targetId;
         const detailUrl = `/api/resources/${kind}/${encodeURIComponent(targetId)}`;
         const stockUrl = `/api/resources/inventory/${encodeURIComponent(stockId)}`;
         [detail, inventory] = await Promise.all([
           httpClient
-            .request<CommandResponsesClearanceLot | CommandResponsesWholesaleOffer>(
+            .request<ClearanceLotResponseDTO | WholesaleOfferResponseDTO>(
               detailUrl, { signal }, { surface: scope },
             )
             .catch(() => undefined),
           canReadInventory
             ? httpClient
-                .request<CommandResponsesInventoryItem>(stockUrl, { signal }, { surface: scope })
+                .request<InventoryItemResponseDTO>(stockUrl, { signal }, { surface: scope })
                 .catch(() => undefined)
             : Promise.resolve(undefined),
         ]);
@@ -87,15 +86,15 @@ export async function fetchScopedProductsPage(
 export async function fetchAllPlatformCategories(signal?: AbortSignal): Promise<CategoryOption[]> {
   const [publicItems, persistedPage] = await Promise.all([
     httpClient
-      .request<Array<CommandResponsesCategory & Pick<CategoryOption, "scenes">>>(
+      .request<Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>>(
         "/api/categories", { signal }, { surface: "platform" },
       )
       .catch(() => [] as CategoryOption[]),
     httpClient
-      .queryPage<CommandResponsesCategory>({
+      .queryPage<CategoryResponseDTO>({
         view: "categories", scope: "platform", surface: "platform", signal,
       })
-      .catch(() => ({ items: [] as CommandResponsesCategory[], nextCursor: null })),
+      .catch(() => ({ items: [] as CategoryResponseDTO[], nextCursor: null })),
   ]);
 
   const byCode = new Map<string, CategoryOption>();
@@ -108,7 +107,7 @@ export async function fetchAllPlatformCategories(signal?: AbortSignal): Promise<
     byCode.set(item.code, mapCategoryOption(item.code, item, fallback));
   }
   for (const raw of persistedPage.items) {
-    const code = text(raw.code);
+    const code = raw.code ?? "";
     if (!code) continue;
     byCode.set(code, mapCategoryOption(code, raw, { scenes: [], enabled: false }));
   }
@@ -279,10 +278,10 @@ export function useSaveCategoryMutation(
 ) {
   return useCommandMutation<CommandPayloads["category.save"], CategoryOption>({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<"category.save", CommandResponsesCategory>(
+      const raw = await httpClient.command(
         "category.save", payload, { surface: "platform" },
       );
-      return mapCategoryOption(text(raw.code, payload.code), raw, payload);
+      return mapCategoryOption(raw.code || payload.code, raw, payload);
     },
     invalidateKeys: [
       platformQueryKeys.categoriesPrefix(userId),
@@ -319,7 +318,7 @@ export function useAdjustInventoryMutation(
         expectedVersion: product.inventoryVersion ?? 0,
         reason: trimmed,
       };
-      const raw = await httpClient.command<"inventory.adjust", CommandResponsesInventoryItem>(
+      const raw = await httpClient.command(
         "inventory.adjust", payload, { surface: scope },
       );
       return applyAdjustedInventoryToProduct(product, signedDelta, raw);

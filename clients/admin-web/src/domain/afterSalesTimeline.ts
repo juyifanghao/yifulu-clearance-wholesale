@@ -1,3 +1,15 @@
+import type {
+  AfterSalesCaseResponseDTO,
+  AllocationResponseDTO,
+  EnrichedAFTER_SALESStaff,
+  FinanceOrderResponseDTO,
+  TradeOrderResponseDTO,
+} from "../generated/contracts";
+import type { AfterSalesItem } from "../types";
+import { formatBuyerContact, shortCode } from "../utils/format";
+import { formatShanghaiDateTime } from "./dateTime";
+import { centsToYuan } from "./money";
+
 export type TimelineSurface = "buyer" | "merchant" | "platform";
 
 export type AfterSalesTimelineAction =
@@ -159,4 +171,76 @@ export function deriveReturnShipmentDeadlineIso(
     return null;
   }
   return new Date(parsedMs + SEVEN_DAYS_MS).toISOString();
+}
+
+function sumAllocationTotalCents(
+  allocation: AllocationResponseDTO | null | undefined,
+): number {
+  if (!allocation) return 0;
+  const lineSum = allocation.cents
+    ? Object.values(allocation.cents).reduce<number>(
+        (sum, val) => sum + (val ?? 0),
+        0,
+      )
+    : 0;
+  return lineSum + (allocation.freightCents ?? 0);
+}
+
+export function formatAfterSalesSummary(
+  raw: EnrichedAFTER_SALESStaff | AfterSalesCaseResponseDTO,
+  order?: FinanceOrderResponseDTO | TradeOrderResponseDTO | null,
+): AfterSalesItem {
+  const resolvedOrder = order ?? ("_order" in raw ? raw._order : undefined);
+  const state = raw.state ?? "";
+  const status: AfterSalesItem["status"] =
+    state === "APPLIED"
+      ? "待处理"
+      : state === "DISPUTED"
+        ? "平台介入"
+        : state === "REFUNDED" || state === "CLOSED"
+          ? "已处理"
+          : "处理中";
+  const lines = Array.isArray(resolvedOrder?.lines) ? resolvedOrder.lines : [];
+  const totalCents = sumAllocationTotalCents(raw.allocation);
+  const timeline = Array.isArray(raw.timeline)
+    ? raw.timeline.map((entry) => ({
+        occurredAt: formatShanghaiDateTime(entry.occurredAt ?? "", true),
+        actorId: entry.actorId ?? "",
+        actorRole: entry.actorRole ?? "",
+        action: entry.action ?? "",
+        targetState: entry.targetState ?? "",
+        note: entry.note ?? "",
+      }))
+    : [];
+  const ownerId = raw.ownerId ?? "";
+  const fallbackBuyer = ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户";
+  const buyerLabel = resolvedOrder?.delivery
+    ? formatBuyerContact(
+        resolvedOrder.delivery.receiver ?? "",
+        resolvedOrder.delivery.phone ?? "",
+        fallbackBuyer,
+      )
+    : fallbackBuyer;
+  return {
+    id: raw.id ?? "",
+    order: raw.orderId ?? "",
+    buyer: buyerLabel,
+    item:
+      lines
+        .map((line) => `${line.title ?? "订单商品"} × ${line.quantity ?? 0}`)
+        .join("、") || "订单商品",
+    reason: raw.reason ?? "售后申请",
+    status,
+    time: raw.createdAt ? formatShanghaiDateTime(raw.createdAt) : "—",
+    rawState: state,
+    type: raw.type ?? "",
+    merchantId: raw.merchantId ?? "",
+    ownerId,
+    amount: totalCents > 0 ? centsToYuan(totalCents) : undefined,
+    decisionReason: raw.decisionReason ?? "",
+    returnCarrier: raw.returnCarrier ?? "",
+    returnTracking: raw.returnTracking ?? "",
+    evidenceIds: Array.isArray(raw.evidenceIds) ? [...raw.evidenceIds] : [],
+    timeline,
+  };
 }

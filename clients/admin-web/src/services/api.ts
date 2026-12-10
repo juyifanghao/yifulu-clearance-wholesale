@@ -7,16 +7,9 @@ import {
   getSessionEpoch,
   registerSessionResetListener,
   unwrap,
-  type Page,
-  type QueryOptions,
 } from "./apiCore";
-import { mapAfterSales } from "./apiMappers";
-import { platformCommandMethods } from "./platformCommands";
-import { platformOpsReadMethods } from "./platformOpsReads";
-import { platformReadMethods } from "./platformReads";
 
 export { getSessionEpoch, registerSessionResetListener };
-export type { Page, QueryOptions };
 
 export const api = {
   ...apiCoreMethods,
@@ -38,8 +31,4 @@ export const api = {
     }
     return unwrap<HealthStatus>(response, reqEpoch);
   },
-  ...platformReadMethods,
-  ...platformOpsReadMethods,
-  ...platformCommandMethods,
-  mapAfterSalesRecord: mapAfterSales,
 };

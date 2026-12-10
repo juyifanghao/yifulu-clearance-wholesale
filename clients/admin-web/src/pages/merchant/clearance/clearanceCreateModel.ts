@@ -1,7 +1,7 @@
 import { formatDateTimeInput } from "../../../domain/dateTime";
 import { parseYuanToCents } from "../../../domain/money";
 import type {
-  ClearanceLotAssetLine,
+  AssetLineRequestDTO,
   CommandPayloads,
   DeliveryMethod,
   FulfillmentMode,
@@ -163,7 +163,7 @@ export function validateClearanceCreateForm(args: {
     return { ok: false, error: "请至少上传 1 张清仓实物照片" };
   }
 
-  let assetsPayload: ClearanceLotAssetLine[] = [];
+  let assetsPayload: AssetLineRequestDTO[] = [];
   if (form.saleMode === "PIECE") {
     const stockQty = Number(form.initialStock);
     if (!Number.isInteger(stockQty) || stockQty < 1) {

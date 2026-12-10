@@ -181,9 +181,9 @@ test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC times
     }
   });
 
-  const apiSource = new URL("../src/services/api.ts", import.meta.url);
+  const platformMerchantsSource = new URL("../src/queries/platform/platformMerchantsQueries.ts", import.meta.url);
   const merchantQueriesSource = new URL("../src/queries/merchantQueries.ts", import.meta.url);
-  const { api } = (await runnerImport(fileURLToPath(apiSource), { configFile: false })).module;
+  const { fetchPlatformMerchantsPage } = (await runnerImport(fileURLToPath(platformMerchantsSource), { configFile: false })).module;
   const { fetchMerchantWholesaleCatalogPage } = (await runnerImport(fileURLToPath(merchantQueriesSource), { configFile: false })).module;
 
   const fetchMock = t.mock.method(globalThis, "fetch", async url => {
@@ -266,7 +266,7 @@ test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC times
     throw new Error(`Unexpected fetch: ${href}`);
   });
 
-  const merchantsPage = await api.loadMerchantsPage("platform");
+  const merchantsPage = await fetchPlatformMerchantsPage({});
   assert.equal(merchantsPage.items.length, 1);
   assert.equal(merchantsPage.items[0].joinedAt, "2026-12-02");
 
