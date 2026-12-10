@@ -3,9 +3,15 @@ import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
 } from "../../../domain/listingAvailability";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_GHOST,
+  SF_BTN_PRIMARY,
+  SF_INPUT,
+  StorefrontDialog,
+} from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import { formatYuan, snapQuantity } from "../storefrontFormat";
-import { SfIcon } from "../StorefrontIcons";
 import type { BuyerInquirySubTab, CatalogDetail } from "../storefrontTypes";
 import { defaultVisitDate } from "./productDetailMatrix";
 
@@ -105,17 +111,6 @@ export function ProductInquiryDrawer({
       setDrawerError("");
     }
   }, [openToken]);
-
-  useEffect(() => {
-    if (hidden || mode === "none") return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        closeDrawer();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [hidden, mode, closeDrawer]);
 
   const clearanceUnavailable =
     detail.scene === "CLEARANCE" && detail.available <= 0;
@@ -245,204 +240,205 @@ export function ProductInquiryDrawer({
 
   if (mode === "bid" && detail.negotiable) {
     return (
-      <div className="sf-modal-backdrop" onClick={closeDrawer}>
-        <div
-          className="sf-compact-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="在线议价"
-          onClick={(e) => e.stopPropagation()}
+      <StorefrontDialog
+        open
+        onClose={closeDrawer}
+        ariaLabel="在线议价"
+        title="在线出价议价"
+        closeLabel="关闭议价窗口"
+        maxWidthClass="max-w-lg"
+      >
+        <form
+          className="space-y-4 overflow-y-auto p-5"
+          onSubmit={(e) => void submitBid(e)}
         >
-          <div className="sf-compact-modal-head">
-            <h3>在线出价议价</h3>
+          <div className="rounded-xl border border-line bg-canvas-subtle p-3">
+            <b className="block text-console font-bold text-ink-storefront">
+              {detail.title}
+            </b>
+            <small className="mt-0.5 block text-caption text-ink-muted">
+              当前挂牌价 ¥{formatYuan(estTotalCents)} · 数量{" "}
+              {isTakeAll ? "1 整批" : `${safeQty} ${unit}`}
+            </small>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              意向目标总价（元，选填）
+            </span>
+            <input
+              type="number"
+              min="1"
+              step="0.01"
+              value={bidPriceYuan}
+              onChange={(e) => setBidPriceYuan(e.target.value)}
+              className={SF_INPUT}
+              placeholder={`挂牌价 ¥${formatYuan(estTotalCents)}`}
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="flex items-center justify-between text-dense font-medium text-ink-secondary">
+              <span>采购与提货说明</span>
+              <small className="text-caption text-ink-muted">
+                {bidNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
+              </small>
+            </span>
+            <input
+              type="text"
+              maxLength={MAX_INQUIRY_NOTE_LENGTH}
+              value={bidNote}
+              onChange={(e) => setBidNote(e.target.value)}
+              className={SF_INPUT}
+              placeholder="如：本周可安排车辆自提，诚意求整批底价"
+            />
+          </label>
+
+          {drawerError && (
+            <div className={SF_ALERT_ERROR} role="alert">
+              {drawerError}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
             <button
               type="button"
-              className="sf-modal-close"
-              onClick={closeDrawer}
-              aria-label="关闭议价窗口"
+              className="text-dense font-semibold text-brand-storefront hover:underline"
+              onClick={() => {
+                onClose();
+                onOpenMyQuotes("quotes");
+              }}
             >
-              <SfIcon name="close" size={18} />
+              查看我的议价单 &gt;
             </button>
-          </div>
-          <form className="sf-compact-modal-body" onSubmit={submitBid}>
-            <div className="sf-drawer-item-brief">
-              <b>{detail.title}</b>
-              <small>
-                当前挂牌价 ¥{formatYuan(estTotalCents)} · 数量{" "}
-                {isTakeAll ? "1 整批" : `${safeQty} ${unit}`}
-              </small>
-            </div>
-
-            <label className="sf-block-field">
-              <span>意向目标总价（元，选填）</span>
-              <input
-                type="number"
-                min="1"
-                step="0.01"
-                value={bidPriceYuan}
-                onChange={(e) => setBidPriceYuan(e.target.value)}
-                placeholder={`挂牌价 ¥${formatYuan(estTotalCents)}`}
-              />
-            </label>
-
-            <label className="sf-block-field">
-              <span className="sf-field-label-row">
-                <span>采购与提货说明</span>
-                <small className="sf-char-counter">
-                  {bidNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
-                </small>
-              </span>
-              <input
-                type="text"
-                maxLength={MAX_INQUIRY_NOTE_LENGTH}
-                value={bidNote}
-                onChange={(e) => setBidNote(e.target.value)}
-                placeholder="如：本周可安排车辆自提，诚意求整批底价"
-              />
-            </label>
-
-            {drawerError && (
-              <div className="sf-inline-alert">{drawerError}</div>
-            )}
-
-            <div className="sf-compact-modal-foot sf-compact-foot-between">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="sf-link-btn"
-                onClick={() => {
-                  onClose();
-                  onOpenMyQuotes("quotes");
-                }}
+                className={SF_BTN_GHOST}
+                onClick={closeDrawer}
               >
-                查看我的议价单 &gt;
+                取消
               </button>
-              <div className="sf-foot-btn-pair">
-                <button
-                  type="button"
-                  className="sf-btn sf-btn-ghost"
-                  onClick={closeDrawer}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="sf-btn sf-btn-primary"
-                  disabled={submittingAction}
-                >
-                  {submittingAction ? "正在提交…" : "提交议价申请"}
-                </button>
-              </div>
+              <button
+                type="submit"
+                className={SF_BTN_PRIMARY}
+                disabled={submittingAction}
+              >
+                {submittingAction ? "正在提交…" : "提交议价申请"}
+              </button>
             </div>
-          </form>
-        </div>
-      </div>
+          </div>
+        </form>
+      </StorefrontDialog>
     );
   }
 
   if (mode === "visit") {
     return (
-      <div className="sf-modal-backdrop" onClick={closeDrawer}>
-        <div
-          className="sf-compact-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="预约看货"
-          onClick={(e) => e.stopPropagation()}
+      <StorefrontDialog
+        open
+        onClose={closeDrawer}
+        ariaLabel="预约看货"
+        title="预约现场看货"
+        closeLabel="关闭预约看货窗口"
+        maxWidthClass="max-w-lg"
+      >
+        <form
+          className="space-y-4 overflow-y-auto p-5"
+          onSubmit={(e) => void submitVisit(e)}
         >
-          <div className="sf-compact-modal-head">
-            <h3>预约现场看货</h3>
-            <button
-              type="button"
-              className="sf-modal-close"
-              onClick={closeDrawer}
-              aria-label="关闭预约看货窗口"
-            >
-              <SfIcon name="close" size={18} />
-            </button>
+          <div className="rounded-xl border border-line bg-canvas-subtle p-3">
+            <b className="block text-console font-bold text-ink-storefront">
+              免费预约到仓验货，满意再下单
+            </b>
+            <small className="mt-0.5 block text-caption text-ink-muted">
+              看货地址：
+              {detail.disclosure?.publicLocation ||
+                detail.merchantName + " 现货仓库"}
+            </small>
           </div>
-          <form className="sf-compact-modal-body" onSubmit={submitVisit}>
-            <div className="sf-drawer-item-brief">
-              <b>免费预约到仓验货，满意再下单</b>
-              <small>
-                看货地址：
-                {detail.disclosure?.publicLocation ||
-                  detail.merchantName + " 现货仓库"}
-              </small>
-            </div>
 
-            <div className="sf-form-row-2">
-              <label className="sf-block-field">
-                <span>预约日期 *</span>
-                <input
-                  type="date"
-                  min={todayIsoDate}
-                  value={visitDate}
-                  onChange={(e) => setVisitDate(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="sf-block-field">
-                <span>预计到场时间 *</span>
-                <input
-                  type="time"
-                  value={visitTime}
-                  onChange={(e) => setVisitTime(e.target.value)}
-                  required
-                />
-              </label>
-            </div>
-
-            <label className="sf-block-field">
-              <span className="sf-field-label-row">
-                <span>到场人数与验货需求</span>
-                <small className="sf-char-counter">
-                  {visitNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
-                </small>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                预约日期 *
               </span>
               <input
-                type="text"
-                maxLength={MAX_INQUIRY_NOTE_LENGTH}
-                value={visitNote}
-                onChange={(e) => setVisitNote(e.target.value)}
-                placeholder="如：2人到场核点层板数量与设备通电状态"
+                type="date"
+                min={todayIsoDate}
+                value={visitDate}
+                onChange={(e) => setVisitDate(e.target.value)}
+                className={SF_INPUT}
+                required
               />
             </label>
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                预计到场时间 *
+              </span>
+              <input
+                type="time"
+                value={visitTime}
+                onChange={(e) => setVisitTime(e.target.value)}
+                className={SF_INPUT}
+                required
+              />
+            </label>
+          </div>
 
-            {drawerError && (
-              <div className="sf-inline-alert">{drawerError}</div>
-            )}
+          <label className="block space-y-1">
+            <span className="flex items-center justify-between text-dense font-medium text-ink-secondary">
+              <span>到场人数与验货需求</span>
+              <small className="text-caption text-ink-muted">
+                {visitNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
+              </small>
+            </span>
+            <input
+              type="text"
+              maxLength={MAX_INQUIRY_NOTE_LENGTH}
+              value={visitNote}
+              onChange={(e) => setVisitNote(e.target.value)}
+              className={SF_INPUT}
+              placeholder="如：2人到场核点层板数量与设备通电状态"
+            />
+          </label>
 
-            <div className="sf-compact-modal-foot sf-compact-foot-between">
+          {drawerError && (
+            <div className={SF_ALERT_ERROR} role="alert">
+              {drawerError}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <button
+              type="button"
+              className="text-dense font-semibold text-brand-storefront hover:underline"
+              onClick={() => {
+                onClose();
+                onOpenMyQuotes("appointments");
+              }}
+            >
+              查看预约看货记录 &gt;
+            </button>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="sf-link-btn"
-                onClick={() => {
-                  onClose();
-                  onOpenMyQuotes("appointments");
-                }}
+                className={SF_BTN_GHOST}
+                onClick={closeDrawer}
               >
-                查看预约看货记录 &gt;
+                取消
               </button>
-              <div className="sf-foot-btn-pair">
-                <button
-                  type="button"
-                  className="sf-btn sf-btn-ghost"
-                  onClick={closeDrawer}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="sf-btn sf-btn-primary"
-                  disabled={submittingAction}
-                >
-                  {submittingAction ? "正在预约…" : "确认预约看货"}
-                </button>
-              </div>
+              <button
+                type="submit"
+                className={SF_BTN_PRIMARY}
+                disabled={submittingAction}
+              >
+                {submittingAction ? "正在预约…" : "确认预约看货"}
+              </button>
             </div>
-          </form>
-        </div>
-      </div>
+          </div>
+        </form>
+      </StorefrontDialog>
     );
   }
 

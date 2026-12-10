@@ -1,8 +1,13 @@
-import type { CatalogItem } from "../storefrontTypes";
+import {
+  SF_BTN_OUTLINE,
+  SF_BTN_PRIMARY,
+  SF_CONTAINER,
+  SF_STATE_BOX,
+} from "../StorefrontPrimitives";
 import { ProductGridSkeleton } from "../StorefrontWidgets";
+import type { CatalogItem } from "../storefrontTypes";
 import { ProductCardGrid } from "./ProductCardGrid";
 
-/** 在售货源列表容器：统一承接骨架屏加载态、错误重试态、空筛选态与商品卡片网格。 */
 export function CatalogResultsSection({
   filteredItems,
   multiSkuKeys,
@@ -25,28 +30,30 @@ export function CatalogResultsSection({
   onRetry: () => void;
 }) {
   return (
-    <section className="sf-container sf-catalog-section" aria-label="在售货源列表">
+    <section className={SF_CONTAINER} aria-label="在售货源列表">
       {loading ? (
         <ProductGridSkeleton count={10} />
       ) : error ? (
-        <div className="sf-state-box sf-state-error">
-          <h3>货源目录暂时未能加载</h3>
-          <p>{error}</p>
-          <button
-            type="button"
-            className="sf-btn sf-btn-primary"
-            onClick={onRetry}
-          >
+        <div className={`${SF_STATE_BOX} border-red-200`}>
+          <h3 className="text-base font-bold text-ink-storefront">
+            货源目录暂时未能加载
+          </h3>
+          <p className="text-console text-status-danger">{error}</p>
+          <button type="button" className={SF_BTN_PRIMARY} onClick={onRetry}>
             重新加载
           </button>
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="sf-state-box">
-          <h3>未找到符合筛选条件的货源</h3>
-          <p>建议尝试放宽类目、切换交易频道或清空搜索关键词</p>
+        <div className={SF_STATE_BOX}>
+          <h3 className="text-base font-bold text-ink-storefront">
+            未找到符合筛选条件的货源
+          </h3>
+          <p className="text-console text-ink-muted">
+            建议尝试放宽类目、切换交易频道或清空搜索关键词
+          </p>
           <button
             type="button"
-            className="sf-btn sf-btn-outline"
+            className={SF_BTN_OUTLINE}
             onClick={onResetFilters}
           >
             清空筛选查看全部

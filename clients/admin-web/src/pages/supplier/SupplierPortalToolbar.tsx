@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { DownloadOutlined, LogoutOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Select, Space } from "antd";
 import type { FulfillmentDispatchItem, SupplierShipmentItem, Workspace } from "../../types";
-import type { QueryErrorInfo } from "../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import type { PortalViewState } from "./supplierPortalModel";
 
 const WORKSPACE_LABELS: Readonly<Record<Workspace, string>> = {

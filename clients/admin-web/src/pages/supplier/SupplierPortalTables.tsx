@@ -19,7 +19,7 @@ import { CopyId, formatBuyerContact } from "../../components/ui";
 import { formatShanghaiDateTime } from "../../domain/dateTime";
 import type { ReadResponsesTrackingResult } from "../../generated/contracts";
 import type { FulfillmentDispatchItem, SupplierShipmentItem } from "../../types";
-import type { QueryErrorInfo } from "../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import { dispatchQuantity } from "../../constants/trackingSources";
 import type { DispatchFilter, PortalTab, PortalViewState } from "./supplierPortalModel";
 

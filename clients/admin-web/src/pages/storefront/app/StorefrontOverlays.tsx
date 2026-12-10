@@ -1,11 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useRef } from "react";
 import type { LiveUser, ToastMessage } from "../../../types";
-import type { StorefrontCapabilities } from "./storefrontCatalogRules";
 import type {
   BuyerOrder,
   CartView,
   CheckoutSelection,
 } from "../storefrontTypes";
+import type { StorefrontCapabilities } from "./storefrontCatalogRules";
 
 const CartDrawer = lazy(() =>
   import("../CartDrawer").then((m) => ({ default: m.CartDrawer })),
@@ -14,10 +14,14 @@ const CheckoutModal = lazy(() =>
   import("../CheckoutModal").then((m) => ({ default: m.CheckoutModal })),
 );
 const StorefrontAuthModal = lazy(() =>
-  import("../../Buyer").then((m) => ({ default: m.StorefrontAuthModal })),
+  import("../modals/StorefrontAuthModal").then((m) => ({
+    default: m.StorefrontAuthModal,
+  })),
 );
 const StorefrontOpenShopModal = lazy(() =>
-  import("../../Buyer").then((m) => ({ default: m.StorefrontOpenShopModal })),
+  import("../modals/StorefrontOpenShopModal").then((m) => ({
+    default: m.StorefrontOpenShopModal,
+  })),
 );
 
 export interface StorefrontCheckoutState {
@@ -101,44 +105,6 @@ export function StorefrontOverlays({
     checkoutBusyRef.current = busy;
   }, []);
 
-  // Global Escape key handler to close topmost active modal/drawer
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (authModal.open) {
-        onCloseAuthModal();
-        return;
-      }
-      if (openShopModal) {
-        onCloseOpenShopModal();
-        return;
-      }
-      if (checkoutState) {
-        if (checkoutBusyRef.current) {
-          onNotify("请求正在处理中，请稍候", "info");
-          return;
-        }
-        onCloseCheckout();
-        return;
-      }
-      if (cartOpen) {
-        onCloseCart();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    authModal.open,
-    cartOpen,
-    checkoutState,
-    onCloseAuthModal,
-    onCloseCart,
-    onCloseCheckout,
-    onCloseOpenShopModal,
-    onNotify,
-    openShopModal,
-  ]);
-
   return (
     <>
       {cartOpen && (
@@ -154,7 +120,9 @@ export function StorefrontOverlays({
             onReloadCart={onReloadCart}
             onOpenShop={onOpenShopFromCart}
             onOpenProductById={onOpenProductById}
-            onCheckoutGroup={(_merchantId, selections) => onCheckoutGroup(selections)}
+            onCheckoutGroup={(_merchantId, selections) =>
+              onCheckoutGroup(selections)
+            }
             onOpenAuth={onOpenAuthFromCart}
             onNotify={onNotify}
           />

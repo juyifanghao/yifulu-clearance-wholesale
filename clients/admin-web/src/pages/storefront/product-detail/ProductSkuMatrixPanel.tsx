@@ -1,4 +1,4 @@
-import type { CatalogDetail, SiblingSkuItem } from "../storefrontTypes";
+import { SF_ALERT_NOTICE } from "../StorefrontPrimitives";
 import {
   formatTierColumns,
   formatYuan,
@@ -6,6 +6,7 @@ import {
   matchWholesaleTier,
   snapQuantity,
 } from "../storefrontFormat";
+import type { CatalogDetail, SiblingSkuItem } from "../storefrontTypes";
 import { isWholesaleSkuPurchasable, skuLabelOf } from "./productDetailMatrix";
 
 interface ProductSkuMatrixPanelProps {
@@ -37,27 +38,27 @@ export function ProductSkuMatrixPanel({
   onBlurSku,
 }: ProductSkuMatrixPanelProps) {
   return (
-    <div className="sf-sku-matrix-box">
-      <div className="sf-sku-matrix-head">
+    <div className="overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line bg-canvas-subtle px-3.5 py-2 text-dense font-bold text-ink-storefront">
         <b>选择规格（{siblings.length} 款）</b>
       </div>
       {siblingNotice && (
-        <div className="sf-inline-notice" role="status">
+        <div className={`m-2.5 ${SF_ALERT_NOTICE}`} role="status">
           {siblingNotice}
         </div>
       )}
-      <div className="sf-sku-matrix-scroll">
-        <table className="sf-sku-matrix-table">
-          <thead>
+      <div className="max-h-80 overflow-x-auto overflow-y-auto">
+        <table className="w-full border-collapse text-left text-dense">
+          <thead className="sticky top-0 z-10 border-b border-line bg-canvas-subtle text-caption font-semibold text-ink-muted">
             <tr>
-              <th>规格型号</th>
-              <th>阶梯批价</th>
-              <th>起批 / 步长</th>
-              <th>现货库存</th>
-              <th>采购数量</th>
+              <th className="px-3 py-2">规格型号</th>
+              <th className="px-3 py-2">阶梯批价</th>
+              <th className="px-3 py-2">起批 / 步长</th>
+              <th className="px-3 py-2">现货库存</th>
+              <th className="px-3 py-2 text-right">采购数量</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="divide-y divide-line">
             {siblings.map((sku) => {
               const isDelisted = Boolean(delistedSiblingIds?.has(sku.listingId));
               const purchasable = isWholesaleSkuPurchasable(
@@ -86,21 +87,35 @@ export function ProductSkuMatrixPanel({
               return (
                 <tr
                   key={sku.listingId}
-                  className={`${rawQty > 0 ? "is-selected-row" : ""} ${sku.listingId === activeId ? "is-viewing-row" : ""}`}
+                  className={`transition-colors ${
+                    rawQty > 0
+                      ? "bg-brand-storefront-soft/45"
+                      : sku.listingId === activeId
+                        ? "bg-canvas-subtle/70"
+                        : "hover:bg-canvas-subtle/40"
+                  }`}
                 >
-                  <td>
+                  <td className="px-3 py-2.5 align-middle">
                     <button
                       type="button"
-                      className="sf-sku-row-name"
+                      className="inline-flex items-center gap-1.5 text-left font-semibold text-ink-storefront hover:text-brand-storefront disabled:cursor-not-allowed disabled:opacity-50"
                       disabled={isDelisted}
                       onClick={() => onSelectActiveSku(sku.listingId)}
                     >
                       <b>{skuLabelOf(sku)}</b>
-                      {sku.listingId === activeId && <em>当前</em>}
+                      {sku.listingId === activeId && (
+                        <em className="rounded bg-brand-storefront-soft px-1.5 py-0.5 text-2xs font-bold not-italic text-brand-storefront">
+                          当前
+                        </em>
+                      )}
                     </button>
-                    <div className="sf-sku-fulfill-row">
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`sf-sku-fulfill-badge ${sku.fulfillmentMode === "SUPPLIER_DROPSHIP" ? "is-dropship" : "is-warehouse"}`}
+                        className={`rounded px-1.5 py-0.5 text-2xs font-semibold ${
+                          sku.fulfillmentMode === "SUPPLIER_DROPSHIP"
+                            ? "bg-purple-50 text-status-purple"
+                            : "bg-status-info-soft text-status-info"
+                        }`}
                       >
                         {
                           fulfillmentModeInfo(
@@ -108,7 +123,7 @@ export function ProductSkuMatrixPanel({
                           ).badge
                         }
                       </span>
-                      <small className="sf-sku-fee-note">
+                      <small className="text-2xs text-ink-muted">
                         {(sku.deliveryFeeCents ??
                           detail.deliveryFeeCents ??
                           0) > 0
@@ -117,19 +132,24 @@ export function ProductSkuMatrixPanel({
                       </small>
                     </div>
                   </td>
-                  <td>
-                    <div className="sf-sku-row-tiers">
-                      <b className="sf-sku-active-price">
+
+                  <td className="px-3 py-2.5 align-middle">
+                    <div className="space-y-1">
+                      <b className="block font-bold text-brand-storefront tabular-nums">
                         ¥{formatYuan(displayUnitCents)}/{sku.unit}
                       </b>
                       {skuTiers.length >= 2 && (
-                        <div className="sf-sku-tier-mini-pills">
+                        <div className="flex flex-wrap gap-1">
                           {skuTiers.map((t) => (
                             <button
                               key={t.threshold}
                               type="button"
                               disabled={soldOut}
-                              className={`sf-sku-tier-chip ${activeTier?.threshold === t.threshold ? "is-hit" : ""}`}
+                              className={`rounded border px-1.5 py-0.5 text-2xs transition-colors disabled:opacity-45 ${
+                                activeTier?.threshold === t.threshold
+                                  ? "border-brand-storefront bg-brand-storefront text-white"
+                                  : "border-line bg-surface text-ink-muted hover:border-brand-storefront hover:text-brand-storefront"
+                              }`}
                               onClick={() => {
                                 const snapped = snapQuantity(
                                   Math.max(sku.minOrderQty || 1, t.clickQty),
@@ -150,37 +170,44 @@ export function ProductSkuMatrixPanel({
                       )}
                     </div>
                   </td>
-                  <td>
-                    <span className="sf-sku-rule-text">
-                      {sku.minOrderQty}
-                      {sku.unit}起
-                      {sku.purchaseStep > 1
-                        ? ` · +${sku.purchaseStep}${sku.unit}`
-                        : ""}
-                    </span>
+
+                  <td className="px-3 py-2.5 align-middle text-caption text-ink-muted">
+                    {sku.minOrderQty}
+                    {sku.unit}起
+                    {sku.purchaseStep > 1
+                      ? ` · +${sku.purchaseStep}${sku.unit}`
+                      : ""}
                   </td>
-                  <td>
+
+                  <td className="px-3 py-2.5 align-middle text-caption">
                     {isDelisted ? (
-                      <span className="sf-sku-soldout">已下架</span>
-                    ) : sku.available <= 0 || sku.availability !== "AVAILABLE" ? (
-                      <span className="sf-sku-soldout">缺货</span>
+                      <span className="font-semibold text-status-danger">
+                        已下架
+                      </span>
+                    ) : sku.available <= 0 ||
+                      sku.availability !== "AVAILABLE" ? (
+                      <span className="font-semibold text-status-danger">
+                        缺货
+                      </span>
                     ) : soldOut ? (
-                      <span className="sf-sku-soldout">
+                      <span className="font-semibold text-status-warning">
                         库存不足（仅剩 {sku.available} {sku.unit}）
                       </span>
                     ) : (
-                      <span className="sf-sku-stock">
+                      <span className="font-medium text-ink-secondary tabular-nums">
                         {sku.available} {sku.unit}
                       </span>
                     )}
                   </td>
-                  <td>
-                    <div className="sf-stepper sf-stepper-sm">
+
+                  <td className="px-3 py-2.5 text-right align-middle">
+                    <div className="inline-flex h-8 items-center overflow-hidden rounded-lg border border-line-strong bg-surface">
                       <button
                         type="button"
                         disabled={soldOut || rawQty <= 0}
                         onClick={() => onStepSku(sku, -1)}
                         aria-label={`减少 ${skuLabelOf(sku)}`}
+                        className="inline-flex h-full w-7 items-center justify-center bg-canvas-subtle font-bold text-ink-secondary hover:bg-line disabled:opacity-40"
                       >
                         −
                       </button>
@@ -189,12 +216,15 @@ export function ProductSkuMatrixPanel({
                         min={0}
                         max={sku.available}
                         disabled={soldOut}
-                        value={soldOut ? "0" : (skuDrafts[sku.listingId] ?? "0")}
+                        value={
+                          soldOut ? "0" : (skuDrafts[sku.listingId] ?? "0")
+                        }
                         onChange={(e) =>
                           onChangeSkuDraft(sku.listingId, e.target.value)
                         }
                         onBlur={() => onBlurSku(sku)}
                         aria-label={`${skuLabelOf(sku)} 采购数量`}
+                        className="h-full w-14 border-x border-line bg-surface text-center text-dense font-semibold text-ink-storefront tabular-nums outline-none disabled:bg-canvas-subtle"
                       />
                       <button
                         type="button"
@@ -204,6 +234,7 @@ export function ProductSkuMatrixPanel({
                         }
                         onClick={() => onStepSku(sku, 1)}
                         aria-label={`增加 ${skuLabelOf(sku)}`}
+                        className="inline-flex h-full w-7 items-center justify-center bg-canvas-subtle font-bold text-ink-secondary hover:bg-line disabled:opacity-40"
                       >
                         +
                       </button>

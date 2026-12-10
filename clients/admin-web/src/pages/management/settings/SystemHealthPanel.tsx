@@ -1,7 +1,7 @@
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Skeleton, Tag } from "antd";
 import type { HealthStatus } from "../../../types";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 
 /** 平台服务与外部通道运行状态面板（Ant Design v6 Card + Tag） */
 export function SystemHealthPanel({

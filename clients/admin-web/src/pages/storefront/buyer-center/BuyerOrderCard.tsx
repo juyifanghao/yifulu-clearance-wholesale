@@ -1,3 +1,23 @@
+import {
+  Clock,
+  Copy,
+  FileText,
+  MapPin,
+  ShoppingCart,
+  Truck,
+} from "lucide-react";
+import {
+  OrderPhoto,
+  PriceDisplay,
+  SF_ALERT_ERROR,
+  SF_ALERT_NOTICE,
+  SF_ALERT_SUCCESS,
+  SF_BTN_GHOST_SM,
+  SF_BTN_OUTLINE_SM,
+  SF_BTN_PRIMARY_SM,
+  SellerBadge,
+} from "../StorefrontPrimitives";
+import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi } from "../storefrontApi";
 import {
   formatDateTime,
@@ -8,13 +28,6 @@ import {
   orderStatusInfo,
   shortDocNo,
 } from "../storefrontFormat";
-import {
-  OrderPhoto,
-  PriceDisplay,
-  SellerBadge,
-  SfIcon,
-} from "../StorefrontIcons";
-import { InlinePopconfirm } from "../StorefrontWidgets";
 import type {
   BuyerOrder,
   BuyerPayment,
@@ -23,8 +36,11 @@ import type {
   InvoiceRequestItem,
   ShopDetail,
 } from "../storefrontTypes";
-import type { InvoiceModalTarget } from "./buyerCenterModels";
 import { BuyerOrderShipmentStrip } from "./BuyerOrderShipmentStrip";
+import {
+  storefrontToneBadgeClass,
+  type InvoiceModalTarget,
+} from "./buyerCenterModels";
 
 export function BuyerOrderCard({
   order,
@@ -124,152 +140,205 @@ export function BuyerOrderCard({
     existingInv?.state === "ISSUED" ? existingInv.evidenceId : undefined;
 
   return (
-    <article className={`sf-order-card ${highlighted ? "is-highlighted" : ""}`}>
-      <div className="sf-order-card-head">
-        <div className="sf-order-head-left">
+    <article
+      className={`overflow-hidden rounded-2xl border bg-surface shadow-card transition-shadow ${
+        highlighted
+          ? "border-brand-storefront ring-2 ring-brand-storefront/20"
+          : "border-line"
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-canvas-subtle px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-3 text-dense">
           <button
             type="button"
-            className="sf-order-shop-btn"
+            className="inline-flex items-center gap-1.5 font-bold text-ink-storefront hover:text-brand-storefront"
             onClick={() => onOpenShop(order.merchantId)}
           >
-            <SellerBadge sellerType={shop?.sellerType} short />
+            <SellerBadge
+              sellerType={shop?.sellerType ?? order.sellerType}
+              short
+            />
             <b>{shopName}</b>
-            <span>&gt;</span>
+            <span className="text-ink-muted">&gt;</span>
           </button>
-          <span className="sf-order-no">
-            订单号 <b>{shortDocNo(order.id)}</b>
+          <span className="inline-flex items-center gap-1.5 text-ink-muted">
+            订单号{" "}
+            <b className="font-mono text-ink-secondary">
+              {shortDocNo(order.id)}
+            </b>
             <button
               type="button"
-              className="sf-copy-mini"
+              className="inline-flex items-center gap-0.5 rounded border border-line bg-surface px-1.5 py-0.5 text-2xs text-ink-secondary hover:border-brand-storefront hover:text-brand-storefront"
               onClick={() => onCopyText(order.id, "订单编号")}
               title="复制完整订单编号"
             >
-              <SfIcon name="copy" size={12} />
+              <Copy size={11} />
               复制
             </button>
           </span>
-          <span className="sf-order-time">
+          <span className="text-caption text-ink-muted tabular-nums">
             {formatDateTime(order.createdAt)}
           </span>
         </div>
-        <div className="sf-order-head-badges">
+
+        <div className="flex flex-wrap items-center gap-1.5">
           {voucherPending && (
-            <span className="sf-order-status sf-tone-blue">水单审核中</span>
+            <span className={storefrontToneBadgeClass("blue")}>水单审核中</span>
           )}
           {voucherRejected && (
-            <span className="sf-order-status sf-tone-red">水单已驳回</span>
+            <span className={storefrontToneBadgeClass("red")}>水单已驳回</span>
           )}
           {status.secondaryBadge && (
             <span
-              className={`sf-order-status sf-tone-${status.secondaryBadge.tone}`}
+              className={storefrontToneBadgeClass(status.secondaryBadge.tone)}
             >
               {status.secondaryBadge.label}
             </span>
           )}
-          <span className={`sf-order-status sf-tone-${status.tone}`}>
+          <span className={storefrontToneBadgeClass(status.tone)}>
             {status.label}
           </span>
         </div>
       </div>
 
       {voucherRejected && (
-        <div className="sf-inline-alert sf-order-exception-banner">
-          水单已驳回：{voucherRejectReason}
-          （请点击下方「重新上传水单」重新提交）
+        <div className="px-4 pt-3">
+          <div className={SF_ALERT_ERROR}>
+            水单已驳回：{voucherRejectReason}
+            （请点击下方「重新上传水单」重新提交）
+          </div>
         </div>
       )}
 
       {status.paymentNotice && (
-        <div
-          className={`sf-order-exception-banner ${
-            status.paymentNotice.tone === "alert"
-              ? "sf-inline-alert"
-              : status.paymentNotice.tone === "success"
-                ? "sf-inline-success"
-                : "sf-inline-notice"
-          }`}
-        >
-          {status.paymentNotice.text}
+        <div className="px-4 pt-3">
+          <div
+            className={
+              status.paymentNotice.tone === "alert"
+                ? SF_ALERT_ERROR
+                : status.paymentNotice.tone === "success"
+                  ? SF_ALERT_SUCCESS
+                  : SF_ALERT_NOTICE
+            }
+          >
+            {status.paymentNotice.text}
+          </div>
         </div>
       )}
 
       {status.showStepper && (
-        <div className="sf-order-stepper" aria-label="订单进度">
+        <div
+          className="grid grid-cols-4 gap-2 border-b border-line bg-surface px-4 py-2.5"
+          aria-label="订单进度"
+        >
           {stepLabels.map((lbl, idx) => {
             const done = idx < status.stepIndex || order.state === "COMPLETED";
             const current =
               idx === status.stepIndex && order.state !== "COMPLETED";
             return (
-              <div
-                key={lbl}
-                className={`sf-order-step-item ${done ? "is-done" : ""} ${current ? "is-current" : ""}`}
-              >
-                <span className="sf-order-step-dot">{done ? "✓" : idx + 1}</span>
-                <span className="sf-order-step-label">{lbl}</span>
+              <div key={lbl} className="flex items-center gap-2 text-caption">
+                <span
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-2xs font-bold ${
+                    done
+                      ? "bg-status-success text-white"
+                      : current
+                        ? "bg-brand-storefront text-white"
+                        : "bg-canvas-muted text-ink-muted"
+                  }`}
+                >
+                  {done ? "✓" : idx + 1}
+                </span>
+                <span
+                  className={`truncate ${
+                    current
+                      ? "font-bold text-brand-storefront"
+                      : done
+                        ? "font-medium text-ink-storefront"
+                        : "text-ink-muted"
+                  }`}
+                >
+                  {lbl}
+                </span>
               </div>
             );
           })}
         </div>
       )}
 
-      <div className="sf-order-card-body">
-        <div className="sf-order-lines">
+      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[minmax(0,1fr)_170px]">
+        <div className="divide-y divide-line">
           {order.lines.map((line) => (
-            <div key={line.lineId} className="sf-order-line-row">
+            <div
+              key={line.lineId}
+              className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"
+            >
               <OrderPhoto
                 orderId={order.id}
                 listingId={line.listingId}
                 disclosureSnapshot={line.disclosureSnapshot}
                 title={line.title}
               />
-              <div className="sf-order-line-title">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <button
                   type="button"
+                  className="block truncate text-left text-console font-semibold text-ink-storefront hover:text-brand-storefront"
                   onClick={() => onOpenProductById(line.listingId)}
                 >
                   {line.title}
                 </button>
-                <small>数量 × {line.quantity}</small>
+                <small className="block text-caption text-ink-muted">
+                  数量 × {line.quantity}
+                </small>
               </div>
-              <div className="sf-order-line-subtotal">
+              <div className="shrink-0 text-dense font-semibold text-ink-secondary tabular-nums">
                 ¥{formatYuan(line.goodsCents)}
               </div>
             </div>
           ))}
         </div>
 
-        <div className="sf-order-total-col">
+        <div className="flex flex-row flex-wrap items-center justify-between gap-1.5 border-t border-line pt-3 md:flex-col md:items-end md:justify-center md:border-t-0 md:border-l md:pt-0 md:pl-4">
           <PriceDisplay cents={order.totalCents} size="md" />
-          <small>
+          <small className="text-caption text-ink-muted">
             {order.freightCents === 0
               ? "免运费"
               : `含运费 ¥${formatYuan(order.freightCents)}`}
           </small>
           {status.isPaymentException && (
-            <small>已实收 ¥{formatYuan(status.capturedAmountCents)}</small>
+            <small className="text-caption font-medium text-status-warning-ink">
+              已实收 ¥{formatYuan(status.capturedAmountCents)}
+            </small>
           )}
           {status.isRefundedException && (
-            <small>已退回 ¥{formatYuan(status.refundedAmountCents)}</small>
+            <small className="text-caption font-medium text-status-success-ink">
+              已退回 ¥{formatYuan(status.refundedAmountCents)}
+            </small>
           )}
-          <span className="sf-delivery-chip">
+          <span className="rounded bg-canvas-storefront px-2 py-0.5 text-2xs font-semibold text-ink-secondary">
             {isPickup ? "门店自提" : "快递寄送"}
           </span>
         </div>
       </div>
 
-      <div className="sf-order-delivery-bar">
-        <SfIcon name={isPickup ? "location" : "truck"} size={15} />
+      <div className="flex items-center gap-2 border-t border-line bg-canvas-subtle px-4 py-2 text-dense text-ink-secondary">
         {isPickup ? (
-          <span>
+          <MapPin size={14} className="shrink-0 text-brand-storefront" />
+        ) : (
+          <Truck size={14} className="shrink-0 text-ink-muted" />
+        )}
+        {isPickup ? (
+          <span className="min-w-0 flex-1">
             自提门店：
-            <b>{order.delivery?.pickupPointName || "指定自提点"}</b>
+            <b className="text-ink-storefront">
+              {order.delivery?.pickupPointName || "指定自提点"}
+            </b>
             {order.delivery?.address ? ` · ${order.delivery.address}` : ""}
             {order.delivery?.pickupPointHours
               ? `（营业 ${order.delivery.pickupPointHours}）`
               : ""}
           </span>
         ) : (
-          <span>
+          <span className="min-w-0 flex-1">
             收货人：{order.delivery?.receiver}（{order.delivery?.phone}） ·{" "}
             {order.delivery?.address}
           </span>
@@ -298,19 +367,21 @@ export function BuyerOrderCard({
         order.paymentState === "PAID" &&
         orderShipments.length === 0 &&
         order.state === "ACTIVE" && (
-          <div className="sf-pickup-waiting-bar">
-            <SfIcon name="clock" size={15} />
+          <div className="flex items-center gap-2 border-t border-line bg-status-warning-soft/60 px-4 py-2 text-dense text-status-warning-ink">
+            <Clock size={14} className="shrink-0" />
             <span>待门店备货，完成后显示提货码</span>
           </div>
         )}
 
-      <div className="sf-order-card-foot">
-        <div className="sf-order-foot-left">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
           {existingInv && invStatus && (
             <span
-              className={`sf-inv-status-pill sf-tone-${canResubmitRedFlushed ? "orange" : invStatus.tone}`}
+              className={storefrontToneBadgeClass(
+                canResubmitRedFlushed ? "orange" : invStatus.tone,
+              )}
             >
-              <SfIcon name="invoice" size={13} />
+              <FileText size={12} />
               {redFlushedBadgeLabel ?? invStatus.label}
               {existingInv.invoiceNo
                 ? ` · ${existingInv.state === "RED_FLUSHED" ? "原票号" : "发票号"} ${existingInv.invoiceNo}`
@@ -319,42 +390,45 @@ export function BuyerOrderCard({
           )}
         </div>
 
-        <div className="sf-order-foot-actions">
+        <div className="flex flex-wrap items-center gap-2">
           {order.scene === "WHOLESALE" && (
             <button
               type="button"
-              className="sf-btn sf-btn-outline sf-btn-sm"
+              className={SF_BTN_OUTLINE_SM}
               disabled={actionBusyId === `reorder_${order.id}`}
               onClick={() => onReorder(order)}
             >
-              <SfIcon name="cart" size={14} />
-              {actionBusyId === `reorder_${order.id}` ? "正在加购…" : "再次采购"}
+              <ShoppingCart size={13} />
+              {actionBusyId === `reorder_${order.id}`
+                ? "正在加购…"
+                : "再次采购"}
             </button>
           )}
 
-          {order.state === "PENDING_PAYMENT" && order.paymentState !== "PAID" && (
-            <>
-              <InlinePopconfirm
-                prompt="确认取消？"
-                disabled={actionBusyId === order.id}
-                triggerClassName="sf-btn sf-btn-ghost sf-btn-sm"
-                onConfirm={() => onCancelOrder(order.id)}
-              >
-                取消订单
-              </InlinePopconfirm>
-              <button
-                type="button"
-                className="sf-btn sf-btn-primary sf-btn-sm"
-                onClick={() => onPayOrder(order)}
-              >
-                {voucherRejected
-                  ? "重新上传水单"
-                  : voucherPending
-                    ? "查看收银台"
-                    : "立即付款"}
-              </button>
-            </>
-          )}
+          {order.state === "PENDING_PAYMENT" &&
+            order.paymentState !== "PAID" && (
+              <>
+                <InlinePopconfirm
+                  prompt="确认取消？"
+                  disabled={actionBusyId === order.id}
+                  triggerClassName={SF_BTN_GHOST_SM}
+                  onConfirm={() => onCancelOrder(order.id)}
+                >
+                  取消订单
+                </InlinePopconfirm>
+                <button
+                  type="button"
+                  className={SF_BTN_PRIMARY_SM}
+                  onClick={() => onPayOrder(order)}
+                >
+                  {voucherRejected
+                    ? "重新上传水单"
+                    : voucherPending
+                      ? "查看收银台"
+                      : "立即付款"}
+                </button>
+              </>
+            )}
 
           {order.paymentState === "PAID" &&
             order.state !== "CANCELLED" &&
@@ -364,7 +438,7 @@ export function BuyerOrderCard({
                   (existingIssuedEvidenceId && existingInv ? (
                     <button
                       type="button"
-                      className="sf-btn sf-btn-outline sf-btn-sm"
+                      className={SF_BTN_OUTLINE_SM}
                       onClick={() =>
                         void storefrontApi.downloadEvidenceFile(
                           existingIssuedEvidenceId,
@@ -377,7 +451,7 @@ export function BuyerOrderCard({
                   ) : canResubmitRedFlushed ? (
                     <button
                       type="button"
-                      className="sf-btn sf-btn-outline sf-btn-sm"
+                      className={SF_BTN_OUTLINE_SM}
                       onClick={() =>
                         onOpenInvoiceModal({
                           order,
@@ -390,7 +464,7 @@ export function BuyerOrderCard({
                   ) : !existingInv || existingInv.state === "REJECTED" ? (
                     <button
                       type="button"
-                      className="sf-btn sf-btn-outline sf-btn-sm"
+                      className={SF_BTN_OUTLINE_SM}
                       onClick={() =>
                         onOpenInvoiceModal({
                           order,
@@ -406,7 +480,7 @@ export function BuyerOrderCard({
 
                 <button
                   type="button"
-                  className="sf-btn sf-btn-ghost sf-btn-sm"
+                  className={SF_BTN_GHOST_SM}
                   onClick={() => onOpenAfterSales(order)}
                 >
                   申请售后

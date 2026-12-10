@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft } from "lucide-react";
+import {
+  isListingUnavailableError,
+  resolveListingUnavailableMessage,
+} from "../../domain/listingAvailability";
 import type { CategoryOption } from "../../types";
-import type {
-  BuyerInquirySubTab,
-  CatalogDetail,
-  CatalogItem,
-  CheckoutSelection,
-} from "./storefrontTypes";
+import {
+  SF_BTN_OUTLINE,
+  SF_BTN_PRIMARY,
+  SF_CONTAINER,
+  SF_STATE_BOX,
+} from "./StorefrontPrimitives";
+import { ProductDetailGallery } from "./product-detail/ProductDetailGallery";
+import { ProductDetailLowerTabs } from "./product-detail/ProductDetailLowerTabs";
+import { ProductDetailShopPanel } from "./product-detail/ProductDetailShopPanel";
+import { ProductDetailTradePanel } from "./product-detail/ProductDetailTradePanel";
+import {
+  ProductInquiryDrawer,
+  type ProductInquiryDrawerMode,
+} from "./product-detail/ProductInquiryDrawer";
+import { defaultInitialQty } from "./product-detail/productDetailMatrix";
+import { useShopLogoRef } from "./product-detail/useShopLogoRef";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import {
   catalogImageIds,
   categoryNameOf,
@@ -16,22 +32,12 @@ import {
   sortPickupPoints,
   supportsPickup,
 } from "./storefrontFormat";
-import { storefrontApi, translateStorefrontError } from "./storefrontApi";
-import {
-  isListingUnavailableError,
-  resolveListingUnavailableMessage,
-} from "../../domain/listingAvailability";
-import { SfIcon } from "./StorefrontIcons";
-import { defaultInitialQty } from "./product-detail/productDetailMatrix";
-import { ProductDetailGallery } from "./product-detail/ProductDetailGallery";
-import { ProductDetailTradePanel } from "./product-detail/ProductDetailTradePanel";
-import { ProductDetailShopPanel } from "./product-detail/ProductDetailShopPanel";
-import { ProductDetailLowerTabs } from "./product-detail/ProductDetailLowerTabs";
-import { useShopLogoRef } from "./product-detail/useShopLogoRef";
-import {
-  ProductInquiryDrawer,
-  type ProductInquiryDrawerMode,
-} from "./product-detail/ProductInquiryDrawer";
+import type {
+  BuyerInquirySubTab,
+  CatalogDetail,
+  CatalogItem,
+  CheckoutSelection,
+} from "./storefrontTypes";
 
 export function ProductDetailModal({
   initialItem,
@@ -144,7 +150,9 @@ export function ProductDetailModal({
   );
 
   const clearLoadError = useCallback(() => {
-    setDetailView((prev) => (prev.loadError ? { ...prev, loadError: "" } : prev));
+    setDetailView((prev) =>
+      prev.loadError ? { ...prev, loadError: "" } : prev,
+    );
   }, []);
 
   useEffect(() => {
@@ -274,7 +282,8 @@ export function ProductDetailModal({
     [detail],
   );
   const mixedBanner = useMemo(
-    () => (!isClearance ? formatMixedPolicyBanner(detail.mixedPolicy, unit) : ""),
+    () =>
+      !isClearance ? formatMixedPolicyBanner(detail.mixedPolicy, unit) : "",
     [detail.mixedPolicy, isClearance, unit],
   );
   const deadlineInfo = useMemo(
@@ -283,47 +292,73 @@ export function ProductDetailModal({
   );
 
   return (
-    <div className="sf-detail-page sf-container">
-      <div className="sf-detail-page-nav">
-        <button type="button" className="sf-back-btn" onClick={onClose}>
-          <SfIcon name="chevronLeft" size={18} />
+    <div className={`${SF_CONTAINER} space-y-4 pt-3`}>
+      <div
+        className="sticky z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur-xs"
+        style={{ top: "var(--sf-header-height, 0px)" }}
+      >
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-console font-semibold text-ink-storefront hover:text-brand-storefront"
+          onClick={onClose}
+        >
+          <ChevronLeft size={18} />
           返回商品列表
         </button>
 
-        <nav className="sf-detail-crumb" aria-label="商品面包屑路径">
-          <button type="button" onClick={onGoHome}>
+        <nav
+          className="flex flex-wrap items-center gap-1.5 text-dense text-ink-muted"
+          aria-label="商品面包屑路径"
+        >
+          <button
+            type="button"
+            className="hover:text-brand-storefront"
+            onClick={onGoHome}
+          >
             商城首页
           </button>
           <span>&gt;</span>
-          <button type="button" onClick={() => onSelectCategory(detail.category)}>
+          <button
+            type="button"
+            className="hover:text-brand-storefront"
+            onClick={() => onSelectCategory(detail.category)}
+          >
             {categoryNameOf(detail.category, categories)}
           </button>
           <span>&gt;</span>
-          <span className="sf-crumb-current">{detail.title}</span>
+          <span className="max-w-[260px] truncate font-medium text-ink-storefront">
+            {detail.title}
+          </span>
         </nav>
       </div>
 
       {unavailableReason ? (
         <div
-          className="sf-state-box sf-state-error"
+          className={`${SF_STATE_BOX} border-red-200`}
           role="alert"
           data-testid="product-unavailable-state"
         >
-          <h3>该商品已下架或不存在</h3>
-          <p>{unavailableReason}</p>
-          <p>当前商品状态已发生变更，商城货源目录已自动同步最新状态。</p>
-          <div className="sf-foot-btn-pair">
-            <button type="button" className="sf-btn sf-btn-primary" onClick={onGoHome}>
+          <h3 className="text-lg font-bold text-ink-storefront">
+            该商品已下架或不存在
+          </h3>
+          <p className="text-console font-medium text-status-danger">
+            {unavailableReason}
+          </p>
+          <p className="text-dense text-ink-muted">
+            当前商品状态已发生变更，商城货源目录已自动同步最新状态。
+          </p>
+          <div className="mt-2 flex items-center gap-3">
+            <button type="button" className={SF_BTN_PRIMARY} onClick={onGoHome}>
               返回商城首页
             </button>
-            <button type="button" className="sf-btn sf-btn-outline" onClick={onClose}>
+            <button type="button" className={SF_BTN_OUTLINE} onClick={onClose}>
               返回商品列表
             </button>
           </div>
         </div>
       ) : (
-        <section className="sf-detail-card">
-          <div className="sf-detail-main-grid">
+        <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-[360px_minmax(0,1fr)_250px]">
             <ProductDetailGallery
               listingId={detail.id}
               category={detail.category}

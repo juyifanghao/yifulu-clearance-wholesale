@@ -1,7 +1,7 @@
 import { CalendarOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Skeleton, Space, Statistic, Tag } from "antd";
 import type { PiiEncryptionStatusInfo, SystemJobsResult } from "../../../types";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 
 /** 定时巡检任务执行状态面板（Ant Design v6 Card + Statistic） */
 export function ScheduledJobsPanel({

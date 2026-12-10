@@ -5,15 +5,15 @@ import {
 } from "../../domain/platformDashboardModel";
 import { compactMoney } from "../../utils/format";
 
-/** 平台经营看板 SVG 复合图色板（全部复用 00-design-tokens.css 原语，像素零漂移）。 */
+/** 平台经营看板 SVG 复合图色板（精确品牌蓝色阶，像素零漂移）。 */
 const PLATFORM_CHART_COLORS = {
-  barGradStart: "var(--palette-blue-500)",
-  barGradEnd: "var(--palette-blue-93c5fd)",
-  gridLine: "var(--palette-blue-eef2f7)",
-  emptyBar: "var(--palette-blue-edf2f7)",
-  valueLabel: "var(--palette-blue-1e3a8a)",
-  trendLine: "var(--palette-blue-700)",
-  dotFill: "var(--palette-white)",
+  barGradStart: "#3b82f6",
+  barGradEnd: "#93c5fd",
+  gridLine: "#eef2f7",
+  emptyBar: "#edf2f7",
+  valueLabel: "#1e3a8a",
+  trendLine: "#1d4ed8",
+  dotFill: "#ffffff",
 } as const;
 
 export interface PlatformComboChartProps {

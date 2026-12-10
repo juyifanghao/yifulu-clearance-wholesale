@@ -5,6 +5,12 @@ import {
   type FormEvent,
   type MutableRefObject,
 } from "react";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_PRIMARY_SM,
+  SF_INPUT,
+  SF_SELECT,
+} from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import {
@@ -82,25 +88,30 @@ export function BuyerInvoiceProfileForm({
 
   return (
     <form
-      className="sf-action-drawer sf-invoice-profile-form"
-      onSubmit={handleSubmit}
+      className="space-y-3.5 rounded-2xl border border-line bg-surface p-4 shadow-card"
+      onSubmit={(e) => void handleSubmit(e)}
     >
-      <div className="sf-form-row-2">
-        <label>
-          <span>发票类型</span>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block space-y-1">
+          <span className="text-dense font-medium text-ink-secondary">
+            发票类型
+          </span>
           <select
             value={draft.invoiceType}
             onChange={(e) =>
               patchDraft("invoiceType", e.target.value as "NORMAL" | "SPECIAL")
             }
+            className={SF_SELECT}
           >
             <option value="NORMAL">增值税普通发票（电子）</option>
             <option value="SPECIAL">增值税专用发票</option>
           </select>
         </label>
         {draft.invoiceType === "NORMAL" && (
-          <label>
-            <span>抬头类型</span>
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              抬头类型
+            </span>
             <select
               value={draft.buyerKind}
               onChange={(e) =>
@@ -109,6 +120,7 @@ export function BuyerInvoiceProfileForm({
                   e.target.value as "ENTERPRISE" | "PERSONAL",
                 )
               }
+              className={SF_SELECT}
             >
               <option value="ENTERPRISE">企业 / 机构单位</option>
               <option value="PERSONAL">个人</option>
@@ -117,25 +129,31 @@ export function BuyerInvoiceProfileForm({
         )}
       </div>
 
-      <div className="sf-form-row-2">
-        <label>
-          <span>发票抬头名称 *</span>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block space-y-1">
+          <span className="text-dense font-medium text-ink-secondary">
+            发票抬头名称 *
+          </span>
           <input
             type="text"
             value={draft.title}
             onChange={(e) => patchDraft("title", e.target.value)}
+            className={SF_INPUT}
             placeholder="如：杭州某某商业管理有限公司"
             required
           />
         </label>
         {(draft.invoiceType === "SPECIAL" ||
           draft.buyerKind === "ENTERPRISE") && (
-          <label>
-            <span>纳税人识别号（15~20位）*</span>
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              纳税人识别号（15~20位）*
+            </span>
             <input
               type="text"
               value={draft.taxId}
               onChange={(e) => patchDraft("taxId", e.target.value)}
+              className={SF_INPUT}
               placeholder="91330102MA27XXXXXX"
               required
             />
@@ -143,65 +161,76 @@ export function BuyerInvoiceProfileForm({
         )}
       </div>
 
-      <label>
-        <span>收票电子邮箱（选填）</span>
+      <label className="block space-y-1">
+        <span className="text-dense font-medium text-ink-secondary">
+          收票电子邮箱（选填）
+        </span>
         <input
           type="email"
           value={draft.email}
           onChange={(e) => patchDraft("email", e.target.value)}
+          className={SF_INPUT}
           placeholder="finance@company.com"
         />
       </label>
 
       {draft.invoiceType === "SPECIAL" && (
-        <div className="sf-form-row-2">
-          <label>
-            <span>开户银行 *</span>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              开户银行 *
+            </span>
             <input
               type="text"
               value={draft.bankName}
               onChange={(e) => patchDraft("bankName", e.target.value)}
+              className={SF_INPUT}
               required
             />
           </label>
-          <label>
-            <span>银行账号 *</span>
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              银行账号 *
+            </span>
             <input
               type="text"
               value={draft.bankAccount}
               onChange={(e) => patchDraft("bankAccount", e.target.value)}
+              className={SF_INPUT}
               required
             />
           </label>
-          <label>
-            <span>注册地址 *</span>
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              注册地址 *
+            </span>
             <input
               type="text"
               value={draft.registerAddress}
               onChange={(e) => patchDraft("registerAddress", e.target.value)}
+              className={SF_INPUT}
               required
             />
           </label>
-          <label>
-            <span>注册电话 *</span>
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              注册电话 *
+            </span>
             <input
               type="text"
               value={draft.registerPhone}
               onChange={(e) => patchDraft("registerPhone", e.target.value)}
+              className={SF_INPUT}
               required
             />
           </label>
         </div>
       )}
 
-      {error && <div className="sf-inline-alert">{error}</div>}
+      {error && <div className={SF_ALERT_ERROR}>{error}</div>}
 
-      <div className="sf-action-drawer-foot">
-        <button
-          type="submit"
-          className="sf-btn sf-btn-primary sf-btn-sm"
-          disabled={busy}
-        >
+      <div className="flex justify-end">
+        <button type="submit" className={SF_BTN_PRIMARY_SM} disabled={busy}>
           {busy ? "正在保存…" : "保存开票抬头"}
         </button>
       </div>

@@ -1,12 +1,13 @@
-import type { BuyerOrder } from "./storefrontTypes";
-import { addressStorageKeyOf } from "./buyerAddressBook";
-import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { dispatchSessionCleared } from "../../services/sessionGuard";
-import { validateDeleteAccountConfirmation } from "./address-book/addressBookFormModel";
-import { useBuyerAddressBook } from "./address-book/useBuyerAddressBook";
+import { AccountDeleteSection } from "./address-book/AccountDeleteSection";
 import { AddressBookForm } from "./address-book/AddressBookForm";
 import { AddressBookList } from "./address-book/AddressBookList";
-import { AccountDeleteSection } from "./address-book/AccountDeleteSection";
+import { validateDeleteAccountConfirmation } from "./address-book/addressBookFormModel";
+import { useBuyerAddressBook } from "./address-book/useBuyerAddressBook";
+import { addressStorageKeyOf } from "./buyerAddressBook";
+import { SF_BTN_PRIMARY_SM } from "./StorefrontPrimitives";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import type { BuyerOrder } from "./storefrontTypes";
 
 export interface BuyerAddressBookPanelProps {
   userId: string | undefined;
@@ -14,9 +15,6 @@ export interface BuyerAddressBookPanelProps {
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
-/**
- * PC 买家中心常用收货地址簿与账号安全注销瘦协调入口组件。
- */
 export function BuyerAddressBookPanel({
   userId,
   orders,
@@ -59,7 +57,7 @@ export function BuyerAddressBookPanel({
       try {
         localStorage.removeItem(addressStorageKeyOf(userId));
       } catch {
-        // 忽略本地存储清理异常
+        // Ignore storage cleanup errors.
       }
       completeDeleteAccount();
       onNotify("账号已完成永久注销，会话与进货单已清除", "info");
@@ -70,14 +68,14 @@ export function BuyerAddressBookPanel({
   };
 
   return (
-    <section className="sf-center-panel">
-      <div className="sf-panel-heading sf-panel-heading-flex">
-        <div>
-          <h2>常用收货地址</h2>
-        </div>
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-5 py-3.5 shadow-card">
+        <h2 className="m-0 text-base font-bold text-ink-storefront">
+          常用收货地址
+        </h2>
         <button
           type="button"
-          className="sf-btn sf-btn-primary sf-btn-sm"
+          className={SF_BTN_PRIMARY_SM}
           onClick={toggleCreateForm}
         >
           {editor.open && !editor.editingId ? "收起表单" : "+ 新增收货地址"}

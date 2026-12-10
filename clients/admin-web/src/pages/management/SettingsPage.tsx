@@ -23,7 +23,7 @@ import type {
   SystemJobsResult,
   ToastMessage,
 } from "../../types";
-import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { classifyQueryError } from "../../utils/queryError";
 import { AccountInfoPanel } from "./settings/AccountInfoPanel";
 import { AuditLogsPanel } from "./settings/AuditLogsPanel";
 import {

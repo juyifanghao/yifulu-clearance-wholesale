@@ -18,7 +18,7 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
-import { classifyQueryError } from "../utils/useRequestEpoch";
+import { classifyQueryError } from "../utils/queryError";
 import { resolveCarrierCode } from "../constants/trackingSources";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { SupplierCorrectTrackingModal } from "./supplier/SupplierCorrectTrackingModal";

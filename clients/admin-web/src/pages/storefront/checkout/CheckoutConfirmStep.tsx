@@ -1,14 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HealthStatus, LiveUser } from "../../../types";
-import type {
-  BuyerOrder,
-  CartView,
-  CatalogDetail,
-  CheckoutSelection,
-  PickupPointItem,
-  SavedBuyerAddress,
-  ShopDetail,
-} from "../storefrontTypes";
 import {
   resolveCheckoutPrimaryAction,
   stripNegotiatedQuotations,
@@ -18,10 +8,32 @@ import {
   resolveCommercialDisclosures,
   resolveListingUnavailableMessage,
 } from "../../../domain/listingAvailability";
+import type { HealthStatus, LiveUser } from "../../../types";
 import { persistUserAddress } from "../buyerAddressBook";
-import { sortPickupPoints, supportsPickup, supportsShipping } from "../storefrontFormat";
+import {
+  SF_BTN_GHOST,
+  SF_BTN_OUTLINE,
+  SF_BTN_PRIMARY,
+  SF_SPINNER,
+  SF_STATE_BOX,
+} from "../StorefrontPrimitives";
 import { translateStorefrontError } from "../storefrontApi";
-import type { CheckoutContactInput } from "./checkoutQuotePricing";
+import {
+  sortPickupPoints,
+  supportsPickup,
+  supportsShipping,
+} from "../storefrontFormat";
+import type {
+  BuyerOrder,
+  CartView,
+  CatalogDetail,
+  CheckoutSelection,
+  PickupPointItem,
+  SavedBuyerAddress,
+  ShopDetail,
+} from "../storefrontTypes";
+import { CheckoutDeliverySection } from "./CheckoutDeliverySection";
+import { CheckoutNoticesAndSummary } from "./CheckoutNoticesAndSummary";
 import { loadCheckoutBootstrap } from "./checkoutBootstrap";
 import {
   buildSelectionsDraftKey,
@@ -29,10 +41,9 @@ import {
   readCheckoutDeliveryDraft,
   saveCheckoutDeliveryDraft,
 } from "./checkoutDraftStorage";
-import { useCheckoutQuotePreview } from "./useCheckoutQuotePreview";
+import type { CheckoutContactInput } from "./checkoutQuotePricing";
 import { useCheckoutOrderSubmission } from "./useCheckoutOrderSubmission";
-import { CheckoutDeliverySection } from "./CheckoutDeliverySection";
-import { CheckoutNoticesAndSummary } from "./CheckoutNoticesAndSummary";
+import { useCheckoutQuotePreview } from "./useCheckoutQuotePreview";
 
 interface CheckoutInitState {
   loading: boolean;
@@ -72,41 +83,88 @@ export interface CheckoutConfirmStepProps {
 }
 
 export function CheckoutConfirmStep({
-  user, selections, fromCart, health, shop,
-  onShopLoaded, onFallbackSellerType, onMethodSync, onClose, onCartSynced,
-  onListingUnavailable, onReturnToMarket, onReturnToCart,
-  onOrderCommitted, onViewOrderInCenter, onBusyChange, onNotify,
+  user,
+  selections,
+  fromCart,
+  health,
+  shop,
+  onShopLoaded,
+  onFallbackSellerType,
+  onMethodSync,
+  onClose,
+  onCartSynced,
+  onListingUnavailable,
+  onReturnToMarket,
+  onReturnToCart,
+  onOrderCommitted,
+  onViewOrderInCenter,
+  onBusyChange,
+  onNotify,
 }: CheckoutConfirmStepProps) {
-  const [activeSelections, setActiveSelections] = useState<CheckoutSelection[]>(() => selections ?? []);
+  const [activeSelections, setActiveSelections] = useState<CheckoutSelection[]>(
+    () => selections ?? [],
+  );
   const [initState, setInitState] = useState<CheckoutInitState>({
-    loading: true, details: [], blockedUnavailableMessage: "", loadError: "",
+    loading: true,
+    details: [],
+    blockedUnavailableMessage: "",
+    loadError: "",
   });
   const [delivery, setDelivery] = useState<CheckoutDeliveryFormState>({
-    method: "SHIP", pickupPointId: "", addressBook: [], selectedAddressId: "NEW",
-    receiver: "", phone: "", address: "",
+    method: "SHIP",
+    pickupPointId: "",
+    addressBook: [],
+    selectedAddressId: "NEW",
+    receiver: "",
+    phone: "",
+    address: "",
   });
   const [error, setError] = useState("");
 
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
   const detailsRef = useRef<CatalogDetail[]>([]);
-  const contactRef = useRef<CheckoutContactInput>({ receiver: "", phone: "", address: "" });
+  const contactRef = useRef<CheckoutContactInput>({
+    receiver: "",
+    phone: "",
+    address: "",
+  });
   const addressBookRef = useRef<SavedBuyerAddress[]>([]);
   const resetQuoteStateRef = useRef<() => void>(() => undefined);
-  const callbacksRef = useRef({ onShopLoaded, onFallbackSellerType, onListingUnavailable });
+  const callbacksRef = useRef({
+    onShopLoaded,
+    onFallbackSellerType,
+    onListingUnavailable,
+  });
 
   useEffect(() => {
-    callbacksRef.current = { onShopLoaded, onFallbackSellerType, onListingUnavailable };
+    callbacksRef.current = {
+      onShopLoaded,
+      onFallbackSellerType,
+      onListingUnavailable,
+    };
   }, [onFallbackSellerType, onListingUnavailable, onShopLoaded]);
 
-  useEffect(() => { onMethodSync(delivery.method); }, [delivery.method, onMethodSync]);
+  useEffect(() => {
+    onMethodSync(delivery.method);
+  }, [delivery.method, onMethodSync]);
 
   const contact = useMemo<CheckoutContactInput>(
-    () => ({ receiver: delivery.receiver, phone: delivery.phone, address: delivery.address }),
+    () => ({
+      receiver: delivery.receiver,
+      phone: delivery.phone,
+      address: delivery.address,
+    }),
     [delivery.address, delivery.phone, delivery.receiver],
   );
-  useEffect(() => { contactRef.current = contact; }, [contact]);
-  useEffect(() => { detailsRef.current = initState.details; }, [initState.details]);
-  useEffect(() => { addressBookRef.current = delivery.addressBook; }, [delivery.addressBook]);
+  useEffect(() => {
+    contactRef.current = contact;
+  }, [contact]);
+  useEffect(() => {
+    detailsRef.current = initState.details;
+  }, [initState.details]);
+  useEffect(() => {
+    addressBookRef.current = delivery.addressBook;
+  }, [delivery.addressBook]);
 
   const handleListingUnavailableBlocked = useCallback((msg: string) => {
     setInitState((prev) => ({ ...prev, blockedUnavailableMessage: msg }));
@@ -121,17 +179,23 @@ export function CheckoutConfirmStep({
   }, [activeSelections, initState.details]);
 
   const canShip = useMemo(
-    () => activeDetails.length === 0 || activeDetails.every((d) => supportsShipping(d)),
+    () =>
+      activeDetails.length === 0 ||
+      activeDetails.every((d) => supportsShipping(d)),
     [activeDetails],
   );
   const canPickup = useMemo(
-    () => activeDetails.length > 0 && activeDetails.every((d) => supportsPickup(d)),
+    () =>
+      activeDetails.length > 0 &&
+      activeDetails.every((d) => supportsPickup(d)),
     [activeDetails],
   );
   const deliveryConflict = activeDetails.length > 0 && !canShip && !canPickup;
   const pickupPoints: PickupPointItem[] = useMemo(() => {
     if (!canPickup) return [];
-    return sortPickupPoints(shop?.pickupPoints ?? activeDetails[0]?.pickupPoints);
+    return sortPickupPoints(
+      shop?.pickupPoints ?? activeDetails[0]?.pickupPoints,
+    );
   }, [activeDetails, canPickup, shop]);
 
   useEffect(() => {
@@ -139,7 +203,12 @@ export function CheckoutConfirmStep({
     let cancelled = false;
     activeSelectionsRef.current = selections;
     setActiveSelections(selections);
-    setInitState({ loading: true, details: [], blockedUnavailableMessage: "", loadError: "" });
+    setInitState({
+      loading: true,
+      details: [],
+      blockedUnavailableMessage: "",
+      loadError: "",
+    });
     callbacksRef.current.onShopLoaded(null);
     callbacksRef.current.onFallbackSellerType(undefined);
     setError("");
@@ -150,28 +219,43 @@ export function CheckoutConfirmStep({
         if (cancelled) return;
         callbacksRef.current.onFallbackSellerType(res.details[0]?.sellerType);
         callbacksRef.current.onShopLoaded(res.shop);
-        const draft = res.deliveryConflict ? null : readCheckoutDeliveryDraft(user?.id, selections);
+        const draft = res.deliveryConflict
+          ? null
+          : readCheckoutDeliveryDraft(user?.id, selections);
         const allShip = res.details.every((d) => supportsShipping(d));
         const allPickup = res.details.every((d) => supportsPickup(d));
-        const restoredMethod = draft && ((draft.method === "SHIP" && allShip) || (draft.method === "PICKUP" && allPickup))
-          ? draft.method
-          : res.method;
+        const restoredMethod =
+          draft &&
+          ((draft.method === "SHIP" && allShip) ||
+            (draft.method === "PICKUP" && allPickup))
+            ? draft.method
+            : res.method;
         const restoredSelectedId = draft
-          ? (draft.selectedAddressId === "NEW" || res.addressBook.some((a) => a.id === draft.selectedAddressId)
-              ? draft.selectedAddressId
-              : "NEW")
+          ? draft.selectedAddressId === "NEW" ||
+            res.addressBook.some((a) => a.id === draft.selectedAddressId)
+            ? draft.selectedAddressId
+            : "NEW"
           : res.selectedAddressId;
         const restoredReceiver = draft ? draft.receiver : res.receiver;
         const restoredPhone = draft ? draft.phone : res.phone;
         const restoredAddress = draft ? draft.address : res.address;
-        const restoredPickupId = draft && draft.pickupPointId ? draft.pickupPointId : res.pickupPointId;
-        contactRef.current = { receiver: restoredReceiver, phone: restoredPhone, address: restoredAddress };
+        const restoredPickupId =
+          draft && draft.pickupPointId ? draft.pickupPointId : res.pickupPointId;
+        contactRef.current = {
+          receiver: restoredReceiver,
+          phone: restoredPhone,
+          address: restoredAddress,
+        };
         addressBookRef.current = res.addressBook;
         setInitState((prev) => ({ ...prev, details: res.details }));
         setDelivery({
-          method: restoredMethod, pickupPointId: restoredPickupId,
-          addressBook: res.addressBook, selectedAddressId: restoredSelectedId,
-          receiver: restoredReceiver, phone: restoredPhone, address: restoredAddress,
+          method: restoredMethod,
+          pickupPointId: restoredPickupId,
+          addressBook: res.addressBook,
+          selectedAddressId: restoredSelectedId,
+          receiver: restoredReceiver,
+          phone: restoredPhone,
+          address: restoredAddress,
         });
       })
       .catch((cause) => {
@@ -190,19 +274,35 @@ export function CheckoutConfirmStep({
       .finally(() => {
         if (!cancelled) setInitState((prev) => ({ ...prev, loading: false }));
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [selections, user]);
 
   const preview = useCheckoutQuotePreview({
-    step: "confirm", fromCart, initLoading: initState.loading,
+    step: "confirm",
+    fromCart,
+    initLoading: initState.loading,
     blockedUnavailableMessage: initState.blockedUnavailableMessage,
-    initLoadError: initState.loadError, deliveryConflict,
-    activeSelections, activeSelectionsRef, setActiveSelections,
-    details: initState.details, detailsRef, shopPickupAddress: shop?.pickupAddress,
-    method: delivery.method, pickupPointId: delivery.pickupPointId,
-    pickupPointCount: pickupPoints.length, contact, contactRef, setError,
+    initLoadError: initState.loadError,
+    deliveryConflict,
+    activeSelections,
+    activeSelectionsRef,
+    setActiveSelections,
+    details: initState.details,
+    detailsRef,
+    shopPickupAddress: shop?.pickupAddress,
+    method: delivery.method,
+    pickupPointId: delivery.pickupPointId,
+    pickupPointCount: pickupPoints.length,
+    contact,
+    contactRef,
+    setError,
     onListingUnavailableBlocked: handleListingUnavailableBlocked,
-    onCartSynced, onReturnToCart, onNotify, onClose,
+    onCartSynced,
+    onReturnToCart,
+    onNotify,
+    onClose,
   });
 
   useEffect(() => {
@@ -211,18 +311,28 @@ export function CheckoutConfirmStep({
 
   const { fallbackToListingPrice } = preview;
   const handleFallbackToListingPrice = useCallback(async () => {
-    const plainSelections = stripNegotiatedQuotations(activeSelectionsRef.current);
+    const plainSelections = stripNegotiatedQuotations(
+      activeSelectionsRef.current,
+    );
     await fallbackToListingPrice(plainSelections, {
       receiver: delivery.receiver.trim(),
       phone: delivery.phone.trim(),
       address: delivery.address.trim(),
     });
-  }, [delivery.address, delivery.phone, delivery.receiver, fallbackToListingPrice]);
+  }, [
+    delivery.address,
+    delivery.phone,
+    delivery.receiver,
+    fallbackToListingPrice,
+  ]);
 
   const handlePersistShipAddress = useCallback(
     (cleanContact: CheckoutContactInput) => {
-      // Persist synchronously outside setDelivery updater so parent unmount (step -> "pay") never drops localStorage write.
-      const nextBook = persistUserAddress(user?.id, cleanContact, addressBookRef.current);
+      const nextBook = persistUserAddress(
+        user?.id,
+        cleanContact,
+        addressBookRef.current,
+      );
       addressBookRef.current = nextBook;
       setDelivery((prev) => ({ ...prev, addressBook: nextBook }));
     },
@@ -238,27 +348,51 @@ export function CheckoutConfirmStep({
   );
 
   const submission = useCheckoutOrderSubmission({
-    user, fromCart, method: delivery.method, pickupPointCount: pickupPoints.length,
-    pickupPointId: delivery.pickupPointId, contact, activeSelectionsRef,
-    quote: preview.quote, quotedSignature: preview.quotedSignature,
+    user,
+    fromCart,
+    method: delivery.method,
+    pickupPointCount: pickupPoints.length,
+    pickupPointId: delivery.pickupPointId,
+    contact,
+    activeSelectionsRef,
+    quote: preview.quote,
+    quotedSignature: preview.quotedSignature,
     currentSignature: preview.currentSignature,
     negotiatedQuoteFailure: preview.negotiatedQuoteFailure,
     requestServerPreview: preview.requestServerPreview,
     syncFromLatestCartAndRePreview: preview.syncFromLatestCartAndRePreview,
     onFallbackToListingPrice: handleFallbackToListingPrice,
-    clearQuote: preview.clearQuote, clearDiffNotices: preview.clearDiffNotices,
-    setError, onListingUnavailableBlocked: handleListingUnavailableBlocked,
+    clearQuote: preview.clearQuote,
+    clearDiffNotices: preview.clearDiffNotices,
+    setError,
+    onListingUnavailableBlocked: handleListingUnavailableBlocked,
     onPersistShipAddress: handlePersistShipAddress,
-    onOrderCommitted: handleOrderCommittedWithCleanup, onViewOrderInCenter, onNotify,
+    onOrderCommitted: handleOrderCommittedWithCleanup,
+    onViewOrderInCenter,
+    onNotify,
   });
 
   const isBusy = submission.submitting || submission.verifyingPending;
-  useEffect(() => { onBusyChange?.(isBusy); }, [isBusy, onBusyChange]);
+  useEffect(() => {
+    onBusyChange?.(isBusy);
+  }, [isBusy, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   useEffect(() => {
-    if (initState.loading || deliveryConflict || !user?.id || activeSelections.length === 0) return;
-    if (!delivery.receiver && !delivery.phone && !delivery.address && delivery.method === "SHIP") return;
+    if (
+      initState.loading ||
+      deliveryConflict ||
+      !user?.id ||
+      activeSelections.length === 0
+    )
+      return;
+    if (
+      !delivery.receiver &&
+      !delivery.phone &&
+      !delivery.address &&
+      delivery.method === "SHIP"
+    )
+      return;
     saveCheckoutDeliveryDraft({
       userId: user.id,
       selectionsKey: buildSelectionsDraftKey(activeSelections),
@@ -271,19 +405,31 @@ export function CheckoutConfirmStep({
       savedAt: Date.now(),
     });
   }, [
-    activeSelections, delivery.address, delivery.method, delivery.phone,
-    delivery.pickupPointId, delivery.receiver, delivery.selectedAddressId,
-    deliveryConflict, initState.loading, user?.id,
+    activeSelections,
+    delivery.address,
+    delivery.method,
+    delivery.phone,
+    delivery.pickupPointId,
+    delivery.receiver,
+    delivery.selectedAddressId,
+    deliveryConflict,
+    initState.loading,
+    user?.id,
   ]);
 
   const handleSelectSavedAddress = (item: SavedBuyerAddress) => {
     setDelivery((prev) => ({
-      ...prev, selectedAddressId: item.id,
-      receiver: item.receiver, phone: item.phone, address: item.address,
+      ...prev,
+      selectedAddressId: item.id,
+      receiver: item.receiver,
+      phone: item.phone,
+      address: item.address,
     }));
     setError("");
     void preview.requestServerPreview(
-      { receiver: item.receiver, phone: item.phone, address: item.address }, true, "ifShown",
+      { receiver: item.receiver, phone: item.phone, address: item.address },
+      true,
+      "ifShown",
     );
   };
 
@@ -307,19 +453,31 @@ export function CheckoutConfirmStep({
     return resolveCommercialDisclosures({
       shopSellerType: shop?.sellerType,
       detailSellerType: activeDetails[0]?.sellerType,
-      shopLegalName: shop?.legalName, shopName: shop?.shopName,
+      shopLegalName: shop?.legalName,
+      shopName: shop?.shopName,
       detailMerchantName: activeDetails[0]?.merchantName,
-      method: delivery.method, chosenPickupStoreName: chosenStore?.name,
-      fulfillmentModes: sourceModes, displayFreightCents: preview.displayFreightCents,
+      method: delivery.method,
+      chosenPickupStoreName: chosenStore?.name,
+      fulfillmentModes: sourceModes,
+      displayFreightCents: preview.displayFreightCents,
     });
   }, [
-    activeDetails, delivery.method, delivery.pickupPointId, preview.displayFreightCents,
-    pickupPoints, preview.quote, shop?.legalName, shop?.sellerType, shop?.shopName,
+    activeDetails,
+    delivery.method,
+    delivery.pickupPointId,
+    preview.displayFreightCents,
+    pickupPoints,
+    preview.quote,
+    shop?.legalName,
+    shop?.sellerType,
+    shop?.shopName,
   ]);
 
   const primaryAction = resolveCheckoutPrimaryAction({
-    submitting: submission.submitting, previewLoading: preview.previewLoading,
-    hasQuote: Boolean(preview.quote), hasError: Boolean(error),
+    submitting: submission.submitting,
+    previewLoading: preview.previewLoading,
+    hasQuote: Boolean(preview.quote),
+    hasError: Boolean(error),
     negotiatedQuoteFailed: Boolean(preview.negotiatedQuoteFailure),
     hasCartChangeNotice: Boolean(preview.cartChangeNotice),
     hasPriceDiffNotice: Boolean(preview.priceDiffNotice),
@@ -328,39 +486,59 @@ export function CheckoutConfirmStep({
 
   if (initState.loading) {
     return (
-      <div className="sf-checkout-body">
-        <div className="sf-state-box">
-          <div className="sf-spinner" />
-          <p>正在加载结算信息…</p>
+      <div className="flex-1 overflow-y-auto p-5">
+        <div className={SF_STATE_BOX}>
+          <div className={SF_SPINNER} />
+          <p className="text-console text-ink-muted">正在加载结算信息…</p>
         </div>
       </div>
     );
   }
 
-  if (initState.blockedUnavailableMessage || (initState.loadError && initState.details.length === 0)) {
+  if (
+    initState.blockedUnavailableMessage ||
+    (initState.loadError && initState.details.length === 0)
+  ) {
     return (
-      <div className="sf-checkout-body">
-        <div className="sf-state-box sf-state-error" role="alert" data-testid="checkout-unavailable-state">
-          <h3>{initState.blockedUnavailableMessage ? "当前商品已下架或不可购买" : "结算商品信息加载失败"}</h3>
-          <p>{initState.blockedUnavailableMessage || initState.loadError}</p>
-          <div className="sf-foot-btn-pair">
+      <div className="flex-1 overflow-y-auto p-5">
+        <div
+          className={`${SF_STATE_BOX} border-red-200 bg-status-danger-soft/30`}
+          role="alert"
+          data-testid="checkout-unavailable-state"
+        >
+          <h3 className="text-base font-bold text-ink-storefront">
+            {initState.blockedUnavailableMessage
+              ? "当前商品已下架或不可购买"
+              : "结算商品信息加载失败"}
+          </h3>
+          <p className="text-console text-status-danger">
+            {initState.blockedUnavailableMessage || initState.loadError}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
             {fromCart && onReturnToCart && (
               <button
                 type="button"
-                className="sf-btn sf-btn-outline"
-                onClick={() => onReturnToCart(initState.blockedUnavailableMessage || "请返回进货单调整商品后再发起结算")}
+                className={SF_BTN_OUTLINE}
+                onClick={() =>
+                  onReturnToCart(
+                    initState.blockedUnavailableMessage ||
+                      "请返回进货单调整商品后再发起结算",
+                  )
+                }
               >
                 返回进货单
               </button>
             )}
             <button
               type="button"
-              className="sf-btn sf-btn-primary"
-              onClick={() => (onReturnToMarket ? onReturnToMarket() : onClose())}
+              className={SF_BTN_PRIMARY}
+              onClick={() =>
+                onReturnToMarket ? onReturnToMarket() : onClose()
+              }
             >
               返回商城首页
             </button>
-            <button type="button" className="sf-btn sf-btn-ghost" onClick={onClose}>
+            <button type="button" className={SF_BTN_GHOST} onClick={onClose}>
               关闭窗口
             </button>
           </div>
@@ -370,7 +548,7 @@ export function CheckoutConfirmStep({
   }
 
   return (
-    <div className="sf-checkout-body">
+    <div className="flex-1 space-y-4 overflow-y-auto p-5">
       <CheckoutDeliverySection
         canShip={canShip}
         canPickup={canPickup}
@@ -397,12 +575,24 @@ export function CheckoutConfirmStep({
         }}
         onSelectSavedAddress={handleSelectSavedAddress}
         onResetNewAddress={() =>
-          setDelivery((prev) => ({ ...prev, selectedAddressId: "NEW", receiver: "", phone: "", address: "" }))
+          setDelivery((prev) => ({
+            ...prev,
+            selectedAddressId: "NEW",
+            receiver: "",
+            phone: "",
+            address: "",
+          }))
         }
         onFillDemoAddress={handleFillDemoAddress}
-        onReceiverChange={(next) => setDelivery((prev) => ({ ...prev, receiver: next }))}
-        onPhoneChange={(next) => setDelivery((prev) => ({ ...prev, phone: next }))}
-        onAddressChange={(next) => setDelivery((prev) => ({ ...prev, address: next }))}
+        onReceiverChange={(next) =>
+          setDelivery((prev) => ({ ...prev, receiver: next }))
+        }
+        onPhoneChange={(next) =>
+          setDelivery((prev) => ({ ...prev, phone: next }))
+        }
+        onAddressChange={(next) =>
+          setDelivery((prev) => ({ ...prev, address: next }))
+        }
         onBlurPreview={preview.triggerBlurPreview}
         onReturnToCart={onReturnToCart}
         onClose={onClose}
@@ -435,7 +625,9 @@ export function CheckoutConfirmStep({
         onVerifyPendingOrder={() => void submission.handleVerifyPendingOrder()}
         onReplayActiveHandle={() => void submission.handleReplayActiveHandle()}
         onFallbackToListingPrice={() => void handleFallbackToListingPrice()}
-        onPlaceOrder={() => { if (!deliveryConflict) void submission.handlePlaceOrder(); }}
+        onPlaceOrder={() => {
+          if (!deliveryConflict) void submission.handlePlaceOrder();
+        }}
         onClose={onClose}
       />
     </div>

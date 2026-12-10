@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Tabs } from "@base-ui/react/tabs";
 import {
   conditionLabelOf,
   formatClearanceDeadline,
@@ -30,208 +31,240 @@ export function ProductDetailLowerTabs({
     "detail",
   );
 
+  const tabClass = (active: boolean) =>
+    `border-b-2 px-4 py-3 text-console font-semibold transition-colors ${
+      active
+        ? "border-brand-storefront text-brand-storefront"
+        : "border-transparent text-ink-muted hover:text-ink-storefront"
+    }`;
+
   return (
-    <div className="sf-detail-bottom">
+    <div className="border-t border-line bg-surface">
       {isClearance ? (
-        <>
-          <div className="sf-detail-section-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={clearanceTab === "manifest"}
-              className={clearanceTab === "manifest" ? "is-active" : ""}
-              onClick={() => setClearanceTab("manifest")}
+        <Tabs.Root
+          value={clearanceTab}
+          onValueChange={(val) => {
+            if (
+              val === "manifest" ||
+              val === "condition" ||
+              val === "guarantee"
+            ) {
+              setClearanceTab(val);
+            }
+          }}
+        >
+          <Tabs.List className="flex flex-wrap border-b border-line bg-canvas-subtle/60 px-5">
+            <Tabs.Tab
+              value="manifest"
+              className={tabClass(clearanceTab === "manifest")}
             >
               实物交接清单
               {Array.isArray(detail.assets) && detail.assets.length > 0
                 ? ` (${detail.assets.length})`
                 : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={clearanceTab === "condition"}
-              className={clearanceTab === "condition" ? "is-active" : ""}
-              onClick={() => setClearanceTab("condition")}
+            </Tabs.Tab>
+            <Tabs.Tab
+              value="condition"
+              className={tabClass(clearanceTab === "condition")}
             >
               成色与验货说明
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={clearanceTab === "guarantee"}
-              className={clearanceTab === "guarantee" ? "is-active" : ""}
-              onClick={() => setClearanceTab("guarantee")}
+            </Tabs.Tab>
+            <Tabs.Tab
+              value="guarantee"
+              className={tabClass(clearanceTab === "guarantee")}
             >
               提货与交易保障
-            </button>
-          </div>
+            </Tabs.Tab>
+          </Tabs.List>
 
-          {clearanceTab === "manifest" && (
-            <div className="sf-detail-panel">
-              <table className="sf-manifest-table">
-                <thead>
+          <Tabs.Panel value="manifest" className="p-5">
+            <div className="overflow-x-auto rounded-xl border border-line">
+              <table className="w-full border-collapse text-left text-dense">
+                <thead className="border-b border-line bg-canvas-subtle text-caption font-semibold text-ink-muted">
                   <tr>
-                    <th>序号</th>
-                    <th>物品名称与规格</th>
-                    <th>数量</th>
-                    <th>单位</th>
+                    <th className="w-16 px-4 py-2.5">序号</th>
+                    <th className="px-4 py-2.5">物品名称与规格</th>
+                    <th className="w-28 px-4 py-2.5">数量</th>
+                    <th className="w-24 px-4 py-2.5">单位</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-line">
                   {(detail.assets ?? []).map((asset, index) => (
                     <tr key={`${asset.name}-${index}`}>
-                      <td>{index + 1}</td>
-                      <td>{asset.name}</td>
-                      <td>{asset.quantity}</td>
-                      <td>{asset.unit}</td>
+                      <td className="px-4 py-2.5 text-ink-muted">
+                        {index + 1}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-ink-storefront">
+                        {asset.name}
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-ink-storefront tabular-nums">
+                        {asset.quantity}
+                      </td>
+                      <td className="px-4 py-2.5 text-ink-secondary">
+                        {asset.unit}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          )}
+          </Tabs.Panel>
 
-          {clearanceTab === "condition" && (
-            <div className="sf-detail-panel">
-              <dl className="sf-disclosure-dl">
-                <div>
-                  <dt>实物成色</dt>
-                  <dd>{conditionLabelOf(detail.disclosure?.condition)}</dd>
-                </div>
-                {detail.disclosure?.manufactureYear ? (
-                  <div>
-                    <dt>购置年份</dt>
-                    <dd>{detail.disclosure.manufactureYear} 年</dd>
-                  </div>
-                ) : null}
-                {detail.disclosure?.publicLocation && (
-                  <div>
-                    <dt>存放仓库</dt>
-                    <dd>{detail.disclosure.publicLocation}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>实况说明</dt>
-                  <dd>
-                    {detail.disclosure?.defects ||
-                      "现场实物完好，支持预约到仓实地通电查验。"}
+          <Tabs.Panel value="condition" className="p-5">
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                <dt className="text-caption text-ink-muted">实物成色</dt>
+                <dd className="mt-1 text-console font-semibold text-ink-storefront">
+                  {conditionLabelOf(detail.disclosure?.condition)}
+                </dd>
+              </div>
+              {detail.disclosure?.manufactureYear ? (
+                <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                  <dt className="text-caption text-ink-muted">购置年份</dt>
+                  <dd className="mt-1 text-console font-semibold text-ink-storefront">
+                    {detail.disclosure.manufactureYear} 年
                   </dd>
                 </div>
-              </dl>
-            </div>
-          )}
+              ) : null}
+              {detail.disclosure?.publicLocation && (
+                <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                  <dt className="text-caption text-ink-muted">存放仓库</dt>
+                  <dd className="mt-1 text-console font-semibold text-ink-storefront">
+                    {detail.disclosure.publicLocation}
+                  </dd>
+                </div>
+              )}
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5 sm:col-span-2">
+                <dt className="text-caption text-ink-muted">实况说明</dt>
+                <dd className="mt-1 text-console text-ink-secondary">
+                  {detail.disclosure?.defects ||
+                    "现场实物完好，支持预约到仓实地通电查验。"}
+                </dd>
+              </div>
+            </dl>
+          </Tabs.Panel>
 
-          {clearanceTab === "guarantee" && (
-            <div className="sf-detail-panel">
-              <dl className="sf-disclosure-dl">
-                <div>
-                  <dt>交接与提货</dt>
-                  <dd>
-                    {detail.disclosure?.handoverTerms ||
-                      "支持快递或门店自提当面验货。"}
+          <Tabs.Panel value="guarantee" className="p-5">
+            <dl className="space-y-3">
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                <dt className="text-caption text-ink-muted">交接与提货</dt>
+                <dd className="mt-1 text-console text-ink-secondary">
+                  {detail.disclosure?.handoverTerms ||
+                    "支持快递或门店自提当面验货。"}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                <dt className="text-caption text-ink-muted">售后约定</dt>
+                <dd className="mt-1 text-console text-ink-secondary">
+                  {detail.disclosure?.afterSalesTerms ||
+                    "按披露清单与实拍成色交接，签收异常可凭实拍照片发起售后处理。"}
+                </dd>
+              </div>
+              {deadlineInfo && (
+                <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                  <dt className="text-caption text-ink-muted">清仓有效期</dt>
+                  <dd className="mt-1 text-console font-medium text-ink-storefront">
+                    截止 {deadlineInfo.dateText}
+                    {deadlineInfo.remainText
+                      ? `（${deadlineInfo.remainText}）`
+                      : ""}
                   </dd>
                 </div>
-                <div>
-                  <dt>售后约定</dt>
-                  <dd>
-                    {detail.disclosure?.afterSalesTerms ||
-                      "按披露清单与实拍成色交接，签收异常可凭实拍照片发起售后处理。"}
-                  </dd>
-                </div>
-                {deadlineInfo && (
-                  <div>
-                    <dt>清仓有效期</dt>
-                    <dd>
-                      截止 {deadlineInfo.dateText}
-                      {deadlineInfo.remainText
-                        ? `（${deadlineInfo.remainText}）`
-                        : ""}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            </div>
-          )}
-        </>
+              )}
+            </dl>
+          </Tabs.Panel>
+        </Tabs.Root>
       ) : (
-        <>
-          <div className="sf-detail-section-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={wholesaleTab === "detail"}
-              className={wholesaleTab === "detail" ? "is-active" : ""}
-              onClick={() => setWholesaleTab("detail")}
+        <Tabs.Root
+          value={wholesaleTab}
+          onValueChange={(val) => {
+            if (val === "detail" || val === "guide") {
+              setWholesaleTab(val);
+            }
+          }}
+        >
+          <Tabs.List className="flex flex-wrap border-b border-line bg-canvas-subtle/60 px-5">
+            <Tabs.Tab
+              value="detail"
+              className={tabClass(wholesaleTab === "detail")}
             >
               商品详情与参数
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={wholesaleTab === "guide"}
-              className={wholesaleTab === "guide" ? "is-active" : ""}
-              onClick={() => setWholesaleTab("guide")}
+            </Tabs.Tab>
+            <Tabs.Tab
+              value="guide"
+              className={tabClass(wholesaleTab === "guide")}
             >
               采购说明
-            </button>
-          </div>
+            </Tabs.Tab>
+          </Tabs.List>
 
-          {wholesaleTab === "detail" ? (
-            <div className="sf-detail-panel">
-              <p className="sf-wholesale-desc">
-                {detail.description || "源头现货直供，按量享阶梯批价。"}
-              </p>
-              <div className="sf-spec-kv-grid">
-                <div>
-                  <span>计价单位</span>
-                  <b>{unit}</b>
-                </div>
-                <div>
-                  <span>最低起批量</span>
-                  <b>
-                    {minQty} {unit}
-                  </b>
-                </div>
-                <div>
-                  <span>加购步长</span>
-                  <b>
-                    {stepQty} {unit}
-                  </b>
-                </div>
-                <div>
-                  <span>当前现货库存</span>
-                  <b>
-                    {detail.available} {unit}
-                  </b>
-                </div>
+          <Tabs.Panel value="detail" className="space-y-4 p-5">
+            <p className="text-console leading-relaxed text-ink-secondary">
+              {detail.description || "源头现货直供，按量享阶梯批价。"}
+            </p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3">
+                <span className="block text-caption text-ink-muted">
+                  计价单位
+                </span>
+                <b className="mt-0.5 block text-console font-bold text-ink-storefront">
+                  {unit}
+                </b>
+              </div>
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3">
+                <span className="block text-caption text-ink-muted">
+                  最低起批量
+                </span>
+                <b className="mt-0.5 block text-console font-bold text-ink-storefront">
+                  {minQty} {unit}
+                </b>
+              </div>
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3">
+                <span className="block text-caption text-ink-muted">
+                  加购步长
+                </span>
+                <b className="mt-0.5 block text-console font-bold text-ink-storefront">
+                  {stepQty} {unit}
+                </b>
+              </div>
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3">
+                <span className="block text-caption text-ink-muted">
+                  当前现货库存
+                </span>
+                <b className="mt-0.5 block text-console font-bold text-ink-storefront">
+                  {detail.available} {unit}
+                </b>
               </div>
             </div>
-          ) : (
-            <div className="sf-detail-panel">
-              <dl className="sf-disclosure-dl">
-                <div>
-                  <dt>阶梯价</dt>
-                  <dd>达对应数量自动享阶梯价，支持同店多款合并结算。</dd>
-                </div>
-                {mixedBanner && (
-                  <div>
-                    <dt>同店混批</dt>
-                    <dd>{mixedBanner}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>配送方式</dt>
-                  <dd>
-                    {supportsPickup(detail)
-                      ? "支持快递寄送与门店免费自提。"
-                      : "快递发货，物流轨迹可查。"}
+          </Tabs.Panel>
+
+          <Tabs.Panel value="guide" className="p-5">
+            <dl className="space-y-3">
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                <dt className="text-caption text-ink-muted">阶梯价</dt>
+                <dd className="mt-1 text-console text-ink-secondary">
+                  达对应数量自动享阶梯价，支持同店多款合并结算。
+                </dd>
+              </div>
+              {mixedBanner && (
+                <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                  <dt className="text-caption text-ink-muted">同店混批</dt>
+                  <dd className="mt-1 text-console font-medium text-brand-storefront">
+                    {mixedBanner}
                   </dd>
                 </div>
-              </dl>
-            </div>
-          )}
-        </>
+              )}
+              <div className="rounded-lg border border-line bg-canvas-subtle/60 p-3.5">
+                <dt className="text-caption text-ink-muted">配送方式</dt>
+                <dd className="mt-1 text-console text-ink-secondary">
+                  {supportsPickup(detail)
+                    ? "支持快递寄送与门店免费自提。"
+                    : "快递发货，物流轨迹可查。"}
+                </dd>
+              </div>
+            </dl>
+          </Tabs.Panel>
+        </Tabs.Root>
       )}
     </div>
   );

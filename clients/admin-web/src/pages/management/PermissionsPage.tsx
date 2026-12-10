@@ -30,7 +30,7 @@ import {
 import { usePlatformMerchantsQuery } from "../../queries/platform/platformMerchantsQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
-import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { classifyQueryError } from "../../utils/queryError";
 import { PlatformRoleGrantModal } from "./permissions/PlatformRoleGrantModal";
 import {
   RoleBindingModal,

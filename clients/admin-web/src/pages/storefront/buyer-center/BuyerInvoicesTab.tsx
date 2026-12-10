@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { Trash2 } from "lucide-react";
 import { InvoiceHistory } from "../../../components/InvoiceHistory";
-import { QueryErrorBanner } from "../../../components/ui";
+import { QueryErrorBanner } from "../../../components/ui/LayoutPrimitives";
 import {
   describeInvoiceSummary,
   formatBuyerInvoiceReason,
 } from "../../../domain/invoicePresentation";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../../utils/queryError";
+import {
+  SF_ALERT_NOTICE,
+  SF_BTN_OUTLINE_SM,
+  SF_BTN_PRIMARY_SM,
+} from "../StorefrontPrimitives";
+import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
   formatYuan,
@@ -14,8 +21,6 @@ import {
   orderRefundedCents,
   shortDocNo,
 } from "../storefrontFormat";
-import { SfIcon } from "../StorefrontIcons";
-import { InlinePopconfirm } from "../StorefrontWidgets";
 import type {
   BuyerOrder,
   InvoiceProfileItem,
@@ -23,7 +28,10 @@ import type {
 } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { BuyerInvoiceProfileForm } from "./BuyerInvoiceProfileForm";
-import type { InvoiceModalTarget } from "./buyerCenterModels";
+import {
+  storefrontToneBadgeClass,
+  type InvoiceModalTarget,
+} from "./buyerCenterModels";
 
 export function BuyerInvoicesTab({
   actionGateRef,
@@ -82,14 +90,14 @@ export function BuyerInvoicesTab({
     );
 
   return (
-    <section className="sf-center-panel">
-      <div className="sf-panel-heading sf-panel-heading-flex">
-        <div>
-          <h2>我的发票</h2>
-        </div>
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-5 py-3.5 shadow-card">
+        <h2 className="m-0 text-base font-bold text-ink-storefront">
+          我的发票
+        </h2>
         <button
           type="button"
-          className="sf-btn sf-btn-primary sf-btn-sm"
+          className={SF_BTN_PRIMARY_SM}
           onClick={() => setShowProfileCreator((prev) => !prev)}
         >
           {showProfileCreator ? "收起新增表单" : "+ 新增开票抬头"}
@@ -115,39 +123,54 @@ export function BuyerInvoicesTab({
         />
       )}
 
-      <div className="sf-profile-grid">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {profiles.map((prof) => (
-          <div key={prof.id} className="sf-profile-card">
-            <div>
-              <div className="sf-profile-card-head">
-                <b>{prof.title}</b>
-                <span className="sf-tag sf-tag-neutral">
+          <div
+            key={prof.id}
+            className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-surface p-4 shadow-card"
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="truncate text-console font-bold text-ink-storefront">
+                  {prof.title}
+                </b>
+                <span className="rounded bg-canvas-storefront px-2 py-0.5 text-2xs font-semibold text-ink-secondary">
                   {prof.invoiceType === "SPECIAL" ? "增值税专票" : "电子普票"}
                 </span>
               </div>
-              {prof.taxId && <p>税号：{prof.taxId}</p>}
-              {prof.email && <small>收票邮箱：{prof.email}</small>}
+              {prof.taxId && (
+                <p className="font-mono text-dense text-ink-secondary">
+                  税号：{prof.taxId}
+                </p>
+              )}
+              {prof.email && (
+                <small className="block text-caption text-ink-muted">
+                  收票邮箱：{prof.email}
+                </small>
+              )}
             </div>
             <InlinePopconfirm
               prompt="确认删除抬头？"
               disabled={actionBusyId === `del_prof_${prof.id}`}
-              triggerClassName="sf-cart-del-btn"
+              triggerClassName="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-caption font-medium text-ink-muted transition-colors hover:bg-status-danger-soft hover:text-status-danger disabled:opacity-40"
               onConfirm={() => void handleDeleteInvoiceProfile(prof.id)}
             >
-              <SfIcon name="trash" size={14} />
+              <Trash2 size={13} />
               删除
             </InlinePopconfirm>
           </div>
         ))}
         {profiles.length === 0 && !profilesError && !showProfileCreator && (
-          <div className="sf-inline-notice">暂无开票抬头</div>
+          <div className={`${SF_ALERT_NOTICE} md:col-span-2`}>暂无开票抬头</div>
         )}
       </div>
 
       {invoices.length > 0 ? (
-        <div className="sf-invoice-records">
-          <h3>开票申请记录</h3>
-          <div className="sf-quote-list">
+        <div className="space-y-3">
+          <h3 className="px-1 text-console font-bold text-ink-storefront">
+            开票申请记录
+          </h3>
+          <div className="space-y-3">
             {invoices.map((inv) => {
               const st = invoiceStateLabelOf(inv.state);
               const linkedOrder = ordersById.get(inv.orderId) ?? null;
@@ -184,14 +207,33 @@ export function BuyerInvoicesTab({
                 inv.state === "ISSUED" ? inv.evidenceId : undefined;
 
               return (
-                <div key={inv.id} className="sf-profile-card sf-inv-record-card">
-                  <div className="sf-inv-record-top">
-                    <div className="sf-inv-record-main">
-                      <b>
-                        {inv.title} · ¥{formatYuan(inv.amountCents)}
-                      </b>
-                      <p>
-                        关联订单 {shortDocNo(inv.orderId)} · {stateText}
+                <div
+                  key={inv.id}
+                  className="space-y-2.5 rounded-2xl border border-line bg-surface p-4 shadow-card"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <b className="text-console font-bold text-ink-storefront">
+                          {inv.title} ·{" "}
+                          <span className="text-brand-storefront tabular-nums">
+                            ¥{formatYuan(inv.amountCents)}
+                          </span>
+                        </b>
+                        <span
+                          className={storefrontToneBadgeClass(
+                            canResubmitRedFlushed ? "orange" : st.tone,
+                          )}
+                        >
+                          {stateText}
+                        </span>
+                      </div>
+                      <p className="text-dense text-ink-secondary">
+                        关联订单{" "}
+                        <span className="font-mono">
+                          {shortDocNo(inv.orderId)}
+                        </span>{" "}
+                        · {stateText}
                         {docSummary.currentBlueInvoiceNo
                           ? ` · ${docSummary.currentBlueLabel} ${docSummary.currentBlueInvoiceNo}`
                           : ""}
@@ -202,33 +244,33 @@ export function BuyerInvoicesTab({
                       </p>
                       {docSummary.isHistoricalRedFlush &&
                         docSummary.buyerRedFlushSummary && (
-                          <small className="sf-inv-history-note">
+                          <small className="block text-caption text-ink-muted">
                             {docSummary.buyerRedFlushSummary}
                           </small>
                         )}
                       {buyerRejectReason && (
-                        <small className="sf-cart-line-warn">
+                        <small className="block text-caption font-medium text-status-danger">
                           驳回说明：{buyerRejectReason}
                         </small>
                       )}
                       {docSummary.buyerRedFlushReason && (
                         <small
-                          className={
+                          className={`block text-caption ${
                             docSummary.isHistoricalRedFlush
-                              ? "sf-inv-history-note"
-                              : "sf-inv-redflush-note"
-                          }
+                              ? "text-ink-muted"
+                              : "font-medium text-status-warning-ink"
+                          }`}
                         >
                           {docSummary.redFlushReasonLabel}：
                           {docSummary.buyerRedFlushReason}
                         </small>
                       )}
                     </div>
-                    <div className="sf-inv-record-actions">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {issuedEvidenceId && (
                         <button
                           type="button"
-                          className="sf-btn sf-btn-outline sf-btn-sm"
+                          className={SF_BTN_OUTLINE_SM}
                           onClick={() =>
                             void storefrontApi.downloadEvidenceFile(
                               issuedEvidenceId,
@@ -242,7 +284,7 @@ export function BuyerInvoicesTab({
                       {canResubmitRedFlushed && linkedOrder && (
                         <button
                           type="button"
-                          className="sf-btn sf-btn-primary sf-btn-sm"
+                          className={SF_BTN_PRIMARY_SM}
                           onClick={() =>
                             onOpenInvoiceModal({
                               order: linkedOrder,
@@ -256,7 +298,7 @@ export function BuyerInvoicesTab({
                       {inv.state === "REJECTED" && linkedOrder && (
                         <button
                           type="button"
-                          className="sf-btn sf-btn-outline sf-btn-sm"
+                          className={SF_BTN_OUTLINE_SM}
                           onClick={() =>
                             onOpenInvoiceModal({
                               order: linkedOrder,
@@ -273,10 +315,11 @@ export function BuyerInvoicesTab({
                     inv.redFlushInvoiceNo ||
                     Boolean(inv.history?.length)) && (
                     <InvoiceHistory
-                      key={inv.id + ":" + inv.version}
+                      key={`${inv.id}:${inv.version}`}
+                      variant="storefront"
                       load={() => storefrontApi.loadInvoiceDetail(inv.id)}
                       download={(id, number) =>
-                        storefrontApi.downloadEvidenceFile(id, number + ".pdf")
+                        storefrontApi.downloadEvidenceFile(id, `${number}.pdf`)
                       }
                       currentState={inv.state}
                       currentInvoiceNo={inv.invoiceNo}
@@ -288,9 +331,11 @@ export function BuyerInvoicesTab({
           </div>
         </div>
       ) : !invoicesError ? (
-        <div className="sf-invoice-records">
-          <h3>开票申请记录</h3>
-          <div className="sf-inline-notice">暂无开票记录</div>
+        <div className="space-y-2">
+          <h3 className="px-1 text-console font-bold text-ink-storefront">
+            开票申请记录
+          </h3>
+          <div className={SF_ALERT_NOTICE}>暂无开票记录</div>
         </div>
       ) : null}
     </section>

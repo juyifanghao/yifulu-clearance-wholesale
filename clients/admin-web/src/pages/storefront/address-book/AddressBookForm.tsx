@@ -1,4 +1,11 @@
 import type { FormEvent } from "react";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_GHOST_SM,
+  SF_BTN_PRIMARY_SM,
+  SF_INPUT,
+  StorefrontCheckbox,
+} from "../StorefrontPrimitives";
 import type {
   AddressEditorState,
   AddressEditorTextField,
@@ -12,9 +19,6 @@ export interface AddressBookFormProps {
   onSubmit: (event: FormEvent) => void;
 }
 
-/**
- * 常用收货地址新建与编辑表单子组件（无状态展示）。
- */
 export function AddressBookForm({
   editor,
   onFieldChange,
@@ -24,65 +28,70 @@ export function AddressBookForm({
 }: AddressBookFormProps) {
   return (
     <form
-      className="sf-action-drawer sf-address-editor-form"
+      className="space-y-3.5 rounded-2xl border border-line bg-surface p-4 shadow-card"
       onSubmit={onSubmit}
     >
-      <div className="sf-form-row-2">
-        <label>
-          <span>收货人姓名 *</span>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block space-y-1">
+          <span className="text-dense font-medium text-ink-secondary">
+            收货人姓名 *
+          </span>
           <input
             type="text"
             value={editor.receiver}
             onChange={(e) => onFieldChange("receiver", e.target.value)}
+            className={SF_INPUT}
             placeholder="如：王主管 / 采购仓管"
             required
           />
         </label>
-        <label>
-          <span>联系电话 *</span>
+        <label className="block space-y-1">
+          <span className="text-dense font-medium text-ink-secondary">
+            联系电话 *
+          </span>
           <input
             type="tel"
             value={editor.phone}
             onChange={(e) => onFieldChange("phone", e.target.value)}
+            className={SF_INPUT}
             placeholder="13800138000"
             required
           />
         </label>
       </div>
 
-      <label>
-        <span>省市区及详细收货地址 *</span>
+      <label className="block space-y-1">
+        <span className="text-dense font-medium text-ink-secondary">
+          省市区及详细收货地址 *
+        </span>
         <input
           type="text"
           value={editor.address}
           onChange={(e) => onFieldChange("address", e.target.value)}
+          className={SF_INPUT}
           placeholder="如：浙江省杭州市上城区九堡四季青服装交易中心 A 区 208 室"
           required
         />
       </label>
 
-      <label className="sf-af-freight-toggle">
-        <input
-          type="checkbox"
+      <div className="flex items-center gap-2 text-dense text-ink-storefront">
+        <StorefrontCheckbox
           checked={editor.makeDefault}
-          onChange={(e) => onMakeDefaultChange(e.target.checked)}
+          onCheckedChange={onMakeDefaultChange}
+          ariaLabel="设为下单默认收货地址"
         />
         <span>设为下单默认收货地址</span>
-      </label>
+      </div>
 
       {editor.formError && (
-        <div className="sf-inline-alert">{editor.formError}</div>
+        <div className={SF_ALERT_ERROR}>{editor.formError}</div>
       )}
 
-      <div className="sf-action-drawer-foot">
-        <button
-          type="button"
-          className="sf-btn sf-btn-ghost sf-btn-sm"
-          onClick={onCancel}
-        >
+      <div className="flex justify-end gap-2">
+        <button type="button" className={SF_BTN_GHOST_SM} onClick={onCancel}>
           取消
         </button>
-        <button type="submit" className="sf-btn sf-btn-primary sf-btn-sm">
+        <button type="submit" className={SF_BTN_PRIMARY_SM}>
           {editor.editingId ? "保存修改" : "保存收货地址"}
         </button>
       </div>

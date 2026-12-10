@@ -1,10 +1,15 @@
-import type { CartLineView, CartMerchantGroup } from "../storefrontTypes";
+import { Trash2 } from "lucide-react";
+import {
+  PriceDisplay,
+  ProductPhoto,
+  StorefrontCheckbox,
+} from "../StorefrontPrimitives";
 import {
   cartStatusLabelOf,
   formatSpecSummary,
   formatYuan,
 } from "../storefrontFormat";
-import { PriceDisplay, ProductPhoto, SfIcon } from "../StorefrontIcons";
+import type { CartLineView, CartMerchantGroup } from "../storefrontTypes";
 import {
   computeLineFixQty,
   isLineUnavailable,
@@ -34,9 +39,6 @@ export interface CartLineRowProps {
   onFixQty: (listingId: string, fixQty: number) => void;
 }
 
-/**
- * 进货单单行商品展示组件（无内部状态，保持原有 DOM 结构与交互语义）。
- */
 export function CartLineRow({
   group,
   line,
@@ -79,65 +81,76 @@ export function CartLineRow({
       : `凑够 ${fixQty}${unit}`;
 
   return (
-    <div className={`sf-cart-line ${unavailable ? "is-unavailable" : ""}`}>
-      <input
-        type="checkbox"
-        className="sf-cart-checkbox"
-        checked={Boolean(line.selected)}
-        disabled={busy || (unavailable && !line.selected)}
-        onChange={(e) =>
-          onToggleSelected(line.listingId, line.quantity, e.target.checked)
-        }
-        aria-label={`勾选 ${line.title}`}
-      />
+    <div
+      className={`flex items-start gap-2.5 p-3.5 ${
+        unavailable ? "bg-canvas-subtle/80 opacity-75" : ""
+      }`}
+    >
+      <div className="pt-1">
+        <StorefrontCheckbox
+          checked={Boolean(line.selected)}
+          disabled={busy || (unavailable && !line.selected)}
+          onCheckedChange={(checked) =>
+            onToggleSelected(line.listingId, line.quantity, checked)
+          }
+          ariaLabel={`勾选 ${line.title}`}
+        />
+      </div>
 
       <button
         type="button"
-        className="sf-cart-thumb-btn"
+        className="shrink-0"
         onClick={() => onOpenProduct(line.listingId)}
       >
         <ProductPhoto
           listingId={line.listingId}
           imageId={imageId}
           title={line.title}
-          className="sf-cart-thumb"
+          className="h-16 w-16 rounded-lg border border-line"
         />
       </button>
 
-      <div className="sf-cart-line-main">
+      <div className="min-w-0 flex-1 space-y-1.5">
         <button
           type="button"
-          className="sf-cart-line-title"
+          className="line-clamp-2 text-left text-dense font-semibold text-ink-storefront hover:text-brand-storefront"
           onClick={() => onOpenProduct(line.listingId)}
         >
           {line.title}
         </button>
         {specSummary && (
-          <small className="sf-cart-line-spec">{specSummary}</small>
+          <small className="block text-caption text-ink-muted">
+            {specSummary}
+          </small>
         )}
         {metaParts.length > 0 && (
-          <small className="sf-cart-line-spec">{metaParts.join(" · ")}</small>
+          <small className="block text-caption text-ink-muted">
+            {metaParts.join(" · ")}
+          </small>
         )}
         {line.versionChanged && (
-          <div className="sf-cart-line-warn-row">
-            <span className="sf-cart-line-warn">价格或规则已更新</span>
+          <div>
+            <span className="inline-block rounded bg-status-warning-soft px-1.5 py-0.5 text-2xs font-semibold text-status-warning-ink">
+              价格或规则已更新
+            </span>
           </div>
         )}
 
-        <div className="sf-cart-line-price-row">
+        <div className="flex items-baseline justify-between gap-2 text-caption text-ink-secondary">
           <span>
             单价 <b>¥{formatYuan(line.unitPriceCents)}</b>/{unit}
           </span>
           <PriceDisplay cents={line.lineSubtotalCents} size="sm" />
         </div>
 
-        <div className="sf-cart-line-controls">
-          <div className="sf-stepper sf-stepper-sm">
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div className="inline-flex h-7 items-center overflow-hidden rounded-md border border-line-strong bg-surface">
             <button
               type="button"
               disabled={busy || unavailable || numDraft <= minAllowed}
               onClick={() => onStepQty(group, line, -1)}
               aria-label="减少数量"
+              className="inline-flex h-full w-6.5 items-center justify-center bg-canvas-subtle font-bold text-ink-secondary hover:bg-line disabled:opacity-40"
             >
               −
             </button>
@@ -156,6 +169,7 @@ export function CartLineRow({
                 }
               }}
               aria-label={`${line.title} 数量`}
+              className="h-full w-13 border-x border-line bg-surface text-center text-caption font-semibold text-ink-storefront tabular-nums outline-none disabled:bg-canvas-subtle"
             />
             <button
               type="button"
@@ -166,29 +180,32 @@ export function CartLineRow({
               }
               onClick={() => onStepQty(group, line, 1)}
               aria-label="增加数量"
+              className="inline-flex h-full w-6.5 items-center justify-center bg-canvas-subtle font-bold text-ink-secondary hover:bg-line disabled:opacity-40"
             >
               +
             </button>
           </div>
           <button
             type="button"
-            className="sf-cart-del-btn"
+            className="inline-flex items-center gap-1 text-caption text-ink-muted hover:text-status-danger disabled:opacity-50"
             disabled={busy}
             onClick={() => onRemoveLine(line.listingId)}
             title="移除该商品"
           >
-            <SfIcon name="trash" size={14} />
+            <Trash2 size={13} />
             移除
           </button>
         </div>
 
         {warnText && (
-          <div className="sf-cart-line-warn-row">
-            <span className="sf-cart-line-warn">{warnText}</span>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-md bg-status-warning-soft px-2 py-1 text-caption">
+            <span className="font-medium text-status-warning-ink">
+              {warnText}
+            </span>
             {fixQty > 0 && fixQty <= (line.available ?? 9999) && (
               <button
                 type="button"
-                className="sf-cart-fix-btn"
+                className="rounded bg-brand-storefront px-2 py-0.5 text-2xs font-bold text-white hover:bg-brand-storefront-hover disabled:opacity-50"
                 disabled={busy}
                 onClick={() => onFixQty(line.listingId, fixQty)}
               >

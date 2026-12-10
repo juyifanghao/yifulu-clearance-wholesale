@@ -5,11 +5,21 @@ import {
   useState,
   type MutableRefObject,
 } from "react";
-import { QueryErrorBanner } from "../../../components/ui";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import { Tabs } from "@base-ui/react/tabs";
+import { Search, X } from "lucide-react";
+import { QueryErrorBanner } from "../../../components/ui/LayoutPrimitives";
+import type { QueryErrorInfo } from "../../../utils/queryError";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "../app/storefrontCatalogRules";
+import {
+  SF_BTN_OUTLINE,
+  SF_BTN_PRIMARY,
+  SF_STATE_BOX,
+} from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import { orderStatusInfo, shortDocNo } from "../storefrontFormat";
-import { SfIcon } from "../StorefrontIcons";
 import type {
   BuyerOrder,
   BuyerOrderBucket,
@@ -19,16 +29,12 @@ import type {
   InvoiceRequestItem,
   ShopDetail,
 } from "../storefrontTypes";
+import { BuyerOrderCard } from "./BuyerOrderCard";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import type {
   InvoiceModalTarget,
   OrderBucketCounts,
 } from "./buyerCenterModels";
-import {
-  DEFAULT_STOREFRONT_CAPABILITIES,
-  type StorefrontCapabilities,
-} from "../app/storefrontCatalogRules";
-import { BuyerOrderCard } from "./BuyerOrderCard";
 
 export function BuyerOrdersTab({
   actionGateRef,
@@ -124,7 +130,8 @@ export function BuyerOrdersTab({
         const shopName = shopsById[o.merchantId]?.shopName ?? "";
         const lineTitles = o.lines.map((l) => l.title).join(" ");
         const docShort = shortDocNo(o.id).toLowerCase();
-        const hay = `${o.id} ${docShort} ${shopName} ${lineTitles}`.toLowerCase();
+        const hay =
+          `${o.id} ${docShort} ${shopName} ${lineTitles}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -192,60 +199,90 @@ export function BuyerOrdersTab({
           );
         } catch (cause) {
           if (actionGateRef.current.isCurrent(epoch)) {
-            onNotify(translateStorefrontError(cause, "再次加购失败"), "warning");
+            onNotify(
+              translateStorefrontError(cause, "再次加购失败"),
+              "warning",
+            );
           }
         }
       },
     );
 
-  const filterTabs: ReadonlyArray<readonly [BuyerOrderBucket, string, number]> = [
-    ["ALL", "全部订单", bucketCounts.ALL],
-    ["PENDING_PAY", "待付款", bucketCounts.PENDING_PAY],
-    ["PENDING_SHIP", "待发货·待备货", bucketCounts.PENDING_SHIP],
-    ["PENDING_RECEIVE", "待收货", bucketCounts.PENDING_RECEIVE],
-    ["PENDING_PICKUP", "待自提", bucketCounts.PENDING_PICKUP],
-    ...(bucketCounts.EXCEPTION > 0 || orderBucket === "EXCEPTION"
-      ? ([["EXCEPTION", "异常/核实中", bucketCounts.EXCEPTION]] as const)
-      : []),
-    ["DONE", "已完成", bucketCounts.DONE],
-  ];
+  const filterTabs: ReadonlyArray<readonly [BuyerOrderBucket, string, number]> =
+    [
+      ["ALL", "全部订单", bucketCounts.ALL],
+      ["PENDING_PAY", "待付款", bucketCounts.PENDING_PAY],
+      ["PENDING_SHIP", "待发货·待备货", bucketCounts.PENDING_SHIP],
+      ["PENDING_RECEIVE", "待收货", bucketCounts.PENDING_RECEIVE],
+      ["PENDING_PICKUP", "待自提", bucketCounts.PENDING_PICKUP],
+      ...(bucketCounts.EXCEPTION > 0 || orderBucket === "EXCEPTION"
+        ? ([["EXCEPTION", "异常/核实中", bucketCounts.EXCEPTION]] as const)
+        : []),
+      ["DONE", "已完成", bucketCounts.DONE],
+    ];
 
   return (
-    <section className="sf-center-panel">
-      <div className="sf-order-toolbar">
-        <div className="sf-order-filter-tabs" role="tablist">
-          {filterTabs.map(([bucket, label, cnt]) => (
-            <button
-              key={bucket}
-              type="button"
-              role="tab"
-              aria-selected={orderBucket === bucket}
-              className={orderBucket === bucket ? "is-active" : ""}
-              onClick={() => setOrderBucket(bucket)}
-            >
-              {label}
-              {cnt > 0 && <em>{cnt}</em>}
-            </button>
-          ))}
-        </div>
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-card">
+        <Tabs.Root
+          value={orderBucket}
+          onValueChange={(val) => setOrderBucket(val as BuyerOrderBucket)}
+        >
+          <Tabs.List
+            aria-label="订单状态筛选"
+            className="flex flex-wrap items-center gap-1"
+          >
+            {filterTabs.map(([bucket, label, cnt]) => {
+              const active = orderBucket === bucket;
+              return (
+                <Tabs.Tab
+                  key={bucket}
+                  value={bucket}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-dense font-semibold transition-colors ${
+                    active
+                      ? "bg-brand-storefront text-white shadow-xs"
+                      : "text-ink-secondary hover:bg-canvas-storefront hover:text-ink-storefront"
+                  }`}
+                >
+                  <span>{label}</span>
+                  {cnt > 0 && (
+                    <em
+                      className={`rounded-full px-1.5 py-0.2 text-2xs font-bold not-italic ${
+                        active
+                          ? "bg-white/20 text-white"
+                          : "bg-brand-storefront-soft text-brand-storefront"
+                      }`}
+                    >
+                      {cnt}
+                    </em>
+                  )}
+                </Tabs.Tab>
+              );
+            })}
+          </Tabs.List>
+        </Tabs.Root>
 
-        <div className="sf-order-search-box">
-          <SfIcon name="search" size={15} />
+        <div className="relative flex items-center">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 text-ink-muted"
+          />
           <input
             type="text"
             value={orderSearch}
             onChange={(e) => setOrderSearch(e.target.value)}
+            className="h-9 w-56 rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-dense text-ink-storefront outline-none focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15"
             placeholder="搜商品名称 / 订单号 / 店铺…"
             aria-label="搜索采购订单"
           />
           {orderSearch && (
             <button
               type="button"
-              className="sf-search-clear"
+              className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded-full text-ink-muted hover:bg-canvas-storefront hover:text-ink-storefront"
               onClick={() => setOrderSearch("")}
               aria-label="清空订单搜索"
             >
-              <SfIcon name="close" size={13} />
+              <X size={13} />
             </button>
           )}
         </div>
@@ -261,11 +298,13 @@ export function BuyerOrdersTab({
 
       {ordersError && filteredOrders.length === 0 ? null : filteredOrders.length ===
         0 ? (
-        <div className="sf-state-box">
-          <h3>
-            {orderSearch.trim() ? "没有匹配的采购订单" : "当前状态下暂无采购订单"}
+        <div className={SF_STATE_BOX}>
+          <h3 className="text-base font-bold text-ink-storefront">
+            {orderSearch.trim()
+              ? "没有匹配的采购订单"
+              : "当前状态下暂无采购订单"}
           </h3>
-          <p>
+          <p className="text-console text-ink-muted">
             {orderSearch.trim()
               ? "请尝试更换关键词或切换到“全部订单”"
               : capabilities.wholesaleEnabled && capabilities.clearanceEnabled
@@ -277,7 +316,7 @@ export function BuyerOrdersTab({
           {orderSearch.trim() ? (
             <button
               type="button"
-              className="sf-btn sf-btn-outline"
+              className={SF_BTN_OUTLINE}
               onClick={() => {
                 setOrderSearch("");
                 setOrderBucket("ALL");
@@ -288,7 +327,7 @@ export function BuyerOrdersTab({
           ) : (
             <button
               type="button"
-              className="sf-btn sf-btn-primary"
+              className={SF_BTN_PRIMARY}
               onClick={onBackToMarket}
             >
               前往采购商城
@@ -296,7 +335,7 @@ export function BuyerOrdersTab({
           )}
         </div>
       ) : (
-        <div className="sf-order-list">
+        <div className="space-y-3.5">
           {filteredOrders.map((order) => (
             <BuyerOrderCard
               key={order.id}

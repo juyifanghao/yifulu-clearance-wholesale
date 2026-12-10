@@ -1,9 +1,22 @@
-import type { HealthStatus, MarketScene, SellerType } from "../../../types";
-import type {
-  CatalogItem,
-  StorefrontScene,
-  StorefrontSort,
+import type { SellerType } from "../../../types";
+import {
+  DEFAULT_ALLOWED_SELLER_TYPES,
+  DEFAULT_ENABLED_SCENES,
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  resolveStorefrontCapabilities,
+  type CatalogItem,
+  type StorefrontCapabilities,
+  type StorefrontScene,
+  type StorefrontSort,
 } from "../storefrontTypes";
+
+export {
+  DEFAULT_ALLOWED_SELLER_TYPES,
+  DEFAULT_ENABLED_SCENES,
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  resolveStorefrontCapabilities,
+  type StorefrontCapabilities,
+};
 import {
   itemUnitLabel,
   lowestUnitPriceCents,
@@ -64,56 +77,6 @@ export function resolveCatalogItemSellability(
     soldOut,
     unpurchasable,
     badgeLabel,
-  };
-}
-
-export interface StorefrontCapabilities {
-  enabledScenes: MarketScene[];
-  allowedSellerTypes: SellerType[];
-  wholesaleEnabled: boolean;
-  clearanceEnabled: boolean;
-  externalMerchantEntryEnabled: boolean;
-}
-
-export const DEFAULT_ENABLED_SCENES: MarketScene[] = ["WHOLESALE", "CLEARANCE"];
-export const DEFAULT_ALLOWED_SELLER_TYPES: SellerType[] = [
-  "SELF_OPERATED",
-  "FACTORY",
-  "MERCHANT",
-];
-
-export const DEFAULT_STOREFRONT_CAPABILITIES: StorefrontCapabilities = {
-  enabledScenes: DEFAULT_ENABLED_SCENES,
-  allowedSellerTypes: DEFAULT_ALLOWED_SELLER_TYPES,
-  wholesaleEnabled: true,
-  clearanceEnabled: true,
-  externalMerchantEntryEnabled: true,
-};
-
-export function resolveStorefrontCapabilities(
-  health?: Pick<HealthStatus, "enabledScenes" | "allowedSellerTypes"> | null,
-): StorefrontCapabilities {
-  const rawScenes =
-    Array.isArray(health?.enabledScenes) && health.enabledScenes.length > 0
-      ? health.enabledScenes
-      : DEFAULT_ENABLED_SCENES;
-  const enabledScenes = Array.from(new Set(rawScenes));
-
-  const rawSellerTypes =
-    Array.isArray(health?.allowedSellerTypes) &&
-    health.allowedSellerTypes.length > 0
-      ? health.allowedSellerTypes
-      : DEFAULT_ALLOWED_SELLER_TYPES;
-  const allowedSellerTypes = Array.from(new Set(rawSellerTypes));
-
-  return {
-    enabledScenes,
-    allowedSellerTypes,
-    wholesaleEnabled: enabledScenes.includes("WHOLESALE"),
-    clearanceEnabled: enabledScenes.includes("CLEARANCE"),
-    externalMerchantEntryEnabled: allowedSellerTypes.some(
-      (type) => type !== "SELF_OPERATED",
-    ),
   };
 }
 

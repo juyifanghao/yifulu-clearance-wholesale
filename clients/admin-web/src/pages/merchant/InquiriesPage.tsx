@@ -21,7 +21,7 @@ import {
   type MerchantAppointmentItem,
 } from "../../queries/merchantQueries";
 import type { LiveUser, Product, Quote, ToastMessage } from "../../types";
-import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { classifyQueryError } from "../../utils/queryError";
 import { lotVisualProduct } from "./clearance/clearanceHelpers";
 import { QuoteInquiriesPanel } from "./inquiries/QuoteInquiriesPanel";
 import { ViewingAppointmentsPanel } from "./inquiries/ViewingAppointmentsPanel";

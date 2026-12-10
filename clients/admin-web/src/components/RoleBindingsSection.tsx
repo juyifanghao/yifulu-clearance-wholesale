@@ -19,7 +19,7 @@ import {
 } from "../domain/permissionMembers";
 import type { LiveUser } from "../types";
 import { shortId } from "../utils/format";
-import type { QueryErrorInfo } from "../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../utils/queryError";
 import { ConsoleTableCard } from "./console/ConsoleTableCard";
 import { CopyId } from "./primitives";
 

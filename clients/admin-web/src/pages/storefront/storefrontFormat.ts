@@ -263,7 +263,23 @@ export function fulfillmentModeInfo(
 
 export function catalogImageIds(item: CatalogItem | null | undefined): string[] {
   if (!item) return [];
+  const cdnList =
+    item.scene === "CLEARANCE"
+      ? (item.disclosure?.imageUrls ?? item.imageUrls)
+      : item.imageUrls;
   const raw = item.scene === "CLEARANCE" ? item.disclosure?.images : item.images;
+  const out: string[] = [];
+  if (item.publicUrl && item.publicUrl.trim()) {
+    out.push(item.publicUrl.trim());
+  }
+  if (Array.isArray(cdnList)) {
+    for (const url of cdnList) {
+      if (url && url.trim() && !out.includes(url.trim())) {
+        out.push(url.trim());
+      }
+    }
+  }
+  if (out.length > 0) return out;
   return Array.isArray(raw) ? raw.filter(Boolean) : [];
 }
 
@@ -521,7 +537,19 @@ export function extractSnapshotFirstImage(snapshotJson: string | undefined | nul
   try {
     const parsed: unknown = JSON.parse(snapshotJson);
     if (!isRecord(parsed)) return "";
+    if (typeof parsed.publicUrl === "string" && parsed.publicUrl.trim()) {
+      return parsed.publicUrl.trim();
+    }
     const disclosure = isRecord(parsed.disclosure) ? parsed.disclosure : null;
+    const cdnImgs = Array.isArray(disclosure?.imageUrls)
+      ? disclosure.imageUrls
+      : Array.isArray(parsed.imageUrls)
+        ? parsed.imageUrls
+        : [];
+    const firstCdn = cdnImgs.find(
+      (item): item is string => typeof item === "string" && item.trim().length > 0,
+    );
+    if (firstCdn) return firstCdn.trim();
     const imgs = Array.isArray(disclosure?.images)
       ? disclosure.images
       : Array.isArray(parsed.images)

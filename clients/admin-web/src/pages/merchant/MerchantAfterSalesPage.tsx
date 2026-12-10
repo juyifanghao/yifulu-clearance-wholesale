@@ -29,7 +29,7 @@ import {
   type MerchantAfterSalesDetail,
 } from "../../queries/merchantQueries";
 import type { ToastMessage } from "../../types";
-import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { classifyQueryError } from "../../utils/queryError";
 import { AfterSalesCaseDrawer } from "./after-sales/AfterSalesCaseDrawer";
 import {
   computeAfterSalesCounts,

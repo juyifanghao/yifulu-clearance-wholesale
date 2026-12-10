@@ -1,5 +1,14 @@
 import { Suspense, lazy, type Dispatch } from "react";
+import { Tooltip } from "@base-ui/react/tooltip";
+import { ArrowUp, Gavel, ShoppingCart, Truck } from "lucide-react";
 import type { CategoryOption, LiveUser, ToastMessage } from "../../../types";
+import { CatalogGrid } from "../CatalogGrid";
+import {
+  SF_BTN_PRIMARY,
+  SF_CONTAINER,
+  SF_SPINNER,
+  SF_STATE_BOX,
+} from "../StorefrontPrimitives";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
@@ -9,16 +18,14 @@ import type {
   CatalogItem,
   CheckoutSelection,
 } from "../storefrontTypes";
-import { SfIcon } from "../StorefrontIcons";
-import { CatalogGrid } from "../CatalogGrid";
-import type {
-  StorefrontFilterAction,
-  StorefrontFilterState,
-} from "./storefrontFilterReducer";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   type StorefrontCapabilities,
 } from "./storefrontCatalogRules";
+import type {
+  StorefrontFilterAction,
+  StorefrontFilterState,
+} from "./storefrontFilterReducer";
 import type { StorefrontRouteState } from "./storefrontRouteReducer";
 
 const ProductDetailModal = lazy(() =>
@@ -35,10 +42,10 @@ const BuyerCenterView = lazy(() =>
 
 function StorefrontRouteFallback() {
   return (
-    <div className="sf-container sf-cold-loading-wrap">
-      <div className="sf-state-box">
-        <div className="sf-spinner" />
-        <p>加载中…</p>
+    <div className={`${SF_CONTAINER} py-8`}>
+      <div className={SF_STATE_BOX}>
+        <div className={SF_SPINNER} />
+        <p className="text-console text-ink-muted">加载中…</p>
       </div>
     </div>
   );
@@ -83,7 +90,9 @@ export interface StorefrontMainViewProps {
   onOpenProductById: (listingId: string) => void;
   onPayOrder: (order: BuyerOrder) => void;
   onCheckoutWithQuote: (selections: CheckoutSelection[]) => void;
-  onReorder: (entries: Array<{ listingId: string; quantity: number }>) => Promise<void>;
+  onReorder: (
+    entries: Array<{ listingId: string; quantity: number }>,
+  ) => Promise<void>;
   onBuyerDataChanged: () => void;
   onOpenAuth: (mode: "login" | "register", prompt?: string) => void;
   onOpenShopApply: () => void;
@@ -136,7 +145,7 @@ export function StorefrontMainView({
 }: StorefrontMainViewProps) {
   return (
     <>
-      <main className="sf-main">
+      <main className="flex-1 pb-10">
         {route.pageView === "product" ? (
           route.detailItem ? (
             <Suspense fallback={<StorefrontRouteFallback />}>
@@ -164,10 +173,12 @@ export function StorefrontMainView({
               />
             </Suspense>
           ) : route.coldProductLoading ? (
-            <div className="sf-container sf-cold-loading-wrap">
-              <div className="sf-state-box">
-                <div className="sf-spinner" />
-                <p>正在加载商品详情与实时库存…</p>
+            <div className={`${SF_CONTAINER} py-8`}>
+              <div className={SF_STATE_BOX}>
+                <div className={SF_SPINNER} />
+                <p className="text-console text-ink-muted">
+                  正在加载商品详情与实时库存…
+                </p>
               </div>
             </div>
           ) : null
@@ -207,17 +218,19 @@ export function StorefrontMainView({
               />
             </Suspense>
           ) : (
-            <div className="sf-container sf-cold-loading-wrap">
-              <div className="sf-state-box">
-                <h3>请登录后查看买家采购中心</h3>
-                <p>
+            <div className={`${SF_CONTAINER} py-8`}>
+              <div className={SF_STATE_BOX}>
+                <h3 className="text-base font-bold text-ink-storefront">
+                  请登录后查看买家采购中心
+                </h3>
+                <p className="text-console text-ink-muted">
                   {capabilities.clearanceEnabled
                     ? "登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址"
                     : "登录后可管理采购订单、售后服务、电子发票与收货地址"}
                 </p>
                 <button
                   type="button"
-                  className="sf-btn sf-btn-primary"
+                  className={SF_BTN_PRIMARY}
                   onClick={() =>
                     onOpenAuth("login", "请登录会员账号后查看买家采购中心")
                   }
@@ -244,7 +257,9 @@ export function StorefrontMainView({
             sortBy={filters.sortBy}
             keyword={filters.appliedKeyword}
             onSceneChange={(scene) => dispatchFilter({ type: "SET_SCENE", scene })}
-            onCategoryChange={(category) => dispatchFilter({ type: "SET_CATEGORY", category })}
+            onCategoryChange={(category) =>
+              dispatchFilter({ type: "SET_CATEGORY", category })
+            }
             onSellerFilterChange={(sellerFilter) =>
               dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter })
             }
@@ -267,67 +282,88 @@ export function StorefrontMainView({
         )}
       </main>
 
-      <aside className="sf-float-rail" aria-label="快捷工具栏">
-        <button
-          type="button"
-          className="sf-float-rail-btn"
-          onClick={onOpenCart}
+      <Tooltip.Provider delay={250}>
+        <aside
+          className="fixed right-3 bottom-16 z-30 hidden flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg lg:flex"
+          aria-label="快捷工具栏"
         >
-          <SfIcon name="cart" size={18} />
-          <span>进货单</span>
-          {cartItemCount > 0 && (
-            <em className="sf-float-badge">{cartItemCount}</em>
-          )}
-        </button>
-        <button
-          type="button"
-          className="sf-float-rail-btn"
-          onClick={() => onOpenBuyerCenter("orders")}
-        >
-          <SfIcon name="truck" size={18} />
-          <span>我的订单</span>
-        </button>
-        {capabilities.clearanceEnabled && (
+          <Tooltip.Root>
+            <Tooltip.Trigger
+              type="button"
+              onClick={onOpenCart}
+              className="relative flex w-14 flex-col items-center gap-1 border-b border-line px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+            >
+              <ShoppingCart size={18} />
+              <span>进货单</span>
+              {cartItemCount > 0 && (
+                <em className="absolute top-1.5 right-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-brand-storefront px-1 text-2xs font-bold not-italic text-white">
+                  {cartItemCount}
+                </em>
+              )}
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Positioner side="left" sideOffset={8} className="z-50">
+                <Tooltip.Popup className="rounded-md bg-slate-900 px-2.5 py-1 text-caption text-white shadow-md">
+                  查看进货单与混批凑单
+                </Tooltip.Popup>
+              </Tooltip.Positioner>
+            </Tooltip.Portal>
+          </Tooltip.Root>
+
           <button
             type="button"
-            className="sf-float-rail-btn"
-            onClick={() => onOpenBuyerCenter("quotes")}
+            className="flex w-14 flex-col items-center gap-1 border-b border-line px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+            onClick={() => onOpenBuyerCenter("orders")}
           >
-            <SfIcon name="gavel" size={18} />
-            <span>议价看货</span>
+            <Truck size={18} />
+            <span>我的订单</span>
           </button>
-        )}
-        <button
-          type="button"
-          className="sf-float-rail-btn"
-          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-        >
-          <SfIcon name="arrowUp" size={18} />
-          <span>回顶部</span>
-        </button>
-      </aside>
 
-      <footer className="sf-footer">
-        <div className="sf-container sf-footer-inner">
-          <div className="sf-footer-promises">
+          {capabilities.clearanceEnabled && (
+            <button
+              type="button"
+              className="flex w-14 flex-col items-center gap-1 border-b border-line px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+              onClick={() => onOpenBuyerCenter("quotes")}
+            >
+              <Gavel size={18} />
+              <span>议价看货</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="flex w-14 flex-col items-center gap-1 px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          >
+            <ArrowUp size={18} />
+            <span>回顶部</span>
+          </button>
+        </aside>
+      </Tooltip.Provider>
+
+      <footer className="border-t border-line bg-surface py-6">
+        <div
+          className={`${SF_CONTAINER} flex flex-wrap items-center justify-between gap-4 text-dense text-ink-muted`}
+        >
+          <div className="flex flex-wrap items-center gap-6 text-ink-secondary">
             {capabilities.wholesaleEnabled && (
               <div>
-                <strong>源头批发阶梯低价</strong>
+                <strong className="font-semibold">源头批发阶梯低价</strong>
               </div>
             )}
             {capabilities.clearanceEnabled && (
               <div>
-                <strong>企业清仓实拍验货</strong>
+                <strong className="font-semibold">企业清仓实拍验货</strong>
               </div>
             )}
             <div>
-              <strong>直营门店免邮自提</strong>
+              <strong className="font-semibold">直营门店免邮自提</strong>
             </div>
             <div>
-              <strong>自营普票 / 专票</strong>
+              <strong className="font-semibold">自营普票 / 专票</strong>
             </div>
           </div>
-          <div className="sf-footer-copy">
+          <div>
             <span>
               {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
                 ? "易富路批发清仓网"

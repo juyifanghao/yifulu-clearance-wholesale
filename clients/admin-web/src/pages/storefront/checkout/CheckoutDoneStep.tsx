@@ -1,6 +1,7 @@
-import type { BuyerOrder } from "../storefrontTypes";
+import { CheckCircle2, MapPin } from "lucide-react";
+import { SF_BTN_OUTLINE, SF_BTN_PRIMARY } from "../StorefrontPrimitives";
 import { formatYuan, shortDocNo } from "../storefrontFormat";
-import { SfIcon } from "../StorefrontIcons";
+import type { BuyerOrder } from "../storefrontTypes";
 
 export function CheckoutDoneStep({
   placedOrder,
@@ -12,45 +13,50 @@ export function CheckoutDoneStep({
   onClose: () => void;
 }) {
   return (
-    <div className="sf-checkout-body sf-pay-success-body">
-      <div className="sf-pay-success-icon">
-        <SfIcon name="check" size={32} />
+    <div className="flex flex-col items-center gap-3 overflow-y-auto px-6 py-10 text-center">
+      <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-status-success-soft text-status-success">
+        <CheckCircle2 size={36} />
       </div>
-      <h2>支付成功，订单已进入备货流程</h2>
-      <p>
-        订单号 <b>{shortDocNo(placedOrder.id)}</b> · 实付{" "}
-        <b>¥{formatYuan(placedOrder.totalCents)}</b>
+      <h2 className="text-lg font-bold text-ink-storefront">
+        支付成功，订单已进入备货流程
+      </h2>
+      <p className="text-console text-ink-secondary">
+        订单号 <b className="font-semibold text-ink-storefront">{shortDocNo(placedOrder.id)}</b> · 实付{" "}
+        <b className="font-bold text-brand-storefront tabular-nums">
+          ¥{formatYuan(placedOrder.totalCents)}
+        </b>
       </p>
       {placedOrder.delivery?.method === "PICKUP" && (
-        <div className="sf-pickup-success-card">
-          <SfIcon name="location" size={18} />
-          <div>
-            <strong>
+        <div className="mt-1 flex w-full max-w-md items-start gap-2.5 rounded-xl border border-emerald-200 bg-status-success-soft/60 p-4 text-left">
+          <MapPin
+            size={18}
+            className="mt-0.5 shrink-0 text-status-success-emerald"
+          />
+          <div className="space-y-1">
+            <strong className="block text-console font-bold text-ink-storefront">
               自提门店：
               {placedOrder.delivery.pickupPointName || "指定自提点"}
             </strong>
-            <p>{placedOrder.delivery.address}</p>
-            <small>
+            <p className="text-dense text-ink-secondary">
+              {placedOrder.delivery.address}
+            </p>
+            <small className="block text-caption text-ink-muted">
               门店备货完成后将在“我的订单”显示 8 位自提码，凭码到店取货。
             </small>
           </div>
         </div>
       )}
-      <div className="sf-pay-success-actions">
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
-          className="sf-btn sf-btn-primary"
+          className={SF_BTN_PRIMARY}
           onClick={() => onViewOrderInCenter(placedOrder.id)}
         >
           {placedOrder.delivery?.method === "PICKUP"
             ? "查看订单与自提码"
             : "查看订单"}
         </button>
-        <button
-          type="button"
-          className="sf-btn sf-btn-outline"
-          onClick={onClose}
-        >
+        <button type="button" className={SF_BTN_OUTLINE} onClick={onClose}>
           继续采购
         </button>
       </div>

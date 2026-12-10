@@ -1100,6 +1100,11 @@ describe("Wave F4b: Legacy Backoffice Shell, Overlays & Hand-Written CSS Zero-Re
       "styles/04-detail-evidence-batch.css",
       "styles/05-ops-finance-f0.css",
       "styles/06-ui-polish.css",
+      "styles/00-design-tokens.css",
+      "storefront.css",
+      "styles/storefront",
+      "pages/storefront/StorefrontIcons.tsx",
+      "utils/useRequestEpoch.ts",
     ];
 
     for (const rel of retiredPaths) {
@@ -1111,9 +1116,6 @@ describe("Wave F4b: Legacy Backoffice Shell, Overlays & Hand-Written CSS Zero-Re
 
     const preservedPaths = [
       "styles/app.css",
-      "styles/00-design-tokens.css",
-      "storefront.css",
-      "styles/storefront/01-base-header-hero.css",
       "pages/storefront/StorefrontApp.tsx",
     ];
 

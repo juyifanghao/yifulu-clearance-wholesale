@@ -15,7 +15,7 @@ import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
 import { CopyId } from "../../../components/primitives";
 import type { MerchantAppointmentItem } from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 import { AppointmentReplyDrawer } from "./AppointmentReplyDrawer";
 import {
   APPOINTMENT_STATE_META,

@@ -1,6 +1,14 @@
-import type { CatalogDetail } from "../storefrontTypes";
+import { Calendar, Gavel, ShoppingCart } from "lucide-react";
+import {
+  PriceDisplay,
+  SF_ALERT_ERROR,
+  SF_ALERT_NOTICE,
+  SF_BTN_ADD_CART,
+  SF_BTN_BUY_NOW,
+  SF_BTN_LG,
+} from "../StorefrontPrimitives";
 import { formatYuan } from "../storefrontFormat";
-import { PriceDisplay, SfIcon } from "../StorefrontIcons";
+import type { CatalogDetail } from "../storefrontTypes";
 import type { ProductDetailMatrixSummary } from "./productDetailMatrix";
 
 interface ProductDetailActionBarProps {
@@ -62,10 +70,10 @@ export function ProductDetailActionBar({
   const alertMessage = inlineError || qtyValidationMsg;
 
   return (
-    <>
+    <div className="space-y-3 border-t border-line pt-3.5">
       {isMultiSku ? (
-        <div className="sf-live-calc-bar sf-batch-summary-bar">
-          <div className="sf-batch-summary-stats">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas-subtle px-4 py-2.5 text-dense">
+          <div className="flex flex-col gap-0.5">
             <span>
               已选 <b>{matrixSummary.selectedSkuCount}</b> 款规格 · 共{" "}
               <b>{matrixSummary.totalQty}</b> {unit}
@@ -74,8 +82,8 @@ export function ProductDetailActionBar({
               <small
                 className={
                   matrixSummary.mixSatisfied
-                    ? "sf-mix-tag-ok"
-                    : "sf-mix-tag-pending"
+                    ? "text-caption font-semibold text-status-success"
+                    : "text-caption text-brand-storefront"
                 }
               >
                 {matrixSummary.unitConflict
@@ -86,29 +94,31 @@ export function ProductDetailActionBar({
               </small>
             )}
           </div>
-          <div className="sf-batch-summary-total">
-            <span>预计货款：</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-ink-muted">预计货款：</span>
             <PriceDisplay cents={matrixSummary.totalCents} size="lg" />
           </div>
         </div>
       ) : (
-        <div className="sf-live-calc-bar">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas-subtle px-4 py-2.5 text-dense">
           <div>
-            <span>当前单价：</span>
-            <b>¥{formatYuan(activeUnitCents)}</b>
-            <small>/{unit}</small>
+            <span className="text-ink-muted">当前单价：</span>
+            <b className="font-bold text-ink-storefront">
+              ¥{formatYuan(activeUnitCents)}
+            </b>
+            <small className="text-ink-muted">/{unit}</small>
           </div>
-          <div>
-            <span>预计货款：</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-ink-muted">预计货款：</span>
             <PriceDisplay cents={estTotalCents} size="lg" />
           </div>
         </div>
       )}
 
-      <div className="sf-detail-cta-row">
+      <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
-          className="sf-btn sf-btn-buy-now"
+          className={`${SF_BTN_BUY_NOW} flex-1 sm:flex-none sm:min-w-[168px]`}
           disabled={buyNowDisabled}
           onClick={onBuyNow}
         >
@@ -118,11 +128,11 @@ export function ProductDetailActionBar({
         {!isClearance && (
           <button
             type="button"
-            className="sf-btn sf-btn-add-cart"
+            className={`${SF_BTN_ADD_CART} flex-1 sm:flex-none sm:min-w-[168px]`}
             disabled={addCartDisabled}
             onClick={onAddCart}
           >
-            <SfIcon name="cart" size={18} />
+            <ShoppingCart size={17} />
             {cartBusy ? "正在加入…" : "加入进货单"}
           </button>
         )}
@@ -130,12 +140,12 @@ export function ProductDetailActionBar({
         {isClearance && detail.negotiable && (
           <button
             type="button"
-            className="sf-btn sf-btn-add-cart"
+            className={SF_BTN_ADD_CART}
             disabled={clearanceUnavailable}
             title={clearanceUnavailableTitle}
             onClick={onOpenBid}
           >
-            <SfIcon name="gavel" size={17} />
+            <Gavel size={16} />
             在线议价
           </button>
         )}
@@ -143,26 +153,26 @@ export function ProductDetailActionBar({
         {isClearance && (
           <button
             type="button"
-            className="sf-btn sf-btn-outline"
+            className={`${SF_BTN_LG} border border-line-strong bg-surface text-ink-storefront hover:border-brand-storefront hover:text-brand-storefront`}
             disabled={clearanceUnavailable}
             title={clearanceUnavailableTitle}
             onClick={onOpenVisit}
           >
-            <SfIcon name="calendar" size={17} />
+            <Calendar size={16} />
             预约看货
           </button>
         )}
       </div>
 
       {alertMessage ? (
-        <div className="sf-inline-alert" role="alert">
+        <div className={SF_ALERT_ERROR} role="alert">
           {alertMessage}
         </div>
       ) : waiveCartHint ? (
-        <div className="sf-inline-notice" role="status">
+        <div className={SF_ALERT_NOTICE} role="status">
           {waiveCartHint}
         </div>
       ) : null}
-    </>
+    </div>
   );
 }

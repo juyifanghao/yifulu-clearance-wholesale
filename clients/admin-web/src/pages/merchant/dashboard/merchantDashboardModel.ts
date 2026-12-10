@@ -96,18 +96,16 @@ export interface MerchantDashboardModelInput {
 }
 
 /**
- * 商家经营看板 SVG 图表色板映射：
- * - 已有精确对应变量者统一复用 00-design-tokens.css 原语；
- * - 其余 3 处历史 SVG 专色（#f26a18 / #a8aeb8 / #d9dee7）原样保留，保证视觉像素零漂移。
+ * 商家经营看板 SVG 图表色板映射（精确色值常量，保证视觉像素零漂移）。
  */
 export const MERCHANT_CHART_COLORS = {
   revenueAccent: "#f26a18",
-  gridLine: "var(--palette-cool-edf0f5)",
-  surfaceWhite: "var(--palette-white)",
-  donutTrack: "var(--palette-cool-edf0f5)",
-  donutCompleted: "var(--palette-green-31b779)",
-  donutActive: "var(--palette-blue-3f83f8)",
-  donutPending: "var(--palette-amber-f4bc32)",
+  gridLine: "#edf0f5",
+  surfaceWhite: "#ffffff",
+  donutTrack: "#edf0f5",
+  donutCompleted: "#31b779",
+  donutActive: "#3f83f8",
+  donutPending: "#f4bc32",
   donutCancelled: "#a8aeb8",
   donutOther: "#d9dee7",
 } as const;

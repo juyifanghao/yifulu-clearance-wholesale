@@ -1,20 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import type { CategoryOption } from "../../types";
-import type {
-  CatalogItem,
-  ShopDetail,
-  StorefrontScene,
-  StorefrontSort,
-} from "./storefrontTypes";
-import { categoryNameOf, sortPickupPoints } from "./storefrontFormat";
+import { Tabs } from "@base-ui/react/tabs";
+import { ChevronLeft, MapPin, Phone, Search, X } from "lucide-react";
 import {
-  shopLogoUrl,
-  storefrontApi,
-  translateStorefrontError,
-} from "./storefrontApi";
-import { SellerBadge, SfIcon } from "./StorefrontIcons";
-import { ProductCardGrid, buildMultiSkuSpuSet } from "./CatalogGrid";
-import { ProductGridSkeleton } from "./StorefrontWidgets";
+  useStorefrontCatalogQuery,
+  useStorefrontShopQuery,
+} from "../../queries/storefrontQueries";
+import type { CategoryOption } from "../../types";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   computeSceneCounts,
@@ -23,14 +14,22 @@ import {
   sortCatalogItems,
   type StorefrontCapabilities,
 } from "./app/storefrontCatalogRules";
-
-interface ShopLoadState {
-  shop: ShopDetail | null;
-  items: CatalogItem[];
-  loading: boolean;
-  error: string;
-  failedLogoKey: string;
-}
+import { ProductCardGrid, buildMultiSkuSpuSet } from "./CatalogGrid";
+import {
+  SF_BTN_OUTLINE,
+  SF_BTN_PRIMARY,
+  SF_CONTAINER,
+  SF_STATE_BOX,
+  SellerBadge,
+} from "./StorefrontPrimitives";
+import { ProductGridSkeleton } from "./StorefrontWidgets";
+import { shopLogoUrl, translateStorefrontError } from "./storefrontApi";
+import { categoryNameOf, sortPickupPoints } from "./storefrontFormat";
+import type {
+  CatalogItem,
+  StorefrontScene,
+  StorefrontSort,
+} from "./storefrontTypes";
 
 export function ShopView({
   merchantId,
@@ -47,57 +46,21 @@ export function ShopView({
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
   onQuickAddToCart?: (item: CatalogItem) => Promise<void>;
 }) {
-  const [shopState, setShopState] = useState<ShopLoadState>({
-    shop: null,
-    items: [],
-    loading: true,
-    error: "",
-    failedLogoKey: "",
-  });
+  const shopQueryResult = useStorefrontShopQuery(merchantId);
+  const catalogQueryResult = useStorefrontCatalogQuery({ merchantId });
+
   const [scene, setScene] = useState<StorefrontScene>("ALL");
   const [shopCategory, setShopCategory] = useState("ALL");
   const [sortBy, setSortBy] = useState<StorefrontSort>("RECOMMENDED");
   const [shopQuery, setShopQuery] = useState("");
-  const { shop, items, loading, error, failedLogoKey } = shopState;
+  const [failedLogoKey, setFailedLogoKey] = useState("");
 
   useEffect(() => {
-    let cancelled = false;
-    setShopState((prev) => ({
-      ...prev,
-      loading: true,
-      error: "",
-      failedLogoKey: "",
-    }));
     setScene("ALL");
     setShopCategory("ALL");
     setSortBy("RECOMMENDED");
     setShopQuery("");
-    Promise.all([
-      storefrontApi.loadShop(merchantId),
-      storefrontApi.loadCatalog({ merchantId }),
-    ])
-      .then(([loadedShop, loadedItems]) => {
-        if (cancelled) return;
-        setShopState({
-          shop: loadedShop,
-          items: loadedItems,
-          loading: false,
-          error: "",
-          failedLogoKey: "",
-        });
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setShopState((prev) => ({
-            ...prev,
-            loading: false,
-            error: translateStorefrontError(cause, "店铺信息暂时未能读取"),
-          }));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    setFailedLogoKey("");
   }, [merchantId]);
 
   useEffect(() => {
@@ -105,6 +68,17 @@ export function ShopView({
       setScene("ALL");
     }
   }, [capabilities, scene]);
+
+  const shop = shopQueryResult.data ?? null;
+  const items = useMemo(
+    () => catalogQueryResult.data ?? [],
+    [catalogQueryResult.data],
+  );
+  const loading = shopQueryResult.isPending || catalogQueryResult.isPending;
+  const rawError = shopQueryResult.error ?? catalogQueryResult.error;
+  const error = rawError
+    ? translateStorefrontError(rawError, "店铺信息暂时未能读取")
+    : "";
 
   const shopCategoryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -145,20 +119,24 @@ export function ShopView({
     () => sortPickupPoints(shop?.pickupPoints),
     [shop?.pickupPoints],
   );
-  const currentLogoKey = shop?.logoRef
-    ? `${shop.merchantId}::${shop.logoRef}`
+  const logoCandidate = shop?.logoUrl ?? shop?.publicUrl ?? shop?.logoRef ?? "";
+  const currentLogoKey = logoCandidate
+    ? `${shop?.merchantId ?? merchantId}::${logoCandidate}`
     : "";
   const logoFailed = Boolean(currentLogoKey && failedLogoKey === currentLogoKey);
 
   return (
-    <div className="sf-shop-page sf-container">
-      <div className="sf-subpage-nav">
+    <div className={`${SF_CONTAINER} space-y-4 pt-3 pb-10`}>
+      <div
+        className="sticky z-20 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur-xs"
+        style={{ top: "var(--sf-header-height, 0px)" }}
+      >
         <button
           type="button"
-          className="sf-back-btn"
+          className="inline-flex items-center gap-1 text-console font-semibold text-ink-storefront hover:text-brand-storefront"
           onClick={onBackToMarket}
         >
-          <SfIcon name="chevronLeft" size={18} />
+          <ChevronLeft size={18} />
           返回商品列表
         </button>
       </div>
@@ -166,12 +144,16 @@ export function ShopView({
       {loading ? (
         <ProductGridSkeleton count={10} />
       ) : error || !shop ? (
-        <div className="sf-state-box sf-state-error">
-          <h3>未能打开该店铺</h3>
-          <p>{error || "店铺可能已暂停营业"}</p>
+        <div className={`${SF_STATE_BOX} border-red-200`}>
+          <h3 className="text-base font-bold text-ink-storefront">
+            未能打开该店铺
+          </h3>
+          <p className="text-console text-ink-muted">
+            {error || "店铺可能已暂停营业"}
+          </p>
           <button
             type="button"
-            className="sf-btn sf-btn-primary"
+            className={SF_BTN_PRIMARY}
             onClick={onBackToMarket}
           >
             返回商城首页
@@ -179,45 +161,49 @@ export function ShopView({
         </div>
       ) : (
         <>
-          <section className="sf-shop-hero-card">
-            <div className="sf-shop-hero-main">
-              <div className="sf-shop-logo-lg">
-                {shop.logoRef && !logoFailed ? (
+          <section className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <div className="flex flex-wrap items-start gap-4">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-brand-storefront-border bg-brand-storefront-soft text-2xl font-extrabold text-brand-storefront">
+                {logoCandidate && !logoFailed ? (
                   <img
-                    src={shopLogoUrl(shop.merchantId)}
+                    src={shopLogoUrl(shop.merchantId, logoCandidate)}
                     alt={shop.shopName}
-                    className="sf-shop-logo-img"
-                    onError={() =>
-                      setShopState((prev) => ({
-                        ...prev,
-                        failedLogoKey: currentLogoKey,
-                      }))
-                    }
+                    className="h-full w-full object-cover"
+                    onError={() => setFailedLogoKey(currentLogoKey)}
                   />
                 ) : (
                   (shop.shopName || "店").slice(0, 1)
                 )}
               </div>
-              <div className="sf-shop-hero-info">
-                <div className="sf-shop-title-row">
-                  <h1>{shop.shopName}</h1>
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="m-0 text-xl font-extrabold text-ink-storefront">
+                    {shop.shopName}
+                  </h1>
                   <SellerBadge sellerType={shop.sellerType} />
                 </div>
-                {shop.intro && <p className="sf-shop-intro">{shop.intro}</p>}
-                <div className="sf-shop-meta-tags">
+                {shop.intro && (
+                  <p className="text-console text-ink-secondary">
+                    {shop.intro}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2 text-dense">
                   {shop.legalName && (
-                    <span className="sf-shop-cat-chip">
+                    <span className="rounded-md border border-line bg-canvas-subtle px-2.5 py-0.5 text-ink-secondary">
                       企业：{shop.legalName}
                     </span>
                   )}
                   {(shop.categories ?? []).map((code) => (
-                    <span key={code} className="sf-shop-cat-chip">
+                    <span
+                      key={code}
+                      className="rounded-md border border-line bg-canvas-subtle px-2.5 py-0.5 text-ink-secondary"
+                    >
                       {categoryNameOf(code, categories)}
                     </span>
                   ))}
                   {shop.servicePhone && (
-                    <span className="sf-shop-phone-chip">
-                      <SfIcon name="phone" size={14} />
+                    <span className="inline-flex items-center gap-1 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront">
+                      <Phone size={13} />
                       服务热线：{shop.servicePhone}
                     </span>
                   )}
@@ -226,17 +212,24 @@ export function ShopView({
             </div>
 
             {pickupPoints.length > 0 ? (
-              <div className="sf-shop-pickup-panel">
-                <div className="sf-shop-pickup-head">
-                  <SfIcon name="location" size={16} />
+              <div className="space-y-2.5 rounded-xl border border-line bg-canvas-subtle p-4">
+                <div className="flex items-center gap-1.5 text-console font-bold text-ink-storefront">
+                  <MapPin size={16} className="text-brand-storefront" />
                   <strong>自提门店（{pickupPoints.length} 家）</strong>
                 </div>
-                <div className="sf-shop-pickup-grid">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                   {pickupPoints.map((pt) => (
-                    <div key={pt.id} className="sf-shop-pickup-item">
-                      <b>{pt.name}</b>
-                      <p>{pt.address}</p>
-                      <small>
+                    <div
+                      key={pt.id}
+                      className="space-y-1 rounded-xl border border-line bg-surface p-3"
+                    >
+                      <b className="block text-console font-semibold text-ink-storefront">
+                        {pt.name}
+                      </b>
+                      <p className="text-dense text-ink-secondary">
+                        {pt.address}
+                      </p>
+                      <small className="block text-caption text-ink-muted">
                         {pt.businessHours
                           ? `营业 ${pt.businessHours}`
                           : "支持预约自提"}
@@ -247,97 +240,126 @@ export function ShopView({
                 </div>
               </div>
             ) : shop.pickupAddress ? (
-              <div className="sf-shop-pickup-panel sf-shop-pickup-single">
-                <SfIcon name="location" size={15} />
+              <div className="flex items-center gap-2 rounded-xl border border-line bg-canvas-subtle px-4 py-2.5 text-dense text-ink-secondary">
+                <MapPin size={15} className="shrink-0 text-brand-storefront" />
                 <span>自提地址：{shop.pickupAddress}</span>
               </div>
             ) : null}
           </section>
 
-          <section className="sf-shop-toolbar sf-shop-toolbar-stack">
-            <div className="sf-shop-toolbar-top">
-              <div className="sf-channel-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scene === "ALL"}
-                  className={scene === "ALL" ? "is-active" : ""}
-                  onClick={() => setScene("ALL")}
+          <section className="space-y-3 rounded-2xl border border-line bg-surface p-4 shadow-card">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Tabs.Root
+                value={scene}
+                onValueChange={(val) => {
+                  if (
+                    val === "ALL" ||
+                    val === "WHOLESALE" ||
+                    val === "CLEARANCE"
+                  ) {
+                    setScene(val);
+                  }
+                }}
+              >
+                <Tabs.List
+                  aria-label="本店频道筛选"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-canvas-storefront p-1"
                 >
-                  全部在售 <em>{shopSceneCounts.all}</em>
-                </button>
-                {capabilities.wholesaleEnabled && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={scene === "WHOLESALE"}
-                    className={scene === "WHOLESALE" ? "is-active" : ""}
-                    onClick={() => setScene("WHOLESALE")}
+                  <Tabs.Tab
+                    value="ALL"
+                    className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-dense font-semibold transition-colors ${
+                      scene === "ALL"
+                        ? "bg-brand-storefront text-white shadow-xs"
+                        : "text-ink-secondary hover:text-ink-storefront"
+                    }`}
                   >
-                    源头批发 <em>{shopSceneCounts.wholesale}</em>
-                  </button>
-                )}
-                {capabilities.clearanceEnabled && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={scene === "CLEARANCE"}
-                    className={scene === "CLEARANCE" ? "is-active" : ""}
-                    onClick={() => setScene("CLEARANCE")}
-                  >
-                    企业清仓 <em>{shopSceneCounts.clearance}</em>
-                  </button>
-                )}
-              </div>
+                    全部在售{" "}
+                    <em className="text-caption not-italic opacity-85">
+                      {shopSceneCounts.all}
+                    </em>
+                  </Tabs.Tab>
+                  {capabilities.wholesaleEnabled && (
+                    <Tabs.Tab
+                      value="WHOLESALE"
+                      className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-dense font-semibold transition-colors ${
+                        scene === "WHOLESALE"
+                          ? "bg-brand-storefront text-white shadow-xs"
+                          : "text-ink-secondary hover:text-ink-storefront"
+                      }`}
+                    >
+                      源头批发{" "}
+                      <em className="text-caption not-italic opacity-85">
+                        {shopSceneCounts.wholesale}
+                      </em>
+                    </Tabs.Tab>
+                  )}
+                  {capabilities.clearanceEnabled && (
+                    <Tabs.Tab
+                      value="CLEARANCE"
+                      className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-dense font-semibold transition-colors ${
+                        scene === "CLEARANCE"
+                          ? "bg-brand-storefront text-white shadow-xs"
+                          : "text-ink-secondary hover:text-ink-storefront"
+                      }`}
+                    >
+                      企业清仓{" "}
+                      <em className="text-caption not-italic opacity-85">
+                        {shopSceneCounts.clearance}
+                      </em>
+                    </Tabs.Tab>
+                  )}
+                </Tabs.List>
+              </Tabs.Root>
 
-              <div className="sf-sort-group">
-                <div className="sf-sort-pills" role="group" aria-label="本店排序">
-                  <button
-                    type="button"
-                    className={sortBy === "RECOMMENDED" ? "is-active" : ""}
-                    onClick={() => setSortBy("RECOMMENDED")}
-                  >
-                    综合
-                  </button>
-                  <button
-                    type="button"
-                    className={sortBy === "PRICE_ASC" ? "is-active" : ""}
-                    onClick={() => setSortBy("PRICE_ASC")}
-                  >
-                    低价优先
-                  </button>
-                  <button
-                    type="button"
-                    className={sortBy === "PRICE_DESC" ? "is-active" : ""}
-                    onClick={() => setSortBy("PRICE_DESC")}
-                  >
-                    高价优先
-                  </button>
-                  <button
-                    type="button"
-                    className={sortBy === "MOQ_ASC" ? "is-active" : ""}
-                    onClick={() => setSortBy("MOQ_ASC")}
-                  >
-                    起批量低
-                  </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas-subtle p-1"
+                  role="group"
+                  aria-label="本店排序"
+                >
+                  {(
+                    [
+                      ["RECOMMENDED", "综合"],
+                      ["PRICE_ASC", "低价优先"],
+                      ["PRICE_DESC", "高价优先"],
+                      ["MOQ_ASC", "起批量低"],
+                    ] as const
+                  ).map(([code, label]) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className={`h-7 rounded-md px-2.5 text-dense font-medium transition-colors ${
+                        sortBy === code
+                          ? "bg-surface font-semibold text-brand-storefront shadow-xs"
+                          : "text-ink-secondary hover:text-ink-storefront"
+                      }`}
+                      onClick={() => setSortBy(code)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
-                <div className="sf-shop-search">
-                  <SfIcon name="search" size={15} />
+                <div className="relative flex items-center">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute left-3 text-ink-muted"
+                  />
                   <input
                     type="text"
                     value={shopQuery}
                     onChange={(e) => setShopQuery(e.target.value)}
+                    className="h-9 w-48 rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-dense text-ink-storefront outline-none focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15"
                     placeholder="搜本店商品…"
                   />
                   {shopQuery && (
                     <button
                       type="button"
-                      className="sf-search-clear"
+                      className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded-full text-ink-muted hover:bg-canvas-storefront hover:text-ink-storefront"
                       onClick={() => setShopQuery("")}
                       aria-label="清空店内搜索"
                     >
-                      <SfIcon name="close" size={13} />
+                      <X size={13} />
                     </button>
                   )}
                 </div>
@@ -345,12 +367,18 @@ export function ShopView({
             </div>
 
             {shopCategoryCodes.length > 0 && (
-              <div className="sf-filter-row">
-                <span className="sf-filter-label">店内分类：</span>
-                <div className="sf-filter-pills">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-dense font-medium text-ink-muted">
+                    店内分类：
+                  </span>
                   <button
                     type="button"
-                    className={shopCategory === "ALL" ? "is-active" : ""}
+                    className={`rounded-full px-3 py-1 text-dense font-medium transition-colors ${
+                      shopCategory === "ALL"
+                        ? "bg-brand-storefront-soft font-semibold text-brand-storefront"
+                        : "text-ink-secondary hover:bg-canvas-storefront"
+                    }`}
                     onClick={() => setShopCategory("ALL")}
                   >
                     全部
@@ -359,25 +387,35 @@ export function ShopView({
                     <button
                       key={code}
                       type="button"
-                      className={shopCategory === code ? "is-active" : ""}
+                      className={`rounded-full px-3 py-1 text-dense font-medium transition-colors ${
+                        shopCategory === code
+                          ? "bg-brand-storefront-soft font-semibold text-brand-storefront"
+                          : "text-ink-secondary hover:bg-canvas-storefront"
+                      }`}
                       onClick={() => setShopCategory(code)}
                     >
                       {categoryNameOf(code, categories)}
                     </button>
                   ))}
                 </div>
-                <span className="sf-result-count">共 {filtered.length} 款</span>
+                <span className="text-dense text-ink-muted">
+                  共 {filtered.length} 款
+                </span>
               </div>
             )}
           </section>
 
           {filtered.length === 0 ? (
-            <div className="sf-state-box">
-              <h3>当前筛选下暂无本店在售商品</h3>
-              <p>可切换“全部在售”或清空关键词查看本店其他货源</p>
+            <div className={SF_STATE_BOX}>
+              <h3 className="text-base font-bold text-ink-storefront">
+                当前筛选下暂无本店在售商品
+              </h3>
+              <p className="text-console text-ink-muted">
+                可切换“全部在售”或清空关键词查看本店其他货源
+              </p>
               <button
                 type="button"
-                className="sf-btn sf-btn-outline"
+                className={SF_BTN_OUTLINE}
                 onClick={() => {
                   setScene("ALL");
                   setShopCategory("ALL");

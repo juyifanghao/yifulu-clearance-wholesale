@@ -1,3 +1,17 @@
+import { ShieldCheck, Sparkles } from "lucide-react";
+import { resolveCheckoutLineLabel } from "../../../domain/checkoutQuoteFallback";
+import type { ResolvedCommercialDisclosures } from "../../../domain/listingAvailability";
+import type { TxRecoveryHandle } from "../../../services/txRecoveryStore";
+import {
+  PriceDisplay,
+  ProductPhoto,
+  SF_ALERT_ERROR,
+  SF_BTN_BUY_NOW,
+  SF_BTN_GHOST,
+  SF_BTN_GHOST_SM,
+  SellerBadge,
+} from "../StorefrontPrimitives";
+import { catalogImageIds, formatYuan } from "../storefrontFormat";
 import type {
   CatalogDetail,
   CheckoutCartChangeNotice,
@@ -7,16 +21,6 @@ import type {
   CheckoutSelection,
   ShopDetail,
 } from "../storefrontTypes";
-import { resolveCheckoutLineLabel } from "../../../domain/checkoutQuoteFallback";
-import type { ResolvedCommercialDisclosures } from "../../../domain/listingAvailability";
-import type { TxRecoveryHandle } from "../../../services/txRecoveryStore";
-import { catalogImageIds, formatYuan } from "../storefrontFormat";
-import {
-  PriceDisplay,
-  ProductPhoto,
-  SellerBadge,
-  SfIcon,
-} from "../StorefrontIcons";
 import {
   computeCheckoutLineFallbackPricing,
   type NegotiatedQuoteFailure,
@@ -89,17 +93,19 @@ export function CheckoutNoticesAndSummary({
   onClose,
 }: CheckoutNoticesAndSummaryProps) {
   return (
-    <>
-      <div className="sf-checkout-items-card">
-        <div className="sf-checkout-shop-bar">
+    <div className="space-y-4">
+      <div className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="flex items-center gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5">
           <SellerBadge
             sellerType={shop?.sellerType ?? details[0]?.sellerType}
             short
           />
-          <b>{shop?.shopName ?? details[0]?.merchantName ?? "源头店铺"}</b>
+          <b className="text-console font-bold text-ink-storefront">
+            {shop?.shopName ?? details[0]?.merchantName ?? "源头店铺"}
+          </b>
         </div>
 
-        <div className="sf-checkout-lines">
+        <div className="divide-y divide-line">
           {activeSelections.map((sel) => {
             const d = details.find((item) => item.id === sel.listingId);
             const imgs = catalogImageIds(d);
@@ -117,17 +123,23 @@ export function CheckoutNoticesAndSummary({
               quotedLine?.fulfillmentMode ?? d?.fulfillmentMode;
 
             return (
-              <div key={sel.listingId} className="sf-checkout-line">
+              <div
+                key={sel.listingId}
+                className="flex items-center gap-3 px-4 py-3"
+              >
                 <ProductPhoto
                   listingId={sel.listingId}
+                  publicUrl={d?.publicUrl ?? d?.imageUrls?.[0]}
                   imageId={imgs[0]}
                   category={d?.category}
                   title={d?.title ?? "采购商品"}
-                  className="sf-checkout-thumb"
+                  className="h-14 w-14 shrink-0 rounded-lg border border-line"
                 />
-                <div className="sf-checkout-line-info">
-                  <b>{d?.title ?? quotedLine?.title ?? "采购商品"}</b>
-                  <small>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <b className="block truncate text-console font-semibold text-ink-storefront">
+                    {d?.title ?? quotedLine?.title ?? "采购商品"}
+                  </b>
+                  <small className="block text-caption text-ink-muted">
                     数量 × {sel.quantity}
                     {resolveCheckoutLineLabel({
                       hasQuotationId: Boolean(sel.quotationId),
@@ -144,7 +156,7 @@ export function CheckoutNoticesAndSummary({
                       : ""}
                   </small>
                 </div>
-                <div className="sf-checkout-line-amount">
+                <div className="shrink-0 text-right">
                   <PriceDisplay
                     cents={quotedLine ? quotedLine.goodsCents : fallbackSubtotal}
                     size="sm"
@@ -157,17 +169,19 @@ export function CheckoutNoticesAndSummary({
       </div>
 
       <section
-        className="sf-commercial-disclosure-card"
+        className="rounded-xl border border-line bg-canvas-subtle p-4"
         aria-label="交易主体与履约开票说明"
       >
-        <div className="sf-commercial-disclosure-head">
-          <SfIcon name="shield" size={15} />
+        <div className="mb-2.5 flex items-center gap-1.5 text-dense font-bold text-ink-storefront">
+          <ShieldCheck size={15} className="text-brand-storefront" />
           <b>交易主体与履约开票说明</b>
         </div>
-        <dl className="sf-commercial-disclosure-list">
-          <div>
-            <dt>销售与收款主体</dt>
-            <dd>
+        <dl className="grid grid-cols-1 gap-2 text-dense sm:grid-cols-2">
+          <div className="space-y-0.5">
+            <dt className="text-caption font-medium text-ink-muted">
+              销售与收款主体
+            </dt>
+            <dd className="flex flex-wrap items-center gap-1.5 text-ink-storefront">
               <SellerBadge
                 sellerType={commercialDisclosures.effectiveSellerType}
                 short
@@ -175,31 +189,46 @@ export function CheckoutNoticesAndSummary({
               <span>{commercialDisclosures.sellerAndPayeeText}</span>
             </dd>
           </div>
-          <div>
-            <dt>履约发货方</dt>
+          <div className="space-y-0.5">
+            <dt className="text-caption font-medium text-ink-muted">
+              履约发货方
+            </dt>
             <dd
               className={
-                commercialDisclosures.mixedFulfillment ? "is-mixed-warn" : ""
+                commercialDisclosures.mixedFulfillment
+                  ? "font-semibold text-status-warning-ink"
+                  : "text-ink-storefront"
               }
             >
               {commercialDisclosures.fulfillmentText}
             </dd>
           </div>
-          <div>
-            <dt>运费计价规则</dt>
-            <dd>{commercialDisclosures.freightRuleText}</dd>
+          <div className="space-y-0.5">
+            <dt className="text-caption font-medium text-ink-muted">
+              运费计价规则
+            </dt>
+            <dd className="text-ink-storefront">
+              {commercialDisclosures.freightRuleText}
+            </dd>
           </div>
-          <div>
-            <dt>发票开具规则</dt>
-            <dd>{commercialDisclosures.invoiceRuleText}</dd>
+          <div className="space-y-0.5">
+            <dt className="text-caption font-medium text-ink-muted">
+              发票开具规则
+            </dt>
+            <dd className="text-ink-storefront">
+              {commercialDisclosures.invoiceRuleText}
+            </dd>
           </div>
         </dl>
       </section>
 
       {cartChangeNotice && (
-        <div className="sf-price-diff-banner" role="alert">
-          <div className="sf-price-diff-title">
-            <SfIcon name="spark" size={16} />
+        <div
+          className="space-y-2 rounded-xl border border-amber-300 bg-status-warning-soft p-3.5 text-dense text-status-warning-ink"
+          role="alert"
+        >
+          <div className="flex items-center gap-1.5 font-bold">
+            <Sparkles size={16} className="shrink-0 text-status-warning" />
             <strong>{cartChangeNotice.summaryText}</strong>
           </div>
           {cartChangeNotice.changeLabels.length > 0 && (
@@ -211,7 +240,7 @@ export function CheckoutNoticesAndSummary({
             cartChangeNotice.nextGoodsCents !== null &&
             cartChangeNotice.prevFreightCents !== null &&
             cartChangeNotice.nextFreightCents !== null && (
-              <div className="sf-price-diff-grid">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption tabular-nums">
                 <span>
                   商品小计：¥{formatYuan(cartChangeNotice.prevGoodsCents)} →{" "}
                   <b>¥{formatYuan(cartChangeNotice.nextGoodsCents)}</b>
@@ -230,7 +259,7 @@ export function CheckoutNoticesAndSummary({
             <div>
               <button
                 type="button"
-                className="sf-btn sf-btn-ghost sf-btn-sm"
+                className={SF_BTN_GHOST_SM}
                 onClick={() =>
                   onReturnToCart("已返回进货单，请调整商品后再发起结算")
                 }
@@ -243,16 +272,19 @@ export function CheckoutNoticesAndSummary({
       )}
 
       {priceDiffNotice && (
-        <div className="sf-price-diff-banner" role="alert">
-          <div className="sf-price-diff-title">
-            <SfIcon name="spark" size={16} />
+        <div
+          className="space-y-2 rounded-xl border border-amber-300 bg-status-warning-soft p-3.5 text-dense text-status-warning-ink"
+          role="alert"
+        >
+          <div className="flex items-center gap-1.5 font-bold">
+            <Sparkles size={16} className="shrink-0 text-status-warning" />
             <strong>
               应付总额由 ¥{formatYuan(priceDiffNotice.prevTotalCents)} 变更为 ¥
               {formatYuan(priceDiffNotice.nextTotalCents)}
               ，请核对后再次点击「确认新价并提交」
             </strong>
           </div>
-          <div className="sf-price-diff-grid">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption tabular-nums">
             <span>
               商品小计：¥{formatYuan(priceDiffNotice.prevGoodsCents)} →{" "}
               <b>¥{formatYuan(priceDiffNotice.nextGoodsCents)}</b>
@@ -271,19 +303,21 @@ export function CheckoutNoticesAndSummary({
 
       {pendingHandle && !submitting && (
         <div
-          className="sf-checkout-unknown-panel"
+          className="space-y-3 rounded-xl border border-amber-300 bg-status-warning-soft p-4"
           data-testid="checkout-unknown-panel"
         >
-          <div className="sf-checkout-unknown-head">
-            <strong>订单提交结果待确认（已启用防重复下单保护）</strong>
-            <span>
+          <div className="space-y-1">
+            <strong className="block text-console font-bold text-status-warning-ink">
+              订单提交结果待确认（已启用防重复下单保护）
+            </strong>
+            <span className="block text-dense text-status-warning-ink">
               为避免重复锁库存与重复下单，请先向服务端只读核对原幂等凭证状态。
             </span>
           </div>
-          <div className="sf-checkout-unknown-actions">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              className="sf-btn sf-btn-buy-now"
+              className={SF_BTN_BUY_NOW}
               data-testid="checkout-verify-btn"
               disabled={verifyingPending || submitting}
               onClick={onVerifyPendingOrder}
@@ -293,7 +327,7 @@ export function CheckoutNoticesAndSummary({
             {canReplayActiveHandle && pendingHandle.quoteId && (
               <button
                 type="button"
-                className="sf-btn sf-btn-ghost"
+                className={SF_BTN_GHOST}
                 data-testid="checkout-replay-btn"
                 disabled={verifyingPending || submitting}
                 onClick={onReplayActiveHandle}
@@ -303,7 +337,7 @@ export function CheckoutNoticesAndSummary({
             )}
             <button
               type="button"
-              className="sf-btn sf-btn-ghost"
+              className={SF_BTN_GHOST}
               disabled={verifyingPending || submitting}
               onClick={onClose}
             >
@@ -315,34 +349,36 @@ export function CheckoutNoticesAndSummary({
 
       {negotiatedQuoteFailure && !quote ? (
         <div
-          className="sf-inline-alert"
+          className={`${SF_ALERT_ERROR} space-y-1`}
           role="alert"
           data-testid="checkout-quote-invalid-alert"
         >
-          <div>
-            <strong>{negotiatedQuoteFailure.message}</strong>
-            <p>
-              当前议价单已无法用于锁价下单，下方参考金额已回落为商品挂牌价。您可以关闭返回重新议价，或主动切换为按挂牌原价重新结算。
-            </p>
-          </div>
+          <strong className="block font-bold">
+            {negotiatedQuoteFailure.message}
+          </strong>
+          <p className="text-caption font-normal">
+            当前议价单已无法用于锁价下单，下方参考金额已回落为商品挂牌价。您可以关闭返回重新议价，或主动切换为按挂牌原价重新结算。
+          </p>
         </div>
       ) : (
-        error && <div className="sf-inline-alert">{error}</div>
+        error && <div className={SF_ALERT_ERROR}>{error}</div>
       )}
 
-      <div className="sf-checkout-summary-bar">
-        <div className="sf-summary-breakdown">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-brand-storefront-border bg-brand-storefront-soft/60 px-4 py-3.5">
+        <div className="flex flex-col gap-1 text-dense text-ink-secondary tabular-nums">
           <span>
             {quote
               ? "货款总额："
               : negotiatedQuoteFailure
                 ? "挂牌参考货款："
                 : "预计货款："}
-            <b>¥{formatYuan(displayGoodsCents)}</b>
+            <b className="text-ink-storefront">
+              ¥{formatYuan(displayGoodsCents)}
+            </b>
           </span>
           <span>
             运费：
-            <b>
+            <b className="text-ink-storefront">
               {displayFreightCents === 0
                 ? "¥0.00（包邮/免运费）"
                 : `¥${formatYuan(displayFreightCents)}`}
@@ -350,9 +386,9 @@ export function CheckoutNoticesAndSummary({
           </span>
         </div>
 
-        <div className="sf-summary-submit">
-          <div className="sf-payable-box">
-            <span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-baseline gap-1">
+            <span className="text-dense font-semibold text-ink-storefront">
               {quote
                 ? "应付总额："
                 : negotiatedQuoteFailure
@@ -364,7 +400,7 @@ export function CheckoutNoticesAndSummary({
           {primaryAction.mode === "FALLBACK_LISTING" && (
             <button
               type="button"
-              className="sf-btn sf-btn-ghost"
+              className={SF_BTN_GHOST}
               disabled={submitting || previewLoading}
               onClick={onClose}
             >
@@ -373,8 +409,13 @@ export function CheckoutNoticesAndSummary({
           )}
           <button
             type="button"
-            className="sf-btn sf-btn-buy-now sf-btn-submit-order"
-            disabled={submitting || previewLoading || Boolean(pendingHandle) || deliveryConflict}
+            className={SF_BTN_BUY_NOW}
+            disabled={
+              submitting ||
+              previewLoading ||
+              Boolean(pendingHandle) ||
+              deliveryConflict
+            }
             onClick={() =>
               primaryAction.mode === "FALLBACK_LISTING"
                 ? onFallbackToListingPrice()
@@ -385,6 +426,6 @@ export function CheckoutNoticesAndSummary({
           </button>
         </div>
       </div>
-    </>
+    </div>
   );
 }

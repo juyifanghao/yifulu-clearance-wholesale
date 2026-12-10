@@ -32,7 +32,7 @@ import {
   useMerchantSuppliersQuery,
 } from "../../queries/merchantQueries";
 import type { SupplierItem, ToastMessage } from "../../types";
-import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { classifyQueryError } from "../../utils/queryError";
 import {
   type IssuedSupplierKeyInfo,
   SupplierApiKeyModal,

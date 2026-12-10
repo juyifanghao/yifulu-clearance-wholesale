@@ -1,17 +1,17 @@
 /* ==========================================================================
-   易富路 B2B 前端现代样式底座（Tailwind CSS v4 无 Preflight 平滑桥接模式）
+   易富路 B2B 前端现代样式底座（Tailwind CSS v4 完整 Preflight + 三端主题变量）
    设计原则：
-     1. 仅加载 theme、最小 base 与 utilities 层，严禁开启全局 preflight 重置，
-        确保 PC 买家批发商城（storefront.css + 00-design-tokens.css）零样式干扰。
-     2. 100% 保留三端角色视觉识别与品牌色资产（提炼自 00-design-tokens.css）：
+     1. 正式启用完整 Tailwind v4（@import "tailwindcss"; 含 @layer base Preflight），
+        全站手写旧 CSS 100% 物理清零，Antd v6（无层/高优先级）与商城 Base UI 和谐共存。
+     2. 100% 保留三端角色视觉识别与品牌色资产：
         - 平台管理端：飞书蓝（#2563eb）
         - 商家与代发供应商工作台：千牛橙（#ff5000）
         - PC 买家批发商城：1688 橙红（#ff5000）
    ========================================================================== */
 
-@layer theme, base, components, utilities;
-@import "tailwindcss/theme" layer(theme);
-@import "tailwindcss/utilities" layer(utilities);
+@import "tailwindcss";
+@source not "../generated";
+@source not "../../tests";
 
 @layer base {
   html,
@@ -22,6 +22,11 @@
     background-color: var(--color-canvas-console);
     color: var(--color-ink-primary);
     -webkit-font-smoothing: antialiased;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
   }
 }
 
@@ -113,7 +118,7 @@
   --text-title: 26px;
   --text-title--line-height: 32px;
 
-  /* 圆角体系（与 00-design-tokens.css 一致） */
+  /* 圆角体系 */
   --radius-control: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
