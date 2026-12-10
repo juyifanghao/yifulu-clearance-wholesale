@@ -1,8 +1,9 @@
 package com.yifulu.market;
 
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.types.BusinessException;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -20,14 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Behavioural contract shared by every {@link UnitOfWork} implementation.
  *
  * <p>
- * Memory, File and JDBC back different deployments but must expose the same observable semantics for
- * versioning, query ordering/cursors, bulk reads and unique claims. This suite is the baseline that
- * makes a storage swap or projection change falsifiable.
- *
- * <p>
- * It intentionally asserts only semantics both implementations must share. Where the exception code
- * differs today (duplicate insert), the assertion stays at the {@link BusinessException} level; the
- * difference is tracked in the architecture governance problem inventory.
+ * Verifies versioning, exclusive locking reads, query ordering/cursors, state counts,
+ * newest-first pagination, bulk reads, and native unique-index lookups.
  */
 final class RepositoryContract {
 
@@ -100,38 +96,38 @@ final class RepositoryContract {
 
         // --- merchant + state filter -----------------------------------------------------------
         db.transact(tx -> {
-            tx.save(outbox(prefix + "-evt-new", merchant, "NEW", now), -1);
-            tx.save(outbox(prefix + "-evt-sent", merchant, "SENT", now), -1);
-            tx.save(outbox(prefix + "-other", prefix + "-other-merchant", "NEW", now), -1);
+            tx.save(supplier(prefix + "-sup-active", merchant, "ACTIVE"), -1);
+            tx.save(supplier(prefix + "-sup-disabled", merchant, "DISABLED"), -1);
+            tx.save(supplier(prefix + "-sup-other", prefix + "-other-merchant", "ACTIVE"), -1);
             return null;
         });
-        List<String> newEvents = db.readOnly(tx -> ids(tx.query(OutboxEvent.class,
-                new Repository.Query(null, merchant, "NEW", null, 10))));
-        assertEquals(List.of(prefix + "-evt-new"), newEvents);
+        List<String> activeSuppliers = db.readOnly(tx -> ids(tx.query(Supplier.class,
+                new Repository.Query(null, merchant, "ACTIVE", null, 10))));
+        assertEquals(List.of(prefix + "-sup-active"), activeSuppliers);
 
         // --- state aggregation without payload decoding ----------------------------------------
-        var merchantStateCounts = db.readOnly(tx -> tx.countByState(OutboxEvent.class, merchant));
-        assertEquals(Map.of("NEW", 1L, "SENT", 1L), merchantStateCounts);
-        var globalStateCounts = db.readOnly(tx -> tx.countByState(OutboxEvent.class, null));
-        assertTrue(globalStateCounts.getOrDefault("NEW", 0L) >= 2L);
-        assertTrue(globalStateCounts.getOrDefault("SENT", 0L) >= 1L);
+        var merchantStateCounts = db.readOnly(tx -> tx.countByState(Supplier.class, merchant));
+        assertEquals(Map.of("ACTIVE", 1L, "DISABLED", 1L), merchantStateCounts);
+        var globalStateCounts = db.readOnly(tx -> tx.countByState(Supplier.class, null));
+        assertTrue(globalStateCounts.getOrDefault("ACTIVE", 0L) >= 2L);
+        assertTrue(globalStateCounts.getOrDefault("DISABLED", 0L) >= 1L);
 
         // --- newest-first pagination -----------------------------------------------------------
         db.transact(tx -> {
-            var old = tx.get(OutboxEvent.class, prefix + "-evt-new");
-            tx.save(old.sent(), old.version());
+            var old = tx.get(Supplier.class, prefix + "-sup-active");
+            tx.save(old.changeState("DISABLED", old.note()), old.version());
             return null;
         });
-        var firstPage = db.readOnly(tx -> tx.queryNewestPage(OutboxEvent.class,
+        var firstPage = db.readOnly(tx -> tx.queryNewestPage(Supplier.class,
                 new Repository.Query(null, merchant, null, null, 1)));
         assertEquals(1, firstPage.entries().size());
         assertTrue(firstPage.nextCursor() != null, "expected a next cursor for a full page");
-        var secondPage = db.readOnly(tx -> tx.queryNewestPage(OutboxEvent.class,
+        var secondPage = db.readOnly(tx -> tx.queryNewestPage(Supplier.class,
                 new Repository.Query(null, merchant, null, firstPage.nextCursor(), 10)));
         List<String> all = new ArrayList<>();
         firstPage.entries().forEach(e -> all.add(e.item().id()));
         secondPage.entries().forEach(e -> all.add(e.item().id()));
-        assertEquals(List.of(prefix + "-evt-new", prefix + "-evt-sent"), all);
+        assertEquals(List.of(prefix + "-sup-active", prefix + "-sup-disabled"), all);
 
         // --- bulk find -------------------------------------------------------------------------
         var bulk = db.readOnly(tx -> tx.findAll(CommandReceipt.class,
@@ -140,32 +136,28 @@ final class RepositoryContract {
         assertEquals(List.of(prefix + "-receipt-c", prefix + "-receipt-a"),
                 new ArrayList<>(bulk.keySet()));
 
-        // --- unique claim ----------------------------------------------------------------------
+        // --- native unique-key lookup & conflict -----------------------------------------------
+        String uniqueLogin = (prefix + "_user_login").toLowerCase();
+        String uniqueOpenId = prefix + "_wx_openid";
         db.transact(tx -> {
-            tx.claim("rc", prefix + "-claim", "one");
-            tx.claim("rc", prefix + "-claim", "one");
+            tx.save(new UserAccount(prefix + "-u1", 0, uniqueLogin, "hash", uniqueOpenId, Set.of(), true), -1);
             return null;
         });
-        assertEquals(Optional.of("one"), db.readOnly(tx -> tx.claimOwner("rc", prefix + "-claim")));
-        assertCode("UNIQUE_CLAIM_CONFLICT", () -> db.transact(tx -> {
-            tx.claim("rc", prefix + "-claim", "two");
+        assertEquals(Optional.of(prefix + "-u1"), db.readOnly(tx -> tx.findUserIdByLogin(uniqueLogin)));
+        assertEquals(Optional.of(prefix + "-u1"), db.readOnly(tx -> tx.findUserIdByOpenId(uniqueOpenId)));
+        assertCode("LOGIN_ALREADY_EXISTS", () -> db.transact(tx -> {
+            tx.save(new UserAccount(prefix + "-u2", 0, uniqueLogin, "hash", "", Set.of(), true), -1);
             return null;
         }));
-        db.transact(tx -> {
-            tx.releaseClaim("rc", prefix + "-claim", "wrong");
+        assertCode("UNIQUE_CLAIM_CONFLICT", () -> db.transact(tx -> {
+            tx.save(new UserAccount(prefix + "-u3", 0, uniqueLogin + "_other", "hash", uniqueOpenId, Set.of(), true),
+                    -1);
             return null;
-        });
-        assertEquals(Optional.of("one"), db.readOnly(tx -> tx.claimOwner("rc", prefix + "-claim")));
-        db.transact(tx -> {
-            tx.releaseClaim("rc", prefix + "-claim", "one");
-            return null;
-        });
-        assertTrue(db.readOnly(tx -> tx.claimOwner("rc", prefix + "-claim")).isEmpty());
+        }));
     }
 
-    private static OutboxEvent outbox(String id, String merchant, String state, Instant now) {
-        return new OutboxEvent(id, 0, merchant, "TestEvent", "InventoryItem", "x", 0, "actor", now, Map.of(),
-                state, 0, now);
+    private static Supplier supplier(String id, String merchant, String state) {
+        return new Supplier(id, 0, merchant, "Supplier " + id, "Alice", "13800000000", state, Set.of(), "", "", "");
     }
 
     private static List<String> ids(List<? extends com.yifulu.market.domain.shared.Aggregate> items) {

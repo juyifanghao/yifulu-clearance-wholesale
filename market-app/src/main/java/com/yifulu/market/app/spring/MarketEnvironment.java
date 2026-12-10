@@ -17,7 +17,7 @@ public final class MarketEnvironment {
         this.env = Map.copyOf(rawEnv);
         MarketRuntimeConfig.validateCoreEnvironment(this.env);
         this.live = MarketRuntimeConfig.isLive(this.env);
-        this.pickupSecret = MarketRuntimeConfig.requirePickupSecret(this.env);
+        this.pickupSecret = MarketRuntimeConfig.optionalPickupSecret(this.env);
         this.wechatPaySimulator = MarketRuntimeConfig.wechatPaySimulatorEnabled(this.env, this.live);
         this.wechatPayEnabled = Boolean.parseBoolean(this.env.getOrDefault("WECHAT_PAY_ENABLED", "false"));
         this.dataDir = MarketRuntimeConfig.dataDir(this.env);

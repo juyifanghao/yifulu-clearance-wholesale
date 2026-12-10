@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.zaxxer.hikari.HikariConfig;
@@ -141,33 +140,28 @@ public final class OperationsMysqlTestEnv {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO user_account (
-                            id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at
-                        ) VALUES (?, 0, ?, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
+                            id, version, login, password_hash, enabled, created_at, updated_at
+                        ) VALUES (?, 0, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
                         """)) {
             for (int idx = 1; idx <= count; idx++) {
                 String uid = String.format(Locale.ROOT, "u_ops_%03d", idx);
-                var enc = crypto.encryptWithBlindIndex(
-                        "user_account", uid, "login_enc", BlindIndexScope.LOGIN, "ops_user_" + idx + "@yifulu.cn");
                 ps.setString(1, uid);
-                ps.setString(2, enc.ciphertext());
-                ps.setString(3, enc.blindIndex());
+                ps.setString(2, "ops_user_" + idx + "@yifulu.cn");
+                ps.setObject(3, utcNow);
                 ps.setObject(4, utcNow);
-                ps.setObject(5, utcNow);
                 ps.addBatch();
             }
             ps.executeBatch();
         }
     }
 
-    /** 对本切片覆盖的 9 张表执行 {@code ANALYZE TABLE} 更新统计信息。 */
+    /** 对本切片覆盖的 7 张表执行 {@code ANALYZE TABLE} 更新统计信息。 */
     public static void analyzeOperationsTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
                 "evidence",
                 "review_record",
                 "reconciliation",
-                "reconciliation_mismatch",
                 "command_receipt",
-                "outbox_event",
                 "inbox_entry",
                 "audit_log",
                 "scheduler_lease");
@@ -207,35 +201,6 @@ public final class OperationsMysqlTestEnv {
         try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, value);
             ps.setString(2, pkValue);
-            assertEquals(1, ps.executeUpdate());
-        }
-    }
-
-    /** 读取指定对账差异行的原始密文列。 */
-    public static String readMismatchCipher(DataSource dataSource, String reconciliationId, int seqNo)
-            throws SQLException {
-        String sql = "SELECT detail_enc FROM reconciliation_mismatch WHERE reconciliation_id = ? AND seq_no = ?";
-        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, reconciliationId);
-            ps.setInt(2, seqNo);
-            try (var rs = ps.executeQuery()) {
-                assertTrue(rs.next(), "未找到差异行: " + reconciliationId + ":" + seqNo);
-                return rs.getString(1);
-            }
-        }
-    }
-
-    /** 覆写指定对账差异行的原始密文列（用于跨行/跨报告 AAD 搬运测试）。 */
-    public static void updateMismatchCipher(
-            DataSource dataSource,
-            String reconciliationId,
-            int seqNo,
-            String detailEnc) throws SQLException {
-        String sql = "UPDATE reconciliation_mismatch SET detail_enc = ? WHERE reconciliation_id = ? AND seq_no = ?";
-        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, detailEnc);
-            ps.setString(2, reconciliationId);
-            ps.setInt(3, seqNo);
             assertEquals(1, ps.executeUpdate());
         }
     }

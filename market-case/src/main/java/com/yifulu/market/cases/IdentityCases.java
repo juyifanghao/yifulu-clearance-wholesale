@@ -10,11 +10,8 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
-import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -33,7 +30,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -102,7 +98,7 @@ public final class IdentityCases {
         String normalized = normalize(login);
         String hash = runtime.security().hashPassword(password);
         return runtime.uow().transact(tx -> {
-            var old = tx.claimOwner("login", normalized);
+            var old = tx.findUserIdByLogin(normalized);
             if (old.isPresent()) {
                 var existing = tx.get(UserAccount.class, old.get());
                 boolean alreadyAdmin = actorAuthorization.platformRolesForUser(tx, existing.id())
@@ -119,7 +115,6 @@ public final class IdentityCases {
                 return existing;
             }
             var user = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
-            tx.claim("login", normalized, user.id());
             tx.save(user, -1);
             authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "",
                     Set.of(PermissionCatalog.ROLE_ADMIN));
@@ -149,19 +144,27 @@ public final class IdentityCases {
         if (runtime.settings().liveMode() && isReservedLogin(normalized))
             throw new BusinessException(IdentityErrorCode.RESERVED_LOGIN);
         String hash = runtime.security().hashPassword(password);
-        UserAccount user = runtime.uow().transact(tx -> {
-            require(tx.claimOwner("login", normalized).isEmpty(), IdentityErrorCode.LOGIN_ALREADY_EXISTS);
-            var u = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
-            tx.claim("login", normalized, u.id());
-            tx.save(u, -1);
-            return u;
-        });
+        UserAccount user;
+        try {
+            user = runtime.uow().transact(tx -> {
+                require(tx.findUserIdByLogin(normalized).isEmpty(), IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+                var u = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
+                tx.save(u, -1);
+                return u;
+            });
+        } catch (BusinessException conflict) {
+            if (CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
+                    || CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                throw new BusinessException(IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+            }
+            throw conflict;
+        }
         return session(user);
     }
     public LoginResult login(String login, String password) {
         String normalized = normalize(login);
         Checks.text(password, "PASSWORD", 200);
-        UserAccount user = runtime.uow().readOnly(tx -> tx.claimOwner("login", normalized)
+        UserAccount user = runtime.uow().readOnly(tx -> tx.findUserIdByLogin(normalized)
                 .map(id -> tx.get(UserAccount.class, id))
                 .orElse(null));
         boolean hasStoredPassword = user != null
@@ -181,22 +184,23 @@ public final class IdentityCases {
         UserAccount user;
         try {
             user = runtime.uow().transact(tx -> {
-                var owner = tx.claimOwner("wechatOpenId", openIdHash);
+                var owner = tx.findUserIdByOpenId(openId);
                 if (owner.isPresent())
                     return tx.get(UserAccount.class, owner.get());
                 var created = new UserAccount(runtime.id("usr"), 0,
                         "wx_" + openIdHash.substring(0, 32), "", openId,
                         Set.of(), true);
-                tx.claim("wechatOpenId", openIdHash, created.id());
                 tx.save(created, -1);
                 return created;
             });
         } catch (BusinessException conflict) {
-            if (!CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())) {
+            if (!CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
+                    && !CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())
+                    && !IdentityErrorCode.LOGIN_ALREADY_EXISTS.code().equals(conflict.code())) {
                 throw conflict;
             }
             user = runtime.uow().readOnly(tx -> {
-                String winnerId = tx.claimOwner("wechatOpenId", openIdHash)
+                String winnerId = tx.findUserIdByOpenId(openId)
                         .orElseThrow(() -> conflict);
                 return tx.get(UserAccount.class, winnerId);
             });
@@ -278,7 +282,6 @@ public final class IdentityCases {
                     if (!cmd.enabled()) {
                         revokeAllUserSessions(tx, user.id());
                     }
-                    actorAuthorization.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
                     eventJournal.emit(tx, actor,
                             cmd.enabled() ? OutboxEventType.USER_ENABLED : OutboxEventType.USER_DISABLED, updated);
                     return updated;
@@ -309,10 +312,6 @@ public final class IdentityCases {
                 var oldCart = cartOpt.get();
                 tx.save(new Cart(oldCart.id(), oldCart.version() + 1, oldCart.ownerId(), List.of()), oldCart.version());
             }
-            tx.releaseClaim("login", user.login(), user.id());
-            if (user.openId() != null && !user.openId().isBlank()) {
-                tx.releaseClaim("wechatOpenId", runtime.security().hash(user.openId()), user.id());
-            }
             var deleted = user.anonymizeDeleted();
             tx.save(deleted, user.version());
             eventJournal.emit(tx, actor, OutboxEventType.ACCOUNT_DELETED, deleted);
@@ -329,20 +328,14 @@ public final class IdentityCases {
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        cursor = null;
-        do {
-            var page = tx.query(RoleBinding.class,
-                    new Repository.Query(userId, null, AccountLifecycleState.ACTIVE.name(), cursor, 100));
-            for (var binding : page) {
-                if (binding.scopeTypeEnum().isMerchant()
-                        && tx.find(Merchant.class, binding.scopeId())
-                                .map(merchant -> merchant.stateEnum() != MerchantState.REJECTED)
-                                .orElse(false)) {
-                    return true;
-                }
+        for (var binding : runtime.userRoleStore().findByUser(userId)) {
+            if (binding.scopeTypeEnum().isMerchant()
+                    && tx.find(Merchant.class, binding.scopeId())
+                            .map(merchant -> merchant.stateEnum() != MerchantState.REJECTED)
+                            .orElse(false)) {
+                return true;
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+        }
         cursor = null;
         do {
             var page = tx.query(Supplier.class, new Repository.Query(null, null, null, cursor, 100));
@@ -489,23 +482,7 @@ public final class IdentityCases {
         } while (cursor != null);
     }
     private void disableAllUserRoleBindings(Repository tx, String userId) {
-        var touchedScopes = new TreeMap<String, String[]>();
-        String cursor = null;
-        do {
-            var page = tx.query(RoleBinding.class,
-                    new Repository.Query(userId, null, AccountLifecycleState.ACTIVE.name(), cursor, 100));
-            for (var binding : page) {
-                if (binding.enabled()) {
-                    tx.save(binding.enable(false), binding.version());
-                    touchedScopes.put(PermissionRevision.keyOf(binding.scopeTypeEnum(), binding.scopeId()),
-                            new String[]{binding.scopeType(), binding.scopeId()});
-                }
-            }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        for (String[] scope : touchedScopes.values()) {
-            actorAuthorization.bumpPermissionRevision(tx, scope[0], scope[1]);
-        }
+        runtime.userRoleStore().revokeAllByUser(userId);
     }
     private void revokeAllUserSessions(Repository tx, String userId) {
         userSessions.revokeAllByUserId(userId);

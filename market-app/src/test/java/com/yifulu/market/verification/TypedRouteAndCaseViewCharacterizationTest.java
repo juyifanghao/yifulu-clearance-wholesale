@@ -1,8 +1,6 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.cases.Commands;
@@ -10,7 +8,7 @@ import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.PlatformMaintenanceCases;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.cases.SupplierCases;
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
@@ -126,13 +124,12 @@ class TypedRouteAndCaseViewCharacterizationTest {
 
         try (var f = new MarketTestWorld()) {
             var api = MockMvcApiDriver.of(f);
-            var ownerSession = f.identity.register("b4a_sup_owner", "StrongPass!12345");
-            var staffRole = f.authorization.create(SELLER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "B4A_STAFF_MGR", "供应商密钥管理",
-                            Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE)));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(ownerSession.userId(), staffRole.id(), "MERCHANT", f.merchant.id(),
-                            true));
+            String sellerToken = f.s.security.token();
+            f.db.transact(tx -> {
+                f.s.userSessionStore().insert(new Session(
+                        f.s.security.hash(sellerToken), 0, SELLER.userId(), f.time.instant().plusSeconds(3600), false));
+                return null;
+            });
             var supplier = f.suppliers.create(SELLER, f.key(),
                     new SupplierCreateRequestDTO(f.merchant.id(), "强类型代发厂", "王厂", "13900001111", ""));
 
@@ -141,7 +138,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
             assertTrue(direct.apiKey().startsWith("supk_"));
             assertTrue(direct.apiKey().startsWith(direct.apiKeyPrefix()));
 
-            var httpRes = api.post("/api/suppliers/" + supplier.id() + "/api-key", ownerSession.token(), "");
+            var httpRes = api.post("/api/suppliers/" + supplier.id() + "/api-key", sellerToken, "");
             assertEquals(200, httpRes.status());
             var body = (Map<?, ?>) f.json.parse(httpRes.bodyText());
             var data = assertInstanceOf(Map.class, body.get("data"));

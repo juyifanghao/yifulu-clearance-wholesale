@@ -1,14 +1,12 @@
 package com.yifulu.market.infrastructure.mybatis.engine;
 
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisOutboxEventRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReconciliationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisSchedulerLeaseRelationalRepository;
 import com.yifulu.market.types.BusinessException;
@@ -25,19 +23,17 @@ import java.util.Set;
 import org.apache.ibatis.session.SqlSession;
 
 /**
- * 运维与协同基础设施持久化适配器（仅保留待后续波次拆解的 A2/B 类 4 张表：{@code Reconciliation}、
- * {@code CommandReceipt}、{@code OutboxEvent}、{@code SchedulerLease}；A1 类 5 张表已彻底拆离）。
+ * 运维与协同基础设施持久化适配器（覆盖现役 3 张运维聚合表：{@code Reconciliation}、
+ * {@code CommandReceipt}、{@code SchedulerLease}；站内信已改同事务直写 {@code inbox_entry}）。
  */
 final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter {
     static final Set<Class<? extends Aggregate>> SUPPORTED_TYPES = Set.of(
             Reconciliation.class,
             CommandReceipt.class,
-            OutboxEvent.class,
             SchedulerLease.class);
 
     private final MyBatisReconciliationRelationalRepository reconciliations;
     private final MyBatisCommandReceiptRelationalRepository commandReceipts;
-    private final MyBatisOutboxEventRelationalRepository outboxEvents;
     private final MyBatisSchedulerLeaseRelationalRepository schedulerLeases;
     private final RelationalBatchHydrator batchHydrator;
 
@@ -50,7 +46,6 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
         this.reconciliations = new MyBatisReconciliationRelationalRepository(tx, cryptoSupport);
         this.commandReceipts = new MyBatisCommandReceiptRelationalRepository(tx, cryptoSupport);
-        this.outboxEvents = new MyBatisOutboxEventRelationalRepository(tx);
         this.schedulerLeases = new MyBatisSchedulerLeaseRelationalRepository(tx);
     }
 
@@ -69,25 +64,11 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
         Optional<? extends Aggregate> found = switch (RelationalAggregateTable.of(type)) {
             case RECONCILIATION -> reconciliations.findById(id);
             case COMMAND_RECEIPT -> commandReceipts.findById(id);
-            case OUTBOX_EVENT -> outboxEvents.findById(id);
             case SCHEDULER_LEASE -> schedulerLeases.findById(id);
             default -> throw new IllegalArgumentException(
                     "Unsupported operations/infrastructure aggregate: " + type.getName());
         };
         return (Optional<T>) found;
-    }
-
-    @Override
-    @SuppressWarnings("unchecked")
-    public <T extends Aggregate> Optional<T> findForUpdate(SqlSession session, Class<T> type, String id) {
-        requireSupported(type);
-        if (id == null || id.isBlank()) {
-            return Optional.empty();
-        }
-        if (RelationalAggregateTable.of(type) == RelationalAggregateTable.OUTBOX_EVENT) {
-            return (Optional<T>) outboxEvents.findByIdForUpdate(id);
-        }
-        return SubdomainAggregateAdapter.super.findForUpdate(session, type, id);
     }
 
     @Override
@@ -113,14 +94,6 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
                     BusinessException.require(inserted, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT);
                 } else {
                     commandReceipts.updateWithOptimisticLock(receipt, expectedVersion);
-                }
-            }
-            case OUTBOX_EVENT -> {
-                OutboxEvent event = (OutboxEvent) aggregate;
-                if (isInsert) {
-                    outboxEvents.insert(event);
-                } else {
-                    outboxEvents.updateWithOptimisticLock(event, expectedVersion);
                 }
             }
             case SCHEDULER_LEASE -> saveSchedulerLease(session, (SchedulerLease) aggregate, expectedVersion);

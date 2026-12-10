@@ -9,10 +9,8 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
-import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.SecretKeySpec;
 public final class Crypto {
     private static final SecureRandom RANDOM = new SecureRandom();
     private Crypto() {
@@ -112,16 +110,8 @@ public final class Crypto {
             return false;
         }
     }
-    public static String pickupCode(String secret, String shipmentId) {
-        try {
-            var mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            String hex = HexFormat.of()
-                    .formatHex(mac.doFinal(("pickup:" + shipmentId).getBytes(StandardCharsets.UTF_8)));
-            return String.format(java.util.Locale.ROOT, "%08d",
-                    Long.parseUnsignedLong(hex.substring(0, 13), 16) % 100_000_000L);
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+    /** 使用 CSPRNG 生成 8 位随机数字自提码（与任何环境变量密钥完全解耦）。 */
+    public static String randomPickupCode() {
+        return String.format(Locale.ROOT, "%08d", RANDOM.nextInt(100_000_000));
     }
 }

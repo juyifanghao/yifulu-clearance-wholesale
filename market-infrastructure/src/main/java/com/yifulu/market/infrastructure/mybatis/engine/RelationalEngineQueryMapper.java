@@ -9,8 +9,7 @@ import org.apache.ibatis.annotations.SelectProvider;
 /**
  * 关系型主引擎统一索引查询、公开目录检索、经营看板汇总与窗口对账受控 MyBatis Mapper。
  *
- * <p>全部语句直查 V1–V4 关系表索引，彻底消除对旧 {@code aggregate_snapshot} / {@code catalog_projection} /
- * {@code dashboard_*_fact} 的依赖，并通过 {@code MyBatisExplainGate} 验证零 {@code ALL}、零 {@code index}。
+ * <p>全部语句直查 V1 透明基线关系表索引，并通过 {@code MyBatisExplainGate} 验证零 {@code ALL}、零 {@code index}。
  */
 public interface RelationalEngineQueryMapper {
 
@@ -79,7 +78,7 @@ public interface RelationalEngineQueryMapper {
             @Param("cursorId") String cursorId,
             @Param("limit") int limit);
 
-    /** 按主键解析单条代发包裹的排序时间戳（供裸 ID 游标转换，命中 PRIMARY）。 */
+    /** 按主键解析单条代发包裹的排序时间戳（命中 PRIMARY）。 */
     @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectSupplierShipmentSortTimeById")
     LocalDateTime selectSupplierShipmentSortTimeById(
             @Param("id") String id,
@@ -98,7 +97,7 @@ public interface RelationalEngineQueryMapper {
             @Param("cursorId") String cursorId,
             @Param("limit") int limit);
 
-    /** 按主键解析单条代发派单的排序时间戳（供裸 ID 游标转换，命中 PRIMARY）。 */
+    /** 按主键解析单条代发派单的排序时间戳（命中 PRIMARY）。 */
     @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectSupplierDispatchSortTimeById")
     LocalDateTime selectSupplierDispatchSortTimeById(
             @Param("id") String id,
@@ -119,15 +118,23 @@ public interface RelationalEngineQueryMapper {
             @Param("table") RelationalAggregateTable table,
             @Param("merchantId") String merchantId);
 
-    /** 公开商品目录直查关系表过滤与排序（listing + merchant + clearance_lot + wholesale_offer）。 */
-    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "searchCatalogIds")
-    List<String> searchCatalogIds(
+    /** 公开清仓目录直查（clearance_lot + merchant）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "searchClearanceCatalogIds")
+    List<String> searchClearanceCatalogIds(
             @Param("activeAt") LocalDateTime activeAt,
-            @Param("scene") String scene,
+            @Param("category") String category,
+            @Param("merchantId") String merchantId,
+            @Param("saleMode") String saleMode,
+            @Param("keywordLike") String keywordLike,
+            @Param("afterId") String afterId,
+            @Param("limit") int limit);
+
+    /** 公开批发目录直查（wholesale_offer + merchant）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "searchWholesaleCatalogIds")
+    List<String> searchWholesaleCatalogIds(
             @Param("category") String category,
             @Param("merchantId") String merchantId,
             @Param("spuId") String spuId,
-            @Param("saleMode") String saleMode,
             @Param("keywordLike") String keywordLike,
             @Param("afterId") String afterId,
             @Param("limit") int limit);
@@ -338,38 +345,71 @@ public interface RelationalEngineQueryMapper {
             @Param("windowStart") LocalDateTime windowStart,
             @Param("windowEnd") LocalDateTime windowEnd);
 
-    /** 目录看板平台维度：按场景与状态统计挂牌总数及未过期有效清仓数。 */
+    /** 目录看板平台维度：按单状态覆盖索引 ref 点查统计清仓与批发各态商品数与有效清仓数（杜绝全索引扫描）。 */
     @Select("""
-            SELECT l.scene AS scene,
-                   l.state AS state,
+            SELECT 'CLEARANCE' AS scene,
+                   'PENDING_REVIEW' AS state,
                    COUNT(*) AS total_count,
-                   COALESCE(SUM(CASE
-                       WHEN l.scene <> 'CLEARANCE' OR (cl.expires_at IS NOT NULL AND cl.expires_at > #{activeAt})
-                       THEN 1 ELSE 0 END), 0) AS active_count
-            FROM listing l FORCE INDEX (ix_listing_public_browse)
-            LEFT JOIN clearance_lot cl FORCE INDEX (ix_clearance_lot_id_expires)
-                   ON l.scene = 'CLEARANCE'
-                  AND cl.id = l.target_id
-            WHERE l.state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
-            GROUP BY l.scene, l.state
+                   COUNT(*) AS active_count
+            FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
+            WHERE state = 'PENDING_REVIEW'
+            UNION ALL
+            SELECT 'CLEARANCE' AS scene,
+                   'PUBLISHED' AS state,
+                   COUNT(*) AS total_count,
+                   COALESCE(SUM(CASE WHEN expires_at > #{activeAt} THEN 1 ELSE 0 END), 0) AS active_count
+            FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
+            WHERE state = 'PUBLISHED'
+            UNION ALL
+            SELECT 'CLEARANCE' AS scene,
+                   'SUSPENDED' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
+            WHERE state = 'SUSPENDED'
+            UNION ALL
+            SELECT 'WHOLESALE' AS scene,
+                   'PENDING_REVIEW' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
+            WHERE state = 'PENDING_REVIEW'
+            UNION ALL
+            SELECT 'WHOLESALE' AS scene,
+                   'PUBLISHED' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
+            WHERE state = 'PUBLISHED'
+            UNION ALL
+            SELECT 'WHOLESALE' AS scene,
+                   'SUSPENDED' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
+            WHERE state = 'SUSPENDED'
             """)
     List<CatalogSceneStateRow> selectCatalogDashboardPlatform(@Param("activeAt") LocalDateTime activeAt);
 
-    /** 目录看板商家维度：按场景与状态统计商家挂牌总数及未过期有效清仓数。 */
+    /** 目录看板商家维度：直查 clearance_lot 与 wholesale_offer 按商家与状态统计商品数与有效清仓数。 */
     @Select("""
-            SELECT l.scene AS scene,
-                   l.state AS state,
+            SELECT 'CLEARANCE' AS scene,
+                   state AS state,
                    COUNT(*) AS total_count,
-                   COALESCE(SUM(CASE
-                       WHEN l.scene <> 'CLEARANCE' OR (cl.expires_at IS NOT NULL AND cl.expires_at > #{activeAt})
-                       THEN 1 ELSE 0 END), 0) AS active_count
-            FROM listing l FORCE INDEX (ix_listing_merchant_state)
-            LEFT JOIN clearance_lot cl FORCE INDEX (ix_clearance_lot_id_expires)
-                   ON l.scene = 'CLEARANCE'
-                  AND cl.id = l.target_id
-            WHERE l.merchant_id = #{merchantId}
-              AND l.state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
-            GROUP BY l.scene, l.state
+                   COALESCE(SUM(CASE WHEN expires_at > #{activeAt} THEN 1 ELSE 0 END), 0) AS active_count
+            FROM clearance_lot FORCE INDEX (ix_clearance_lot_merchant_state)
+            WHERE merchant_id = #{merchantId}
+              AND state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
+            GROUP BY state
+            UNION ALL
+            SELECT 'WHOLESALE' AS scene,
+                   state AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_merchant_state)
+            WHERE merchant_id = #{merchantId}
+              AND state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
+            GROUP BY state
             """)
     List<CatalogSceneStateRow> selectCatalogDashboardByMerchant(
             @Param("merchantId") String merchantId,
@@ -391,10 +431,8 @@ public interface RelationalEngineQueryMapper {
             INNER JOIN clearance_lot cl
                     ON cl.id = q.lot_id
                    AND cl.version = q.lot_version
+                   AND cl.state = 'PUBLISHED'
                    AND cl.expires_at > #{activeAt}
-            INNER JOIN listing l
-                    ON l.id = q.lot_id
-                   AND l.state = 'PUBLISHED'
             WHERE q.merchant_id = #{merchantId}
               AND q.state = 'REQUESTED'
               AND (q.expires_at IS NULL OR q.expires_at > #{activeAt})

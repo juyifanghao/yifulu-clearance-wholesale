@@ -9,8 +9,8 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -201,14 +201,14 @@ final class ResourceListEnricher {
     ReadPage enrichRoleBindings(ReadRepository tx, ReadPage page) {
         var ownerIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
-            if (raw instanceof RoleBinding binding && binding.ownerId() != null && !binding.ownerId().isBlank()) {
+            if (raw instanceof UserRoleBinding binding && binding.ownerId() != null && !binding.ownerId().isBlank()) {
                 ownerIds.add(binding.ownerId());
             }
         }
         var users = ownerIds.isEmpty() ? Map.<String, UserAccount>of() : tx.findAll(UserAccount.class, ownerIds);
         var enriched = new ArrayList<Object>(page.items().size());
         for (Object raw : page.items()) {
-            var binding = (RoleBinding) raw;
+            var binding = (UserRoleBinding) raw;
             var row = recordToMap(binding);
             var user = users.get(binding.ownerId());
             boolean deleted = user != null && user.login() != null && user.login().startsWith("deleted_");

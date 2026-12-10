@@ -39,10 +39,10 @@ public final class ReadAccessPolicy {
     private static final Set<String> BUYER_VIEWS = Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews",
             "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
     private static final Set<String> NO_OWNER_FAST_PATH_KINDS = Set.of(
-            "suppliers", "dispatches", "reviews", "reconciliation", "audit", "outbox", "roles", "roleBindings");
+            "suppliers", "dispatches", "reviews", "reconciliation", "audit", "roles", "roleBindings");
     private static final Set<String> ROLE_RESOURCE_KINDS = Set.of("roles", "roleBindings");
     private static final Set<String> NON_MERCHANT_RESOURCE_KINDS = Set.of(
-            "vouchers", "reconciliation", "inbox", "audit", "outbox");
+            "vouchers", "reconciliation", "inbox", "audit");
 
     /** Single source of truth for view -> platform list / platform resource / merchant permissions. */
     private static final Map<String, ReadRule> MATRIX = buildMatrix();
@@ -141,7 +141,6 @@ public final class ReadAccessPolicy {
                 Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE)));
         rules.put("audit", platformOnly(Set.of(PermissionCatalog.PLATFORM_AUDIT_READ)));
         rules.put("categories", platformOnly(Set.of(PermissionCatalog.PLATFORM_CATALOG_MANAGE)));
-        rules.put("outbox", new ReadRule(Set.of(), Set.of(), Set.of()));
         rules.put("inbox", new ReadRule(Set.of(), Set.of(), Set.of()));
         rules.put("invoiceProfiles", new ReadRule(Set.of(), Set.of(), Set.of()));
         return Map.copyOf(rules);
@@ -221,8 +220,6 @@ public final class ReadAccessPolicy {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_AUDIT_READ);
         } else if (view.equals("categories")) {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
-        } else if (view.equals("outbox")) {
-            authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
         } else if (view.equals("reconciliation")) {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
         } else if ("platform".equals(scope)) {

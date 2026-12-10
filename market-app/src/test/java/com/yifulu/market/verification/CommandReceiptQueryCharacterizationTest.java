@@ -9,7 +9,6 @@ import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.DispatchShipRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
@@ -36,7 +35,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.Repository;
@@ -95,7 +94,7 @@ class CommandReceiptQueryCharacterizationTest {
                     assertEquals("FORBIDDEN", ex.code(), "Command must be registered: " + httpName);
                 }
             }
-            assertEquals(78, httpCommandCount);
+            assertEquals(76, httpCommandCount);
 
             BusinessException unknown = assertThrows(
                     BusinessException.class,
@@ -151,15 +150,8 @@ class CommandReceiptQueryCharacterizationTest {
     void platformAdminAndRoleScopeModesEnforceAdminAndMerchantStaffAuthority() {
         try (var f = new MarketTestWorld()) {
             var admin2 = new Actor(f.identity.register("char_admin2", PASSWORD).userId());
-            RoleDefinition adminRole = f.db
-                    .readOnly(tx -> tx.query(RoleDefinition.class, Repository.Query.all()))
-                    .stream()
-                    .filter(role -> "PLATFORM".equals(role.scopeType())
-                            && PermissionCatalog.ROLE_ADMIN.equals(role.code()))
-                    .findFirst()
-                    .orElseThrow();
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    admin2.userId(), adminRole.id(), "PLATFORM", "", true));
+                    admin2.userId(), Role.ADMIN.code(), "PLATFORM", "", true));
             var target = new Actor(f.identity.register("char_target", PASSWORD).userId());
 
             String grantKey = "k-char-platform-roles";
@@ -167,12 +159,11 @@ class CommandReceiptQueryCharacterizationTest {
             assertEquals("COMMITTED",
                     f.query.commandReceipt(admin2, "platform.roles", grantKey, null).status());
 
-            String platformRoleKey = "k-char-platform-role-create";
-            f.authorization.create(admin2, platformRoleKey, new RoleCreateRequestDTO(
-                    "PLATFORM", "", "CHAR_PLAT_AUDIT", "Platform Audit",
-                    Set.of(PermissionCatalog.PLATFORM_AUDIT_READ)));
+            String platformBindKey = "k-char-platform-role-bind";
+            f.authorization.bind(admin2, platformBindKey, new RoleBindingChangeRequestDTO(
+                    target.userId(), Role.FINANCE.code(), "PLATFORM", "", true));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(admin2, "role.create", platformRoleKey, null).status());
+                    f.query.commandReceipt(admin2, "role.binding", platformBindKey, null).status());
 
             // Non-admin fails preCheck on PLATFORM_ADMIN and ROLE_SCOPE
             BusinessException deniedPreAdmin = assertThrows(
@@ -181,37 +172,28 @@ class CommandReceiptQueryCharacterizationTest {
             assertEquals("FORBIDDEN", deniedPreAdmin.code());
             BusinessException deniedPreRole = assertThrows(
                     BusinessException.class,
-                    () -> f.query.commandReceipt(BUYER, "role.create", "k-any", null));
+                    () -> f.query.commandReceipt(BUYER, "role.binding", "k-any", null));
             assertEquals("FORBIDDEN", deniedPreRole.code());
 
             // Revoke admin2's ADMIN role -> both PLATFORM_ADMIN and platform ROLE_SCOPE denied
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    admin2.userId(), adminRole.id(), "PLATFORM", "", false));
+                    admin2.userId(), Role.ADMIN.code(), "PLATFORM", "", false));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
                     () -> f.query.commandReceipt(admin2, "platform.roles", grantKey, null)).code());
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
-                    () -> f.query.commandReceipt(admin2, "role.create", platformRoleKey, null)).code());
+                    () -> f.query.commandReceipt(admin2, "role.binding", platformBindKey, null)).code());
 
-            // Merchant-scoped ROLE_SCOPE: create by merchant staff manager, then revoke
-            var staffMgr = new Actor(f.identity.register("char_staff_mgr", PASSWORD).userId());
-            var mgrRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "CHAR_STAFF_MGR", "Staff Mgr",
-                    Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE, PermissionCatalog.MERCHANT_ORDER_READ)));
-            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffMgr.userId(), mgrRole.id(), "MERCHANT", f.merchant.id(), true));
-            String mRoleKey = "k-char-merchant-role-create";
-            f.authorization.create(staffMgr, mRoleKey, new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "CHAR_M_READ", "Order Read",
-                    Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
+            // Merchant-scoped ROLE_SCOPE: merchant owner binds static role and reads receipt; non-owner denied
+            String mBindKey = "k-char-merchant-role-bind";
+            f.authorization.bind(SELLER, mBindKey, new RoleBindingChangeRequestDTO(
+                    target.userId(), Role.FULFILLMENT.code(), "MERCHANT", f.merchant.id(), true));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(staffMgr, "role.create", mRoleKey, null).status());
-            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffMgr.userId(), mgrRole.id(), "MERCHANT", f.merchant.id(), false));
+                    f.query.commandReceipt(SELLER, "role.binding", mBindKey, null).status());
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
-                    () -> f.query.commandReceipt(staffMgr, "role.create", mRoleKey, null)).code());
+                    () -> f.query.commandReceipt(target, "role.binding", mBindKey, null)).code());
         }
     }
 
@@ -237,16 +219,10 @@ class CommandReceiptQueryCharacterizationTest {
                     .findFirst()
                     .orElseThrow();
 
-            // Custom reviewer holding ONLY clearance review
+            // Platform reviewer holding REVIEWER role reviews clearance listing, then loses role
             var clearanceRev = new Actor(f.identity.register("char_clr_rev", PASSWORD).userId());
-            var clrRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "CHAR_CLR_REV", "Clearance Rev",
-                    Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)));
-            var wsRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "CHAR_WS_REV", "Wholesale Rev",
-                    Set.of(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)));
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    clearanceRev.userId(), clrRole.id(), "PLATFORM", "", true));
+                    clearanceRev.userId(), Role.REVIEWER.code(), "PLATFORM", "", true));
 
             String reviewKey = "k-char-listing-review";
             f.listings.reviewListing(clearanceRev, reviewKey,
@@ -254,11 +230,11 @@ class CommandReceiptQueryCharacterizationTest {
             assertEquals("COMMITTED",
                     f.query.commandReceipt(clearanceRev, "listing.review", reviewKey, null).status());
 
-            // Swap clearance reviewer to wholesale-only reviewer -> passes preCheck, fails committed scene check!
+            // Swap reviewer to SUPPORT -> lacks listing review permission and is denied!
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    clearanceRev.userId(), clrRole.id(), "PLATFORM", "", false));
+                    clearanceRev.userId(), Role.REVIEWER.code(), "PLATFORM", "", false));
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    clearanceRev.userId(), wsRole.id(), "PLATFORM", "", true));
+                    clearanceRev.userId(), Role.SUPPORT.code(), "PLATFORM", "", true));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
                     () -> f.query.commandReceipt(clearanceRev, "listing.review", reviewKey, null)).code());

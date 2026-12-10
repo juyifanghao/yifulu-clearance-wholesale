@@ -8,7 +8,6 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -72,17 +71,13 @@ public final class WechatShippingSyncCases {
             OutboxEventType.GOODS_HANDED_OVER,
             OutboxEventType.SHIPMENT_TRACKING_CORRECTED);
 
-    /** 由 ReliabilityJobs.dispatch() 在事务内调用：仅为 GoodsShipped / GoodsHandedOver / ShipmentTrackingCorrected 幂等入队，绝不发起外呼。 */
-    public void enqueueFromOutbox(Repository tx, OutboxEvent event) {
-        var eventTypeOpt = OutboxEventType.tryParse(event.eventType());
-        if (eventTypeOpt.isEmpty() || !SHIPPING_OUTBOX_TRIGGERS.contains(eventTypeOpt.get())) {
+    /** 由 DefaultEventJournal 在主业务事务内同步调用：仅为 GoodsShipped / GoodsHandedOver / ShipmentTrackingCorrected 幂等入队，绝不发起外呼。 */
+    public void enqueueForShipment(Repository tx, String rawEventType, Shipment shipment) {
+        var eventTypeOpt = OutboxEventType.tryParse(rawEventType);
+        if (eventTypeOpt.isEmpty() || !SHIPPING_OUTBOX_TRIGGERS.contains(eventTypeOpt.get()) || shipment == null) {
             return;
         }
         OutboxEventType eventType = eventTypeOpt.get();
-        var shipmentOpt = tx.findForUpdate(Shipment.class, event.aggregateId());
-        if (shipmentOpt.isEmpty())
-            return;
-        var shipment = shipmentOpt.get();
         String syncId = WechatShippingSync.idForShipment(shipment.id());
         String expressCompany = shipment.method() == DeliveryMethod.PICKUP
                 ? ""

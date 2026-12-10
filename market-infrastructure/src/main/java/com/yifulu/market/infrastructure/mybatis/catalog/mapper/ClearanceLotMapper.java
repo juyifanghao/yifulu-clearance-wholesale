@@ -1,7 +1,6 @@
 package com.yifulu.market.infrastructure.mybatis.catalog.mapper;
 
 import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotAssetRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotImageRow;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotRow;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -11,27 +10,29 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-/** 清仓批次及其物理资产/公开图片子表受控 MyBatis Mapper。 */
+/** 清仓批次及物理资产子表受控 MyBatis Mapper（公开图片已内聚为 {@code images_json}，审核发布状态已合并至主表）。 */
 public interface ClearanceLotMapper {
     @Select("""
-            SELECT id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+            SELECT id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
                    negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
                    disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-                   disclosure_policy_version, disclosure_ownership_declaration, supports_ship,
+                   disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
-                   supplier_id, supplier_sku_code, supplier_cost_cents
+                   supplier_id, supplier_sku_code, supplier_cost_cents,
+                   state, review_reason, published_at
             FROM clearance_lot
             WHERE id = #{id}
             """)
     ClearanceLotRow selectById(@Param("id") String id);
 
     @Select("""
-            SELECT id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+            SELECT id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
                    negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
                    disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-                   disclosure_policy_version, disclosure_ownership_declaration, supports_ship,
+                   disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
-                   supplier_id, supplier_sku_code, supplier_cost_cents
+                   supplier_id, supplier_sku_code, supplier_cost_cents,
+                   state, review_reason, published_at
             FROM clearance_lot
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -41,42 +42,37 @@ public interface ClearanceLotMapper {
             @Param("merchantId") String merchantId);
 
     @Select("""
-            SELECT lot_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit
+            SELECT lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit
             FROM clearance_lot_asset
             WHERE lot_id = #{lotId}
             ORDER BY seq_no ASC
             """)
     List<ClearanceLotAssetRow> selectAssetsByLotId(@Param("lotId") String lotId);
 
-    @Select("""
-            SELECT lot_id, seq_no, image_ref
-            FROM clearance_lot_image
-            WHERE lot_id = #{lotId}
-            ORDER BY seq_no ASC
-            """)
-    List<ClearanceLotImageRow> selectImagesByLotId(@Param("lotId") String lotId);
-
     @Insert("""
             INSERT INTO clearance_lot (
-                id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+                id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
                 negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
                 disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-                disclosure_policy_version, disclosure_ownership_declaration, supports_ship,
+                disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                 supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
-                supplier_id, supplier_sku_code, supplier_cost_cents, created_at, updated_at
+                supplier_id, supplier_sku_code, supplier_cost_cents,
+                state, review_reason, published_at, created_at, updated_at
             ) VALUES (
-                #{id}, #{version}, #{merchantId}, #{title}, #{categoryCode}, #{saleMode}, #{unitOrLotPriceCents},
+                #{id}, #{version}, #{merchantId}, #{stockId}, #{title}, #{categoryCode}, #{saleMode}, #{unitOrLotPriceCents},
                 #{negotiable}, #{disclosureCondition}, #{disclosureDefects}, #{disclosureManufactureYear},
                 #{disclosurePublicLocation}, #{disclosureHandoverTerms}, #{disclosureAfterSalesTerms},
-                #{disclosurePolicyVersion}, #{disclosureOwnershipDeclaration}, #{supportsShip},
+                #{disclosurePolicyVersion}, #{disclosureOwnershipDeclaration}, #{imagesJson}, #{supportsShip},
                 #{supportsPickup}, #{deliveryFeeCents}, #{expiresAt}, #{fulfillmentMode},
-                #{supplierId}, #{supplierSkuCode}, #{supplierCostCents}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
+                #{supplierId}, #{supplierSkuCode}, #{supplierCostCents},
+                #{state}, #{reviewReason}, #{publishedAt}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
             )
             """)
     int insertLot(
             @Param("id") String id,
             @Param("version") long version,
             @Param("merchantId") String merchantId,
+            @Param("stockId") String stockId,
             @Param("title") String title,
             @Param("categoryCode") String categoryCode,
             @Param("saleMode") String saleMode,
@@ -90,6 +86,7 @@ public interface ClearanceLotMapper {
             @Param("disclosureAfterSalesTerms") String disclosureAfterSalesTerms,
             @Param("disclosurePolicyVersion") String disclosurePolicyVersion,
             @Param("disclosureOwnershipDeclaration") String disclosureOwnershipDeclaration,
+            @Param("imagesJson") String imagesJson,
             @Param("supportsShip") int supportsShip,
             @Param("supportsPickup") int supportsPickup,
             @Param("deliveryFeeCents") long deliveryFeeCents,
@@ -97,11 +94,15 @@ public interface ClearanceLotMapper {
             @Param("fulfillmentMode") String fulfillmentMode,
             @Param("supplierId") String supplierId,
             @Param("supplierSkuCode") String supplierSkuCode,
-            @Param("supplierCostCents") Long supplierCostCents);
+            @Param("supplierCostCents") Long supplierCostCents,
+            @Param("state") String state,
+            @Param("reviewReason") String reviewReason,
+            @Param("publishedAt") LocalDateTime publishedAt);
 
     @Update("""
             UPDATE clearance_lot
-            SET title = #{title},
+            SET stock_id = #{stockId},
+                title = #{title},
                 category_code = #{categoryCode},
                 sale_mode = #{saleMode},
                 unit_or_lot_price_cents = #{unitOrLotPriceCents},
@@ -114,6 +115,7 @@ public interface ClearanceLotMapper {
                 disclosure_after_sales_terms = #{disclosureAfterSalesTerms},
                 disclosure_policy_version = #{disclosurePolicyVersion},
                 disclosure_ownership_declaration = #{disclosureOwnershipDeclaration},
+                images_json = #{imagesJson},
                 supports_ship = #{supportsShip},
                 supports_pickup = #{supportsPickup},
                 delivery_fee_cents = #{deliveryFeeCents},
@@ -122,6 +124,9 @@ public interface ClearanceLotMapper {
                 supplier_id = #{supplierId},
                 supplier_sku_code = #{supplierSkuCode},
                 supplier_cost_cents = #{supplierCostCents},
+                state = #{state},
+                review_reason = #{reviewReason},
+                published_at = #{publishedAt},
                 version = version + 1,
                 updated_at = CURRENT_TIMESTAMP(3)
             WHERE id = #{id}
@@ -129,6 +134,7 @@ public interface ClearanceLotMapper {
             """)
     int updateLotOptimistic(
             @Param("id") String id,
+            @Param("stockId") String stockId,
             @Param("title") String title,
             @Param("categoryCode") String categoryCode,
             @Param("saleMode") String saleMode,
@@ -142,6 +148,7 @@ public interface ClearanceLotMapper {
             @Param("disclosureAfterSalesTerms") String disclosureAfterSalesTerms,
             @Param("disclosurePolicyVersion") String disclosurePolicyVersion,
             @Param("disclosureOwnershipDeclaration") String disclosureOwnershipDeclaration,
+            @Param("imagesJson") String imagesJson,
             @Param("supportsShip") int supportsShip,
             @Param("supportsPickup") int supportsPickup,
             @Param("deliveryFeeCents") long deliveryFeeCents,
@@ -150,6 +157,9 @@ public interface ClearanceLotMapper {
             @Param("supplierId") String supplierId,
             @Param("supplierSkuCode") String supplierSkuCode,
             @Param("supplierCostCents") Long supplierCostCents,
+            @Param("state") String state,
+            @Param("reviewReason") String reviewReason,
+            @Param("publishedAt") LocalDateTime publishedAt,
             @Param("expectedVersion") long expectedVersion);
 
     @Delete("""
@@ -160,30 +170,13 @@ public interface ClearanceLotMapper {
 
     @Insert("""
             <script>
-            INSERT INTO clearance_lot_asset (lot_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit)
+            INSERT INTO clearance_lot_asset (lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit)
             VALUES
             <foreach collection="assets" item="item" separator=",">
-                (#{item.lotId}, #{item.seqNo}, #{item.assetRef}, #{item.assetRefNorm},
+                (#{item.lotId}, #{item.merchantId}, #{item.seqNo}, #{item.assetRef}, #{item.assetRefNorm},
                  #{item.name}, #{item.quantity}, #{item.unit})
             </foreach>
             </script>
             """)
     int insertAssets(@Param("assets") List<ClearanceLotAssetRow> assets);
-
-    @Delete("""
-            DELETE FROM clearance_lot_image
-            WHERE lot_id = #{lotId}
-            """)
-    int deleteImagesByLotId(@Param("lotId") String lotId);
-
-    @Insert("""
-            <script>
-            INSERT INTO clearance_lot_image (lot_id, seq_no, image_ref)
-            VALUES
-            <foreach collection="images" item="item" separator=",">
-                (#{item.lotId}, #{item.seqNo}, #{item.imageRef})
-            </foreach>
-            </script>
-            """)
-    int insertImages(@Param("images") List<ClearanceLotImageRow> images);
 }

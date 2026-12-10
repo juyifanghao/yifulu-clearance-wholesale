@@ -16,13 +16,12 @@ public interface SupplierMapper {
                    version,
                    merchant_id,
                    name,
-                   contact_name_enc,
-                   contact_phone_enc,
+                   contact_name,
+                   contact_phone,
                    state,
-                   api_key_hash_enc,
-                   api_key_hash_bidx,
+                   api_key_hash,
                    api_key_prefix,
-                   note_enc
+                   note
             FROM supplier
             WHERE id = #{id}
             """)
@@ -34,38 +33,35 @@ public interface SupplierMapper {
                    version,
                    merchant_id,
                    name,
-                   contact_name_enc,
-                   contact_phone_enc,
+                   contact_name,
+                   contact_phone,
                    state,
-                   api_key_hash_enc,
-                   api_key_hash_bidx,
+                   api_key_hash,
                    api_key_prefix,
-                   note_enc
+                   note
             FROM supplier
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
             """)
     SupplierRow selectByIdAndMerchantId(@Param("id") String id, @Param("merchantId") String merchantId);
 
-    /** 按 API 密钥哈希盲索引定位启用且未吊销密钥的供应商（命中 uk_supplier_api_key_bidx）。 */
+    /** 按 API 密钥 SHA-256 摘要定位启用且未吊销密钥的供应商（命中 uk_supplier_api_key_hash）。 */
     @Select("""
             SELECT id,
                    version,
                    merchant_id,
                    name,
-                   contact_name_enc,
-                   contact_phone_enc,
+                   contact_name,
+                   contact_phone,
                    state,
-                   api_key_hash_enc,
-                   api_key_hash_bidx,
+                   api_key_hash,
                    api_key_prefix,
-                   note_enc
+                   note
             FROM supplier
-            WHERE api_key_hash_bidx = #{apiKeyHashBidx}
+            WHERE api_key_hash = #{apiKeyHash}
               AND state = 'ACTIVE'
-              AND api_key_hash_enc IS NOT NULL
             """)
-    SupplierRow selectActiveByApiKeyHashBidx(@Param("apiKeyHashBidx") String apiKeyHashBidx);
+    SupplierRow selectActiveByApiKeyHash(@Param("apiKeyHash") String apiKeyHash);
 
     /** 按商家与指定状态查询供应商列表（命中 ix_supplier_merchant_state）。 */
     @Select("""
@@ -73,13 +69,12 @@ public interface SupplierMapper {
                    version,
                    merchant_id,
                    name,
-                   contact_name_enc,
-                   contact_phone_enc,
+                   contact_name,
+                   contact_phone,
                    state,
-                   api_key_hash_enc,
-                   api_key_hash_bidx,
+                   api_key_hash,
                    api_key_prefix,
-                   note_enc
+                   note
             FROM supplier
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -97,13 +92,12 @@ public interface SupplierMapper {
                    version,
                    merchant_id,
                    name,
-                   contact_name_enc,
-                   contact_phone_enc,
+                   contact_name,
+                   contact_phone,
                    state,
-                   api_key_hash_enc,
-                   api_key_hash_bidx,
+                   api_key_hash,
                    api_key_prefix,
-                   note_enc
+                   note
             FROM supplier
             WHERE merchant_id = #{merchantId}
             ORDER BY id ASC
@@ -119,13 +113,12 @@ public interface SupplierMapper {
                    sup.version,
                    sup.merchant_id,
                    sup.name,
-                   sup.contact_name_enc,
-                   sup.contact_phone_enc,
+                   sup.contact_name,
+                   sup.contact_phone,
                    sup.state,
-                   sup.api_key_hash_enc,
-                   sup.api_key_hash_bidx,
+                   sup.api_key_hash,
                    sup.api_key_prefix,
-                   sup.note_enc
+                   sup.note
             FROM supplier_member sm
             INNER JOIN supplier sup ON sup.id = sm.supplier_id
             WHERE sm.user_id = #{userId}
@@ -164,25 +157,23 @@ public interface SupplierMapper {
                 version,
                 merchant_id,
                 name,
-                contact_name_enc,
-                contact_phone_enc,
+                contact_name,
+                contact_phone,
                 state,
-                api_key_hash_enc,
-                api_key_hash_bidx,
+                api_key_hash,
                 api_key_prefix,
-                note_enc
+                note
             ) VALUES (
                 #{id},
                 #{version},
                 #{merchantId},
                 #{name},
-                #{contactNameEnc},
-                #{contactPhoneEnc},
+                #{contactName},
+                #{contactPhone},
                 #{state},
-                #{apiKeyHashEnc},
-                #{apiKeyHashBidx},
+                #{apiKeyHash},
                 #{apiKeyPrefix},
-                #{noteEnc}
+                #{note}
             )
             """)
     int insertSupplier(
@@ -190,26 +181,24 @@ public interface SupplierMapper {
             @Param("version") long version,
             @Param("merchantId") String merchantId,
             @Param("name") String name,
-            @Param("contactNameEnc") String contactNameEnc,
-            @Param("contactPhoneEnc") String contactPhoneEnc,
+            @Param("contactName") String contactName,
+            @Param("contactPhone") String contactPhone,
             @Param("state") String state,
-            @Param("apiKeyHashEnc") String apiKeyHashEnc,
-            @Param("apiKeyHashBidx") String apiKeyHashBidx,
+            @Param("apiKeyHash") String apiKeyHash,
             @Param("apiKeyPrefix") String apiKeyPrefix,
-            @Param("noteEnc") String noteEnc);
+            @Param("note") String note);
 
     /** 基于主键、所属商家与显式预期版本执行乐观锁更新（命中 PRIMARY）。 */
     @Update("""
             UPDATE supplier
             SET version = version + 1,
                 name = #{name},
-                contact_name_enc = #{contactNameEnc},
-                contact_phone_enc = #{contactPhoneEnc},
+                contact_name = #{contactName},
+                contact_phone = #{contactPhone},
                 state = #{state},
-                api_key_hash_enc = #{apiKeyHashEnc},
-                api_key_hash_bidx = #{apiKeyHashBidx},
+                api_key_hash = #{apiKeyHash},
                 api_key_prefix = #{apiKeyPrefix},
-                note_enc = #{noteEnc}
+                note = #{note}
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
               AND version = #{expectedVersion}
@@ -218,13 +207,12 @@ public interface SupplierMapper {
             @Param("id") String id,
             @Param("merchantId") String merchantId,
             @Param("name") String name,
-            @Param("contactNameEnc") String contactNameEnc,
-            @Param("contactPhoneEnc") String contactPhoneEnc,
+            @Param("contactName") String contactName,
+            @Param("contactPhone") String contactPhone,
             @Param("state") String state,
-            @Param("apiKeyHashEnc") String apiKeyHashEnc,
-            @Param("apiKeyHashBidx") String apiKeyHashBidx,
+            @Param("apiKeyHash") String apiKeyHash,
             @Param("apiKeyPrefix") String apiKeyPrefix,
-            @Param("noteEnc") String noteEnc,
+            @Param("note") String note,
             @Param("expectedVersion") long expectedVersion);
 
     /** 写入单条供应商成员绑定关系。 */

@@ -7,7 +7,7 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -101,13 +101,12 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
             assertTrue(f.get(PaymentOrder.class, "pay_" + wechatOrder.id()).isPending());
             assertEquals(4, f.get(InventoryItem.class, stockId).reserved());
 
-            // 校验 ORDER_CLOSE_REQUESTED 事件对两笔 CLOSING 订单均已发出
-            List<String> closeRequestedOrderIds = memory
-                    .readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())
-                            .stream()
-                            .filter(evt -> OutboxEventType.ORDER_CLOSE_REQUESTED.eventCode().equals(evt.eventType()))
-                            .map(OutboxEvent::aggregateId)
-                            .toList());
+            // 校验 ORDER_CLOSE_REQUESTED 事件对两笔 CLOSING 订单均已直写站内信
+            List<String> closeRequestedOrderIds = memory.allInboxEntries()
+                    .stream()
+                    .filter(evt -> OutboxEventType.ORDER_CLOSE_REQUESTED.eventCode().equals(evt.eventType()))
+                    .map(InboxEntry::targetId)
+                    .toList();
             assertTrue(closeRequestedOrderIds.contains(bankWithVoucherOrder.id()));
             assertTrue(closeRequestedOrderIds.contains(wechatOrder.id()));
 

@@ -587,11 +587,11 @@ describe("Wave F3: MerchantsPage, ProductPage & PermissionsPage Mutations", () =
     expect(await screen.findByText("OFFICE_SUPPLIES")).toBeTruthy();
   });
 
-  it("PermissionsPage loads RBAC roles & bindings and creates a custom role with double-click mutex", async () => {
-    let customRoleCreated = false;
+  it("PermissionsPage loads static RBAC roles & bindings, views role matrix, and toggles member binding with double-click mutex", async () => {
+    let bindingRevoked = false;
     let rolesQueryCount = 0;
-    const roleCreateCommands: unknown[] = [];
-    const createRoleDeferred = createDeferred<Response>();
+    const roleBindingCommands: unknown[] = [];
+    const toggleBindingDeferred = createDeferred<Response>();
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -600,44 +600,40 @@ describe("Wave F3: MerchantsPage, ProductPage & PermissionsPage Mutations", () =
         rolesQueryCount += 1;
         const items = [
           {
-            id: "role_auditor_1",
-            code: "MERCHANT_REVIEWER",
-            name: "商家准入审核员",
+            id: "REVIEWER",
+            code: "REVIEWER",
+            name: "平台审核员",
             scopeType: "PLATFORM",
-            scopeId: "GLOBAL",
-            permissions: ["platform.merchant.read", "platform.merchant.review"],
+            scopeId: "",
+            permissions: [
+              "platform.merchant.review",
+              "platform.clearance.review",
+              "platform.wholesale.review",
+              "platform.catalog.manage",
+            ],
             enabled: true,
           },
         ];
-        if (customRoleCreated) {
-          items.push({
-            id: "role_catalog_2",
-            code: "CATALOG_INSPECTOR",
-            name: "商品巡检专员",
-            scopeType: "PLATFORM",
-            scopeId: "GLOBAL",
-            permissions: ["platform.catalog.manage"],
-            enabled: true,
-          });
-        }
         return Response.json({ data: { items, nextCursor: null } });
       }
 
       if (url.includes("view=roleBindings")) {
         return Response.json({
           data: {
-            items: [
-              {
-                id: "rb_1",
-                ownerId: "usr_staff_01",
-                _ownerLogin: "auditor_zhang",
-                _ownerStatus: "ACTIVE",
-                roleId: "role_auditor_1",
-                scopeType: "PLATFORM",
-                scopeId: "GLOBAL",
-                enabled: true,
-              },
-            ],
+            items: bindingRevoked
+              ? []
+              : [
+                  {
+                    id: "rb_1",
+                    ownerId: "usr_staff_01",
+                    _ownerLogin: "auditor_zhang",
+                    _ownerStatus: "ACTIVE",
+                    roleId: "REVIEWER",
+                    scopeType: "PLATFORM",
+                    scopeId: "",
+                    enabled: true,
+                  },
+                ],
             nextCursor: null,
           },
         });
@@ -647,9 +643,9 @@ describe("Wave F3: MerchantsPage, ProductPage & PermissionsPage Mutations", () =
         return Response.json({ data: { items: [], nextCursor: null } });
       }
 
-      if (url.endsWith("/api/commands/role.create")) {
-        roleCreateCommands.push(JSON.parse(String(init?.body ?? "{}")));
-        return createRoleDeferred.promise;
+      if (url.endsWith("/api/commands/role.binding")) {
+        roleBindingCommands.push(JSON.parse(String(init?.body ?? "{}")));
+        return toggleBindingDeferred.promise;
       }
 
       return Response.json({ data: {} });
@@ -670,57 +666,52 @@ describe("Wave F3: MerchantsPage, ProductPage & PermissionsPage Mutations", () =
     );
 
     expect(
-      (await screen.findAllByText("商家准入审核员")).length,
+      (await screen.findAllByText("商品与准入审核员")).length,
     ).toBeGreaterThanOrEqual(1);
     expect(await screen.findByText("auditor_zhang")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /新建角色/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /新建角色/ }));
-    expect(await screen.findByPlaceholderText("例如：商品巡检专员")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /查看权限/ }));
+    expect(await screen.findByText(/岗位权限矩阵 · 平台审核员/)).toBeTruthy();
 
-    fireEvent.change(screen.getByPlaceholderText("例如：商品巡检专员"), {
-      target: { value: "商品巡检专员" },
+    fireEvent.click(screen.getByRole("button", { name: /解除绑定/ }));
+    const confirmRevokeBtn = await screen.findByRole("button", {
+      name: /确认解除/,
     });
-    fireEvent.change(
-      screen.getByPlaceholderText("大写英文，如 CATALOG_AUDITOR"),
-      {
-        target: { value: "CATALOG_INSPECTOR" },
-      },
-    );
-
-    const createBtn = screen.getByRole("button", { name: /创建角色/ });
-    fireEvent.click(createBtn);
-    fireEvent.click(createBtn);
+    fireEvent.click(confirmRevokeBtn);
+    fireEvent.click(confirmRevokeBtn);
     await waitFor(() => {
-      expect(roleCreateCommands).toHaveLength(1);
+      expect(roleBindingCommands).toHaveLength(1);
     });
-    expect(roleCreateCommands[0]).toMatchObject({
-      code: "CATALOG_INSPECTOR",
-      name: "商品巡检专员",
+    expect(roleBindingCommands[0]).toMatchObject({
+      userId: "usr_staff_01",
+      roleId: "REVIEWER",
+      scopeType: "PLATFORM",
+      scopeId: "",
+      enabled: false,
     });
 
-    customRoleCreated = true;
+    bindingRevoked = true;
     const beforeCount = rolesQueryCount;
     await act(async () => {
-      createRoleDeferred.resolve(
+      toggleBindingDeferred.resolve(
         Response.json({
           txOutcome: "COMMITTED",
           data: {
-            id: "role_catalog_2",
-            code: "CATALOG_INSPECTOR",
-            name: "商品巡检专员",
+            id: "rb_1",
+            ownerId: "usr_staff_01",
+            roleId: "REVIEWER",
             scopeType: "PLATFORM",
-            scopeId: "GLOBAL",
-            permissions: ["platform.catalog.manage"],
-            enabled: true,
+            scopeId: "",
+            enabled: false,
           },
         }),
       );
-      await createRoleDeferred.promise;
+      await toggleBindingDeferred.promise;
     });
 
     await waitFor(() => {
       expect(rolesQueryCount).toBeGreaterThan(beforeCount);
     });
-    expect(await screen.findByText("商品巡检专员")).toBeTruthy();
   });
 });

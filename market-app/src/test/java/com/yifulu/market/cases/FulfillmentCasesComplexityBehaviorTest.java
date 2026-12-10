@@ -7,10 +7,9 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
@@ -171,12 +170,8 @@ class FulfillmentCasesComplexityBehaviorTest {
             tx.save(new UserAccount(supportId, 0, "support_f1", "h", "", Set.of(), true), -1);
             tx.save(new Merchant(merchantId, 0, sellerId, "履约测试商户", "QUAL-F1",
                     Set.of("GENERAL"), Map.of(), "ACTIVE", "", "payee-f1", true, SellerType.SELF_OPERATED), -1);
-            tx.save(new RoleDefinition("role-mch-f", 0, "MERCHANT", merchantId, "MCH_SHIP", "商家发货",
-                    Set.of(PermissionCatalog.MERCHANT_ORDER_SHIP), true), -1);
-            tx.save(new RoleDefinition("role-plat-f", 0, "PLATFORM", "", "PLAT_AS", "平台售后",
-                    Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE), true), -1);
-            tx.save(new RoleBinding("rb-seller-f", 0, sellerId, "MERCHANT", merchantId, "role-mch-f", true), -1);
-            tx.save(new RoleBinding("rb-sup-f", 0, supportId, "PLATFORM", "", "role-plat-f", true), -1);
+            memory.userRoleStore().grant(sellerId, RoleScopeType.MERCHANT, merchantId, Role.FULFILLMENT.code());
+            memory.userRoleStore().grant(supportId, RoleScopeType.PLATFORM, "PLATFORM", Role.SUPPORT.code());
             return null;
         });
     }

@@ -48,7 +48,7 @@ public final class RelationalEngineFactory {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(env, "env");
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        String pickupSecret = requirePickupSecret(env);
+        String pickupSecret = optionalPickupSecret(env);
         FieldCipher fieldCipher = resolveFieldCipher(env, live, pickupSecret);
         BlindIndexHasher blindIndexHasher = resolveBlindIndexHasher(env, live, fieldCipher, pickupSecret);
         FieldCryptoSupport cryptoSupport = new FieldCryptoSupport(fieldCipher, blindIndexHasher);
@@ -64,7 +64,7 @@ public final class RelationalEngineFactory {
     public static CryptoComponents createCryptoComponents(Map<String, String> env) {
         Objects.requireNonNull(env, "env");
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        String pickupSecret = requirePickupSecret(env);
+        String pickupSecret = optionalPickupSecret(env);
         FieldCipher fieldCipher = resolveFieldCipher(env, live, pickupSecret);
         BlindIndexHasher blindIndexHasher = resolveBlindIndexHasher(env, live, fieldCipher, pickupSecret);
         return new CryptoComponents(fieldCipher, new FieldCryptoSupport(fieldCipher, blindIndexHasher));
@@ -189,14 +189,17 @@ public final class RelationalEngineFactory {
         if (live) {
             throw new IllegalArgumentException("LIVE_MODE=true 必须配置 PII_KEYS 关系型字段加密密钥环");
         }
-        byte[] devKey = sha256("yfl-v2-field-aes:" + pickupSecret);
+        String devSecret = requireDevPickupSecret(pickupSecret);
+        byte[] devKey = sha256("yfl-v2-field-aes:" + devSecret);
         return FieldCipher.fromKeyring(Map.of(DEV_DERIVED_KEY_ID, devKey), DEV_DERIVED_KEY_ID);
     }
 
     static BlindIndexHasher resolveBlindIndexHasher(
             Map<String, String> env, boolean live, FieldCipher fieldCipher, String pickupSecret) {
         byte[] backupKeyBytes = decodeOptionalBackupKey(env);
-        byte[] devDerivedKey = sha256("yfl-v2-blind-index:" + pickupSecret);
+        byte[] devDerivedKey = (pickupSecret != null && !pickupSecret.isEmpty())
+                ? sha256("yfl-v2-blind-index:" + pickupSecret)
+                : null;
         String configuredKey = env.get("PII_BLIND_INDEX_KEY");
         byte[] hmacKey;
         if (configuredKey != null && !configuredKey.isBlank()) {
@@ -204,14 +207,17 @@ public final class RelationalEngineFactory {
             if (live && isConstantByteKey(hmacKey)) {
                 throw new IllegalArgumentException("LIVE_MODE=true 拒绝全常量弱密钥 PII_BLIND_INDEX_KEY");
             }
-            if (live && MessageDigest.isEqual(hmacKey, devDerivedKey)) {
+            if (live && devDerivedKey != null && MessageDigest.isEqual(hmacKey, devDerivedKey)) {
                 throw new IllegalArgumentException("LIVE_MODE=true 拒绝使用开发态派生密钥作为 PII_BLIND_INDEX_KEY");
             }
         } else {
             if (live) {
                 throw new IllegalArgumentException("LIVE_MODE=true 必须配置独立的 PII_BLIND_INDEX_KEY");
             }
-            hmacKey = devDerivedKey;
+            String devSecret = (pickupSecret != null && pickupSecret.length() >= 32)
+                    ? pickupSecret
+                    : "dev-blind-index-fallback-material-000000";
+            hmacKey = sha256("yfl-v2-blind-index:" + devSecret);
         }
         if (backupKeyBytes != null && MessageDigest.isEqual(hmacKey, backupKeyBytes)) {
             throw new IllegalArgumentException("PII_BLIND_INDEX_KEY 严禁与 BACKUP_ENCRYPTION_KEY 重合");
@@ -263,8 +269,12 @@ public final class RelationalEngineFactory {
         throw new IllegalArgumentException("配置多组 PII_KEYS 时必须显式指定 PII_ACTIVE_KEY_ID");
     }
 
-    private static String requirePickupSecret(Map<String, String> env) {
+    private static String optionalPickupSecret(Map<String, String> env) {
         String secret = env.get("PICKUP_SECRET");
+        return secret == null ? "" : secret;
+    }
+
+    private static String requireDevPickupSecret(String secret) {
         if (secret == null || secret.length() < 32) {
             throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
         }

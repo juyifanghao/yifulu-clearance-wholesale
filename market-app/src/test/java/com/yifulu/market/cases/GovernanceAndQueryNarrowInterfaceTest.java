@@ -2,7 +2,6 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
 import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
@@ -535,11 +534,6 @@ class GovernanceAndQueryNarrowInterfaceTest {
         }
 
         @Override
-        public PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
-            throw new UnsupportedOperationException("not needed in stub");
-        }
-
-        @Override
         public AccessContext accessContext(ReadRepository tx, Actor actor) {
             if (rejectAccessContextWith != null) {
                 throw new BusinessException(rejectAccessContextWith);
@@ -610,7 +604,8 @@ class GovernanceAndQueryNarrowInterfaceTest {
             this.security = security;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
+            this.validation = new CommandValidation(
+                    new AccessPolicy(clock, uow.userRoleStore()), settings, uow.evidenceStore());
         }
 
         @Override

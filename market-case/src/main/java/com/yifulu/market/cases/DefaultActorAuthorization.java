@@ -1,6 +1,5 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -21,10 +20,6 @@ public class DefaultActorAuthorization implements ActorAuthorization {
         this.access = Objects.requireNonNull(access, "access");
     }
 
-    public DefaultActorAuthorization(Clock clock) {
-        this(new AccessPolicy(Objects.requireNonNull(clock, "clock")));
-    }
-
     public DefaultActorAuthorization(CaseRuntime runtime) {
         this(resolveAccessPolicy(Objects.requireNonNull(runtime, "runtime")));
     }
@@ -33,7 +28,7 @@ public class DefaultActorAuthorization implements ActorAuthorization {
         if (runtime instanceof DefaultCaseRuntime defaultRuntime) {
             return defaultRuntime.accessPolicy();
         }
-        return new AccessPolicy(runtime.clock());
+        return new AccessPolicy(runtime.clock(), runtime.userRoleStore());
     }
 
     public final AccessPolicy accessPolicy() {
@@ -138,11 +133,6 @@ public class DefaultActorAuthorization implements ActorAuthorization {
     @Override
     public final long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
         return access.permissionRevision(tx, scopeType, scopeId);
-    }
-
-    @Override
-    public final PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
-        return access.bumpPermissionRevision(tx, scopeType, scopeId);
     }
 
     @Override

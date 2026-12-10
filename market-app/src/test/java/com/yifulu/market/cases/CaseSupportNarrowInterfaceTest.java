@@ -5,7 +5,6 @@ import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -513,11 +512,6 @@ class CaseSupportNarrowInterfaceTest {
         }
 
         @Override
-        public PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
-            throw new UnsupportedOperationException("not needed in stub");
-        }
-
-        @Override
         public AccessContext accessContext(ReadRepository tx, Actor actor) {
             throw new UnsupportedOperationException("not needed in stub");
         }
@@ -582,7 +576,8 @@ class CaseSupportNarrowInterfaceTest {
             this.codec = codec;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
+            this.validation = new CommandValidation(
+                    new AccessPolicy(clock, uow.userRoleStore()), settings, uow.evidenceStore());
         }
 
         @Override

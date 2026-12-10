@@ -5,7 +5,7 @@ import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
@@ -173,11 +173,12 @@ class DashboardFactsTest {
                             "PERSONAL", "Buyer", "", "", "", "", "", "", now);
                     tx.save(invoice, -1);
                     if (index >= 202) {
-                        var issued = invoice.issue("blue-" + index, "blue-file", FINANCE.userId(), now);
+                        var issued = invoice.issue("blue-" + index, "blue-file-" + index, FINANCE.userId(), now);
                         tx.save(issued, invoice.version());
                         var required = issued.requireRedFlush("refund", now);
                         tx.save(required, issued.version());
-                        var registered = required.markRedFlushed("red-" + index, "red-file", null, FINANCE.userId(),
+                        var registered = required.markRedFlushed("red-" + index, "red-file-" + index, null,
+                                FINANCE.userId(),
                                 now);
                         tx.save(registered, required.version());
                         if (index == 203) {
@@ -261,10 +262,8 @@ class DashboardFactsTest {
         try (var f = new MarketTestWorld()) {
             var staff = new Actor(f.identity.register("inventory_reader", "Inventory#12345").userId());
             var shop = f.merchant.id();
-            var role = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO("MERCHANT", shop, "STOCK_READ",
-                    "Stock", Set.of("merchant.inventory.read")));
             f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(staff.userId(), role.id(), "MERCHANT", shop, true));
+                    new RoleBindingChangeRequestDTO(staff.userId(), Role.CATALOG.code(), "MERCHANT", shop, true));
             var offer = f.offer(1, 1, 6);
             assertEquals(0L, f.query.dashboard(staff, "merchant", shop, "all").get("lowStockItems"));
             f.order(offer.id(), 1);

@@ -12,11 +12,11 @@ public interface TradeOrderMapper {
 
     /** 按主键 ID 点查订单主表（命中 PRIMARY）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE id = #{id}
             """)
@@ -24,11 +24,11 @@ public interface TradeOrderMapper {
 
     /** 按主键 ID 加悲观行锁查询订单主表（命中 PRIMARY）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE id = #{id}
             FOR UPDATE
@@ -37,11 +37,11 @@ public interface TradeOrderMapper {
 
     /** 按主键与商家 ID 联合点查订单主表，显式阻断跨商家越权（命中 PRIMARY）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -52,11 +52,11 @@ public interface TradeOrderMapper {
 
     /** 按主键与买家 ID 联合点查订单主表，显式阻断跨买家越权（命中 PRIMARY）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -65,25 +65,13 @@ public interface TradeOrderMapper {
             @Param("id") String id,
             @Param("ownerId") String ownerId);
 
-    /** 按来源结算快照 ID 唯一检索订单（命中 uk_trade_order_source_quote）。 */
-    @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
-                   goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
-            FROM trade_order
-            WHERE source_quote_id = #{sourceQuoteId}
-            """)
-    TradeOrderRow selectBySourceQuoteId(@Param("sourceQuoteId") String sourceQuoteId);
-
     /** 按收货手机号盲索引精确检索订单主表（命中 ix_trade_order_phone_bidx）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE phone_bidx = #{phoneBidx}
             ORDER BY created_at DESC, id DESC
@@ -127,18 +115,18 @@ public interface TradeOrderMapper {
     /** 写入订单主表。 */
     @Insert("""
             INSERT INTO trade_order (
-                id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+                id, version, owner_id, merchant_id, scene, seller_type,
                 goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                delivery_method, receiver, phone_enc, phone_bidx, address,
+                pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             ) VALUES (
                 #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.scene},
-                #{row.sellerType}, #{row.sourceQuoteId}, #{row.goodsCents}, #{row.freightCents},
+                #{row.sellerType}, #{row.goodsCents}, #{row.freightCents},
                 #{row.totalCents}, #{row.freightHeldCents}, #{row.freightPaidCents},
-                #{row.deliveryMethod}, #{row.receiverEnc}, #{row.phoneEnc}, #{row.phoneBidx},
-                #{row.addressEnc}, #{row.pickupPointId}, #{row.pickupPointName},
-                #{row.pickupPointPhoneEnc}, #{row.pickupPointHours}, #{row.payeeRefEnc},
+                #{row.deliveryMethod}, #{row.receiver}, #{row.phoneEnc}, #{row.phoneBidx},
+                #{row.address}, #{row.pickupPointId}, #{row.pickupPointName},
+                #{row.pickupPointPhone}, #{row.pickupPointHours}, #{row.payeeRef},
                 #{row.state}, #{row.paymentState}, #{row.paidAt}, #{row.createdAt},
                 #{row.expiresAt}, #{row.updatedAt}
             )
@@ -211,11 +199,11 @@ public interface TradeOrderMapper {
 
     /** 商家视角按状态游标分页首页（命中 ix_trade_order_merchant_state_created）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -229,11 +217,11 @@ public interface TradeOrderMapper {
 
     /** 商家视角按状态游标分页续页（命中 ix_trade_order_merchant_state_created）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -251,11 +239,11 @@ public interface TradeOrderMapper {
 
     /** 商家视角全状态游标分页首页（命中 ix_trade_order_merchant_state_created 前缀）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -267,11 +255,11 @@ public interface TradeOrderMapper {
 
     /** 商家视角全状态游标分页续页（命中 ix_trade_order_merchant_state_created 前缀）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{beforeCreatedAt}
@@ -287,11 +275,11 @@ public interface TradeOrderMapper {
 
     /** 买家视角按状态游标分页首页（命中 ix_trade_order_owner_state_created）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -305,11 +293,11 @@ public interface TradeOrderMapper {
 
     /** 买家视角按状态游标分页续页（命中 ix_trade_order_owner_state_created）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -327,11 +315,11 @@ public interface TradeOrderMapper {
 
     /** 买家视角全状态游标分页首页（命中 ix_trade_order_owner_state_created 前缀）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -343,11 +331,11 @@ public interface TradeOrderMapper {
 
     /** 买家视角全状态游标分页续页（命中 ix_trade_order_owner_state_created 前缀）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND (created_at < #{beforeCreatedAt}
@@ -363,11 +351,11 @@ public interface TradeOrderMapper {
 
     /** 平台按状态游标分页首页（命中 ix_trade_order_state_created）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE state = #{state}
             ORDER BY created_at DESC, id DESC
@@ -379,11 +367,11 @@ public interface TradeOrderMapper {
 
     /** 平台按状态游标分页续页（命中 ix_trade_order_state_created）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE state = #{state}
               AND (created_at < #{beforeCreatedAt}
@@ -399,11 +387,11 @@ public interface TradeOrderMapper {
 
     /** 查询已超过未付款关闭截止时间的待支付订单（命中 ix_trade_order_state_expires）。 */
     @Select("""
-            SELECT id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+            SELECT id, version, owner_id, merchant_id, scene, seller_type,
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                   delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                   pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                   payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   delivery_method, receiver, phone_enc, phone_bidx, address,
+                   pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
             FROM trade_order
             WHERE state = #{state}
               AND expires_at < #{now}

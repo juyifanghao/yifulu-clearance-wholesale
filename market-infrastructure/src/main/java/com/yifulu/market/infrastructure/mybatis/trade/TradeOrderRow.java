@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.trade;
 
 import java.time.LocalDateTime;
 
-/** 交易订单主表只读行模型（对应 trade_order）。 */
+/** 交易订单主表只读行模型（对应 trade_order；仅收货手机号加密 phone_enc + phone_bidx）。 */
 public record TradeOrderRow(
         String id,
         long version,
@@ -10,22 +10,21 @@ public record TradeOrderRow(
         String merchantId,
         String scene,
         String sellerType,
-        String sourceQuoteId,
         long goodsCents,
         long freightCents,
         long totalCents,
         long freightHeldCents,
         long freightPaidCents,
         String deliveryMethod,
-        String receiverEnc,
+        String receiver,
         String phoneEnc,
         String phoneBidx,
-        String addressEnc,
+        String address,
         String pickupPointId,
         String pickupPointName,
-        String pickupPointPhoneEnc,
+        String pickupPointPhone,
         String pickupPointHours,
-        String payeeRefEnc,
+        String payeeRef,
         String state,
         String paymentState,
         LocalDateTime paidAt,

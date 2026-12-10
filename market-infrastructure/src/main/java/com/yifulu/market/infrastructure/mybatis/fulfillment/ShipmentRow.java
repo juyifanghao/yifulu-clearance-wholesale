@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.fulfillment;
 
 import java.time.LocalDateTime;
 
-/** 物流/自提包裹主表（{@code shipment}）持久化映射行对象。 */
+/** 物流/自提包裹主表（{@code shipment}）持久化映射行对象（P0-4：pickup_code_enc + pickup_code_hash）。 */
 public record ShipmentRow(
         String id,
         long version,
@@ -12,9 +12,10 @@ public record ShipmentRow(
         String method,
         String carrier,
         String trackingNo,
-        String pickupLocationEnc,
+        String pickupLocation,
         LocalDateTime pickupExpiresAt,
-        String pickupHash,
+        String pickupCodeEnc,
+        String pickupCodeHash,
         String state,
         String fulfillmentMode,
         String supplierId,

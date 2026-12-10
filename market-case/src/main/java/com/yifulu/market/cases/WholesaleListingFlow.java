@@ -111,11 +111,6 @@ final class WholesaleListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents());
-                    tx.claim(
-                            "merchantSku",
-                            runtime.security().hash(
-                                    offer.merchantId() + ":" + offer.skuCode().strip().toUpperCase(Locale.ROOT)),
-                            offer.id());
                     tx.save(
                             new InventoryItem(
                                     offer.id(),

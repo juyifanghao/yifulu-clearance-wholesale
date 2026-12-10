@@ -164,8 +164,8 @@ class IdentifierAndEnumGovernanceTest {
                 assertThrows(IllegalStateException.class, cmd::requireHttpName);
             }
         }
-        assertEquals(80, receiptActions.size());
-        assertEquals(78, httpNames.size());
+        assertEquals(78, receiptActions.size());
+        assertEquals(76, httpNames.size());
 
         Set<String> eventCodes = new HashSet<>();
         for (OutboxEventType ev : OutboxEventType.values()) {
@@ -182,7 +182,7 @@ class IdentifierAndEnumGovernanceTest {
         Path repoRoot = resolveRepoRoot();
         List<String> rawViolations = new ArrayList<>();
         var controllerCommands = CommandEndpointMetadata.allCommands();
-        assertEquals(77, controllerCommands.size(), "Native command controllers must expose 77 commands");
+        assertEquals(75, controllerCommands.size(), "Native command controllers must expose 75 commands");
         for (var entry : controllerCommands) {
             if (CommandId.findByHttpName(entry.name()).isEmpty()) {
                 rawViolations.add("Native controller @CommandEndpoint unregistered in CommandId: " + entry.name());

@@ -295,39 +295,10 @@ class CommandReceiptQueryContractTest {
         assertNull(statelessData.get("resultId"));
         assertNull(statelessData.get("committedAt"));
 
-        // Transitional compatibility: legacy persisted CheckoutQuote rows still report ACTIVE / EXPIRED_UNCLAIMED / CLAIMED
-        var legacyActive = new CheckoutQuote(
-                "qt_legacy_active", 0, buyer.actor().userId(), offer.merchantId(), "WHOLESALE",
-                statelessQuote.lines(), statelessQuote.pricingBreakdown(), statelessQuote.delivery(),
-                statelessQuote.goodsCents(), statelessQuote.freightCents(), statelessQuote.totalCents(),
-                statelessQuote.boundVersions(), statelessQuote.payeeRef(), statelessQuote.expiresAt(), false,
-                statelessQuote.sellerType());
-        var legacyClaimed = new CheckoutQuote(
-                "qt_legacy_claimed", 0, buyer.actor().userId(), offer.merchantId(), "WHOLESALE",
-                statelessQuote.lines(), statelessQuote.pricingBreakdown(), statelessQuote.delivery(),
-                statelessQuote.goodsCents(), statelessQuote.freightCents(), statelessQuote.totalCents(),
-                statelessQuote.boundVersions(), statelessQuote.payeeRef(), statelessQuote.expiresAt(), false,
-                statelessQuote.sellerType());
-        f.db.transact(tx -> {
-            tx.save(legacyActive, -1);
-            tx.save(legacyClaimed, -1);
-            tx.claim("checkoutQuote", legacyClaimed.id(), "ord_legacy_1");
-            return null;
-        });
-
-        var activeResp = queryReceipt(buyer, "order.place", "k-never-committed", legacyActive.id());
-        assertEquals(200, activeResp.status());
-        assertEquals("ACTIVE", ((Map<?, ?>) json(activeResp).get("data")).get("quoteStatus"));
-
-        var claimedResp = queryReceipt(buyer, "order.place", "k-different-key", legacyClaimed.id());
-        assertEquals(200, claimedResp.status());
-        assertEquals("CLAIMED", ((Map<?, ?>) json(claimedResp).get("data")).get("quoteStatus"));
-
-        // Advance time past quote expiry -> EXPIRED_UNCLAIMED
-        f.time.add(2_000);
-        var expiredResp = queryReceipt(buyer, "order.place", "k-never-committed", legacyActive.id());
-        assertEquals(200, expiredResp.status());
-        assertEquals("EXPIRED_UNCLAIMED", ((Map<?, ?>) json(expiredResp).get("data")).get("quoteStatus"));
+        // V1 基线已彻底移除 checkout_quote 与 unique_claim 表：任意 quoteId 均返回 UNKNOWN
+        var anyQuoteResp = queryReceipt(buyer, "order.place", "k-different-key", "qt_nonexistent_1");
+        assertEquals(200, anyQuoteResp.status());
+        assertEquals("UNKNOWN", ((Map<?, ?>) json(anyQuoteResp).get("data")).get("quoteStatus"));
 
         // Validation errors: unknown command / blank key -> 422
         assertEquals(422, queryReceipt(buyer, "phantom.command", "k-1", null).status());

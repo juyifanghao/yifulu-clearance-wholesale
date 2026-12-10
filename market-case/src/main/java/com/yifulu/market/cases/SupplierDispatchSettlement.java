@@ -32,11 +32,9 @@ final class SupplierDispatchSettlement {
             CaseRuntime runtime, EventJournal journal, Repository tx, Actor recordingActor, TradeOrder order) {
         for (var entry : linesBySupplier(order).entrySet()) {
             String supplierId = entry.getKey();
-            String claimKey = order.id() + ":" + supplierId;
-            if (tx.claimOwner("orderSupplierDispatch", claimKey).isPresent())
+            if (tx.findDispatchIdByOrderAndSupplier(order.id(), supplierId).isPresent())
                 continue;
             String dispatchId = runtime.id("disp");
-            tx.claim("orderSupplierDispatch", claimKey, dispatchId);
             var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
             for (var line : entry.getValue()) {
                 Long cost = line.supplierCostCents();
@@ -54,7 +52,7 @@ final class SupplierDispatchSettlement {
 
     static void onRefund(EventJournal journal, Repository tx, Actor recordingActor, TradeOrder updatedOrder) {
         for (String supplierId : linesBySupplier(updatedOrder).keySet()) {
-            var dispIdOpt = tx.claimOwner("orderSupplierDispatch", updatedOrder.id() + ":" + supplierId);
+            var dispIdOpt = tx.findDispatchIdByOrderAndSupplier(updatedOrder.id(), supplierId);
             if (dispIdOpt.isEmpty())
                 continue;
             var dispatchOpt = tx.findForUpdate(FulfillmentDispatch.class, dispIdOpt.get());

@@ -1,28 +1,44 @@
 package com.yifulu.market.infrastructure.security;
+
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+
+/** 安全密码学适配器：自提核销码由 {@link Crypto#randomPickupCode()} 随机生成，与 {@code PICKUP_SECRET} 彻底解耦。 */
 public final class SecurityAdapter implements SecurityPort {
-    private final String pickupSecret;
-    public SecurityAdapter(String pickupSecret) {
-        if (pickupSecret == null || pickupSecret.length() < 32)
-            throw new IllegalArgumentException("PICKUP_SECRET must have at least 32 characters");
-        this.pickupSecret = pickupSecret;
+
+    public SecurityAdapter() {
     }
+
+    /** 兼容构造器：保留签名以兼容既有装配/测试调用，不再校验或使用 {@code pickupSecret}。 */
+    public SecurityAdapter(String ignoredPickupSecret) {
+    }
+
+    @Override
     public String hashBytes(byte[] bytes) {
         return Crypto.sha256Bytes(bytes);
     }
+
+    @Override
     public String token() {
         return Crypto.token();
     }
+
+    @Override
     public String hash(String s) {
         return Crypto.sha256(s);
     }
+
+    @Override
     public String hashPassword(String s) {
         return Crypto.password(s);
     }
+
+    @Override
     public boolean matches(String s, String h) {
         return Crypto.matches(s, h);
     }
-    public String pickupCode(String id) {
-        return String.format("%08d", Long.parseLong(Crypto.pickupCode(pickupSecret, id)));
+
+    @Override
+    public String generatePickupCode() {
+        return Crypto.randomPickupCode();
     }
 }

@@ -2,26 +2,12 @@ package com.yifulu.market.infrastructure.mybatis.engine;
 
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.shared.Aggregate;
-import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.catalog.mapper.CategoryMapper;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.CategoryRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.CategorySceneRow;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotAssetRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotImageRow;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.ListingRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.MixedBatchPolicyRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferImageRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferSpecRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferTierRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseRow;
-import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesEvidenceRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesLineRow;
-import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesTimelineRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchLineRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow;
@@ -31,24 +17,9 @@ import com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentLineRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow;
-import com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow;
-import com.yifulu.market.infrastructure.mybatis.merchant.MerchantCategoryRow;
-import com.yifulu.market.infrastructure.mybatis.merchant.MerchantMapper;
-import com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow;
-import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow;
-import com.yifulu.market.infrastructure.mybatis.merchant.StorefrontRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.SupplierMapper;
 import com.yifulu.market.infrastructure.mybatis.merchant.SupplierMemberRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow;
-import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMapper;
-import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMismatchRow;
-import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherEvidenceRow;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherMapper;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow;
-import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow;
-import com.yifulu.market.infrastructure.mybatis.trade.QuotationRow;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineRow;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow;
@@ -88,7 +59,6 @@ final class RelationalBatchHydrator {
             RelationalAggregateTable.SHIPMENT,
             RelationalAggregateTable.FULFILLMENT_DISPATCH,
             RelationalAggregateTable.PICKUP_POINT,
-            RelationalAggregateTable.LISTING,
             RelationalAggregateTable.CLEARANCE_LOT,
             RelationalAggregateTable.WHOLESALE_OFFER,
             RelationalAggregateTable.INVENTORY_ITEM,
@@ -139,11 +109,6 @@ final class RelationalBatchHydrator {
         return mapToRequestedIds(table, uniqueIds, loadedById);
     }
 
-    /**
-     * 将按库内规范主键装载的聚合映射回调用方请求主键：
-     * 优先精确匹配大小写；若未命中且该表在单行查回上允许 MySQL {@code utf8mb4_unicode_ci} 大小写等价，
-     * 再按 {@link Locale#ROOT} 小写兜底并挂在调用方请求主键下，同时保持所有字段解密 AAD 始终绑定库内规范主键。
-     */
     @SuppressWarnings("unchecked")
     private static <T extends Aggregate> Map<String, T> mapToRequestedIds(
             RelationalAggregateTable table,
@@ -223,34 +188,37 @@ final class RelationalBatchHydrator {
         switch (table) {
             case TRADE_ORDER -> loadTradeOrders(session, batch, ids, sink);
             case PAYMENT_ORDER -> putAll(batch.selectPaymentOrdersByIds(ids),
-                    row -> RelationalBatchConverters.toPaymentOrder(crypto, row), sink);
+                    RelationalBatchConverters::toPaymentOrder, sink);
             case REFUND_ORDER -> putAll(batch.selectRefundOrdersByIds(ids),
                     RelationalBatchConverters::toRefundOrder, sink);
-            case PAYMENT_VOUCHER -> loadPaymentVouchers(session, batch, ids, sink);
+            case PAYMENT_VOUCHER -> putAll(batch.selectPaymentVouchersByIds(ids),
+                    RelationalBatchConverters::toPaymentVoucher, sink);
             case AFTER_SALES_CASE -> loadAfterSalesCases(session, batch, ids, sink);
             case SHIPMENT -> loadShipments(session, batch, ids, sink);
             case FULFILLMENT_DISPATCH -> loadDispatches(session, batch, ids, sink);
             case PICKUP_POINT -> putAll(batch.selectPickupPointsByIds(ids),
-                    row -> RelationalBatchConverters.toPickupPoint(crypto, row), sink);
-            case LISTING -> putAll(batch.selectListingsByIds(ids),
-                    RelationalBatchConverters::toListing, sink);
+                    RelationalBatchConverters::toPickupPoint, sink);
             case CLEARANCE_LOT -> loadClearanceLots(batch, ids, sink);
-            case WHOLESALE_OFFER -> loadWholesaleOffers(batch, ids, sink);
+            case WHOLESALE_OFFER -> putAll(batch.selectWholesaleOffersByIds(ids),
+                    RelationalBatchConverters::toWholesaleOffer, sink);
             case INVENTORY_ITEM -> putAll(batch.selectInventoryItemsByIds(ids),
                     RelationalBatchConverters::toInventoryItem, sink);
-            case CATEGORY -> loadCategories(session, batch, ids, sink);
+            case CATEGORY -> putAll(batch.selectCategoriesByCodes(ids),
+                    RelationalBatchConverters::toCategory, sink);
             case MIXED_BATCH_POLICY -> putAll(batch.selectMixedBatchPoliciesByIds(ids),
                     RelationalBatchConverters::toMixedBatchPolicy, sink);
-            case MERCHANT -> loadMerchants(session, batch, ids, sink);
+            case MERCHANT -> putAll(batch.selectMerchantsByIds(ids),
+                    RelationalBatchConverters::toMerchant, sink);
             case STOREFRONT -> putAll(batch.selectStorefrontsByMerchantIds(ids),
-                    row -> RelationalBatchConverters.toStorefront(crypto, row), sink);
+                    RelationalBatchConverters::toStorefront, sink);
             case SUPPLIER -> loadSuppliers(session, batch, ids, sink);
             case USER_ACCOUNT -> putAll(batch.selectUserAccountsByIds(ids),
-                    row -> RelationalBatchConverters.toUserAccount(crypto, row), sink);
+                    RelationalBatchConverters::toUserAccount, sink);
             case QUOTATION -> putAll(batch.selectQuotationsByIds(ids),
-                    row -> RelationalBatchConverters.toQuotation(crypto, row), sink);
+                    RelationalBatchConverters::toQuotation, sink);
             case INVOICE_REQUEST -> loadInvoiceRequests(session, batch, ids, sink);
-            case RECONCILIATION -> loadReconciliations(session, batch, ids, sink);
+            case RECONCILIATION -> putAll(batch.selectReconciliationsByIds(ids),
+                    RelationalBatchConverters::toReconciliation, sink);
             default -> loadIndividuallyFallback(session, type, ids, sink, fallback);
         }
     }
@@ -271,24 +239,6 @@ final class RelationalBatchHydrator {
         }
     }
 
-    private void loadPaymentVouchers(
-            SqlSession session, RelationalEngineBatchMapper batch, List<String> ids, Map<String, Aggregate> sink) {
-        List<PaymentVoucherRow> rows = batch.selectPaymentVouchersByIds(ids);
-        if (rows.isEmpty()) {
-            return;
-        }
-        List<String> foundIds = rows.stream().map(PaymentVoucherRow::id).toList();
-        Map<String, List<String>> evByVoucher = new HashMap<>();
-        for (PaymentVoucherEvidenceRow ev : session.getMapper(PaymentVoucherMapper.class)
-                .selectEvidencesByVoucherIds(foundIds)) {
-            evByVoucher.computeIfAbsent(ev.voucherId(), ignored -> new ArrayList<>()).add(ev.evidenceId());
-        }
-        for (PaymentVoucherRow row : rows) {
-            sink.put(row.id(), RelationalBatchConverters.toPaymentVoucher(
-                    crypto, row, evByVoucher.getOrDefault(row.id(), List.of())));
-        }
-    }
-
     private void loadAfterSalesCases(
             SqlSession session, RelationalEngineBatchMapper batch, List<String> ids, Map<String, Aggregate> sink) {
         List<AfterSalesCaseRow> rows = batch.selectAfterSalesCasesByIds(ids);
@@ -299,16 +249,9 @@ final class RelationalBatchHydrator {
         AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
         Map<String, List<AfterSalesLineRow>> lines = groupBy(
                 mapper.selectLinesByCaseIds(foundIds), AfterSalesLineRow::caseId);
-        Map<String, List<AfterSalesEvidenceRow>> evidences = groupBy(
-                mapper.selectEvidencesByCaseIds(foundIds), AfterSalesEvidenceRow::caseId);
-        Map<String, List<AfterSalesTimelineRow>> timelines = groupBy(
-                mapper.selectTimelineByCaseIds(foundIds), AfterSalesTimelineRow::caseId);
         for (AfterSalesCaseRow row : rows) {
             sink.put(row.id(), RelationalBatchConverters.toAfterSalesCase(
-                    row,
-                    lines.getOrDefault(row.id(), List.of()),
-                    evidences.getOrDefault(row.id(), List.of()),
-                    timelines.getOrDefault(row.id(), List.of())));
+                    row, lines.getOrDefault(row.id(), List.of())));
         }
     }
 
@@ -353,85 +296,9 @@ final class RelationalBatchHydrator {
         List<String> foundIds = rows.stream().map(ClearanceLotRow::id).toList();
         Map<String, List<ClearanceLotAssetRow>> assets = groupBy(
                 batch.selectClearanceLotAssetsByLotIds(foundIds), ClearanceLotAssetRow::lotId);
-        Map<String, List<ClearanceLotImageRow>> images = groupBy(
-                batch.selectClearanceLotImagesByLotIds(foundIds), ClearanceLotImageRow::lotId);
-        Map<String, ListingRow> listings = indexListingsById(batch.selectListingsByIds(foundIds));
         for (ClearanceLotRow row : rows) {
             sink.put(row.id(), RelationalBatchConverters.toClearanceLot(
-                    row,
-                    assets.getOrDefault(row.id(), List.of()),
-                    images.getOrDefault(row.id(), List.of()),
-                    listings.get(row.id())));
-        }
-    }
-
-    private void loadWholesaleOffers(
-            RelationalEngineBatchMapper batch, List<String> ids, Map<String, Aggregate> sink) {
-        List<WholesaleOfferRow> rows = batch.selectWholesaleOffersByIds(ids);
-        if (rows.isEmpty()) {
-            return;
-        }
-        List<String> foundIds = rows.stream().map(WholesaleOfferRow::id).toList();
-        Map<String, List<WholesaleOfferTierRow>> tiers = groupBy(
-                batch.selectWholesaleOfferTiersByOfferIds(foundIds), WholesaleOfferTierRow::offerId);
-        Map<String, List<WholesaleOfferImageRow>> images = groupBy(
-                batch.selectWholesaleOfferImagesByOfferIds(foundIds), WholesaleOfferImageRow::offerId);
-        Map<String, List<WholesaleOfferSpecRow>> specs = groupBy(
-                batch.selectWholesaleOfferSpecsByOfferIds(foundIds), WholesaleOfferSpecRow::offerId);
-        Map<String, ListingRow> listings = indexListingsById(batch.selectListingsByIds(foundIds));
-        for (WholesaleOfferRow row : rows) {
-            sink.put(row.id(), RelationalBatchConverters.toWholesaleOffer(
-                    row,
-                    tiers.getOrDefault(row.id(), List.of()),
-                    images.getOrDefault(row.id(), List.of()),
-                    specs.getOrDefault(row.id(), List.of()),
-                    listings.get(row.id())));
-        }
-    }
-
-    private static Map<String, ListingRow> indexListingsById(List<ListingRow> rows) {
-        var map = new HashMap<String, ListingRow>(rows.size());
-        for (ListingRow row : rows) {
-            map.put(row.id(), row);
-        }
-        return map;
-    }
-
-    private void loadCategories(
-            SqlSession session, RelationalEngineBatchMapper batch, List<String> ids, Map<String, Aggregate> sink) {
-        List<CategoryRow> rows = batch.selectCategoriesByCodes(ids);
-        if (rows.isEmpty()) {
-            return;
-        }
-        List<String> foundCodes = rows.stream().map(CategoryRow::code).toList();
-        Map<String, EnumSet<MarketScene>> scenesByCode = new HashMap<>();
-        for (CategorySceneRow sceneRow : session.getMapper(CategoryMapper.class)
-                .selectScenesByCategoryCodes(foundCodes)) {
-            scenesByCode.computeIfAbsent(sceneRow.categoryCode(), ignored -> EnumSet.noneOf(MarketScene.class))
-                    .add(MarketScene.parse(sceneRow.scene()));
-        }
-        for (CategoryRow row : rows) {
-            EnumSet<MarketScene> scenes = scenesByCode.get(row.code());
-            sink.put(row.code(), RelationalBatchConverters.toCategory(
-                    row, scenes == null ? Set.of() : Set.copyOf(scenes)));
-        }
-    }
-
-    private void loadMerchants(
-            SqlSession session, RelationalEngineBatchMapper batch, List<String> ids, Map<String, Aggregate> sink) {
-        List<MerchantRow> rows = batch.selectMerchantsByIds(ids);
-        if (rows.isEmpty()) {
-            return;
-        }
-        List<String> foundIds = rows.stream().map(MerchantRow::id).toList();
-        Map<String, List<String>> catsByMerchant = new HashMap<>();
-        for (MerchantCategoryRow cat : session.getMapper(MerchantMapper.class)
-                .selectCategoriesByMerchantIds(foundIds)) {
-            catsByMerchant.computeIfAbsent(cat.merchantId(), ignored -> new ArrayList<>()).add(cat.categoryCode());
-        }
-        for (MerchantRow row : rows) {
-            sink.put(row.id(), RelationalBatchConverters.toMerchant(
-                    crypto, row, catsByMerchant.getOrDefault(row.id(), List.of())));
+                    row, assets.getOrDefault(row.id(), List.of())));
         }
     }
 
@@ -451,7 +318,7 @@ final class RelationalBatchHydrator {
         for (SupplierRow row : rows) {
             Set<String> members = membersBySupplier.getOrDefault(row.id(), Set.of());
             sink.put(row.id(), RelationalBatchConverters.toSupplier(
-                    crypto, row, members.isEmpty() ? Set.of() : Collections.unmodifiableSet(members)));
+                    row, members.isEmpty() ? Set.of() : Collections.unmodifiableSet(members)));
         }
     }
 
@@ -468,22 +335,6 @@ final class RelationalBatchHydrator {
         for (InvoiceRequestRow row : rows) {
             sink.put(row.id(), RelationalBatchConverters.toInvoiceRequest(
                     crypto, row, docs.getOrDefault(row.id(), List.of())));
-        }
-    }
-
-    private void loadReconciliations(
-            SqlSession session, RelationalEngineBatchMapper batch, List<String> ids, Map<String, Aggregate> sink) {
-        List<ReconciliationRow> rows = batch.selectReconciliationsByIds(ids);
-        if (rows.isEmpty()) {
-            return;
-        }
-        List<String> foundIds = rows.stream().map(ReconciliationRow::id).toList();
-        Map<String, List<ReconciliationMismatchRow>> mismatches = groupBy(
-                session.getMapper(ReconciliationMapper.class).selectMismatchesByReconciliationIds(foundIds),
-                ReconciliationMismatchRow::reconciliationId);
-        for (ReconciliationRow row : rows) {
-            sink.put(row.id(), RelationalBatchConverters.toReconciliation(
-                    crypto, row, mismatches.getOrDefault(row.id(), List.of())));
         }
     }
 

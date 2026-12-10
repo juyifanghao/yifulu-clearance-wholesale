@@ -10,7 +10,6 @@ import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
 import com.yifulu.market.api.dto.identity.CredentialsRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.identity.WechatCodeRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
@@ -35,8 +34,8 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -195,7 +194,7 @@ public class ApiInputBoundaryMatrixTest {
     void allRegisteredCommandsAndDedicatedPostRoutesRejectTopLevelMalformedBodiesWithout500OrReceipts() {
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-top-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(77, commandTypes.size(), "Expected all 77 registered commands in native command controllers");
+            assertEquals(75, commandTypes.size(), "Expected all 75 registered commands in native command controllers");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
             List<Actor> actors = List.of(MarketTestWorld.ADMIN, MarketTestWorld.SELLER, MarketTestWorld.BUYER);
@@ -242,7 +241,7 @@ public class ApiInputBoundaryMatrixTest {
                     }
                 }
             }
-            assertEquals(77 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
+            assertEquals(75 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
             assertEquals(initialReceipts, env.f.count(CommandReceipt.class),
                     "Malformed top-level command requests must never persist CommandReceipt");
 
@@ -284,7 +283,7 @@ public class ApiInputBoundaryMatrixTest {
         boolean pr186Merged = isPr186FulfillmentQuantityMapHardened();
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-matrix-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(77, commandTypes.size());
+            assertEquals(75, commandTypes.size());
 
             List<Actor> matrixActors = List.of(
                     MarketTestWorld.ADMIN,
@@ -719,10 +718,7 @@ public class ApiInputBoundaryMatrixTest {
                     tx -> tx.query(FulfillmentDispatch.class, Repository.Query.all()));
             this.dispatchId = dispatches.get(0).id();
 
-            RoleDefinition customRole = f.authorization.create(MarketTestWorld.SELLER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "MATRIX_CUSTOM_ROLE", "矩阵自定义岗",
-                            Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
-            this.customRoleId = customRole.id();
+            this.customRoleId = Role.FULFILLMENT.code();
         }
 
         String tokenFor(Actor actor) {

@@ -111,8 +111,8 @@ class MerchantSupplierRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, migrateResult.migrationsExecuted);
-                assertEquals("5", migrateResult.targetSchemaVersion);
+                assertEquals(1, migrateResult.migrationsExecuted);
+                assertEquals("1", migrateResult.targetSchemaVersion);
 
                 // 2) 初始化字段级加密器、独立盲索引器与受控 MyBatis SqlSessionFactory
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
@@ -251,18 +251,8 @@ class MerchantSupplierRelationalMySqlIT {
                 () -> merchantRepo.updateWithOptimisticLock(
                         m4.review(true, "并发审核四", "  PAYEE-RACE-999  ", SellerType.MERCHANT), 0L));
 
-        // 真实 MySQL 跨行密文搬运攻击：将 mer_001 的 legal_name_enc 挪给 mer_002，读取 mer_002 必须因 AAD 不匹配爆红
-        String originalLegalNameEnc = readRawStringColumn(dataSource, "merchant", "id", "mer_002", "legal_name_enc");
-        String stolenLegalNameEnc = readRawStringColumn(dataSource, "merchant", "id", "mer_001", "legal_name_enc");
-        updateRawStringColumn(dataSource, "merchant", "id", "mer_002", "legal_name_enc", stolenLegalNameEnc);
-        try {
-            FieldCryptoException aadEx = assertThrows(
-                    FieldCryptoException.class,
-                    () -> merchantRepo.findById("mer_002"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
-        } finally {
-            updateRawStringColumn(dataSource, "merchant", "id", "mer_002", "legal_name_enc", originalLegalNameEnc);
-        }
+        // V1 透明基线：merchant.legal_name 明文落库，核对原样存储
+        assertEquals(maxLegalName, readRawStringColumn(dataSource, "merchant", "id", "mer_001", "legal_name"));
         assertNotNull(merchantRepo.findById("mer_002").orElseThrow().legalName());
     }
 
@@ -313,24 +303,12 @@ class MerchantSupplierRelationalMySqlIT {
         assertEquals(1L, reloaded.version());
         assertEquals("慈溪市新仓库一号楼", reloaded.pickupAddress());
 
-        // 创建 mer_002 店铺并测试跨行密文搬运 AAD 拦截
+        // 创建 mer_002 店铺并核对 V1 透明基线 pickup_address 明文落库
         Storefront sf2 = new Storefront(
                 "mer_002", 0L, "u_002", "mer_002", "慈溪工厂店", "", "", "13800002222", "慈溪观海卫工业区", BASE_TIME);
         storefrontRepo.upsertWithOptimisticLock(sf2, -1L);
-        String originalAddrEnc = readRawStringColumn(
-                dataSource, "storefront", "merchant_id", "mer_002", "pickup_address_enc");
-        String stolenAddrEnc = readRawStringColumn(
-                dataSource, "storefront", "merchant_id", "mer_001", "pickup_address_enc");
-        updateRawStringColumn(dataSource, "storefront", "merchant_id", "mer_002", "pickup_address_enc", stolenAddrEnc);
-        try {
-            FieldCryptoException aadEx = assertThrows(
-                    FieldCryptoException.class,
-                    () -> storefrontRepo.findByMerchantId("mer_002"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
-        } finally {
-            updateRawStringColumn(
-                    dataSource, "storefront", "merchant_id", "mer_002", "pickup_address_enc", originalAddrEnc);
-        }
+        assertEquals("慈溪观海卫工业区",
+                readRawStringColumn(dataSource, "storefront", "merchant_id", "mer_002", "pickup_address"));
     }
 
     private static void verifyPickupPointLifecycleCrossMerchantIsolationAndAadTamper(
@@ -383,18 +361,9 @@ class MerchantSupplierRelationalMySqlIT {
                 () -> pickupRepo.updateWithOptimisticLock(p1Updated, 0L));
         assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), staleEx.code());
 
-        // 跨行密文搬运 AAD 拦截
-        String originalAddressEnc = readRawStringColumn(dataSource, "pickup_point", "id", "pp_m2_001", "address_enc");
-        String stolenAddressEnc = readRawStringColumn(dataSource, "pickup_point", "id", "pp_m1_001", "address_enc");
-        updateRawStringColumn(dataSource, "pickup_point", "id", "pp_m2_001", "address_enc", stolenAddressEnc);
-        try {
-            FieldCryptoException aadEx = assertThrows(
-                    FieldCryptoException.class,
-                    () -> pickupRepo.findById("pp_m2_001"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
-        } finally {
-            updateRawStringColumn(dataSource, "pickup_point", "id", "pp_m2_001", "address_enc", originalAddressEnc);
-        }
+        // V1 透明基线：pickup_point.address 明文落库
+        assertEquals("浙江省余姚市阳明工业园88号",
+                readRawStringColumn(dataSource, "pickup_point", "id", "pp_m2_001", "address"));
     }
 
     private static void verifySupplierLifecycleMembersIsolationApiKeyAuthAndConcurrency(
@@ -487,20 +456,9 @@ class MerchantSupplierRelationalMySqlIT {
                 () -> supplierRepo.updateWithOptimisticLock(
                         sup1Latest.update("并发名称B", "联系人B", "13911110002", "备注B"), sup1Latest.version()));
 
-        // 跨行密文搬运 AAD 拦截（把 sup_m2_001 的 contact_phone_enc 复制给 sup_m1_001）
-        String originalPhoneEnc = readRawStringColumn(
-                dataSource, "supplier", "id", "sup_m1_001", "contact_phone_enc");
-        String stolenPhoneEnc = readRawStringColumn(
-                dataSource, "supplier", "id", "sup_m2_001", "contact_phone_enc");
-        updateRawStringColumn(dataSource, "supplier", "id", "sup_m1_001", "contact_phone_enc", stolenPhoneEnc);
-        try {
-            FieldCryptoException aadEx = assertThrows(
-                    FieldCryptoException.class,
-                    () -> supplierRepo.findById("sup_m1_001"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
-        } finally {
-            updateRawStringColumn(dataSource, "supplier", "id", "sup_m1_001", "contact_phone_enc", originalPhoneEnc);
-        }
+        // V1 透明基线：supplier.contact_phone 明文落库
+        assertEquals("13957402222",
+                readRawStringColumn(dataSource, "supplier", "id", "sup_m2_001", "contact_phone"));
     }
 
     private static void verifyTwoThousandPickupPointsKeysetPagination(
@@ -514,12 +472,12 @@ class MerchantSupplierRelationalMySqlIT {
         LocalDateTime nowUtc = LocalDateTime.ofInstant(BASE_TIME, ZoneOffset.UTC);
         Timestamp tsNow = Timestamp.valueOf(nowUtc);
 
-        // 批量写入 2,000 个自提点（启用 1,400 个 + 停用 600 个混合，真实 AES-GCM + AAD 密文）
+        // 批量写入 2,000 个自提点（启用 1,400 个 + 停用 600 个混合）
         try (Connection conn = rawPool.getConnection()) {
             conn.setAutoCommit(false);
             try (PreparedStatement ps = conn.prepareStatement("""
                     INSERT INTO pickup_point (
-                        id, version, merchant_id, name, address_enc, contact_phone_enc,
+                        id, version, merchant_id, name, address, contact_phone,
                         business_hours, enabled, updated_at
                     ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?)
                     """)) {
@@ -532,12 +490,11 @@ class MerchantSupplierRelationalMySqlIT {
                     ps.setString(1, id);
                     ps.setString(2, megaMerchantId);
                     ps.setString(3, "直营自提点_" + idx);
-                    ps.setString(4, cryptoSupport.encryptField("pickup_point", id, "address_enc", "慈溪门店路" + idx + "号"));
-                    ps.setString(5, cryptoSupport.encryptField(
-                            "pickup_point", id, "contact_phone_enc", String.format(Locale.ROOT, "137%08d", idx)));
+                    ps.setString(4, "慈溪门店路" + idx + "号");
+                    ps.setString(5, String.format(Locale.ROOT, "137%08d", idx));
                     ps.setString(6, "08:30-19:00");
                     ps.setInt(7, enabled ? 1 : 0);
-                    ps.setTimestamp(8, tsNow);
+                    ps.setObject(8, nowUtc);
                     ps.addBatch();
                     if (idx % 500 == 0) {
                         ps.executeBatch();
@@ -671,39 +628,27 @@ class MerchantSupplierRelationalMySqlIT {
         String pickupPrefix = PickupPointMapper.class.getName() + ".";
         String supplierPrefix = SupplierMapper.class.getName() + ".";
 
-        String seedPayeeBidx = cryptoSupport.blindIndex(BlindIndexScope.PAYEE_REF, "PAYEE-M002-UNIQUE");
-        String seedApiKeyBidx = cryptoSupport.blindIndex(
-                BlindIndexScope.API_KEY_HASH,
-                "09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a");
+        String seedApiKeyHash = "09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a";
 
         Map<String, Object> sampleParams = new LinkedHashMap<>();
-        // MerchantMapper (11 non-INSERT statements)
+        // MerchantMapper (5 non-INSERT statements)
         sampleParams.put(merchantPrefix + "selectById", Map.of("id", "mer_001"));
         sampleParams.put(merchantPrefix + "selectByOwnerId", Map.of("ownerId", "u_001"));
-        sampleParams.put(merchantPrefix + "selectByPayeeRefBidx", Map.of("payeeRefBidx", seedPayeeBidx));
+        sampleParams.put(merchantPrefix + "selectByPayeeRef", Map.of("payeeRef", "PAYEE-M002-UNIQUE"));
         sampleParams.put(merchantPrefix + "selectByStateKeyset",
                 Map.of("state", MerchantState.ACTIVE.name(), "afterId", "mer_001", "limit", 20));
         sampleParams.put(merchantPrefix + "updateMerchantOptimistic", Map.of(
-                "id", "mer_001", "legalNameEnc", "enc", "qualificationRefEnc", "enc",
+                "id", "mer_001", "legalName", "易富路商贸", "qualificationRef", "QUAL-1",
+                "categoriesJson", "[\"CAT_ELEC\"]",
                 "state", MerchantState.ACTIVE.name(), "reason", "ok",
-                "payeeRefEnc", "enc", "payeeRefBidx", seedPayeeBidx,
+                "payeeRef", "PAYEE-M002-UNIQUE",
                 "sellerType", SellerType.SELF_OPERATED.name(), "expectedVersion", 1L));
-        sampleParams.put(merchantPrefix + "selectCategoriesByMerchantId", Map.of("merchantId", "mer_001"));
-        sampleParams.put(merchantPrefix + "selectCategoriesByMerchantIds",
-                Map.of("merchantIds", List.of("mer_001", "mer_002")));
-        sampleParams.put(merchantPrefix + "deleteCategoriesByMerchantId", Map.of("merchantId", "mer_001"));
-        sampleParams.put(merchantPrefix + "selectUniqueClaimOwner",
-                Map.of("namespace", "merchantPayee", "claimKey", seedPayeeBidx));
-        sampleParams.put(merchantPrefix + "selectUniqueClaimKeysByOwner",
-                Map.of("namespace", "merchantPayee", "ownerId", "mer_002"));
-        sampleParams.put(merchantPrefix + "deleteUniqueClaimByKeyAndOwner",
-                Map.of("namespace", "merchantPayee", "claimKey", seedPayeeBidx, "ownerId", "mer_002"));
 
         // StorefrontMapper (2 non-INSERT statements)
         sampleParams.put(storefrontPrefix + "selectByMerchantId", Map.of("merchantId", "mer_001"));
         sampleParams.put(storefrontPrefix + "updateStorefrontOptimistic", Map.of(
                 "merchantId", "mer_001", "shopName", "shop", "logoRef", "", "intro", "",
-                "servicePhoneEnc", "enc", "pickupAddressEnc", "enc", "updatedAt", nowUtc, "expectedVersion", 1L));
+                "servicePhone", "13800001111", "pickupAddress", "慈溪仓库", "updatedAt", nowUtc, "expectedVersion", 1L));
 
         // PickupPointMapper (5 non-INSERT statements)
         sampleParams.put(pickupPrefix + "selectById", Map.of("id", "pp_m1_001"));
@@ -713,16 +658,16 @@ class MerchantSupplierRelationalMySqlIT {
                 Map.of("merchantId", "mer_001", "afterId", "pp_mega_0100", "limit", 20));
         sampleParams.put(pickupPrefix + "countEnabledByMerchant", Map.of("merchantId", "mer_001"));
         sampleParams.put(pickupPrefix + "updatePickupPointOptimistic", Map.of(
-                "id", "pp_m1_001", "merchantId", "mer_001", "name", "n", "addressEnc", "enc",
-                "contactPhoneEnc", "enc", "businessHours", "", "enabled", true,
+                "id", "pp_m1_001", "merchantId", "mer_001", "name", "n", "address", "慈溪自提点",
+                "contactPhone", "13800001111", "businessHours", "", "enabled", true,
                 "updatedAt", nowUtc, "expectedVersion", 1L));
 
         // SupplierMapper (10 non-INSERT statements)
         sampleParams.put(supplierPrefix + "selectById", Map.of("id", "sup_m1_001"));
         sampleParams.put(supplierPrefix + "selectByIdAndMerchantId",
                 Map.of("id", "sup_m1_001", "merchantId", "mer_001"));
-        sampleParams.put(supplierPrefix + "selectActiveByApiKeyHashBidx",
-                Map.of("apiKeyHashBidx", seedApiKeyBidx));
+        sampleParams.put(supplierPrefix + "selectActiveByApiKeyHash",
+                Map.of("apiKeyHash", seedApiKeyHash));
         sampleParams.put(supplierPrefix + "selectByMerchantAndState",
                 Map.of("merchantId", "mer_001", "state", SupplierState.ACTIVE.name(), "limit", 20));
         sampleParams.put(supplierPrefix + "selectByMerchantAllStates",
@@ -735,40 +680,32 @@ class MerchantSupplierRelationalMySqlIT {
                 Map.entry("id", "sup_m1_001"),
                 Map.entry("merchantId", "mer_001"),
                 Map.entry("name", "n"),
-                Map.entry("contactNameEnc", "enc"),
-                Map.entry("contactPhoneEnc", "enc"),
+                Map.entry("contactName", "联系人"),
+                Map.entry("contactPhone", "13900001111"),
                 Map.entry("state", SupplierState.ACTIVE.name()),
-                Map.entry("apiKeyHashEnc", "enc"),
-                Map.entry("apiKeyHashBidx", seedApiKeyBidx),
+                Map.entry("apiKeyHash", seedApiKeyHash),
                 Map.entry("apiKeyPrefix", "supk_"),
-                Map.entry("noteEnc", "enc"),
+                Map.entry("note", "备注"),
                 Map.entry("expectedVersion", 4L)));
         sampleParams.put(supplierPrefix + "deleteMembersBySupplierId", Map.of("supplierId", "sup_m1_001"));
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, dataSource, sampleParams);
-        assertEquals(28, report.statements().size(), "全部 28 条 merchant/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(22, report.statements().size(), "全部 22 条 merchant/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         // 精确断言核心业务索引命中
-        assertEquals("ix_merchant_owner_state",
-                report.requireStatement(merchantPrefix + "selectByOwnerId").tablePlans().get(0).key());
-        assertEquals("ix_merchant_payee_bidx",
-                report.requireStatement(merchantPrefix + "selectByPayeeRefBidx").tablePlans().get(0).key());
-        var claimKeysByOwnerPlan = report
-                .requireStatement(merchantPrefix + "selectUniqueClaimKeysByOwner")
-                .tablePlans()
-                .get(0);
-        assertEquals("ix_unique_claim_owner", claimKeysByOwnerPlan.key());
-        assertTrue(claimKeysByOwnerPlan.usingIndex(), "按 owner 反查唯一占位键必须命中覆盖索引");
-        assertEquals("PRIMARY",
-                report.requireStatement(merchantPrefix + "deleteUniqueClaimByKeyAndOwner").tablePlans().get(0).key());
+        String ownerKey = report.requireStatement(merchantPrefix + "selectByOwnerId").tablePlans().get(0).key();
+        assertTrue("uk_merchant_owner".equals(ownerKey) || "ix_merchant_owner_state".equals(ownerKey),
+                "selectByOwnerId 必须命中 uk_merchant_owner 或 ix_merchant_owner_state，实际=" + ownerKey);
+        assertEquals("uk_merchant_payee_ref",
+                report.requireStatement(merchantPrefix + "selectByPayeeRef").tablePlans().get(0).key());
         assertEquals("ix_pickup_point_merchant_enabled",
                 report.requireStatement(pickupPrefix + "selectEnabledByMerchantKeyset").tablePlans().get(0).key());
         var pickupCountPlan = report.requireStatement(pickupPrefix + "countEnabledByMerchant").tablePlans().get(0);
         assertEquals("ix_pickup_point_merchant_enabled", pickupCountPlan.key());
         assertTrue(pickupCountPlan.usingIndex(), "自提点计数必须命中覆盖索引 (Using index)");
-        assertEquals("uk_supplier_api_key_bidx",
-                report.requireStatement(supplierPrefix + "selectActiveByApiKeyHashBidx").tablePlans().get(0).key());
+        assertEquals("uk_supplier_api_key_hash",
+                report.requireStatement(supplierPrefix + "selectActiveByApiKeyHash").tablePlans().get(0).key());
         assertEquals("ix_supplier_merchant_state",
                 report.requireStatement(supplierPrefix + "selectByMerchantAndState").tablePlans().get(0).key());
         var activeByMemberPlans = report.requireStatement(supplierPrefix + "selectActiveByMemberUserId").tablePlans();
@@ -818,22 +755,19 @@ class MerchantSupplierRelationalMySqlIT {
     }
 
     private static void seedUsers(DataSource dataSource, FieldCryptoSupport crypto, int count) throws SQLException {
-        Timestamp tsNow = Timestamp.valueOf(LocalDateTime.ofInstant(BASE_TIME, ZoneOffset.UTC));
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(BASE_TIME, ZoneOffset.UTC);
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement(
                         """
-                                INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at)
-                                VALUES (?, 0, ?, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
+                                INSERT INTO user_account (id, version, login, password_hash, enabled, created_at, updated_at)
+                                VALUES (?, 0, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
                                 """)) {
             for (int idx = 1; idx <= count; idx++) {
                 String uid = String.format(Locale.ROOT, "u_%03d", idx);
-                var enc = crypto.encryptWithBlindIndex(
-                        "user_account", uid, "login_enc", BlindIndexScope.LOGIN, "mch_user_" + idx + "@yifulu.cn");
                 ps.setString(1, uid);
-                ps.setString(2, enc.ciphertext());
-                ps.setString(3, enc.blindIndex());
-                ps.setTimestamp(4, tsNow);
-                ps.setTimestamp(5, tsNow);
+                ps.setString(2, "mch_user_" + idx + "@yifulu.cn");
+                ps.setObject(3, nowUtc);
+                ps.setObject(4, nowUtc);
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -842,7 +776,7 @@ class MerchantSupplierRelationalMySqlIT {
 
     private static void analyzeMerchantDomainTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
-                "merchant", "merchant_category", "unique_claim", "storefront",
+                "merchant", "storefront",
                 "pickup_point", "supplier", "supplier_member");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {

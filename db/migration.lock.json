@@ -1,7 +1,3 @@
 {
-  "V1__identity_and_merchant.sql": "16814722fa5d3979b4e7dca036340f68226e5ed06a0b90b531b02e172cb2af45",
-  "V2__catalog_inventory_and_quote.sql": "5c98272103ca55f59bb28b044173210ae398cd754f69ac5c2fb2531f7858817c",
-  "V3__trade_payment_fulfillment_aftersales_invoice.sql": "b9c1d415681c2b8b1e245b7ce1fb68afd8d5825248ca70e7fab14956e7fb3c31",
-  "V4__operations_receipt_outbox_audit_claims.sql": "2201351b0bb5b82f403e9bbf11ffa6370e940b07a82d0f7ddf79fc4c05ba446f",
-  "V5__query_pushdown_indexes.sql": "95b9116a95ea9b8ea7e79076dba46e4e8a4d810c9575fbcb76ff0201b2d5dbd1"
+  "V1__baseline.sql": "e8f557c29e7f9efe27a201291fb31fe49e6384bd51fe8ec03c781f72801f7760"
 }

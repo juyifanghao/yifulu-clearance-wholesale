@@ -17,29 +17,35 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /** 清仓现场看货预约单受控原生 MyBatis 仓储适配器（对应 appointment 表）。 */
 public final class MyBatisAppointmentRelationalRepository implements AppointmentRelationalRepository {
-    private static final String TABLE_NAME = "appointment";
-    private static final String MESSAGE_COL = "message_enc";
-    private static final String REPLY_COL = "reply_enc";
-
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
+
+    public MyBatisAppointmentRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory), Clock.systemUTC());
+    }
 
     public MyBatisAppointmentRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, Clock.systemUTC());
+        this(SpringMyBatisTx.of(sessionFactory), Clock.systemUTC());
+    }
+
+    public MyBatisAppointmentRelationalRepository(SpringMyBatisTx tx) {
+        this(tx, Clock.systemUTC());
     }
 
     public MyBatisAppointmentRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
-        this(tx, cryptoSupport, Clock.systemUTC());
+        this(tx, Clock.systemUTC());
+    }
+
+    public MyBatisAppointmentRelationalRepository(SpringMyBatisTx tx, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public MyBatisAppointmentRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport, Clock clock) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
-        this.clock = Objects.requireNonNull(clock, "clock");
+        this(tx, clock);
     }
 
     @Override
@@ -81,10 +87,6 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
     public void insert(Appointment appointment) {
         Objects.requireNonNull(appointment, "appointment");
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        String messageEnc = cryptoSupport.encryptField(
-                TABLE_NAME, appointment.id(), MESSAGE_COL, TradeMyBatisSupport.nonNull(appointment.message()));
-        String replyEnc = cryptoSupport.encryptNullableField(
-                TABLE_NAME, appointment.id(), REPLY_COL, appointment.reply());
         AppointmentRow row = new AppointmentRow(
                 appointment.id(),
                 appointment.version(),
@@ -92,9 +94,9 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
                 appointment.merchantId(),
                 appointment.lotId(),
                 TradeMyBatisSupport.toUtcDateTime(appointment.requestedAt()),
-                messageEnc,
+                TradeMyBatisSupport.nonNull(appointment.message()),
                 appointment.state(),
-                replyEnc,
+                appointment.reply(),
                 now);
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             session.getMapper(AppointmentMapper.class).insert(row);
@@ -107,17 +109,13 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
         Objects.requireNonNull(appointment, "appointment");
         TradeMyBatisSupport.requireValidExpectedVersion(expectedVersion);
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        String messageEnc = cryptoSupport.encryptField(
-                TABLE_NAME, appointment.id(), MESSAGE_COL, TradeMyBatisSupport.nonNull(appointment.message()));
-        String replyEnc = cryptoSupport.encryptNullableField(
-                TABLE_NAME, appointment.id(), REPLY_COL, appointment.reply());
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             int affected = session.getMapper(AppointmentMapper.class).updateOptimistic(
                     appointment.id(),
                     TradeMyBatisSupport.toUtcDateTime(appointment.requestedAt()),
-                    messageEnc,
+                    TradeMyBatisSupport.nonNull(appointment.message()),
                     appointment.state(),
-                    replyEnc,
+                    appointment.reply(),
                     now,
                     expectedVersion);
             if (affected == 0) {
@@ -157,7 +155,7 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
         });
     }
 
-    private List<Appointment> toDomainList(List<AppointmentRow> rows) {
+    private static List<Appointment> toDomainList(List<AppointmentRow> rows) {
         var result = new ArrayList<Appointment>(rows.size());
         for (AppointmentRow row : rows) {
             result.add(toDomain(row));
@@ -165,9 +163,7 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
         return List.copyOf(result);
     }
 
-    private Appointment toDomain(AppointmentRow row) {
-        String message = cryptoSupport.decryptField(TABLE_NAME, row.id(), MESSAGE_COL, row.messageEnc());
-        String reply = cryptoSupport.decryptNullableField(TABLE_NAME, row.id(), REPLY_COL, row.replyEnc());
+    public static Appointment toDomain(AppointmentRow row) {
         return new Appointment(
                 row.id(),
                 row.version(),
@@ -175,8 +171,8 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
                 row.merchantId(),
                 row.lotId(),
                 TradeMyBatisSupport.toInstant(row.requestedAt()),
-                message,
+                row.message(),
                 row.state(),
-                reply);
+                row.reply());
     }
 }

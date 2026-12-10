@@ -20,7 +20,7 @@ public interface ReviewRecordMapper {
                    target_version,
                    decision,
                    reason,
-                   snapshot_enc,
+                   snapshot_json,
                    reviewed_at
             FROM review_record
             WHERE id = #{id}
@@ -38,7 +38,7 @@ public interface ReviewRecordMapper {
                    target_version,
                    decision,
                    reason,
-                   snapshot_enc,
+                   snapshot_json,
                    reviewed_at
             FROM review_record
             WHERE merchant_id = #{merchantId}
@@ -62,7 +62,7 @@ public interface ReviewRecordMapper {
                    target_version,
                    decision,
                    reason,
-                   snapshot_enc,
+                   snapshot_json,
                    reviewed_at
             FROM review_record
             WHERE merchant_id = #{merchantId}
@@ -93,7 +93,7 @@ public interface ReviewRecordMapper {
                    target_version,
                    decision,
                    reason,
-                   snapshot_enc,
+                   snapshot_json,
                    reviewed_at
             FROM review_record FORCE INDEX (PRIMARY)
             WHERE id > ''
@@ -121,7 +121,7 @@ public interface ReviewRecordMapper {
                 target_version,
                 decision,
                 reason,
-                snapshot_enc,
+                snapshot_json,
                 reviewed_at
             ) VALUES (
                 #{id},
@@ -133,7 +133,7 @@ public interface ReviewRecordMapper {
                 #{targetVersion},
                 #{decision},
                 #{reason},
-                #{snapshotEnc},
+                #{snapshotJson},
                 #{reviewedAt}
             )
             """)
@@ -147,6 +147,6 @@ public interface ReviewRecordMapper {
             @Param("targetVersion") long targetVersion,
             @Param("decision") String decision,
             @Param("reason") String reason,
-            @Param("snapshotEnc") String snapshotEnc,
+            @Param("snapshotJson") String snapshotJson,
             @Param("reviewedAt") LocalDateTime reviewedAt);
 }

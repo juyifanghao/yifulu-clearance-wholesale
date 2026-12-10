@@ -4,9 +4,6 @@ import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
-import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
 import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
@@ -29,7 +26,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 证据上传、财务对账、账号状态与 RBAC 角色权限治理命令控制器（8 条显式端点；上传/对账复用预检标记防双扣限流配额）。 */
+/** 证据上传、财务对账、账号状态与 RBAC 角色绑定治理命令控制器（6 条显式端点；上传/对账复用预检标记防双扣限流配额）。 */
 @RestController
 @RequestMapping("/api/commands")
 public class GovernanceCommandController {
@@ -107,24 +104,6 @@ public class GovernanceCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody AccountDeleteRequestDTO request) {
         return CommandResponseMapper.from(identity.deleteAccount(actor, idempotencyKey, request));
-    }
-
-    @CommandEndpoint("role.create")
-    @PostMapping("/role.create")
-    public RoleDefinitionResponseDTO createRole(
-            Actor actor,
-            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @Valid @RequestBody RoleCreateRequestDTO request) {
-        return CommandResponseMapper.from(authorization.create(actor, idempotencyKey, request));
-    }
-
-    @CommandEndpoint("role.update")
-    @PostMapping("/role.update")
-    public RoleDefinitionResponseDTO updateRole(
-            Actor actor,
-            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @Valid @RequestBody RoleUpdateRequestDTO request) {
-        return CommandResponseMapper.from(authorization.update(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("role.binding")

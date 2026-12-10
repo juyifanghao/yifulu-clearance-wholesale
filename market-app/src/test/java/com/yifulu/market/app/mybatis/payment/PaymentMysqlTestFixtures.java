@@ -8,6 +8,8 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.io.PrintWriter;
@@ -181,42 +183,32 @@ public final class PaymentMysqlTestFixtures {
         String insertPaySql = """
                 INSERT INTO payment_order (
                     id, version, owner_id, merchant_id, order_id, channel,
-                    payee_ref_enc, payee_ref_bidx, amount_cents, refunded_cents, state,
-                    provider_trade_no, provider_claim_bidx, wx_out_trade_no,
+                    payee_ref, amount_cents, refunded_cents, state,
+                    provider_trade_no, provider_claim_key, wx_out_trade_no,
                     paid_at, created_at, updated_at
-                ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         String insertVoucherSql = """
                 INSERT INTO payment_voucher (
                     id, version, owner_id, merchant_id, payment_id,
-                    payer_note_enc, state, reviewed_by, bank_reference_enc, bank_reference_bidx,
+                    evidence_ids_json, payer_note, state, reviewed_by, bank_reference,
                     submitted_at, updated_at
                 ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """;
-        String insertEvidenceSql = """
-                INSERT INTO payment_voucher_evidence (voucher_id, seq_no, evidence_id)
-                VALUES (?, ?, ?)
                 """;
         String insertRefundSql = """
                 INSERT INTO refund_order (
                     id, version, owner_id, merchant_id, order_id, payment_id, after_sales_id,
-                    amount_cents, state, provider_refund_no, provider_claim_bidx, wx_out_refund_no,
+                    amount_cents, state, provider_refund_no, provider_claim_key, wx_out_refund_no,
                     confirmed_at, requested_by, authorized_by, authorized_at, provider_refunded_at,
                     settlement_channel, provider_status, created_at, updated_at
                 ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """;
-        String insertClaimSql = """
-                INSERT INTO unique_claim (claim_namespace, claim_key, owner_id, created_at)
-                VALUES (?, ?, ?, ?)
                 """;
 
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
             try (PreparedStatement payPs = conn.prepareStatement(insertPaySql);
                     PreparedStatement vchPs = conn.prepareStatement(insertVoucherSql);
-                    PreparedStatement evPs = conn.prepareStatement(insertEvidenceSql);
-                    PreparedStatement refPs = conn.prepareStatement(insertRefundSql);
-                    PreparedStatement clmPs = conn.prepareStatement(insertClaimSql)) {
+                    PreparedStatement refPs = conn.prepareStatement(insertRefundSql)) {
                 PaymentOrderState[] payStates = PaymentOrderState.values();
                 PaymentVoucherState[] vchStates = PaymentVoucherState.values();
                 RefundOrderState[] refStates = RefundOrderState.values();
@@ -229,8 +221,6 @@ public final class PaymentMysqlTestFixtures {
                     PaymentOrderState state = payStates[(idx + (idx / 6)) % payStates.length];
                     PaymentChannel channel = (idx % 2 == 0) ? PaymentChannel.WECHAT : PaymentChannel.BANK;
                     String payeeRef = "PAYEE_" + merchantId.toUpperCase(Locale.ROOT);
-                    var payeeEnc = crypto.encryptWithBlindIndex(
-                            "payment_order", payId, "payee_ref_enc", BlindIndexScope.PAYEE_REF, payeeRef);
                     long amountCents = 10_000L + (idx * 100L);
                     boolean inWindow = (idx % 3 != 0);
                     Instant createdAt = inWindow
@@ -239,12 +229,10 @@ public final class PaymentMysqlTestFixtures {
                     Instant paidAt = state.isPaid() ? createdAt.plus(5, ChronoUnit.MINUTES) : null;
                     long refundedCents = state.isPaid() ? ((idx % 4) * 500L) : 0L;
                     String tradeNo = state.isPaid() ? "HC_TX_" + payId : null;
-                    String claimBidx = tradeNo == null
+                    String claimKey = tradeNo == null
                             ? null
-                            : crypto.blindIndex(
-                                    BlindIndexScope.PROVIDER_CLAIM,
-                                    channel.name() + ":" + BlindIndexScope.PAYEE_REF.normalize(payeeRef)
-                                            + ":" + tradeNo);
+                            : MyBatisPaymentOrderRelationalRepository.computeProviderClaimKey(
+                                    channel, payeeRef, tradeNo);
                     String wxOutNo = channel.isWechat() ? "wx_out_" + payId : null;
 
                     payPs.setString(1, payId);
@@ -252,17 +240,16 @@ public final class PaymentMysqlTestFixtures {
                     payPs.setString(3, merchantId);
                     payPs.setString(4, orderId);
                     payPs.setString(5, channel.name());
-                    payPs.setString(6, payeeEnc.ciphertext());
-                    payPs.setString(7, payeeEnc.blindIndex());
-                    payPs.setLong(8, amountCents);
-                    payPs.setLong(9, refundedCents);
-                    payPs.setString(10, state.name());
-                    payPs.setString(11, tradeNo);
-                    payPs.setString(12, claimBidx);
-                    payPs.setString(13, wxOutNo);
-                    payPs.setObject(14, paidAt == null ? null : utc(paidAt));
+                    payPs.setString(6, payeeRef);
+                    payPs.setLong(7, amountCents);
+                    payPs.setLong(8, refundedCents);
+                    payPs.setString(9, state.name());
+                    payPs.setString(10, tradeNo);
+                    payPs.setString(11, claimKey);
+                    payPs.setString(12, wxOutNo);
+                    payPs.setObject(13, paidAt == null ? null : utc(paidAt));
+                    payPs.setObject(14, utc(createdAt));
                     payPs.setObject(15, utc(createdAt));
-                    payPs.setObject(16, utc(createdAt));
                     payPs.addBatch();
 
                     if (state.isPaid()
@@ -282,34 +269,19 @@ public final class PaymentMysqlTestFixtures {
                     if (idx <= 120) {
                         String voucherId = String.format("vch_hc_%04d", idx);
                         PaymentVoucherState vchState = vchStates[(idx + (idx / 6)) % vchStates.length];
-                        String noteEnc = crypto.encryptField(
-                                "payment_voucher", voucherId, "payer_note_enc", "高基数种子附言-" + idx);
                         String bankRef = vchState.isSubmitted() ? null : "HC_BANK_REF_" + idx;
-                        var bankRefEnc = bankRef == null
-                                ? null
-                                : crypto.encryptWithBlindIndex(
-                                        "payment_voucher",
-                                        voucherId,
-                                        "bank_reference_enc",
-                                        BlindIndexScope.BANK_REFERENCE,
-                                        bankRef);
                         vchPs.setString(1, voucherId);
                         vchPs.setString(2, ownerId);
                         vchPs.setString(3, merchantId);
                         vchPs.setString(4, payId);
-                        vchPs.setString(5, noteEnc);
-                        vchPs.setString(6, vchState.name());
-                        vchPs.setString(7, vchState.isSubmitted() ? null : "fin_reviewer_01");
-                        vchPs.setString(8, bankRefEnc == null ? null : bankRefEnc.ciphertext());
-                        vchPs.setString(9, bankRefEnc == null ? null : bankRefEnc.blindIndex());
+                        vchPs.setString(5, "[\"ev_hc_" + idx + "_1\"]");
+                        vchPs.setString(6, "高基数种子附言-" + idx);
+                        vchPs.setString(7, vchState.name());
+                        vchPs.setString(8, vchState.isSubmitted() ? null : "fin_reviewer_01");
+                        vchPs.setString(9, bankRef);
                         vchPs.setObject(10, utc(createdAt));
                         vchPs.setObject(11, utc(createdAt));
                         vchPs.addBatch();
-
-                        evPs.setString(1, voucherId);
-                        evPs.setInt(2, 1);
-                        evPs.setString(3, "ev_hc_" + idx + "_1");
-                        evPs.addBatch();
                     }
 
                     if (idx <= 180) {
@@ -318,10 +290,10 @@ public final class PaymentMysqlTestFixtures {
                         long refAmount = 1_000L + (idx * 10L);
                         Instant confirmedAt = refState.isSucceeded() ? createdAt.plus(10, ChronoUnit.MINUTES) : null;
                         String provRefNo = refState.isSucceeded() ? "HC_REF_TX_" + idx : null;
-                        String refClaimBidx = provRefNo == null
+                        String refClaimKey = provRefNo == null
                                 ? null
-                                : crypto.blindIndex(
-                                        BlindIndexScope.PROVIDER_CLAIM, "REFUND:WECHAT:" + provRefNo);
+                                : MyBatisRefundOrderRelationalRepository.computeProviderClaimKey(
+                                        PaymentChannel.WECHAT, payeeRef, provRefNo);
                         String wxOutRefNo = refState.isRequested() ? null : "wx_ref_hc_" + idx;
 
                         refPs.setString(1, refundId);
@@ -333,7 +305,7 @@ public final class PaymentMysqlTestFixtures {
                         refPs.setLong(7, refAmount);
                         refPs.setString(8, refState.name());
                         refPs.setString(9, provRefNo);
-                        refPs.setString(10, refClaimBidx);
+                        refPs.setString(10, refClaimKey);
                         refPs.setString(11, wxOutRefNo);
                         refPs.setObject(12, confirmedAt == null ? null : utc(confirmedAt));
                         refPs.setString(13, "maker_01");
@@ -358,20 +330,10 @@ public final class PaymentMysqlTestFixtures {
                             }
                         }
                     }
-
-                    if (idx <= 80) {
-                        clmPs.setString(1, "hcScope_" + ((idx - 1) % 4));
-                        clmPs.setString(2, String.format("hc_key_%04d", idx));
-                        clmPs.setString(3, "owner_hc_" + ((idx - 1) % 8));
-                        clmPs.setObject(4, utc(createdAt));
-                        clmPs.addBatch();
-                    }
                 }
                 payPs.executeBatch();
                 vchPs.executeBatch();
-                evPs.executeBatch();
                 refPs.executeBatch();
-                clmPs.executeBatch();
                 conn.commit();
             } catch (SQLException ex) {
                 conn.rollback();
@@ -395,9 +357,7 @@ public final class PaymentMysqlTestFixtures {
         List<String> tables = List.of(
                 "payment_order",
                 "payment_voucher",
-                "payment_voucher_evidence",
-                "refund_order",
-                "unique_claim");
+                "refund_order");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {
                 stmt.execute("ANALYZE TABLE " + table);
@@ -505,19 +465,16 @@ public final class PaymentMysqlTestFixtures {
             DataSource dataSource, FieldCryptoSupport crypto, int count, LocalDateTime baseUtc)
             throws SQLException {
         String sql = """
-                INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at)
-                VALUES (?, 0, ?, ?, 'hash', 1, ?, ?)
+                INSERT INTO user_account (id, version, login, password_hash, enabled, created_at, updated_at)
+                VALUES (?, 0, ?, 'hash', 1, ?, ?)
                 """;
         try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             for (int idx = 1; idx <= count; idx++) {
                 String uid = String.format("usr_pay_%02d", idx);
-                var enc = crypto.encryptWithBlindIndex(
-                        "user_account", uid, "login_enc", BlindIndexScope.LOGIN, "pay_user_" + idx + "@yifulu.cn");
                 ps.setString(1, uid);
-                ps.setString(2, enc.ciphertext());
-                ps.setString(3, enc.blindIndex());
+                ps.setString(2, "pay_user_" + idx + "@yifulu.cn");
+                ps.setObject(3, baseUtc);
                 ps.setObject(4, baseUtc);
-                ps.setObject(5, baseUtc);
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -529,26 +486,21 @@ public final class PaymentMysqlTestFixtures {
             throws SQLException {
         String sql = """
                 INSERT INTO merchant (
-                    id, version, owner_id, legal_name_enc, qualification_ref_enc,
-                    state, reason, payee_ref_enc, payee_ref_bidx, seller_type, created_at, updated_at
-                ) VALUES (?, 0, ?, ?, ?, 'ACTIVE', '', ?, ?, 'SELF_OPERATED', ?, ?)
+                    id, version, owner_id, legal_name, qualification_ref, categories_json,
+                    state, reason, payee_ref, seller_type, created_at, updated_at
+                ) VALUES (?, 0, ?, ?, ?, '["GENERAL"]', 'ACTIVE', '', ?, 'SELF_OPERATED', ?, ?)
                 """;
         try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             for (int idx = 1; idx <= count; idx++) {
                 String mid = String.format("mch_pay_%02d", idx);
                 String ownerId = String.format("usr_pay_%02d", idx);
-                String legalEnc = crypto.encryptField("merchant", mid, "legal_name_enc", "易富路自营主体" + idx);
-                String qualEnc = crypto.encryptField("merchant", mid, "qualification_ref_enc", "QUAL-" + idx);
-                var payeeEnc = crypto.encryptWithBlindIndex(
-                        "merchant", mid, "payee_ref_enc", BlindIndexScope.PAYEE_REF, "PAYEE_" + mid);
                 ps.setString(1, mid);
                 ps.setString(2, ownerId);
-                ps.setString(3, legalEnc);
-                ps.setString(4, qualEnc);
-                ps.setString(5, payeeEnc.ciphertext());
-                ps.setString(6, payeeEnc.blindIndex());
+                ps.setString(3, "易富路自营主体" + idx);
+                ps.setString(4, "QUAL-" + idx);
+                ps.setString(5, "PAYEE_" + mid);
+                ps.setObject(6, baseUtc);
                 ps.setObject(7, baseUtc);
-                ps.setObject(8, baseUtc);
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -565,12 +517,12 @@ public final class PaymentMysqlTestFixtures {
             throws SQLException {
         String sql = """
                 INSERT INTO trade_order (
-                    id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+                    id, version, owner_id, merchant_id, scene, seller_type,
                     goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                    delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                    payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                    delivery_method, receiver, phone_enc, phone_bidx, address,
+                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
                 ) VALUES (
-                    ?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED', NULL,
+                    ?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED',
                     10000, 0, 10000, 0, 0,
                     'SHIP', ?, ?, ?, ?,
                     ?, 'ACTIVE', 'PAID', ?, ?, ?, ?
@@ -584,20 +536,16 @@ public final class PaymentMysqlTestFixtures {
                         : String.format("ord_hc_%04d", idx - 40);
                 String ownerId = String.format("usr_pay_%02d", ((idx - 1) % userCount) + 1);
                 String merchantId = String.format("mch_pay_%02d", ((idx - 1) % merchantCount) + 1);
-                String receiverEnc = crypto.encryptField("trade_order", orderId, "receiver_enc", "收货人" + idx);
                 var phoneEnc = crypto.encryptWithBlindIndex(
                         "trade_order", orderId, "phone_enc", BlindIndexScope.PHONE, "1380000" + (1000 + idx));
-                String addressEnc = crypto.encryptField("trade_order", orderId, "address_enc", "义乌商贸城" + idx);
-                String payeeEnc = crypto.encryptField(
-                        "trade_order", orderId, "payee_ref_enc", "PAYEE_" + merchantId.toUpperCase(Locale.ROOT));
                 ps.setString(1, orderId);
                 ps.setString(2, ownerId);
                 ps.setString(3, merchantId);
-                ps.setString(4, receiverEnc);
+                ps.setString(4, "收货人" + idx);
                 ps.setString(5, phoneEnc.ciphertext());
                 ps.setString(6, phoneEnc.blindIndex());
-                ps.setString(7, addressEnc);
-                ps.setString(8, payeeEnc);
+                ps.setString(7, "义乌商贸城" + idx);
+                ps.setString(8, "PAYEE_" + merchantId.toUpperCase(Locale.ROOT));
                 ps.setObject(9, baseUtc);
                 ps.setObject(10, baseUtc);
                 ps.setObject(11, expiresUtc);

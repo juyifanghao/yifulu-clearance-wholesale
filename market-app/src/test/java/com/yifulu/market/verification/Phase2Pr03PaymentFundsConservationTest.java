@@ -56,7 +56,6 @@ class Phase2Pr03PaymentFundsConservationTest {
         String openId = "wx_open_" + suffix;
         f.db.transact(tx -> {
             var u = tx.get(UserAccount.class, reg.userId());
-            tx.claim("wechatOpenId", f.s.security.hash(openId), u.id());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), openId, Set.of(), true),
                     u.version());
             return null;

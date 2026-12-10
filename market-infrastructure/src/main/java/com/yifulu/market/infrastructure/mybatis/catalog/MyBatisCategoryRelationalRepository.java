@@ -3,25 +3,23 @@ package com.yifulu.market.infrastructure.mybatis.catalog;
 import com.yifulu.market.domain.catalog.adapter.repository.CategoryRelationalRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.CategoryMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.CategoryRow;
-import com.yifulu.market.infrastructure.mybatis.catalog.row.CategorySceneRow;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.ibatis.exceptions.PersistenceException;
 import org.apache.ibatis.session.SqlSession;
 
-/** 受控商品类目关系型 MyBatis 仓储实现。 */
+/** 受控商品类目关系型 MyBatis 仓储实现（适用场景内聚在 {@code scenes_json}）。 */
 public final class MyBatisCategoryRelationalRepository implements CategoryRelationalRepository {
     private final CategoryMapper mapper;
 
@@ -34,11 +32,7 @@ public final class MyBatisCategoryRelationalRepository implements CategoryRelati
     public Optional<Category> findByCode(String code) {
         String normalizedCode = Checks.text(code, "CATEGORY_CODE", 40);
         CategoryRow row = mapper.selectByCode(normalizedCode);
-        if (row == null) {
-            return Optional.empty();
-        }
-        List<CategorySceneRow> sceneRows = mapper.selectScenesByCategoryCode(row.code());
-        return Optional.of(toDomain(row, extractScenes(sceneRows)));
+        return row == null ? Optional.empty() : Optional.of(toDomain(row));
     }
 
     @Override
@@ -47,13 +41,9 @@ public final class MyBatisCategoryRelationalRepository implements CategoryRelati
         if (rows.isEmpty()) {
             return List.of();
         }
-        List<String> codes = rows.stream().map(CategoryRow::code).toList();
-        List<CategorySceneRow> allSceneRows = mapper.selectScenesByCategoryCodes(codes);
-        Map<String, Set<MarketScene>> scenesByCode = groupScenesByCategory(allSceneRows);
         var result = new ArrayList<Category>(rows.size());
         for (CategoryRow row : rows) {
-            Set<MarketScene> scenes = scenesByCode.getOrDefault(row.code(), Set.of());
-            result.add(toDomain(row, scenes));
+            result.add(toDomain(row));
         }
         return List.copyOf(result);
     }
@@ -68,18 +58,18 @@ public final class MyBatisCategoryRelationalRepository implements CategoryRelati
         if (category.version() != expectedVersion + 1) {
             throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
         }
+        String scenesJson = encodeScenes(category.scenes());
         int updated = mapper.updateCategoryOptimistic(
                 category.code(),
                 category.name(),
                 category.parentCode(),
+                scenesJson,
                 category.sortOrder(),
                 UtcDateTimeCodec.toTinyInt(category.enabled()),
                 expectedVersion);
         if (updated == 0) {
             throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
         }
-        mapper.deleteScenesByCategoryCode(category.code());
-        mapper.insertCategoryScenes(toSceneRows(category.code(), category.scenes()));
         return new Category(
                 category.id(),
                 expectedVersion + 1,
@@ -101,9 +91,9 @@ public final class MyBatisCategoryRelationalRepository implements CategoryRelati
                     0L,
                     category.name(),
                     category.parentCode(),
+                    encodeScenes(category.scenes()),
                     category.sortOrder(),
                     UtcDateTimeCodec.toTinyInt(category.enabled()));
-            mapper.insertCategoryScenes(toSceneRows(category.code(), category.scenes()));
             return category;
         } catch (PersistenceException ex) {
             if (UtcDateTimeCodec.isIntegrityConstraintViolation(ex)) {
@@ -113,33 +103,8 @@ public final class MyBatisCategoryRelationalRepository implements CategoryRelati
         }
     }
 
-    private static List<CategorySceneRow> toSceneRows(String code, Set<MarketScene> scenes) {
-        return scenes.stream()
-                .sorted(Comparator.comparing(Enum::name))
-                .map(scene -> new CategorySceneRow(code, scene.name()))
-                .toList();
-    }
-
-    private static Set<MarketScene> extractScenes(List<CategorySceneRow> rows) {
-        var scenes = EnumSet.noneOf(MarketScene.class);
-        for (CategorySceneRow row : rows) {
-            scenes.add(MarketScene.parse(row.scene()));
-        }
-        return Set.copyOf(scenes);
-    }
-
-    private static Map<String, Set<MarketScene>> groupScenesByCategory(List<CategorySceneRow> rows) {
-        var grouped = new LinkedHashMap<String, EnumSet<MarketScene>>();
-        for (CategorySceneRow row : rows) {
-            grouped.computeIfAbsent(row.categoryCode(), ignored -> EnumSet.noneOf(MarketScene.class))
-                    .add(MarketScene.parse(row.scene()));
-        }
-        var result = new LinkedHashMap<String, Set<MarketScene>>(grouped.size());
-        grouped.forEach((code, sceneSet) -> result.put(code, Set.copyOf(sceneSet)));
-        return result;
-    }
-
-    private static Category toDomain(CategoryRow row, Set<MarketScene> scenes) {
+    public static Category toDomain(CategoryRow row) {
+        Set<MarketScene> scenes = decodeScenes(row.scenesJson());
         return new Category(
                 row.code(),
                 row.version(),
@@ -149,5 +114,19 @@ public final class MyBatisCategoryRelationalRepository implements CategoryRelati
                 scenes,
                 row.sortOrder(),
                 row.enabled());
+    }
+
+    private static String encodeScenes(Set<MarketScene> scenes) {
+        Set<String> names = scenes.stream().map(Enum::name).collect(Collectors.toSet());
+        return MyBatisJson.writeStringSet(names);
+    }
+
+    private static Set<MarketScene> decodeScenes(String scenesJson) {
+        Set<String> raw = MyBatisJson.readStringSet(scenesJson);
+        var scenes = EnumSet.noneOf(MarketScene.class);
+        for (String name : raw) {
+            scenes.add(MarketScene.parse(name));
+        }
+        return Set.copyOf(scenes);
     }
 }

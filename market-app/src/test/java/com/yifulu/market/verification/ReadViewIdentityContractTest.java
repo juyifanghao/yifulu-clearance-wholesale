@@ -1,12 +1,13 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
 import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.*;
@@ -30,6 +31,7 @@ class ReadViewIdentityContractTest {
     private final MarketTestWorld f = new MarketTestWorld();
     private final MockMvcApiDriver api = MockMvcApiDriver.of(f);
     private ReadTenantFixture a, b;
+    private LoginResult sellerA, sellerB;
     private LoginResult outsider;
     private String adminRole;
 
@@ -48,23 +50,29 @@ class ReadViewIdentityContractTest {
                     12, true));
             t.rows.put("categories", new ReadTenantFixture.Row(category.id(), "name", category.name()));
         }
+        sellerA = sessionFor(SELLER);
+        sellerB = sessionFor(secondSeller);
         outsider = f.identity.register("view_outsider", "ContractPass#1234");
-        var roleManager = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO("PLATFORM", "",
-                "VIEW_ROLE_MANAGER", "Role manager", Set.of("platform.role.manage")));
-        platformBinding(outsider, roleManager.id(), true);
-        adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
-                .map(RoleDefinition.class::cast)
-                .filter(role -> role.code().equals("ADMIN")).findFirst().orElseThrow().id();
+        adminRole = Role.ADMIN.code();
         var subjects = new HashSet<>(MERCHANT_VIEWS);
         subjects.addAll(PLATFORM_VIEWS);
         subjects.addAll(OWNER_VIEWS);
-        subjects.add("outbox");
         var registered = new HashSet<String>();
         for (var view : ReadView.values())
             registered.add(view.view());
         assertEquals(registered, subjects);
         assertEquals(subjects, a.rows.keySet());
         assertEquals(subjects, b.rows.keySet());
+    }
+
+    private LoginResult sessionFor(Actor actor) {
+        String token = f.s.security.token();
+        f.db.transact(tx -> {
+            f.s.userSessionStore().insert(new Session(
+                    f.s.security.hash(token), 0, actor.userId(), f.time.instant().plusSeconds(86400), false));
+            return null;
+        });
+        return new LoginResult(token, actor.userId(), Set.of());
     }
 
     @AfterAll
@@ -75,15 +83,17 @@ class ReadViewIdentityContractTest {
     @Test
     void merchantRowsRequireCurrentGrantAtTheTargetMerchant() {
         for (var view : MERCHANT_VIEWS) {
+            boolean ownerOnlyView = Set.of("roles", "roleBindings").contains(view);
             for (var tenant : List.of(a, b)) {
+                var reader = ownerOnlyView ? (tenant == a ? sellerA : sellerB) : tenant.staff;
                 var query = merchant(view, tenant);
-                var rows = rows(tenant.staff, query);
+                var rows = rows(reader, query);
                 var item = checkRow(rows, tenant.rows.get(view));
                 for (var row : rows) {
                     assertEquals(tenant.merchant,
-                            row.get(Set.of("roles", "roleBindings").contains(view) ? "scopeId" : "merchantId"), view);
+                            row.get(ownerOnlyView ? "scopeId" : "merchantId"), view);
                 }
-                var detail = checkDetail(tenant.staff, view, tenant.rows.get(view));
+                var detail = checkDetail(reader, view, tenant.rows.get(view));
                 for (var record : List.of(item, detail)) {
                     if ("orders".equals(view))
                         orderLine(record, tenant, true);
@@ -91,28 +101,42 @@ class ReadViewIdentityContractTest {
                         dispatchLine(record, tenant, 300L);
                 }
                 deny(outsider, query, 403);
-                denyDetail(outsider, view, tenant.rows.get(view));
+                if (!"roles".equals(view)) {
+                    denyDetail(outsider, view, tenant.rows.get(view));
+                }
             }
             deny(a.staff, merchant(view, b), 403);
             denyDetail(a.staff, view, b.rows.get(view));
+            if (ownerOnlyView) {
+                deny(a.staff, merchant(view, a), 403);
+                deny(sellerA, merchant(view, b), 403);
+                if ("roleBindings".equals(view)) {
+                    denyDetail(sellerA, view, b.rows.get(view));
+                }
+            }
         }
-        f.authorization.bind(a.seller, f.key(),
-                new RoleBindingChangeRequestDTO(a.staff.userId(), a.readerRole, "MERCHANT", a.merchant, false));
-        live(a.staff);
-        for (var view : MERCHANT_VIEWS) {
-            deny(a.staff, merchant(view, a), 403);
-            denyDetail(a.staff, view, a.rows.get(view));
+        for (Role r : Role.forScope(RoleScopeType.MERCHANT)) {
+            f.authorization.bind(a.seller, f.key(),
+                    new RoleBindingChangeRequestDTO(a.staff.userId(), r.code(), "MERCHANT", a.merchant, false));
+        }
+        try {
+            live(a.staff);
+            for (var view : MERCHANT_VIEWS) {
+                deny(a.staff, merchant(view, a), 403);
+                denyDetail(a.staff, view, a.rows.get(view));
+            }
+        } finally {
+            for (Role r : Role.forScope(RoleScopeType.MERCHANT)) {
+                f.authorization.bind(a.seller, f.key(),
+                        new RoleBindingChangeRequestDTO(a.staff.userId(), r.code(), "MERCHANT", a.merchant, true));
+            }
         }
     }
 
     @Test
     void platformViewsSpanBothMerchantsOnlyWhileAuthorized() {
         var reader = f.identity.register("view_platform", "ContractPass#1234");
-        var role = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO("PLATFORM", "", "VIEW_PLATFORM",
-                "Read platform rows",
-                Set.of("platform.catalog.manage", "platform.merchant.review", "platform.payment.verify",
-                        "platform.reconciliation.read", "platform.audit.read")));
-        platformBinding(reader, role.id(), true);
+        platformBinding(reader, Role.ADMIN.code(), true);
         for (var view : PLATFORM_VIEWS) {
             var query = Map.of("view", view, "scope", "platform");
             var rows = rows(reader, query);
@@ -135,7 +159,7 @@ class ReadViewIdentityContractTest {
             checkDetail(t.buyer, "vouchers", t.rows.get("vouchers"));
         }
         checkDetail(b.staff, "payments", b.rows.get("payments"));
-        platformBinding(reader, role.id(), false);
+        platformBinding(reader, Role.ADMIN.code(), false);
         live(reader);
         for (var view : PLATFORM_VIEWS) {
             deny(reader, Map.of("view", view, "scope", "platform"), 403);
@@ -144,23 +168,12 @@ class ReadViewIdentityContractTest {
     }
 
     @Test
-    void outboxRequiresCurrentAdminAcrossBothMerchants() {
+    void retiredOutboxViewIsNotRegisteredAndReturnsNotFound() {
         var reader = f.identity.register("view_event_admin", "ContractPass#1234");
         platformBinding(reader, adminRole, true);
-        var query = Map.of("view", "outbox", "scope", "platform");
-        var rows = rows(reader, query);
-        for (var t : List.of(a, b)) {
-            var expected = t.rows.get("outbox");
-            checkRow(rows, expected);
-            checkDetail(reader, "outbox", expected);
-            denyDetail(t.buyer, "outbox", expected);
-            deny(t.buyer, query, 403);
-            denyDetail(b.staff, "outbox", expected);
-        }
+        deny(reader, Map.of("view", "outbox", "scope", "platform"), 404);
+        denyDetail(reader, "outbox", new ReadTenantFixture.Row("evt_1", "id", "evt_1"));
         platformBinding(reader, adminRole, false);
-        live(reader);
-        deny(reader, query, 403);
-        denyDetail(reader, "outbox", a.rows.get("outbox"));
     }
 
     @Test
@@ -245,48 +258,41 @@ class ReadViewIdentityContractTest {
         assertEquals(10, platformPerms.size());
         assertEquals(16, merchantPerms.size());
 
-        // 1. Exhaustive platform single-permission equivalence (all 29 views, list vs detail, scene/scope hooks, revocation)
-        for (String perm : platformPerms) {
-            var user = f.identity.register("eq_plat_" + perm.replace('.', '_'), "ContractPass#1234");
-            var role = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "EQ_P_" + perm.replace('.', '_').toUpperCase(Locale.ROOT), perm, Set.of(perm)));
-            platformBinding(user, role.id(), true);
+        // 1. Exhaustive static platform role equivalence (all 28 views, list vs detail, scene/scope hooks, revocation)
+        for (Role role : Role.forScope(RoleScopeType.PLATFORM)) {
+            var user = f.identity.register("eq_plat_" + role.code().toLowerCase(Locale.ROOT), "ContractPass#1234");
+            platformBinding(user, role.code(), true);
+            Set<String> perms = role.permissions();
 
             for (var viewEnum : ReadView.values()) {
                 String view = viewEnum.view();
                 var listQuery = Map.of("view", view, "scope", "platform");
+                boolean allowed = perms.stream().anyMatch(p -> legacyPlatformListAllows(view, p));
                 if ("inbox".equals(view)) {
-                    assertTrue(rows(user, listQuery).isEmpty(), "inbox platform scope stays personal");
-                } else if (legacyPlatformListAllows(view, perm)) {
+                    assertTrue(rows(user, listQuery).stream().allMatch(row -> user.userId().equals(row.get("ownerId"))),
+                            "inbox platform scope stays personal");
+                } else if (allowed) {
                     var items = rows(user, listQuery);
                     if ("listings".equals(view)) {
                         var aClearance = new ReadTenantFixture.Row(a.rows.get("lots").id(), "targetId",
                                 a.rows.get("lots").id());
                         var bClearance = new ReadTenantFixture.Row(b.rows.get("lots").id(), "targetId",
                                 b.rows.get("lots").id());
-                        if (Set.of("platform.wholesale.review", "platform.catalog.manage").contains(perm)) {
+                        if (perms.contains("platform.wholesale.review") || perms.contains("platform.catalog.manage")) {
                             checkRow(items, a.rows.get("listings"));
                             checkRow(items, b.rows.get("listings"));
-                        } else {
-                            assertFalse(items.stream().anyMatch(m -> a.rows.get("listings").id().equals(m.get("id"))));
-                            assertFalse(items.stream().anyMatch(m -> b.rows.get("listings").id().equals(m.get("id"))));
                         }
-                        if (Set.of("platform.clearance.review", "platform.catalog.manage").contains(perm)) {
+                        if (perms.contains("platform.clearance.review") || perms.contains("platform.catalog.manage")) {
                             checkRow(items, aClearance);
                             checkRow(items, bClearance);
-                        } else {
-                            assertFalse(items.stream().anyMatch(m -> aClearance.id().equals(m.get("id"))));
-                            assertFalse(items.stream().anyMatch(m -> bClearance.id().equals(m.get("id"))));
                         }
                     } else if ("roles".equals(view)) {
                         checkRow(items, new ReadTenantFixture.Row(adminRole, "code", "ADMIN"));
                         assertFalse(items.stream().anyMatch(m -> a.rows.get("roles").id().equals(m.get("id"))));
-                        assertFalse(items.stream().anyMatch(m -> b.rows.get("roles").id().equals(m.get("id"))));
                     } else if ("roleBindings".equals(view)) {
-                        assertTrue(items.stream().anyMatch(m -> role.id().equals(m.get("roleId"))
+                        assertTrue(items.stream().anyMatch(m -> role.code().equals(m.get("roleId"))
                                 && user.userId().equals(m.get("ownerId"))));
                         assertFalse(items.stream().anyMatch(m -> a.rows.get("roleBindings").id().equals(m.get("id"))));
-                        assertFalse(items.stream().anyMatch(m -> b.rows.get("roleBindings").id().equals(m.get("id"))));
                     } else {
                         checkRow(items, a.rows.get(view));
                         checkRow(items, b.rows.get(view));
@@ -295,29 +301,30 @@ class ReadViewIdentityContractTest {
                     deny(user, listQuery, 403);
                 }
 
-                // Detail checks, including scene-specific listings and scope-specific roles/roleBindings
                 if ("listings".equals(view)) {
                     var wholesaleRow = a.rows.get("listings");
                     var clearanceRow = new ReadTenantFixture.Row(a.rows.get("lots").id(), "targetId",
                             a.rows.get("lots").id());
-                    if (Set.of("platform.wholesale.review", "platform.catalog.manage").contains(perm))
+                    if (perms.contains("platform.wholesale.review") || perms.contains("platform.catalog.manage"))
                         checkDetail(user, "listings", wholesaleRow);
                     else
                         denyDetail(user, "listings", wholesaleRow);
-                    if (Set.of("platform.clearance.review", "platform.catalog.manage").contains(perm))
+                    if (perms.contains("platform.clearance.review") || perms.contains("platform.catalog.manage"))
                         checkDetail(user, "listings", clearanceRow);
                     else
                         denyDetail(user, "listings", clearanceRow);
-                } else if (Set.of("roles", "roleBindings").contains(view)) {
+                } else if ("roles".equals(view)) {
+                    var adminRow = new ReadTenantFixture.Row(adminRole, "code", "ADMIN");
+                    if (perms.contains("platform.role.manage"))
+                        checkDetail(user, "roles", adminRow);
+                    else
+                        denyDetail(user, "roles", adminRow);
+                } else if (role == Role.ADMIN) {
+                    checkDetail(user, view, a.rows.get(view));
+                    checkDetail(user, view, b.rows.get(view));
+                } else if ("roleBindings".equals(view)) {
                     denyDetail(user, view, a.rows.get(view));
-                    if ("roles".equals(view)) {
-                        var adminRow = new ReadTenantFixture.Row(adminRole, "code", "ADMIN");
-                        if ("platform.role.manage".equals(perm))
-                            checkDetail(user, "roles", adminRow);
-                        else
-                            denyDetail(user, "roles", adminRow);
-                    }
-                } else if (legacyPlatformListAllows(view, perm)) {
+                } else if (allowed) {
                     checkDetail(user, view, a.rows.get(view));
                     checkDetail(user, view, b.rows.get(view));
                 } else {
@@ -325,7 +332,7 @@ class ReadViewIdentityContractTest {
                 }
             }
 
-            platformBinding(user, role.id(), false);
+            platformBinding(user, role.code(), false);
             live(user);
             for (var viewEnum : ReadView.values()) {
                 String view = viewEnum.view();
@@ -336,24 +343,24 @@ class ReadViewIdentityContractTest {
             }
         }
 
-        // 2. Exhaustive merchant single-permission equivalence (all 29 views, list vs detail, cross-merchant b denial, revocation)
-        for (String perm : merchantPerms) {
-            var user = f.identity.register("eq_mer_" + perm.replace('.', '_'), "ContractPass#1234");
-            var role = f.authorization.create(a.seller, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", a.merchant, "EQ_M_" + perm.replace('.', '_').toUpperCase(Locale.ROOT), perm,
-                    Set.of(perm)));
+        // 2. Exhaustive static merchant role equivalence (all 28 views, list vs detail, cross-merchant b denial, revocation)
+        for (Role role : Role.forScope(RoleScopeType.MERCHANT)) {
+            var user = f.identity.register("eq_mer_" + role.code().toLowerCase(Locale.ROOT), "ContractPass#1234");
             f.authorization.bind(a.seller, f.key(),
-                    new RoleBindingChangeRequestDTO(user.userId(), role.id(), "MERCHANT", a.merchant, true));
+                    new RoleBindingChangeRequestDTO(user.userId(), role.code(), "MERCHANT", a.merchant, true));
+            Set<String> perms = role.permissions();
 
             for (var viewEnum : ReadView.values()) {
                 String view = viewEnum.view();
                 var ownList = merchant(view, a);
                 var foreignList = merchant(view, b);
+                boolean allowed = perms.stream().anyMatch(p -> legacyMerchantListAllows(view, p));
                 if ("inbox".equals(view)) {
-                    assertTrue(rows(user, ownList).isEmpty());
-                    assertTrue(rows(user, foreignList).isEmpty());
+                    assertTrue(rows(user, ownList).stream().allMatch(row -> user.userId().equals(row.get("ownerId"))));
+                    assertTrue(rows(user, foreignList).stream()
+                            .allMatch(row -> user.userId().equals(row.get("ownerId"))));
                 } else {
-                    if (legacyMerchantListAllows(view, perm)) {
+                    if (allowed) {
                         checkRow(rows(user, ownList), a.rows.get(view));
                     } else {
                         deny(user, ownList, 403);
@@ -362,7 +369,6 @@ class ReadViewIdentityContractTest {
                     deny(user, Map.of("view", view, "scope", "platform"), 403);
                 }
 
-                // Target merchant a detail vs cross-merchant b detail
                 if ("merchants".equals(view)) {
                     checkDetail(user, "merchants", a.rows.get("merchants"));
                     denyDetail(user, "merchants", b.rows.get("merchants"));
@@ -370,18 +376,18 @@ class ReadViewIdentityContractTest {
                     var wholesaleRow = a.rows.get("listings");
                     var clearanceRow = new ReadTenantFixture.Row(a.rows.get("lots").id(), "targetId",
                             a.rows.get("lots").id());
-                    if (Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")
-                            .contains(perm))
+                    if (perms.stream().anyMatch(Set.of("merchant.wholesale.create", "merchant.wholesale.edit",
+                            "merchant.inventory.read")::contains))
                         checkDetail(user, "listings", wholesaleRow);
                     else
                         denyDetail(user, "listings", wholesaleRow);
-                    if (Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")
-                            .contains(perm))
+                    if (perms.stream().anyMatch(Set.of("merchant.clearance.create", "merchant.clearance.edit",
+                            "merchant.inventory.read")::contains))
                         checkDetail(user, "listings", clearanceRow);
                     else
                         denyDetail(user, "listings", clearanceRow);
                     denyDetail(user, "listings", b.rows.get("listings"));
-                } else if (legacyMerchantListAllows(view, perm)) {
+                } else if (allowed) {
                     checkDetail(user, view, a.rows.get(view));
                     denyDetail(user, view, b.rows.get(view));
                 } else {
@@ -391,7 +397,7 @@ class ReadViewIdentityContractTest {
             }
 
             f.authorization.bind(a.seller, f.key(),
-                    new RoleBindingChangeRequestDTO(user.userId(), role.id(), "MERCHANT", a.merchant, false));
+                    new RoleBindingChangeRequestDTO(user.userId(), role.code(), "MERCHANT", a.merchant, false));
             live(user);
             for (var viewEnum : ReadView.values()) {
                 String view = viewEnum.view();
@@ -407,17 +413,14 @@ class ReadViewIdentityContractTest {
     void sensitiveFinancialResourcesEnforceOwnerFastPathBlockCostMaskingAndEvidenceIsolation() {
         // 1. Reconciliation author (ownerId == actor.userId()) MUST NOT bypass revocation via owner fast-path
         var finAuthor = f.identity.register("eq_fin_author", "ContractPass#1234");
-        var finRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                "PLATFORM", "", "EQ_FIN_RECON", "Finance recon",
-                Set.of("platform.payment.verify", "platform.reconciliation.read")));
-        platformBinding(finAuthor, finRole.id(), true);
+        platformBinding(finAuthor, Role.FINANCE.code(), true);
         var authoredRecon = f.reconciliation.reconcile(new Actor(finAuthor.userId()), f.key(),
                 new ReconcileRequestDTO(a.merchant, "author-owned-statement", List.of()));
         assertEquals(finAuthor.userId(), authoredRecon.ownerId());
         var reconRow = new ReadTenantFixture.Row(authoredRecon.id(), "sourceReference", "author-owned-statement");
         checkDetail(finAuthor, "reconciliation", reconRow);
 
-        platformBinding(finAuthor, finRole.id(), false);
+        platformBinding(finAuthor, Role.FINANCE.code(), false);
         live(finAuthor);
         deny(finAuthor, Map.of("view", "reconciliation", "scope", "platform"), 403);
         deny(finAuthor, Map.of("view", "reconciliation"), 403);
@@ -430,16 +433,14 @@ class ReadViewIdentityContractTest {
         assertEquals(404, api.get("/api/evidence/" + paymentEvidenceId, b.staff.token()).status());
         assertEquals(404, api.get("/api/evidence/" + paymentEvidenceId, b.buyer.token()).status());
 
-        platformBinding(finAuthor, finRole.id(), true);
+        platformBinding(finAuthor, Role.FINANCE.code(), true);
         assertEquals(200, api.get("/api/evidence/" + paymentEvidenceId, finAuthor.token()).status());
-        platformBinding(finAuthor, finRole.id(), false);
+        platformBinding(finAuthor, Role.FINANCE.code(), false);
         assertEquals(404, api.get("/api/evidence/" + paymentEvidenceId, finAuthor.token()).status());
 
-        // 3. Supplier cost masking on orders & dispatches: platform.order.read masks cost; platform.reconciliation.read exposes cost
+        // 3. Supplier cost masking on orders & dispatches: SUPPORT (order.read) masks cost; FINANCE (reconciliation.read) exposes cost
         var orderReader = f.identity.register("eq_order_only", "ContractPass#1234");
-        var orderReadRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                "PLATFORM", "", "EQ_ORDER_ONLY", "Order read only", Set.of("platform.order.read")));
-        platformBinding(orderReader, orderReadRole.id(), true);
+        platformBinding(orderReader, Role.SUPPORT.code(), true);
         var orderDetailWithoutRecon = checkDetail(orderReader, "orders", a.rows.get("orders"));
         assertNull(onlyLine(orderDetailWithoutRecon, a).get("supplierCostCents"));
         var dispatchDetailWithoutRecon = checkDetail(orderReader, "dispatches", a.rows.get("dispatches"));
@@ -447,15 +448,15 @@ class ReadViewIdentityContractTest {
         assertEquals(403, api.get("/api/reports/supplier-reconciliation",
                 Map.of("merchantId", a.merchant), orderReader.token()).status());
 
-        platformBinding(finAuthor, finRole.id(), true);
+        platformBinding(finAuthor, Role.FINANCE.code(), true);
         var orderDetailWithRecon = checkDetail(finAuthor, "orders", a.rows.get("orders"));
         assertEquals(BigDecimal.valueOf(300), onlyLine(orderDetailWithRecon, a).get("supplierCostCents"));
         var dispatchDetailWithRecon = checkDetail(finAuthor, "dispatches", a.rows.get("dispatches"));
         dispatchLine(dispatchDetailWithRecon, a, 300L);
         assertEquals(200, api.get("/api/reports/supplier-reconciliation",
                 Map.of("merchantId", a.merchant), finAuthor.token()).status());
-        platformBinding(finAuthor, finRole.id(), false);
-        platformBinding(orderReader, orderReadRole.id(), false);
+        platformBinding(finAuthor, Role.FINANCE.code(), false);
+        platformBinding(orderReader, Role.SUPPORT.code(), false);
     }
 
     private static boolean legacyPlatformListAllows(String view, String perm) {

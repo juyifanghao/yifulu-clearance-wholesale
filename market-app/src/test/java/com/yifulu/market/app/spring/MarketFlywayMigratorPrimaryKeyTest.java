@@ -19,17 +19,22 @@ class MarketFlywayMigratorPrimaryKeyTest {
         assertFalse(location.startsWith("filesystem:"), "V2 迁移不得退化为 filesystem 回退路径");
 
         ClassLoader loader = MarketFlywayMigrator.class.getClassLoader();
-        for (String script : List.of(
-                "V1__identity_and_merchant.sql",
-                "V2__catalog_inventory_and_quote.sql",
-                "V3__trade_payment_fulfillment_aftersales_invoice.sql",
-                "V4__operations_receipt_outbox_audit_claims.sql",
-                "V5__query_pushdown_indexes.sql")) {
+        for (String script : List.of("V1__baseline.sql")) {
             URL resource = loader.getResource("db/migration-v2/" + script);
             assertNotNull(resource, "生产主类路径缺少 V2 迁移脚本: " + script);
             assertFalse(
                     resource.toString().contains("test-classes"),
                     "V2 迁移脚本必须打包进生产主类路径 target/classes，不得仅存在 test-classes: " + resource);
+        }
+        for (String retired : List.of(
+                "V1__identity_and_merchant.sql",
+                "V2__catalog_inventory_and_quote.sql",
+                "V3__trade_payment_fulfillment_aftersales_invoice.sql",
+                "V4__operations_receipt_outbox_audit_claims.sql",
+                "V5__query_pushdown_indexes.sql")) {
+            assertNull(
+                    loader.getResource("db/migration-v2/" + retired),
+                    "已合并压平的历史脚本不得残留于类路径: " + retired);
         }
         assertNull(
                 loader.getResource("db/migration/V1__market_aggregate_store.sql"),

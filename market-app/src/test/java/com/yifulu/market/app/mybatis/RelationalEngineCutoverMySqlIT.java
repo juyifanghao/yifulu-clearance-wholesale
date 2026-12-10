@@ -13,6 +13,7 @@ import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.verification.MockMvcApiDriver;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -20,12 +21,13 @@ import com.yifulu.market.domain.shared.UnitOfWork.PiiEncryptionStatus;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineQueryMapper;
-import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceProfileRelationalRepository;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
@@ -213,13 +215,13 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(5, migrateResult.migrationsExecuted);
-            assertEquals("5", migrateResult.targetSchemaVersion);
-            // 模拟应用重启：库已处于 V5 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
+            assertEquals(1, migrateResult.migrationsExecuted);
+            assertEquals("1", migrateResult.targetSchemaVersion);
+            // 模拟应用重启：库已处于 V1 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
             MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(repeatMigrate);
             assertEquals(0, repeatMigrate.migrationsExecuted);
-            assertEquals("5", repeatMigrate.initialSchemaVersion);
+            assertEquals("1", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
@@ -545,7 +547,7 @@ class RelationalEngineCutoverMySqlIT {
                     buyerUserId,
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
-            assertEquals(67, explainReport.statements().size(), "全部 67 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
+            assertEquals(59, explainReport.statements().size(), "全部 59 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
             assertPendingShipmentsExplainPlans(explainReport);
         }
     }
@@ -555,10 +557,13 @@ class RelationalEngineCutoverMySqlIT {
         Map<String, String> baseEnv = buildBaseEnv(jdbcUrl, user, password, dataDir, "k12:" + KEY_1_HEX, "k12");
 
         String probeUserId;
+        String probeProfileId;
+        String probeBankAccount = "6222021001001234567";
+        String bankAccountBidxBefore;
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, baseEnv, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(5, migrateResult.migrationsExecuted);
+            assertEquals(1, migrateResult.migrationsExecuted);
 
             // 1) MUST-FIX #1A: LIVE_MODE=true 缺 PII_BLIND_INDEX_KEY / 全常量弱密钥 / 与 BACKUP_ENCRYPTION_KEY 重合必须 fail-closed
             Map<String, String> liveMissingBidx = new LinkedHashMap<>(baseEnv);
@@ -584,7 +589,7 @@ class RelationalEngineCutoverMySqlIT {
                     () -> RelationalEngineFactory.createUnitOfWork(pool, liveBackupCollision));
             assertTrue(backupCollisionEx.getMessage().contains("BACKUP_ENCRYPTION_KEY"));
 
-            // 2) MUST-FIX #1B + #2A: LIVE_MODE=false 缺 PII_BLIND_INDEX_KEY，先用 k12 写入，再轮换至含下划线密钥 k_2
+            // 2) MUST-FIX #1B + #2A: LIVE_MODE=false 缺 PII_BLIND_INDEX_KEY，先用 k12 写入核心加密列（invoice_profile.bank_account_enc），再轮换至含下划线密钥 k_2
             Map<String, String> devNoBidxK12 = new LinkedHashMap<>(baseEnv);
             devNoBidxK12.remove("PII_BLIND_INDEX_KEY");
             MyBatisRelationalUnitOfWork uowK12 = RelationalEngineFactory.createUnitOfWork(pool, devNoBidxK12);
@@ -592,6 +597,31 @@ class RelationalEngineCutoverMySqlIT {
                 String probeToken = register(runtimeK12, "alice_rot_probe", "AlicePass!2026");
                 probeUserId = str(getOk(runtimeK12, "/api/me", probeToken).get("id"));
                 assertNotNull(probeUserId);
+                Map<String, Object> profile1 = postCommandOk(runtimeK12, "invoice.profileSave", probeToken, Map.of(
+                        "invoiceType", "SPECIAL",
+                        "buyerKind", "ENTERPRISE",
+                        "title", "轮换验证专票企业甲",
+                        "taxId", "91310115MA1KROT001",
+                        "email", "rot1@example.com",
+                        "bankName", "工商银行杭州分行",
+                        "bankAccount", probeBankAccount,
+                        "registerAddress", "杭州市滨江区1号",
+                        "registerPhone", "0571-80000001"));
+                probeProfileId = str(profile1.get("id"));
+                assertNotNull(probeProfileId);
+                postCommandOk(runtimeK12, "invoice.profileSave", probeToken, Map.of(
+                        "invoiceType", "SPECIAL",
+                        "buyerKind", "ENTERPRISE",
+                        "title", "轮换验证专票企业乙",
+                        "taxId", "91310115MA1KROT002",
+                        "email", "rot2@example.com",
+                        "bankName", "建设银行杭州分行",
+                        "bankAccount", "6222021001007654321",
+                        "registerAddress", "杭州市滨江区2号",
+                        "registerPhone", "0571-80000002"));
+                bankAccountBidxBefore = readRowStringColumn(
+                        pool, "invoice_profile", probeProfileId, "bank_account_bidx");
+                assertNotNull(bankAccountBidxBefore);
             }
         }
 
@@ -618,21 +648,22 @@ class RelationalEngineCutoverMySqlIT {
                 assertEquals(0L, after.staleKeyCount());
                 assertTrue(after.fullyEncrypted());
 
-                // 验证无显式 PII_BLIND_INDEX_KEY 时，AES 密钥轮换后盲索引精确检索 findByLogin 仍稳定命中
-                var userRepoAfterRotation = new MyBatisUserAccountRelationalRepository(
-                        uowKUnderscore2.sessionFactory(), uowKUnderscore2.cryptoSupport(), Clock.systemUTC());
-                UserAccount foundByBlindIndex = userRepoAfterRotation
-                        .findByLogin("alice_rot_probe")
-                        .orElseThrow(() -> new AssertionError("AES 密钥轮换后按 login_bidx 盲索引查询必须仍能命中已有用户"));
-                assertEquals(probeUserId, foundByBlindIndex.id());
-                assertEquals("alice_rot_probe", foundByBlindIndex.login());
+                // 验证无显式 PII_BLIND_INDEX_KEY 时，AES 密钥轮换后盲索引派生稳定且密文可正常解密
+                assertEquals(
+                        bankAccountBidxBefore,
+                        uowKUnderscore2.cryptoSupport().blindIndex(BlindIndexScope.BANK_ACCOUNT, probeBankAccount),
+                        "AES 密钥轮换后盲索引派生必须保持稳定一致");
+                var profileRepoAfterRotation = new MyBatisInvoiceProfileRelationalRepository(
+                        uowKUnderscore2.sessionFactory(), uowKUnderscore2.cryptoSupport());
+                InvoiceProfile reloadedProfile = profileRepoAfterRotation.findById(probeProfileId).orElseThrow();
+                assertEquals(probeBankAccount, reloadedProfile.bankAccount());
 
                 String tokenAfterRotation = login(runtimeRot, "alice_rot_probe", "AlicePass!2026");
                 assertEquals(probeUserId, str(getOk(runtimeRot, "/api/me", tokenAfterRotation).get("id")));
             }
         }
 
-        // 彻底下线旧密钥 k12，仅保留 k_2，确认读取与登录全部正常（零漏轮换）
+        // 彻底下线旧密钥 k12，仅保留 k_2，确认核心密文读取与登录全部正常（零漏轮换）
         Map<String, String> retiredK12Env = buildBaseEnv(
                 jdbcUrl, user, password, dataDir, "k_2:" + KEY_2_HEX, "k_2");
         retiredK12Env.remove("PII_BLIND_INDEX_KEY");
@@ -642,6 +673,9 @@ class RelationalEngineCutoverMySqlIT {
                     retiredK12Env);
             try (RuntimeWiring runtimeRetired = new RuntimeWiring(
                     retiredK12Env, poolRetired, null, SILENT_LOG, uowRetired, null)) {
+                var profileRepoRetired = new MyBatisInvoiceProfileRelationalRepository(
+                        uowRetired.sessionFactory(), uowRetired.cryptoSupport());
+                assertEquals(probeBankAccount, profileRepoRetired.findById(probeProfileId).orElseThrow().bankAccount());
                 String tokenAfterRetire = login(runtimeRetired, "alice_rot_probe", "AlicePass!2026");
                 assertEquals(probeUserId, str(getOk(runtimeRetired, "/api/me", tokenAfterRetire).get("id")));
             }
@@ -651,14 +685,14 @@ class RelationalEngineCutoverMySqlIT {
         // 在 PII_ALLOW_PLAINTEXT_READ=false 下均必须计入 unencryptedCount 并触发启动门禁阻断，
         // 防止缺失 COLLATE utf8mb4_bin 时大小写不敏感 LIKE 将 'V1:k_2:...' 误判为已加密活跃密文而漏过门禁。
         for (String fakeUppercasePlaintext : List.of(
-                "V1:PlaintextLoginName",
-                "V1:k_2:PlaintextLoginName")) {
+                "V1:PlaintextBankAccount",
+                "V1:k_2:PlaintextBankAccount")) {
             try (HikariDataSource poolPlaintext = createPool(jdbcUrl, user, password)) {
                 try (Connection conn = poolPlaintext.getConnection();
                         PreparedStatement ps = conn.prepareStatement(
-                                "UPDATE user_account SET login_enc = ? WHERE id = ?")) {
+                                "UPDATE invoice_profile SET bank_account_enc = ? WHERE id = ?")) {
                     ps.setString(1, fakeUppercasePlaintext);
-                    ps.setString(2, probeUserId);
+                    ps.setString(2, probeProfileId);
                     assertEquals(1, ps.executeUpdate());
                 }
                 MyBatisRelationalUnitOfWork uowPlaintextCheck = RelationalEngineFactory.createUnitOfWork(poolPlaintext,
@@ -686,7 +720,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(5, migrateResult.migrationsExecuted);
+            assertEquals(1, migrateResult.migrationsExecuted);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
             try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {
@@ -896,6 +930,19 @@ class RelationalEngineCutoverMySqlIT {
         }
     }
 
+    private static String readRowStringColumn(HikariDataSource pool, String table, String id, String column)
+            throws SQLException {
+        try (Connection conn = pool.getConnection();
+                PreparedStatement ps = conn.prepareStatement(
+                        "SELECT `" + column + "` FROM `" + table + "` WHERE id = ?")) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                return rs.getString(1);
+            }
+        }
+    }
+
     private static Timestamp readRowUpdatedAt(HikariDataSource pool, String table, String id) throws SQLException {
         try (Connection conn = pool.getConnection();
                 PreparedStatement ps = conn.prepareStatement("SELECT updated_at FROM `" + table + "` WHERE id = ?")) {
@@ -933,25 +980,7 @@ class RelationalEngineCutoverMySqlIT {
         }));
         assertEquals(PersistenceErrorCode.INVALID_AGGREGATE_VERSION.code(), invalidVersion.code());
 
-        // 2) 唯一占位防重与主键点删释放
-        uow.transact(tx -> {
-            tx.claim("cutoverProbe", "key-001", "owner-A");
-            tx.claim("cutoverProbe", "key-001", "owner-A");
-            return null;
-        });
-        assertEquals("owner-A", uow.readOnly(tx -> tx.claimOwner("cutoverProbe", "key-001")).orElseThrow());
-        BusinessException claimConflict = assertThrows(BusinessException.class, () -> uow.transact(tx -> {
-            tx.claim("cutoverProbe", "key-001", "owner-B");
-            return null;
-        }));
-        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), claimConflict.code());
-        uow.transact(tx -> {
-            tx.releaseClaim("cutoverProbe", "key-001", "owner-A");
-            return null;
-        });
-        assertTrue(uow.readOnly(tx -> tx.claimOwner("cutoverProbe", "key-001")).isEmpty());
-
-        // 3) queryNewestPage 复合游标分页闭环
+        // 2) queryNewestPage 复合游标分页闭环
         ReadRepository.NewestPage<TradeOrder> page1 = uow.readOnly(tx -> tx.queryNewestPage(
                 TradeOrder.class, new Repository.Query(null, merchantId, null, null, 1)));
         assertEquals(1, page1.entries().size());
@@ -999,17 +1028,23 @@ class RelationalEngineCutoverMySqlIT {
         assertFalse(tables.contains("dashboard_payment_fact"), "mysql-v2 库内严禁存在 dashboard_payment_fact 表");
         assertFalse(tables.contains("dashboard_refund_fact"), "mysql-v2 库内严禁存在 dashboard_refund_fact 表");
         assertTrue(tables.contains("user_account"));
+        assertTrue(tables.contains("user_role"));
         assertTrue(tables.contains("trade_order"));
-        assertTrue(tables.contains("unique_claim"));
-        assertTrue(tables.size() >= 61, "V1–V4 应至少包含 61 张关系表与 flyway 历史表，实际=" + tables.size());
+        assertFalse(tables.contains("unique_claim"), "V1 透明基线严禁存在 unique_claim 表");
+        assertFalse(tables.contains("outbox_event"), "V1 透明基线严禁存在 outbox_event 表");
+        assertFalse(tables.contains("role_definition"), "V1 透明基线严禁存在 role_definition 表");
+        assertFalse(tables.contains("role_binding"), "V1 透明基线严禁存在 role_binding 表");
+        assertFalse(tables.contains("permission_revision"), "V1 透明基线严禁存在 permission_revision 表");
+        assertFalse(tables.contains("checkout_quote"), "V1 透明基线严禁存在 checkout_quote 表");
+        assertFalse(tables.contains("listing"), "V1 透明基线严禁存在 listing 表");
+        assertEquals(43, tables.size(), "V1 透明基线应精确包含 42 张业务表 + 1 张 flyway_schema_history，实际=" + tables.size());
     }
 
     private static void analyzeCutoverTables(HikariDataSource pool) throws SQLException {
         List<String> tables = List.of(
-                "user_account", "merchant", "pickup_point", "inventory_item", "listing",
+                "user_account", "user_role", "merchant", "pickup_point", "inventory_item",
                 "clearance_lot", "wholesale_offer", "trade_order", "trade_order_line",
-                "payment_order", "refund_order", "permission_revision", "scheduler_lease",
-                "reconciliation_mismatch");
+                "payment_order", "refund_order", "scheduler_lease");
         try (Connection conn = pool.getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {
                 stmt.execute("ANALYZE TABLE `" + table + "`");

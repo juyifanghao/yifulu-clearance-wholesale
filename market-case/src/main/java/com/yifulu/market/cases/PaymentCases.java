@@ -112,9 +112,6 @@ public final class PaymentCases {
                     tx.save(paymentOrder, -1);
                     if (voucherDeadlineAt != null)
                         extendBankReservation(tx, order, voucherDeadlineAt);
-                    if (channel.isWechat())
-                        tx.claim("wxPayment", runtime.security().hash(paymentOrder.id()).substring(0, 32),
-                                paymentOrder.id());
                     eventJournal.emit(tx, buyer, OutboxEventType.PAYMENT_ORDER_CREATED, paymentOrder);
                     return paymentOrder;
                 });
@@ -393,12 +390,13 @@ public final class PaymentCases {
                 PaymentErrorCode.PAYMENT_FACT_MISMATCH);
         var order = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
         paymentOrder = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
-        // 1. 按渠道唯一认领外部交易流水号，并拦截同单异号二次入账
+        // 1. 按渠道唯一校验外部交易流水号（由 uk_payment_provider_claim 兜底），并拦截同单异号二次入账
         boolean caseSensitiveTradeNo = paymentOrder.channelEnum().isCaseSensitiveTradeNo();
         String claimExternal = caseSensitiveTradeNo ? external : external.toUpperCase(Locale.ROOT);
-        tx.claim("paymentProvider",
-                runtime.security().hash(paymentOrder.channel() + ":" + payee + ":" + claimExternal),
-                paymentOrder.id());
+        String providerClaimKey = runtime.security().hash(paymentOrder.channel() + ":" + payee + ":" + claimExternal);
+        var existingOwner = tx.findPaymentOrderIdByProviderClaimKey(providerClaimKey);
+        require(existingOwner.isEmpty() || existingOwner.get().equals(paymentOrder.id()),
+                CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
         if (paymentOrder.isPaid()) {
             require(caseSensitiveTradeNo
                     ? external.equals(paymentOrder.providerTradeNo())

@@ -190,15 +190,15 @@ public final class InvoiceCases {
                     long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
                     require(currentNet == current.amountCents(), InvoiceErrorCode.INVOICE_AMOUNT_STALE);
 
-                    // 2. 校验电子发票 PDF 凭证归属，占用票号与附件并落库
+                    // 2. 校验电子发票 PDF 凭证归属与票号唯一性，落库由 invoice_document 原生 UNIQUE KEY 兜底
                     String invoiceNo = Checks.text(command.invoiceNo(), "INVOICE_NO", 80);
                     var file = runtime.evidenceStore()
                             .getById(Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
                     authorization.owner(invoiceIssuer, file.ownerId());
-                    require(file.purposeEnum() == EvidencePurpose.INVOICE, OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
-                    var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), runtime.now());
-                    InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
-                    InvoiceDocumentBindings.bind(tx, file, current);
+                    InvoiceDocumentBindings.validateDocument(file);
+                    InvoiceDocumentBindings.ensureNumberAvailable(tx, invoiceNo);
+                    var issued = current.issue(invoiceNo, file.id(), file.sha256(), invoiceIssuer.userId(),
+                            runtime.now());
                     tx.save(issued, current.version());
                     eventJournal.emit(tx, invoiceIssuer, OutboxEventType.INVOICE_ISSUED, issued);
                     return issued;
@@ -255,14 +255,19 @@ public final class InvoiceCases {
                         redEvidenceId = file.id();
                         document = file;
                     }
-                    // 2. 推进红冲状态；首次从待红冲进入时声明红票号与附件唯一占用
-                    var flushed = current.markRedFlushed(redNo, redEvidenceId, command.actualRedAmountCents(),
+                    // 2. 先校验领域状态机与红蓝票号不可相同等规则，再校红票号与 PDF 附件唯一性
+                    var flushed = current.markRedFlushed(
+                            redNo,
+                            redEvidenceId,
+                            document == null ? null : document.sha256(),
+                            command.actualRedAmountCents(),
                             invoiceOperator.userId(),
                             runtime.now());
                     if (current.stateEnum().isRedFlushRequired()) {
-                        InvoiceDocumentBindings.claimNumber(tx, redNo, current);
-                        if (document != null)
-                            InvoiceDocumentBindings.bind(tx, document, current);
+                        InvoiceDocumentBindings.ensureNumberAvailable(tx, redNo);
+                        if (document != null) {
+                            InvoiceDocumentBindings.validateDocument(document);
+                        }
                     }
                     tx.save(flushed, current.version());
                     eventJournal.emit(tx, invoiceOperator,

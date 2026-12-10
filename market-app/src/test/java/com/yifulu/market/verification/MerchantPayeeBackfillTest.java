@@ -24,7 +24,7 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -148,12 +148,11 @@ class MerchantPayeeBackfillTest {
             assertEquals(MerchantState.ACTIVE.name(), approvedFirst.state());
             assertEquals(
                     Optional.of(first.id()),
-                    uow.readOnly(
-                            tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "demo-payee-yifulu-self"))));
+                    findMerchantByPayee(uow, "demo-payee-yifulu-self"));
 
             var candidate = applyNewMerchant(uow, h, APPLICANT_B, "仿冒自营结算户三方商行");
             int reviewsBefore = uow.allReviewRecords().size();
-            int eventsBefore = uow.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).size();
+            int eventsBefore = uow.allInboxEntries().size();
 
             // 精确匹配、大小写变体、前后空白变体必须全部返回 409 UNIQUE_CLAIM_CONFLICT
             for (String conflictingPayee : new String[]{
@@ -174,7 +173,7 @@ class MerchantPayeeBackfillTest {
             assertEquals(0L, unchanged.version());
             assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, candidate.id())).isEmpty());
             assertEquals(reviewsBefore, uow.allReviewRecords().size());
-            assertEquals(eventsBefore, uow.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).size());
+            assertEquals(eventsBefore, uow.allInboxEntries().size());
 
             // 暂停首家商家后，其收款户唯一占位仍持续阻止复用
             h.merchantCases().suspendMerchant(
@@ -199,7 +198,7 @@ class MerchantPayeeBackfillTest {
             assertEquals(MerchantState.ACTIVE.name(), approvedSecond.state());
             assertEquals(
                     Optional.of(candidate.id()),
-                    uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "distinct-payee-a"))));
+                    findMerchantByPayee(uow, "distinct-payee-a"));
 
             var third = applyNewMerchant(uow, h, APPLICANT_D, "重复新收款户商行");
             assertConflict(() -> h.merchantCases().reviewMerchant(
@@ -323,8 +322,7 @@ class MerchantPayeeBackfillTest {
                     "rev_again_" + UUID.randomUUID(),
                     new Commands.MerchantReview(candidate.id(), true, "重复审批", "unused-payee-176", "MERCHANT")));
             assertEquals("INVALID_MERCHANT_STATE", ex.code());
-            assertEquals(Optional.empty(), uow.readOnly(
-                    tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "unused-payee-176"))));
+            assertEquals(Optional.empty(), findMerchantByPayee(uow, "unused-payee-176"));
         }
     }
 
@@ -402,12 +400,12 @@ class MerchantPayeeBackfillTest {
                     assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, winner.id())).isPresent());
                     assertEquals(
                             Optional.of(winner.id()),
-                            uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), rawTwo))));
+                            findMerchantByPayee(uow, rawTwo));
 
-                    assertTrue(uow.readOnly(tx -> tx.query(
-                            OutboxEvent.class, new Repository.Query(null, winner.id(), null, null, 20)))
+                    assertTrue(uow.allInboxEntries()
                             .stream()
-                            .map(OutboxEvent::eventType)
+                            .filter(e -> winner.id().equals(e.merchantId()))
+                            .map(InboxEntry::eventType)
                             .anyMatch("MerchantApproved"::equals));
 
                     Merchant loserReloaded = uow.readOnly(tx -> tx.get(Merchant.class, loserId));
@@ -420,10 +418,11 @@ class MerchantPayeeBackfillTest {
                             uow.reviewRecordStore().listKeyset(loserId, null, null, null, 20).items().size());
                     assertEquals(
                             List.of("MerchantApplicationSubmitted"),
-                            uow.readOnly(tx -> tx.query(
-                                    OutboxEvent.class, new Repository.Query(null, loserId, null, null, 20)))
+                            uow.allInboxEntries()
                                     .stream()
-                                    .map(OutboxEvent::eventType)
+                                    .filter(e -> loserId.equals(e.merchantId()))
+                                    .map(InboxEntry::eventType)
+                                    .distinct()
                                     .toList());
                 }
             } finally {
@@ -491,11 +490,6 @@ class MerchantPayeeBackfillTest {
                     }
                     return tx.query(type, query);
                 }
-
-                @Override
-                public Optional<String> claimOwner(String namespace, String key) {
-                    return tx.claimOwner(namespace, key);
-                }
             };
         }
 
@@ -523,23 +517,16 @@ class MerchantPayeeBackfillTest {
                 public void save(Aggregate aggregate, long expectedVersion) {
                     tx.save(aggregate, expectedVersion);
                 }
-
-                @Override
-                public Optional<String> claimOwner(String namespace, String key) {
-                    return tx.claimOwner(namespace, key);
-                }
-
-                @Override
-                public void claim(String namespace, String key, String ownerId) {
-                    tx.claim(namespace, key, ownerId);
-                }
-
-                @Override
-                public void releaseClaim(String namespace, String key, String ownerId) {
-                    tx.releaseClaim(namespace, key, ownerId);
-                }
             };
         }
+    }
+
+    private static Optional<String> findMerchantByPayee(MemoryUnitOfWork uow, String rawPayee) {
+        String normalized = rawPayee == null ? "" : rawPayee.strip();
+        return uow.readOnly(tx -> tx.query(Merchant.class, Repository.Query.all()).stream()
+                .filter(m -> m.payeeRef() != null && m.payeeRef().strip().equalsIgnoreCase(normalized))
+                .map(Merchant::id)
+                .findFirst());
     }
 
     private static String bodyText(MockMvcApiDriver.ApiResponse response) {

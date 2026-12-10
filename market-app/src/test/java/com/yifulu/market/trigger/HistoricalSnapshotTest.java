@@ -1,9 +1,7 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,10 +62,7 @@ class HistoricalSnapshotTest {
     }
 
     @Test
-    void outboxPublishesOnlyItsRecordedOwnerAndWaybillPassesThroughProviderText() {
-        var event = new OutboxEvent("e", 0, "m", "type", "kind", "id", 1, "actor", Instant.EPOCH,
-                Map.of("ownerId", "owner", "extension", "future"), "NEW", 0, Instant.EPOCH);
-        assertEquals(Map.of("ownerId", "owner"), ReadModelMapper.from(event).payload());
+    void waybillPassesThroughProviderText() {
         for (String payload : List.of("ZPL^XA\n^XZ", "{  \"label\": \"simulator\" }")) {
             assertEquals(payload,
                     ReadModelMapper.from(new WaybillResult("HTTP_JSON", "w", "SF", "track", payload)).printPayload());

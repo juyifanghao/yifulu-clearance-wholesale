@@ -263,7 +263,6 @@ class P0SecurityPreflightAndLoginTimingTest {
                 tx.save(disabled.disable(), disabled.version());
                 UserAccount wechatOnly = new UserAccount(
                         "usr_blank_pwd_timing", 0, "blank_pwd_timing_user", "", "openid_timing_1", Set.of(), true);
-                tx.claim("login", "blank_pwd_timing_user", wechatOnly.id());
                 tx.save(wechatOnly, -1);
                 return null;
             });
@@ -411,8 +410,8 @@ class P0SecurityPreflightAndLoginTimingTest {
         }
 
         @Override
-        public String pickupCode(String shipmentId) {
-            return delegate.pickupCode(shipmentId);
+        public String generatePickupCode() {
+            return delegate.generatePickupCode();
         }
     }
 }

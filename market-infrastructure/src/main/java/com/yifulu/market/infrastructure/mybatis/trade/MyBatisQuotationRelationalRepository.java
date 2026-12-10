@@ -18,28 +18,35 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /** 清仓议价报价单受控原生 MyBatis 仓储适配器（对应 quotation 表）。 */
 public final class MyBatisQuotationRelationalRepository implements QuotationRelationalRepository {
-    private static final String TABLE_NAME = "quotation";
-    private static final String MESSAGE_COL = "message_enc";
-
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
+
+    public MyBatisQuotationRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory), Clock.systemUTC());
+    }
 
     public MyBatisQuotationRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, Clock.systemUTC());
+        this(SpringMyBatisTx.of(sessionFactory), Clock.systemUTC());
+    }
+
+    public MyBatisQuotationRelationalRepository(SpringMyBatisTx tx) {
+        this(tx, Clock.systemUTC());
     }
 
     public MyBatisQuotationRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
-        this(tx, cryptoSupport, Clock.systemUTC());
+        this(tx, Clock.systemUTC());
+    }
+
+    public MyBatisQuotationRelationalRepository(SpringMyBatisTx tx, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public MyBatisQuotationRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport, Clock clock) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
-        this.clock = Objects.requireNonNull(clock, "clock");
+        this(tx, clock);
     }
 
     @Override
@@ -82,7 +89,6 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         Objects.requireNonNull(quotation, "quotation");
         String orderId = validateAndNormalizeOrderId(quotation);
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        String messageEnc = cryptoSupport.encryptField(TABLE_NAME, quotation.id(), MESSAGE_COL, quotation.message());
         QuotationRow row = new QuotationRow(
                 quotation.id(),
                 quotation.version(),
@@ -93,7 +99,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                 quotation.saleMode(),
                 quotation.quantity(),
                 quotation.goodsTotalCents(),
-                messageEnc,
+                quotation.message(),
                 quotation.state(),
                 TradeMyBatisSupport.toUtcDateTime(quotation.expiresAt()),
                 orderId,
@@ -111,7 +117,6 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         TradeMyBatisSupport.requireValidExpectedVersion(expectedVersion);
         String orderId = validateAndNormalizeOrderId(quotation);
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        String messageEnc = cryptoSupport.encryptField(TABLE_NAME, quotation.id(), MESSAGE_COL, quotation.message());
         LocalDateTime expiresAt = TradeMyBatisSupport.toUtcDateTime(quotation.expiresAt());
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             QuotationMapper mapper = session.getMapper(QuotationMapper.class);
@@ -119,7 +124,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                     ? mapper.consumeOptimistic(
                             quotation.id(),
                             quotation.goodsTotalCents(),
-                            messageEnc,
+                            quotation.message(),
                             quotation.state(),
                             expiresAt,
                             orderId,
@@ -128,7 +133,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                     : mapper.updateOptimistic(
                             quotation.id(),
                             quotation.goodsTotalCents(),
-                            messageEnc,
+                            quotation.message(),
                             quotation.state(),
                             expiresAt,
                             orderId,
@@ -186,7 +191,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         });
     }
 
-    private List<Quotation> toDomainList(List<QuotationRow> rows) {
+    private static List<Quotation> toDomainList(List<QuotationRow> rows) {
         var result = new ArrayList<Quotation>(rows.size());
         for (QuotationRow row : rows) {
             result.add(toDomain(row));
@@ -194,8 +199,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         return List.copyOf(result);
     }
 
-    private Quotation toDomain(QuotationRow row) {
-        String message = cryptoSupport.decryptField(TABLE_NAME, row.id(), MESSAGE_COL, row.messageEnc());
+    public static Quotation toDomain(QuotationRow row) {
         return new Quotation(
                 row.id(),
                 row.version(),
@@ -206,7 +210,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                 row.saleMode(),
                 row.quantity(),
                 row.goodsTotalCents(),
-                message,
+                row.message(),
                 row.state(),
                 TradeMyBatisSupport.toInstant(row.expiresAt()),
                 row.orderId());

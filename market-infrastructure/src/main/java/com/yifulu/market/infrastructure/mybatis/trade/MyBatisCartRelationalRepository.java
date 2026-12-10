@@ -13,7 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
 
-/** 批发进货车受控原生 MyBatis 仓储适配器（对应 cart 与 cart_item）。 */
+/** 批发进货车受控原生 MyBatis 仓储适配器（对应 cart 与 cart_item，采用显式 sort_order 保序）。 */
 public final class MyBatisCartRelationalRepository implements CartRelationalRepository {
     private final SpringMyBatisTx tx;
     private final Clock clock;
@@ -106,7 +106,8 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
             return;
         }
         var rows = new ArrayList<CartItemRow>(cart.items().size());
-        for (Cart.Item item : cart.items()) {
+        for (int index = 0; index < cart.items().size(); index++) {
+            Cart.Item item = cart.items().get(index);
             rows.add(new CartItemRow(
                     cart.id(),
                     item.listingId(),
@@ -114,6 +115,7 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
                     item.quantity(),
                     item.seenVersion(),
                     Boolean.TRUE.equals(item.selected()),
+                    index,
                     now));
         }
         mapper.insertItems(rows);

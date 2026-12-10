@@ -16,8 +16,8 @@ public interface PickupPointMapper {
                    version,
                    merchant_id,
                    name,
-                   address_enc,
-                   contact_phone_enc,
+                   address,
+                   contact_phone,
                    business_hours,
                    enabled,
                    updated_at
@@ -32,8 +32,8 @@ public interface PickupPointMapper {
                    version,
                    merchant_id,
                    name,
-                   address_enc,
-                   contact_phone_enc,
+                   address,
+                   contact_phone,
                    business_hours,
                    enabled,
                    updated_at
@@ -45,17 +45,14 @@ public interface PickupPointMapper {
 
     /**
      * 按商家游标分页读取已启用自提点（单条 SQL 命中 ix_pickup_point_merchant_enabled 复合索引）。
-     *
-     * <p>显式声明 {@code USE INDEX (ix_pickup_point_merchant_enabled)} 防止在超级商家占全表 99% 行（W6 场景）
-     * 时 MySQL 8.0 {@code prefer_ordering_index} 启发式退回扫描 {@code PRIMARY} 并在大段停用网点上放大扫描行。
      */
     @Select("""
             SELECT id,
                    version,
                    merchant_id,
                    name,
-                   address_enc,
-                   contact_phone_enc,
+                   address,
+                   contact_phone,
                    business_hours,
                    enabled,
                    updated_at
@@ -87,8 +84,8 @@ public interface PickupPointMapper {
                 version,
                 merchant_id,
                 name,
-                address_enc,
-                contact_phone_enc,
+                address,
+                contact_phone,
                 business_hours,
                 enabled,
                 updated_at
@@ -97,8 +94,8 @@ public interface PickupPointMapper {
                 #{version},
                 #{merchantId},
                 #{name},
-                #{addressEnc},
-                #{contactPhoneEnc},
+                #{address},
+                #{contactPhone},
                 #{businessHours},
                 #{enabled},
                 #{updatedAt}
@@ -109,8 +106,8 @@ public interface PickupPointMapper {
             @Param("version") long version,
             @Param("merchantId") String merchantId,
             @Param("name") String name,
-            @Param("addressEnc") String addressEnc,
-            @Param("contactPhoneEnc") String contactPhoneEnc,
+            @Param("address") String address,
+            @Param("contactPhone") String contactPhone,
             @Param("businessHours") String businessHours,
             @Param("enabled") boolean enabled,
             @Param("updatedAt") LocalDateTime updatedAt);
@@ -120,8 +117,8 @@ public interface PickupPointMapper {
             UPDATE pickup_point
             SET version = version + 1,
                 name = #{name},
-                address_enc = #{addressEnc},
-                contact_phone_enc = #{contactPhoneEnc},
+                address = #{address},
+                contact_phone = #{contactPhone},
                 business_hours = #{businessHours},
                 enabled = #{enabled},
                 updated_at = #{updatedAt}
@@ -133,8 +130,8 @@ public interface PickupPointMapper {
             @Param("id") String id,
             @Param("merchantId") String merchantId,
             @Param("name") String name,
-            @Param("addressEnc") String addressEnc,
-            @Param("contactPhoneEnc") String contactPhoneEnc,
+            @Param("address") String address,
+            @Param("contactPhone") String contactPhone,
             @Param("businessHours") String businessHours,
             @Param("enabled") boolean enabled,
             @Param("updatedAt") LocalDateTime updatedAt,

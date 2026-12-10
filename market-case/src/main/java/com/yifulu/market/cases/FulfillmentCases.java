@@ -134,6 +134,7 @@ public final class FulfillmentCases {
             String carrierCode,
             String trackingNo,
             String pickupLocation,
+            String pickupCode,
             String pickupCodeHash) {}
 
     Shipment createOrderShipment(
@@ -162,7 +163,7 @@ public final class FulfillmentCases {
         String shipmentId = runtime.id("ship");
         DeliveryMethod method = order.delivery().method();
         ShipmentDeliveryDetails details = resolveShipmentDeliveryDetails(
-                order, owner.mode(), shipmentId, rawCarrier, rawCarrierCode, rawTrackingNo, rawPickupLocation,
+                tx, order, owner.mode(), rawCarrier, rawCarrierCode, rawTrackingNo, rawPickupLocation,
                 pickupExpiresAt);
         // 3. 落库包裹/自提单快照并推进订单已发统计
         ShipmentState initialState = method == DeliveryMethod.SHIP ? ShipmentState.SHIPPED : ShipmentState.READY;
@@ -170,7 +171,7 @@ public final class FulfillmentCases {
                 quantities, Map.of(), details.carrier(), details.trackingNo(), details.pickupLocation(),
                 pickupExpiresAt, details.pickupCodeHash(), initialState.name(),
                 owner.mode(), owner.supplierId(), dispatchId, trackingSource, details.carrierCode(),
-                externalShipmentNo, 0, "", "", Map.of(), Set.of(), runtime.now());
+                externalShipmentNo, 0, "", "", Map.of(), Set.of(), runtime.now(), details.pickupCode());
         recording.insertShipment(shipment);
         tx.save(shippedOrder, order.version());
         eventJournal.emit(tx, actor,
@@ -197,9 +198,9 @@ public final class FulfillmentCases {
     }
 
     private ShipmentDeliveryDetails resolveShipmentDeliveryDetails(
+            Repository tx,
             TradeOrder order,
             FulfillmentMode fulfillmentMode,
-            String shipmentId,
             String rawCarrier,
             String rawCarrierCode,
             String rawTrackingNo,
@@ -211,7 +212,7 @@ public final class FulfillmentCases {
             String trackingNo = Checks.text(rawTrackingNo, "TRACKING", 100);
             if (carrierCode.isEmpty())
                 carrierCode = Shipment.inferCarrierCode(carrier);
-            return new ShipmentDeliveryDetails(carrier, carrierCode, trackingNo, rawPickupLocation, "");
+            return new ShipmentDeliveryDetails(carrier, carrierCode, trackingNo, rawPickupLocation, "", "");
         }
         require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP,
                 SharedDomainErrorCode.DROPSHIP_PICKUP_NOT_SUPPORTED);
@@ -229,8 +230,10 @@ public final class FulfillmentCases {
         }
         require(pickupExpiresAt != null && pickupExpiresAt.isAfter(runtime.now()),
                 FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
-        String pickupCodeHash = runtime.security().hash(runtime.security().pickupCode(shipmentId));
-        return new ShipmentDeliveryDetails(rawCarrier, carrierCode, rawTrackingNo, pickupLocation, pickupCodeHash);
+        PickupHandoverFlow.GeneratedPickupCode generated = PickupHandoverFlow.allocateUniquePickupCode(
+                tx, runtime.security(), order.merchantId());
+        return new ShipmentDeliveryDetails(
+                rawCarrier, carrierCode, rawTrackingNo, pickupLocation, generated.code(), generated.hash());
     }
 
     public Shipment receive(Actor buyer, String key, ReceiveRequestDTO command) {

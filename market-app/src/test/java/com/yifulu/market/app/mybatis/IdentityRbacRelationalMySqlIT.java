@@ -8,33 +8,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.app.mybatis.identity.IdentityRbacSeedHelper;
 import com.yifulu.market.app.mybatis.identity.SqlCountingDataSource;
-import com.yifulu.market.domain.identity.adapter.repository.RbacRelationalRepository;
 import com.yifulu.market.domain.identity.adapter.repository.RelationalAccessContext;
-import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserAccountRelationalRepository;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
-import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
-import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.identity.IdentityMyBatisSupport;
-import com.yifulu.market.infrastructure.mybatis.identity.MyBatisRbacRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.identity.RbacMapper;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserRoleStore;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.identity.UserAccountMapper;
+import com.yifulu.market.infrastructure.mybatis.identity.UserRoleMapper;
 import com.yifulu.market.infrastructure.mybatis.identity.UserSessionMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -111,8 +108,8 @@ class IdentityRbacRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, migrateResult.migrationsExecuted);
-                assertEquals("5", migrateResult.targetSchemaVersion);
+                assertEquals(1, migrateResult.migrationsExecuted);
+                assertEquals("1", migrateResult.targetSchemaVersion);
 
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
                         "k1:" + AES_KEY_1_HEX + ",k2:" + AES_KEY_2_HEX, "k2");
@@ -128,31 +125,31 @@ class IdentityRbacRelationalMySqlIT {
                         countingDataSource, IdentityMyBatisSupport.mapperClasses());
                 MyBatisConfigurationGuard.verify(sessionFactory);
 
+                SpringMyBatisTx tx = SpringMyBatisTx.of(sessionFactory);
+                var sqlSessionTemplate = new org.mybatis.spring.SqlSessionTemplate(sessionFactory);
                 UserAccountRelationalRepository userRepo = new MyBatisUserAccountRelationalRepository(
                         sessionFactory, crypto, fixedClock);
-                UserSessionStore sessionStore = new MyBatisUserSessionStore(
-                        new org.mybatis.spring.SqlSessionTemplate(sessionFactory), fixedClock);
-                RbacRelationalRepository rbacRepo = new MyBatisRbacRelationalRepository(
-                        sessionFactory, crypto, fixedClock);
+                UserSessionStore sessionStore = new MyBatisUserSessionStore(sqlSessionTemplate, fixedClock);
+                UserRoleStore userRoleStore = new MyBatisUserRoleStore(sqlSessionTemplate, fixedClock);
 
                 // 1) 在 200 商家 / 60 供应商 / 300 用户 / 1,000 绑定规模下实测 /api/me SQL 预算与防泄漏
-                verifyLoadAccessContextSqlBudgetAndIsolation(countingDataSource, rbacRepo, anchors);
+                verifyLoadAccessContextSqlBudgetAndIsolation(countingDataSource, userRoleStore, anchors);
 
                 // 2) 全量 MyBatisExplainGate 零全表/全索引扫描门禁（全部 identity Mapper SELECT/UPDATE/DELETE）
                 verifyAllIdentityStatementsExplainGate(sessionFactory, rawPool, anchors);
 
-                // 3) UserAccount 全量读写、盲索引、分页、乐观锁、唯一约束受控错误码、AAD 跨行防搬运
+                // 3) UserAccount 全量读写、唯一约束点查、分页、乐观锁
                 verifyUserAccountRoundTripOptimisticLockAndAad(rawPool, userRepo);
 
                 // 4) Session 点查、无乐观锁直接吊销、revokeAllByUserId（ACTIVE + EXPIRED -> REVOKED）与过期清理
                 verifySessionLifecycleAndRevokeAll(sessionStore);
 
-                // 5) RoleDefinition（含空权限集）、RoleBinding、PermissionRevision 8 线程并发自增
-                verifyRoleDefinitionBindingAndConcurrentRevision(rbacRepo, anchors);
+                // 5) UserRoleStore 幂等授权/撤权、作用域检索与 8 线程并发 grant 压测
+                verifyUserRoleStoreAndConcurrency(tx, userRoleStore, anchors);
 
-                // 6) MF-1 并发单快照一致性回归：写线程原子翻转角色绑定与 PLATFORM 修订号，读线程并发 loadAccessContext 零撕裂读且仍 ≤ 4 SQL
+                // 6) MF-1 并发单快照一致性回归：写线程原子增删角色，读线程并发 loadAccessContext 零撕裂读且仍 ≤ 4 SQL
                 verifyLoadAccessContextConsistentSnapshotUnderConcurrency(
-                        rawPool, countingDataSource, rbacRepo, anchors);
+                        rawPool, countingDataSource, userRoleStore, anchors);
             } finally {
                 dropTempDatabaseQuietly(admin, tempDb);
             }
@@ -161,10 +158,10 @@ class IdentityRbacRelationalMySqlIT {
 
     private static void verifyLoadAccessContextSqlBudgetAndIsolation(
             SqlCountingDataSource countingDataSource,
-            RbacRelationalRepository rbacRepo,
+            UserRoleStore userRoleStore,
             IdentityRbacSeedHelper.SeedAnchors anchors) {
         countingDataSource.reset();
-        RelationalAccessContext ctx = rbacRepo.loadAccessContext(anchors.targetUserId()).orElseThrow();
+        RelationalAccessContext ctx = userRoleStore.loadAccessContext(anchors.targetUserId()).orElseThrow();
         int sqlCount = countingDataSource.count();
         List<String> executed = countingDataSource.executedSqls();
         assertTrue(sqlCount >= 1 && sqlCount <= 4,
@@ -174,42 +171,33 @@ class IdentityRbacRelationalMySqlIT {
         assertEquals(anchors.targetLogin(), ctx.login());
         assertTrue(ctx.enabled());
         assertFalse(ctx.admin());
-        assertEquals(7L, ctx.platformRevision());
-        assertEquals(Set.of("FINANCE_OPS"), ctx.platformRoles());
-        assertEquals(
-                Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
-                ctx.platformPermissions());
+        assertEquals(Set.of(Role.FINANCE.code()), ctx.platformRoles());
+        assertEquals(Role.FINANCE.permissions(), ctx.platformPermissions());
 
-        // 商家作用域：m_001（有效角色 + 停用自定义角色必须过滤）、m_002（有效角色）、m_004（直属店主）；
-        // m_003（仅有停用角色）与 m_005（仅有停用绑定）绝不可泄漏！
+        // 商家作用域：m_001（FULFILLMENT）、m_002（AFTERSALES）、m_004（直属店主）
         assertEquals(Set.of(anchors.merchant1Id(), anchors.merchant2Id(), anchors.merchant4OwnedId()),
                 ctx.merchants().keySet(),
-                "商家集合必须精确排除仅绑定停用角色或已停用绑定的商家");
+                "商家集合必须精确覆盖有效绑定商家与直属店主商家");
 
         MerchantScope m1 = ctx.merchants().get(anchors.merchant1Id());
         assertNotNull(m1);
         assertEquals("易富路批发主体_001", m1.merchantName());
         assertEquals("ACTIVE", m1.merchantState());
         assertFalse(m1.owner());
-        assertEquals(3L, m1.revision());
-        assertEquals(Set.of("M1_FULFILL"), m1.roles(), "停用自定义角色 M1_DISABLED_CUSTOM 绝不可泄漏");
-        assertEquals(Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP),
-                m1.permissions(), "停用自定义角色的权限绝不可泄漏");
+        assertEquals(Set.of(Role.FULFILLMENT.code()), m1.roles());
+        assertEquals(Role.FULFILLMENT.permissions(), m1.permissions());
         assertFalse(m1.permissions().contains(PermissionCatalog.MERCHANT_STAFF_MANAGE));
 
         MerchantScope m2 = ctx.merchants().get(anchors.merchant2Id());
         assertNotNull(m2);
         assertEquals("易富路批发主体_002", m2.merchantName());
-        assertEquals(5L, m2.revision());
-        assertEquals(Set.of("M2_AFTERSALES"), m2.roles());
-        assertEquals(Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_REFUND_REQUEST),
-                m2.permissions());
+        assertEquals(Set.of(Role.AFTERSALES.code()), m2.roles());
+        assertEquals(Role.AFTERSALES.permissions(), m2.permissions());
 
         MerchantScope m4 = ctx.merchants().get(anchors.merchant4OwnedId());
         assertNotNull(m4);
         assertEquals("易富路批发主体_004", m4.merchantName());
-        assertTrue(m4.owner(), "直属店主无 role_binding 也必须进入商家作用域并标记 owner=true");
-        assertEquals(9L, m4.revision());
+        assertTrue(m4.owner(), "直属店主无 user_role 也必须进入商家作用域并标记 owner=true");
         assertTrue(m4.permissions().contains(PermissionCatalog.MERCHANT_STAFF_MANAGE));
         assertTrue(m4.allows(PermissionCatalog.MERCHANT_SHOP_EDIT));
 
@@ -223,30 +211,29 @@ class IdentityRbacRelationalMySqlIT {
 
         // 领域 AccessContext 无损转换核验
         var domainCtx = ctx.toAccessContext();
-        assertEquals(ctx.platformRevision(), domainCtx.platformRevision());
         assertEquals(ctx.merchants().keySet(), domainCtx.merchants().keySet());
         assertEquals(ctx.suppliers().keySet(), domainCtx.suppliers().keySet());
 
         // 纯买家（0 角色/0 商家/0 供应商）同样 ≤ 4 条 SQL
         countingDataSource.reset();
-        RelationalAccessContext buyerCtx = rbacRepo.loadAccessContext(anchors.pureBuyerUserId()).orElseThrow();
+        RelationalAccessContext buyerCtx = userRoleStore.loadAccessContext(anchors.pureBuyerUserId()).orElseThrow();
         assertTrue(countingDataSource.count() <= 4);
         assertTrue(buyerCtx.platformRoles().isEmpty());
         assertTrue(buyerCtx.merchants().isEmpty());
         assertTrue(buyerCtx.suppliers().isEmpty());
 
         // 首尾空白归一化点查与停用账号 toAccessContext() 防御性拦截
-        RelationalAccessContext paddedCtx = rbacRepo.loadAccessContext("  " + anchors.targetUserId() + " ")
+        RelationalAccessContext paddedCtx = userRoleStore.loadAccessContext("  " + anchors.targetUserId() + " ")
                 .orElseThrow();
         assertEquals(anchors.targetUserId(), paddedCtx.userId());
-        RelationalAccessContext disabledCtx = rbacRepo.loadAccessContext("u_bg_271").orElseThrow();
+        RelationalAccessContext disabledCtx = userRoleStore.loadAccessContext("u_bg_271").orElseThrow();
         assertFalse(disabledCtx.enabled());
         BusinessException disabledEx = assertThrows(BusinessException.class, disabledCtx::toAccessContext);
         assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabledEx.code());
 
         // 不存在用户仅执行 1 条 SQL 并返回 Optional.empty()
         countingDataSource.reset();
-        assertTrue(rbacRepo.loadAccessContext("u_non_existent").isEmpty());
+        assertTrue(userRoleStore.loadAccessContext("u_non_existent").isEmpty());
         assertEquals(1, countingDataSource.count());
     }
 
@@ -256,20 +243,20 @@ class IdentityRbacRelationalMySqlIT {
             IdentityRbacSeedHelper.SeedAnchors anchors) {
         String userPrefix = UserAccountMapper.class.getName() + ".";
         String sessionPrefix = UserSessionMapper.class.getName() + ".";
-        String rbacPrefix = RbacMapper.class.getName() + ".";
+        String rolePrefix = UserRoleMapper.class.getName() + ".";
 
         Map<String, Object> sampleParams = new LinkedHashMap<>();
         sampleParams.put(userPrefix + "selectById", Map.of("id", anchors.targetUserId()));
-        sampleParams.put(userPrefix + "selectByLoginBlindIndex", Map.of("loginBidx", anchors.targetLoginBidx()));
-        sampleParams.put(userPrefix + "selectByOpenIdBlindIndex", Map.of("openIdBidx", anchors.bgOpenIdBidx()));
+        sampleParams.put(userPrefix + "selectByLogin", Map.of("login", anchors.targetLogin()));
+        sampleParams.put(userPrefix + "selectIdByLogin", Map.of("login", anchors.targetLogin()));
+        sampleParams.put(userPrefix + "selectByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
+        sampleParams.put(userPrefix + "selectIdByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
         sampleParams.put(userPrefix + "selectByEnabledPage", Map.of("enabled", true, "limit", 20, "offset", 0));
         sampleParams.put(userPrefix + "updateOptimistic", Map.of(
                 "id", anchors.targetUserId(),
-                "loginEnc", "enc",
-                "loginBidx", anchors.targetLoginBidx(),
+                "login", anchors.targetLogin(),
                 "passwordHash", "hash",
-                "openIdEnc", "enc",
-                "openIdBidx", anchors.bgOpenIdBidx(),
+                "openId", anchors.bgOpenIdBidx(),
                 "enabled", true,
                 "updatedAt", anchors.anchorTime(),
                 "expectedVersion", 0L));
@@ -285,36 +272,32 @@ class IdentityRbacRelationalMySqlIT {
                 "cutoff", anchors.anchorTime().minusHours(12),
                 "limit", 10));
 
-        sampleParams.put(rbacPrefix + "deleteRolePermissions",
-                Map.of("roleId", IdentityRbacSeedHelper.ROLE_M1_ACTIVE_ID));
-        sampleParams.put(rbacPrefix + "updateRoleDefinitionOptimistic", Map.of(
-                "id", IdentityRbacSeedHelper.ROLE_M1_ACTIVE_ID,
-                "name", "更新名",
-                "enabled", true,
-                "updatedAt", anchors.anchorTime(),
-                "expectedVersion", 0L));
-        sampleParams.put(rbacPrefix + "selectRoleDefinitionById",
-                Map.of("roleId", IdentityRbacSeedHelper.ROLE_M1_ACTIVE_ID));
-        sampleParams.put(rbacPrefix + "selectRoleDefinitionsByScope", Map.of(
-                "scopeType", "MERCHANT",
-                "scopeId", anchors.merchant1Id()));
-        sampleParams.put(rbacPrefix + "updateRoleBindingOptimistic", Map.of(
-                "id", "rb_target_m1_on",
-                "enabled", true,
-                "updatedAt", anchors.anchorTime(),
-                "expectedVersion", 0L));
-        sampleParams.put(rbacPrefix + "selectRoleBindingById", Map.of("bindingId", "rb_target_m1_on"));
-        sampleParams.put(rbacPrefix + "selectActiveRoleBindingsByUser", Map.of("userId", anchors.targetUserId()));
-        sampleParams.put(rbacPrefix + "selectRoleBindingsByScope", Map.of(
-                "scopeType", "MERCHANT",
-                "scopeId", anchors.merchant1Id()));
-        sampleParams.put(rbacPrefix + "selectPermissionRevisionById", Map.of("id", "PLATFORM"));
-        sampleParams.put(rbacPrefix + "selectAccessUserWithPlatformRevision", Map.of(
+        sampleParams.put(rolePrefix + "deleteOne", Map.of(
                 "userId", anchors.targetUserId(),
-                "platformRevisionId", "PLATFORM"));
-        sampleParams.put(rbacPrefix + "selectActiveAccessBindingsByUser", Map.of("userId", anchors.targetUserId()));
-        sampleParams.put(rbacPrefix + "selectOwnedMerchantsByUser", Map.of("userId", anchors.targetUserId()));
-        sampleParams.put(rbacPrefix + "selectActiveSuppliersByUser", Map.of("userId", anchors.targetUserId()));
+                "scopeType", "MERCHANT",
+                "scopeId", anchors.merchant1Id(),
+                "roleCode", Role.FULFILLMENT.code()));
+        sampleParams.put(rolePrefix + "deleteAllByUser", Map.of("userId", anchors.targetUserId()));
+        sampleParams.put(rolePrefix + "selectByUser", Map.of("userId", anchors.targetUserId()));
+        sampleParams.put(rolePrefix + "selectByUserAndScope", Map.of(
+                "userId", anchors.targetUserId(),
+                "scopeType", "MERCHANT",
+                "scopeId", anchors.merchant1Id()));
+        sampleParams.put(rolePrefix + "selectByScope", Map.of(
+                "scopeType", "MERCHANT",
+                "scopeId", anchors.merchant1Id()));
+        sampleParams.put(rolePrefix + "selectUserIdsByRole", Map.of(
+                "scopeType", "MERCHANT",
+                "scopeId", anchors.merchant1Id(),
+                "roleCode", Role.FULFILLMENT.code()));
+        sampleParams.put(rolePrefix + "selectUserIdsByRoleForUpdate", Map.of(
+                "scopeType", "MERCHANT",
+                "scopeId", anchors.merchant1Id(),
+                "roleCode", Role.FULFILLMENT.code()));
+        sampleParams.put(rolePrefix + "selectAccessUser", Map.of("userId", anchors.targetUserId()));
+        sampleParams.put(rolePrefix + "selectAccessRolesByUser", Map.of("userId", anchors.targetUserId()));
+        sampleParams.put(rolePrefix + "selectOwnedMerchantsByUser", Map.of("userId", anchors.targetUserId()));
+        sampleParams.put(rolePrefix + "selectActiveSuppliersByUser", Map.of("userId", anchors.targetUserId()));
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, rawDataSource, sampleParams);
@@ -324,11 +307,11 @@ class IdentityRbacRelationalMySqlIT {
                 .anyMatch(p -> "ix_user_account_enabled_updated".equals(p.key())));
         assertTrue(report.requireStatement(sessionPrefix + "revokeAllActiveAndExpiredByUserId").tablePlans().stream()
                 .anyMatch(p -> "ix_user_session_user_active".equals(p.key())));
-        assertTrue(report.requireStatement(rbacPrefix + "selectActiveAccessBindingsByUser").tablePlans().stream()
-                .anyMatch(p -> "ix_role_binding_user_enabled_scope".equals(p.key())));
-        assertTrue(report.requireStatement(rbacPrefix + "selectOwnedMerchantsByUser").tablePlans().stream()
-                .anyMatch(p -> "ix_merchant_owner_state".equals(p.key())));
-        assertTrue(report.requireStatement(rbacPrefix + "selectActiveSuppliersByUser").tablePlans().stream()
+        assertTrue(report.requireStatement(rolePrefix + "selectByScope").tablePlans().stream()
+                .anyMatch(p -> "ix_user_role_scope".equals(p.key())));
+        assertTrue(report.requireStatement(rolePrefix + "selectOwnedMerchantsByUser").tablePlans().stream()
+                .anyMatch(p -> "uk_merchant_owner".equals(p.key()) || "ix_merchant_owner_state".equals(p.key())));
+        assertTrue(report.requireStatement(rolePrefix + "selectActiveSuppliersByUser").tablePlans().stream()
                 .anyMatch(p -> "ix_supplier_member_user".equals(p.key())));
     }
 
@@ -384,26 +367,14 @@ class IdentityRbacRelationalMySqlIT {
         assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), dupOpenEx.code());
         assertNoRawSqlIntegrityLeak(dupOpenEx);
 
-        // 数据库直接将 alice 的 login_enc 密文搬运到 bob 行，读取 bob 必须被 AAD 强制拦停
+        // 更新登录名撞车同样必须翻译为受控 LOGIN_ALREADY_EXISTS（不泄漏原始 SQL 异常）
         var bob = new UserAccount("u_it_bob", 0L, "bob_aad_target", "hash", "", Set.of(), true);
         userRepo.insert(bob);
-        // 更新登录名撞车同样必须翻译为受控 LOGIN_ALREADY_EXISTS（不泄漏原始 SQL 异常）
         var bobConflictLogin = new UserAccount("u_it_bob", 1L, "alice_wholesale", "hash", "", Set.of(), true);
         BusinessException updateDupLoginEx = assertThrows(BusinessException.class,
                 () -> userRepo.updateWithOptimisticLock(bobConflictLogin, 0L));
         assertEquals(IdentityErrorCode.LOGIN_ALREADY_EXISTS.code(), updateDupLoginEx.code());
         assertNoRawSqlIntegrityLeak(updateDupLoginEx);
-        try (Connection conn = rawDataSource.getConnection();
-                PreparedStatement ps = conn.prepareStatement("""
-                        UPDATE user_account dst
-                        JOIN (SELECT login_enc FROM user_account WHERE id = 'u_it_alice') src
-                        SET dst.login_enc = src.login_enc
-                        WHERE dst.id = 'u_it_bob'
-                        """)) {
-            assertEquals(1, ps.executeUpdate());
-        }
-        FieldCryptoException aadEx = assertThrows(FieldCryptoException.class, () -> userRepo.findById("u_it_bob"));
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
     }
 
     private static void verifySessionLifecycleAndRevokeAll(UserSessionStore sessionStore) {
@@ -467,134 +438,68 @@ class IdentityRbacRelationalMySqlIT {
         assertTrue(sessionStore.findById(veryOldTokenHash).isEmpty());
     }
 
-    private static void verifyRoleDefinitionBindingAndConcurrentRevision(
-            RbacRelationalRepository rbacRepo,
+    private static void verifyUserRoleStoreAndConcurrency(
+            SpringMyBatisTx tx,
+            UserRoleStore userRoleStore,
             IdentityRbacSeedHelper.SeedAnchors anchors) throws Exception {
-        // 1) RoleDefinition 多权限 -> 修改替换 -> 置空权限集全量往返忠实性
-        var customRole = new RoleDefinition(
-                "role_it_custom",
-                0L,
-                RoleScopeType.MERCHANT.name(),
-                anchors.merchant1Id(),
-                "CUSTOM_WAREHOUSE",
-                "仓库自定义角色",
-                Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST),
-                true);
-        rbacRepo.insertRoleDefinition(customRole);
+        // 1) 幂等 grant / 作用域检索 / revoke / revokeAllByUser
+        String uid = "u_bg_260";
+        tx.runInWriteTransaction(() -> userRoleStore.revokeAllByUser(uid));
+        assertTrue(tx.executeInWriteTransaction(
+                () -> userRoleStore.grant(uid, RoleScopeType.MERCHANT, anchors.merchant1Id(), Role.CATALOG.code())));
+        assertFalse(tx.executeInWriteTransaction(
+                () -> userRoleStore.grant(uid, RoleScopeType.MERCHANT, anchors.merchant1Id(), Role.CATALOG.code())),
+                "重复 grant 必须幂等返回 false");
+        assertEquals(1, userRoleStore.findByUser(uid).size());
+        assertEquals(1, userRoleStore.findByUserAndScope(uid, RoleScopeType.MERCHANT, anchors.merchant1Id()).size());
+        assertTrue(userRoleStore.findByScope(RoleScopeType.MERCHANT, anchors.merchant1Id())
+                .stream().anyMatch(r -> r.userId().equals(uid) && Role.CATALOG.code().equals(r.roleCode())));
+        assertTrue(userRoleStore.findUserIdsByRole(RoleScopeType.MERCHANT, anchors.merchant1Id(), Role.CATALOG.code())
+                .contains(uid));
+        assertTrue(tx.executeInWriteTransaction(() -> userRoleStore
+                .findUserIdsByRoleForUpdate(RoleScopeType.MERCHANT, anchors.merchant1Id(), Role.CATALOG.code())
+                .contains(uid)));
 
-        RoleDefinition loaded = rbacRepo.findRoleDefinitionById("role_it_custom").orElseThrow();
-        assertEquals(Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST),
-                loaded.permissions());
+        assertTrue(tx.executeInWriteTransaction(
+                () -> userRoleStore.revoke(uid, RoleScopeType.MERCHANT, anchors.merchant1Id(), Role.CATALOG.code())));
+        assertFalse(tx.executeInWriteTransaction(
+                () -> userRoleStore.revoke(uid, RoleScopeType.MERCHANT, anchors.merchant1Id(), Role.CATALOG.code())));
+        assertTrue(userRoleStore.findByUser(uid).isEmpty());
 
-        // 同作用域重名 roleCode 拦截
-        var dupRole = new RoleDefinition(
-                "role_it_custom_dup", 0L, RoleScopeType.MERCHANT.name(), anchors.merchant1Id(),
-                "CUSTOM_WAREHOUSE", "重名角色", Set.of(PermissionCatalog.MERCHANT_ORDER_READ), true);
-        BusinessException dupRoleEx = assertThrows(BusinessException.class,
-                () -> rbacRepo.insertRoleDefinition(dupRole));
-        assertEquals(IdentityErrorCode.ROLE_CODE_CONFLICT.code(), dupRoleEx.code());
-        assertNoRawSqlIntegrityLeak(dupRoleEx);
-
-        // 替换为空权限集并验证空权限集准确还原
-        RoleDefinition emptyPermUpdated = rbacRepo.updateRoleDefinitionWithOptimisticLock(
-                loaded.update("仓库空权限归档", Set.of(), false), 0L);
-        assertEquals(1L, emptyPermUpdated.version());
-        RoleDefinition reloadedEmpty = rbacRepo.findRoleDefinitionById("role_it_custom").orElseThrow();
-        assertFalse(reloadedEmpty.enabled());
-        assertTrue(reloadedEmpty.permissions().isEmpty(), "空权限集角色必须准确还原为空集合而非丢失记录");
-        assertEquals("仓库空权限归档", reloadedEmpty.name());
-
-        // 乐观锁冲突
-        BusinessException roleConflict = assertThrows(BusinessException.class,
-                () -> rbacRepo.updateRoleDefinitionWithOptimisticLock(
-                        loaded.update("旧版本更新", Set.of(), true), 0L));
-        assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), roleConflict.code());
-
-        // 按作用域查询
-        List<RoleDefinition> merchant1Roles = rbacRepo.findRoleDefinitionsByScope(
-                RoleScopeType.MERCHANT, anchors.merchant1Id());
-        assertTrue(merchant1Roles.stream().anyMatch(r -> r.id().equals("role_it_custom") && r.permissions().isEmpty()));
-        assertTrue(merchant1Roles.stream().anyMatch(
-                r -> r.id().equals(IdentityRbacSeedHelper.ROLE_M1_ACTIVE_ID) && r.permissions().size() == 2));
-
-        // 2) RoleBinding 读写、启停与乐观锁
-        var binding = new RoleBinding(
-                "rb_it_custom", 0L, "u_bg_260", RoleScopeType.MERCHANT.name(),
-                anchors.merchant1Id(), "role_it_custom", true);
-        rbacRepo.insertRoleBinding(binding);
-        // 重复 (user_id, scope_type, scope_id, role_id) 绑定必须翻译为受控 UNIQUE_CLAIM_CONFLICT
-        var dupBinding = new RoleBinding(
-                "rb_it_custom_dup", 0L, "u_bg_260", RoleScopeType.MERCHANT.name(),
-                anchors.merchant1Id(), "role_it_custom", true);
-        BusinessException dupBindingEx = assertThrows(BusinessException.class,
-                () -> rbacRepo.insertRoleBinding(dupBinding));
-        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), dupBindingEx.code());
-        assertNoRawSqlIntegrityLeak(dupBindingEx);
-
-        assertEquals(1, rbacRepo.findActiveRoleBindingsByUser("u_bg_260").size());
-        assertTrue(rbacRepo.findRoleBindingsByScope(RoleScopeType.MERCHANT, anchors.merchant1Id())
-                .stream().anyMatch(rb -> rb.id().equals("rb_it_custom")));
-
-        RoleBinding disabledBinding = rbacRepo.updateRoleBindingWithOptimisticLock(binding.enable(false), 0L);
-        assertEquals(1L, disabledBinding.version());
-        assertFalse(rbacRepo.findRoleBindingById("rb_it_custom").orElseThrow().enabled());
-        assertTrue(rbacRepo.findActiveRoleBindingsByUser("u_bg_260").isEmpty());
-
-        BusinessException bindingConflict = assertThrows(BusinessException.class,
-                () -> rbacRepo.updateRoleBindingWithOptimisticLock(binding.enable(true), 0L));
-        assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), bindingConflict.code());
-
-        // 首尾空白归一化校验
-        assertTrue(rbacRepo.findRoleDefinitionById(" role_it_custom ").isPresent());
-        assertTrue(rbacRepo.findRoleBindingById(" rb_it_custom ").isPresent());
-        assertTrue(rbacRepo.findActiveRoleBindingsByUser(" " + anchors.targetUserId() + " ").size() >= 1);
-
-        // 3) PermissionRevision 8 线程 CyclicBarrier 并发 bumpRevision（冷启动 0->8 + 热更新 8->16）
-        String concurrentMerchantId = "m_199";
-        assertEquals(0L, rbacRepo.findCurrentRevision(RoleScopeType.MERCHANT, concurrentMerchantId));
-        runConcurrentBumpRound(rbacRepo, RoleScopeType.MERCHANT, concurrentMerchantId, 8, 1L, 8L);
-        assertEquals(8L, rbacRepo.findCurrentRevision(RoleScopeType.MERCHANT, concurrentMerchantId));
-
-        runConcurrentBumpRound(rbacRepo, RoleScopeType.MERCHANT, concurrentMerchantId, 8, 9L, 16L);
-        PermissionRevision finalRev = rbacRepo.findPermissionRevision(RoleScopeType.MERCHANT, concurrentMerchantId)
-                .orElseThrow();
-        assertEquals(16L, finalRev.revision(), "两轮各 8 线程并发自增后修订号必须精确为 16、零丢更新");
-        assertEquals(15L, finalRev.version(), "首次插入 version=0，后续 15 次递增后 version 必须精确为 15");
+        // 2) 8 线程 CyclicBarrier 并发幂等 grant（精确 1 次 true + 7 次 false，零原始 SQL 异常）
+        String raceUid = "u_bg_261";
+        tx.runInWriteTransaction(() -> userRoleStore.revokeAllByUser(raceUid));
+        var barrier = new CyclicBarrier(8);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            var futures = new ArrayList<Future<Boolean>>(8);
+            for (int i = 0; i < 8; i++) {
+                futures.add(pool.submit(() -> {
+                    barrier.await();
+                    return tx.executeInWriteTransaction(() -> userRoleStore.grant(
+                            raceUid, RoleScopeType.MERCHANT, anchors.merchant2Id(), Role.FULFILLMENT.code()));
+                }));
+            }
+            int added = 0;
+            for (Future<Boolean> f : futures) {
+                if (Boolean.TRUE.equals(f.get())) {
+                    added++;
+                }
+            }
+            assertEquals(1, added, "8 线程并发 grant 同一静态角色必须精确 1 次新增成功、其余幂等忽略");
+            assertEquals(1, userRoleStore.findByUser(raceUid).size());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private static void verifyLoadAccessContextConsistentSnapshotUnderConcurrency(
             DataSource rawDataSource,
             SqlCountingDataSource countingDataSource,
-            RbacRelationalRepository rbacRepo,
+            UserRoleStore userRoleStore,
             IdentityRbacSeedHelper.SeedAnchors anchors) throws Exception {
         String snapshotUserId = "u_bg_290";
-        String snapshotBindingId = "rb_snap_plat";
-        rbacRepo.insertRoleBinding(new RoleBinding(
-                snapshotBindingId,
-                0L,
-                snapshotUserId,
-                RoleScopeType.PLATFORM.name(),
-                "",
-                IdentityRbacSeedHelper.ROLE_PLAT_TARGET_ID,
-                false));
-
-        // 初始状态对齐严格不变量：(platformRevision % 2 == 1) <=> 持有 FINANCE_OPS
-        try (Connection conn = rawDataSource.getConnection()) {
-            conn.setAutoCommit(false);
-            try (PreparedStatement revPs = conn.prepareStatement(
-                    "UPDATE permission_revision SET revision = 100, version = version + 1, updated_at = ? WHERE id = 'PLATFORM'");
-                    PreparedStatement bindPs = conn.prepareStatement(
-                            "UPDATE role_binding SET enabled = 0, version = version + 1, updated_at = ? WHERE id = ?")) {
-                revPs.setObject(1, anchors.anchorTime());
-                assertEquals(1, revPs.executeUpdate());
-                bindPs.setObject(1, anchors.anchorTime());
-                bindPs.setString(2, snapshotBindingId);
-                assertEquals(1, bindPs.executeUpdate());
-            }
-            conn.commit();
-        }
-
-        int writerFlips = 250;
+        int writerFlips = 120;
         int readerThreads = 2;
         var writerDone = new AtomicBoolean(false);
         var startGate = new CountDownLatch(1);
@@ -606,18 +511,19 @@ class IdentityRbacRelationalMySqlIT {
                 startGate.await();
                 try (Connection conn = rawDataSource.getConnection()) {
                     conn.setAutoCommit(false);
-                    try (PreparedStatement bindPs = conn.prepareStatement(
-                            "UPDATE role_binding SET enabled = ?, version = version + 1, updated_at = ? WHERE id = ?");
-                            PreparedStatement revPs = conn.prepareStatement(
-                                    "UPDATE permission_revision SET revision = revision + 1, version = version + 1, updated_at = ? WHERE id = 'PLATFORM'")) {
+                    try (PreparedStatement insPs = conn.prepareStatement(
+                            "INSERT IGNORE INTO user_role (user_id, scope_type, scope_id, role_code, created_at) VALUES (?, 'PLATFORM', '', 'FINANCE', ?)");
+                            PreparedStatement delPs = conn.prepareStatement(
+                                    "DELETE FROM user_role WHERE user_id = ? AND scope_type = 'PLATFORM' AND scope_id = '' AND role_code = 'FINANCE'")) {
                         for (int flip = 1; flip <= writerFlips; flip++) {
-                            boolean enableRole = (flip % 2) == 1;
-                            bindPs.setBoolean(1, enableRole);
-                            bindPs.setObject(2, anchors.anchorTime().plusSeconds(flip));
-                            bindPs.setString(3, snapshotBindingId);
-                            bindPs.executeUpdate();
-                            revPs.setObject(1, anchors.anchorTime().plusSeconds(flip));
-                            revPs.executeUpdate();
+                            if ((flip % 2) == 1) {
+                                insPs.setString(1, snapshotUserId);
+                                insPs.setObject(2, anchors.anchorTime().plusSeconds(flip));
+                                insPs.executeUpdate();
+                            } else {
+                                delPs.setString(1, snapshotUserId);
+                                delPs.executeUpdate();
+                            }
                             conn.commit();
                         }
                     }
@@ -632,14 +538,12 @@ class IdentityRbacRelationalMySqlIT {
                 readers.add(pool.submit(() -> {
                     startGate.await();
                     while (!writerDone.get() || totalReads.get() < 50) {
-                        RelationalAccessContext ctx = rbacRepo.loadAccessContext(snapshotUserId).orElseThrow();
-                        boolean expectedHasRole = (ctx.platformRevision() % 2L) == 1L;
-                        boolean actualHasRole = ctx.platformRoles().contains("FINANCE_OPS");
+                        RelationalAccessContext ctx = userRoleStore.loadAccessContext(snapshotUserId).orElseThrow();
+                        boolean hasRole = ctx.platformRoles().contains(Role.FINANCE.code());
+                        Set<String> expectedPerms = hasRole ? Role.FINANCE.permissions() : Set.of();
                         totalReads.incrementAndGet();
-                        if (actualHasRole != expectedHasRole && tornSamples.size() < 10) {
-                            tornSamples.add("rev=" + ctx.platformRevision()
-                                    + ", hasRole=" + actualHasRole
-                                    + " (expected=" + expectedHasRole + ")");
+                        if (!expectedPerms.equals(ctx.platformPermissions()) && tornSamples.size() < 10) {
+                            tornSamples.add("hasRole=" + hasRole + ", perms=" + ctx.platformPermissions());
                         }
                     }
                     return null;
@@ -656,49 +560,13 @@ class IdentityRbacRelationalMySqlIT {
         }
 
         assertTrue(totalReads.get() >= 50, "并发一致性快照验证必须执行足够多的并发读取，实际=" + totalReads.get());
-        assertTrue(tornSamples.isEmpty(),
-                "loadAccessContext 在单事务 REPEATABLE_READ 快照下绝不可出现 (platformRevision, platformRoles) 撕裂读；totalReads="
-                        + totalReads.get() + ", samples=" + tornSamples);
+        assertTrue(tornSamples.isEmpty(), "loadAccessContext 不得出现角色与权限集合撕裂: " + tornSamples);
 
-        // 验证开启单快照只读事务后单次 loadAccessContext 仍严格保持 ≤ 4 条业务 SQL
         countingDataSource.reset();
-        RelationalAccessContext postCtx = rbacRepo.loadAccessContext(anchors.targetUserId()).orElseThrow();
+        userRoleStore.loadAccessContext(anchors.targetUserId()).orElseThrow();
         assertTrue(countingDataSource.count() >= 1 && countingDataSource.count() <= 4,
-                "单快照只读事务下 loadAccessContext 仍必须 ≤ 4 条 SQL，实际="
+                "loadAccessContext 必须 ≤ 4 条 SQL，实际="
                         + countingDataSource.count() + " SQL=" + countingDataSource.executedSqls());
-        assertEquals(100L + writerFlips, postCtx.platformRevision());
-    }
-
-    private static void runConcurrentBumpRound(
-            RbacRelationalRepository rbacRepo,
-            RoleScopeType scopeType,
-            String scopeId,
-            int threads,
-            long expectedMinRev,
-            long expectedMaxRev) throws Exception {
-        var barrier = new CyclicBarrier(threads);
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            List<Future<Long>> futures = new ArrayList<>(threads);
-            for (int idx = 0; idx < threads; idx++) {
-                final int offsetSeconds = idx + 1;
-                futures.add(pool.submit(() -> {
-                    barrier.await();
-                    PermissionRevision bumped = rbacRepo.bumpRevision(
-                            scopeType, scopeId, ANCHOR_NOW.plusSeconds(offsetSeconds));
-                    return bumped.revision();
-                }));
-            }
-            var observed = new TreeSet<Long>();
-            for (Future<Long> future : futures) {
-                observed.add(future.get());
-            }
-            assertEquals(threads, observed.size(), "并发自增返回的修订号必须两两互异、零丢失: " + observed);
-            assertEquals(expectedMinRev, observed.first());
-            assertEquals(expectedMaxRev, observed.last());
-        } finally {
-            pool.shutdownNow();
-        }
     }
 
     private static void assertNoRawSqlIntegrityLeak(Throwable throwable) {

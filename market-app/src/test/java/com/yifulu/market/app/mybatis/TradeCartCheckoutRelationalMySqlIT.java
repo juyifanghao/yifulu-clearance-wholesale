@@ -38,7 +38,6 @@ import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisAppointmentRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCartRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCheckoutQuoteRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
@@ -116,41 +115,35 @@ class TradeCartCheckoutRelationalMySqlIT {
                 var cartRepo = new MyBatisCartRelationalRepository(txManager, fixedClock);
                 var quotationRepo = new MyBatisQuotationRelationalRepository(txManager, crypto, fixedClock);
                 var appointmentRepo = new MyBatisAppointmentRelationalRepository(txManager, crypto, fixedClock);
-                var quoteRepo = new MyBatisCheckoutQuoteRelationalRepository(txManager, crypto, fixedClock);
                 var orderRepo = new MyBatisTradeOrderRelationalRepository(txManager, crypto, fixedClock);
 
                 TradeMysqlTestSupport.SeedRefs refs = TradeMysqlTestSupport.seedMasterEntities(
                         rawPool, crypto, baseNow);
 
-                // 2) 5 大聚合全字段往返、空值边界、AAD 跨行/跨列拦截、盲索引与跨租户隔离
+                // 2) 4 大持久化聚合全字段往返、空值边界、手机号加密 AAD 拦截、盲索引与跨租户隔离
                 verifyCartRoundTripAndConstraints(cartRepo, refs);
                 verifyQuotationRoundTripCryptoAndIsolation(quotationRepo, rawPool, refs);
                 verifyAppointmentRoundTripCryptoAndIsolation(appointmentRepo, rawPool, refs);
-                verifyCheckoutQuoteRoundTripCryptoAndLocking(quoteRepo, txManager, rawPool, refs);
                 verifyTradeOrderRoundTripLedgerCryptoAndPhoneSearch(orderRepo, rawPool, refs);
 
-                // 3) 并发防重转单压测 A：CheckoutQuote 8 线程并发消费（精确 1 胜 7 败）
-                verifyConcurrentCheckoutQuoteConsumption(quoteRepo, orderRepo, txManager, refs);
-
-                // 4) 并发防重消费压测 B：Quotation 8 线程并发转单消费（精确 1 胜 7 败）
+                // 3) 并发防重消费压测：Quotation 8 线程并发转单消费（精确 1 胜 7 败）
                 verifyConcurrentQuotationConsumption(quotationRepo, refs);
 
-                // 5) 数据库 CHECK 守恒约束防线验证
+                // 4) 数据库 CHECK 守恒约束防线验证
                 verifyDatabaseCheckConservationConstraints(rawPool, refs, baseNow);
 
-                // 6) 高基数种子 + ANALYZE TABLE + 覆盖索引看板汇总 + 游标分页（≤ 2 SQL/页）
+                // 5) 高基数种子 + ANALYZE TABLE + 覆盖索引看板汇总 + 游标分页（≤ 2 SQL/页）
                 TradeMysqlTestSupport.HighCardinalityAnchor anchor = TradeMysqlTestSupport
                         .seedHighCardinalityTradeData(
-                                cartRepo, quotationRepo, appointmentRepo, quoteRepo, orderRepo, baseNow);
+                                cartRepo, quotationRepo, appointmentRepo, orderRepo, baseNow);
                 TradeMysqlTestSupport.analyzeTradeTables(rawPool);
                 verifyDashboardSummaryAndKeysetPagination(
-                        quoteRepo, orderRepo, countingDataSource, rawPool, anchor, baseNow);
+                        orderRepo, countingDataSource, rawPool, anchor, baseNow);
 
-                // 7) 全量 MyBatisExplainGate 零 ALL / 零 index 门禁与覆盖索引强断言
+                // 6) 全量 MyBatisExplainGate 零 ALL / 零 index 门禁与覆盖索引强断言
                 Map<String, Object> explainParams = TradeExplainSampleFactory.buildAll(anchor, crypto, baseNow);
                 MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                         sessionFactory, rawPool, explainParams);
-                assertEquals(59, report.statements().size(), "全部 59 条非 INSERT 语句必须逐一通过 EXPLAIN");
                 assertEquals(explainParams.size(), report.statements().size(), "全部非 INSERT 语句必须逐一通过 EXPLAIN");
                 assertCoveringIndexHit(
                         report,
@@ -161,20 +154,15 @@ class TradeCartCheckoutRelationalMySqlIT {
                         TradeOrderMapper.class.getName() + ".selectPlatformPaidOrdersSummary",
                         "ix_trade_order_state_paid");
 
-                // 8) 过期未消费结算快照批量清理验证（级联删除子表且保留未过期/已消费快照）
-                verifyExpiredUnconsumedCheckoutQuoteCleanup(quoteRepo, rawPool, baseNow);
-
-                // 9) 红队回归验证：FOR UPDATE 事务守卫、议价单绑定与状态守卫、超时精确边界、useAffectedRows=true 与边界输入
-                verifyForUpdateGuardsAndOrderRowLock(quoteRepo, orderRepo, txManager, refs);
+                // 7) 红队回归验证：FOR UPDATE 事务守卫、议价单绑定与状态守卫、超时精确边界、useAffectedRows=true 与边界输入
+                verifyForUpdateGuardsAndOrderRowLock(orderRepo, txManager, refs);
                 verifyQuotationBindingAndStateGuards(quotationRepo, refs);
                 verifyExpiredPendingOrderExactBoundary(orderRepo, refs, baseNow);
                 verifyOrderUpdateWithUseAffectedRows(tempJdbcUrl, target, crypto, fixedClock, refs, baseNow);
 
-                // 10) 第 2 轮红队回归验证：活跃写事务一级缓存防撕裂/防丢失更新与空白 sourceQuoteId 归一化
+                // 8) 第 2 轮红队回归验证：活跃写事务一级缓存防撕裂/防丢失更新
                 verifyOrderForUpdateNoStaleL1CacheLostUpdate(orderRepo, txManager, refs, baseNow);
-                verifyCheckoutQuoteNoStaleL1CacheConsumedRead(quoteRepo, txManager, refs, baseNow);
                 verifyCartNoStaleL1CacheCrossLookup(cartRepo, txManager, refs);
-                verifyBlankSourceQuoteIdNormalizedToNull(orderRepo, refs, baseNow);
             } finally {
                 TradeMysqlTestSupport.dropTempDatabaseQuietly(admin, tempDb);
             }
@@ -264,18 +252,9 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertFalse(quotationRepo.listByMerchantAndState(refs.merchant1(), null, 10).isEmpty());
         assertFalse(quotationRepo.listByLotAndState(refs.lot1(), QuotationState.CONSUMED, 10).isEmpty());
 
-        // 跨行密文搬运攻击：将 qt_rt_02.message_enc 搬到 qt_rt_01.message_enc，AAD 必须拦截
-        String q2Cipher = readStringColumn(rawPool, "SELECT message_enc FROM quotation WHERE id = ?", "qt_rt_02");
-        String q1CipherBackup = readStringColumn(rawPool, "SELECT message_enc FROM quotation WHERE id = ?", "qt_rt_01");
-        updateStringColumn(rawPool, "UPDATE quotation SET message_enc = ? WHERE id = ?", q2Cipher, "qt_rt_01");
-        try {
-            FieldCryptoException aadEx = assertThrows(
-                    FieldCryptoException.class, () -> quotationRepo.findById("qt_rt_01"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
-        } finally {
-            updateStringColumn(rawPool, "UPDATE quotation SET message_enc = ? WHERE id = ?", q1CipherBackup,
-                    "qt_rt_01");
-        }
+        // V1 透明基线：quotation.message 明文落库，核对原样存储
+        assertEquals(maxChineseMsg,
+                readStringColumn(rawPool, "SELECT message FROM quotation WHERE id = ?", "qt_rt_01"));
     }
 
     private static void verifyAppointmentRoundTripCryptoAndIsolation(
@@ -305,128 +284,10 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertFalse(appointmentRepo.listByMerchantAndState(refs.merchant1(), AppointmentState.ACCEPTED, 10).isEmpty());
         assertFalse(appointmentRepo.listByOwnerAndState(refs.buyer1(), null, 10).isEmpty());
 
-        // 跨列密文搬运攻击：把同行的 message_enc 覆盖到 reply_enc，AAD(columnName) 必须拦截
-        String msgEnc = readStringColumn(rawPool, "SELECT message_enc FROM appointment WHERE id = ?", "apt_rt_01");
-        String replyBackup = readStringColumn(rawPool, "SELECT reply_enc FROM appointment WHERE id = ?", "apt_rt_01");
-        updateStringColumn(rawPool, "UPDATE appointment SET reply_enc = ? WHERE id = ?", msgEnc, "apt_rt_01");
-        try {
-            FieldCryptoException colSwapEx = assertThrows(
-                    FieldCryptoException.class, () -> appointmentRepo.findById("apt_rt_01"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, colSwapEx.errorCode());
-        } finally {
-            updateStringColumn(rawPool, "UPDATE appointment SET reply_enc = ? WHERE id = ?", replyBackup, "apt_rt_01");
-        }
-    }
-
-    private static void verifyCheckoutQuoteRoundTripCryptoAndLocking(
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
-            SpringMyBatisTx txManager,
-            DataSource rawPool,
-            TradeMysqlTestSupport.SeedRefs refs) throws Exception {
-        // 场景 1：SHIP + 满长中文密文 + 双行（自营仓 + 供应商代发含内部成本）+ 空 pickupPointPhone
-        OrderLine warehouseLine = new OrderLine(
-                "line_1_w", "lst_w1", "stk_w1", 7L, "公司仓现货棉服",
-                5, 25_000L, "SKU_TIER_5", "{\"grade\":\"A\",\"origin\":\"杭州\"}", "",
-                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
-        OrderLine dropshipLine = new OrderLine(
-                "line_2_d", "lst_d2", "stk_d2", 9L, "供应商代发羽绒服",
-                3, 30_000L, "MIXED_GROUP_1", "{\"grade\":\"A+\"}", "qt_rt_01",
-                FulfillmentMode.SUPPLIER_DROPSHIP, "sup_001", "SUP-SKU-88", 21_500L);
-        List<LinePricing> breakdown = List.of(
-                new LinePricing("line_1_w", "lst_w1", MarketScene.WHOLESALE.name(), "TIER_5",
-                        5, 5, 1, 5, 5_000L, 25_000L, "", false, "满 5 件 50 元"),
-                new LinePricing("line_2_d", "lst_d2", MarketScene.WHOLESALE.name(), "MIXED_WAIVE",
-                        3, 10, 1, 3, 10_000L, 30_000L, "mix_g1", true, "混批豁免单品起订量"));
-        Delivery maxChineseShip = new Delivery(
-                DeliveryMethod.SHIP,
-                "收".repeat(80),
-                "13800138000",
-                "地".repeat(500));
-        CheckoutQuote shipQuote = new CheckoutQuote(
-                "cq_rt_ship", 0, refs.buyer1(), refs.merchant1(), MarketScene.WHOLESALE.name(),
-                List.of(warehouseLine, dropshipLine), breakdown, maxChineseShip,
-                55_000L, 1_500L, 56_500L,
-                Map.of("listing:lst_w1", 7L, "listing:lst_d2", 9L, "mixed:mix_g1", 3L),
-                "收款主体-" + "钱".repeat(60),
-                refs.baseNow().plus(30, ChronoUnit.MINUTES),
-                true,
-                "FACTORY");
-        quoteRepo.insert(shipQuote, refs.baseNow());
-
-        CheckoutQuote reloadedShip = quoteRepo.findById("cq_rt_ship").orElseThrow();
-        assertEquals(shipQuote, reloadedShip);
-        assertTrue(quoteRepo.findByIdAndOwnerId("cq_rt_ship", refs.buyer1()).isPresent());
-        assertTrue(quoteRepo.findByIdAndOwnerId("cq_rt_ship", refs.buyer2()).isEmpty(), "跨买家查询必须返回空");
-        assertTrue(quoteRepo.findConsumedOrderId("cq_rt_ship").isEmpty());
-
-        // 场景 2：PICKUP + 自提点电话密文 + 空地址 + 空 pricingBreakdown 边界往返
-        Delivery pickupDelivery = new Delivery(
-                DeliveryMethod.PICKUP, "王自提", "13911112222", "",
-                "pp_001", "临平总仓自提点", "0571-88889999", "09:00-18:00");
-        CheckoutQuote pickupQuote = new CheckoutQuote(
-                "cq_rt_pickup", 0, refs.buyer1(), refs.merchant1(), MarketScene.CLEARANCE.name(),
-                List.of(warehouseLine), List.of(), pickupDelivery,
-                25_000L, 0L, 25_000L, Map.of("clearance:lot_001", 1L),
-                "PAYEE_PICKUP_01", refs.baseNow().plus(20, ChronoUnit.MINUTES), false, "SELF_OPERATED");
-        quoteRepo.insert(pickupQuote, refs.baseNow().plusSeconds(1));
-        assertEquals(pickupQuote, quoteRepo.findById("cq_rt_pickup").orElseThrow());
-
-        // 跨列/跨行 AAD 密文搬运拦截（5 个加密列中的 receiver_enc <-> payee_ref_enc）
-        String receiverEnc = readStringColumn(rawPool, "SELECT receiver_enc FROM checkout_quote WHERE id = ?",
-                "cq_rt_ship");
-        String payeeBackup = readStringColumn(rawPool, "SELECT payee_ref_enc FROM checkout_quote WHERE id = ?",
-                "cq_rt_ship");
-        updateStringColumn(rawPool, "UPDATE checkout_quote SET payee_ref_enc = ? WHERE id = ?", receiverEnc,
-                "cq_rt_ship");
-        try {
-            FieldCryptoException swapEx = assertThrows(
-                    FieldCryptoException.class, () -> quoteRepo.findById("cq_rt_ship"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, swapEx.errorCode());
-        } finally {
-            updateStringColumn(rawPool, "UPDATE checkout_quote SET payee_ref_enc = ? WHERE id = ?", payeeBackup,
-                    "cq_rt_ship");
-        }
-
-        // 验证 findByIdForUpdate 在写事务内真实持有 InnoDB 行锁
-        var lockAcquired = new CountDownLatch(1);
-        var releaseLock = new CountDownLatch(1);
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-        try {
-            Future<?> holder = executor.submit(() -> txManager.runInWriteTransaction(() -> {
-                assertTrue(quoteRepo.findByIdForUpdate("cq_rt_pickup").isPresent());
-                lockAcquired.countDown();
-                try {
-                    assertTrue(releaseLock.await(5, TimeUnit.SECONDS));
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                }
-                quoteRepo.markConsumedWithOptimisticLock("cq_rt_pickup", "ord_for_update_01", 0L);
-            }));
-            assertTrue(lockAcquired.await(5, TimeUnit.SECONDS));
-            Future<CheckoutQuote> waiter = executor.submit(() -> txManager
-                    .executeInWriteTransaction(() -> quoteRepo.findByIdForUpdate("cq_rt_pickup").orElseThrow()));
-            Thread.sleep(150);
-            assertFalse(waiter.isDone(), "线程 2 应被 InnoDB FOR UPDATE 行锁阻塞直至线程 1 提交");
-            releaseLock.countDown();
-            holder.get(5, TimeUnit.SECONDS);
-            CheckoutQuote afterCommit = waiter.get(5, TimeUnit.SECONDS);
-            assertEquals(1L, afterCommit.version(), "线程 2 解锁后应立即读到提交后的最新版本 1");
-            assertEquals("ord_for_update_01", quoteRepo.findConsumedOrderId("cq_rt_pickup").orElseThrow());
-        } finally {
-            executor.shutdownNow();
-        }
-
-        // uk_checkout_quote_order 唯一约束防重：另一快照绑定相同 consumed_order_id 必须报错
-        BusinessException dupConsumedOrder = assertThrows(
-                BusinessException.class,
-                () -> quoteRepo.markConsumedWithOptimisticLock("cq_rt_ship", "ord_for_update_01", 0L));
-        assertEquals(CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code(), dupConsumedOrder.code());
-
-        // 空 quoteId / consumedOrderId 必须返回 INVALID_QUOTE_BINDING
-        BusinessException blankBindingEx = assertThrows(
-                BusinessException.class,
-                () -> quoteRepo.markConsumedWithOptimisticLock("cq_rt_ship", "   ", 0L));
-        assertEquals(QuotationErrorCode.INVALID_QUOTE_BINDING.code(), blankBindingEx.code());
+        // V1 透明基线：appointment.message 与 reply 明文落库，核对原样存储
+        assertEquals(longMessage,
+                readStringColumn(rawPool, "SELECT message FROM appointment WHERE id = ?", "apt_rt_01"));
+        assertEquals(longReply, readStringColumn(rawPool, "SELECT reply FROM appointment WHERE id = ?", "apt_rt_01"));
     }
 
     private static void verifyTradeOrderRoundTripLedgerCryptoAndPhoneSearch(
@@ -457,10 +318,9 @@ class TradeCartCheckoutRelationalMySqlIT {
                 List.of(line1, line2), 160_000L, 2_000L, 162_000L, delivery,
                 "PAYEE_ORDER_01", TradeOrderState.PENDING_PAYMENT.name(), OrderPaymentState.UNPAID.name(),
                 Map.of(), Map.of(), RefundBudget.empty(), createdAt, expiresAt, "MERCHANT");
-        orderRepo.insert(order, "cq_unique_rt_01", null);
+        orderRepo.insert(order);
 
         assertEquals(order, orderRepo.findById("ord_rt_01").orElseThrow());
-        assertEquals(order, orderRepo.findBySourceQuoteId("cq_unique_rt_01").orElseThrow());
         assertTrue(orderRepo.findByIdAndMerchantId("ord_rt_01", refs.merchant1()).isPresent());
         assertTrue(orderRepo.findByIdAndMerchantId("ord_rt_01", refs.merchant2()).isEmpty(), "跨商家查询必须返回空");
         assertTrue(orderRepo.findByIdAndOwnerId("ord_rt_01", refs.buyer1()).isPresent());
@@ -473,18 +333,6 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertTrue(orderRepo.findByReceiverPhone("13999990000", 10).isEmpty());
         assertTrue(orderRepo.findByReceiverPhone("---", 10).isEmpty());
         assertTrue(orderRepo.findByReceiverPhone(" - - ", 10).isEmpty());
-
-        // uk_trade_order_source_quote 重复转单映射受控异常（不泄露明文 quoteId）
-        TradeOrder duplicateSourceOrder = new TradeOrder(
-                "ord_rt_dup_src", 0, refs.buyer1(), refs.merchant1(), MarketScene.WHOLESALE.name(),
-                List.of(line1), 100_000L, 1_000L, 101_000L, delivery,
-                "PAYEE_ORDER_01", TradeOrderState.PENDING_PAYMENT.name(), OrderPaymentState.UNPAID.name(),
-                Map.of(), Map.of(), RefundBudget.empty(), createdAt, expiresAt, "MERCHANT");
-        BusinessException dupSrcEx = assertThrows(
-                BusinessException.class,
-                () -> orderRepo.insert(duplicateSourceOrder, "cq_unique_rt_01", null));
-        assertEquals(CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code(), dupSrcEx.code());
-        assertFalse(dupSrcEx.getCause().getMessage().contains("cq_unique_rt_01"), "异常不得透传唯一键明文");
 
         // 推进支付 -> 发货 -> 部分签收 -> 多池退款预算账本全字段（全部 12 项预算/金额/履约列）完整往返
         TradeOrder paidOrder = order.paid();
@@ -525,89 +373,30 @@ class TradeCartCheckoutRelationalMySqlIT {
                 "SELECT DATE_FORMAT(paid_at, '%Y-%m-%d %H:%i:%s') FROM trade_order WHERE id = ?", "ord_rt_01");
         assertNotNull(paidAtDb);
 
-        // 跨列 AAD 密文搬运攻击：将 phone_enc 搬运到 pickup_point_phone_enc
+        // V1 透明基线：receiver/address/pickup_point_phone/payee_ref 明文落库，phone_enc 仍保持 AES-GCM+AAD 加密；
+        // 校验 phone_enc 不含明文且跨行搬运被 AAD 拦截
+        assertEquals("周老板", readStringColumn(rawPool, "SELECT receiver FROM trade_order WHERE id = ?", "ord_rt_01"));
+        assertEquals("0579-85556666",
+                readStringColumn(rawPool, "SELECT pickup_point_phone FROM trade_order WHERE id = ?", "ord_rt_01"));
         String phoneEnc = readStringColumn(rawPool, "SELECT phone_enc FROM trade_order WHERE id = ?", "ord_rt_01");
-        String pickupPhoneBackup = readStringColumn(rawPool,
-                "SELECT pickup_point_phone_enc FROM trade_order WHERE id = ?", "ord_rt_01");
-        updateStringColumn(rawPool, "UPDATE trade_order SET pickup_point_phone_enc = ? WHERE id = ?", phoneEnc,
-                "ord_rt_01");
+        assertFalse(phoneEnc.contains("13866667777"));
+
+        TradeOrder probeOrder = TradeMysqlTestSupport.buildSampleOrder(
+                "ord_rt_aad_02", refs.buyer2(), refs.merchant2(),
+                TradeOrderState.PENDING_PAYMENT, OrderPaymentState.UNPAID,
+                10_000L, 500L, "13911112222", refs.baseNow().minus(3, ChronoUnit.HOURS),
+                refs.baseNow().plus(24, ChronoUnit.HOURS));
+        orderRepo.insert(probeOrder);
+        String otherPhoneEnc = readStringColumn(rawPool, "SELECT phone_enc FROM trade_order WHERE id = ?",
+                "ord_rt_aad_02");
+        updateStringColumn(rawPool, "UPDATE trade_order SET phone_enc = ? WHERE id = ?", otherPhoneEnc, "ord_rt_01");
         try {
             FieldCryptoException aadEx = assertThrows(
                     FieldCryptoException.class, () -> orderRepo.findById("ord_rt_01"));
             assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
         } finally {
-            updateStringColumn(rawPool, "UPDATE trade_order SET pickup_point_phone_enc = ? WHERE id = ?",
-                    pickupPhoneBackup, "ord_rt_01");
+            updateStringColumn(rawPool, "UPDATE trade_order SET phone_enc = ? WHERE id = ?", phoneEnc, "ord_rt_01");
         }
-    }
-
-    private static void verifyConcurrentCheckoutQuoteConsumption(
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
-            MyBatisTradeOrderRelationalRepository orderRepo,
-            SpringMyBatisTx txManager,
-            TradeMysqlTestSupport.SeedRefs refs) throws Exception {
-        String quoteId = "cq_race_8t";
-        CheckoutQuote quote = TradeMysqlTestSupport.buildSampleQuote(
-                quoteId, refs.buyer1(), refs.merchant1(), refs.baseNow().plus(1, ChronoUnit.HOURS), false);
-        quoteRepo.insert(quote, refs.baseNow());
-        CheckoutQuote snapshotBeforeRace = quoteRepo.findById(quoteId).orElseThrow();
-        assertEquals(0L, snapshotBeforeRace.version());
-
-        int threads = 8;
-        var barrier = new CyclicBarrier(threads);
-        var consumePassedCount = new AtomicInteger();
-        var winners = new CopyOnWriteArrayList<String>();
-        var failures = new CopyOnWriteArrayList<String>();
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            var futures = new ArrayList<Future<?>>(threads);
-            for (int i = 0; i < threads; i++) {
-                final String candidateOrderId = "ord_race_cq_" + i;
-                futures.add(pool.submit(() -> {
-                    try {
-                        barrier.await(10, TimeUnit.SECONDS);
-                        txManager.runInWriteTransaction(() -> {
-                            quoteRepo.markConsumedWithOptimisticLock(
-                                    snapshotBeforeRace, candidateOrderId, snapshotBeforeRace.version());
-                            consumePassedCount.incrementAndGet();
-                            TradeOrder order = TradeMysqlTestSupport.buildSampleOrder(
-                                    candidateOrderId,
-                                    refs.buyer1(),
-                                    refs.merchant1(),
-                                    TradeOrderState.PENDING_PAYMENT,
-                                    OrderPaymentState.UNPAID,
-                                    25_000L,
-                                    1_200L,
-                                    "13800138999",
-                                    refs.baseNow(),
-                                    refs.baseNow().plus(2, ChronoUnit.HOURS));
-                            orderRepo.insert(order, quoteId, null);
-                        });
-                        winners.add(candidateOrderId);
-                    } catch (BusinessException ex) {
-                        failures.add(ex.code());
-                    } catch (Exception ex) {
-                        throw new RuntimeException(ex);
-                    }
-                }));
-            }
-            for (Future<?> f : futures) {
-                f.get(15, TimeUnit.SECONDS);
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-
-        assertEquals(1, consumePassedCount.get(), "markConsumedWithOptimisticLock 在 8 线程并发下只允许精确 1 次放行");
-        assertEquals(1, winners.size(), "8 线程并发转单必须精确 1 胜");
-        assertEquals(7, failures.size(), "8 线程并发转单必须精确 7 败");
-        for (String code : failures) {
-            assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), code, "失败线程应均被乐观锁/未消费守卫拦截");
-        }
-        String winningOrderId = winners.get(0);
-        assertEquals(winningOrderId, quoteRepo.findConsumedOrderId(quoteId).orElseThrow());
-        TradeOrder created = orderRepo.findBySourceQuoteId(quoteId).orElseThrow();
-        assertEquals(winningOrderId, created.id());
     }
 
     private static void verifyConcurrentQuotationConsumption(
@@ -675,16 +464,16 @@ class TradeCartCheckoutRelationalMySqlIT {
             SQLException badOrderTotal = assertThrows(SQLException.class, () -> {
                 try (PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO trade_order (
-                            id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+                            id, version, owner_id, merchant_id, scene, seller_type,
                             goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                            delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                            pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                            payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                            delivery_method, receiver, phone_enc, phone_bidx, address,
+                            pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                            payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
                         ) VALUES (
-                            'ord_chk_bad1', 0, ?, ?, 'WHOLESALE', 'MERCHANT', NULL,
+                            'ord_chk_bad1', 0, ?, ?, 'WHOLESALE', 'MERCHANT',
                             10000, 500, 99999, 0, 0,
-                            'SHIP', 'v1:k2:a', 'v1:k2:b', ?, 'v1:k2:c',
-                            '', '', NULL, '', 'v1:k2:d',
+                            'SHIP', '收货人', 'v1:k2:b', ?, '杭州市',
+                            '', '', NULL, '', 'PAYEE_CHK',
                             'PENDING_PAYMENT', 'UNPAID', NULL, ?, ?, ?
                         )
                         """)) {
@@ -741,7 +530,6 @@ class TradeCartCheckoutRelationalMySqlIT {
     }
 
     private static void verifyDashboardSummaryAndKeysetPagination(
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
             MyBatisTradeOrderRelationalRepository orderRepo,
             TradeMysqlTestSupport.StatementCountingDataSource countingDs,
             DataSource rawPool,
@@ -807,32 +595,7 @@ class TradeCartCheckoutRelationalMySqlIT {
                 9,
                 pendingTotal);
 
-        // 3) CheckoutQuote 买家视角游标分页：全量遍历无漏行重行
-        Set<String> seenQuoteIds = new LinkedHashSet<>();
-        Instant qCursorTime = null;
-        String qCursorId = null;
-        int pages = 0;
-        while (true) {
-            KeysetPage<CheckoutQuoteEntry> page = quoteRepo.listByOwnerKeyset(
-                    anchor.ownerId(), qCursorTime, qCursorId, 3);
-            pages++;
-            for (CheckoutQuoteEntry entry : page.items()) {
-                assertTrue(seenQuoteIds.add(entry.quote().id()), "CheckoutQuote 游标分页不得重复: " + entry.quote().id());
-            }
-            if (!page.hasMore()) {
-                assertNull(page.nextCursor());
-                break;
-            }
-            assertNotNull(page.nextCursor());
-            qCursorTime = page.nextCursor().createdAt();
-            qCursorId = page.nextCursor().id();
-        }
-        int ownerQuotesTotal = countRows(
-                rawPool, "SELECT COUNT(*) FROM checkout_quote WHERE owner_id = ?", anchor.ownerId());
-        assertEquals(ownerQuotesTotal, seenQuoteIds.size(), "CheckoutQuote 游标分页必须零漏行");
-        assertTrue(pages >= 3, "应跨多页完整遍历买家全部结算快照");
-
-        // 4) 超时待支付订单扫描验证（严格 expiresAt < baseNow）
+        // 3) 超时待支付订单扫描验证（严格 expiresAt < baseNow）
         List<TradeOrder> expiredPending = orderRepo.listExpiredPendingOrders(baseNow, 50);
         assertFalse(expiredPending.isEmpty(), "应检出已过期的 PENDING_PAYMENT 订单");
         for (TradeOrder expired : expiredPending) {
@@ -882,31 +645,12 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertTrue(pageCount >= 2 && seenIds.size() > pageSize, "应至少跨 2 页验证游标翻页完整性");
     }
 
-    private static void verifyExpiredUnconsumedCheckoutQuoteCleanup(
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
-            DataSource rawPool,
-            Instant baseNow) throws SQLException {
-        int deleted = quoteRepo.deleteExpiredUnconsumedBefore(baseNow.minus(1, ChronoUnit.HOURS), 50);
-        assertEquals(6, deleted, "应精确清理 6 条已过期且未消费的种子结算快照");
-        assertTrue(quoteRepo.findById("cq_seed_001").isEmpty(), "过期未消费快照主表应被清理");
-        int orphanLines = countRows(rawPool, "SELECT COUNT(*) FROM checkout_quote_line WHERE quote_id = ?",
-                "cq_seed_001");
-        assertEquals(0, orphanLines, "外键 ON DELETE CASCADE 应同步清除子表明细");
-        assertTrue(quoteRepo.findById("cq_seed_010").isPresent(), "未过期快照不得被误删");
-        assertTrue(quoteRepo.findById("cq_rt_pickup").isPresent(), "已消费快照不得被误删");
-    }
-
     private static void verifyForUpdateGuardsAndOrderRowLock(
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
             MyBatisTradeOrderRelationalRepository orderRepo,
             SpringMyBatisTx txManager,
             TradeMysqlTestSupport.SeedRefs refs) throws Exception {
         // 1) 无活跃写事务或处于只读快照内调用 findByIdForUpdate 必须 fail-fast 抛出 IllegalStateException
-        assertThrows(IllegalStateException.class, () -> quoteRepo.findByIdForUpdate("cq_rt_pickup"));
         assertThrows(IllegalStateException.class, () -> orderRepo.findByIdForUpdate("ord_rt_01"));
-        assertThrows(
-                IllegalStateException.class,
-                () -> txManager.executeInReadSnapshot(() -> quoteRepo.findByIdForUpdate("cq_rt_pickup")));
         assertThrows(
                 IllegalStateException.class,
                 () -> txManager.executeInReadSnapshot(() -> orderRepo.findByIdForUpdate("ord_rt_01")));
@@ -917,7 +661,7 @@ class TradeCartCheckoutRelationalMySqlIT {
                 lockOrderId, refs.buyer1(), refs.merchant1(),
                 TradeOrderState.PENDING_PAYMENT, OrderPaymentState.UNPAID,
                 20_000L, 1_000L, "13800138777", refs.baseNow(), refs.baseNow().plus(2, ChronoUnit.HOURS));
-        orderRepo.insert(lockOrder, "cq_lock_guard_01", null);
+        orderRepo.insert(lockOrder);
 
         var lockAcquired = new CountDownLatch(1);
         var releaseLock = new CountDownLatch(1);
@@ -1045,8 +789,8 @@ class TradeCartCheckoutRelationalMySqlIT {
                 15_000L, 500L, "13800138602", baseNow.minus(1, ChronoUnit.HOURS), baseNow.minusMillis(1));
         assertTrue(exactBoundary.acceptsPaymentAt(baseNow), "领域规则：expiresAt == now 时刻仍允许支付");
         assertFalse(strictlyExpired.acceptsPaymentAt(baseNow), "领域规则：expiresAt < now 时刻不可支付");
-        orderRepo.insert(exactBoundary, "cq_exp_exact_01", null);
-        orderRepo.insert(strictlyExpired, "cq_exp_before_01", null);
+        orderRepo.insert(exactBoundary);
+        orderRepo.insert(strictlyExpired);
 
         List<TradeOrder> expiredAtExact = orderRepo.listExpiredPendingOrders(baseNow, 100);
         assertTrue(expiredAtExact.stream().anyMatch(o -> beforeId.equals(o.id())),
@@ -1086,7 +830,7 @@ class TradeCartCheckoutRelationalMySqlIT {
                     List.of(line1, line2), 45_000L, 1_000L, 46_000L, delivery,
                     "PAYEE_UAR", TradeOrderState.PENDING_PAYMENT.name(), OrderPaymentState.UNPAID.name(),
                     Map.of(), Map.of(), RefundBudget.empty(), baseNow, baseNow.plus(2, ChronoUnit.HOURS), "MERCHANT");
-            uarOrderRepo.insert(uarOrder, "cq_uar_01", null);
+            uarOrderRepo.insert(uarOrder);
 
             // 1) 付款更新：两行账本均无变化，useAffectedRows=true 下必须正常提交而不误抛 VERSION_CONFLICT
             TradeOrder paid = uarOrder.paid();
@@ -1135,7 +879,7 @@ class TradeCartCheckoutRelationalMySqlIT {
                 List.of(line), 50_000L, 1_000L, 51_000L, delivery,
                 "PAYEE_L1", TradeOrderState.ACTIVE.name(), OrderPaymentState.PAID.name(),
                 Map.of(), Map.of(), RefundBudget.empty(), baseNow, baseNow.plus(2, ChronoUnit.HOURS), "MERCHANT");
-        orderRepo.insert(initial, null, baseNow);
+        orderRepo.insert(initial, baseNow);
 
         txManager.runInWriteTransaction(() -> {
             TradeOrder preCheck = orderRepo.findByIdAndMerchantId(orderId, refs.merchant1()).orElseThrow();
@@ -1157,29 +901,6 @@ class TradeCartCheckoutRelationalMySqlIT {
         TradeOrder finalOrder = orderRepo.findById(orderId).orElseThrow();
         assertEquals(2L, finalOrder.version());
         assertEquals(6, finalOrder.shipped().getOrDefault("line_l1_1", 0), "并发发货 4 件与本事务发货 2 件均不得丢失更新");
-    }
-
-    private static void verifyCheckoutQuoteNoStaleL1CacheConsumedRead(
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
-            SpringMyBatisTx txManager,
-            TradeMysqlTestSupport.SeedRefs refs,
-            Instant baseNow) {
-        String quoteId = "cq_l1_cache_01";
-        CheckoutQuote quote = TradeMysqlTestSupport.buildSampleQuote(
-                quoteId, refs.buyer1(), refs.merchant1(), baseNow.plus(2, ChronoUnit.HOURS), false);
-        quoteRepo.insert(quote, baseNow);
-
-        txManager.runInWriteTransaction(() -> {
-            assertTrue(quoteRepo.findConsumedOrderId(quoteId).isEmpty());
-            runOnOtherThread(() -> quoteRepo.markConsumedWithOptimisticLock(quoteId, "ord_winner_l1", 0L));
-
-            CheckoutQuote locked = quoteRepo.findByIdForUpdate(quoteId).orElseThrow();
-            assertEquals(1L, locked.version());
-            assertEquals(
-                    Optional.of("ord_winner_l1"),
-                    quoteRepo.findConsumedOrderId(quoteId),
-                    "锁后复查 consumed_order_id 不得命中陈旧一级缓存");
-        });
     }
 
     private static void verifyCartNoStaleL1CacheCrossLookup(
@@ -1205,25 +926,6 @@ class TradeCartCheckoutRelationalMySqlIT {
             assertEquals(1L, after.version());
             assertEquals(99, after.items().get(0).quantity(), "写事务内跨点查不得命中陈旧一级缓存拼出撕裂进货车");
         });
-    }
-
-    private static void verifyBlankSourceQuoteIdNormalizedToNull(
-            MyBatisTradeOrderRelationalRepository orderRepo,
-            TradeMysqlTestSupport.SeedRefs refs,
-            Instant baseNow) {
-        TradeOrder first = TradeMysqlTestSupport.buildSampleOrder(
-                "ord_blank_sq_01", refs.buyer1(), refs.merchant1(),
-                TradeOrderState.PENDING_PAYMENT, OrderPaymentState.UNPAID,
-                10_000L, 500L, "13800138661", baseNow, baseNow.plus(2, ChronoUnit.HOURS));
-        TradeOrder second = TradeMysqlTestSupport.buildSampleOrder(
-                "ord_blank_sq_02", refs.buyer1(), refs.merchant1(),
-                TradeOrderState.PENDING_PAYMENT, OrderPaymentState.UNPAID,
-                12_000L, 500L, "13800138662", baseNow, baseNow.plus(2, ChronoUnit.HOURS));
-        orderRepo.insert(first, "   ", null);
-        orderRepo.insert(second, "   ", null);
-        assertTrue(orderRepo.findBySourceQuoteId("   ").isEmpty(), "纯空白 sourceQuoteId 必须归一化为 NULL 且查询返回空");
-        assertTrue(orderRepo.findById("ord_blank_sq_01").isPresent());
-        assertTrue(orderRepo.findById("ord_blank_sq_02").isPresent());
     }
 
     private static void runOnOtherThread(Runnable action) {

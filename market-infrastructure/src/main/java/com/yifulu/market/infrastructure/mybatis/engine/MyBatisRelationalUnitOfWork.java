@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.engine;
 
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -14,6 +15,7 @@ import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserRoleStore;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
@@ -66,6 +68,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
     private final AggregateAdapterRegistry registry;
     private final IdentityMerchantAggregateAdapter identityMerchant;
     private final TradePaymentAggregateAdapter tradePayment;
+    private final FulfillmentInvoiceAggregateAdapter fulfillmentInvoice;
     private final RelationalCatalogQueryAdapter catalogQueries;
     private final RelationalDashboardQueryAdapter dashboardQueries;
     private final RelationalReconciliationQueryAdapter reconciliationQueries;
@@ -75,6 +78,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
     private final EvidenceStore evidenceStore;
     private final ReviewRecordStore reviewRecordStore;
     private final UserSessionStore userSessionStore;
+    private final UserRoleStore userRoleStore;
     private final AutoCloseable closer;
 
     public MyBatisRelationalUnitOfWork(
@@ -137,7 +141,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         var catalogInventory = new CatalogInventoryAggregateAdapter(batchHydrator);
         this.tradePayment = new TradePaymentAggregateAdapter(
                 this.tx, this.cryptoSupport, this.clock, batchHydrator);
-        var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(
+        this.fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(
                 this.tx, this.cryptoSupport, batchHydrator);
         var operationsInfrastructure = new OperationsInfrastructureAdapter(
                 this.tx, this.cryptoSupport, batchHydrator);
@@ -145,12 +149,12 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
                 this.identityMerchant,
                 catalogInventory,
                 this.tradePayment,
-                fulfillmentInvoice,
+                this.fulfillmentInvoice,
                 operationsInfrastructure));
         this.catalogQueries = new RelationalCatalogQueryAdapter(this.registry, this.identityMerchant);
         this.dashboardQueries = new RelationalDashboardQueryAdapter();
         this.reconciliationQueries = new RelationalReconciliationQueryAdapter(
-                this.catalogQueries, fulfillmentInvoice);
+                this.catalogQueries, this.fulfillmentInvoice);
         this.piiRotation = new RelationalPiiRotationService(
                 this.tx,
                 Objects.requireNonNull(fieldCipher, "fieldCipher"),
@@ -160,6 +164,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         this.evidenceStore = new MyBatisEvidenceStore(this.tx.sqlSession());
         this.reviewRecordStore = new ReviewRecordDao(this.tx.sqlSession(), this.cryptoSupport);
         this.userSessionStore = new MyBatisUserSessionStore(this.tx.sqlSession(), this.clock);
+        this.userRoleStore = new MyBatisUserRoleStore(this.tx.sqlSession(), this.clock);
         this.closer = closer;
     }
 
@@ -206,6 +211,11 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
     @Override
     public UserSessionStore userSessionStore() {
         return userSessionStore;
+    }
+
+    @Override
+    public UserRoleStore userRoleStore() {
+        return userRoleStore;
     }
 
     @Override
@@ -335,10 +345,10 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
                 registry,
                 identityMerchant,
                 tradePayment,
+                fulfillmentInvoice,
                 catalogQueries,
                 dashboardQueries,
                 reconciliationQueries,
-                clock,
                 writable);
     }
 

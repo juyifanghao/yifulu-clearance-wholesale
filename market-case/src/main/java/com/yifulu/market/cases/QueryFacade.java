@@ -3,6 +3,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
@@ -24,7 +25,7 @@ public final class QueryFacade {
 
     public QueryFacade(CaseSupport support, CatalogUnitOfWork catalogReads) {
         this(support, support, catalogReads, support.auditLogStore(), support.inboxStore(),
-                support.reviewRecordStore());
+                support.reviewRecordStore(), support.userRoleStore());
     }
 
     public QueryFacade(
@@ -35,7 +36,8 @@ public final class QueryFacade {
                 catalogReads,
                 resolveInfraStores(runtime, catalogReads).auditLogStore(),
                 resolveInfraStores(runtime, catalogReads).inboxStore(),
-                resolveInfraStores(runtime, catalogReads).reviewRecordStore());
+                resolveInfraStores(runtime, catalogReads).reviewRecordStore(),
+                resolveInfraStores(runtime, catalogReads).userRoleStore());
     }
 
     public QueryFacade(
@@ -44,19 +46,21 @@ public final class QueryFacade {
             CatalogUnitOfWork catalogReads,
             AuditLogStore auditLogs,
             InboxStore inboxEntries,
-            ReviewRecordStore reviewRecords) {
+            ReviewRecordStore reviewRecords,
+            UserRoleStore userRoles) {
         Objects.requireNonNull(authorization, "authorization");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(catalogReads, "catalogReads");
         Objects.requireNonNull(auditLogs, "auditLogs");
         Objects.requireNonNull(inboxEntries, "inboxEntries");
         Objects.requireNonNull(reviewRecords, "reviewRecords");
+        Objects.requireNonNull(userRoles, "userRoles");
         this.identity = new IdentityQueryService(authorization, runtime);
         this.catalog = new CatalogQueryService(authorization, runtime, catalogReads);
         var access = new ReadAccessPolicy(authorization);
         this.dashboard = new DashboardQueryService(authorization, runtime);
         this.resources = new ResourceQueryService(
-                authorization, runtime, access, auditLogs, inboxEntries, reviewRecords);
+                authorization, runtime, access, auditLogs, inboxEntries, reviewRecords, userRoles);
         this.supplierReconciliation = new SupplierReconciliationQueryService(authorization, runtime);
         this.commandReceipts = new CommandReceiptQueryService(authorization, runtime);
     }

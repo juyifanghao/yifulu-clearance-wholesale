@@ -1,10 +1,13 @@
 package com.yifulu.market.infrastructure.mybatis.catalog.row;
 
-/** 批发供货主表行对象（对应 wholesale_offer）。 */
+import java.time.LocalDateTime;
+
+/** 批发供货主表行对象（对应 wholesale_offer，含合并后的审核发布状态与 JSON 列）。 */
 public record WholesaleOfferRow(
         String id,
         long version,
         String merchantId,
+        String stockId,
         String spuId,
         String skuCode,
         String title,
@@ -12,6 +15,10 @@ public record WholesaleOfferRow(
         String unit,
         int minOrderQty,
         int purchaseStep,
+        long minPriceCents,
+        String tiersJson,
+        String imagesJson,
+        String specsJson,
         String mixedGroupId,
         boolean supportsShip,
         boolean supportsPickup,
@@ -20,4 +27,7 @@ public record WholesaleOfferRow(
         String fulfillmentMode,
         String supplierId,
         String supplierSkuCode,
-        Long supplierCostCents) {}
+        Long supplierCostCents,
+        String state,
+        String reviewReason,
+        LocalDateTime publishedAt) {}

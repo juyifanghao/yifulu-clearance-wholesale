@@ -12,6 +12,7 @@ import com.yifulu.market.cases.DefaultEventJournal;
 import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -54,8 +55,8 @@ public class MarketPersistenceConfig {
     }
 
     @Bean
-    SecurityPort securityPort(MarketEnvironment marketEnv) {
-        return new SecurityAdapter(marketEnv.pickupSecret());
+    SecurityPort securityPort() {
+        return new SecurityAdapter();
     }
 
     @Bean
@@ -70,8 +71,8 @@ public class MarketPersistenceConfig {
     }
 
     @Bean
-    AccessPolicy accessPolicy(Clock clock) {
-        return new AccessPolicy(clock);
+    AccessPolicy accessPolicy(Clock clock, UserRoleStore userRoleStore) {
+        return new AccessPolicy(clock, userRoleStore);
     }
 
     @Bean
@@ -88,7 +89,8 @@ public class MarketPersistenceConfig {
             InboxStore inboxStore,
             EvidenceStore evidenceStore,
             ReviewRecordStore reviewRecordStore,
-            UserSessionStore userSessionStore) {
+            UserSessionStore userSessionStore,
+            UserRoleStore userRoleStore) {
         MarketRuntimeConfig.verifyPiiPlaintextGate(uow, envelopeCipher, diagnosticLogPort);
         return new DefaultCaseRuntime(
                 uow,
@@ -102,7 +104,8 @@ public class MarketPersistenceConfig {
                 inboxStore,
                 evidenceStore,
                 reviewRecordStore,
-                userSessionStore);
+                userSessionStore,
+                userRoleStore);
     }
 
     @Bean
@@ -111,8 +114,9 @@ public class MarketPersistenceConfig {
     }
 
     @Bean
-    EventJournal eventJournal(CaseRuntime caseRuntime, ReviewRecordStore reviewRecordStore) {
-        return new DefaultEventJournal(caseRuntime, reviewRecordStore);
+    EventJournal eventJournal(
+            CaseRuntime caseRuntime, ReviewRecordStore reviewRecordStore, InboxStore inboxStore) {
+        return new DefaultEventJournal(caseRuntime, reviewRecordStore, inboxStore);
     }
 
     @Bean

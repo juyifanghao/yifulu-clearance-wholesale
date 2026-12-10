@@ -22,7 +22,6 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
@@ -104,9 +103,7 @@ class MerchantPayeeBackfillMySqlIT {
                 assertEquals(MerchantState.ACTIVE.name(), approved.state());
                 assertEquals(
                         Optional.of(first.id()),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-active-acct-01")));
+                        queryMerchantIdByPayeeRefInSql(url, user, password, "mysql-active-acct-01"));
 
                 // 暂停该商家后，收款户唯一占位仍阻止大小写与空白变体复用
                 h.merchantCases().suspendMerchant(
@@ -136,9 +133,7 @@ class MerchantPayeeBackfillMySqlIT {
                 assertEquals(MerchantState.ACTIVE.name(), cleanApproved.state());
                 assertEquals(
                         Optional.of(clean.id()),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-distinct-acct-02")));
+                        queryMerchantIdByPayeeRefInSql(url, user, password, "mysql-distinct-acct-02"));
             }
         });
     }
@@ -208,16 +203,12 @@ class MerchantPayeeBackfillMySqlIT {
                 String loserId = winner.id().equals(mOne.id()) ? mTwo.id() : mOne.id();
                 assertEquals(
                         Optional.of(winner.id()),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "ACCT-MYSQL-RACE-01")));
+                        queryMerchantIdByPayeeRefInSql(url, user, password, "ACCT-MYSQL-RACE-01"));
                 assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, winner.id())).isPresent());
 
-                assertTrue(uow.readOnly(tx -> tx.query(
-                        OutboxEvent.class, new Repository.Query(null, winner.id(), null, null, 20)))
-                        .stream()
-                        .map(OutboxEvent::eventType)
-                        .anyMatch("MerchantApproved"::equals));
+                int winnerReviews = uow.readOnly(tx -> ((InfraStoreProvider) uow).reviewRecordStore()
+                        .listKeyset(winner.id(), null, null, null, 20).items().size());
+                assertEquals(1, winnerReviews);
 
                 Merchant loserReloaded = uow.readOnly(tx -> tx.get(Merchant.class, loserId));
                 assertEquals(MerchantState.APPLIED.name(), loserReloaded.state());
@@ -227,13 +218,10 @@ class MerchantPayeeBackfillMySqlIT {
                 int loserReviews = uow.readOnly(tx -> ((InfraStoreProvider) uow).reviewRecordStore()
                         .listKeyset(loserId, null, null, null, 20).items().size());
                 assertEquals(0, loserReviews);
-                assertEquals(
-                        List.of("MerchantApplicationSubmitted"),
-                        uow.readOnly(tx -> tx.query(
-                                OutboxEvent.class, new Repository.Query(null, loserId, null, null, 20)))
-                                .stream()
-                                .map(OutboxEvent::eventType)
-                                .toList());
+                boolean noApprovedInbox = uow.readOnly(tx -> ((InfraStoreProvider) uow).inboxStore()
+                        .listByOwnerKeyset(loserReloaded.ownerId(), null, null, 20).items().stream()
+                        .noneMatch(e -> "MerchantApproved".equals(e.eventType())));
+                assertTrue(noApprovedInbox);
             } finally {
                 threads.shutdownNow();
             }
@@ -292,17 +280,12 @@ class MerchantPayeeBackfillMySqlIT {
                 new MerchantApplyRequestDTO(legalName, evidenceId, Set.of("GENERAL")));
     }
 
-    private static String payeeKey(SecurityAdapter security, String payeeRef) {
-        return security.hash(payeeRef.strip().toUpperCase(Locale.ROOT));
-    }
-
-    private static Optional<String> queryUniqueClaimInSql(
-            String url, String user, String password, String namespace, String key) throws Exception {
+    private static Optional<String> queryMerchantIdByPayeeRefInSql(
+            String url, String user, String password, String payeeRef) throws Exception {
         try (var conn = DriverManager.getConnection(url, user, password);
                 PreparedStatement ps = conn.prepareStatement(
-                        "SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?")) {
-            ps.setString(1, namespace);
-            ps.setString(2, key);
+                        "SELECT id FROM merchant WHERE payee_ref=?")) {
+            ps.setString(1, payeeRef.strip());
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(rs.getString(1)) : Optional.empty();
             }

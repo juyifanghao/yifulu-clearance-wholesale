@@ -11,9 +11,6 @@ import org.apache.ibatis.annotations.Update;
 
 /**
  * 支付单表（{@code payment_order}）受控原生 MyBatis Mapper。
- *
- * <p>显式声明悲观行锁（{@code FOR UPDATE}）、乐观锁版本号条件、唯一防重索引点查、
- * 复合倒序游标分页与 7 日覆盖索引汇总 SQL，全部非 INSERT 语句接受 {@code MyBatisExplainGate} 校验。
  */
 public interface PaymentOrderMapper {
 
@@ -25,27 +22,25 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE id = #{id}
             """)
     PaymentOrderRow selectById(@Param("id") String id);
 
-    /** 按支付单主键执行 InnoDB 悲观行锁当前读（命中 PRIMARY，保护并发支付确认与退款累扣防超退）。 */
+    /** 按支付单主键执行 InnoDB 悲观行锁当前读（命中 PRIMARY）。 */
     @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT id,
@@ -54,20 +49,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE id = #{id}
@@ -83,20 +76,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE id = #{id}
@@ -113,20 +104,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE id = #{id}
@@ -143,20 +132,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE order_id = #{orderId}
@@ -165,7 +152,7 @@ public interface PaymentOrderMapper {
             """)
     PaymentOrderRow selectByOrderId(@Param("orderId") String orderId);
 
-    /** 按外部流水防重盲索引精确点查（命中 uk_payment_provider_claim）。 */
+    /** 按外部流水全局防重摘要精确点查（命中 uk_payment_provider_claim）。 */
     @Select("""
             SELECT id,
                    version,
@@ -173,25 +160,31 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
-            WHERE provider_claim_bidx = #{providerClaimBidx}
+            WHERE provider_claim_key = #{providerClaimKey}
             """)
-    PaymentOrderRow selectByProviderClaimBidx(@Param("providerClaimBidx") String providerClaimBidx);
+    PaymentOrderRow selectByProviderClaimKey(@Param("providerClaimKey") String providerClaimKey);
+
+    /** 按外部流水全局防重摘要点查支付单主键（覆盖命中 uk_payment_provider_claim）。 */
+    @Select("""
+            SELECT id
+            FROM payment_order
+            WHERE provider_claim_key = #{providerClaimKey}
+            """)
+    String selectIdByProviderClaimKey(@Param("providerClaimKey") String providerClaimKey);
 
     /** 按微信外部商户单号精确点查（命中 uk_payment_wx_out_trade_no）。 */
     @Select("""
@@ -201,25 +194,31 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE wx_out_trade_no = #{wxOutTradeNo}
             """)
     PaymentOrderRow selectByWxOutTradeNo(@Param("wxOutTradeNo") String wxOutTradeNo);
+
+    /** 按微信外部商户单号点查支付单主键（覆盖命中 uk_payment_wx_out_trade_no）。 */
+    @Select("""
+            SELECT id
+            FROM payment_order
+            WHERE wx_out_trade_no = #{wxOutTradeNo}
+            """)
+    String selectIdByWxOutTradeNo(@Param("wxOutTradeNo") String wxOutTradeNo);
 
     /** 商家视角按状态分页首页（命中 ix_payment_order_merchant_state_created）。 */
     @Select("""
@@ -229,20 +228,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE merchant_id = #{merchantId}
@@ -263,20 +260,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE merchant_id = #{merchantId}
@@ -301,20 +296,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE owner_id = #{ownerId}
@@ -335,20 +328,18 @@ public interface PaymentOrderMapper {
                    merchant_id,
                    order_id,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    amount_cents,
                    refunded_cents,
                    state,
                    provider_trade_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_trade_no,
                    paid_at,
                    voucher_deadline_at,
                    verification_deadline_at,
                    prepay_requested_at,
-                   payer_open_id_enc,
-                   payer_open_id_bidx,
+                   payer_open_id,
                    created_at
             FROM payment_order
             WHERE owner_id = #{ownerId}
@@ -407,20 +398,18 @@ public interface PaymentOrderMapper {
                 merchant_id,
                 order_id,
                 channel,
-                payee_ref_enc,
-                payee_ref_bidx,
+                payee_ref,
                 amount_cents,
                 refunded_cents,
                 state,
                 provider_trade_no,
-                provider_claim_bidx,
+                provider_claim_key,
                 wx_out_trade_no,
                 paid_at,
                 voucher_deadline_at,
                 verification_deadline_at,
                 prepay_requested_at,
-                payer_open_id_enc,
-                payer_open_id_bidx,
+                payer_open_id,
                 created_at,
                 updated_at
             ) VALUES (
@@ -430,20 +419,18 @@ public interface PaymentOrderMapper {
                 #{merchantId},
                 #{orderId},
                 #{channel},
-                #{payeeRefEnc},
-                #{payeeRefBidx},
+                #{payeeRef},
                 #{amountCents},
                 #{refundedCents},
                 #{state},
                 #{providerTradeNo},
-                #{providerClaimBidx},
+                #{providerClaimKey},
                 #{wxOutTradeNo},
                 #{paidAt},
                 #{voucherDeadlineAt},
                 #{verificationDeadlineAt},
                 #{prepayRequestedAt},
-                #{payerOpenIdEnc},
-                #{payerOpenIdBidx},
+                #{payerOpenId},
                 UTC_TIMESTAMP(3),
                 UTC_TIMESTAMP(3)
             )
@@ -455,38 +442,34 @@ public interface PaymentOrderMapper {
             @Param("merchantId") String merchantId,
             @Param("orderId") String orderId,
             @Param("channel") String channel,
-            @Param("payeeRefEnc") String payeeRefEnc,
-            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("payeeRef") String payeeRef,
             @Param("amountCents") long amountCents,
             @Param("refundedCents") long refundedCents,
             @Param("state") String state,
             @Param("providerTradeNo") String providerTradeNo,
-            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("providerClaimKey") String providerClaimKey,
             @Param("wxOutTradeNo") String wxOutTradeNo,
             @Param("paidAt") LocalDateTime paidAt,
             @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
             @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
             @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
-            @Param("payerOpenIdEnc") String payerOpenIdEnc,
-            @Param("payerOpenIdBidx") String payerOpenIdBidx);
+            @Param("payerOpenId") String payerOpenId);
 
     /** 基于显式版本号执行支付单乐观锁更新（保留已绑定的 wx_out_trade_no，命中 PRIMARY）。 */
     @Update("""
             UPDATE payment_order
             SET version = version + 1,
                 channel = #{channel},
-                payee_ref_enc = #{payeeRefEnc},
-                payee_ref_bidx = #{payeeRefBidx},
+                payee_ref = #{payeeRef},
                 refunded_cents = #{refundedCents},
                 state = #{state},
                 provider_trade_no = #{providerTradeNo},
-                provider_claim_bidx = #{providerClaimBidx},
+                provider_claim_key = #{providerClaimKey},
                 paid_at = #{paidAt},
                 voucher_deadline_at = #{voucherDeadlineAt},
                 verification_deadline_at = #{verificationDeadlineAt},
                 prepay_requested_at = #{prepayRequestedAt},
-                payer_open_id_enc = #{payerOpenIdEnc},
-                payer_open_id_bidx = #{payerOpenIdBidx},
+                payer_open_id = #{payerOpenId},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
               AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
@@ -495,18 +478,16 @@ public interface PaymentOrderMapper {
     int updatePaymentOrderOptimistic(
             @Param("id") String id,
             @Param("channel") String channel,
-            @Param("payeeRefEnc") String payeeRefEnc,
-            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("payeeRef") String payeeRef,
             @Param("refundedCents") long refundedCents,
             @Param("state") String state,
             @Param("providerTradeNo") String providerTradeNo,
-            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("providerClaimKey") String providerClaimKey,
             @Param("paidAt") LocalDateTime paidAt,
             @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
             @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
             @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
-            @Param("payerOpenIdEnc") String payerOpenIdEnc,
-            @Param("payerOpenIdBidx") String payerOpenIdBidx,
+            @Param("payerOpenId") String payerOpenId,
             @Param("expectedVersion") long expectedVersion);
 
     /** 基于显式版本号执行支付单乐观锁更新并首次绑定 wx_out_trade_no（已绑定时禁止替换为异值，命中 PRIMARY）。 */
@@ -514,19 +495,17 @@ public interface PaymentOrderMapper {
             UPDATE payment_order
             SET version = version + 1,
                 channel = #{channel},
-                payee_ref_enc = #{payeeRefEnc},
-                payee_ref_bidx = #{payeeRefBidx},
+                payee_ref = #{payeeRef},
                 refunded_cents = #{refundedCents},
                 state = #{state},
                 provider_trade_no = #{providerTradeNo},
-                provider_claim_bidx = #{providerClaimBidx},
+                provider_claim_key = #{providerClaimKey},
                 wx_out_trade_no = #{wxOutTradeNo},
                 paid_at = #{paidAt},
                 voucher_deadline_at = #{voucherDeadlineAt},
                 verification_deadline_at = #{verificationDeadlineAt},
                 prepay_requested_at = #{prepayRequestedAt},
-                payer_open_id_enc = #{payerOpenIdEnc},
-                payer_open_id_bidx = #{payerOpenIdBidx},
+                payer_open_id = #{payerOpenId},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
               AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
@@ -536,18 +515,16 @@ public interface PaymentOrderMapper {
     int updatePaymentOrderOptimisticWithWxOutTradeNo(
             @Param("id") String id,
             @Param("channel") String channel,
-            @Param("payeeRefEnc") String payeeRefEnc,
-            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("payeeRef") String payeeRef,
             @Param("refundedCents") long refundedCents,
             @Param("state") String state,
             @Param("providerTradeNo") String providerTradeNo,
-            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("providerClaimKey") String providerClaimKey,
             @Param("wxOutTradeNo") String wxOutTradeNo,
             @Param("paidAt") LocalDateTime paidAt,
             @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
             @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
             @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
-            @Param("payerOpenIdEnc") String payerOpenIdEnc,
-            @Param("payerOpenIdBidx") String payerOpenIdBidx,
+            @Param("payerOpenId") String payerOpenId,
             @Param("expectedVersion") long expectedVersion);
 }

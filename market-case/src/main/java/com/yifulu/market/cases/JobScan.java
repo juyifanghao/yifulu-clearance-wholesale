@@ -3,25 +3,24 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
-import com.yifulu.market.types.BusinessException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-/** Bounded keyset scan. The checkpoint is a hint; eligibility is rechecked when consuming a row. */
+/** Bounded keyset scan. The in-memory checkpoint is a best-effort resume hint; eligibility is rechecked on consume. */
 final class JobScan {
-    private static final String CHECKPOINT = "schedulerScanAfterId";
+    private static final ConcurrentHashMap<String, String> CHECKPOINTS = new ConcurrentHashMap<>();
 
-    private record Batch<T>(String start, String next, List<T> items) {}
+    private record Batch<T>(String next, List<T> items) {}
 
     static <T extends Aggregate> List<T> due(UnitOfWork db, Class<T> type, String state, Instant now,
             Function<T, Instant> dueAt, int maxItems, int maxRows) {
-        String key = Aggregate.typeCode(type) + ":" + state;
+        String key = System.identityHashCode(db) + ":" + Aggregate.typeCode(type) + ":" + state;
+        String start = CHECKPOINTS.get(key);
         var batch = db.readOnly(tx -> {
-            String start = tx.claimOwner(CHECKPOINT, key).orElse(null);
             String cursor = start;
             var items = new ArrayList<T>();
             int scanned = 0;
@@ -32,34 +31,24 @@ final class JobScan {
                 for (T row : page) {
                     cursor = row.id();
                     scanned++;
-                    if (!dueAt.apply(row).isAfter(now))
+                    if (!dueAt.apply(row).isAfter(now)) {
                         items.add(row);
-                    if (items.size() == maxItems)
+                    }
+                    if (items.size() == maxItems) {
                         break;
+                    }
                 }
                 if (page.size() < limit && (page.isEmpty() || page.get(page.size() - 1).id().equals(cursor))) {
                     cursor = null;
                     break;
                 }
             }
-            return new Batch<>(start, cursor, items);
+            return new Batch<>(cursor, items);
         });
-        if (!Objects.equals(batch.start(), batch.next())) {
-            try {
-                db.transact(tx -> {
-                    if (Objects.equals(batch.start(), tx.claimOwner(CHECKPOINT, key).orElse(null))) {
-                        if (batch.start() != null)
-                            tx.releaseClaim(CHECKPOINT, key, batch.start());
-                        if (batch.next() != null)
-                            tx.claim(CHECKPOINT, key, batch.next());
-                    }
-                    return null;
-                });
-            } catch (BusinessException conflict) {
-                // Another scheduler advanced this hint. Its position is also a valid resume point.
-                if (!JobLeaseCoordinator.isLeaseContention(conflict))
-                    throw conflict;
-            }
+        if (batch.next() == null) {
+            CHECKPOINTS.remove(key);
+        } else {
+            CHECKPOINTS.put(key, batch.next());
         }
         batch.items().sort(Comparator.comparing(dueAt).thenComparing(Aggregate::id));
         return batch.items();

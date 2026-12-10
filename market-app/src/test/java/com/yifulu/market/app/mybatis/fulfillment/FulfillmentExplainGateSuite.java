@@ -1,6 +1,7 @@
 package com.yifulu.market.app.mybatis.fulfillment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.yifulu.market.domain.aftersales.adapter.repository.AfterSalesCaseRelationalRepository;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -100,6 +101,12 @@ public final class FulfillmentExplainGateSuite {
             String shipmentId = String.format(Locale.ROOT, "ship_exp_%03d", idx);
             ShipmentState shipState = shipmentStates[idx % shipmentStates.length];
             DeliveryMethod method = shipState == ShipmentState.READY ? DeliveryMethod.PICKUP : DeliveryMethod.SHIP;
+            String pickupCode = method == DeliveryMethod.PICKUP
+                    ? String.format(Locale.ROOT, "%08d", 10000000 + idx)
+                    : "";
+            String pickupCodeHash = method == DeliveryMethod.PICKUP
+                    ? FulfillmentTestDbFixtures.fakeSha256("pickup_exp_" + idx)
+                    : "";
             shipmentRepo.insert(new Shipment(
                     shipmentId, 0L, uid, mid, oid, method,
                     Map.of("ln_1", 5), Map.of(),
@@ -107,10 +114,11 @@ public final class FulfillmentExplainGateSuite {
                     method == DeliveryMethod.SHIP ? "SF-EXP-" + idx : "",
                     method == DeliveryMethod.PICKUP ? "义乌自提点" + idx : null,
                     method == DeliveryMethod.PICKUP ? ts.plusSeconds(86400) : null,
-                    method == DeliveryMethod.PICKUP ? "hash_" + idx : "",
+                    pickupCodeHash,
                     shipState.name(),
                     FulfillmentMode.SUPPLIER_DROPSHIP, sid, dispatchId, "SUPPLIER_PORTAL",
-                    method == DeliveryMethod.SHIP ? "SF" : "", "EXT-" + idx, 0, "", "", Map.of(), Set.of()));
+                    method == DeliveryMethod.SHIP ? "SF" : "", "EXT-" + idx, 0, "", "", Map.of(), Set.of(),
+                    null, pickupCode));
 
             String syncId = WechatShippingSync.idForShipment(shipmentId);
             WechatShippingSyncState syncState = syncStates[idx % syncStates.length];
@@ -157,19 +165,21 @@ public final class FulfillmentExplainGateSuite {
             SqlSessionFactory sessionFactory, DataSource dataSource, FieldCryptoSupport cryptoSupport) {
         LocalDateTime cursorTime = LocalDateTime.ofInstant(BASE.plusSeconds(400), ZoneOffset.UTC);
         LocalDateTime dueTime = LocalDateTime.ofInstant(BASE.plusSeconds(900), ZoneOffset.UTC);
-        String seedTaxBidx = cryptoSupport.blindIndex(BlindIndexScope.TAX_ID, "91330782MA2EXP0001");
+        String seedTaxId = "91330782MA2EXP0001";
+        String seedBankBidx = cryptoSupport.blindIndex(BlindIndexScope.BANK_ACCOUNT, "6222021001001234567");
         String seedDocSha = FulfillmentTestDbFixtures.fakeSha256("inv_exp_1");
+        String seedPickupHash = FulfillmentTestDbFixtures.fakeSha256("pickup_exp_3");
 
         Map<String, Object> params = new LinkedHashMap<>();
         registerDispatchParams(params, cursorTime);
-        registerShipmentParams(params, cursorTime);
+        registerShipmentParams(params, cursorTime, seedPickupHash);
         registerWechatSyncParams(params, dueTime);
         registerAfterSalesParams(params, cursorTime, dueTime);
-        registerInvoiceProfileParams(params, cursorTime, seedTaxBidx);
-        registerInvoiceRequestParams(params, cursorTime, seedTaxBidx, seedDocSha);
+        registerInvoiceProfileParams(params, cursorTime, seedTaxId, seedBankBidx);
+        registerInvoiceRequestParams(params, cursorTime, seedTaxId, seedDocSha);
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, dataSource, params);
-        assertEquals(104, report.statements().size(), "全部 104 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(101, report.statements().size(), "全部 101 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         assertCoreIndexes(report);
     }
@@ -181,6 +191,7 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByIdAndMerchantId", Map.of("id", "disp_exp_001", "merchantId", "mer_001"));
         params.put(p + "selectByIdAndSupplierId", Map.of("id", "disp_exp_001", "supplierId", "sup_m01_01"));
         params.put(p + "selectByOrderIdAndSupplierId", Map.of("orderId", "ord_0021", "supplierId", "sup_m01_01"));
+        params.put(p + "selectIdByOrderIdAndSupplierId", Map.of("orderId", "ord_0021", "supplierId", "sup_m01_01"));
         params.put(p + "selectBySupplierAndStateFirstPage",
                 Map.of("supplierId", "sup_m01_01", "state", FulfillmentDispatchState.PENDING.name(), "limit", 20));
         params.put(p + "selectBySupplierAndStateAfterCursor",
@@ -203,18 +214,21 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectLinesByDispatchIdForUpdate", Map.of("dispatchId", "disp_exp_001"));
         params.put(p + "selectLinesByDispatchIds", Map.of("dispatchIds", List.of("disp_exp_001", "disp_exp_002")));
         params.put(p + "updateDispatchOptimistic", Map.of(
-                "id", "disp_exp_001", "merchantId", "mer_001", "receiverEnc", "e", "phoneEnc", "e",
-                "addressEnc", "e", "state", FulfillmentDispatchState.SHIPPED.name(), "expectedVersion", 0L));
+                "id", "disp_exp_001", "merchantId", "mer_001", "receiver", "收货人", "phoneEnc", "e",
+                "address", "义乌商贸城", "state", FulfillmentDispatchState.SHIPPED.name(), "expectedVersion", 0L));
         params.put(p + "deleteLinesByDispatchId", Map.of("dispatchId", "disp_exp_001"));
     }
 
-    private static void registerShipmentParams(Map<String, Object> params, LocalDateTime cursorTime) {
+    private static void registerShipmentParams(
+            Map<String, Object> params, LocalDateTime cursorTime, String seedPickupHash) {
         String p = ShipmentMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "ship_exp_001"));
         params.put(p + "selectByIdForUpdate", Map.of("id", "ship_exp_001"));
         params.put(p + "selectByIdAndMerchantId", Map.of("id", "ship_exp_001", "merchantId", "mer_001"));
         params.put(p + "selectByIdAndOwnerId", Map.of("id", "ship_exp_001", "ownerId", "u_001"));
         params.put(p + "selectByIdAndSupplierId", Map.of("id", "ship_exp_001", "supplierId", "sup_m01_01"));
+        params.put(p + "selectReadyPickupByCodeHash",
+                Map.of("merchantId", "mer_003", "pickupCodeHash", seedPickupHash));
         params.put(p + "selectByOrderId", Map.of("orderId", "ord_0021"));
         params.put(p + "selectByDispatchId", Map.of("dispatchId", "disp_exp_001"));
         params.put(p + "selectBySupplierAndStateFirstPage",
@@ -251,9 +265,10 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("merchantId", "mer_001"),
                 Map.entry("carrier", "顺丰"),
                 Map.entry("trackingNo", "SF1"),
-                Map.entry("pickupLocationEnc", "enc"),
+                Map.entry("pickupLocation", "义乌自提点"),
                 Map.entry("pickupExpiresAt", cursorTime),
-                Map.entry("pickupHash", ""),
+                Map.entry("pickupCodeEnc", "enc"),
+                Map.entry("pickupCodeHash", ""),
                 Map.entry("state", ShipmentState.SHIPPED.name()),
                 Map.entry("carrierCode", "SF"),
                 Map.entry("externalShipmentNo", ""),
@@ -287,7 +302,7 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("nextAttemptAt", dueTime),
                 Map.entry("syncedAt", dueTime),
                 Map.entry("updatedAt", dueTime),
-                Map.entry("payerOpenIdEnc", "enc"),
+                Map.entry("payerOpenId", "openid_exp_1"),
                 Map.entry("reportedSplitDelivery", false),
                 Map.entry("lastUploadAllDelivered", 1),
                 Map.entry("finalReportOnly", false),
@@ -323,27 +338,21 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectLinesByCaseId", Map.of("caseId", "as_exp_001"));
         params.put(p + "selectLinesByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
         params.put(p + "selectLinesByCaseIds", Map.of("caseIds", List.of("as_exp_001", "as_exp_002")));
-        params.put(p + "selectEvidencesByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectEvidencesByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectEvidencesByCaseIds", Map.of("caseIds", List.of("as_exp_001", "as_exp_002")));
-        params.put(p + "selectTimelineByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectTimelineByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectTimelineByCaseIds", Map.of("caseIds", List.of("as_exp_001", "as_exp_002")));
         params.put(p + "updateCaseOptimistic", Map.of(
-                "id", "as_exp_001", "merchantId", "mer_001", "state", AfterSalesState.APPROVED.name(),
+                "id", "as_exp_001", "merchantId", "mer_001",
+                "evidenceIdsJson", "[\"ev_exp_1\"]", "timelineJson", "[]",
+                "state", AfterSalesState.APPROVED.name(),
                 "decisionReason", "ok", "returnCarrier", "SF", "returnTracking", "SF1",
                 "reviewDeadline", dueTime, "expectedVersion", 0L));
         params.put(p + "deleteLinesByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "deleteEvidencesByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "deleteTimelineByCaseId", Map.of("caseId", "as_exp_001"));
     }
 
     private static void registerInvoiceProfileParams(
-            Map<String, Object> params, LocalDateTime cursorTime, String seedTaxBidx) {
+            Map<String, Object> params, LocalDateTime cursorTime, String seedTaxId, String seedBankBidx) {
         String p = InvoiceProfileMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "prof_exp_001"));
         params.put(p + "selectByIdAndOwnerId", Map.of("id", "prof_exp_001", "ownerId", "u_001"));
-        params.put(p + "selectByTaxIdBidx", Map.of("taxIdBidx", seedTaxBidx, "limit", 20));
+        params.put(p + "selectByTaxId", Map.of("taxId", seedTaxId, "limit", 20));
         params.put(p + "selectActiveByOwnerFirstPage", Map.of("ownerId", "u_001", "limit", 20));
         params.put(p + "selectActiveByOwnerAfterCursor",
                 Map.of("ownerId", "u_001", "cursorUpdatedAt", cursorTime, "cursorId", "prof_exp_010", "limit", 20));
@@ -352,22 +361,21 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("ownerId", "u_001"),
                 Map.entry("invoiceType", InvoiceType.NORMAL.name()),
                 Map.entry("buyerKind", InvoiceBuyerKind.ENTERPRISE.name()),
-                Map.entry("titleEnc", "enc"),
-                Map.entry("taxIdEnc", "enc"),
-                Map.entry("taxIdBidx", seedTaxBidx),
-                Map.entry("emailEnc", "enc"),
-                Map.entry("bankNameEnc", "enc"),
+                Map.entry("title", "基数抬头企业1"),
+                Map.entry("taxId", seedTaxId),
+                Map.entry("email", "exp1@yifulu.cn"),
+                Map.entry("bankName", "工商银行"),
                 Map.entry("bankAccountEnc", "enc"),
-                Map.entry("bankAccountBidx", seedTaxBidx),
-                Map.entry("registerAddressEnc", "enc"),
-                Map.entry("registerPhoneEnc", "enc"),
+                Map.entry("bankAccountBidx", seedBankBidx),
+                Map.entry("registerAddress", "义乌商贸城"),
+                Map.entry("registerPhone", "0579-85110001"),
                 Map.entry("state", InvoiceProfileState.ACTIVE.name()),
                 Map.entry("updatedAt", cursorTime),
                 Map.entry("expectedVersion", 0L)));
     }
 
     private static void registerInvoiceRequestParams(
-            Map<String, Object> params, LocalDateTime cursorTime, String seedTaxBidx, String seedDocSha) {
+            Map<String, Object> params, LocalDateTime cursorTime, String seedTaxId, String seedDocSha) {
         String p = InvoiceRequestMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "inv_exp_001"));
         params.put(p + "selectByIdForUpdate", Map.of("id", "inv_exp_001"));
@@ -375,10 +383,13 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByIdAndOwnerId", Map.of("id", "inv_exp_001", "ownerId", "u_001"));
         params.put(p + "selectByOrderId", Map.of("orderId", "ord_0021"));
         params.put(p + "selectDocumentByNo", Map.of("documentNo", "BLUE-EXP-001"));
+        params.put(p + "selectRequestIdByDocumentNo", Map.of("documentNo", "BLUE-EXP-001"));
         params.put(p + "selectDocumentByIdForUpdate", Map.of("id", 1L));
         params.put(p + "selectDocumentByNoForUpdate", Map.of("documentNo", "BLUE-EXP-001"));
         params.put(p + "selectDocumentByEvidenceId", Map.of("evidenceId", "ev_inv_exp_1"));
+        params.put(p + "selectRequestIdByDocumentEvidenceId", Map.of("evidenceId", "ev_inv_exp_1"));
         params.put(p + "selectDocumentBySha256", Map.of("fileSha256", seedDocSha));
+        params.put(p + "selectRequestIdByDocumentSha256", Map.of("fileSha256", seedDocSha));
         params.put(p + "selectByMerchantAndStateFirstPage",
                 Map.of("merchantId", "mer_001", "state", InvoiceRequestState.ISSUED.name(), "limit", 20));
         params.put(p + "selectByMerchantAndStateAfterCursor",
@@ -405,14 +416,13 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("amountCents", 10500L),
                 Map.entry("invoiceType", InvoiceType.NORMAL.name()),
                 Map.entry("buyerKind", InvoiceBuyerKind.ENTERPRISE.name()),
-                Map.entry("titleEnc", "enc"),
-                Map.entry("taxIdEnc", "enc"),
-                Map.entry("taxIdBidx", seedTaxBidx),
-                Map.entry("emailEnc", "enc"),
-                Map.entry("bankNameEnc", "enc"),
+                Map.entry("title", "基数开票企业1"),
+                Map.entry("taxId", seedTaxId),
+                Map.entry("email", "exp1@yifulu.cn"),
+                Map.entry("bankName", "工商银行"),
                 Map.entry("bankAccountEnc", "enc"),
-                Map.entry("registerAddressEnc", "enc"),
-                Map.entry("registerPhoneEnc", "enc"),
+                Map.entry("registerAddress", "义乌商贸城"),
+                Map.entry("registerPhone", "0579-85110001"),
                 Map.entry("state", InvoiceRequestState.ISSUED.name()),
                 Map.entry("invoiceNo", "BLUE-EXP-001"),
                 Map.entry("evidenceId", "ev_inv_exp_1"),
@@ -441,6 +451,16 @@ public final class FulfillmentExplainGateSuite {
                 report.requireStatement(dp + "selectByMerchantAndStateAfterCursor").tablePlans().get(0).key());
 
         String sp = ShipmentMapper.class.getName() + ".";
+        MyBatisExplainGate.StatementExplainResult pickupExplain = report
+                .requireStatement(sp + "selectReadyPickupByCodeHash");
+        MyBatisExplainGate.TableAccessPlan pickupPlan = pickupExplain.tablePlans().get(0);
+        assertEquals("ix_shipment_merchant_pickup", pickupPlan.key(),
+                "P0-4 门店自提核销点查必须命中 ix_shipment_merchant_pickup 复合索引");
+        assertFalse("ALL".equalsIgnoreCase(pickupPlan.accessType()),
+                "P0-4 门店自提核销点查禁止全表扫描: " + pickupPlan);
+        assertFalse(pickupExplain.rawJson().contains("\"using_filesort\": true")
+                || pickupExplain.rawJson().contains("\"using_filesort\":true"),
+                "P0-4 门店自提核销点查禁止 Using filesort: " + pickupExplain.rawJson());
         assertEquals("ix_shipment_order_id",
                 report.requireStatement(sp + "selectByOrderId").tablePlans().get(0).key());
         assertEquals("ix_shipment_dispatch_id",
@@ -471,8 +491,8 @@ public final class FulfillmentExplainGateSuite {
                 report.requireStatement(ap + "selectDueForTimeout").tablePlans().get(0).key());
 
         String pp = InvoiceProfileMapper.class.getName() + ".";
-        assertEquals("ix_invoice_profile_tax_bidx",
-                report.requireStatement(pp + "selectByTaxIdBidx").tablePlans().get(0).key());
+        assertEquals("ix_invoice_profile_tax_id",
+                report.requireStatement(pp + "selectByTaxId").tablePlans().get(0).key());
         assertEquals("ix_invoice_profile_owner_state",
                 report.requireStatement(pp + "selectActiveByOwnerAfterCursor").tablePlans().get(0).key());
 

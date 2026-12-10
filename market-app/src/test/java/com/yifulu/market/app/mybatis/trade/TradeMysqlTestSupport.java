@@ -25,7 +25,6 @@ import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisAppointmentRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCartRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCheckoutQuoteRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
@@ -144,15 +143,15 @@ public final class TradeMysqlTestSupport {
         return new HikariDataSource(config);
     }
 
-    /** 执行 Flyway db/migration-v2 V1-V4 迁移。 */
+    /** 执行 Flyway db/migration-v2 V1 透明基线迁移。 */
     public static void migrateV2(DataSource dataSource) {
         MigrateResult result = Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration-v2")
                 .load()
                 .migrate();
-        assertEquals(5, result.migrationsExecuted, "应完整执行 V1-V5 共 5 个迁移脚本");
-        assertEquals("5", result.targetSchemaVersion);
+        assertEquals(1, result.migrationsExecuted, "应完整执行 V1 透明基线迁移脚本");
+        assertEquals("1", result.targetSchemaVersion);
     }
 
     /** 灌入外键依赖主数据（用户、商家、清仓批次），全程使用 JDBC 4.2 setObject 写 UTC 时间。 */
@@ -165,17 +164,16 @@ public final class TradeMysqlTestSupport {
             try {
                 try (PreparedStatement ps = conn.prepareStatement(
                         """
-                                INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at)
-                                VALUES (?, 0, ?, ?, 'hash', 1, ?, ?)
+                                INSERT INTO user_account (id, version, login, password_hash, enabled, created_at, updated_at)
+                                VALUES (?, 0, ?, 'hash', 1, ?, ?)
                                 """)) {
                     for (int i = 1; i <= 16; i++) {
                         String uid = userId(i);
                         String login = "buyer_" + i;
                         ps.setString(1, uid);
-                        ps.setString(2, crypto.encryptField("user_account", uid, "login_enc", login));
-                        ps.setString(3, crypto.blindIndex(BlindIndexScope.LOGIN, login));
+                        ps.setString(2, login);
+                        ps.setObject(3, nowUtc);
                         ps.setObject(4, nowUtc);
-                        ps.setObject(5, nowUtc);
                         ps.addBatch();
                     }
                     ps.executeBatch();
@@ -183,9 +181,9 @@ public final class TradeMysqlTestSupport {
 
                 try (PreparedStatement ps = conn.prepareStatement(
                         """
-                                INSERT INTO merchant (id, version, owner_id, legal_name_enc, qualification_ref_enc, state,
-                                                      reason, payee_ref_enc, payee_ref_bidx, seller_type, created_at, updated_at)
-                                VALUES (?, 0, ?, ?, ?, 'ACTIVE', '', ?, ?, 'MERCHANT', ?, ?)
+                                INSERT INTO merchant (id, version, owner_id, legal_name, qualification_ref, categories_json,
+                                                      state, reason, payee_ref, seller_type, created_at, updated_at)
+                                VALUES (?, 0, ?, ?, ?, '["GENERAL"]', 'ACTIVE', '', ?, 'MERCHANT', ?, ?)
                                 """)) {
                     for (int i = 1; i <= 12; i++) {
                         String mid = merchantId(i);
@@ -193,42 +191,46 @@ public final class TradeMysqlTestSupport {
                         String payee = "PAYEE_M_" + i;
                         ps.setString(1, mid);
                         ps.setString(2, ownerId);
-                        ps.setString(3, crypto.encryptField("merchant", mid, "legal_name_enc", "易富路商户" + i));
-                        ps.setString(4, crypto.encryptField("merchant", mid, "qualification_ref_enc", "QUAL_" + i));
-                        ps.setString(5, crypto.encryptField("merchant", mid, "payee_ref_enc", payee));
-                        ps.setString(6, crypto.blindIndex(BlindIndexScope.PAYEE_REF, payee));
+                        ps.setString(3, "易富路商户" + i);
+                        ps.setString(4, "QUAL_" + i);
+                        ps.setString(5, payee);
+                        ps.setObject(6, nowUtc);
                         ps.setObject(7, nowUtc);
-                        ps.setObject(8, nowUtc);
                         ps.addBatch();
                     }
                     ps.executeBatch();
                 }
 
-                try (PreparedStatement ps = conn.prepareStatement("""
-                        INSERT INTO clearance_lot (
-                            id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
-                            negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
-                            disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-                            disclosure_policy_version, disclosure_ownership_declaration, supports_ship, supports_pickup,
-                            delivery_fee_cents, expires_at, fulfillment_mode, supplier_id, supplier_sku_code,
-                            supplier_cost_cents, created_at, updated_at
-                        ) VALUES (
-                            ?, 1, ?, ?, 'APPAREL', 'PIECE', 50000,
-                            1, 'NEW_OPEN_BOX', '外箱轻微压痕', 2026,
-                            '浙江省杭州市临平区', '款到发货', '支持验货',
-                            'v1', '合法自有资产', 1, 1,
-                            1200, ?, 'COMPANY_WAREHOUSE', NULL, '',
-                            NULL, ?, ?
-                        )
-                        """)) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        """
+                                INSERT INTO clearance_lot (
+                                    id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+                                    negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
+                                    disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
+                                    disclosure_policy_version, disclosure_ownership_declaration, images_json,
+                                    supports_ship, supports_pickup,
+                                    delivery_fee_cents, expires_at, fulfillment_mode, supplier_id, supplier_sku_code,
+                                    supplier_cost_cents, state, published_at, created_at, updated_at
+                                ) VALUES (
+                                    ?, 1, ?, ?, ?, 'APPAREL', 'PIECE', 50000,
+                                    1, 'NEW_OPEN_BOX', '外箱轻微压痕', 2026,
+                                    '浙江省杭州市临平区', '款到发货', '支持验货',
+                                    'v1', '合法自有资产', '[]',
+                                    1, 1,
+                                    1200, ?, 'COMPANY_WAREHOUSE', NULL, '',
+                                    NULL, 'PUBLISHED', ?, ?, ?
+                                )
+                                """)) {
                     for (int i = 1; i <= 12; i++) {
                         String lotId = lotId(i);
                         ps.setString(1, lotId);
                         ps.setString(2, merchantId(i));
-                        ps.setString(3, "清仓尾货批次-" + i);
-                        ps.setObject(4, lotExpiresUtc);
-                        ps.setObject(5, nowUtc);
+                        ps.setString(3, "stk_" + lotId);
+                        ps.setString(4, "清仓尾货批次-" + i);
+                        ps.setObject(5, lotExpiresUtc);
                         ps.setObject(6, nowUtc);
+                        ps.setObject(7, nowUtc);
+                        ps.setObject(8, nowUtc);
                         ps.addBatch();
                     }
                     ps.executeBatch();
@@ -247,7 +249,6 @@ public final class TradeMysqlTestSupport {
             MyBatisCartRelationalRepository cartRepo,
             MyBatisQuotationRelationalRepository quotationRepo,
             MyBatisAppointmentRelationalRepository appointmentRepo,
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
             MyBatisTradeOrderRelationalRepository orderRepo,
             Instant baseNow) {
         for (int i = 1; i <= 12; i++) {
@@ -298,18 +299,6 @@ public final class TradeMysqlTestSupport {
                     reply));
         }
 
-        for (int i = 1; i <= 84; i++) {
-            int mIdx = ((i - 1) % 12) + 1;
-            int uIdx = ((i - 1) % 12) + 1;
-            Instant created = baseNow.minus(120 - i, ChronoUnit.MINUTES);
-            Instant expires = i <= 6
-                    ? baseNow.minus(24 + i, ChronoUnit.HOURS)
-                    : baseNow.plus(12 + i, ChronoUnit.HOURS);
-            CheckoutQuote quote = buildSampleQuote(
-                    "cq_seed_" + pad(i), userId(uIdx), merchantId(mIdx), expires, i % 2 == 0);
-            quoteRepo.insert(quote, created);
-        }
-
         TradeOrderState[] states = TradeOrderState.values();
         Instant windowFrom = baseNow.minus(7, ChronoUnit.DAYS);
         Instant windowTo = baseNow;
@@ -357,7 +346,7 @@ public final class TradeMysqlTestSupport {
                     phone,
                     createdAt,
                     expiresAt);
-            orderRepo.insert(order, "src_q_seed_" + pad(i), paidAt);
+            orderRepo.insert(order, paidAt);
 
             if (paidAt != null && !paidAt.isBefore(windowFrom) && paidAt.isBefore(windowTo)) {
                 platformPaidCount++;
@@ -397,9 +386,6 @@ public final class TradeMysqlTestSupport {
                 "cart_item",
                 "quotation",
                 "appointment",
-                "checkout_quote",
-                "checkout_quote_line",
-                "checkout_quote_bound_version",
                 "trade_order",
                 "trade_order_line");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {

@@ -6,10 +6,9 @@ public record SupplierRow(
         long version,
         String merchantId,
         String name,
-        String contactNameEnc,
-        String contactPhoneEnc,
+        String contactName,
+        String contactPhone,
         String state,
-        String apiKeyHashEnc,
-        String apiKeyHashBidx,
+        String apiKeyHash,
         String apiKeyPrefix,
-        String noteEnc) {}
+        String note) {}

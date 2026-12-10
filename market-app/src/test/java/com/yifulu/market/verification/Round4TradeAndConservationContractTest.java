@@ -12,7 +12,6 @@ import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
@@ -44,7 +43,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
+import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
@@ -89,43 +90,24 @@ class Round4TradeAndConservationContractTest {
             public <T> T transact(Function<Repository, T> work) {
                 var locks = new ArrayList<String>();
                 txLocks.add(locks);
-                return delegate.transact(tx -> work.apply(new Repository() {
-                    @Override
-                    public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
-                        return tx.find(type, id);
-                    }
-
-                    @Override
-                    public <A extends Aggregate> Optional<A> findForUpdate(Class<A> type, String id) {
-                        locks.add(type.getSimpleName() + ":" + id);
-                        return tx.findForUpdate(type, id);
-                    }
-
-                    @Override
-                    public <A extends Aggregate> List<A> query(Class<A> type, Query q) {
-                        return tx.query(type, q);
-                    }
-
-                    @Override
-                    public void save(Aggregate aggregate, long expectedVersion) {
-                        tx.save(aggregate, expectedVersion);
-                    }
-
-                    @Override
-                    public Optional<String> claimOwner(String namespace, String key) {
-                        return tx.claimOwner(namespace, key);
-                    }
-
-                    @Override
-                    public void claim(String namespace, String key, String ownerId) {
-                        tx.claim(namespace, key, ownerId);
-                    }
-
-                    @Override
-                    public void releaseClaim(String namespace, String key, String ownerId) {
-                        tx.releaseClaim(namespace, key, ownerId);
-                    }
-                }));
+                return delegate.transact(tx -> {
+                    Repository proxy = (Repository) java.lang.reflect.Proxy.newProxyInstance(
+                            Repository.class.getClassLoader(),
+                            new Class<?>[]{Repository.class},
+                            (p, method, args) -> {
+                                if (("findForUpdate".equals(method.getName())
+                                        || "getForUpdate".equals(method.getName()))
+                                        && args != null && args.length == 2 && args[0] instanceof Class<?> type) {
+                                    locks.add(type.getSimpleName() + ":" + args[1]);
+                                }
+                                try {
+                                    return method.invoke(tx, args);
+                                } catch (java.lang.reflect.InvocationTargetException ex) {
+                                    throw ex.getTargetException();
+                                }
+                            });
+                    return work.apply(proxy);
+                });
             }
         };
     }
@@ -191,8 +173,9 @@ class Round4TradeAndConservationContractTest {
             assertEquals(payment, f.get(PaymentOrder.class, payment.id()));
             assertEquals(order, f.get(TradeOrder.class, order.id()));
             assertEquals("RESERVED", f.get(StockReservation.class, order.id()).state());
-            var claimKey = f.s.security.hash("TEST:" + payment.payeeRef() + ":" + fact.providerTradeNo());
-            assertTrue(f.db.transact(tx -> tx.claimOwner("paymentProvider", claimKey)).isEmpty());
+            var claimKey = MyBatisPaymentOrderRelationalRepository.computeProviderClaimKey(
+                    payment.channelEnum(), payment.payeeRef(), fact.providerTradeNo());
+            assertTrue(f.db.readOnly(tx -> tx.findPaymentOrderIdByProviderClaimKey(claimKey)).isEmpty());
 
             f.db.transact(tx -> {
                 var stock = tx.getForUpdate(InventoryItem.class, ids.get(1));
@@ -336,18 +319,17 @@ class Round4TradeAndConservationContractTest {
         var txLocks = new ArrayList<List<String>>();
         try (var f = new MarketTestWorld(trackingUow(new MemoryUnitOfWork(), txLocks))) {
             var staffReg = f.identity.register("r4_staff_1", "SafePass_123456!");
-            var customRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "CUSTOM_SHIPPER", "自定义发货员", Set.of("merchant.order.ship")));
-            assertBizError("ROLE_CODE_CONFLICT", () -> f.authorization.create(SELLER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "CUSTOM_SHIPPER", "重复角色码",
-                            Set.of("merchant.order.ship"))));
+            assertBizError("NOT_FOUND", () -> f.authorization.bind(SELLER, f.key(),
+                    new RoleBindingChangeRequestDTO(staffReg.userId(), "UNKNOWN_ROLE", "MERCHANT", f.merchant.id(),
+                            true)));
 
-            long bindingsBefore = f.count(RoleBinding.class);
+            int bindingsBefore = f.s.userRoleStore().findByScope(RoleScopeType.MERCHANT, f.merchant.id()).size();
             txLocks.clear();
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffReg.userId(), customRole.id(), "MERCHANT", f.merchant.id(), false));
+                    staffReg.userId(), Role.FULFILLMENT.code(), "MERCHANT", f.merchant.id(), false));
             assertEquals("UserAccount:" + staffReg.userId(), txLocks.get(0).get(0));
-            assertEquals(bindingsBefore, f.count(RoleBinding.class));
+            assertEquals(bindingsBefore,
+                    f.s.userRoleStore().findByScope(RoleScopeType.MERCHANT, f.merchant.id()).size());
 
             // Ex-reviewer & ex-finance cannot read historical ReviewRecord / Reconciliation / AuditEntry via ownerId fast-path
             var revTemp = f.identity.register("r4_rev_temp", "SafePass_123456!");
@@ -391,7 +373,7 @@ class Round4TradeAndConservationContractTest {
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChangeRequestDTO(f.merchant.id(), staffReg.userId(), Set.of("FULFILLMENT")));
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffReg.userId(), customRole.id(), "MERCHANT", f.merchant.id(), true));
+                    staffReg.userId(), Role.AFTERSALES.code(), "MERCHANT", f.merchant.id(), true));
             f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(staffReg.userId(), Set.of("SUPPORT")));
             f.identity.changeStatus(ADMIN, f.key(),
                     new UserStatusChangeRequestDTO(staffReg.userId(), false, "离职停用"));
@@ -399,7 +381,7 @@ class Round4TradeAndConservationContractTest {
             assertBizError("ACCOUNT_DISABLED", () -> f.merchantCases.member(SELLER, f.key(),
                     new MemberChangeRequestDTO(f.merchant.id(), staffReg.userId(), Set.of("CATALOG"))));
             assertBizError("ACCOUNT_DISABLED", () -> f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(staffReg.userId(), customRole.id(), "MERCHANT",
+                    new RoleBindingChangeRequestDTO(staffReg.userId(), Role.CATALOG.code(), "MERCHANT",
                             f.merchant.id(), true)));
             assertBizError("ACCOUNT_DISABLED", () -> f.identity.grant(ADMIN, f.key(),
                     new RoleChangeRequestDTO(staffReg.userId(), Set.of("FINANCE"))));
@@ -410,7 +392,7 @@ class Round4TradeAndConservationContractTest {
             assertEquals("UserAccount:" + staffReg.userId(), txLocks.get(0).get(0));
             txLocks.clear();
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffReg.userId(), customRole.id(), "MERCHANT", f.merchant.id(), false));
+                    staffReg.userId(), Role.AFTERSALES.code(), "MERCHANT", f.merchant.id(), false));
             assertEquals("UserAccount:" + staffReg.userId(), txLocks.get(0).get(0));
             txLocks.clear();
             f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(staffReg.userId(), Set.of()));

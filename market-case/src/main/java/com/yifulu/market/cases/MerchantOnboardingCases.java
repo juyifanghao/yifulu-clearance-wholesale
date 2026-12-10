@@ -84,7 +84,6 @@ public final class MerchantOnboardingCases {
                     actorAuthorization.owner(actor, proof.ownerId());
                     require(proof.purposeEnum().isQualification(), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     String id = runtime.id("mer");
-                    tx.claim("merchantOwner", actor.userId(), id);
                     var merchant = new Merchant(
                             id,
                             0,
@@ -119,15 +118,12 @@ public final class MerchantOnboardingCases {
                 SellerType resolvedType = command.sellerType() == null ? SellerType.MERCHANT : command.sellerType();
                 runtime.validation().requireSellerTypeAllowed(resolvedType);
             }
-            // 2. 推进商家准入状态；审核通过时独占当前收款主体引用
+            // 2. 推进商家准入状态；审核通过时由 merchant.uk_merchant_payee_ref 原生唯一索引防重
             var next = merchant.review(
                     command.approve(),
                     command.reason(),
                     normalizedPayee,
                     command.sellerType());
-            if (command.approve()) {
-                MerchantPayeeBindings.claim(tx, runtime.security(), normalizedPayee, merchant.id());
-            }
             tx.save(next, merchant.version());
             if (command.approve() && tx.find(Storefront.class, merchant.id()).isEmpty()) {
                 tx.save(new Storefront(

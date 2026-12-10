@@ -43,9 +43,9 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.StaticRoleView;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -140,10 +140,10 @@ public final class CommandResponseMapper {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
 
-    public static RoleBindingResponseDTO from(RoleBinding value) {
+    public static RoleBindingResponseDTO from(UserRoleBinding value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static RoleDefinitionResponseDTO from(RoleDefinition value) {
+    public static RoleDefinitionResponseDTO from(StaticRoleView value) {
         return GovernanceResponseMapper.from(value);
     }
     public static UserAccountResponseDTO from(UserAccount value) {

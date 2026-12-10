@@ -9,7 +9,6 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.AppointmentMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.CartMapper;
-import com.yifulu.market.infrastructure.mybatis.trade.CheckoutQuoteMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.QuotationMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineRow;
@@ -41,7 +40,6 @@ public final class TradeExplainSampleFactory {
         putCartSamples(params, anchor, nowUtc);
         putQuotationSamples(params, anchor, nowUtc);
         putAppointmentSamples(params, anchor, nowUtc);
-        putCheckoutQuoteSamples(params, anchor, cursorTime, baseNow);
         putTradeOrderSamples(params, anchor, phoneBidx, cursorTime, fromUtc, toUtc, nowUtc);
         return params;
     }
@@ -72,7 +70,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "updateOptimistic", Map.of(
                 "id", anchor.quotationId(),
                 "goodsTotalCents", 12_000L,
-                "messageEnc", "v1:k2:dummy",
+                "message", "报价留言",
                 "state", QuotationState.ISSUED.name(),
                 "expiresAt", nowUtc.plusDays(2),
                 "orderId", "ord_exp_sample",
@@ -81,7 +79,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "consumeOptimistic", Map.of(
                 "id", anchor.quotationId(),
                 "goodsTotalCents", 12_000L,
-                "messageEnc", "v1:k2:dummy",
+                "message", "报价留言",
                 "state", QuotationState.CONSUMED.name(),
                 "expiresAt", nowUtc.plusDays(2),
                 "orderId", "ord_exp_consume",
@@ -111,9 +109,9 @@ public final class TradeExplainSampleFactory {
         params.put(p + "updateOptimistic", Map.of(
                 "id", anchor.appointmentId(),
                 "requestedAt", nowUtc.plusHours(2),
-                "messageEnc", "v1:k2:dummy",
+                "message", "看货留言",
                 "state", AppointmentState.ACCEPTED.name(),
-                "replyEnc", "v1:k2:reply",
+                "reply", "确认接待",
                 "updatedAt", nowUtc,
                 "expectedVersion", 0L));
         params.put(p + "selectByMerchantAndState", Map.of(
@@ -122,36 +120,6 @@ public final class TradeExplainSampleFactory {
         params.put(p + "selectByOwnerAndState", Map.of(
                 "ownerId", anchor.ownerId(), "state", AppointmentState.ACCEPTED.name(), "limit", 20));
         params.put(p + "selectByOwner", Map.of("ownerId", anchor.ownerId(), "limit", 20));
-    }
-
-    private static void putCheckoutQuoteSamples(
-            Map<String, Object> params,
-            TradeMysqlTestSupport.HighCardinalityAnchor anchor,
-            LocalDateTime cursorTime,
-            Instant baseNow) {
-        String p = CheckoutQuoteMapper.class.getName() + ".";
-        params.put(p + "selectById", Map.of("id", anchor.quoteId1()));
-        params.put(p + "selectByIdAndOwnerId", Map.of(
-                "id", anchor.quoteId1(), "ownerId", anchor.ownerId()));
-        params.put(p + "selectByIdForUpdate", Map.of("id", anchor.quoteId1()));
-        params.put(p + "selectConsumedOrderIdById", Map.of("id", anchor.quoteId1()));
-        params.put(p + "selectLinesByQuoteId", Map.of("quoteId", anchor.quoteId1()));
-        params.put(p + "selectLinesByQuoteIds", Map.of(
-                "quoteIds", List.of(anchor.quoteId1(), anchor.quoteId2())));
-        params.put(p + "selectBoundVersionsByQuoteId", Map.of("quoteId", anchor.quoteId1()));
-        params.put(p + "selectBoundVersionsByQuoteIds", Map.of(
-                "quoteIds", List.of(anchor.quoteId1(), anchor.quoteId2())));
-        params.put(p + "markConsumedOptimistic", Map.of(
-                "id", anchor.quoteId1(), "consumedOrderId", "ord_consumed_sample", "expectedVersion", 0L));
-        params.put(p + "selectByOwnerFirstPage", Map.of("ownerId", anchor.ownerId(), "limit", 20));
-        params.put(p + "selectByOwnerAfterCursor", Map.of(
-                "ownerId", anchor.ownerId(),
-                "beforeCreatedAt", cursorTime,
-                "beforeId", anchor.quoteId2(),
-                "limit", 20));
-        params.put(p + "deleteExpiredUnconsumedBefore", Map.of(
-                "cutoff", TradeMyBatisSupport.toUtcDateTime(baseNow.minus(1, ChronoUnit.HOURS)),
-                "limit", 10));
     }
 
     private static void putTradeOrderSamples(
@@ -169,7 +137,6 @@ public final class TradeExplainSampleFactory {
                 "id", anchor.orderId1(), "merchantId", anchor.merchantId()));
         params.put(p + "selectByIdAndOwnerId", Map.of(
                 "id", anchor.orderId1(), "ownerId", anchor.ownerId()));
-        params.put(p + "selectBySourceQuoteId", Map.of("sourceQuoteId", anchor.sourceQuoteId1()));
         params.put(p + "selectByPhoneBidx", Map.of("phoneBidx", phoneBidx, "limit", 20));
         params.put(p + "selectLinesByOrderId", Map.of("orderId", anchor.orderId1()));
         params.put(p + "selectLinesByOrderIds", Map.of(

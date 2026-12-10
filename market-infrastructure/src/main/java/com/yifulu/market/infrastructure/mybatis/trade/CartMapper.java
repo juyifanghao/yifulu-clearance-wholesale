@@ -27,12 +27,12 @@ public interface CartMapper {
             """)
     CartRow selectCartByOwnerId(@Param("ownerId") String ownerId);
 
-    /** 按进货车 ID 查询全部商品行（命中 cart_item 主键前缀）。 */
+    /** 按进货车 ID 按显式加购顺序查询全部商品行（命中 ix_cart_item_order (cart_id, sort_order, listing_id)）。 */
     @Select("""
-            SELECT cart_id, listing_id, merchant_id, quantity, seen_version, selected, updated_at
+            SELECT cart_id, listing_id, merchant_id, quantity, seen_version, selected, sort_order, updated_at
             FROM cart_item
             WHERE cart_id = #{cartId}
-            ORDER BY listing_id ASC
+            ORDER BY sort_order ASC, listing_id ASC
             """)
     List<CartItemRow> selectItemsByCartId(@Param("cartId") String cartId);
 
@@ -43,14 +43,15 @@ public interface CartMapper {
             """)
     int insertCart(@Param("row") CartRow row);
 
-    /** 批量写入进货车明细子表。 */
+    /** 批量写入进货车明细子表（含显式 sort_order）。 */
     @Insert("""
             <script>
-            INSERT INTO cart_item (cart_id, listing_id, merchant_id, quantity, seen_version, selected, updated_at)
-            VALUES
+            INSERT INTO cart_item (
+                cart_id, listing_id, merchant_id, quantity, seen_version, selected, sort_order, updated_at
+            ) VALUES
             <foreach collection="items" item="item" separator=",">
                 (#{item.cartId}, #{item.listingId}, #{item.merchantId}, #{item.quantity},
-                 #{item.seenVersion}, #{item.selected}, #{item.updatedAt})
+                 #{item.seenVersion}, #{item.selected}, #{item.sortOrder}, #{item.updatedAt})
             </foreach>
             </script>
             """)

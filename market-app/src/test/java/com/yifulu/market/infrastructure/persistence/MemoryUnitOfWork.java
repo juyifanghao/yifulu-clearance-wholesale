@@ -4,8 +4,18 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
+import com.yifulu.market.domain.identity.model.valobj.UserRole;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -16,14 +26,21 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -60,6 +77,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private Map<String, Evidence> evidences = new HashMap<>();
     private Map<String, ReviewRecord> reviewRecords = new HashMap<>();
     private Map<String, Session> sessions = new HashMap<>();
+    private Map<String, UserRole> userRoles = new HashMap<>();
 
     private final ThreadLocal<InfraTxFrame> activeInfraFrame = new ThreadLocal<>();
 
@@ -68,6 +86,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private final EvidenceStore evidenceStore = new InMemoryEvidenceStore();
     private final ReviewRecordStore reviewRecordStore = new InMemoryReviewRecordStore();
     private final UserSessionStore userSessionStore = new InMemoryUserSessionStore();
+    private final UserRoleStore userRoleStore = new InMemoryUserRoleStore();
 
     private record InfraTxFrame(
             Map<String, AuditEntry> auditLogs,
@@ -75,6 +94,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             Map<String, Evidence> evidences,
             Map<String, ReviewRecord> reviewRecords,
             Map<String, Session> sessions,
+            Map<String, UserRole> userRoles,
             boolean readOnly) {}
 
     protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims,
@@ -86,33 +106,33 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
 
     /** Test-only helper for hydrating historical snapshots with arbitrary persisted versions. */
     public synchronized void loadSnapshot(Aggregate aggregate) {
-        String key = AggregateTypes.name(aggregate.getClass()) + ":" + aggregate.id();
+        String key = Aggregate.typeCode(aggregate.getClass()) + ":" + aggregate.id();
         data.put(key, aggregate);
         updatedAt.put(key, nextUpdatedSeq());
         // Historical replay fixtures may load separate Listing + ClearanceLot/WholesaleOffer rows;
         // mirror Listing review state onto the folded product aggregate in memory.
         if (aggregate instanceof Listing listing) {
             if ("CLEARANCE".equals(listing.scene())) {
-                String lotKey = AggregateTypes.name(ClearanceLot.class) + ":" + listing.targetId();
+                String lotKey = Aggregate.typeCode(ClearanceLot.class) + ":" + listing.targetId();
                 if (data.get(lotKey) instanceof ClearanceLot lot) {
                     data.put(lotKey, lot.withReviewProjection(
                             listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
                 }
             } else if ("WHOLESALE".equals(listing.scene())) {
-                String offerKey = AggregateTypes.name(WholesaleOffer.class) + ":" + listing.targetId();
+                String offerKey = Aggregate.typeCode(WholesaleOffer.class) + ":" + listing.targetId();
                 if (data.get(offerKey) instanceof WholesaleOffer offer) {
                     data.put(offerKey, offer.withReviewProjection(
                             listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
                 }
             }
         } else if (aggregate instanceof ClearanceLot lot) {
-            String listingKey = AggregateTypes.name(Listing.class) + ":" + lot.id();
+            String listingKey = Aggregate.typeCode(Listing.class) + ":" + lot.id();
             if (data.get(listingKey) instanceof Listing listing) {
                 data.put(key, lot.withReviewProjection(
                         listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
             }
         } else if (aggregate instanceof WholesaleOffer offer) {
-            String listingKey = AggregateTypes.name(Listing.class) + ":" + offer.id();
+            String listingKey = Aggregate.typeCode(Listing.class) + ":" + offer.id();
             if (data.get(listingKey) instanceof Listing listing) {
                 data.put(key, offer.withReviewProjection(
                         listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
@@ -148,6 +168,11 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     @Override
     public UserSessionStore userSessionStore() {
         return userSessionStore;
+    }
+
+    @Override
+    public UserRoleStore userRoleStore() {
+        return userRoleStore;
     }
 
     /** Test-only helper returning all committed inbox entries for assertion parity with historical full scans. */
@@ -204,9 +229,10 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         var nextEvidences = new HashMap<>(evidences);
         var nextReviews = new HashMap<>(reviewRecords);
         var nextSessions = new HashMap<>(sessions);
+        var nextUserRoles = new HashMap<>(userRoles);
         InfraTxFrame previous = activeInfraFrame.get();
-        activeInfraFrame.set(
-                new InfraTxFrame(nextAudits, nextInboxes, nextEvidences, nextReviews, nextSessions, false));
+        activeInfraFrame.set(new InfraTxFrame(
+                nextAudits, nextInboxes, nextEvidences, nextReviews, nextSessions, nextUserRoles, false));
         try {
             T result = work.apply(new Tx(next, unique, nextUpdated, false));
             commit(next, unique, nextUpdated);
@@ -215,6 +241,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             evidences = nextEvidences;
             reviewRecords = nextReviews;
             sessions = nextSessions;
+            userRoles = nextUserRoles;
             return result;
         } finally {
             if (previous == null) {
@@ -228,7 +255,8 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     @Override
     public synchronized <T> T readCatalog(Function<CatalogReadRepository, T> work) {
         InfraTxFrame previous = activeInfraFrame.get();
-        activeInfraFrame.set(new InfraTxFrame(auditLogs, inboxEntries, evidences, reviewRecords, sessions, true));
+        activeInfraFrame.set(
+                new InfraTxFrame(auditLogs, inboxEntries, evidences, reviewRecords, sessions, userRoles, true));
         try {
             return work.apply(new Tx(data, claims, updatedAt, true));
         } finally {
@@ -561,6 +589,129 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
     }
 
+    private final class InMemoryUserRoleStore implements UserRoleStore {
+        private static String roleKey(String userId, RoleScopeType scopeType, String scopeId, String roleCode) {
+            return userId + "|" + scopeType.name() + "|" + scopeId + "|" + roleCode;
+        }
+
+        @Override
+        public boolean grant(String userId, RoleScopeType scopeType, String scopeId, String roleCode) {
+            Objects.requireNonNull(scopeType, "scopeType");
+            String normalizedUserId = Checks.text(userId, "USER_ID", 80);
+            String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
+            Role role = Role.parse(scopeType, roleCode);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, UserRole> target = frame != null ? frame.userRoles() : userRoles;
+                String key = roleKey(normalizedUserId, scopeType, normalizedScopeId, role.code());
+                return target.putIfAbsent(key, new UserRole(
+                        normalizedUserId, scopeType.name(), normalizedScopeId, role.code(), Instant.now())) == null;
+            }
+        }
+
+        @Override
+        public boolean revoke(String userId, RoleScopeType scopeType, String scopeId, String roleCode) {
+            Objects.requireNonNull(scopeType, "scopeType");
+            String normalizedUserId = Checks.text(userId, "USER_ID", 80);
+            String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
+            String normalizedRoleCode = Checks.text(roleCode, "ROLE_CODE", 32);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, UserRole> target = frame != null ? frame.userRoles() : userRoles;
+                return target
+                        .remove(roleKey(normalizedUserId, scopeType, normalizedScopeId, normalizedRoleCode)) != null;
+            }
+        }
+
+        @Override
+        public int revokeAllByUser(String userId) {
+            String normalizedUserId = Checks.text(userId, "USER_ID", 80);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, UserRole> target = frame != null ? frame.userRoles() : userRoles;
+                List<String> keys = target.entrySet().stream()
+                        .filter(e -> normalizedUserId.equals(e.getValue().userId()))
+                        .map(Map.Entry::getKey)
+                        .toList();
+                keys.forEach(target::remove);
+                return keys.size();
+            }
+        }
+
+        @Override
+        public List<UserRole> findByUser(String userId) {
+            String normalizedUserId = Checks.text(userId, "USER_ID", 80);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, UserRole> source = frame != null ? frame.userRoles() : userRoles;
+                return source.values().stream()
+                        .filter(r -> normalizedUserId.equals(r.userId()))
+                        .sorted(Comparator.comparing(UserRole::scopeType)
+                                .thenComparing(UserRole::scopeId)
+                                .thenComparing(UserRole::roleCode))
+                        .toList();
+            }
+        }
+
+        @Override
+        public List<UserRole> findByUserAndScope(String userId, RoleScopeType scopeType, String scopeId) {
+            Objects.requireNonNull(scopeType, "scopeType");
+            String normalizedUserId = Checks.text(userId, "USER_ID", 80);
+            String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, UserRole> source = frame != null ? frame.userRoles() : userRoles;
+                return source.values().stream()
+                        .filter(r -> normalizedUserId.equals(r.userId())
+                                && scopeType.name().equals(r.scopeType())
+                                && normalizedScopeId.equals(r.scopeId()))
+                        .sorted(Comparator.comparing(UserRole::roleCode))
+                        .toList();
+            }
+        }
+
+        @Override
+        public List<UserRole> findByScope(RoleScopeType scopeType, String scopeId) {
+            Objects.requireNonNull(scopeType, "scopeType");
+            String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, UserRole> source = frame != null ? frame.userRoles() : userRoles;
+                return source.values().stream()
+                        .filter(r -> scopeType.name().equals(r.scopeType())
+                                && normalizedScopeId.equals(r.scopeId()))
+                        .sorted(Comparator.comparing(UserRole::roleCode).thenComparing(UserRole::userId))
+                        .toList();
+            }
+        }
+
+        @Override
+        public List<String> findUserIdsByRole(RoleScopeType scopeType, String scopeId, String roleCode) {
+            Objects.requireNonNull(scopeType, "scopeType");
+            String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
+            String normalizedRoleCode = Checks.text(roleCode, "ROLE_CODE", 32);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, UserRole> source = frame != null ? frame.userRoles() : userRoles;
+                return source.values().stream()
+                        .filter(r -> scopeType.name().equals(r.scopeType())
+                                && normalizedScopeId.equals(r.scopeId())
+                                && normalizedRoleCode.equals(r.roleCode()))
+                        .map(UserRole::userId)
+                        .sorted()
+                        .toList();
+            }
+        }
+
+        @Override
+        public List<String> findUserIdsByRoleForUpdate(RoleScopeType scopeType, String scopeId, String roleCode) {
+            synchronized (MemoryUnitOfWork.this) {
+                requireWritableInfraFrame();
+                return findUserIdsByRole(scopeType, scopeId, roleCode);
+            }
+        }
+    }
+
     protected static final class Tx implements Repository, CatalogReadRepository {
         final Map<String, Aggregate> data;
         final Map<String, String> claims;
@@ -575,7 +726,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         String key(Class<?> type, String id) {
-            return AggregateTypes.name(type) + ":" + id;
+            return Aggregate.typeCode(type) + ":" + id;
         }
 
         @SuppressWarnings("unchecked")
@@ -771,8 +922,260 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             } else
                 BusinessException.require(old != null && old.version() == expected && aggregate.version() > expected,
                         CommonErrorCode.VERSION_CONFLICT);
+            enforceNativeUniqueConstraints(aggregate);
             data.put(key, aggregate);
             updatedAt.put(key, nextUpdatedSeq());
+        }
+
+        private void enforceNativeUniqueConstraints(Aggregate aggregate) {
+            if (aggregate instanceof UserAccount u) {
+                String normLogin = u.login().strip().toLowerCase(Locale.ROOT);
+                String normOpenId = u.openId() == null ? "" : u.openId().strip();
+                for (UserAccount other : allOf(UserAccount.class)) {
+                    if (other.id().equals(u.id()))
+                        continue;
+                    BusinessException.require(!other.login().strip().toLowerCase(Locale.ROOT).equals(normLogin),
+                            IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+                    if (!normOpenId.isEmpty()
+                            && normOpenId.equals(other.openId() == null ? "" : other.openId().strip()))
+                        throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                }
+            } else if (aggregate instanceof Merchant m) {
+                String normPayee = m.payeeRef() == null ? "" : m.payeeRef().strip();
+                for (Merchant other : allOf(Merchant.class)) {
+                    if (other.id().equals(m.id()))
+                        continue;
+                    BusinessException.require(!other.ownerId().equals(m.ownerId()),
+                            CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                    if (!normPayee.isEmpty()
+                            && normPayee.equalsIgnoreCase(other.payeeRef() == null ? "" : other.payeeRef().strip()))
+                        throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                }
+            } else if (aggregate instanceof ClearanceLot lot) {
+                Set<String> refs = lot.assets().stream()
+                        .map(a -> a.assetRef().strip().toUpperCase(Locale.ROOT))
+                        .collect(java.util.stream.Collectors.toSet());
+                for (ClearanceLot other : allOf(ClearanceLot.class)) {
+                    if (other.id().equals(lot.id()) || !other.merchantId().equals(lot.merchantId()))
+                        continue;
+                    for (var asset : other.assets()) {
+                        BusinessException.require(!refs.contains(asset.assetRef().strip().toUpperCase(Locale.ROOT)),
+                                CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                    }
+                }
+            } else if (aggregate instanceof WholesaleOffer offer) {
+                String normSku = offer.skuCode().strip().toUpperCase(Locale.ROOT);
+                for (WholesaleOffer other : allOf(WholesaleOffer.class)) {
+                    if (other.id().equals(offer.id()) || !other.merchantId().equals(offer.merchantId()))
+                        continue;
+                    BusinessException.require(!other.skuCode().strip().toUpperCase(Locale.ROOT).equals(normSku),
+                            CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                }
+            } else if (aggregate instanceof PaymentOrder payment) {
+                String claimKey = paymentProviderClaimKey(payment);
+                if (claimKey != null) {
+                    for (PaymentOrder other : allOf(PaymentOrder.class)) {
+                        if (!other.id().equals(payment.id()) && claimKey.equals(paymentProviderClaimKey(other)))
+                            throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                    }
+                }
+            } else if (aggregate instanceof RefundOrder refund) {
+                String claimKey = refundProviderClaimKey(refund);
+                if (claimKey != null) {
+                    for (RefundOrder other : allOf(RefundOrder.class)) {
+                        if (!other.id().equals(refund.id()) && claimKey.equals(refundProviderClaimKey(other)))
+                            throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                    }
+                }
+            } else if (aggregate instanceof FulfillmentDispatch dispatch) {
+                for (FulfillmentDispatch other : allOf(FulfillmentDispatch.class)) {
+                    if (!other.id().equals(dispatch.id())
+                            && other.orderId().equals(dispatch.orderId())
+                            && other.supplierId().equals(dispatch.supplierId()))
+                        throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                }
+            } else if (aggregate instanceof InvoiceRequest req) {
+                for (InvoiceRequest other : allOf(InvoiceRequest.class)) {
+                    if (other.id().equals(req.id()))
+                        continue;
+                    BusinessException.require(!other.orderId().equals(req.orderId()),
+                            CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                    for (TaxInvoiceDocument doc : req.history()) {
+                        for (TaxInvoiceDocument otherDoc : other.history()) {
+                            BusinessException.require(!doc.number().equals(otherDoc.number()),
+                                    CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                            if (doc.evidenceId() != null && !doc.evidenceId().isBlank()
+                                    && doc.evidenceId().equals(otherDoc.evidenceId()))
+                                throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                            if (doc.fileSha256() != null && !doc.fileSha256().isBlank()
+                                    && otherDoc.fileSha256() != null
+                                    && doc.fileSha256().equalsIgnoreCase(otherDoc.fileSha256()))
+                                throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                        }
+                    }
+                }
+            }
+        }
+
+        private String paymentProviderClaimKey(PaymentOrder payment) {
+            if (payment.providerTradeNo() == null || payment.providerTradeNo().isBlank()) {
+                return null;
+            }
+            return MyBatisPaymentOrderRelationalRepository.computeProviderClaimKey(
+                    payment.channelEnum(), payment.payeeRef(), payment.providerTradeNo());
+        }
+
+        private String refundProviderClaimKey(RefundOrder refund) {
+            if (refund.providerRefundNo() == null || refund.providerRefundNo().isBlank()) {
+                return null;
+            }
+            PaymentOrder payment = find(PaymentOrder.class, refund.paymentId()).orElse(null);
+            String effectiveChannel = !refund.settlementChannel().isBlank()
+                    ? refund.settlementChannel().strip().toUpperCase(Locale.ROOT)
+                    : (payment != null ? payment.channel() : "DEFAULT");
+            if (payment != null && payment.payeeRef() != null && !payment.payeeRef().isBlank()) {
+                return MyBatisRefundOrderRelationalRepository.computeProviderClaimKey(
+                        effectiveChannel, payment.payeeRef(), refund.providerRefundNo());
+            }
+            boolean caseSensitive = PaymentChannel.tryParse(effectiveChannel)
+                    .map(PaymentChannel::isCaseSensitiveTradeNo)
+                    .orElse(false);
+            String refPart = caseSensitive
+                    ? refund.providerRefundNo().strip()
+                    : refund.providerRefundNo().strip().toUpperCase(Locale.ROOT);
+            return Crypto.sha256(effectiveChannel + "::" + refPart);
+        }
+
+        @Override
+        public Optional<String> findUserIdByLogin(String normalizedLogin) {
+            if (normalizedLogin == null || normalizedLogin.isBlank()) {
+                return Optional.empty();
+            }
+            String target = normalizedLogin.strip().toLowerCase(Locale.ROOT);
+            return allOf(UserAccount.class).stream()
+                    .filter(u -> u.login().strip().toLowerCase(Locale.ROOT).equals(target))
+                    .map(UserAccount::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findUserIdByOpenId(String openId) {
+            if (openId == null || openId.isBlank()) {
+                return Optional.empty();
+            }
+            String target = openId.strip();
+            return allOf(UserAccount.class).stream()
+                    .filter(u -> u.openId() != null && target.equals(u.openId().strip()))
+                    .map(UserAccount::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findPaymentOrderIdByWxOutTradeNo(String outTradeNo) {
+            if (outTradeNo == null || outTradeNo.isBlank()) {
+                return Optional.empty();
+            }
+            String target = outTradeNo.strip();
+            return allOf(PaymentOrder.class).stream()
+                    .filter(PaymentOrder::isWechat)
+                    .filter(p -> Crypto.sha256(p.id()).substring(0, 32).equals(target))
+                    .map(PaymentOrder::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findPaymentOrderIdByProviderClaimKey(String providerClaimKey) {
+            if (providerClaimKey == null || providerClaimKey.isBlank()) {
+                return Optional.empty();
+            }
+            String target = providerClaimKey.strip();
+            return allOf(PaymentOrder.class).stream()
+                    .filter(p -> target.equals(paymentProviderClaimKey(p)))
+                    .map(PaymentOrder::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findRefundOrderIdByWxOutRefundNo(String outRefundNo) {
+            if (outRefundNo == null || outRefundNo.isBlank()) {
+                return Optional.empty();
+            }
+            String target = outRefundNo.strip();
+            return allOf(RefundOrder.class).stream()
+                    .filter(r -> Crypto.sha256(r.id()).substring(0, 32).equals(target))
+                    .map(RefundOrder::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findRefundOrderIdByProviderClaimKey(String providerClaimKey) {
+            if (providerClaimKey == null || providerClaimKey.isBlank()) {
+                return Optional.empty();
+            }
+            String target = providerClaimKey.strip();
+            return allOf(RefundOrder.class).stream()
+                    .filter(r -> target.equals(refundProviderClaimKey(r)))
+                    .map(RefundOrder::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findDispatchIdByOrderAndSupplier(String orderId, String supplierId) {
+            if (orderId == null || orderId.isBlank() || supplierId == null || supplierId.isBlank()) {
+                return Optional.empty();
+            }
+            String normOrder = orderId.strip();
+            String normSupplier = supplierId.strip();
+            return allOf(FulfillmentDispatch.class).stream()
+                    .filter(d -> normOrder.equals(d.orderId()) && normSupplier.equals(d.supplierId()))
+                    .map(FulfillmentDispatch::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findInvoiceRequestIdByDocumentNo(String documentNo) {
+            if (documentNo == null || documentNo.isBlank()) {
+                return Optional.empty();
+            }
+            String target = documentNo.strip();
+            return allOf(InvoiceRequest.class).stream()
+                    .filter(req -> req.history().stream().anyMatch(doc -> target.equals(doc.number())))
+                    .map(InvoiceRequest::id)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<String> findInvoiceRequestIdByDocumentEvidence(String evidenceId, String fileSha256) {
+            String normEv = (evidenceId == null || evidenceId.isBlank()) ? null : evidenceId.strip();
+            String normSha = (fileSha256 == null || fileSha256.isBlank())
+                    ? null
+                    : fileSha256.strip().toLowerCase(Locale.ROOT);
+            for (InvoiceRequest req : allOf(InvoiceRequest.class)) {
+                for (TaxInvoiceDocument doc : req.history()) {
+                    if (normEv != null && normEv.equals(doc.evidenceId())) {
+                        return Optional.of(req.id());
+                    }
+                    if (normSha != null && doc.fileSha256() != null
+                            && normSha.equals(doc.fileSha256().strip().toLowerCase(Locale.ROOT))) {
+                        return Optional.of(req.id());
+                    }
+                }
+            }
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<Shipment> findReadyPickupByCodeHash(String merchantId, String pickupCodeHash) {
+            if (merchantId == null || merchantId.isBlank() || pickupCodeHash == null || pickupCodeHash.isBlank()) {
+                return Optional.empty();
+            }
+            String normMerchant = merchantId.strip();
+            String normHash = pickupCodeHash.strip();
+            return allOf(Shipment.class).stream()
+                    .filter(s -> normMerchant.equals(s.merchantId())
+                            && "READY".equals(s.state())
+                            && normHash.equals(s.pickupHash()))
+                    .findFirst();
         }
 
         public Optional<String> claimOwner(String ns, String key) {
@@ -787,7 +1190,6 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
         }
 
-        @Override
         public void releaseClaim(String ns, String key, String owner) {
             if (readOnly)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
@@ -877,6 +1279,11 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         @Override
         public UserSessionStore userSessionStore() {
             return infraDelegate().userSessionStore();
+        }
+
+        @Override
+        public UserRoleStore userRoleStore() {
+            return infraDelegate().userRoleStore();
         }
     }
 }

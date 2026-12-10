@@ -5,34 +5,26 @@ import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
-import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentVoucherRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.payment.MyBatisUniqueClaimRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.trade.CartItemRow;
-import com.yifulu.market.infrastructure.mybatis.trade.CartMapper;
-import com.yifulu.market.infrastructure.mybatis.trade.CartRow;
+import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow;
+import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisAppointmentRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCheckoutQuoteRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCartRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
-import com.yifulu.market.types.BusinessException;
-import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.infrastructure.security.Crypto;
 import java.time.Clock;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -42,30 +34,27 @@ import org.apache.ibatis.session.SqlSession;
 /**
  * 交易订单、议价、进货车与支付退款子域聚合持久化适配器。
  *
- * <p>仅依赖交易与支付子域 MyBatis 仓储，负责 {@code Cart}、{@code Quotation}、{@code CheckoutQuote}、
- * {@code TradeOrder}、{@code Appointment}、{@code PaymentOrder}、{@code PaymentVoucher}、{@code RefundOrder}
- * 及唯一占位仓储 {@link #uniqueClaims()}。
+ * <p>V1 透明基线已彻底移除 {@code checkout_quote} 与 {@code unique_claim} 表；
+ * 进货车复用 {@link MyBatisCartRelationalRepository} 按显式 {@code sort_order} 保序，
+ * 支付/退款外部唯一键直接由 {@code payment_order}/{@code refund_order} 原生 UNIQUE KEY 保障。
  */
 final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
     static final Set<Class<? extends Aggregate>> SUPPORTED_TYPES = Set.of(
             Cart.class,
             Quotation.class,
-            CheckoutQuote.class,
             TradeOrder.class,
             Appointment.class,
             PaymentOrder.class,
             PaymentVoucher.class,
             RefundOrder.class);
 
-    private final Clock clock;
+    private final MyBatisCartRelationalRepository carts;
     private final MyBatisQuotationRelationalRepository quotations;
-    private final MyBatisCheckoutQuoteRelationalRepository checkoutQuotes;
     private final MyBatisTradeOrderRelationalRepository tradeOrders;
     private final MyBatisAppointmentRelationalRepository appointments;
     private final MyBatisPaymentOrderRelationalRepository paymentOrders;
     private final MyBatisPaymentVoucherRelationalRepository paymentVouchers;
     private final MyBatisRefundOrderRelationalRepository refundOrders;
-    private final MyBatisUniqueClaimRelationalRepository uniqueClaims;
     private final RelationalBatchHydrator batchHydrator;
 
     TradePaymentAggregateAdapter(
@@ -75,25 +64,20 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
             RelationalBatchHydrator batchHydrator) {
         Objects.requireNonNull(tx, "tx");
         Objects.requireNonNull(cryptoSupport, "cryptoSupport");
-        this.clock = Objects.requireNonNull(clock, "clock");
+        Objects.requireNonNull(clock, "clock");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
+        this.carts = new MyBatisCartRelationalRepository(tx, clock);
         this.quotations = new MyBatisQuotationRelationalRepository(tx, cryptoSupport, clock);
-        this.checkoutQuotes = new MyBatisCheckoutQuoteRelationalRepository(tx, cryptoSupport, clock);
         this.tradeOrders = new MyBatisTradeOrderRelationalRepository(tx, cryptoSupport, clock);
         this.appointments = new MyBatisAppointmentRelationalRepository(tx, cryptoSupport, clock);
         this.paymentOrders = new MyBatisPaymentOrderRelationalRepository(tx, cryptoSupport);
         this.paymentVouchers = new MyBatisPaymentVoucherRelationalRepository(tx, cryptoSupport);
         this.refundOrders = new MyBatisRefundOrderRelationalRepository(tx, cryptoSupport);
-        this.uniqueClaims = new MyBatisUniqueClaimRelationalRepository(tx);
     }
 
     @Override
     public Set<Class<? extends Aggregate>> supportedTypes() {
         return SUPPORTED_TYPES;
-    }
-
-    MyBatisUniqueClaimRelationalRepository uniqueClaims() {
-        return uniqueClaims;
     }
 
     @Override
@@ -104,9 +88,8 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
             return Optional.empty();
         }
         Optional<? extends Aggregate> found = switch (RelationalAggregateTable.of(type)) {
-            case CART -> findCartById(session, id);
+            case CART -> carts.findById(id);
             case QUOTATION -> quotations.findById(id);
-            case CHECKOUT_QUOTE -> checkoutQuotes.findById(id);
             case TRADE_ORDER -> tradeOrders.findById(id);
             case APPOINTMENT -> appointments.findById(id);
             case PAYMENT_ORDER -> paymentOrders.findById(id);
@@ -125,7 +108,6 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
             return Optional.empty();
         }
         Optional<? extends Aggregate> nativeLocked = switch (RelationalAggregateTable.of(type)) {
-            case CHECKOUT_QUOTE -> checkoutQuotes.findByIdForUpdate(id);
             case TRADE_ORDER -> tradeOrders.findByIdForUpdate(id);
             case PAYMENT_ORDER -> paymentOrders.findByIdForUpdate(id);
             case PAYMENT_VOUCHER -> paymentVouchers.findByIdForUpdate(id);
@@ -150,7 +132,14 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
         requireSupported(aggregate.getClass());
         boolean isInsert = expectedVersion == -1L;
         switch (RelationalAggregateTable.of(aggregate.getClass())) {
-            case CART -> saveCart(session, (Cart) aggregate, expectedVersion);
+            case CART -> {
+                Cart cart = (Cart) aggregate;
+                if (isInsert) {
+                    carts.insert(cart);
+                } else {
+                    carts.updateWithOptimisticLock(cart, expectedVersion);
+                }
+            }
             case QUOTATION -> {
                 Quotation quotation = (Quotation) aggregate;
                 if (isInsert) {
@@ -158,10 +147,6 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
                 } else {
                     quotations.updateWithOptimisticLock(quotation, expectedVersion);
                 }
-            }
-            case CHECKOUT_QUOTE -> {
-                BusinessException.require(isInsert, CommonErrorCode.VERSION_CONFLICT);
-                checkoutQuotes.insert((CheckoutQuote) aggregate);
             }
             case TRADE_ORDER -> {
                 TradeOrder order = (TradeOrder) aggregate;
@@ -181,8 +166,9 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
             }
             case PAYMENT_ORDER -> {
                 PaymentOrder payment = (PaymentOrder) aggregate;
+                String wxOutTradeNo = payment.isWechat() ? channelOutNo(payment.id()) : null;
                 if (isInsert) {
-                    paymentOrders.insert(payment, null);
+                    paymentOrders.insert(payment, wxOutTradeNo);
                 } else {
                     paymentOrders.updateWithOptimisticLock(payment, expectedVersion, null);
                 }
@@ -198,7 +184,13 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
             case REFUND_ORDER -> {
                 RefundOrder refund = (RefundOrder) aggregate;
                 if (isInsert) {
-                    refundOrders.insert(refund, null, null);
+                    PaymentOrderRow parentPayment = session.getMapper(PaymentOrderMapper.class)
+                            .selectById(refund.paymentId());
+                    String wxOutRefundNo = parentPayment != null
+                            && PaymentChannel.WECHAT.name().equals(parentPayment.channel())
+                                    ? channelOutNo(refund.id())
+                                    : null;
+                    refundOrders.insert(refund, wxOutRefundNo, null);
                 } else {
                     refundOrders.updateWithOptimisticLock(refund, expectedVersion, null, null);
                 }
@@ -208,59 +200,42 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
         }
     }
 
-    /**
-     * 按主键读取进货车并还原明细原始加购顺序（通过毫秒单调递增的 {@code cart_item.updated_at} 排序，
-     * 避免随机 UUID 字典序打乱客户端展示及 W3 黄金场景语义）。
-     */
-    private static Optional<Cart> findCartById(SqlSession session, String id) {
-        CartMapper mapper = session.getMapper(CartMapper.class);
-        CartRow header = mapper.selectCartById(id);
-        if (header == null) {
+    Optional<String> findPaymentOrderIdByWxOutTradeNo(SqlSession session, String outTradeNo) {
+        if (outTradeNo == null || outTradeNo.isBlank()) {
             return Optional.empty();
         }
-        List<CartItemRow> itemRows = new ArrayList<>(mapper.selectItemsByCartId(header.id()));
-        itemRows.sort(Comparator.comparing(CartItemRow::updatedAt).thenComparing(CartItemRow::listingId));
-        var items = new ArrayList<Cart.Item>(itemRows.size());
-        for (CartItemRow row : itemRows) {
-            items.add(new Cart.Item(
-                    row.listingId(), row.merchantId(), row.quantity(), row.seenVersion(), row.selected()));
-        }
-        return Optional.of(new Cart(header.id(), header.version(), header.ownerId(), items));
+        PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByWxOutTradeNo(outTradeNo.strip());
+        return row == null ? Optional.empty() : Optional.of(row.id());
     }
 
-    /** 保存进货车并为每条商品行分配毫秒级单调递增时间戳以保序。 */
-    private void saveCart(SqlSession session, Cart cart, long expectedVersion) {
-        CartMapper mapper = session.getMapper(CartMapper.class);
-        LocalDateTime now = toUtcDateTime(clock.instant());
-        if (expectedVersion == -1L) {
-            mapper.insertCart(new CartRow(cart.id(), cart.version(), cart.ownerId(), now));
-        } else {
-            int affected = mapper.updateCartOptimistic(cart.id(), now, expectedVersion);
-            if (affected == 0) {
-                throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
-            }
-            mapper.deleteItemsByCartId(cart.id());
+    Optional<String> findPaymentOrderIdByProviderClaimKey(SqlSession session, String providerClaimKey) {
+        if (providerClaimKey == null || providerClaimKey.isBlank()) {
+            return Optional.empty();
         }
-        if (cart.items().isEmpty()) {
-            return;
-        }
-        var rows = new ArrayList<CartItemRow>(cart.items().size());
-        for (int index = 0; index < cart.items().size(); index++) {
-            Cart.Item item = cart.items().get(index);
-            rows.add(new CartItemRow(
-                    cart.id(),
-                    item.listingId(),
-                    item.merchantId(),
-                    item.quantity(),
-                    item.seenVersion(),
-                    Boolean.TRUE.equals(item.selected()),
-                    now.plus(index, ChronoUnit.MILLIS)));
-        }
-        mapper.insertItems(rows);
+        PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class)
+                .selectByProviderClaimKey(providerClaimKey.strip());
+        return row == null ? Optional.empty() : Optional.of(row.id());
     }
 
-    private static LocalDateTime toUtcDateTime(Instant instant) {
-        return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
+    Optional<String> findRefundOrderIdByWxOutRefundNo(SqlSession session, String outRefundNo) {
+        if (outRefundNo == null || outRefundNo.isBlank()) {
+            return Optional.empty();
+        }
+        RefundOrderRow row = session.getMapper(RefundOrderMapper.class).selectByWxOutRefundNo(outRefundNo.strip());
+        return row == null ? Optional.empty() : Optional.of(row.id());
+    }
+
+    Optional<String> findRefundOrderIdByProviderClaimKey(SqlSession session, String providerClaimKey) {
+        if (providerClaimKey == null || providerClaimKey.isBlank()) {
+            return Optional.empty();
+        }
+        RefundOrderRow row = session.getMapper(RefundOrderMapper.class)
+                .selectByProviderClaimKey(providerClaimKey.strip());
+        return row == null ? Optional.empty() : Optional.of(row.id());
+    }
+
+    private static String channelOutNo(String localId) {
+        return Crypto.sha256(localId).substring(0, 32);
     }
 
     private static void requireSupported(Class<? extends Aggregate> type) {

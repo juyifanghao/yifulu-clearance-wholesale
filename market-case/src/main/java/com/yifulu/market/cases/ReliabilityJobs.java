@@ -1,14 +1,10 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
-import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.shared.Repository;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeSet;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -18,16 +14,12 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
-import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
-import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
-/** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
+/** 可信调度器入口，不接受客户端操作者伪造。站内信与微信发货同步入队均在主业务事务内直写完成，本调度器负责超时关单与履约/售后自动推进。 */
 public final class ReliabilityJobs {
     public static final String LEASE_DISPATCH = "job:dispatch";
     public static final String LEASE_EXPIRE = "job:expire";
@@ -35,148 +27,47 @@ public final class ReliabilityJobs {
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
     private final PaymentCases payments;
-    private final InboxStore inboxStore;
-    private final Consumer<OutboxEvent> beforeDelivery;
     private final JobLeaseCoordinator leaseCoordinator;
     private final Duration leaseTtl;
-    private WechatShippingSyncCases wechatShipping;
 
     public void attachWechatShipping(WechatShippingSyncCases service) {
-        this.wechatShipping = service;
+        eventJournal.attachWechatShipping(service);
     }
 
     private static final Actor SYSTEM = new Actor("system-scheduler");
 
     public ReliabilityJobs(CaseSupport caseSupport, PaymentCases payments) {
-        this(caseSupport, payments, ignoredEvent -> {
-        });
-    }
-
-    public ReliabilityJobs(CaseSupport caseSupport, PaymentCases payments, Consumer<OutboxEvent> beforeDelivery) {
-        this(caseSupport, caseSupport, payments, beforeDelivery);
+        this(caseSupport, caseSupport, payments, JobLeaseCoordinator.DEFAULT_TTL);
     }
 
     public ReliabilityJobs(EventJournal eventJournal, CaseRuntime runtime, PaymentCases payments) {
-        this(eventJournal, runtime, payments, ignoredEvent -> {
-        });
+        this(eventJournal, runtime, payments, JobLeaseCoordinator.DEFAULT_TTL);
     }
 
     public ReliabilityJobs(
             EventJournal eventJournal,
             CaseRuntime runtime,
             PaymentCases payments,
-            InboxStore inboxStore) {
-        this(eventJournal, runtime, payments, inboxStore, ignoredEvent -> {
-        }, JobLeaseCoordinator.DEFAULT_TTL);
+            InboxStore ignoredInboxStore) {
+        this(eventJournal, runtime, payments, JobLeaseCoordinator.DEFAULT_TTL);
     }
 
     public ReliabilityJobs(
             EventJournal eventJournal,
             CaseRuntime runtime,
             PaymentCases payments,
-            Consumer<OutboxEvent> beforeDelivery) {
-        this(eventJournal, runtime, payments, beforeDelivery, JobLeaseCoordinator.DEFAULT_TTL);
-    }
-
-    public ReliabilityJobs(
-            EventJournal eventJournal,
-            CaseRuntime runtime,
-            PaymentCases payments,
-            Consumer<OutboxEvent> beforeDelivery,
-            Duration leaseTtl) {
-        this(eventJournal, runtime, payments, Objects.requireNonNull(runtime, "runtime").inboxStore(),
-                beforeDelivery, leaseTtl);
-    }
-
-    public ReliabilityJobs(
-            EventJournal eventJournal,
-            CaseRuntime runtime,
-            PaymentCases payments,
-            InboxStore inboxStore,
-            Consumer<OutboxEvent> beforeDelivery,
             Duration leaseTtl) {
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.payments = payments;
-        this.inboxStore = Objects.requireNonNull(inboxStore, "inboxStore");
-        this.beforeDelivery = beforeDelivery;
         this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
         this.leaseTtl = Objects.requireNonNull(leaseTtl, "leaseTtl");
     }
 
+    /** 站内信与微信发货同步已在主业务事务内直写完成，无中转 outbox_event 待派发。 */
     public synchronized int dispatch() {
-        var delivered = new AtomicInteger();
-        try {
-            return leaseCoordinator.tryRunWithLease(
-                    LEASE_DISPATCH, leaseTtl, () -> dispatchUnderLease(delivered), () -> 0);
-        } catch (LeaseLostException lost) {
-            runtime.log().warn("job.dispatch.lease_lost", Map.of(
-                    "lease", lost.leaseName(),
-                    "holder", lost.holderToken(),
-                    "deliveredBeforeLoss", delivered.get()));
-            return delivered.get();
-        }
-    }
-
-    private int dispatchUnderLease(AtomicInteger delivered) {
-        var now = runtime.now();
-        var ids = new ArrayList<String>();
-        for (OutboxEventState state : List.of(OutboxEventState.NEW, OutboxEventState.DEAD)) {
-            // DEAD belongs to the local transactional inbox/outbox only. Its retry cannot call a channel.
-            var rows = JobScan.due(runtime.uow(), OutboxEvent.class, state.name(), now, OutboxEvent::nextAttemptAt,
-                    state.isNew() ? 100 : 10, 500);
-            rows.forEach(row -> ids.add(row.id()));
-        }
-        for (String id : ids) {
-            JobProgress.advanced();
-            try {
-                boolean sent = runtime.uow().transact(tx -> {
-                    var outboxEvent = tx.getForUpdate(OutboxEvent.class, id);
-                    if (!outboxEvent.isDeliverable()
-                            || outboxEvent.nextAttemptAt().isAfter(runtime.now()))
-                        return false;
-                    beforeDelivery.accept(outboxEvent);
-                    var recipients = new TreeSet<String>();
-                    String buyer = outboxEvent.payload().getOrDefault("ownerId", "");
-                    if (!buyer.isBlank())
-                        recipients.add(buyer);
-                    if (!outboxEvent.merchantId().isBlank())
-                        tx.find(Merchant.class, outboxEvent.merchantId())
-                                .ifPresent(merchant -> recipients.add(merchant.ownerId()));
-                    for (String user : recipients) {
-                        String inboxId = runtime.security().hash(outboxEvent.id() + ":" + user);
-                        inboxStore.appendIfAbsent(new InboxEntry(
-                                inboxId, 0, user, outboxEvent.merchantId(), outboxEvent.eventType(),
-                                outboxEvent.aggregateId(), outboxEvent.occurredAt()));
-                    }
-                    if (wechatShipping != null)
-                        wechatShipping.enqueueFromOutbox(tx, outboxEvent);
-                    tx.save(outboxEvent.sent(), outboxEvent.version());
-                    return true;
-                });
-                if (sent)
-                    delivered.incrementAndGet();
-            } catch (LeaseLostException lost) {
-                throw lost;
-            } catch (RuntimeException error) {
-                if (error instanceof BusinessException conflict && JobLeaseCoordinator.isLeaseContention(conflict)) {
-                    runtime.log().warn("job.outbox.delivery_contended", Map.of("outboxEventId", id), conflict);
-                    continue;
-                }
-                runtime.log().error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
-                try {
-                    runtime.uow().transact(tx -> {
-                        OutboxEvent lockedEvent = tx.getForUpdate(OutboxEvent.class, id);
-                        if (lockedEvent.isDeliverable() && !lockedEvent.nextAttemptAt().isAfter(runtime.now()))
-                            tx.save(lockedEvent.failed(runtime.now()), lockedEvent.version());
-                        return null;
-                    });
-                } catch (RuntimeException markError) {
-                    runtime.log().error("job.outbox.mark_failed_error", Map.of("outboxEventId", id), markError);
-                }
-            }
-        }
-        return delivered.get();
+        JobProgress.advanced();
+        return 0;
     }
 
     public synchronized int expire() {

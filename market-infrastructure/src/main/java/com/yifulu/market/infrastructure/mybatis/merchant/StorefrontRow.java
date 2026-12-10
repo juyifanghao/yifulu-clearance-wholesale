@@ -10,6 +10,6 @@ public record StorefrontRow(
         String shopName,
         String logoRef,
         String intro,
-        String servicePhoneEnc,
-        String pickupAddressEnc,
+        String servicePhone,
+        String pickupAddress,
         LocalDateTime updatedAt) {}

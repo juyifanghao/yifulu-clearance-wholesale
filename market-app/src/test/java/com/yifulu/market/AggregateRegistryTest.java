@@ -5,7 +5,9 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.infrastructure.persistence.AggregateTypes;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -29,6 +31,7 @@ class AggregateRegistryTest {
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
                 .importPackages("com.yifulu.market.domain");
         List<String> problems = new ArrayList<>();
+        Set<Class<?>> nonPersistedProjections = Set.of(CheckoutQuote.class, Listing.class);
         for (JavaClass candidate : classes) {
             if (candidate.isInterface() || candidate.getModifiers().contains(JavaModifier.ABSTRACT)
                     || candidate.isAnonymousClass() || candidate.isLocalClass()) {
@@ -46,7 +49,7 @@ class AggregateRegistryTest {
             } catch (RuntimeException ex) {
                 problems.add(candidate.getName() + " is missing @AggregateCode");
             }
-            if (!AggregateTypes.ALL.contains(type)) {
+            if (!nonPersistedProjections.contains(type) && !AggregateTypes.ALL.contains(type)) {
                 problems.add(candidate.getName() + " is missing from AggregateTypes.ALL");
             }
         }

@@ -1,6 +1,5 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -54,8 +53,6 @@ public interface ActorAuthorization {
     boolean isMerchantMember(ReadRepository tx, Actor actor, String id);
 
     long permissionRevision(ReadRepository tx, String scopeType, String scopeId);
-
-    PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId);
 
     AccessContext accessContext(ReadRepository tx, Actor actor);
 

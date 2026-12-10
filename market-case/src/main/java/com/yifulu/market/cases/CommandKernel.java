@@ -58,6 +58,44 @@ public interface CommandKernel {
             Function<Repository, T> action,
             BiConsumer<ReadRepository, T> receiptGuard);
 
+    default <T> T write(
+            Actor actor,
+            CommandId command,
+            String key,
+            Object payload,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Consumer<ReadRepository> guard,
+            Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard) {
+        return write(
+                actor,
+                Objects.requireNonNull(command, "command").receiptAction(),
+                key,
+                payload,
+                type,
+                idExtractor,
+                merchantIdExtractor,
+                guard,
+                action,
+                receiptGuard);
+    }
+
+    default <T> T write(
+            Actor actor,
+            String command,
+            String key,
+            Object payload,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Consumer<ReadRepository> guard,
+            Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard) {
+        throw new UnsupportedOperationException("Non-aggregate write not supported");
+    }
+
     default <T extends Aggregate> T writeWithIdentity(
             Actor actor,
             CommandId command,

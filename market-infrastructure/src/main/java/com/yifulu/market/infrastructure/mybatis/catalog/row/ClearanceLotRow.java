@@ -2,11 +2,12 @@ package com.yifulu.market.infrastructure.mybatis.catalog.row;
 
 import java.time.LocalDateTime;
 
-/** 清仓批次主表行对象（对应 clearance_lot）。 */
+/** 清仓批次主表行对象（对应 clearance_lot，含合并后的审核发布状态与 images_json）。 */
 public record ClearanceLotRow(
         String id,
         long version,
         String merchantId,
+        String stockId,
         String title,
         String categoryCode,
         String saleMode,
@@ -20,6 +21,7 @@ public record ClearanceLotRow(
         String disclosureAfterSalesTerms,
         String disclosurePolicyVersion,
         String disclosureOwnershipDeclaration,
+        String imagesJson,
         boolean supportsShip,
         boolean supportsPickup,
         long deliveryFeeCents,
@@ -27,4 +29,7 @@ public record ClearanceLotRow(
         String fulfillmentMode,
         String supplierId,
         String supplierSkuCode,
-        Long supplierCostCents) {}
+        Long supplierCostCents,
+        String state,
+        String reviewReason,
+        LocalDateTime publishedAt) {}

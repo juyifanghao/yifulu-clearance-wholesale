@@ -17,34 +17,28 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
  * 卖家自提网点（{@link PickupPoint}）受控 MyBatis 关系型仓储适配器。
- *
- * <p>核心防线：
- * <ul>
- *   <li>{@link #findByIdAndMerchantId(String, String)} 在 SQL 层显式限定 {@code merchant_id}，阻断跨商家越权；</li>
- *   <li>{@link #listEnabledByMerchantKeyset(String, String, int)} 单次仅执行 1 条 SQL 命中
- *       {@code ix_pickup_point_merchant_enabled (merchant_id, enabled, id)}，仅解密当前页记录；</li>
- *   <li>地址与联系电话严格绑定 {@code ("pickup_point", id, columnName)} AAD 加解密。</li>
- * </ul>
  */
 public final class MyBatisPickupPointRelationalRepository implements PickupPointRelationalRepository {
-    static final String TABLE_NAME = "pickup_point";
-    private static final String COL_ADDRESS = "address_enc";
-    private static final String COL_CONTACT_PHONE = "contact_phone_enc";
-
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
+
+    public MyBatisPickupPointRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
 
     public MyBatisPickupPointRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisPickupPointRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     public MyBatisPickupPointRelationalRepository(
             SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -74,12 +68,7 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
     public void insert(PickupPoint pickupPoint) {
         Objects.requireNonNull(pickupPoint, "pickupPoint");
         MerchantSqlErrors.requireInitialVersion(pickupPoint.version());
-        String addressEnc = cryptoSupport.encryptField(
-                TABLE_NAME, pickupPoint.id(), COL_ADDRESS, pickupPoint.address());
-        String phoneEnc = cryptoSupport.encryptField(
-                TABLE_NAME, pickupPoint.id(), COL_CONTACT_PHONE, pickupPoint.contactPhone());
         LocalDateTime updatedAtUtc = MerchantSqlErrors.toUtcDateTime(pickupPoint.updatedAt());
-
         try {
             tx.inWriteTransaction(session -> {
                 session.getMapper(PickupPointMapper.class).insertPickupPoint(
@@ -87,8 +76,8 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                         pickupPoint.version(),
                         pickupPoint.merchantId(),
                         pickupPoint.name(),
-                        addressEnc,
-                        phoneEnc,
+                        pickupPoint.address(),
+                        pickupPoint.contactPhone(),
                         pickupPoint.businessHours(),
                         pickupPoint.enabled(),
                         updatedAtUtc);
@@ -103,20 +92,15 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
     public void updateWithOptimisticLock(PickupPoint pickupPoint, long expectedVersion) {
         Objects.requireNonNull(pickupPoint, "pickupPoint");
         MerchantSqlErrors.requireNextVersion(pickupPoint.version(), expectedVersion);
-        String addressEnc = cryptoSupport.encryptField(
-                TABLE_NAME, pickupPoint.id(), COL_ADDRESS, pickupPoint.address());
-        String phoneEnc = cryptoSupport.encryptField(
-                TABLE_NAME, pickupPoint.id(), COL_CONTACT_PHONE, pickupPoint.contactPhone());
         LocalDateTime updatedAtUtc = MerchantSqlErrors.toUtcDateTime(pickupPoint.updatedAt());
-
         try {
             tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(PickupPointMapper.class).updatePickupPointOptimistic(
                         pickupPoint.id(),
                         pickupPoint.merchantId(),
                         pickupPoint.name(),
-                        addressEnc,
-                        phoneEnc,
+                        pickupPoint.address(),
+                        pickupPoint.contactPhone(),
                         pickupPoint.businessHours(),
                         pickupPoint.enabled(),
                         updatedAtUtc,
@@ -158,17 +142,14 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                 .countEnabledByMerchant(normalizedMerchantId));
     }
 
-    private PickupPoint toDomain(PickupPointEntityRow row) {
-        String id = row.id();
-        String address = cryptoSupport.decryptField(TABLE_NAME, id, COL_ADDRESS, row.addressEnc());
-        String contactPhone = cryptoSupport.decryptField(TABLE_NAME, id, COL_CONTACT_PHONE, row.contactPhoneEnc());
+    public static PickupPoint toDomain(PickupPointEntityRow row) {
         return new PickupPoint(
-                id,
+                row.id(),
                 row.version(),
                 row.merchantId(),
                 row.name(),
-                address,
-                contactPhone,
+                row.address(),
+                row.contactPhone(),
                 row.businessHours(),
                 row.enabled(),
                 MerchantSqlErrors.fromUtcDateTime(row.updatedAt()));

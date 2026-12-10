@@ -11,9 +11,6 @@ import org.apache.ibatis.annotations.Update;
 
 /**
  * 退款单表（{@code refund_order}）受控原生 MyBatis Mapper。
- *
- * <p>显式声明悲观行锁、唯一外部退款单号与外部流水防重查询、{@code UNKNOWN} 禁止换号重退 SQL 守卫、
- * 复合游标分页及覆盖索引 7 日退款统计。
  */
 public interface RefundOrderMapper {
 
@@ -29,7 +26,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -57,7 +54,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -85,7 +82,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -114,7 +111,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -143,7 +140,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -171,7 +168,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -201,7 +198,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -216,7 +213,15 @@ public interface RefundOrderMapper {
             """)
     RefundOrderRow selectByWxOutRefundNo(@Param("wxOutRefundNo") String wxOutRefundNo);
 
-    /** 按外部退款流水全局防重盲索引精确点查（命中 uk_refund_provider_claim）。 */
+    /** 按微信外部商户退款单号点查退款单主键（覆盖命中 uk_refund_wx_out_refund_no）。 */
+    @Select("""
+            SELECT id
+            FROM refund_order
+            WHERE wx_out_refund_no = #{wxOutRefundNo}
+            """)
+    String selectIdByWxOutRefundNo(@Param("wxOutRefundNo") String wxOutRefundNo);
+
+    /** 按外部退款流水全局防重摘要精确点查（命中 uk_refund_provider_claim）。 */
     @Select("""
             SELECT id,
                    version,
@@ -228,7 +233,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -239,9 +244,17 @@ public interface RefundOrderMapper {
                    provider_status,
                    created_at
             FROM refund_order
-            WHERE provider_claim_bidx = #{providerClaimBidx}
+            WHERE provider_claim_key = #{providerClaimKey}
             """)
-    RefundOrderRow selectByProviderClaimBidx(@Param("providerClaimBidx") String providerClaimBidx);
+    RefundOrderRow selectByProviderClaimKey(@Param("providerClaimKey") String providerClaimKey);
+
+    /** 按外部退款流水全局防重摘要点查退款单主键（覆盖命中 uk_refund_provider_claim）。 */
+    @Select("""
+            SELECT id
+            FROM refund_order
+            WHERE provider_claim_key = #{providerClaimKey}
+            """)
+    String selectIdByProviderClaimKey(@Param("providerClaimKey") String providerClaimKey);
 
     /** 商家视角按状态分页首页（命中 ix_refund_order_merchant_state_created）。 */
     @Select("""
@@ -255,7 +268,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -288,7 +301,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -325,7 +338,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -358,7 +371,7 @@ public interface RefundOrderMapper {
                    amount_cents,
                    state,
                    provider_refund_no,
-                   provider_claim_bidx,
+                   provider_claim_key,
                    wx_out_refund_no,
                    confirmed_at,
                    requested_by,
@@ -427,7 +440,7 @@ public interface RefundOrderMapper {
                 amount_cents,
                 state,
                 provider_refund_no,
-                provider_claim_bidx,
+                provider_claim_key,
                 wx_out_refund_no,
                 confirmed_at,
                 requested_by,
@@ -449,7 +462,7 @@ public interface RefundOrderMapper {
                 #{amountCents},
                 #{state},
                 #{providerRefundNo},
-                #{providerClaimBidx},
+                #{providerClaimKey},
                 #{wxOutRefundNo},
                 #{confirmedAt},
                 #{requestedBy},
@@ -473,7 +486,7 @@ public interface RefundOrderMapper {
             @Param("amountCents") long amountCents,
             @Param("state") String state,
             @Param("providerRefundNo") String providerRefundNo,
-            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("providerClaimKey") String providerClaimKey,
             @Param("wxOutRefundNo") String wxOutRefundNo,
             @Param("confirmedAt") LocalDateTime confirmedAt,
             @Param("requestedBy") String requestedBy,
@@ -489,7 +502,7 @@ public interface RefundOrderMapper {
             SET version = version + 1,
                 state = #{state},
                 provider_refund_no = #{providerRefundNo},
-                provider_claim_bidx = #{providerClaimBidx},
+                provider_claim_key = #{providerClaimKey},
                 confirmed_at = #{confirmedAt},
                 authorized_by = #{authorizedBy},
                 authorized_at = #{authorizedAt},
@@ -505,7 +518,7 @@ public interface RefundOrderMapper {
             @Param("id") String id,
             @Param("state") String state,
             @Param("providerRefundNo") String providerRefundNo,
-            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("providerClaimKey") String providerClaimKey,
             @Param("confirmedAt") LocalDateTime confirmedAt,
             @Param("authorizedBy") String authorizedBy,
             @Param("authorizedAt") LocalDateTime authorizedAt,
@@ -516,15 +529,13 @@ public interface RefundOrderMapper {
 
     /**
      * 基于显式预期版本执行退款单乐观锁更新并首次绑定 wx_out_refund_no（命中 PRIMARY）。
-     *
-     * <p>SQL 级硬防线：仅允许 {@code wx_out_refund_no} 原为空且非 {@code UNKNOWN} 态首次绑定，或与原单号完全一致。
      */
     @Update("""
             UPDATE refund_order
             SET version = version + 1,
                 state = #{state},
                 provider_refund_no = #{providerRefundNo},
-                provider_claim_bidx = #{providerClaimBidx},
+                provider_claim_key = #{providerClaimKey},
                 wx_out_refund_no = #{wxOutRefundNo},
                 confirmed_at = #{confirmedAt},
                 authorized_by = #{authorizedBy},
@@ -543,7 +554,7 @@ public interface RefundOrderMapper {
             @Param("id") String id,
             @Param("state") String state,
             @Param("providerRefundNo") String providerRefundNo,
-            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("providerClaimKey") String providerClaimKey,
             @Param("wxOutRefundNo") String wxOutRefundNo,
             @Param("confirmedAt") LocalDateTime confirmedAt,
             @Param("authorizedBy") String authorizedBy,

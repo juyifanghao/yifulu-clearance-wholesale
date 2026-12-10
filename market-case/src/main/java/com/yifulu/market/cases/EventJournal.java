@@ -6,12 +6,35 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.Objects;
 
-/** 用例事件与审核留痕记录能力（Outbox 事件发布与审核流水落盘）。 */
+/** 用例事件通知与审核留痕记录能力（事务内直写站内信 Inbox、微信发货同步入队与审核流水落盘）。 */
 public interface EventJournal {
     void emit(Repository tx, Actor actor, String eventType, Aggregate aggregate);
 
     default void emit(Repository tx, Actor actor, OutboxEventType eventType, Aggregate aggregate) {
         emit(tx, actor, Objects.requireNonNull(eventType, "eventType").eventCode(), aggregate);
+    }
+
+    default void emit(
+            Repository tx,
+            Actor actor,
+            OutboxEventType eventType,
+            String ownerId,
+            String merchantId,
+            String targetType,
+            String targetId) {
+        emit(tx, actor, Objects.requireNonNull(eventType, "eventType").eventCode(),
+                ownerId, merchantId, targetType, targetId);
+    }
+
+    default void emit(
+            Repository tx,
+            Actor actor,
+            String eventType,
+            String ownerId,
+            String merchantId,
+            String targetType,
+            String targetId) {
+        // Test stubs overriding only Aggregate emit can safely ignore non-aggregate notifications.
     }
 
     void recordReview(
@@ -24,4 +47,8 @@ public interface EventJournal {
             String decision,
             String reason,
             Object snapshot);
+
+    /** 挂载微信发货同步协作者，供发货/自提/修正单号事件在同事务内直写入队。 */
+    default void attachWechatShipping(WechatShippingSyncCases service) {
+    }
 }

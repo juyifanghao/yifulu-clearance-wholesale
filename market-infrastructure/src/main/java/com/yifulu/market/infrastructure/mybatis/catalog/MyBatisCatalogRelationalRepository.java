@@ -3,7 +3,6 @@ package com.yifulu.market.infrastructure.mybatis.catalog;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogRelationalRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CategoryRelationalRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.ClearanceLotRelationalRepository;
-import com.yifulu.market.domain.catalog.adapter.repository.ListingRelationalRepository;
 import com.yifulu.market.domain.wholesale.adapter.repository.MixedBatchPolicyRelationalRepository;
 import com.yifulu.market.domain.wholesale.adapter.repository.WholesaleOfferRelationalRepository;
 import com.yifulu.market.domain.wholesale.adapter.repository.WholesaleRelationalRepository;
@@ -16,7 +15,6 @@ public final class MyBatisCatalogRelationalRepository
             CatalogRelationalRepository,
             WholesaleRelationalRepository {
     private final CategoryRelationalRepository categories;
-    private final ListingRelationalRepository listings;
     private final ClearanceLotRelationalRepository clearanceLots;
     private final WholesaleOfferRelationalRepository wholesaleOffers;
     private final MixedBatchPolicyRelationalRepository mixedBatchPolicies;
@@ -24,7 +22,6 @@ public final class MyBatisCatalogRelationalRepository
     public MyBatisCatalogRelationalRepository(SqlSession sqlSession) {
         Objects.requireNonNull(sqlSession, "sqlSession");
         this.categories = new MyBatisCategoryRelationalRepository(sqlSession);
-        this.listings = new MyBatisListingRelationalRepository(sqlSession);
         this.clearanceLots = new MyBatisClearanceLotRelationalRepository(sqlSession);
         this.wholesaleOffers = new MyBatisWholesaleOfferRelationalRepository(sqlSession);
         this.mixedBatchPolicies = new MyBatisMixedBatchPolicyRelationalRepository(sqlSession);
@@ -33,11 +30,6 @@ public final class MyBatisCatalogRelationalRepository
     @Override
     public CategoryRelationalRepository categories() {
         return categories;
-    }
-
-    @Override
-    public ListingRelationalRepository listings() {
-        return listings;
     }
 
     @Override

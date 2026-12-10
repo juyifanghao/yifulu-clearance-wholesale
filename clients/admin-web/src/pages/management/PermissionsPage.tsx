@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   ArrowRightOutlined,
-  PlusOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
   UserSwitchOutlined,
@@ -194,7 +193,7 @@ export function PermissionsPage({
         permissions: livePermissions.length,
         enabled: true,
         bindableRoleId: "",
-        editableRole: undefined as RemoteRoleItem | undefined,
+        viewableRole: undefined as RemoteRoleItem | undefined,
       },
       ...remoteRoles.map((item) => ({
         id: item.id || item.code,
@@ -204,7 +203,7 @@ export function PermissionsPage({
         permissions: item.permissions.length,
         enabled: item.enabled,
         bindableRoleId: item.id,
-        editableRole: item.code === "ADMIN" ? undefined : item,
+        viewableRole: item,
       })),
     ],
     [liveRoles, scopeLabel, livePermissions.length, remoteRoles, activeCountByRole],
@@ -314,14 +313,6 @@ export function PermissionsPage({
           >
             分配角色成员
           </Button>
-          <Button
-            icon={<PlusOutlined />}
-            disabled={!canManageRoles}
-            title={canManageRoles ? undefined : "当前账号无角色管理权限"}
-            onClick={() => setRoleEditor({ mode: "create" })}
-          >
-            新建角色
-          </Button>
         </Space>
       </div>
 
@@ -341,7 +332,7 @@ export function PermissionsPage({
 
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         {roles.map((role) => {
-          const editableRole = role.editableRole;
+          const viewableRole = role.viewableRole;
           return (
             <Card
               key={role.id}
@@ -387,17 +378,17 @@ export function PermissionsPage({
               <div className="mt-3 border-t border-line pt-2.5">
                 {role.bindableRoleId ? (
                   <Space size={8}>
-                    {editableRole && (
+                    {viewableRole && (
                       <Button
                         type="link"
                         size="small"
                         className="px-0"
                         disabled={!canManageRoles}
                         onClick={() =>
-                          setRoleEditor({ mode: "edit", role: editableRole })
+                          setRoleEditor({ mode: "view", role: viewableRole })
                         }
                       >
-                        编辑权限
+                        查看权限
                       </Button>
                     )}
                     <Button
@@ -485,12 +476,8 @@ export function PermissionsPage({
       <RoleEditorDrawer
         editor={roleEditor}
         isPlatform={isPlatform}
-        liveUserId={liveUser?.id}
-        merchantId={merchantId}
         scopeLabel={scopeLabel}
         onClose={() => setRoleEditor(null)}
-        onSaved={reloadRoles}
-        onNotify={onNotify}
       />
     </div>
   );

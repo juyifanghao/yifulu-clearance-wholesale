@@ -8,14 +8,14 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-/** 售后工单主表（{@code after_sales_case}）及三张子表受控 MyBatis Mapper。 */
+/** 售后工单主表（{@code after_sales_case}）与商品行子表（{@code after_sales_line}）受控 MyBatis Mapper。 */
 public interface AfterSalesCaseMapper {
 
     /** 按售后单主键点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case
             WHERE id = #{id}
             """)
@@ -24,8 +24,8 @@ public interface AfterSalesCaseMapper {
     /** 按售后单主键悲观当前读锁定（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case
             WHERE id = #{id}
             FOR UPDATE
@@ -35,8 +35,8 @@ public interface AfterSalesCaseMapper {
     /** 按售后单主键与所属商家联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -46,8 +46,8 @@ public interface AfterSalesCaseMapper {
     /** 按售后单主键与买方用户联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -57,8 +57,8 @@ public interface AfterSalesCaseMapper {
     /** 按订单 ID 查询全部关联售后工单（命中 ix_after_sales_order）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_order)
             WHERE order_id = #{orderId}
             ORDER BY created_at DESC, id DESC
@@ -68,8 +68,8 @@ public interface AfterSalesCaseMapper {
     /** 商家视角指定状态首页查询（命中 ix_after_sales_merchant_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -84,8 +84,8 @@ public interface AfterSalesCaseMapper {
     /** 商家视角指定状态游标翻页（命中 ix_after_sales_merchant_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -104,8 +104,8 @@ public interface AfterSalesCaseMapper {
     /** 商家视角全状态首页查询（命中 ix_after_sales_merchant_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -117,8 +117,8 @@ public interface AfterSalesCaseMapper {
     /** 商家视角全状态游标翻页（命中 ix_after_sales_merchant_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
@@ -134,8 +134,8 @@ public interface AfterSalesCaseMapper {
     /** 买家视角指定状态首页查询（命中 ix_after_sales_owner_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -150,8 +150,8 @@ public interface AfterSalesCaseMapper {
     /** 买家视角指定状态游标翻页（命中 ix_after_sales_owner_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -170,8 +170,8 @@ public interface AfterSalesCaseMapper {
     /** 买家视角全状态首页查询（命中 ix_after_sales_owner_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -183,8 +183,8 @@ public interface AfterSalesCaseMapper {
     /** 买家视角全状态游标翻页（命中 ix_after_sales_owner_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
               AND (created_at < #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
@@ -200,8 +200,8 @@ public interface AfterSalesCaseMapper {
     /** 严格小于当前时间的超时售后工单扫描（命中 ix_after_sales_state_deadline）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
-                   freight_cents, total_refund_cents, reason, state, decision_reason,
-                   return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             FROM after_sales_case USE INDEX (ix_after_sales_state_deadline)
             WHERE state = #{state}
               AND review_deadline IS NOT NULL
@@ -250,82 +250,16 @@ public interface AfterSalesCaseMapper {
             """)
     List<AfterSalesLineRow> selectLinesByCaseIds(@Param("caseIds") List<String> caseIds);
 
-    /** 查询售后凭证附件列表（命中 PRIMARY）。 */
-    @Select("""
-            SELECT case_id, seq_no, evidence_id
-            FROM after_sales_evidence
-            WHERE case_id = #{caseId}
-            ORDER BY seq_no ASC
-            """)
-    List<AfterSalesEvidenceRow> selectEvidencesByCaseId(@Param("caseId") String caseId);
-
-    /** 悲观当前读锁定售后凭证附件列表（命中 PRIMARY）。 */
-    @Select("""
-            SELECT case_id, seq_no, evidence_id
-            FROM after_sales_evidence
-            WHERE case_id = #{caseId}
-            ORDER BY seq_no ASC
-            FOR UPDATE
-            """)
-    List<AfterSalesEvidenceRow> selectEvidencesByCaseIdForUpdate(@Param("caseId") String caseId);
-
-    /** 批量查询售后凭证附件列表，消除 N+1（命中 PRIMARY）。 */
-    @Select("""
-            <script>
-            SELECT case_id, seq_no, evidence_id
-            FROM after_sales_evidence
-            WHERE case_id IN
-            <foreach collection="caseIds" item="cid" open="(" separator="," close=")">
-                #{cid}
-            </foreach>
-            ORDER BY case_id ASC, seq_no ASC
-            </script>
-            """)
-    List<AfterSalesEvidenceRow> selectEvidencesByCaseIds(@Param("caseIds") List<String> caseIds);
-
-    /** 查询售后有序时间线（命中 uk_after_sales_timeline_seq）。 */
-    @Select("""
-            SELECT id, case_id, seq_no, occurred_at, actor_id, actor_role, action, target_state, note
-            FROM after_sales_timeline USE INDEX (uk_after_sales_timeline_seq)
-            WHERE case_id = #{caseId}
-            ORDER BY seq_no ASC
-            """)
-    List<AfterSalesTimelineRow> selectTimelineByCaseId(@Param("caseId") String caseId);
-
-    /** 悲观当前读锁定售后有序时间线（命中 uk_after_sales_timeline_seq）。 */
-    @Select("""
-            SELECT id, case_id, seq_no, occurred_at, actor_id, actor_role, action, target_state, note
-            FROM after_sales_timeline USE INDEX (uk_after_sales_timeline_seq)
-            WHERE case_id = #{caseId}
-            ORDER BY seq_no ASC
-            FOR UPDATE
-            """)
-    List<AfterSalesTimelineRow> selectTimelineByCaseIdForUpdate(@Param("caseId") String caseId);
-
-    /** 批量查询售后有序时间线，消除 N+1（命中 uk_after_sales_timeline_seq）。 */
-    @Select("""
-            <script>
-            SELECT id, case_id, seq_no, occurred_at, actor_id, actor_role, action, target_state, note
-            FROM after_sales_timeline USE INDEX (uk_after_sales_timeline_seq)
-            WHERE case_id IN
-            <foreach collection="caseIds" item="cid" open="(" separator="," close=")">
-                #{cid}
-            </foreach>
-            ORDER BY case_id ASC, seq_no ASC
-            </script>
-            """)
-    List<AfterSalesTimelineRow> selectTimelineByCaseIds(@Param("caseIds") List<String> caseIds);
-
     /** 写入售后工单主表记录。 */
     @Insert("""
             INSERT INTO after_sales_case (
                 id, version, owner_id, merchant_id, order_id, type,
-                freight_cents, total_refund_cents, reason, state, decision_reason,
-                return_carrier, return_tracking, created_at, review_deadline, updated_at
+                freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+                state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
             ) VALUES (
                 #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{type},
-                #{freightCents}, #{totalRefundCents}, #{reason}, #{state}, #{decisionReason},
-                #{returnCarrier}, #{returnTracking}, #{createdAt}, #{reviewDeadline}, #{updatedAt}
+                #{freightCents}, #{totalRefundCents}, #{reason}, #{evidenceIdsJson}, #{timelineJson},
+                #{state}, #{decisionReason}, #{returnCarrier}, #{returnTracking}, #{createdAt}, #{reviewDeadline}, #{updatedAt}
             )
             """)
     int insertCase(
@@ -338,6 +272,8 @@ public interface AfterSalesCaseMapper {
             @Param("freightCents") long freightCents,
             @Param("totalRefundCents") long totalRefundCents,
             @Param("reason") String reason,
+            @Param("evidenceIdsJson") String evidenceIdsJson,
+            @Param("timelineJson") String timelineJson,
             @Param("state") String state,
             @Param("decisionReason") String decisionReason,
             @Param("returnCarrier") String returnCarrier,
@@ -346,7 +282,7 @@ public interface AfterSalesCaseMapper {
             @Param("reviewDeadline") LocalDateTime reviewDeadline,
             @Param("updatedAt") LocalDateTime updatedAt);
 
-    /** 写入售后商品行与多池来源记录。 */
+    /** 写入售后商品行明细。 */
     @Insert("""
             INSERT INTO after_sales_line (
                 case_id, line_id, quantity, amount_cents, unshipped_qty,
@@ -367,38 +303,12 @@ public interface AfterSalesCaseMapper {
             @Param("targetShipmentId") String targetShipmentId,
             @Param("settledUnshippedQty") int settledUnshippedQty);
 
-    /** 写入单条售后凭证附件。 */
-    @Insert("""
-            INSERT INTO after_sales_evidence (case_id, seq_no, evidence_id)
-            VALUES (#{caseId}, #{seqNo}, #{evidenceId})
-            """)
-    int insertEvidence(
-            @Param("caseId") String caseId,
-            @Param("seqNo") int seqNo,
-            @Param("evidenceId") String evidenceId);
-
-    /** 写入单条售后流转时间线。 */
-    @Insert("""
-            INSERT INTO after_sales_timeline (
-                case_id, seq_no, occurred_at, actor_id, actor_role, action, target_state, note
-            ) VALUES (
-                #{caseId}, #{seqNo}, #{occurredAt}, #{actorId}, #{actorRole}, #{action}, #{targetState}, #{note}
-            )
-            """)
-    int insertTimeline(
-            @Param("caseId") String caseId,
-            @Param("seqNo") int seqNo,
-            @Param("occurredAt") LocalDateTime occurredAt,
-            @Param("actorId") String actorId,
-            @Param("actorRole") String actorRole,
-            @Param("action") String action,
-            @Param("targetState") String targetState,
-            @Param("note") String note);
-
     /** 基于主键、所属商家与显式版本号执行乐观锁更新（命中 PRIMARY）。 */
     @Update("""
             UPDATE after_sales_case
             SET version = version + 1,
+                evidence_ids_json = #{evidenceIdsJson},
+                timeline_json = #{timelineJson},
                 state = #{state},
                 decision_reason = #{decisionReason},
                 return_carrier = #{returnCarrier},
@@ -412,6 +322,8 @@ public interface AfterSalesCaseMapper {
     int updateCaseOptimistic(
             @Param("id") String id,
             @Param("merchantId") String merchantId,
+            @Param("evidenceIdsJson") String evidenceIdsJson,
+            @Param("timelineJson") String timelineJson,
             @Param("state") String state,
             @Param("decisionReason") String decisionReason,
             @Param("returnCarrier") String returnCarrier,
@@ -419,24 +331,10 @@ public interface AfterSalesCaseMapper {
             @Param("reviewDeadline") LocalDateTime reviewDeadline,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 清理指定售后单的全部商品行（命中 PRIMARY）。 */
+    /** 清理售后商品行明细（命中 PRIMARY）。 */
     @Delete("""
             DELETE FROM after_sales_line
             WHERE case_id = #{caseId}
             """)
     int deleteLinesByCaseId(@Param("caseId") String caseId);
-
-    /** 清理指定售后单的全部凭证关联（命中 PRIMARY）。 */
-    @Delete("""
-            DELETE FROM after_sales_evidence
-            WHERE case_id = #{caseId}
-            """)
-    int deleteEvidencesByCaseId(@Param("caseId") String caseId);
-
-    /** 清理指定售后单的全部时间线记录（命中 uk_after_sales_timeline_seq）。 */
-    @Delete("""
-            DELETE FROM after_sales_timeline
-            WHERE case_id = #{caseId}
-            """)
-    int deleteTimelineByCaseId(@Param("caseId") String caseId);
 }

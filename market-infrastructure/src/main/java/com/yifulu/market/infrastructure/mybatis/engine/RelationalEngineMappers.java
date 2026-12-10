@@ -3,15 +3,14 @@ package com.yifulu.market.infrastructure.mybatis.engine;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.catalog.CatalogInventoryMappers;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentMyBatisMappers;
-import com.yifulu.market.infrastructure.mybatis.identity.RbacMapper;
 import com.yifulu.market.infrastructure.mybatis.identity.UserAccountMapper;
+import com.yifulu.market.infrastructure.mybatis.identity.UserRoleMapper;
 import com.yifulu.market.infrastructure.mybatis.identity.UserSessionMapper;
 import com.yifulu.market.infrastructure.mybatis.merchant.MerchantMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.operations.OperationsMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.trade.AppointmentMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.CartMapper;
-import com.yifulu.market.infrastructure.mybatis.trade.CheckoutQuoteMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.QuotationMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
 import java.util.ArrayList;
@@ -21,7 +20,7 @@ import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 关系型主引擎全量 MyBatis Mapper 注册装配器（33 个现役聚合 + 5 张 A1 直连基础设施表 / 61 张 V2 关系表 + 引擎查询/行锁/PII 轮换）。
+ * 关系型主引擎全量 MyBatis Mapper 注册装配器（27 个现役聚合 + 6 张基础设施表 / 42 张 V1 透明基线表 + 引擎查询/行锁/PII 轮换）。
  *
  * <p>强制通过 {@link MyBatisConfigurationGuard#buildSpringSessionFactory(DataSource, java.util.Collection)}
  * 校验二级缓存关闭、{@code LocalCacheScope.STATEMENT} 锁死、下划线转驼峰映射及零隐式插件。
@@ -48,12 +47,12 @@ public final class RelationalEngineMappers {
         return ALL_MAPPERS;
     }
 
-    /** 构建并校验覆盖全 38 个聚合与 61 张关系表的受控 Spring 托管 {@link SqlSessionFactory}。 */
+    /** 构建并校验覆盖 42 张 V1 透明基线关系表的受控 Spring 托管 {@link SqlSessionFactory}。 */
     public static SqlSessionFactory buildGuardedSessionFactory(DataSource dataSource) {
         return buildSpringSessionFactory(dataSource);
     }
 
-    /** 构建并校验覆盖全 38 个聚合与 61 张关系表的受控 Spring 托管 {@link SqlSessionFactory}。 */
+    /** 构建并校验覆盖 42 张 V1 透明基线关系表的受控 Spring 托管 {@link SqlSessionFactory}。 */
     public static SqlSessionFactory buildSpringSessionFactory(DataSource dataSource) {
         return MyBatisConfigurationGuard.buildSpringSessionFactory(dataSource, ALL_MAPPERS);
     }
@@ -67,12 +66,11 @@ public final class RelationalEngineMappers {
         var list = new ArrayList<Class<?>>();
         list.add(UserAccountMapper.class);
         list.add(UserSessionMapper.class);
-        list.add(RbacMapper.class);
+        list.add(UserRoleMapper.class);
         list.addAll(MerchantMyBatisMappers.allMappers());
         list.addAll(CatalogInventoryMappers.all());
         list.add(CartMapper.class);
         list.add(QuotationMapper.class);
-        list.add(CheckoutQuoteMapper.class);
         list.add(TradeOrderMapper.class);
         list.add(AppointmentMapper.class);
         list.addAll(PaymentMyBatisMappers.allMappers());

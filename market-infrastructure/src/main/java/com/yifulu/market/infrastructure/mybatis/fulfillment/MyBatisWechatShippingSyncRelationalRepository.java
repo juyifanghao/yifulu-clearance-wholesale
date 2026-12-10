@@ -18,29 +18,29 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
  * 微信小程序发货信息同步状态（{@link WechatShippingSync}）受控 MyBatis 关系型仓储适配器。
- *
- * <p>{@code payer_open_id_enc} 绑定 {@code ("wechat_shipping_sync", id, "payer_open_id_enc")} AAD 加密；
- * {@code uk_wx_ship_sync_shipment} 冲突映射为 {@link CommonErrorCode#UNIQUE_CLAIM_CONFLICT}；
- * {@link #listDueForSync(WechatShippingSyncState, Instant, int)} 命中 {@code ix_wx_ship_sync_poll}。
  */
 public final class MyBatisWechatShippingSyncRelationalRepository implements WechatShippingSyncRelationalRepository {
-    static final String TABLE_NAME = "wechat_shipping_sync";
-    private static final String COL_PAYER_OPEN_ID = "payer_open_id_enc";
     private static final Map<String, ErrorCode> UNIQUE_ERRORS = Map.of(
             "uk_wx_ship_sync_shipment", CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
 
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
+
+    public MyBatisWechatShippingSyncRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
 
     public MyBatisWechatShippingSyncRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisWechatShippingSyncRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     public MyBatisWechatShippingSyncRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -90,7 +90,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
         return tx.inReadSnapshot(session -> {
             List<WechatShippingSyncRow> rows = session.getMapper(WechatShippingSyncMapper.class)
                     .selectByOrderId(normalizedOrder);
-            return rows.stream().map(this::toDomain).toList();
+            return rows.stream().map(MyBatisWechatShippingSyncRelationalRepository::toDomain).toList();
         });
     }
 
@@ -102,7 +102,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
         return tx.inReadSnapshot(session -> {
             List<WechatShippingSyncRow> rows = session.getMapper(WechatShippingSyncMapper.class)
                     .selectDueForSync(state.name(), FulfillmentSqlErrors.toUtcDateTime(now), maxRows);
-            return rows.stream().map(this::toDomain).toList();
+            return rows.stream().map(MyBatisWechatShippingSyncRelationalRepository::toDomain).toList();
         });
     }
 
@@ -110,7 +110,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
     public void insert(WechatShippingSync sync) {
         Objects.requireNonNull(sync, "sync");
         FulfillmentSqlErrors.requireInitialVersion(sync.version());
-        String payerOpenIdEnc = encryptPayerOpenId(sync.id(), sync.payerOpenId());
+        String payerOpenId = FulfillmentSqlErrors.nullIfBlank(sync.payerOpenId());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -133,7 +133,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
                             FulfillmentSqlErrors.toUtcDateTime(sync.nextAttemptAt()),
                             FulfillmentSqlErrors.toNullableUtcDateTime(sync.syncedAt()),
                             FulfillmentSqlErrors.toUtcDateTime(sync.updatedAt()),
-                            payerOpenIdEnc,
+                            payerOpenId,
                             sync.reportedSplitDelivery(),
                             toNullableTinyInt(sync.lastUploadAllDelivered()),
                             Boolean.TRUE.equals(sync.finalReportOnly()));
@@ -146,7 +146,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
     public void updateWithOptimisticLock(WechatShippingSync sync, long expectedVersion) {
         Objects.requireNonNull(sync, "sync");
         FulfillmentSqlErrors.requireNextVersion(sync.version(), expectedVersion);
-        String payerOpenIdEnc = encryptPayerOpenId(sync.id(), sync.payerOpenId());
+        String payerOpenId = FulfillmentSqlErrors.nullIfBlank(sync.payerOpenId());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -164,7 +164,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
                             FulfillmentSqlErrors.toUtcDateTime(sync.nextAttemptAt()),
                             FulfillmentSqlErrors.toNullableUtcDateTime(sync.syncedAt()),
                             FulfillmentSqlErrors.toUtcDateTime(sync.updatedAt()),
-                            payerOpenIdEnc,
+                            payerOpenId,
                             sync.reportedSplitDelivery(),
                             toNullableTinyInt(sync.lastUploadAllDelivered()),
                             Boolean.TRUE.equals(sync.finalReportOnly()),
@@ -176,13 +176,6 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
                         ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, UNIQUE_ERRORS));
     }
 
-    private String encryptPayerOpenId(String syncId, String payerOpenId) {
-        if (payerOpenId == null || payerOpenId.isBlank()) {
-            return null;
-        }
-        return cryptoSupport.encryptField(TABLE_NAME, syncId, COL_PAYER_OPEN_ID, payerOpenId.strip());
-    }
-
     private static Integer toNullableTinyInt(Boolean flag) {
         if (flag == null) {
             return null;
@@ -190,10 +183,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
         return flag ? 1 : 0;
     }
 
-    private WechatShippingSync toDomain(WechatShippingSyncRow row) {
-        String payerOpenId = row.payerOpenIdEnc() == null
-                ? ""
-                : cryptoSupport.decryptField(TABLE_NAME, row.id(), COL_PAYER_OPEN_ID, row.payerOpenIdEnc());
+    public static WechatShippingSync toDomain(WechatShippingSyncRow row) {
         Boolean lastUploadAllDelivered = row.lastUploadAllDelivered() == null
                 ? null
                 : row.lastUploadAllDelivered() != 0;
@@ -216,7 +206,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
                 FulfillmentSqlErrors.fromUtcDateTime(row.nextAttemptAt()),
                 FulfillmentSqlErrors.fromNullableUtcDateTime(row.syncedAt()),
                 FulfillmentSqlErrors.fromUtcDateTime(row.updatedAt()),
-                payerOpenId,
+                row.payerOpenId() == null ? "" : row.payerOpenId(),
                 row.reportedSplitDelivery(),
                 lastUploadAllDelivered,
                 row.finalReportOnly());

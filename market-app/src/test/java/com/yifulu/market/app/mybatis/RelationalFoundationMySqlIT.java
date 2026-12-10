@@ -18,8 +18,8 @@ import com.yifulu.market.infrastructure.mybatis.MyBatisGuardException;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow;
 import com.yifulu.market.infrastructure.mybatis.identity.ActiveSupplierAccessRow;
-import com.yifulu.market.infrastructure.mybatis.identity.RbacMapper;
-import com.yifulu.market.infrastructure.mybatis.identity.RoleBindingRow;
+import com.yifulu.market.infrastructure.mybatis.identity.UserRoleMapper;
+import com.yifulu.market.infrastructure.mybatis.identity.UserRoleRow;
 import com.yifulu.market.infrastructure.mybatis.identity.UserSessionMapper;
 import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointMapper;
@@ -75,15 +75,15 @@ class RelationalFoundationMySqlIT {
     private static final String AES_KEY_2_HEX = "f0e1d2c3b4a5968778695a4b3c2d1e0f0f1e2d3c4b5a69788796a5b4c3d2e1f0";
     private static final String HMAC_KEY_HEX = "aa55aa55aa55aa55aa55aa55aa55aa5500112233445566778899aabbccddeeff";
 
-    private static final Set<String> ALL_38_AGGREGATE_TABLES = Set.of(
-            "user_account", "user_session", "role_definition", "role_binding", "permission_revision",
+    private static final Set<String> ALL_32_VERSIONED_AGGREGATE_TABLES = Set.of(
+            "user_account", "user_session",
             "merchant", "storefront", "pickup_point", "supplier",
-            "category", "inventory_item", "listing", "clearance_lot", "mixed_batch_policy",
-            "wholesale_offer", "stock_reservation", "cart", "quotation", "checkout_quote",
+            "category", "inventory_item", "clearance_lot", "mixed_batch_policy",
+            "wholesale_offer", "stock_reservation", "cart", "quotation",
             "trade_order", "payment_order", "payment_voucher", "refund_order", "fulfillment_dispatch",
             "shipment", "wechat_shipping_sync", "after_sales_case", "invoice_profile", "invoice_request",
             "appointment", "evidence", "review_record", "reconciliation", "command_receipt",
-            "outbox_event", "inbox_entry", "audit_log", "scheduler_lease");
+            "inbox_entry", "audit_log", "scheduler_lease");
 
     @Test
     void flywayV2SchemaCryptoReadWriteOptimisticLockAndExplainGateOnRealMysql() throws Exception {
@@ -101,8 +101,8 @@ class RelationalFoundationMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, migrateResult.migrationsExecuted);
-                assertEquals("5", migrateResult.targetSchemaVersion);
+                assertEquals(1, migrateResult.migrationsExecuted);
+                assertEquals("1", migrateResult.targetSchemaVersion);
                 verifySchemaInvariants(dataSource);
 
                 // 2) 初始化字段级加密与盲索引组件（双密钥环 + 独立 HMAC 密钥）
@@ -119,7 +119,7 @@ class RelationalFoundationMySqlIT {
                 SqlSessionFactory businessSessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
                         dataSource,
                         List.of(
-                                RbacMapper.class,
+                                UserRoleMapper.class,
                                 TradeOrderMapper.class,
                                 PaymentOrderMapper.class,
                                 ShipmentMapper.class,
@@ -161,9 +161,16 @@ class RelationalFoundationMySqlIT {
                     tables.add(rs.getString(1).toLowerCase(Locale.ROOT));
                 }
             }
-            assertFalse(tables.contains("aggregate_snapshot"), "V2 架构必须彻底取消 aggregate_snapshot 表");
-            assertTrue(tables.contains("unique_claim"), "必须包含通用 unique_claim 兜底表");
-            for (String requiredTable : ALL_38_AGGREGATE_TABLES) {
+            assertFalse(tables.contains("aggregate_snapshot"), "V1 透明基线必须彻底取消 aggregate_snapshot 表");
+            assertFalse(tables.contains("unique_claim"), "V1 透明基线必须彻底取消 unique_claim 表");
+            assertFalse(tables.contains("outbox_event"), "V1 透明基线必须彻底取消 outbox_event 表");
+            assertFalse(tables.contains("role_definition"), "V1 透明基线必须彻底取消 role_definition 表");
+            assertFalse(tables.contains("role_binding"), "V1 透明基线必须彻底取消 role_binding 表");
+            assertFalse(tables.contains("permission_revision"), "V1 透明基线必须彻底取消 permission_revision 表");
+            assertFalse(tables.contains("checkout_quote"), "V1 透明基线必须彻底取消 checkout_quote 表");
+            assertFalse(tables.contains("listing"), "V1 透明基线必须彻底取消 listing 表");
+            assertTrue(tables.contains("user_role"), "必须包含极简 user_role 角色授权表");
+            for (String requiredTable : ALL_32_VERSIONED_AGGREGATE_TABLES) {
                 assertTrue(tables.contains(requiredTable), "缺少聚合主表: " + requiredTable);
             }
             for (String tableName : tables) {
@@ -199,7 +206,7 @@ class RelationalFoundationMySqlIT {
         assertTrue(floatingColumns.isEmpty(), "全库禁止浮点/DECIMAL 金额列: " + floatingColumns);
         assertTrue(legacyColumns.isEmpty(), "V2 禁止残留 legacy/historical 列: " + legacyColumns);
         assertTrue(nonBigintCentsColumns.isEmpty(), "所有 *_cents 列必须为 BIGINT: " + nonBigintCentsColumns);
-        for (String aggregateTable : ALL_38_AGGREGATE_TABLES) {
+        for (String aggregateTable : ALL_32_VERSIONED_AGGREGATE_TABLES) {
             assertTrue(tablesWithBigintVersion.contains(aggregateTable),
                     "聚合根表缺少 BIGINT NOT NULL 乐观锁 version 列: " + aggregateTable);
         }
@@ -237,36 +244,32 @@ class RelationalFoundationMySqlIT {
         Timestamp tsNow = Timestamp.valueOf(now);
         try (PreparedStatement ps = conn.prepareStatement(
                 """
-                        INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at)
-                        VALUES (?, 0, ?, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
+                        INSERT INTO user_account (id, version, login, password_hash, enabled, created_at, updated_at)
+                        VALUES (?, 0, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
                         """)) {
             for (int idx = 1; idx <= 60; idx++) {
                 String uid = String.format(Locale.ROOT, "u_%03d", idx);
-                String login = "user_" + idx + "@yifulu.cn";
-                var enc = crypto.encryptWithBlindIndex("user_account", uid, "login_enc", BlindIndexScope.LOGIN, login);
                 ps.setString(1, uid);
-                ps.setString(2, enc.ciphertext());
-                ps.setString(3, enc.blindIndex());
+                ps.setString(2, "user_" + idx + "@yifulu.cn");
+                ps.setTimestamp(3, tsNow);
                 ps.setTimestamp(4, tsNow);
-                ps.setTimestamp(5, tsNow);
                 ps.addBatch();
             }
             ps.executeBatch();
         }
         try (PreparedStatement ps = conn.prepareStatement(
                 """
-                        INSERT INTO role_definition (id, version, scope_type, scope_id, code, name, enabled, created_at, updated_at)
-                        VALUES (?, 0, ?, ?, ?, ?, 1, ?, ?)
+                        INSERT INTO merchant (id, version, owner_id, legal_name, qualification_ref, categories_json, state, payee_ref, seller_type, created_at, updated_at)
+                        VALUES (?, 0, ?, ?, ?, '["GENERAL"]', 'ACTIVE', ?, 'SELF_OPERATED', ?, ?)
                         """)) {
             for (int idx = 1; idx <= 20; idx++) {
-                String roleId = String.format(Locale.ROOT, "role_%03d", idx);
-                String scopeType = idx == 1 ? "PLATFORM" : "MERCHANT";
-                String scopeId = idx == 1 ? "" : String.format(Locale.ROOT, "m_%03d", idx);
-                ps.setString(1, roleId);
-                ps.setString(2, scopeType);
-                ps.setString(3, scopeId);
-                ps.setString(4, idx == 1 ? "PLATFORM_ADMIN" : "MERCHANT_OPS_" + idx);
-                ps.setString(5, "角色_" + idx);
+                String mid = String.format(Locale.ROOT, "m_%03d", idx);
+                String ownerId = String.format(Locale.ROOT, "u_%03d", idx);
+                ps.setString(1, mid);
+                ps.setString(2, ownerId);
+                ps.setString(3, "易富路自营主体" + idx);
+                ps.setString(4, "QUAL-" + mid);
+                ps.setString(5, "PAYEE-" + mid);
                 ps.setTimestamp(6, tsNow);
                 ps.setTimestamp(7, tsNow);
                 ps.addBatch();
@@ -275,54 +278,27 @@ class RelationalFoundationMySqlIT {
         }
         try (PreparedStatement ps = conn.prepareStatement(
                 """
-                        INSERT INTO role_binding (id, version, user_id, scope_type, scope_id, role_id, enabled, created_at, updated_at)
-                        VALUES (?, 0, ?, ?, ?, ?, 1, ?, ?)
+                        INSERT INTO user_role (user_id, scope_type, scope_id, role_code, created_at)
+                        VALUES (?, ?, ?, ?, ?)
                         """)) {
-            int bindingSeq = 1;
+            String[] merchantRoles = {"CATALOG", "FULFILLMENT", "AFTERSALES"};
             for (int uIdx = 1; uIdx <= 60; uIdx++) {
                 String uid = String.format(Locale.ROOT, "u_%03d", uIdx);
-                for (int rIdx = 1; rIdx <= 3; rIdx++) {
-                    int roleNum = ((uIdx + rIdx - 2) % 20) + 1;
-                    String roleId = String.format(Locale.ROOT, "role_%03d", roleNum);
-                    String scopeType = roleNum == 1 ? "PLATFORM" : "MERCHANT";
-                    String scopeId = roleNum == 1 ? "" : String.format(Locale.ROOT, "m_%03d", roleNum);
-                    ps.setString(1, String.format(Locale.ROOT, "rb_%04d", bindingSeq++));
-                    ps.setString(2, uid);
-                    ps.setString(3, scopeType);
-                    ps.setString(4, scopeId);
-                    ps.setString(5, roleId);
-                    ps.setTimestamp(6, tsNow);
-                    ps.setTimestamp(7, tsNow);
+                for (int rIdx = 0; rIdx < 3; rIdx++) {
+                    String mid = String.format(Locale.ROOT, "m_%03d", ((uIdx - 1) % 20) + 1);
+                    ps.setString(1, uid);
+                    ps.setString(2, "MERCHANT");
+                    ps.setString(3, mid);
+                    ps.setString(4, merchantRoles[rIdx]);
+                    ps.setTimestamp(5, tsNow);
                     ps.addBatch();
                 }
             }
             ps.executeBatch();
         }
-        try (PreparedStatement ps = conn.prepareStatement(
-                """
-                        INSERT INTO merchant (id, version, owner_id, legal_name_enc, qualification_ref_enc, state, payee_ref_enc, payee_ref_bidx, seller_type, created_at, updated_at)
-                        VALUES (?, 0, ?, ?, ?, 'ACTIVE', ?, ?, 'SELF_OPERATED', ?, ?)
-                        """)) {
-            for (int idx = 1; idx <= 20; idx++) {
-                String mid = String.format(Locale.ROOT, "m_%03d", idx);
-                String ownerId = String.format(Locale.ROOT, "u_%03d", idx);
-                var payee = crypto.encryptWithBlindIndex(
-                        "merchant", mid, "payee_ref_enc", BlindIndexScope.PAYEE_REF, "PAYEE-" + mid);
-                ps.setString(1, mid);
-                ps.setString(2, ownerId);
-                ps.setString(3, crypto.encryptField("merchant", mid, "legal_name_enc", "易富路自营主体" + idx));
-                ps.setString(4, crypto.encryptField("merchant", mid, "qualification_ref_enc", "QUAL-" + mid));
-                ps.setString(5, payee.ciphertext());
-                ps.setString(6, payee.blindIndex());
-                ps.setTimestamp(7, tsNow);
-                ps.setTimestamp(8, tsNow);
-                ps.addBatch();
-            }
-            ps.executeBatch();
-        }
         try (PreparedStatement supPs = conn.prepareStatement(
                 """
-                        INSERT INTO supplier (id, version, merchant_id, name, contact_name_enc, contact_phone_enc, state, created_at, updated_at)
+                        INSERT INTO supplier (id, version, merchant_id, name, contact_name, contact_phone, state, created_at, updated_at)
                         VALUES (?, 0, ?, ?, ?, ?, 'ACTIVE', ?, ?)
                         """);
                 PreparedStatement memPs = conn.prepareStatement("""
@@ -334,9 +310,8 @@ class RelationalFoundationMySqlIT {
                 supPs.setString(1, supId);
                 supPs.setString(2, mid);
                 supPs.setString(3, "慈溪代发工厂_" + idx);
-                supPs.setString(4, crypto.encryptField("supplier", supId, "contact_name_enc", "林工_" + idx));
-                supPs.setString(5, crypto.encryptField("supplier", supId, "contact_phone_enc",
-                        "1390000" + String.format(Locale.ROOT, "%04d", idx)));
+                supPs.setString(4, "林工_" + idx);
+                supPs.setString(5, "1390000" + String.format(Locale.ROOT, "%04d", idx));
                 supPs.setTimestamp(6, tsNow);
                 supPs.setTimestamp(7, tsNow);
                 supPs.addBatch();
@@ -359,7 +334,7 @@ class RelationalFoundationMySqlIT {
         Timestamp tsNow = Timestamp.valueOf(now);
         try (PreparedStatement ps = conn.prepareStatement(
                 """
-                        INSERT INTO pickup_point (id, version, merchant_id, name, address_enc, contact_phone_enc, business_hours, enabled, updated_at)
+                        INSERT INTO pickup_point (id, version, merchant_id, name, address, contact_phone, business_hours, enabled, updated_at)
                         VALUES (?, 0, ?, ?, ?, ?, '09:00-18:00', ?, ?)
                         """)) {
             for (int idx = 1; idx <= 600; idx++) {
@@ -368,9 +343,8 @@ class RelationalFoundationMySqlIT {
                 ps.setString(1, ppId);
                 ps.setString(2, mid);
                 ps.setString(3, "直营自提仓_" + idx);
-                ps.setString(4, crypto.encryptField("pickup_point", ppId, "address_enc", "宁波市鄞州区天童路" + idx + "号"));
-                ps.setString(5, crypto.encryptField("pickup_point", ppId, "contact_phone_enc",
-                        "0574-8800" + String.format(Locale.ROOT, "%04d", idx)));
+                ps.setString(4, "宁波市鄞州区天童路" + idx + "号");
+                ps.setString(5, "0574-8800" + String.format(Locale.ROOT, "%04d", idx));
                 ps.setInt(6, idx % 10 == 0 ? 0 : 1);
                 ps.setTimestamp(7, tsNow);
                 ps.addBatch();
@@ -390,15 +364,15 @@ class RelationalFoundationMySqlIT {
                 """
                         INSERT INTO trade_order (
                             id, version, owner_id, merchant_id, scene, seller_type, goods_cents, freight_cents, total_cents,
-                            delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc, payee_ref_enc,
+                            delivery_method, receiver, phone_enc, phone_bidx, address, payee_ref,
                             state, payment_state, paid_at, created_at, expires_at, updated_at)
                         VALUES (?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED', ?, 500, ?, 'SHIP', ?, ?, ?, ?, ?, ?, 'PAID', ?, ?, ?, ?)
                         """);
                 PreparedStatement payPs = conn.prepareStatement("""
                         INSERT INTO payment_order (
-                            id, version, owner_id, merchant_id, order_id, channel, payee_ref_enc, payee_ref_bidx,
+                            id, version, owner_id, merchant_id, order_id, channel, payee_ref,
                             amount_cents, refunded_cents, state, paid_at, created_at, updated_at)
-                        VALUES (?, 0, ?, ?, ?, 'WECHAT', ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, 0, ?, ?, ?, 'WECHAT', ?, ?, ?, ?, ?, ?, ?)
                         """);
                 PreparedStatement shipPs = conn.prepareStatement("""
                         INSERT INTO shipment (
@@ -409,7 +383,7 @@ class RelationalFoundationMySqlIT {
                 PreparedStatement dispPs = conn.prepareStatement("""
                         INSERT INTO fulfillment_dispatch (
                             id, version, merchant_id, order_id, supplier_id, scene,
-                            receiver_enc, phone_enc, address_enc, state, created_at, updated_at)
+                            receiver, phone_enc, address, state, created_at, updated_at)
                         VALUES (?, 0, ?, ?, ?, 'WHOLESALE', ?, ?, ?, ?, ?, ?)
                         """);
                 PreparedStatement dispLinePs = conn.prepareStatement("""
@@ -444,11 +418,11 @@ class RelationalFoundationMySqlIT {
                 ordPs.setString(3, mid);
                 ordPs.setLong(4, goodsCents);
                 ordPs.setLong(5, totalCents);
-                ordPs.setString(6, crypto.encryptField("trade_order", ordId, "receiver_enc", receiver));
+                ordPs.setString(6, receiver);
                 ordPs.setString(7, crypto.encryptField("trade_order", ordId, "phone_enc", phone));
                 ordPs.setString(8, phoneBidx);
-                ordPs.setString(9, crypto.encryptField("trade_order", ordId, "address_enc", address));
-                ordPs.setString(10, crypto.encryptField("trade_order", ordId, "payee_ref_enc", "PAYEE-" + mid));
+                ordPs.setString(9, address);
+                ordPs.setString(10, "PAYEE-" + mid);
                 ordPs.setString(11, state);
                 ordPs.setTimestamp(12, tsCreated);
                 ordPs.setTimestamp(13, tsCreated);
@@ -457,20 +431,17 @@ class RelationalFoundationMySqlIT {
                 ordPs.addBatch();
 
                 String payId = String.format(Locale.ROOT, "pay_%04d", idx);
-                var payee = crypto.encryptWithBlindIndex(
-                        "payment_order", payId, "payee_ref_enc", BlindIndexScope.PAYEE_REF, "PAYEE-" + mid);
                 payPs.setString(1, payId);
                 payPs.setString(2, buyerId);
                 payPs.setString(3, mid);
                 payPs.setString(4, ordId);
-                payPs.setString(5, payee.ciphertext());
-                payPs.setString(6, payee.blindIndex());
-                payPs.setLong(7, totalCents);
-                payPs.setLong(8, idx % 5 == 0 ? 500L : 0L);
-                payPs.setString(9, idx <= 480 ? "SUCCEEDED" : "CLOSED");
+                payPs.setString(5, "PAYEE-" + mid);
+                payPs.setLong(6, totalCents);
+                payPs.setLong(7, idx % 5 == 0 ? 500L : 0L);
+                payPs.setString(8, idx <= 480 ? "SUCCEEDED" : "CLOSED");
+                payPs.setTimestamp(9, tsCreated);
                 payPs.setTimestamp(10, tsCreated);
                 payPs.setTimestamp(11, tsCreated);
-                payPs.setTimestamp(12, tsCreated);
                 payPs.addBatch();
 
                 String dispId = String.format(Locale.ROOT, "disp_%04d", idx);
@@ -479,9 +450,9 @@ class RelationalFoundationMySqlIT {
                 dispPs.setString(2, mid);
                 dispPs.setString(3, ordId);
                 dispPs.setString(4, supId);
-                dispPs.setString(5, crypto.encryptField("fulfillment_dispatch", dispId, "receiver_enc", receiver));
+                dispPs.setString(5, receiver);
                 dispPs.setString(6, crypto.encryptField("fulfillment_dispatch", dispId, "phone_enc", phone));
-                dispPs.setString(7, crypto.encryptField("fulfillment_dispatch", dispId, "address_enc", address));
+                dispPs.setString(7, address);
                 dispPs.setString(8, dispState);
                 dispPs.setTimestamp(9, tsCreated);
                 dispPs.setTimestamp(10, tsCreated);
@@ -535,7 +506,7 @@ class RelationalFoundationMySqlIT {
     }
 
     private static void analyzeSeededTables(HikariDataSource dataSource) throws SQLException {
-        String sql = "ANALYZE TABLE user_account, user_session, role_definition, role_binding, merchant, "
+        String sql = "ANALYZE TABLE user_account, user_session, user_role, merchant, "
                 + "pickup_point, supplier, supplier_member, trade_order, payment_order, shipment, "
                 + "fulfillment_dispatch, fulfillment_dispatch_line";
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
@@ -549,16 +520,16 @@ class RelationalFoundationMySqlIT {
             FieldCryptoSupport crypto,
             SeedAnchor anchor) throws SQLException {
         try (SqlSession session = sessionFactory.openSession(true)) {
-            RbacMapper rbacMapper = session.getMapper(RbacMapper.class);
+            UserRoleMapper userRoleMapper = session.getMapper(UserRoleMapper.class);
             TradeOrderMapper orderMapper = session.getMapper(TradeOrderMapper.class);
             PaymentOrderMapper paymentMapper = session.getMapper(PaymentOrderMapper.class);
             ShipmentMapper shipmentMapper = session.getMapper(ShipmentMapper.class);
             PickupPointMapper pickupMapper = session.getMapper(PickupPointMapper.class);
             UserSessionMapper sessionMapper = session.getMapper(UserSessionMapper.class);
 
-            List<RoleBindingRow> bindings = rbacMapper.selectActiveRoleBindingsByUser(anchor.userId());
+            List<UserRoleRow> bindings = userRoleMapper.selectByUser(anchor.userId());
             assertEquals(3, bindings.size());
-            List<ActiveSupplierAccessRow> suppliers = rbacMapper.selectActiveSuppliersByUser(anchor.userId());
+            List<ActiveSupplierAccessRow> suppliers = userRoleMapper.selectActiveSuppliersByUser(anchor.userId());
             assertEquals(1, suppliers.size());
             assertEquals(anchor.supplierId(), suppliers.get(0).supplierId());
 
@@ -570,8 +541,7 @@ class RelationalFoundationMySqlIT {
             assertNotNull(orderA);
             assertEquals(anchor.phone(),
                     crypto.decryptField("trade_order", orderA.id(), "phone_enc", orderA.phoneEnc()));
-            assertEquals("采购员_1",
-                    crypto.decryptField("trade_order", orderA.id(), "receiver_enc", orderA.receiverEnc()));
+            assertEquals("采购员_1", orderA.receiver());
 
             // 盲索引精确检索订单
             List<TradeOrderRow> matchedOrders = orderMapper.selectByPhoneBidx(anchor.phoneBidx(), 10);
@@ -750,14 +720,14 @@ class RelationalFoundationMySqlIT {
                 """
                         INSERT INTO invoice_request (
                             id, version, owner_id, merchant_id, order_id, amount_cents,
-                            invoice_type, buyer_kind, title_enc, state, created_at, updated_at
+                            invoice_type, buyer_kind, title, state, created_at, updated_at
                         ) VALUES (?, 0, ?, ?, ?, 15000, 'NORMAL', 'ENTERPRISE', ?, 'RED_FLUSH_PENDING_VERIFICATION', ?, ?)
                         """)) {
             ps.setString(1, reqId);
             ps.setString(2, anchor.userId());
             ps.setString(3, anchor.merchantId());
             ps.setString(4, anchor.orderId());
-            ps.setString(5, cipher.encrypt("invoice_request", reqId, "title_enc", "易".repeat(120)));
+            ps.setString(5, "易".repeat(120));
             ps.setTimestamp(6, tsNow);
             ps.setTimestamp(7, tsNow);
             assertEquals(1, ps.executeUpdate());
@@ -806,44 +776,23 @@ class RelationalFoundationMySqlIT {
 
     private static void verifyMaxLengthChineseCiphertextsPersistLosslessly(
             Connection conn, SeedAnchor anchor, FieldCipher cipher, Timestamp tsNow) throws SQLException {
-        String max500 = "浙".repeat(500);
-        String max1000 = "议".repeat(1000);
-        String max120 = "企".repeat(120);
-        String max200 = "址".repeat(200);
-        String max80 = "联".repeat(80);
-        String max40 = "电".repeat(40);
-        String max160 = "收".repeat(160);
+        String max40 = "13900001111";
+        String max64Bank = "6222021202001234567890";
 
         try (PreparedStatement ps = conn.prepareStatement(
-                """
-                        UPDATE trade_order
-                        SET receiver_enc = ?, phone_enc = ?, address_enc = ?, payee_ref_enc = ?
-                        WHERE id = ?
-                        """)) {
-            ps.setString(1, cipher.encrypt("trade_order", anchor.otherOrderId(), "receiver_enc", max80));
-            ps.setString(2, cipher.encrypt("trade_order", anchor.otherOrderId(), "phone_enc", max40));
-            ps.setString(3, cipher.encrypt("trade_order", anchor.otherOrderId(), "address_enc", max500));
-            ps.setString(4, cipher.encrypt("trade_order", anchor.otherOrderId(), "payee_ref_enc", max160));
-            ps.setString(5, anchor.otherOrderId());
+                "UPDATE trade_order SET phone_enc = ? WHERE id = ?")) {
+            ps.setString(1, cipher.encrypt("trade_order", anchor.otherOrderId(), "phone_enc", max40));
+            ps.setString(2, anchor.otherOrderId());
             assertEquals(1, ps.executeUpdate());
         }
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT address_enc FROM trade_order WHERE id = ?")) {
+                "SELECT phone_enc FROM trade_order WHERE id = ?")) {
             ps.setString(1, anchor.otherOrderId());
             try (ResultSet rs = ps.executeQuery()) {
                 assertTrue(rs.next());
-                assertEquals(max500,
-                        cipher.decrypt("trade_order", anchor.otherOrderId(), "address_enc", rs.getString(1)));
+                assertEquals(max40,
+                        cipher.decrypt("trade_order", anchor.otherOrderId(), "phone_enc", rs.getString(1)));
             }
-        }
-
-        try (PreparedStatement ps = conn.prepareStatement(
-                "UPDATE supplier SET contact_name_enc = ?, contact_phone_enc = ?, note_enc = ? WHERE id = ?")) {
-            ps.setString(1, cipher.encrypt("supplier", anchor.supplierId(), "contact_name_enc", max80));
-            ps.setString(2, cipher.encrypt("supplier", anchor.supplierId(), "contact_phone_enc", max40));
-            ps.setString(3, cipher.encrypt("supplier", anchor.supplierId(), "note_enc", max500));
-            ps.setString(4, anchor.supplierId());
-            assertEquals(1, ps.executeUpdate());
         }
 
         String profileId = "inv_prof_max";
@@ -851,73 +800,23 @@ class RelationalFoundationMySqlIT {
                 """
                         INSERT INTO invoice_profile (
                             id, version, owner_id, invoice_type, buyer_kind,
-                            title_enc, bank_name_enc, register_address_enc, register_phone_enc, updated_at
-                        ) VALUES (?, 0, ?, 'SPECIAL', 'ENTERPRISE', ?, ?, ?, ?, ?)
+                            title, bank_name, bank_account_enc, register_address, register_phone, updated_at
+                        ) VALUES (?, 0, ?, 'SPECIAL', 'ENTERPRISE', '企业抬头', '中国工商银行', ?, '杭州', '0571-88001122', ?)
                         """)) {
             ps.setString(1, profileId);
             ps.setString(2, anchor.userId());
-            ps.setString(3, cipher.encrypt("invoice_profile", profileId, "title_enc", max120));
-            ps.setString(4, cipher.encrypt("invoice_profile", profileId, "bank_name_enc", max120));
-            ps.setString(5, cipher.encrypt("invoice_profile", profileId, "register_address_enc", max200));
-            ps.setString(6, cipher.encrypt("invoice_profile", profileId, "register_phone_enc", max40));
-            ps.setTimestamp(7, tsNow);
+            ps.setString(3, cipher.encrypt("invoice_profile", profileId, "bank_account_enc", max64Bank));
+            ps.setTimestamp(4, tsNow);
             assertEquals(1, ps.executeUpdate());
         }
-
-        String lotId = "lot_boundary_1";
         try (PreparedStatement ps = conn.prepareStatement(
-                """
-                        INSERT INTO clearance_lot (
-                            id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
-                            disclosure_condition, disclosure_defects, disclosure_public_location,
-                            disclosure_handover_terms, disclosure_after_sales_terms,
-                            disclosure_policy_version, disclosure_ownership_declaration, expires_at
-                        ) VALUES (?, 0, ?, '测试清仓', 'CAT_1', 'PIECE', 1000, 'NEW', '无瑕疵', '杭州', '现场交接', '三包', 'v1', '合法自有', ?)
-                        """)) {
-            ps.setString(1, lotId);
-            ps.setString(2, anchor.merchantId());
-            ps.setTimestamp(3, Timestamp.valueOf(anchor.now().plusDays(7)));
-            assertEquals(1, ps.executeUpdate());
-        }
-
-        String quoteId = "qt_boundary_1";
-        try (PreparedStatement ps = conn.prepareStatement(
-                """
-                        INSERT INTO quotation (
-                            id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                            quantity, goods_total_cents, message_enc, state
-                        ) VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 5, 5000, ?, 'REQUESTED')
-                        """)) {
-            ps.setString(1, quoteId);
-            ps.setString(2, anchor.userId());
-            ps.setString(3, anchor.merchantId());
-            ps.setString(4, lotId);
-            ps.setString(5, cipher.encrypt("quotation", quoteId, "message_enc", max1000));
-            assertEquals(1, ps.executeUpdate());
-        }
-        try (PreparedStatement ps = conn.prepareStatement("SELECT message_enc FROM quotation WHERE id = ?")) {
-            ps.setString(1, quoteId);
+                "SELECT bank_account_enc FROM invoice_profile WHERE id = ?")) {
+            ps.setString(1, profileId);
             try (ResultSet rs = ps.executeQuery()) {
                 assertTrue(rs.next());
-                assertEquals(max1000, cipher.decrypt("quotation", quoteId, "message_enc", rs.getString(1)));
+                assertEquals(max64Bank,
+                        cipher.decrypt("invoice_profile", profileId, "bank_account_enc", rs.getString(1)));
             }
-        }
-
-        String aptId = "apt_boundary_1";
-        try (PreparedStatement ps = conn.prepareStatement(
-                """
-                        INSERT INTO appointment (
-                            id, version, owner_id, merchant_id, lot_id, requested_at, message_enc, state, reply_enc
-                        ) VALUES (?, 0, ?, ?, ?, ?, ?, 'ACCEPTED', ?)
-                        """)) {
-            ps.setString(1, aptId);
-            ps.setString(2, anchor.userId());
-            ps.setString(3, anchor.merchantId());
-            ps.setString(4, lotId);
-            ps.setTimestamp(5, tsNow);
-            ps.setString(6, cipher.encrypt("appointment", aptId, "message_enc", max1000));
-            ps.setString(7, cipher.encrypt("appointment", aptId, "reply_enc", max1000));
-            assertEquals(1, ps.executeUpdate());
         }
     }
 

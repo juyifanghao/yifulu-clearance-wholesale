@@ -19,7 +19,7 @@ public interface CommandReceiptMapper {
                    command,
                    fingerprint,
                    result_type,
-                   result_enc,
+                   result_json,
                    created_at
             FROM command_receipt
             WHERE id = #{id}
@@ -34,7 +34,7 @@ public interface CommandReceiptMapper {
                    command,
                    fingerprint,
                    result_type,
-                   result_enc,
+                   result_json,
                    created_at
             FROM command_receipt
             WHERE id = #{id}
@@ -50,7 +50,7 @@ public interface CommandReceiptMapper {
                    command,
                    fingerprint,
                    result_type,
-                   result_enc,
+                   result_json,
                    created_at
             FROM command_receipt
             WHERE owner_id = #{ownerId}
@@ -69,7 +69,7 @@ public interface CommandReceiptMapper {
                    command,
                    fingerprint,
                    result_type,
-                   result_enc,
+                   result_json,
                    created_at
             FROM command_receipt
             WHERE owner_id = #{ownerId}
@@ -93,7 +93,7 @@ public interface CommandReceiptMapper {
                 command,
                 fingerprint,
                 result_type,
-                result_enc,
+                result_json,
                 created_at
             ) VALUES (
                 #{id},
@@ -102,7 +102,7 @@ public interface CommandReceiptMapper {
                 #{command},
                 #{fingerprint},
                 #{resultType},
-                #{resultEnc},
+                #{resultJson},
                 #{createdAt}
             )
             """)
@@ -113,7 +113,7 @@ public interface CommandReceiptMapper {
             @Param("command") String command,
             @Param("fingerprint") String fingerprint,
             @Param("resultType") String resultType,
-            @Param("resultEnc") String resultEnc,
+            @Param("resultJson") String resultJson,
             @Param("createdAt") LocalDateTime createdAt);
 
     /** 基于显式预期版本号与操作人校验执行乐观锁更新（兼容 useAffectedRows=true，命中 PRIMARY）。 */
@@ -121,7 +121,7 @@ public interface CommandReceiptMapper {
             UPDATE command_receipt
             SET version = version + 1,
                 result_type = #{resultType},
-                result_enc = #{resultEnc}
+                result_json = #{resultJson}
             WHERE id = #{id}
               AND id COLLATE utf8mb4_bin = #{id}
               AND owner_id COLLATE utf8mb4_bin = #{ownerId}
@@ -131,7 +131,7 @@ public interface CommandReceiptMapper {
             @Param("id") String id,
             @Param("ownerId") String ownerId,
             @Param("resultType") String resultType,
-            @Param("resultEnc") String resultEnc,
+            @Param("resultJson") String resultJson,
             @Param("expectedVersion") long expectedVersion);
 
     /** 按创建时间上限分批清理过期回执（命中 ix_command_receipt_created）。 */

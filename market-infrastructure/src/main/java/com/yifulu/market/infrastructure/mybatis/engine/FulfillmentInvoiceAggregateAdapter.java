@@ -9,6 +9,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisAfterSalesCaseRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisFulfillmentDispatchRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceProfileRelationalRepository;
@@ -17,6 +18,7 @@ import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisShipmentRelat
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisWechatShippingSyncRelationalRepository;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -176,6 +178,40 @@ final class FulfillmentInvoiceAggregateAdapter implements SubdomainAggregateAdap
     List<Shipment> findDropshipShipmentsByOrderIds(
             SqlSession session, String merchantId, Collection<String> orderIds) {
         return batchHydrator.findDropshipShipmentsByOrderIds(session, merchantId, orderIds);
+    }
+
+    Optional<String> findDispatchIdByOrderAndSupplier(String orderId, String supplierId) {
+        return dispatches.findByOrderIdAndSupplierId(orderId, supplierId).map(FulfillmentDispatch::id);
+    }
+
+    Optional<String> findInvoiceRequestIdByDocumentNo(SqlSession session, String documentNo) {
+        if (documentNo == null || documentNo.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(
+                session.getMapper(InvoiceRequestMapper.class).selectRequestIdByDocumentNo(documentNo.strip()));
+    }
+
+    Optional<String> findInvoiceRequestIdByDocumentEvidence(
+            SqlSession session, String evidenceId, String fileSha256) {
+        InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
+        if (evidenceId != null && !evidenceId.isBlank()) {
+            String byEvidence = mapper.selectRequestIdByDocumentEvidenceId(evidenceId.strip());
+            if (byEvidence != null) {
+                return Optional.of(byEvidence);
+            }
+        }
+        if (fileSha256 != null && !fileSha256.isBlank()) {
+            String bySha = mapper.selectRequestIdByDocumentSha256(fileSha256.strip().toLowerCase(Locale.ROOT));
+            if (bySha != null) {
+                return Optional.of(bySha);
+            }
+        }
+        return Optional.empty();
+    }
+
+    Optional<Shipment> findReadyPickupByCodeHash(String merchantId, String pickupCodeHash) {
+        return shipments.findReadyPickupByCodeHash(merchantId, pickupCodeHash);
     }
 
     private static void requireSupported(Class<? extends Aggregate> type) {

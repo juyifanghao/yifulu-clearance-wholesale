@@ -58,41 +58,41 @@ public final class RelationalEngineExplainFixtures {
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
             try (PreparedStatement insertUser = conn.prepareStatement(
-                    "INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled)"
-                            + " VALUES (?, 0, ?, ?, '', 1)");
+                    "INSERT INTO user_account (id, version, login, password_hash, enabled)"
+                            + " VALUES (?, 0, ?, '', 1)");
                     PreparedStatement insertMerchant = conn.prepareStatement(
-                            "INSERT INTO merchant (id, version, owner_id, legal_name_enc, qualification_ref_enc, state, reason, seller_type)"
-                                    + " VALUES (?, 0, ?, 'v1:k2:seed', 'v1:k2:seed', 'ACTIVE', '', 'MERCHANT')");
+                            "INSERT INTO merchant (id, version, owner_id, legal_name, qualification_ref, categories_json, state, reason, seller_type)"
+                                    + " VALUES (?, 0, ?, 'Seed Merchant', 'QUAL-SEED', '[\"GENERAL\"]', 'ACTIVE', '', 'MERCHANT')");
                     PreparedStatement insertInv = conn.prepareStatement(
                             "INSERT INTO inventory_item (id, version, merchant_id, on_hand, reserved, sold, replenishable, refund_restock_quota)"
                                     + " VALUES (?, 0, ?, 100, 0, 0, 1, 0)");
-                    PreparedStatement insertListing = conn.prepareStatement(
-                            "INSERT INTO listing (id, version, merchant_id, scene, target_id, stock_id, spu_id, category_code, title, min_price_cents, content_version, state, review_reason)"
-                                    + " VALUES (?, 0, ?, 'WHOLESALE', ?, ?, 'SPU-SEED', 'GENERAL', 'Seed', 1000, 0, ?, '')");
+                    PreparedStatement insertOffer = conn.prepareStatement(
+                            "INSERT INTO wholesale_offer (id, version, merchant_id, stock_id, spu_id, sku_code, sku_code_norm, title, category_code, unit, min_order_qty, purchase_step, min_price_cents, tiers_json, images_json, specs_json, delivery_fee_cents, description, state, published_at)"
+                                    + " VALUES (?, 0, ?, ?, 'SPU-SEED', ?, ?, 'Seed', 'GENERAL', '件', 1, 1, 1000, '[{\"threshold\":1,\"unitPriceCents\":1000}]', '[]', '{}', 0, 'Seed desc', ?, ?)");
                     PreparedStatement insertOrder = conn.prepareStatement(
-                            "INSERT INTO trade_order (id, version, owner_id, merchant_id, scene, goods_cents, freight_cents, total_cents, delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc, payee_ref_enc, state, payment_state, created_at, expires_at)"
-                                    + " VALUES (?, 0, ?, ?, 'WHOLESALE', 1000, 0, 1000, 'SHIP', 'v1:k2:s', 'v1:k2:s', ?, 'v1:k2:s', 'v1:k2:s', ?, 'UNPAID', ?, ?)");
+                            "INSERT INTO trade_order (id, version, owner_id, merchant_id, scene, goods_cents, freight_cents, total_cents, delivery_method, receiver, phone_enc, phone_bidx, address, payee_ref, state, payment_state, created_at, expires_at)"
+                                    + " VALUES (?, 0, ?, ?, 'WHOLESALE', 1000, 0, 1000, 'SHIP', 'Seed', 'v1:k2:s', ?, 'Seed Addr', 'PAYEE-SEED', ?, 'UNPAID', ?, ?)");
                     PreparedStatement insertOrderLine = conn.prepareStatement(
                             "INSERT INTO trade_order_line (order_id, line_id, listing_id, stock_id, content_version, title, quantity, goods_cents, disclosure_snapshot, fulfillment_mode)"
                                     + " VALUES (?, 'line-1', ?, ?, 0, 'Seed', 1, 1000, '{}', ?)");
                     PreparedStatement insertPay = conn.prepareStatement(
-                            "INSERT INTO payment_order (id, version, owner_id, merchant_id, order_id, channel, payee_ref_enc, payee_ref_bidx, amount_cents, refunded_cents, state, paid_at)"
-                                    + " VALUES (?, 0, ?, ?, ?, 'TEST', 'v1:k2:s', ?, 1000, 0, ?, ?)");
+                            "INSERT INTO payment_order (id, version, owner_id, merchant_id, order_id, channel, payee_ref, amount_cents, refunded_cents, state, paid_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, 'TEST', 'PAYEE-SEED', 1000, 0, ?, ?)");
                     PreparedStatement insertSupplier = conn.prepareStatement(
                             "INSERT INTO supplier (id, version, merchant_id, name, state)"
                                     + " VALUES (?, 0, ?, 'Seed Sup', 'ACTIVE')");
                     PreparedStatement insertDispatch = conn.prepareStatement(
-                            "INSERT INTO fulfillment_dispatch (id, version, merchant_id, order_id, supplier_id, scene, receiver_enc, phone_enc, address_enc, state, created_at)"
-                                    + " VALUES (?, 0, ?, ?, ?, 'WHOLESALE', 'v1:k2:s', 'v1:k2:s', 'v1:k2:s', ?, ?)");
+                            "INSERT INTO fulfillment_dispatch (id, version, merchant_id, order_id, supplier_id, scene, receiver, phone_enc, address, state, created_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, 'WHOLESALE', 'Seed', 'v1:k2:s', 'Seed Addr', ?, ?)");
                     PreparedStatement insertShipment = conn.prepareStatement(
                             "INSERT INTO shipment (id, version, owner_id, merchant_id, order_id, method, state, fulfillment_mode, supplier_id, dispatch_id, created_at)"
                                     + " VALUES (?, 0, ?, ?, ?, 'SHIP', ?, 'SUPPLIER_DROPSHIP', ?, ?, ?)");
                     PreparedStatement insertLot = conn.prepareStatement(
-                            "INSERT INTO clearance_lot (id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents, negotiable, disclosure_condition, disclosure_defects, disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms, disclosure_policy_version, disclosure_ownership_declaration, supports_ship, supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode)"
-                                    + " VALUES (?, 0, ?, 'Seed Lot', 'GENERAL', 'PIECE', 1000, 1, 'NEW', 'none', 'loc', 'hand', 'after', 'v1', 'own', 1, 0, 0, ?, 'COMPANY_WAREHOUSE')");
+                            "INSERT INTO clearance_lot (id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents, negotiable, disclosure_condition, disclosure_defects, disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms, disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship, supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode, state, published_at)"
+                                    + " VALUES (?, 0, ?, ?, 'Seed Lot', 'GENERAL', 'PIECE', 1000, 1, 'NEW', 'none', 'loc', 'hand', 'after', 'v1', 'own', '[]', 1, 0, 0, ?, 'COMPANY_WAREHOUSE', ?, ?)");
                     PreparedStatement insertQuote = conn.prepareStatement(
-                            "INSERT INTO quotation (id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode, quantity, goods_total_cents, message_enc, state, expires_at)"
-                                    + " VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 1, 1000, 'v1:k2:s', ?, ?)")) {
+                            "INSERT INTO quotation (id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode, quantity, goods_total_cents, message, state, expires_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 1, 1000, 'Seed msg', ?, ?)")) {
                 String[] orderStates = {"PENDING_PAYMENT", "ACTIVE", "COMPLETED", "CANCELLED", "CLOSED"};
                 String[] listingStates = {"PENDING_REVIEW", "PUBLISHED", "REJECTED", "SUSPENDED"};
                 for (int index = 0; index < 80; index++) {
@@ -100,8 +100,7 @@ public final class RelationalEngineExplainFixtures {
                     String otherMerchant = "mch_exp_" + index;
                     String hex64 = String.format("%064x", index + 1000);
                     insertUser.setString(1, otherUser);
-                    insertUser.setString(2, "v1:k2:u" + index);
-                    insertUser.setString(3, hex64);
+                    insertUser.setString(2, "exp_user_" + index);
                     insertUser.addBatch();
 
                     insertMerchant.setString(1, otherMerchant);
@@ -113,13 +112,17 @@ public final class RelationalEngineExplainFixtures {
                     insertInv.setString(2, otherMerchant);
                     insertInv.addBatch();
 
-                    String listingId = "lst_exp_" + index;
-                    insertListing.setString(1, listingId);
-                    insertListing.setString(2, otherMerchant);
-                    insertListing.setString(3, "tgt_exp_" + index);
-                    insertListing.setString(4, stockId);
-                    insertListing.setString(5, listingStates[index % listingStates.length]);
-                    insertListing.addBatch();
+                    String offerId = "off_exp_" + index;
+                    String skuCode = "SKU-EXP-" + index;
+                    String offerState = listingStates[index % listingStates.length];
+                    insertOffer.setString(1, offerId);
+                    insertOffer.setString(2, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertOffer.setString(3, stockId);
+                    insertOffer.setString(4, skuCode);
+                    insertOffer.setString(5, skuCode);
+                    insertOffer.setString(6, offerState);
+                    insertOffer.setObject(7, oldTime.minusHours(index));
+                    insertOffer.addBatch();
 
                     String orderId = "ord_exp_" + index;
                     insertOrder.setString(1, orderId);
@@ -127,12 +130,12 @@ public final class RelationalEngineExplainFixtures {
                     insertOrder.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
                     insertOrder.setString(4, hex64);
                     insertOrder.setString(5, orderStates[index % orderStates.length]);
-                    insertOrder.setTimestamp(6, Timestamp.valueOf(oldTime.minusHours(index)));
-                    insertOrder.setTimestamp(7, Timestamp.valueOf(oldTime.plusHours(1)));
+                    insertOrder.setObject(6, oldTime.minusHours(index));
+                    insertOrder.setObject(7, oldTime.plusHours(1));
                     insertOrder.addBatch();
 
                     insertOrderLine.setString(1, orderId);
-                    insertOrderLine.setString(2, listingId);
+                    insertOrderLine.setString(2, offerId);
                     insertOrderLine.setString(3, stockId);
                     insertOrderLine.setString(4, index % 2 == 0 ? "COMPANY_WAREHOUSE" : "SUPPLIER_DROPSHIP");
                     insertOrderLine.addBatch();
@@ -141,9 +144,8 @@ public final class RelationalEngineExplainFixtures {
                     insertPay.setString(2, otherUser);
                     insertPay.setString(3, otherMerchant);
                     insertPay.setString(4, orderId);
-                    insertPay.setString(5, hex64);
-                    insertPay.setString(6, index % 3 == 0 ? "CLOSED" : "SUCCEEDED");
-                    insertPay.setTimestamp(7, Timestamp.valueOf(oldTime.minusHours(index)));
+                    insertPay.setString(5, index % 3 == 0 ? "CLOSED" : "SUCCEEDED");
+                    insertPay.setObject(6, oldTime.minusHours(index));
                     insertPay.addBatch();
 
                     String supplierId = "sup_exp_" + index;
@@ -157,7 +159,7 @@ public final class RelationalEngineExplainFixtures {
                     insertDispatch.setString(3, orderId);
                     insertDispatch.setString(4, supplierId);
                     insertDispatch.setString(5, index % 2 == 0 ? "PENDING" : "SHIPPED");
-                    insertDispatch.setTimestamp(6, Timestamp.valueOf(oldTime.minusHours(index)));
+                    insertDispatch.setObject(6, oldTime.minusHours(index));
                     insertDispatch.addBatch();
 
                     insertShipment.setString(1, "shp_exp_" + index);
@@ -167,13 +169,16 @@ public final class RelationalEngineExplainFixtures {
                     insertShipment.setString(5, index % 2 == 0 ? "SHIPPED" : "RECEIVED");
                     insertShipment.setString(6, supplierId);
                     insertShipment.setString(7, dispatchId);
-                    insertShipment.setTimestamp(8, Timestamp.valueOf(oldTime.minusHours(index)));
+                    insertShipment.setObject(8, oldTime.minusHours(index));
                     insertShipment.addBatch();
 
                     String lotId = "lot_exp_" + index;
                     insertLot.setString(1, lotId);
-                    insertLot.setString(2, otherMerchant);
-                    insertLot.setTimestamp(3, Timestamp.valueOf(windowStart.plusDays(30)));
+                    insertLot.setString(2, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertLot.setString(3, stockId);
+                    insertLot.setObject(4, windowStart.plusDays(30));
+                    insertLot.setString(5, listingStates[index % listingStates.length]);
+                    insertLot.setObject(6, oldTime.minusHours(index));
                     insertLot.addBatch();
 
                     insertQuote.setString(1, "quo_exp_" + index);
@@ -181,13 +186,13 @@ public final class RelationalEngineExplainFixtures {
                     insertQuote.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
                     insertQuote.setString(4, lotId);
                     insertQuote.setString(5, index % 2 == 0 ? "REQUESTED" : "ISSUED");
-                    insertQuote.setTimestamp(6, Timestamp.valueOf(windowStart.plusDays(7)));
+                    insertQuote.setObject(6, windowStart.plusDays(7));
                     insertQuote.addBatch();
                 }
                 insertUser.executeBatch();
                 insertMerchant.executeBatch();
                 insertInv.executeBatch();
-                insertListing.executeBatch();
+                insertOffer.executeBatch();
                 insertOrder.executeBatch();
                 insertOrderLine.executeBatch();
                 insertPay.executeBatch();
@@ -200,7 +205,7 @@ public final class RelationalEngineExplainFixtures {
             }
             try (Statement stmt = conn.createStatement()) {
                 for (String tbl : List.of(
-                        "user_account", "merchant", "inventory_item", "listing",
+                        "user_account", "merchant", "inventory_item", "wholesale_offer",
                         "trade_order", "trade_order_line", "payment_order", "refund_order",
                         "supplier", "fulfillment_dispatch", "shipment", "clearance_lot", "quotation")) {
                     stmt.execute("ANALYZE TABLE `" + tbl + "`");
@@ -273,11 +278,17 @@ public final class RelationalEngineExplainFixtures {
         params.put(QUERY_PREFIX + "countByStateFiltered", Map.of(
                 "table", RelationalAggregateTable.TRADE_ORDER,
                 "merchantId", merchantId));
-        params.put(QUERY_PREFIX + "searchCatalogIds", Map.of(
+        params.put(QUERY_PREFIX + "searchClearanceCatalogIds", Map.of(
                 "activeAt", windowStart,
-                "scene", "WHOLESALE",
                 "category", "GENERAL",
                 "merchantId", merchantId,
+                "saleMode", "PIECE",
+                "afterId", "",
+                "limit", 20));
+        params.put(QUERY_PREFIX + "searchWholesaleCatalogIds", Map.of(
+                "category", "GENERAL",
+                "merchantId", merchantId,
+                "spuId", "SPU-SEED",
                 "afterId", "",
                 "limit", 20));
 
@@ -334,14 +345,9 @@ public final class RelationalEngineExplainFixtures {
                 "merchantId", "mch_exp_0", "orderIds", twoOrders));
         params.put(BATCH_PREFIX + "selectFulfillmentDispatchesByIds", Map.of("ids", twoDispatches));
         params.put(BATCH_PREFIX + "selectPickupPointsByIds", Map.of("ids", twoGeneric));
-        params.put(BATCH_PREFIX + "selectListingsByIds", Map.of("ids", twoListings));
         params.put(BATCH_PREFIX + "selectClearanceLotsByIds", Map.of("ids", twoLots));
         params.put(BATCH_PREFIX + "selectClearanceLotAssetsByLotIds", Map.of("lotIds", twoLots));
-        params.put(BATCH_PREFIX + "selectClearanceLotImagesByLotIds", Map.of("lotIds", twoLots));
         params.put(BATCH_PREFIX + "selectWholesaleOffersByIds", Map.of("ids", twoOffers));
-        params.put(BATCH_PREFIX + "selectWholesaleOfferTiersByOfferIds", Map.of("offerIds", twoOffers));
-        params.put(BATCH_PREFIX + "selectWholesaleOfferImagesByOfferIds", Map.of("offerIds", twoOffers));
-        params.put(BATCH_PREFIX + "selectWholesaleOfferSpecsByOfferIds", Map.of("offerIds", twoOffers));
         params.put(BATCH_PREFIX + "selectInventoryItemsByIds", Map.of("ids", List.of("stk_exp_0", "stk_exp_1")));
         params.put(BATCH_PREFIX + "selectCategoriesByCodes", Map.of("codes", List.of("GENERAL", "OTHER")));
         params.put(BATCH_PREFIX + "selectMixedBatchPoliciesByIds", Map.of("ids", twoGeneric));
@@ -355,32 +361,22 @@ public final class RelationalEngineExplainFixtures {
 
         params.put(WRITE_PREFIX + "lockRowById", Map.of(
                 "table", RelationalAggregateTable.USER_ACCOUNT, "id", userId));
-        params.put(WRITE_PREFIX + "updatePermissionRevisionOptimistic", Map.of(
-                "id", "PLATFORM", "newVersion", 1L, "revision", 2L,
-                "updatedAt", windowEnd, "expectedVersion", 0L));
         params.put(WRITE_PREFIX + "updateSchedulerLeaseOptimistic", Map.of(
                 "id", "lease_explain_probe", "newVersion", 1L, "holderId", "holder-1",
                 "leasedUntil", windowEnd, "updatedAt", windowStart, "expectedVersion", 0L));
-        params.put(WRITE_PREFIX + "syncListingCatalogIndexByTarget", Map.of(
-                "scene", "WHOLESALE", "targetId", listingId, "spuId", "SPU-EXPLAIN",
-                "categoryCode", "GENERAL", "title", "Explain Probe", "minPriceCents", 1000L));
 
         params.put(PII_PREFIX + "countPiiColumnStatus", Map.of(
-                "column", PiiEncryptedColumn.USER_LOGIN, "activePrefixPattern", "v1:k2:%"));
+                "column", PiiEncryptedColumn.ORDER_PHONE, "activePrefixPattern", "v1:k2:%"));
         params.put(PII_PREFIX + "selectStalePiiColumnBatch", Map.of(
-                "column", PiiEncryptedColumn.USER_LOGIN,
+                "column", PiiEncryptedColumn.ORDER_PHONE,
                 "activePrefixPattern", "v1:k2:%",
                 "afterPk", "",
                 "limit", 50));
         params.put(PII_PREFIX + "updatePiiColumnValue", Map.of(
-                "column", PiiEncryptedColumn.USER_LOGIN,
-                "primaryKey", userId,
+                "column", PiiEncryptedColumn.ORDER_PHONE,
+                "primaryKey", orderId,
                 "newValue", "v1:k2:probe",
                 "previousValue", "v1:k1:probe"));
-        params.put(PII_PREFIX + "selectStaleReconciliationMismatchBatch", Map.of(
-                "activePrefixPattern", "v1:k2:%", "afterId", 0L, "limit", 50));
-        params.put(PII_PREFIX + "updateReconciliationMismatchCiphertext", Map.of(
-                "rowId", 1L, "newValue", "v1:k2:probe", "previousValue", "v1:k1:probe"));
 
         return params;
     }

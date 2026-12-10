@@ -8,13 +8,13 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -87,13 +87,12 @@ class AfterSalesRefundComplexityBehaviorTest {
                 tx.save(new UserAccount(supportB.userId(), 0, "support_r2", "h", "", Set.of(), true), -1);
                 tx.save(new Merchant(merchantId, 0, seller.userId(), "测试商户", "QUAL-R1",
                         Set.of("GENERAL"), Map.of(), "ACTIVE", "", "payee-r1", true, SellerType.SELF_OPERATED), -1);
-                tx.save(new RoleDefinition("role-mch", 0, "MERCHANT", merchantId, "MCH_AFTERSALES", "商家售后",
-                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_REVIEW), true), -1);
-                tx.save(new RoleDefinition("role-plat", 0, "PLATFORM", "", "PLAT_AFTERSALES", "平台仲裁",
-                        Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE), true), -1);
-                tx.save(new RoleBinding("rb-seller", 0, seller.userId(), "MERCHANT", merchantId, "role-mch", true), -1);
-                tx.save(new RoleBinding("rb-sup-a", 0, supportA.userId(), "PLATFORM", "", "role-plat", true), -1);
-                tx.save(new RoleBinding("rb-sup-b", 0, supportB.userId(), "PLATFORM", "", "role-plat", true), -1);
+                memory.userRoleStore().grant(seller.userId(), RoleScopeType.MERCHANT, merchantId,
+                        Role.AFTERSALES.code());
+                memory.userRoleStore().grant(supportA.userId(), RoleScopeType.PLATFORM, "PLATFORM",
+                        Role.SUPPORT.code());
+                memory.userRoleStore().grant(supportB.userId(), RoleScopeType.PLATFORM, "PLATFORM",
+                        Role.SUPPORT.code());
                 return null;
             });
 
@@ -133,13 +132,13 @@ class AfterSalesRefundComplexityBehaviorTest {
             assertEquals(AfterSalesCase.ACTION_PLATFORM_ARBITRATED_REJECT,
                     closed.timeline().get(closed.timeline().size() - 1).action());
             assertEquals(0L, memory.readOnly(tx -> tx.get(TradeOrder.class, order2.id())).refundBudget().held());
-            List<String> outboxTypes = memory.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all()))
+            List<String> inboxTypes = memory.allInboxEntries()
                     .stream()
-                    .filter(e -> "as-r2".equals(e.aggregateId()))
-                    .map(OutboxEvent::eventType)
+                    .filter(e -> "as-r2".equals(e.targetId()))
+                    .map(InboxEntry::eventType)
                     .toList();
-            assertTrue(outboxTypes.contains(OutboxEventType.AFTER_SALES_REJECTED.eventCode()));
-            assertTrue(outboxTypes.contains(OutboxEventType.AFTER_SALES_CLOSED.eventCode()));
+            assertTrue(inboxTypes.contains(OutboxEventType.AFTER_SALES_REJECTED.eventCode()));
+            assertTrue(inboxTypes.contains(OutboxEventType.AFTER_SALES_CLOSED.eventCode()));
 
             // 现代时间线回执重放：原审核人可重放；若回执记录的审核人与当前调用人不匹配必须拒 FORBIDDEN
             AfterSalesCase replayed = afterSales.review(supportA, arbKey, arbCmd);

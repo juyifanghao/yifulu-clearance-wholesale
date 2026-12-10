@@ -56,10 +56,21 @@ class WechatShippingAcknowledgementTest {
                 f.time.instant(), null, f.time.instant(), "test-payer");
     }
 
-    static void insert(MarketTestWorld f, WechatShippingSync sync) {
-        f.db.transact(tx -> {
-            tx.save(sync, -1);
-            return null;
+    static WechatShippingSync insert(MarketTestWorld f, WechatShippingSync sync) {
+        return f.db.transact(tx -> {
+            var existing = tx.find(WechatShippingSync.class, sync.id()).orElse(null);
+            if (existing == null) {
+                tx.save(sync, -1);
+                return sync;
+            }
+            var replaced = new WechatShippingSync(sync.id(), existing.version() + 1, sync.buyerUserId(),
+                    sync.merchantId(), sync.orderId(), sync.shipmentId(), sync.paymentId(), sync.transactionId(),
+                    sync.logisticsType(), sync.expressCompany(), sync.trackingNo(), sync.state(), sync.attempts(),
+                    sync.lastError(), sync.providerTraceId(), sync.nextAttemptAt(), sync.syncedAt(),
+                    sync.updatedAt(), sync.payerOpenId(), sync.reportedSplitDelivery(),
+                    sync.lastUploadAllDelivered(), sync.finalReportOnly());
+            tx.save(replaced, existing.version());
+            return replaced;
         });
     }
 
@@ -193,16 +204,15 @@ class WechatShippingAcknowledgementTest {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var parcel = f.ship(order, 1);
-            var row = entry(f, parcel);
-            insert(f, row);
+            var row = insert(f, entry(f, parcel));
             var now = f.time.instant();
             int timeout = legacy ? 120 : 300;
             // #102 stored its lease in nextAttemptAt and could reserve an already FAILED row.
             var reserved = legacy
-                    ? new WechatShippingSync(row.id(), 1, row.buyerUserId(), row.merchantId(), row.orderId(),
-                            row.shipmentId(), row.paymentId(), row.transactionId(), 1, "SF", row.trackingNo(),
-                            "FAILED", 2, "prior rejection", "", now.plusSeconds(timeout), null, now, row.payerOpenId(),
-                            true)
+                    ? new WechatShippingSync(row.id(), row.version() + 1, row.buyerUserId(), row.merchantId(),
+                            row.orderId(), row.shipmentId(), row.paymentId(), row.transactionId(), 1, "SF",
+                            row.trackingNo(), "FAILED", 2, "prior rejection", "", now.plusSeconds(timeout), null, now,
+                            row.payerOpenId(), true)
                     : row.beginUpload(true, now);
             f.db.transact(tx -> {
                 tx.save(reserved, row.version());
@@ -386,14 +396,13 @@ class WechatShippingAcknowledgementTest {
         try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), completingRefund ? 3 : 2);
             f.paid(order);
-            var legacyParcel = entry(f, f.ship(order, 1));
+            var legacyParcel = insert(f, entry(f, f.ship(order, 1)));
             var sibling = entry(f, f.ship(order, 1));
-            insert(f, legacyParcel);
             var now = f.time.instant();
-            var snapshot = new WechatShippingSync(legacyParcel.id(), 1, legacyParcel.buyerUserId(),
-                    legacyParcel.merchantId(), order.id(), legacyParcel.shipmentId(), legacyParcel.paymentId(),
-                    legacyParcel.transactionId(), 1, "SF", legacyParcel.trackingNo(), "PENDING", 0, "", "",
-                    now.plusSeconds(120), null, now, legacyParcel.payerOpenId(), true);
+            var snapshot = new WechatShippingSync(legacyParcel.id(), legacyParcel.version() + 1,
+                    legacyParcel.buyerUserId(), legacyParcel.merchantId(), order.id(), legacyParcel.shipmentId(),
+                    legacyParcel.paymentId(), legacyParcel.transactionId(), 1, "SF", legacyParcel.trackingNo(),
+                    "PENDING", 0, "", "", now.plusSeconds(120), null, now, legacyParcel.payerOpenId(), true);
             var fields = new LinkedHashMap<>((Map<?, ?>) f.json.parse(f.json.encode(snapshot)));
             fields.remove("lastUploadAllDelivered");
             var restored = f.json.decodeSnapshot(f.json.encode(fields), WechatShippingSync.class);
@@ -434,9 +443,9 @@ class WechatShippingAcknowledgementTest {
             var sibling = entry(f, f.ship(order, 1));
             insert(f, first);
             if (previouslyFinal) {
-                insert(f, sibling);
+                var savedSibling = insert(f, sibling);
                 f.db.transact(tx -> {
-                    tx.save(sibling.markSynced("earlier", f.time.instant()), sibling.version());
+                    tx.save(savedSibling.markSynced("earlier", f.time.instant()), savedSibling.version());
                     return null;
                 });
             }
@@ -517,10 +526,8 @@ class WechatShippingAcknowledgementTest {
             f.paid(order);
             var parcels = new ArrayList<>(List.of(f.ship(order, 1), f.ship(order, 1)));
             parcels.sort(Comparator.comparing(Shipment::id));
-            var deferred = entry(f, parcels.get(0));
-            var uploading = entry(f, parcels.get(1));
-            insert(f, deferred);
-            insert(f, uploading);
+            var deferred = insert(f, entry(f, parcels.get(0)));
+            var uploading = insert(f, entry(f, parcels.get(1)));
             f.db.transact(tx -> {
                 tx.save(deferred.markFailed("prior rejection", f.time.instant()), deferred.version());
                 return null;
@@ -577,9 +584,8 @@ class WechatShippingAcknowledgementTest {
         try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), 4);
             f.paid(order);
-            var first = entry(f, f.ship(order, 2));
+            var first = insert(f, entry(f, f.ship(order, 2)));
             var second = entry(f, f.ship(order, 2));
-            insert(f, first);
             f.db.transact(tx -> {
                 tx.save(first.markFailed("prior failure", f.time.instant()), first.version());
                 return null;
@@ -619,12 +625,7 @@ class WechatShippingAcknowledgementTest {
             var restored = f.json.decodeSnapshot(f.json.encode(fields), WechatShippingSync.class);
             assertNull(restored.lastUploadAllDelivered());
             // Import a historical aggregate at its persisted version.
-            if (previouslyAccepted)
-                insert(f, sync);
-            f.db.transact(tx -> {
-                tx.save(restored, restored.version() - 1);
-                return null;
-            });
+            insert(f, restored);
             refundOne(f, order);
             var provider = new Provider();
             var worker = new WechatShippingSyncCases(f.s, provider);

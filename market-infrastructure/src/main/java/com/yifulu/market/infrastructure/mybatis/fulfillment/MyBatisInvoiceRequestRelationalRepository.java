@@ -6,7 +6,6 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
@@ -24,27 +23,11 @@ import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 自营订单开票申请（{@link InvoiceRequest}）受控 MyBatis 关系型仓储适配器。
- *
- * <p>彻底终结 W6 万次旧发票全库扫描灾难：
- * <ul>
- *   <li>拒绝写入 {@code tracksDocumentsFromCreation == false} 历史旧快照，水合恒返回 {@code true}；</li>
- *   <li>通过 {@code uk_invoice_request_order} 与 {@code uk_invoice_doc_{no,evidence,sha256}}
- *       数据库级全局唯一索引实现 O(1) 发票与红冲防重，全部唯一冲突翻译为受控业务错误码；</li>
- *   <li>全部 7 个敏感抬头快照列严格按 {@code ("invoice_request", id, col)} AAD 加密；</li>
- *   <li>主表与 {@code invoice_document} 在单次 {@code REPEATABLE READ} 快照下组装，
- *       {@link #findByIdForUpdate(String)} 两表同时 {@code FOR UPDATE} 当前读。</li>
- * </ul>
+ * 自营订单开票申请（{@link InvoiceRequest}）受控 MyBatis 关系型仓储适配器（应用层仅加密 {@code bank_account_enc}）。
  */
 public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceRequestRelationalRepository {
     static final String TABLE_NAME = "invoice_request";
-    private static final String COL_TITLE = "title_enc";
-    private static final String COL_TAX_ID = "tax_id_enc";
-    private static final String COL_EMAIL = "email_enc";
-    private static final String COL_BANK_NAME = "bank_name_enc";
     private static final String COL_BANK_ACCOUNT = "bank_account_enc";
-    private static final String COL_REGISTER_ADDRESS = "register_address_enc";
-    private static final String COL_REGISTER_PHONE = "register_phone_enc";
     private static final Map<String, ErrorCode> UNIQUE_ERRORS = Map.of(
             "uk_invoice_request_order", InvoiceErrorCode.INVOICE_ALREADY_EXISTS,
             "uk_invoice_request_blue_no", CommonErrorCode.UNIQUE_CLAIM_CONFLICT,
@@ -80,7 +63,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             InvoiceRequestRow row = mapper.selectById(normalizedId);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectDocumentsByRequestId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectDocumentsByRequestId(row.id())));
         });
     }
 
@@ -97,7 +80,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                 return Optional.empty();
             }
             List<InvoiceDocumentRow> docs = mapper.selectDocumentsByRequestIdForUpdate(row.id());
-            return Optional.of(toDomain(row, docs));
+            return Optional.of(toDomain(cryptoSupport, row, docs));
         });
     }
 
@@ -113,7 +96,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             InvoiceRequestRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectDocumentsByRequestId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectDocumentsByRequestId(row.id())));
         });
     }
 
@@ -129,7 +112,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             InvoiceRequestRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectDocumentsByRequestId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectDocumentsByRequestId(row.id())));
         });
     }
 
@@ -144,7 +127,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             InvoiceRequestRow row = mapper.selectByOrderId(normalizedOrder);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectDocumentsByRequestId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectDocumentsByRequestId(row.id())));
         });
     }
 
@@ -220,7 +203,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         rejectLegacyUntrackedRequest(request);
         FulfillmentSqlErrors.requireInitialVersion(request.version());
         Map<String, String> shaMap = fileSha256ByDocumentNo == null ? Map.of() : fileSha256ByDocumentNo;
-        EncryptedRequestFields enc = encryptFields(request);
+        String bankAccountEnc = encryptOptional(request.id(), request.bankAccount());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -234,14 +217,13 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                             request.amountCents(),
                             request.invoiceType(),
                             request.buyerKind(),
-                            enc.titleEnc(),
-                            enc.taxIdEnc(),
-                            enc.taxIdBidx(),
-                            enc.emailEnc(),
-                            enc.bankNameEnc(),
-                            enc.bankAccountEnc(),
-                            enc.registerAddressEnc(),
-                            enc.registerPhoneEnc(),
+                            request.title(),
+                            FulfillmentSqlErrors.nullIfBlank(request.taxId()),
+                            FulfillmentSqlErrors.nullIfBlank(request.email()),
+                            FulfillmentSqlErrors.nullIfBlank(request.bankName()),
+                            bankAccountEnc,
+                            FulfillmentSqlErrors.nullIfBlank(request.registerAddress()),
+                            FulfillmentSqlErrors.nullIfBlank(request.registerPhone()),
                             request.state(),
                             FulfillmentSqlErrors.nullIfBlank(request.invoiceNo()),
                             FulfillmentSqlErrors.nullIfBlank(request.evidenceId()),
@@ -268,7 +250,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         rejectLegacyUntrackedRequest(request);
         FulfillmentSqlErrors.requireNextVersion(request.version(), expectedVersion);
         Map<String, String> shaMap = fileSha256ByDocumentNo == null ? Map.of() : fileSha256ByDocumentNo;
-        EncryptedRequestFields enc = encryptFields(request);
+        String bankAccountEnc = encryptOptional(request.id(), request.bankAccount());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -279,14 +261,13 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                             request.amountCents(),
                             request.invoiceType(),
                             request.buyerKind(),
-                            enc.titleEnc(),
-                            enc.taxIdEnc(),
-                            enc.taxIdBidx(),
-                            enc.emailEnc(),
-                            enc.bankNameEnc(),
-                            enc.bankAccountEnc(),
-                            enc.registerAddressEnc(),
-                            enc.registerPhoneEnc(),
+                            request.title(),
+                            FulfillmentSqlErrors.nullIfBlank(request.taxId()),
+                            FulfillmentSqlErrors.nullIfBlank(request.email()),
+                            FulfillmentSqlErrors.nullIfBlank(request.bankName()),
+                            bankAccountEnc,
+                            FulfillmentSqlErrors.nullIfBlank(request.registerAddress()),
+                            FulfillmentSqlErrors.nullIfBlank(request.registerPhone()),
                             request.state(),
                             FulfillmentSqlErrors.nullIfBlank(request.invoiceNo()),
                             FulfillmentSqlErrors.nullIfBlank(request.evidenceId()),
@@ -314,13 +295,18 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         }
     }
 
+    private static String resolveDocumentSha(TaxInvoiceDocument doc, Map<String, String> shaMap) {
+        String explicit = shaMap.get(doc.number());
+        return FulfillmentSqlErrors.normalizeNullableSha256(explicit != null ? explicit : doc.fileSha256());
+    }
+
     private static void insertNewDocuments(
             InvoiceRequestMapper mapper,
             String requestId,
             List<TaxInvoiceDocument> docs,
             Map<String, String> shaMap) {
         for (TaxInvoiceDocument doc : docs) {
-            String sha = FulfillmentSqlErrors.normalizeNullableSha256(shaMap.get(doc.number()));
+            String sha = resolveDocumentSha(doc, shaMap);
             mapper.insertDocument(
                     requestId,
                     doc.number(),
@@ -343,8 +329,6 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         if (docs.isEmpty()) {
             return;
         }
-        // 快照读仅作快速索引定位（避免空范围 FOR UPDATE 在 ix_invoice_doc_request 上加间隙锁诱发跨订单死锁）；
-        // 命中既有行时通过主键单行当前读校验已提交最新版本，未命中时直接写入并在 uk_invoice_doc_no 1062 上按票号单行当前读对账。
         List<InvoiceDocumentRow> snapshotRows = mapper.selectDocumentsByRequestId(requestId);
         Map<String, InvoiceDocumentRow> snapshotByNo = new LinkedHashMap<>();
         for (InvoiceDocumentRow row : snapshotRows) {
@@ -361,7 +345,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             InvoiceDocumentRow snapshotRow,
             TaxInvoiceDocument doc,
             Map<String, String> shaMap) {
-        String incomingSha = FulfillmentSqlErrors.normalizeNullableSha256(shaMap.get(doc.number()));
+        String incomingSha = resolveDocumentSha(doc, shaMap);
         if (snapshotRow != null) {
             InvoiceDocumentRow current = mapper.selectDocumentByIdForUpdate(snapshotRow.id());
             if (current != null && requestId.equals(current.invoiceRequestId())) {
@@ -513,41 +497,26 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         }
         var result = new ArrayList<InvoiceRequest>(rows.size());
         for (InvoiceRequestRow row : rows) {
-            result.add(toDomain(row, docsByRequest.getOrDefault(row.id(), List.of())));
+            result.add(toDomain(cryptoSupport, row, docsByRequest.getOrDefault(row.id(), List.of())));
         }
         return List.copyOf(result);
     }
 
-    private EncryptedRequestFields encryptFields(InvoiceRequest request) {
-        String id = request.id();
-        return new EncryptedRequestFields(
-                cryptoSupport.encryptField(TABLE_NAME, id, COL_TITLE, request.title()),
-                encryptOptional(id, COL_TAX_ID, request.taxId()),
-                cryptoSupport.blindIndexNullable(BlindIndexScope.TAX_ID, request.taxId()),
-                encryptOptional(id, COL_EMAIL, request.email()),
-                encryptOptional(id, COL_BANK_NAME, request.bankName()),
-                encryptOptional(id, COL_BANK_ACCOUNT, request.bankAccount()),
-                encryptOptional(id, COL_REGISTER_ADDRESS, request.registerAddress()),
-                encryptOptional(id, COL_REGISTER_PHONE, request.registerPhone()));
-    }
-
-    private String encryptOptional(String requestId, String columnName, String plaintext) {
+    private String encryptOptional(String requestId, String plaintext) {
         if (plaintext == null || plaintext.isBlank()) {
             return null;
         }
-        return cryptoSupport.encryptField(TABLE_NAME, requestId, columnName, plaintext);
+        return cryptoSupport.encryptField(TABLE_NAME, requestId, COL_BANK_ACCOUNT, plaintext);
     }
 
-    private String decryptOptional(String requestId, String columnName, String ciphertext) {
-        if (ciphertext == null) {
-            return "";
-        }
-        return cryptoSupport.decryptField(TABLE_NAME, requestId, columnName, ciphertext);
-    }
-
-    private InvoiceRequest toDomain(InvoiceRequestRow row, List<InvoiceDocumentRow> docRows) {
+    public static InvoiceRequest toDomain(
+            FieldCryptoSupport cryptoSupport, InvoiceRequestRow row, List<InvoiceDocumentRow> docRows) {
         String id = row.id();
-        List<TaxInvoiceDocument> history = docRows.stream().map(MyBatisInvoiceRequestRelationalRepository::toDocument)
+        String bankAccount = row.bankAccountEnc() == null
+                ? ""
+                : cryptoSupport.decryptField(TABLE_NAME, id, COL_BANK_ACCOUNT, row.bankAccountEnc());
+        List<TaxInvoiceDocument> history = docRows.stream()
+                .map(MyBatisInvoiceRequestRelationalRepository::toDocument)
                 .toList();
         return new InvoiceRequest(
                 id,
@@ -558,13 +527,13 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                 row.amountCents(),
                 row.invoiceType(),
                 row.buyerKind(),
-                cryptoSupport.decryptField(TABLE_NAME, id, COL_TITLE, row.titleEnc()),
-                decryptOptional(id, COL_TAX_ID, row.taxIdEnc()),
-                decryptOptional(id, COL_EMAIL, row.emailEnc()),
-                decryptOptional(id, COL_BANK_NAME, row.bankNameEnc()),
-                decryptOptional(id, COL_BANK_ACCOUNT, row.bankAccountEnc()),
-                decryptOptional(id, COL_REGISTER_ADDRESS, row.registerAddressEnc()),
-                decryptOptional(id, COL_REGISTER_PHONE, row.registerPhoneEnc()),
+                row.title(),
+                FulfillmentSqlErrors.emptyIfNull(row.taxId()),
+                FulfillmentSqlErrors.emptyIfNull(row.email()),
+                FulfillmentSqlErrors.emptyIfNull(row.bankName()),
+                bankAccount,
+                FulfillmentSqlErrors.emptyIfNull(row.registerAddress()),
+                FulfillmentSqlErrors.emptyIfNull(row.registerPhone()),
                 row.state(),
                 FulfillmentSqlErrors.emptyIfNull(row.invoiceNo()),
                 FulfillmentSqlErrors.emptyIfNull(row.evidenceId()),
@@ -587,6 +556,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                 row.documentNo(),
                 row.blueInvoiceNo(),
                 FulfillmentSqlErrors.emptyIfNull(row.evidenceId()),
+                row.fileSha256(),
                 row.amountCents(),
                 row.registeredBy(),
                 FulfillmentSqlErrors.fromUtcDateTime(row.registeredAt()),
@@ -597,14 +567,4 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
     private static ArchivedInvoiceDocument toArchivedDocument(InvoiceDocumentRow row) {
         return new ArchivedInvoiceDocument(row.invoiceRequestId(), toDocument(row), row.fileSha256());
     }
-
-    private record EncryptedRequestFields(
-            String titleEnc,
-            String taxIdEnc,
-            String taxIdBidx,
-            String emailEnc,
-            String bankNameEnc,
-            String bankAccountEnc,
-            String registerAddressEnc,
-            String registerPhoneEnc) {}
 }

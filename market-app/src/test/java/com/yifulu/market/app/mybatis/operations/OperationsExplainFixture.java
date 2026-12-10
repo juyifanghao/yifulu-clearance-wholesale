@@ -8,7 +8,6 @@ import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.CommandReceiptRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
-import com.yifulu.market.domain.operations.adapter.repository.OutboxEventRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.ReconciliationRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.adapter.repository.SchedulerLeaseRelationalRepository;
@@ -16,18 +15,15 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.operations.AuditLogMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.EvidenceMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.InboxEntryMapper;
-import com.yifulu.market.infrastructure.mybatis.operations.OutboxEventMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.SchedulerLeaseMapper;
@@ -61,12 +57,10 @@ public final class OperationsExplainFixture {
             ReviewRecordStore reviewStore,
             ReconciliationRelationalRepository reconciliationRepo,
             CommandReceiptRelationalRepository receiptRepo,
-            OutboxEventRelationalRepository outboxRepo,
             InboxStore inboxStore,
             AuditLogStore auditStore,
             SchedulerLeaseRelationalRepository leaseRepo) {
         EvidencePurpose[] purposes = EvidencePurpose.values();
-        OutboxEventState[] outboxStates = OutboxEventState.values();
         for (int i = 1; i <= SEED_COUNT; i++) {
             Instant ts = SEED_BASE.plusSeconds(i * 10L);
             String ownerId = String.format(Locale.ROOT, "u_ops_%03d", (i % 20) + 1);
@@ -129,25 +123,6 @@ public final class OperationsExplainFixture {
                     "{\"orderId\":\"ord_" + i + "\"}",
                     ts));
 
-            OutboxEventState state = outboxStates[i % outboxStates.length];
-            Instant nextAttempt = state == OutboxEventState.NEW && i <= 15
-                    ? SEED_BASE.plusSeconds(i * 5L)
-                    : ts.plusSeconds(7200);
-            outboxRepo.insert(new OutboxEvent(
-                    String.format(Locale.ROOT, "ob_seed_%03d", i),
-                    0L,
-                    merchantId,
-                    "OrderPaid",
-                    "TradeOrder",
-                    String.format(Locale.ROOT, "ord_seed_%03d", (i % 20) + 1),
-                    i,
-                    ownerId,
-                    ts,
-                    Map.of("orderId", "ord_" + i, "merchantId", merchantId),
-                    state.name(),
-                    state == OutboxEventState.DEAD ? 8 : 0,
-                    nextAttempt));
-
             inboxStore.appendIfAbsent(new InboxEntry(
                     String.format(Locale.ROOT, "inb_seed_%03d", i),
                     0L,
@@ -190,7 +165,6 @@ public final class OperationsExplainFixture {
         registerReviewExplainParams(params, midCursor);
         registerReconciliationExplainParams(params, midCursor);
         registerCommandReceiptExplainParams(params, midCursor, earlyCutoff);
-        registerOutboxExplainParams(params, earlyCutoff);
         registerInboxExplainParams(params, midCursor);
         registerAuditExplainParams(params, midCursor);
         registerSchedulerLeaseExplainParams(params, midCursor);
@@ -261,9 +235,6 @@ public final class OperationsExplainFixture {
         params.put(p + "selectByMerchantFirstPage", Map.of("merchantId", "m_ops_05", "limit", 10));
         params.put(p + "selectByMerchantNextPage", Map.of(
                 "merchantId", "m_ops_05", "cursorCreatedAt", cursor, "cursorId", "rec_seed_020", "limit", 10));
-        params.put(p + "selectMismatchesByReconciliationId", Map.of("reconciliationId", "rec_seed_004"));
-        params.put(p + "selectMismatchesByReconciliationIds",
-                Map.of("reconciliationIds", List.of("rec_seed_004", "rec_seed_008")));
     }
 
     private static void registerCommandReceiptExplainParams(
@@ -280,23 +251,9 @@ public final class OperationsExplainFixture {
                 "id", "rcpt_seed_001",
                 "ownerId", "u_ops_002",
                 "resultType", "WaybillResult",
-                "resultEnc", "v2:k2:dummy",
+                "resultJson", "{\"ok\":true}",
                 "expectedVersion", 0L));
         params.put(p + "deleteCreatedBefore", Map.of("cutoff", cutoff, "limit", 10));
-    }
-
-    private static void registerOutboxExplainParams(Map<String, Object> params, LocalDateTime pollNow) {
-        String p = OutboxEventMapper.class.getName() + ".";
-        params.put(p + "selectById", Map.of("id", "ob_seed_001"));
-        params.put(p + "selectByIdForUpdate", Map.of("id", "ob_seed_001"));
-        params.put(p + "selectByAggregate", Map.of("aggregateType", "TradeOrder", "aggregateId", "ord_seed_002"));
-        params.put(p + "selectDueForDispatch", Map.of("now", pollNow, "limit", 10));
-        params.put(p + "updateOptimistic", Map.of(
-                "id", "ob_seed_001",
-                "state", OutboxEventState.SENT.name(),
-                "attempts", 0,
-                "nextAttemptAt", pollNow,
-                "expectedVersion", 0L));
     }
 
     private static void registerInboxExplainParams(Map<String, Object> params, LocalDateTime cursor) {

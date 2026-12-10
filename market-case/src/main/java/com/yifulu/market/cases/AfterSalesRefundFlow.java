@@ -233,9 +233,10 @@ final class AfterSalesRefundFlow {
         String claimRef = caseSensitiveRef
                 ? normalizedExternal
                 : normalizedExternal.toUpperCase(Locale.ROOT);
-        tx.claim("refundProvider",
-                runtime.security().hash(effectiveChannel + ":" + payment.payeeRef() + ":" + claimRef),
-                lockedRefund.id());
+        String providerClaimKey = runtime.security().hash(effectiveChannel + ":" + payment.payeeRef() + ":" + claimRef);
+        var existingOwner = tx.findRefundOrderIdByProviderClaimKey(providerClaimKey);
+        require(existingOwner.isEmpty() || existingOwner.get().equals(lockedRefund.id()),
+                CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
         if (lockedRefund.stateEnum() == RefundOrderState.SUCCEEDED) {
             require(caseSensitiveRef
                     ? normalizedExternal.equals(lockedRefund.providerRefundNo())

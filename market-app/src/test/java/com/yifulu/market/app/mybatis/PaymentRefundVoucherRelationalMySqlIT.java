@@ -25,7 +25,6 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
-import com.yifulu.market.domain.shared.adapter.repository.UniqueClaimRelationalRepository;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
@@ -39,13 +38,11 @@ import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate.TableAccessPl
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentVoucherRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.payment.MyBatisUniqueClaimRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderMapper;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherMapper;
 import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderMapper;
-import com.yifulu.market.infrastructure.mybatis.payment.UniqueClaimMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.zaxxer.hikari.HikariDataSource;
@@ -111,8 +108,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, migrateResult.migrationsExecuted);
-                assertEquals("5", migrateResult.targetSchemaVersion);
+                assertEquals(1, migrateResult.migrationsExecuted);
+                assertEquals("1", migrateResult.targetSchemaVersion);
 
                 FieldCryptoSupport cryptoSupport = PaymentMysqlTestFixtures.createCryptoSupport();
                 var countingDataSource = new PaymentSqlCountingDataSource(rawPool);
@@ -123,24 +120,22 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 var paymentRepo = new MyBatisPaymentOrderRelationalRepository(sessionFactory, cryptoSupport);
                 var voucherRepo = new MyBatisPaymentVoucherRelationalRepository(sessionFactory, cryptoSupport);
                 var refundRepo = new MyBatisRefundOrderRelationalRepository(sessionFactory, cryptoSupport);
-                var uniqueClaimRepo = new MyBatisUniqueClaimRelationalRepository(sessionFactory);
 
                 // 2) 预置外键依赖（6 买家、6 商家、280 交易订单）
                 PaymentMysqlTestFixtures.seedBaseReferences(rawPool, cryptoSupport, 6, 6, 280);
 
-                // 3) 四大仓储全字段往返、满长中文密文、跨行/跨列 AAD 拒抛、盲索引、隔离与 UNKNOWN 防换号
+                // 3) 三大仓储全字段往返、原生唯一键防重、隔离与 UNKNOWN 防换号
                 verifyPaymentOrderRoundTripAadIsolationAndClaims(rawPool, paymentRepo);
                 verifyPaymentVoucherRoundTripChineseMaxAadAndIsolation(rawPool, paymentRepo, voucherRepo);
                 verifyRefundOrderRoundTripUnknownGuardClaimsAndIsolation(paymentRepo, refundRepo);
-                verifyUniqueClaimLifecycleCaseSensitivityAndRelease(uniqueClaimRepo);
                 verifyWrongCaseOptimisticUpdateAndUpdateClaimConflicts(rawPool, paymentRepo, voucherRepo, refundRepo);
                 verifyUtcTimestampsAndCursorAlignment(rawPool, paymentRepo, voucherRepo, refundRepo);
 
                 // 4) 8 线程 CyclicBarrier 并发防超退压测 + 数据库 ck_payment_amounts 约束验证
                 verifyConcurrentRefundAntiOverRefundAndCheckConstraint(rawPool, sessionFactory, paymentRepo);
 
-                // 5) 8 线程 CyclicBarrier 并发唯一占位防重付 / 防重退 / 通用 unique_claim 压测
-                verifyConcurrentUniqueClaimRaces(paymentRepo, refundRepo, uniqueClaimRepo);
+                // 5) 8 线程 CyclicBarrier 并发原生唯一键防重付 / 防重退压测
+                verifyConcurrentUniqueClaimRaces(paymentRepo, refundRepo);
 
                 // 6) PaymentVoucher REPEATABLE READ 主子表双 FOR UPDATE 当前读一致回归
                 verifyVoucherRepeatableReadMasterChildCurrentRead(sessionFactory, paymentRepo, voucherRepo);
@@ -203,7 +198,7 @@ class PaymentRefundVoucherRelationalMySqlIT {
         assertEquals(wxPaid, paymentRepo.findById("pay_core_001").orElseThrow());
         assertEquals(
                 wxPaid,
-                paymentRepo.findByProviderClaim(PaymentChannel.WECHAT, "mch_wx_001", "WxTx_AbCd_001").orElseThrow());
+                paymentRepo.findByProviderClaim(PaymentChannel.WECHAT, "MCH_WX_001", "WxTx_AbCd_001").orElseThrow());
         assertTrue(
                 paymentRepo.findByProviderClaim(PaymentChannel.WECHAT, "MCH_WX_001", "wxtx_abcd_001").isEmpty(),
                 "微信外部交易号必须区分大小写");
@@ -244,30 +239,13 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 bankPaid,
                 paymentRepo.findByProviderClaim(PaymentChannel.BANK, maxChinesePayee, "bank-slip-002").orElseThrow());
 
-        // 跨行密文搬运与跨列密文搬运必须触发 DECRYPTION_FAILED
-        String rawPayee001 = PaymentMysqlTestFixtures.readRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_001", "payee_ref_enc");
+        // V1 透明基线：payment_order.payee_ref 与 payer_open_id 明文落库，核对原样存储
         String rawPayee002 = PaymentMysqlTestFixtures.readRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_002", "payee_ref_enc");
+                rawPool, "payment_order", "id", "pay_core_002", "payee_ref");
         String rawOpenId001 = PaymentMysqlTestFixtures.readRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_001", "payer_open_id_enc");
-        assertFalse(rawPayee002.contains("易富路"));
-
-        PaymentMysqlTestFixtures.updateRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_002", "payee_ref_enc", rawPayee001);
-        FieldCryptoException crossRowEx = assertThrows(
-                FieldCryptoException.class, () -> paymentRepo.findById("pay_core_002"));
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, crossRowEx.errorCode());
-        PaymentMysqlTestFixtures.updateRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_002", "payee_ref_enc", rawPayee002);
-
-        PaymentMysqlTestFixtures.updateRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_001", "payer_open_id_enc", rawPayee001);
-        FieldCryptoException crossColEx = assertThrows(
-                FieldCryptoException.class, () -> paymentRepo.findById("pay_core_001"));
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, crossColEx.errorCode());
-        PaymentMysqlTestFixtures.updateRawStringColumn(
-                rawPool, "payment_order", "id", "pay_core_001", "payer_open_id_enc", rawOpenId001);
+                rawPool, "payment_order", "id", "pay_core_001", "payer_open_id");
+        assertEquals(maxChinesePayee, rawPayee002);
+        assertEquals("wx_openId_CaseSensitive_01", rawOpenId001);
         assertEquals(wxPaid, paymentRepo.findById("pay_core_001").orElseThrow());
     }
 
@@ -336,22 +314,13 @@ class PaymentRefundVoucherRelationalMySqlIT {
         assertEquals(List.of(verifiedWithUpdatedEvidences), voucherRepo.findByBankReference(maxBankRef));
         assertTrue(voucherRepo.findByBankReference("OTHER_BANK_REF").isEmpty());
 
-        // 跨列密文搬运（将 payer_note_enc 覆盖 bank_reference_enc）必须触发 DECRYPTION_FAILED
+        // V1 透明基线：payment_voucher.payer_note 与 bank_reference 明文落库
         String rawNote = PaymentMysqlTestFixtures.readRawStringColumn(
-                rawPool, "payment_voucher", "id", "vch_core_001", "payer_note_enc");
+                rawPool, "payment_voucher", "id", "vch_core_001", "payer_note");
         String rawRef = PaymentMysqlTestFixtures.readRawStringColumn(
-                rawPool, "payment_voucher", "id", "vch_core_001", "bank_reference_enc");
-        assertFalse(rawNote.contains("义乌"));
-        assertFalse(rawRef.contains("银行"));
-
-        PaymentMysqlTestFixtures.updateRawStringColumn(
-                rawPool, "payment_voucher", "id", "vch_core_001", "bank_reference_enc",
-                rawRef.substring(0, 20) + "X" + rawRef.substring(21));
-        FieldCryptoException tamperEx = assertThrows(
-                FieldCryptoException.class, () -> voucherRepo.findById("vch_core_001"));
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, tamperEx.errorCode());
-        PaymentMysqlTestFixtures.updateRawStringColumn(
-                rawPool, "payment_voucher", "id", "vch_core_001", "bank_reference_enc", rawRef);
+                rawPool, "payment_voucher", "id", "vch_core_001", "bank_reference");
+        assertEquals(maxNote, rawNote);
+        assertEquals(maxBankRef, rawRef);
         assertEquals(verifiedWithUpdatedEvidences, voucherRepo.findById("vch_core_001").orElseThrow());
     }
 
@@ -412,8 +381,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
                         confirmedFromUnknown, 2L, "wx_out_ref_another_no", null));
         assertEquals(PaymentErrorCode.WECHAT_REFUND_STATE_UNKNOWN.code(), unknownSwapEx.code());
 
-        // 原单号查单收敛到 SUCCEEDED 并绑定 provider_claim_bidx
-        String claimBidx = refundRepo.computeProviderClaimBlindIndex(
+        // 原单号查单收敛到 SUCCEEDED 并绑定 provider_claim_key
+        String claimBidx = MyBatisRefundOrderRelationalRepository.computeProviderClaimKey(
                 PaymentChannel.WECHAT, "PAYEE_MCH_04", "WX_REF_TX_CORE_001");
         refundRepo.updateWithOptimisticLock(confirmedFromUnknown, 2L, "wx_out_ref_core_001", claimBidx);
         assertEquals(confirmedFromUnknown, refundRepo.findByProviderClaim(claimBidx).orElseThrow());
@@ -444,36 +413,6 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 BusinessException.class,
                 () -> refundRepo.updateWithOptimisticLock(abnormalNext, 0L, "wx_out_ref_forbidden_bind", null));
         assertEquals(PaymentErrorCode.WECHAT_REFUND_STATE_UNKNOWN.code(), unknownBindEx.code());
-    }
-
-    private static void verifyUniqueClaimLifecycleCaseSensitivityAndRelease(
-            UniqueClaimRelationalRepository uniqueClaimRepo) {
-        Instant t0 = PaymentMysqlTestFixtures.BASE_TIME;
-        assertTrue(uniqueClaimRepo.acquire("wxPayment", "Key_Case_01", "pay_owner_A", t0));
-        assertFalse(
-                uniqueClaimRepo.acquire("wxPayment", "Key_Case_01", "pay_owner_A", t0.plusSeconds(5)),
-                "同一归属对象且键大小写完全一致时应幂等返回 false");
-        BusinessException diffOwnerEx = assertThrows(
-                BusinessException.class,
-                () -> uniqueClaimRepo.acquire("wxPayment", "Key_Case_01", "pay_owner_B", t0));
-        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), diffOwnerEx.code());
-        BusinessException caseCollisionEx = assertThrows(
-                BusinessException.class,
-                () -> uniqueClaimRepo.acquire("wxPayment", "key_case_01", "pay_owner_A", t0));
-        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), caseCollisionEx.code());
-
-        assertEquals(Optional.of("pay_owner_A"), uniqueClaimRepo.findOwner("wxPayment", "Key_Case_01"));
-        assertTrue(uniqueClaimRepo.findOwner("wxPayment", "key_case_01").isEmpty());
-        assertTrue(uniqueClaimRepo.acquire("wxPayment", "Key_Case_02", "pay_owner_A", t0));
-        assertEquals(List.of("Key_Case_01", "Key_Case_02"),
-                uniqueClaimRepo.listKeysByOwner("wxPayment", "pay_owner_A"));
-        assertTrue(uniqueClaimRepo.listKeysByOwner("wxPayment", "PAY_OWNER_A").isEmpty());
-
-        assertFalse(uniqueClaimRepo.releaseByPrimaryKey("wxPayment", "Key_Case_01", "pay_owner_B"));
-        assertFalse(uniqueClaimRepo.releaseByPrimaryKey("wxPayment", "key_case_01", "pay_owner_A"));
-        assertTrue(uniqueClaimRepo.releaseByPrimaryKey("wxPayment", "Key_Case_01", "pay_owner_A"));
-        assertTrue(uniqueClaimRepo.findOwner("wxPayment", "Key_Case_01").isEmpty());
-        assertTrue(uniqueClaimRepo.acquire("wxPayment", "Key_Case_01", "pay_owner_B", t0.plusSeconds(10)));
     }
 
     private static void verifyWrongCaseOptimisticUpdateAndUpdateClaimConflicts(
@@ -531,10 +470,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 CommonErrorCode.VERSION_CONFLICT.code(),
                 assertThrows(BusinessException.class, () -> voucherRepo.updateWithOptimisticLock(upperVch, 1L)).code());
         assertEquals(vch, voucherRepo.findById("vch_core_001").orElseThrow());
-        assertEquals(4, PaymentMysqlTestFixtures.countRawExactCaseRows(rawPool, "payment_voucher_evidence",
-                "voucher_id", "vch_core_001"));
-        assertEquals(0, PaymentMysqlTestFixtures.countRawExactCaseRows(rawPool, "payment_voucher_evidence",
-                "voucher_id", "VCH_CORE_001"));
+        assertEquals(List.of("ev_001", "ev_002", "ev_003", "ev_004"),
+                voucherRepo.findById("vch_core_001").orElseThrow().evidenceIds());
 
         // 3) RefundOrder 跨大小写主键更新（普通 + 带微信单号）拒抛 VERSION_CONFLICT + EXECUTING 迁入 UNKNOWN 禁新绑单号
         RefundOrder refCase = RefundOrder.requested(
@@ -575,7 +512,7 @@ class PaymentRefundVoucherRelationalMySqlIT {
         assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), payDupUpdEx.code());
         assertFalse(hasRawSqlIntegrityException(payDupUpdEx));
 
-        String existingRefundClaim = refundRepo.computeProviderClaimBlindIndex(
+        String existingRefundClaim = MyBatisRefundOrderRelationalRepository.computeProviderClaimKey(
                 PaymentChannel.WECHAT, "PAYEE_MCH_04", "WX_REF_TX_CORE_001");
         RefundOrder dupRefConfirm = executingNoWx.confirmChannel(
                 "WX_REF_TX_CORE_001", 2_000L, t0.plusSeconds(45), t0.plusSeconds(44));
@@ -746,8 +683,7 @@ class PaymentRefundVoucherRelationalMySqlIT {
 
     private static void verifyConcurrentUniqueClaimRaces(
             PaymentOrderRelationalRepository paymentRepo,
-            RefundOrderRelationalRepository refundRepo,
-            UniqueClaimRelationalRepository uniqueClaimRepo)
+            RefundOrderRelationalRepository refundRepo)
             throws Exception {
         Instant t0 = PaymentMysqlTestFixtures.BASE_TIME;
         // A) 8 线程并发抢占同一 uk_payment_provider_claim
@@ -782,40 +718,6 @@ class PaymentRefundVoucherRelationalMySqlIT {
                     "maker_race");
             refundRepo.insert(refund, "SHARED_WX_OUT_REFUND_NO_RACE", null);
         });
-
-        // C) 8 线程并发抢占同一 unique_claim（异归属对象：1 胜 7 冲突）
-        runUniqueRace(8, idx -> {
-            boolean acquired = uniqueClaimRepo.acquire(
-                    "wxRefundRace", "SHARED_CLAIM_KEY_RACE", "owner_race_" + idx, t0);
-            assertTrue(acquired);
-        });
-
-        // D) 8 线程同 ownerId 并发幂等抢占同一 unique_claim（精确 1 true + 7 false + 0 异常）
-        var barrier = new CyclicBarrier(8);
-        ExecutorService executor = Executors.newFixedThreadPool(8);
-        try {
-            var futures = new ArrayList<Future<Boolean>>(8);
-            for (int i = 0; i < 8; i++) {
-                futures.add(executor.submit(() -> {
-                    barrier.await(15, TimeUnit.SECONDS);
-                    return uniqueClaimRepo.acquire("wxIdempotentRace", "SAME_OWNER_KEY", "same_owner_01", t0);
-                }));
-            }
-            int trueCount = 0;
-            int falseCount = 0;
-            for (Future<Boolean> future : futures) {
-                if (Boolean.TRUE.equals(future.get(30, TimeUnit.SECONDS))) {
-                    trueCount++;
-                } else {
-                    falseCount++;
-                }
-            }
-            assertEquals(1, trueCount, "同 ownerId 8 线程并发 acquire 必须精确 1 次返回 true");
-            assertEquals(7, falseCount, "同 ownerId 8 线程并发 acquire 其余 7 次必须幂等返回 false");
-        } finally {
-            executor.shutdownNow();
-            executor.awaitTermination(10, TimeUnit.SECONDS);
-        }
     }
 
     private static void runUniqueRace(int threads, IntThrowingConsumer task) throws Exception {
@@ -1133,25 +1035,24 @@ class PaymentRefundVoucherRelationalMySqlIT {
         String payPrefix = PaymentOrderMapper.class.getName() + ".";
         String vchPrefix = PaymentVoucherMapper.class.getName() + ".";
         String refPrefix = RefundOrderMapper.class.getName() + ".";
-        String clmPrefix = UniqueClaimMapper.class.getName() + ".";
 
-        String samplePayClaimBidx = cryptoSupport.blindIndex(
-                BlindIndexScope.PROVIDER_CLAIM, "BANK:PAYEE_MCH_PAY_01:HC_TX_pay_hc_0001");
-        String sampleVchBankRefBidx = cryptoSupport.blindIndex(
-                BlindIndexScope.BANK_REFERENCE, "HC_BANK_REF_2");
-        String sampleRefClaimBidx = cryptoSupport.blindIndex(
-                BlindIndexScope.PROVIDER_CLAIM, "REFUND:WECHAT:HC_REF_TX_4");
+        String samplePayClaimKey = MyBatisPaymentOrderRelationalRepository.computeProviderClaimKey(
+                PaymentChannel.BANK, "PAYEE_MCH_PAY_01", "HC_TX_pay_hc_0001");
+        String sampleRefClaimKey = MyBatisRefundOrderRelationalRepository.computeProviderClaimKey(
+                PaymentChannel.WECHAT, "PAYEE_MCH_PAY_04", "HC_REF_TX_4");
 
         Map<String, Object> sampleParams = new LinkedHashMap<>();
-        // PaymentOrderMapper (15 非 INSERT 语句)
+        // PaymentOrderMapper (17 非 INSERT 语句)
         sampleParams.put(payPrefix + "selectById", Map.of("id", "pay_hc_0001"));
         sampleParams.put(payPrefix + "selectByIdForUpdate", Map.of("id", "pay_hc_0001"));
         sampleParams.put(payPrefix + "selectByIdAndMerchantId",
                 Map.of("id", "pay_hc_0001", "merchantId", "mch_pay_01"));
         sampleParams.put(payPrefix + "selectByIdAndOwnerId", Map.of("id", "pay_hc_0001", "ownerId", "usr_pay_01"));
         sampleParams.put(payPrefix + "selectByOrderId", Map.of("orderId", "ord_hc_0001"));
-        sampleParams.put(payPrefix + "selectByProviderClaimBidx", Map.of("providerClaimBidx", samplePayClaimBidx));
+        sampleParams.put(payPrefix + "selectByProviderClaimKey", Map.of("providerClaimKey", samplePayClaimKey));
+        sampleParams.put(payPrefix + "selectIdByProviderClaimKey", Map.of("providerClaimKey", samplePayClaimKey));
         sampleParams.put(payPrefix + "selectByWxOutTradeNo", Map.of("wxOutTradeNo", "wx_out_pay_hc_0002"));
+        sampleParams.put(payPrefix + "selectIdByWxOutTradeNo", Map.of("wxOutTradeNo", "wx_out_pay_hc_0002"));
         sampleParams.put(
                 payPrefix + "selectByMerchantFirstPage",
                 Map.of("merchantId", "mch_pay_01", "state", "SUCCEEDED", "limit", 20));
@@ -1184,24 +1085,22 @@ class PaymentRefundVoucherRelationalMySqlIT {
         Map<String, Object> payUpdateParams = new LinkedHashMap<>();
         payUpdateParams.put("id", "pay_hc_0001");
         payUpdateParams.put("channel", "BANK");
-        payUpdateParams.put("payeeRefEnc", "enc");
-        payUpdateParams.put("payeeRefBidx", "0".repeat(64));
+        payUpdateParams.put("payeeRef", "PAYEE_MCH_PAY_01");
         payUpdateParams.put("refundedCents", 0L);
         payUpdateParams.put("state", "SUCCEEDED");
         payUpdateParams.put("providerTradeNo", "HC_TX_pay_hc_0001");
-        payUpdateParams.put("providerClaimBidx", samplePayClaimBidx);
+        payUpdateParams.put("providerClaimKey", samplePayClaimKey);
         payUpdateParams.put("wxOutTradeNo", "wx_out_pay_hc_0001");
         payUpdateParams.put("paidAt", cursorUtc);
         payUpdateParams.put("voucherDeadlineAt", null);
         payUpdateParams.put("verificationDeadlineAt", null);
         payUpdateParams.put("prepayRequestedAt", null);
-        payUpdateParams.put("payerOpenIdEnc", null);
-        payUpdateParams.put("payerOpenIdBidx", null);
+        payUpdateParams.put("payerOpenId", null);
         payUpdateParams.put("expectedVersion", 0L);
         sampleParams.put(payPrefix + "updatePaymentOrderOptimistic", payUpdateParams);
         sampleParams.put(payPrefix + "updatePaymentOrderOptimisticWithWxOutTradeNo", payUpdateParams);
 
-        // PaymentVoucherMapper (13 非 INSERT 语句)
+        // PaymentVoucherMapper (9 非 INSERT 语句)
         sampleParams.put(vchPrefix + "selectById", Map.of("id", "vch_hc_0001"));
         sampleParams.put(vchPrefix + "selectByIdForUpdate", Map.of("id", "vch_hc_0001"));
         sampleParams.put(vchPrefix + "selectByIdAndMerchantId",
@@ -1219,24 +1118,18 @@ class PaymentRefundVoucherRelationalMySqlIT {
                         "cursorSubmittedAt", cursorUtc,
                         "cursorId", "vch_hc_0050",
                         "limit", 20));
-        sampleParams.put(vchPrefix + "selectByBankReferenceBidx", Map.of("bankReferenceBidx", sampleVchBankRefBidx));
+        sampleParams.put(vchPrefix + "selectByBankReference", Map.of("bankReference", "HC_BANK_REF_2"));
         Map<String, Object> vchUpdateParams = new LinkedHashMap<>();
         vchUpdateParams.put("id", "vch_hc_0001");
-        vchUpdateParams.put("payerNoteEnc", "enc");
+        vchUpdateParams.put("evidenceIdsJson", "[\"ev_hc_1_1\"]");
+        vchUpdateParams.put("payerNote", "高基数种子附言");
         vchUpdateParams.put("state", "VERIFIED");
         vchUpdateParams.put("reviewedBy", "fin_01");
-        vchUpdateParams.put("bankReferenceEnc", "enc");
-        vchUpdateParams.put("bankReferenceBidx", sampleVchBankRefBidx);
+        vchUpdateParams.put("bankReference", "HC_BANK_REF_2");
         vchUpdateParams.put("expectedVersion", 0L);
         sampleParams.put(vchPrefix + "updateVoucherOptimistic", vchUpdateParams);
-        sampleParams.put(vchPrefix + "selectEvidenceIdsByVoucherId", Map.of("voucherId", "vch_hc_0001"));
-        sampleParams.put(vchPrefix + "selectEvidenceIdsByVoucherIdForUpdate", Map.of("voucherId", "vch_hc_0001"));
-        sampleParams.put(
-                vchPrefix + "selectEvidencesByVoucherIds",
-                Map.of("voucherIds", List.of("vch_hc_0001", "vch_hc_0002")));
-        sampleParams.put(vchPrefix + "deleteEvidencesByVoucherId", Map.of("voucherId", "vch_hc_0001"));
 
-        // RefundOrderMapper (16 非 INSERT 语句)
+        // RefundOrderMapper (18 非 INSERT 语句)
         sampleParams.put(refPrefix + "selectById", Map.of("id", "ref_hc_0001"));
         sampleParams.put(refPrefix + "selectByIdForUpdate", Map.of("id", "ref_hc_0001"));
         sampleParams.put(refPrefix + "selectByIdAndMerchantId",
@@ -1247,7 +1140,9 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 refPrefix + "selectByPaymentIdAndState",
                 Map.of("paymentId", "pay_hc_0001", "state", "EXECUTING"));
         sampleParams.put(refPrefix + "selectByWxOutRefundNo", Map.of("wxOutRefundNo", "wx_ref_hc_1"));
-        sampleParams.put(refPrefix + "selectByProviderClaimBidx", Map.of("providerClaimBidx", sampleRefClaimBidx));
+        sampleParams.put(refPrefix + "selectIdByWxOutRefundNo", Map.of("wxOutRefundNo", "wx_ref_hc_1"));
+        sampleParams.put(refPrefix + "selectByProviderClaimKey", Map.of("providerClaimKey", sampleRefClaimKey));
+        sampleParams.put(refPrefix + "selectIdByProviderClaimKey", Map.of("providerClaimKey", sampleRefClaimKey));
         sampleParams.put(
                 refPrefix + "selectByMerchantFirstPage",
                 Map.of("merchantId", "mch_pay_01", "state", "SUCCEEDED", "limit", 20));
@@ -1281,7 +1176,7 @@ class PaymentRefundVoucherRelationalMySqlIT {
         refUpdateParams.put("id", "ref_hc_0001");
         refUpdateParams.put("state", "EXECUTING");
         refUpdateParams.put("providerRefundNo", null);
-        refUpdateParams.put("providerClaimBidx", null);
+        refUpdateParams.put("providerClaimKey", null);
         refUpdateParams.put("wxOutRefundNo", "wx_ref_hc_1");
         refUpdateParams.put("confirmedAt", null);
         refUpdateParams.put("authorizedBy", "checker_01");
@@ -1293,23 +1188,10 @@ class PaymentRefundVoucherRelationalMySqlIT {
         sampleParams.put(refPrefix + "updateRefundOrderOptimistic", refUpdateParams);
         sampleParams.put(refPrefix + "updateRefundOrderOptimisticWithWxOutRefundNo", refUpdateParams);
 
-        // UniqueClaimMapper (5 非 INSERT 语句)
-        sampleParams.put(clmPrefix + "selectByPrimaryKey", Map.of("namespace", "hcScope_0", "claimKey", "hc_key_0001"));
-        sampleParams.put(
-                clmPrefix + "selectByPrimaryKeyForShare",
-                Map.of("namespace", "hcScope_0", "claimKey", "hc_key_0001"));
-        sampleParams.put(
-                clmPrefix + "selectByPrimaryKeyForUpdate",
-                Map.of("namespace", "hcScope_0", "claimKey", "hc_key_0001"));
-        sampleParams.put(clmPrefix + "selectByOwner", Map.of("namespace", "hcScope_0", "ownerId", "owner_hc_0"));
-        sampleParams.put(
-                clmPrefix + "deleteByPrimaryKeyAndOwner",
-                Map.of("namespace", "hcScope_0", "claimKey", "hc_key_0001", "ownerId", "owner_hc_0"));
-
         ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, rawPool, sampleParams);
-        assertEquals(49, report.statements().size(), "资金域全部 49 条非 INSERT 语句必须全量纳入 EXPLAIN 门禁");
+        assertEquals(sampleParams.size(), report.statements().size(), "资金域全部非 INSERT 语句必须全量纳入 EXPLAIN 门禁");
 
-        // 强制断言 7 日支付/退款看板与唯一占位列举命中覆盖索引（Using index，零回表）
+        // 强制断言 7 日支付/退款看板命中覆盖索引（Using index，零回表）
         assertCoveringIndex(
                 report, payPrefix + "summarizeMerchantSucceededByWindow", "ix_payment_order_merchant_state_paid");
         assertCoveringIndex(
@@ -1318,7 +1200,6 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 report, refPrefix + "summarizeMerchantSucceededByWindow", "ix_refund_order_merchant_state_confirmed");
         assertCoveringIndex(
                 report, refPrefix + "summarizePlatformSucceededByWindow", "ix_refund_order_state_confirmed");
-        assertCoveringIndex(report, clmPrefix + "selectByOwner", "ix_unique_claim_owner");
     }
 
     private static void assertCoveringIndex(ExplainReport report, String statementId, String expectedKey) {

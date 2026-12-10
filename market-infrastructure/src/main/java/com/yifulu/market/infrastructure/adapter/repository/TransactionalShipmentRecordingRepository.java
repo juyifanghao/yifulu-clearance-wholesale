@@ -16,7 +16,7 @@ public final class TransactionalShipmentRecordingRepository implements ShipmentR
     @Override
     public String recordSupplierShipment(String orderId, String supplierId, Map<String, Integer> quantities,
             Map<String, Integer> unshippedRefundedQty) {
-        var dispatchId = transaction.claimOwner("orderSupplierDispatch", orderId + ":" + supplierId);
+        var dispatchId = transaction.findDispatchIdByOrderAndSupplier(orderId, supplierId);
         if (dispatchId.isEmpty())
             return "";
         var dispatch = transaction.getForUpdate(FulfillmentDispatch.class, dispatchId.get());

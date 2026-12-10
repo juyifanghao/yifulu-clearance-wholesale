@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.shared;
 
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
@@ -134,8 +135,54 @@ public interface ReadRepository {
         return new NewestPage<>(entries, next);
     }
 
-    default Optional<String> claimOwner(String namespace, String key) {
-        throw new UnsupportedOperationException("CLAIM_OWNER_UNSUPPORTED");
+    /** 按规范化登录名点查用户 ID（命中 uk_user_account_login）。 */
+    default Optional<String> findUserIdByLogin(String normalizedLogin) {
+        return Optional.empty();
+    }
+
+    /** 按微信 OpenID 点查用户 ID（命中 uk_user_account_open_id）。 */
+    default Optional<String> findUserIdByOpenId(String openId) {
+        return Optional.empty();
+    }
+
+    /** 按微信商户支付单号点查支付单 ID（命中 uk_payment_wx_out_trade_no）。 */
+    default Optional<String> findPaymentOrderIdByWxOutTradeNo(String outTradeNo) {
+        return Optional.empty();
+    }
+
+    /** 按支付渠道外部流水唯一键点查支付单 ID（命中 uk_payment_provider_claim）。 */
+    default Optional<String> findPaymentOrderIdByProviderClaimKey(String providerClaimKey) {
+        return Optional.empty();
+    }
+
+    /** 按微信商户退款单号点查退款单 ID（命中 uk_refund_wx_out_refund_no）。 */
+    default Optional<String> findRefundOrderIdByWxOutRefundNo(String outRefundNo) {
+        return Optional.empty();
+    }
+
+    /** 按退款渠道外部流水唯一键点查退款单 ID（命中 uk_refund_provider_claim）。 */
+    default Optional<String> findRefundOrderIdByProviderClaimKey(String providerClaimKey) {
+        return Optional.empty();
+    }
+
+    /** 按订单与代发供应商复合唯一键点查派单 ID（命中 uk_dispatch_order_supplier）。 */
+    default Optional<String> findDispatchIdByOrderAndSupplier(String orderId, String supplierId) {
+        return Optional.empty();
+    }
+
+    /** 按电子发票号码点查关联开票申请 ID（命中 uk_invoice_doc_no）。 */
+    default Optional<String> findInvoiceRequestIdByDocumentNo(String documentNo) {
+        return Optional.empty();
+    }
+
+    /** 按发票 PDF 附件 ID 与 SHA-256 摘要点查关联开票申请 ID（命中 uk_invoice_doc_evidence / uk_invoice_doc_sha256）。 */
+    default Optional<String> findInvoiceRequestIdByDocumentEvidence(String evidenceId, String fileSha256) {
+        return Optional.empty();
+    }
+
+    /** 按商家 ID、READY 状态与自提码 SHA-256 摘要 O(1) 点查待核销自提单（命中 ix_shipment_merchant_pickup）。 */
+    default Optional<Shipment> findReadyPickupByCodeHash(String merchantId, String pickupCodeHash) {
+        return Optional.empty();
     }
 
     /**

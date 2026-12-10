@@ -1,54 +1,54 @@
 package com.yifulu.market.cases;
 
+import static com.yifulu.market.types.BusinessException.require;
+
 import com.yifulu.market.api.dto.fulfillment.ExtendPickupRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
-import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
-import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
-import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
-import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
-import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
-import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
-import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
-import static com.yifulu.market.types.BusinessException.require;
 
-/** 门店自提取件码生成、延期、按码查询、部分/整单核销与失败限流协作者。 */
+/**
+ * 门店自提取件码查看、延期、复合索引 O(1) 按码查询与核销协作者。
+ *
+ * <p>P0-4 根治：
+ * <ul>
+ *   <li>备货时由 {@link SecurityPort#generatePickupCode()}（SecureRandom）生成 8 位随机核销码，
+ *       明文加密存入 {@code shipment.pickup_code_enc}，SHA-256 摘要存入 {@code shipment.pickup_code_hash}，
+ *       彻底与 {@code PICKUP_SECRET} 解耦；</li>
+ *   <li>门店按码查单直走 {@code ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)} 索引点查，
+ *       零内存分页扫表；</li>
+ *   <li>移除用例层重复的第二套手写 {@code synchronized} 失败计数 Map，防爆破限流统一收口至触发层
+ *       {@code ApiRateLimiters.executePickupProtected}。</li>
+ * </ul>
+ */
 final class PickupHandoverFlow {
-    private static final long PICKUP_WINDOW_MS = 5 * 60 * 1000L;
-    private static final int MAX_PICKUP_FAILURES = 8;
-    private static final int MAX_PICKUP_LRU_ENTRIES = 10_000;
+    private static final int MAX_CODE_ALLOCATION_ATTEMPTS = 8;
 
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
-    private final LinkedHashMap<String, List<PickupAttemptSlot>> pickupFailures = new LinkedHashMap<>(128, 0.75f, true);
 
-    private static final class PickupAttemptSlot {
-        private final long timestampMs;
-
-        PickupAttemptSlot(long timestampMs) {
-            this.timestampMs = timestampMs;
-        }
-    }
+    record GeneratedPickupCode(String code, String hash) {}
 
     PickupHandoverFlow(
             CommandKernel commandKernel,
@@ -61,18 +61,31 @@ final class PickupHandoverFlow {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
+    static GeneratedPickupCode allocateUniquePickupCode(
+            ReadRepository tx, SecurityPort security, String merchantId) {
+        for (int attempt = 0; attempt < MAX_CODE_ALLOCATION_ATTEMPTS; attempt++) {
+            String code = security.generatePickupCode();
+            String hash = security.hash(code);
+            if (tx.findReadyPickupByCodeHash(merchantId, hash).isEmpty()) {
+                return new GeneratedPickupCode(code, hash);
+            }
+        }
+        throw new IllegalStateException("Failed to allocate unique 8-digit pickup code for merchant " + merchantId);
+    }
+
     String pickupCode(Actor buyer, String shipmentId) {
         return commandKernel.readOnly(tx -> {
             authorization.user(tx, buyer);
             var shipment = tx.get(Shipment.class, shipmentId);
             authorization.owner(buyer, shipment);
             require(shipment.isReadyForPickup()
-                    && runtime.now().isBefore(shipment.pickupExpiresAt()),
+                    && runtime.now().isBefore(shipment.pickupExpiresAt())
+                    && !shipment.pickupCode().isBlank(),
                     FulfillmentErrorCode.PICKUP_CODE_UNAVAILABLE);
             var order = tx.get(TradeOrder.class, shipment.orderId());
             var delta = pickupQuantities(order, shipment);
             requirePickupAvailable(tx, order, delta);
-            return pickupCodeFor(shipment, delta);
+            return shipment.pickupCode();
         });
     }
 
@@ -83,7 +96,7 @@ final class PickupHandoverFlow {
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
                     var peek = tx.get(Shipment.class, command.shipmentId());
-                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var shipment = tx.getForUpdate(Shipment.class, peek.id());
                     var extended = shipment.extendPickup(command.pickupExpiresAt(), runtime.now());
                     tx.save(extended, shipment.version());
@@ -116,53 +129,40 @@ final class PickupHandoverFlow {
 
     FulfillmentCases.PickupLookupView lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
         String merchantId = verifyPickupAccessForLookup(pickupOperator, rawMerchantId);
-        Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
-        boolean invalidCode = false;
-        try {
-            return commandKernel.readOnly(tx -> {
-                MatchedPickup matched = resolveReadyPickup(tx, pickupOperator, merchantId, rawCode);
-                Shipment shipment = matched.shipment();
-                TradeOrder order = matched.order();
-                Map<String, Integer> delta = matched.delta();
-                var lines = new ArrayList<FulfillmentCases.PickupLookupLineView>();
-                for (var line : order.lines()) {
-                    Integer shipmentQty = delta.get(line.lineId());
-                    if (shipmentQty == null) {
-                        continue;
-                    }
-                    lines.add(new FulfillmentCases.PickupLookupLineView(
-                            line.lineId(),
-                            line.title(),
-                            shipmentQty,
-                            line.quantity(),
-                            order.received().getOrDefault(line.lineId(), 0)));
+        return commandKernel.readOnly(tx -> {
+            MatchedPickup matched = resolveReadyPickup(tx, pickupOperator, merchantId, rawCode);
+            Shipment shipment = matched.shipment();
+            TradeOrder order = matched.order();
+            Map<String, Integer> delta = matched.delta();
+            var lines = new ArrayList<FulfillmentCases.PickupLookupLineView>();
+            for (var line : order.lines()) {
+                Integer shipmentQty = delta.get(line.lineId());
+                if (shipmentQty == null) {
+                    continue;
                 }
-                boolean willCompleteOrder = order.receiveDelta(
-                        delta, shipment.id(), shipment.quantities(), shipment.received(),
-                        shipment.inTransitRefunded())
-                        .stateEnum()
-                        .isCompleted();
-                return new FulfillmentCases.PickupLookupView(
-                        shipment.id(),
-                        order.id(),
-                        shipment.merchantId(),
-                        order.delivery().receiver(),
-                        order.delivery().phone(),
-                        shipment.pickupLocation(),
-                        shipment.pickupExpiresAt(),
-                        List.copyOf(lines),
-                        willCompleteOrder);
-            });
-        } catch (BusinessException ex) {
-            if (FulfillmentErrorCode.INVALID_PICKUP_CODE.code().equals(ex.code())) {
-                invalidCode = true;
+                lines.add(new FulfillmentCases.PickupLookupLineView(
+                        line.lineId(),
+                        line.title(),
+                        shipmentQty,
+                        line.quantity(),
+                        order.received().getOrDefault(line.lineId(), 0)));
             }
-            throw ex;
-        } finally {
-            if (!invalidCode) {
-                releaseSlot.run();
-            }
-        }
+            boolean willCompleteOrder = order.receiveDelta(
+                    delta, shipment.id(), shipment.quantities(), shipment.received(),
+                    shipment.inTransitRefunded())
+                    .stateEnum()
+                    .isCompleted();
+            return new FulfillmentCases.PickupLookupView(
+                    shipment.id(),
+                    order.id(),
+                    shipment.merchantId(),
+                    order.delivery().receiver(),
+                    order.delivery().phone(),
+                    shipment.pickupLocation(),
+                    shipment.pickupExpiresAt(),
+                    List.copyOf(lines),
+                    willCompleteOrder);
+        });
     }
 
     private MatchedPickup resolveReadyPickup(
@@ -174,147 +174,62 @@ final class PickupHandoverFlow {
             throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
         }
         String targetHash = runtime.security().hash(code);
-        Shipment matched = findReadyPickupByHash(tx, merchantId, targetHash);
-        if (matched == null) {
-            throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
-        }
-        require(matched.isReady(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
+        Shipment matched = tx.findReadyPickupByCodeHash(merchantId, targetHash)
+                .orElseThrow(() -> new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE));
+        require(matched.isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
         require(runtime.now().isBefore(matched.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
+        require(!matched.pickupHash().isEmpty() && sameHash(matched.pickupHash(), targetHash),
+                FulfillmentErrorCode.INVALID_PICKUP_CODE);
         var order = tx.get(TradeOrder.class, matched.orderId());
         var delta = pickupQuantities(order, matched);
         requirePickupAvailable(tx, order, delta);
-        require(matchesPickupCode(matched, delta, targetHash), FulfillmentErrorCode.INVALID_PICKUP_CODE);
         return new MatchedPickup(matched, order, delta);
-    }
-
-    private Shipment findReadyPickupByHash(ReadRepository tx, String merchantId, String targetHash) {
-        Shipment matched = null;
-        String cursor = null;
-        do {
-            var page = tx.query(
-                    Shipment.class,
-                    new Repository.Query(null, merchantId, ShipmentState.READY.name(), cursor, 100));
-            matched = findPickupByHash(tx, page, targetHash);
-            cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        return matched;
     }
 
     Shipment pickup(Actor pickupOperator, String key, PickupRequestDTO command) {
         if (command == null) {
             throw new IllegalArgumentException("Missing pickup payload");
         }
-        String merchantId = verifyPickupAccessForShipment(pickupOperator, command.shipmentId());
+        verifyPickupAccessForShipment(pickupOperator, command.shipmentId());
         String normalizedCode = command.code() == null ? "" : command.code().strip();
-        Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
-        boolean invalidCode = false;
-        try {
-            return commandKernel.write(pickupOperator, CommandId.SHIPMENT_PICKUP, key,
-                    new PickupRequestDTO(command.shipmentId(), runtime.security().hash(normalizedCode)),
-                    Shipment.class,
-                    tx -> authorization.merchant(tx, pickupOperator,
-                            tx.get(Shipment.class, command.shipmentId()).merchantId(),
-                            PermissionCatalog.MERCHANT_PICKUP_VERIFY),
-                    tx -> {
-                        var peek = tx.get(Shipment.class, command.shipmentId());
-                        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                        var old = tx.getForUpdate(Shipment.class, command.shipmentId());
-                        require(old.isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
-                        var delta = pickupQuantities(order, old);
-                        requirePickupOrderState(order, delta);
-                        var now = runtime.now();
-                        require(now.isBefore(old.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
-                        require(matchesPickupCode(old, delta, runtime.security().hash(normalizedCode)),
-                                FulfillmentErrorCode.INVALID_PICKUP_CODE);
-                        Shipment next = old.handover(delta, now);
-                        var completed = order.receiveDelta(delta, old.id(), old.quantities(), old.received(),
-                                old.inTransitRefunded());
-                        tx.save(next, old.version());
-                        tx.save(completed, order.version());
-                        if (!old.received().isEmpty())
-                            WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, completed, now);
-                        eventJournal.emit(tx, pickupOperator, OutboxEventType.GOODS_HANDED_OVER, next);
-                        eventJournal.emit(tx, pickupOperator, OutboxEventType.GOODS_RECEIVED, next);
-                        return next;
-                    });
-        } catch (BusinessException ex) {
-            if (FulfillmentErrorCode.INVALID_PICKUP_CODE.code().equals(ex.code())) {
-                invalidCode = true;
-            }
-            throw ex;
-        } finally {
-            if (!invalidCode) {
-                releaseSlot.run();
-            }
-        }
-    }
-
-    private synchronized Runnable reservePickupAttempt(String key) {
-        long nowMs = runtime.now().toEpochMilli();
-        List<PickupAttemptSlot> list = pickupFailures.get(key);
-        if (list != null) {
-            list.removeIf(slot -> nowMs - slot.timestampMs >= PICKUP_WINDOW_MS);
-            if (list.size() >= MAX_PICKUP_FAILURES) {
-                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
-            }
-        } else {
-            if (pickupFailures.size() >= MAX_PICKUP_LRU_ENTRIES) {
-                pickupFailures.entrySet().removeIf(entry -> {
-                    entry.getValue().removeIf(slot -> nowMs - slot.timestampMs >= PICKUP_WINDOW_MS);
-                    return entry.getValue().isEmpty();
+        String submittedHash = runtime.security().hash(normalizedCode);
+        return commandKernel.write(pickupOperator, CommandId.SHIPMENT_PICKUP, key,
+                new PickupRequestDTO(command.shipmentId(), submittedHash),
+                Shipment.class,
+                tx -> authorization.merchant(tx, pickupOperator,
+                        tx.get(Shipment.class, command.shipmentId()).merchantId(),
+                        PermissionCatalog.MERCHANT_PICKUP_VERIFY),
+                tx -> {
+                    var peek = tx.get(Shipment.class, command.shipmentId());
+                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    require(old.isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
+                    var delta = pickupQuantities(order, old);
+                    requirePickupOrderState(order, delta);
+                    var now = runtime.now();
+                    require(now.isBefore(old.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
+                    require(!old.pickupHash().isEmpty() && sameHash(old.pickupHash(), submittedHash),
+                            FulfillmentErrorCode.INVALID_PICKUP_CODE);
+                    boolean willRemainReady = !delta.equals(old.outstandingPickupQuantities());
+                    Shipment next;
+                    if (willRemainReady) {
+                        GeneratedPickupCode rotated = allocateUniquePickupCode(tx, runtime.security(),
+                                old.merchantId());
+                        next = old.handover(delta, now, rotated.code(), rotated.hash());
+                    } else {
+                        next = old.handover(delta, now, "", "");
+                    }
+                    var completed = order.receiveDelta(delta, old.id(), old.quantities(), old.received(),
+                            old.inTransitRefunded());
+                    tx.save(next, old.version());
+                    tx.save(completed, order.version());
+                    if (!old.received().isEmpty()) {
+                        WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, completed, now);
+                    }
+                    eventJournal.emit(tx, pickupOperator, OutboxEventType.GOODS_HANDED_OVER, next);
+                    eventJournal.emit(tx, pickupOperator, OutboxEventType.GOODS_RECEIVED, next);
+                    return next;
                 });
-                var iterator = pickupFailures.keySet().iterator();
-                while (pickupFailures.size() >= MAX_PICKUP_LRU_ENTRIES && iterator.hasNext()) {
-                    iterator.next();
-                    iterator.remove();
-                }
-            }
-            list = new ArrayList<>(MAX_PICKUP_FAILURES);
-            pickupFailures.put(key, list);
-        }
-        var slot = new PickupAttemptSlot(nowMs);
-        list.add(slot);
-        return () -> releasePickupAttempt(key, slot);
-    }
-
-    private synchronized void releasePickupAttempt(String key, PickupAttemptSlot slot) {
-        List<PickupAttemptSlot> list = pickupFailures.get(key);
-        if (list == null) {
-            return;
-        }
-        list.remove(slot);
-        long nowMs = runtime.now().toEpochMilli();
-        list.removeIf(item -> nowMs - item.timestampMs >= PICKUP_WINDOW_MS);
-        if (list.isEmpty()) {
-            pickupFailures.remove(key);
-        }
-    }
-
-    private Shipment findPickupByHash(ReadRepository tx, List<Shipment> page, String targetHash) {
-        var candidates = new ArrayList<Shipment>();
-        var orderIds = new HashSet<String>();
-        for (var shipment : page) {
-            if (shipment.method() != DeliveryMethod.PICKUP || shipment.pickupHash().isEmpty())
-                continue;
-            if (sameHash(shipment.pickupHash(), targetHash))
-                return shipment;
-            // A single-unit parcel cannot have a partial handover.
-            if (shipment.received().isEmpty() && shipment.quantities().size() == 1
-                    && shipment.quantities().containsValue(1))
-                continue;
-            candidates.add(shipment);
-            orderIds.add(shipment.orderId());
-        }
-        var orders = tx.findAll(TradeOrder.class, orderIds);
-        for (var shipment : candidates) {
-            var order = orders.get(shipment.orderId());
-            if (order == null)
-                continue;
-            var delta = pickupQuantities(order, shipment);
-            if (!delta.isEmpty() && scopedPickupCode(shipment, delta) && matchesPickupCode(shipment, delta, targetHash))
-                return shipment;
-        }
-        return null;
     }
 
     private static Map<String, Integer> pickupQuantities(TradeOrder order, Shipment shipment) {
@@ -332,26 +247,6 @@ final class PickupHandoverFlow {
 
     private static void requirePickupAvailable(ReadRepository tx, TradeOrder order, Map<String, Integer> delta) {
         requirePickupOrderState(order, delta);
-    }
-
-    private static boolean scopedPickupCode(Shipment shipment, Map<String, Integer> delta) {
-        return !shipment.received().isEmpty() || !delta.equals(shipment.quantities());
-    }
-
-    // Existing whole-parcel codes retain their original seed. A partial code authorizes the specific
-    // handover shown at lookup, even if attribution releases more goods before the operator confirms.
-    private String pickupCodeFor(Shipment shipment, Map<String, Integer> delta) {
-        String seed = shipment.id();
-        if (scopedPickupCode(shipment, delta))
-            seed += "\n" + runtime.codec().encode(List.of(new TreeMap<>(shipment.received()), new TreeMap<>(delta)));
-        return runtime.security().pickupCode(seed);
-    }
-
-    private boolean matchesPickupCode(Shipment shipment, Map<String, Integer> delta, String hash) {
-        String expected = scopedPickupCode(shipment, delta)
-                ? runtime.security().hash(pickupCodeFor(shipment, delta))
-                : shipment.pickupHash();
-        return sameHash(expected, hash);
     }
 
     private static boolean sameHash(String left, String right) {

@@ -5,12 +5,10 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
@@ -31,10 +29,9 @@ class OperationsRecordsAndEnumTest {
     }
 
     @Test
-    void allEightOperationsRecordsAreTopLevelImmutableWithExpectedAggregateSplit() {
+    void allSevenOperationsRecordsAreTopLevelImmutableWithExpectedAggregateSplit() {
         Map<Class<? extends Aggregate>, String> remainingAggregates = Map.of(
                 CommandReceipt.class, "CommandReceipt",
-                OutboxEvent.class, "OutboxEvent",
                 Appointment.class, "Appointment",
                 Reconciliation.class, "Reconciliation");
 
@@ -60,36 +57,6 @@ class OperationsRecordsAndEnumTest {
 
         assertThrows(ClassNotFoundException.class,
                 () -> Class.forName("com.yifulu.market.domain.operations.model.aggregate.Records"));
-    }
-
-    @Test
-    void outboxEventStateParsesValidValuesAndRejectsCounterexamples() {
-        assertEquals(3, OutboxEventState.values().length);
-        for (OutboxEventState value : OutboxEventState.values()) {
-            assertSame(value, OutboxEventState.parse(value.name()));
-            assertSame(value, OutboxEventState.parse("  " + value.name() + "  "));
-            assertEquals(Optional.of(value), OutboxEventState.tryParse(value.name()));
-        }
-
-        assertTrue(OutboxEventState.NEW.isNew());
-        assertTrue(OutboxEventState.NEW.isDeliverable());
-        assertFalse(OutboxEventState.NEW.isSent());
-        assertFalse(OutboxEventState.NEW.isDead());
-
-        assertTrue(OutboxEventState.SENT.isSent());
-        assertFalse(OutboxEventState.SENT.isDeliverable());
-        assertFalse(OutboxEventState.SENT.isNew());
-        assertFalse(OutboxEventState.SENT.isDead());
-
-        assertTrue(OutboxEventState.DEAD.isDead());
-        assertTrue(OutboxEventState.DEAD.isDeliverable());
-        assertFalse(OutboxEventState.DEAD.isNew());
-        assertFalse(OutboxEventState.DEAD.isSent());
-
-        for (String invalid : new String[]{null, "", "   ", "new", "PENDING", "FAILED"}) {
-            assertEquals(Optional.empty(), OutboxEventState.tryParse(invalid));
-            assertThrows(IllegalArgumentException.class, () -> OutboxEventState.parse(invalid));
-        }
     }
 
     @Test
@@ -191,48 +158,6 @@ class OperationsRecordsAndEnumTest {
             assertEquals(Optional.empty(), EvidencePurpose.tryParse(invalid));
             assertRejects("INVALID_EVIDENCE_PURPOSE", () -> EvidencePurpose.parse(invalid));
         }
-    }
-
-    @Test
-    void outboxEventStateTransitionsAndRetryBackoffMatchContract() {
-        var event = new OutboxEvent(
-                "evt_1", 0, "mer_1", "OrderPaid", "TradeOrder", "ord_1", 1L, "usr_1",
-                NOW, Map.of("ownerId", "usr_1"), " NEW ", 0, NOW);
-        assertEquals("NEW", event.state());
-        assertSame(OutboxEventState.NEW, event.stateEnum());
-        assertTrue(event.isDeliverable());
-
-        var sent = event.sent();
-        assertEquals(1L, sent.version());
-        assertEquals("SENT", sent.state());
-        assertSame(OutboxEventState.SENT, sent.stateEnum());
-        assertFalse(sent.isDeliverable());
-
-        OutboxEvent retrying = event;
-        for (int attempt = 1; attempt <= 7; attempt++) {
-            retrying = retrying.failed(NOW);
-            assertEquals(attempt, retrying.attempts());
-            assertSame(OutboxEventState.NEW, retrying.stateEnum());
-            assertEquals("NEW", retrying.state());
-            assertTrue(retrying.isDeliverable());
-            assertEquals(NOW.plusSeconds(1L << attempt), retrying.nextAttemptAt());
-        }
-
-        var dead = retrying.failed(NOW);
-        assertEquals(8, dead.attempts());
-        assertSame(OutboxEventState.DEAD, dead.stateEnum());
-        assertEquals("DEAD", dead.state());
-        assertTrue(dead.isDeliverable());
-        assertEquals(NOW.plusSeconds(256L), dead.nextAttemptAt());
-
-        var capped = new OutboxEvent(
-                "evt_cap", 0, "mer_1", "OrderPaid", "TradeOrder", "ord_1", 1L, "usr_1",
-                NOW, Map.of(), "DEAD", 12, NOW).failed(NOW);
-        assertEquals(NOW.plusSeconds(3600L), capped.nextAttemptAt());
-
-        assertThrows(IllegalArgumentException.class, () -> new OutboxEvent(
-                "evt_bad", 0, "mer_1", "OrderPaid", "TradeOrder", "ord_1", 1L, "usr_1",
-                NOW, Map.of(), "FAILED", 0, NOW));
     }
 
     @Test
