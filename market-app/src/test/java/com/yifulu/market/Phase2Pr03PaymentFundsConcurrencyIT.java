@@ -314,11 +314,14 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
     }
 
     private static TradeOrderResponseDTO placeOrder(RuntimeWiring rt, String buyerToken, String listingId, int qty) {
+        var preview = new Commands.Preview(List.of(new Commands.Selection(listingId, qty, "")),
+                new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区88号"));
         CheckoutPreviewResponseDTO q = invokeAs(rt, buyerToken, "checkout.preview",
-                new Commands.Preview(List.of(new Commands.Selection(listingId, qty, "")),
-                        new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区88号")),
+                preview,
                 CheckoutPreviewResponseDTO.class);
-        return invokeAs(rt, buyerToken, "order.place", new ScalarRequests.PlaceOrder(q.id()),
+        return invokeAs(rt, buyerToken, "order.place",
+                new Commands.PlaceOrder(preview.selections(), preview.delivery(), preview.pickupPointId(),
+                        preview.fromCart(), q.totalCents()),
                 TradeOrderResponseDTO.class);
     }
 

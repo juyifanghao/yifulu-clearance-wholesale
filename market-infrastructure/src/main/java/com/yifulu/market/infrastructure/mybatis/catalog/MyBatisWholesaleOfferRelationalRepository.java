@@ -172,7 +172,11 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
                 offer.fulfillmentMode(),
                 offer.supplierId(),
                 offer.supplierSkuCode(),
-                offer.supplierCostCents());
+                offer.supplierCostCents(),
+                offer.state(),
+                offer.reviewReason(),
+                UtcDateTimeCodec.truncateToMillis(offer.publishedAt()),
+                offer.stockId());
     }
 
     private static List<WholesaleOfferTierRow> toTierRows(String offerId, List<WholesaleOffer.Tier> tiers) {

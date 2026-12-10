@@ -583,7 +583,7 @@ class MultiInstanceJobCoordinationMySqlIT {
                 new Commands.Preview(
                         List.of(new Commands.Selection(offerId, qty, "")),
                         new Delivery("SHIP", "MySQL买家", "13800000000", "杭州市余杭区测试路")));
-        return worker.checkout().place(BUYER, "k_" + UUID.randomUUID(), new ScalarRequests.PlaceOrder(quote.id()));
+        return worker.checkout().place(BUYER, "k_" + UUID.randomUUID(), Commands.PlaceOrder.fromQuote(quote));
     }
 
     private static PaymentOrder seedSucceededWechatPayment(

@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -88,6 +89,35 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         String key = AggregateTypes.name(aggregate.getClass()) + ":" + aggregate.id();
         data.put(key, aggregate);
         updatedAt.put(key, nextUpdatedSeq());
+        // Historical replay fixtures may load separate Listing + ClearanceLot/WholesaleOffer rows;
+        // mirror Listing review state onto the folded product aggregate in memory.
+        if (aggregate instanceof Listing listing) {
+            if ("CLEARANCE".equals(listing.scene())) {
+                String lotKey = AggregateTypes.name(ClearanceLot.class) + ":" + listing.targetId();
+                if (data.get(lotKey) instanceof ClearanceLot lot) {
+                    data.put(lotKey, lot.withReviewProjection(
+                            listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
+                }
+            } else if ("WHOLESALE".equals(listing.scene())) {
+                String offerKey = AggregateTypes.name(WholesaleOffer.class) + ":" + listing.targetId();
+                if (data.get(offerKey) instanceof WholesaleOffer offer) {
+                    data.put(offerKey, offer.withReviewProjection(
+                            listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
+                }
+            }
+        } else if (aggregate instanceof ClearanceLot lot) {
+            String listingKey = AggregateTypes.name(Listing.class) + ":" + lot.id();
+            if (data.get(listingKey) instanceof Listing listing) {
+                data.put(key, lot.withReviewProjection(
+                        listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
+            }
+        } else if (aggregate instanceof WholesaleOffer offer) {
+            String listingKey = AggregateTypes.name(Listing.class) + ":" + offer.id();
+            if (data.get(listingKey) instanceof Listing listing) {
+                data.put(key, offer.withReviewProjection(
+                        listing.state(), listing.reviewReason(), listing.publishedAt(), listing.stockId()));
+            }
+        }
     }
 
     /** Test-only helper for hydrating historical unique claims. */
@@ -548,8 +578,53 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             return AggregateTypes.name(type) + ":" + id;
         }
 
+        @SuppressWarnings("unchecked")
         public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
+            if (type == Listing.class) {
+                Aggregate direct = data.get(key(Listing.class, id));
+                if (data.get(key(ClearanceLot.class, id)) instanceof ClearanceLot lot) {
+                    return Optional.of((T) lot.toListing());
+                }
+                if (data.get(key(WholesaleOffer.class, id)) instanceof WholesaleOffer offer) {
+                    return Optional.of((T) offer.toListing());
+                }
+                return Optional.ofNullable(type.cast(direct));
+            }
             return Optional.ofNullable(type.cast(data.get(key(type, id))));
+        }
+
+        private <T extends Aggregate> List<T> allOf(Class<T> type) {
+            if (type == Listing.class) {
+                var byId = new LinkedHashMap<String, Listing>();
+                for (var row : data.values()) {
+                    if (row instanceof ClearanceLot lot) {
+                        byId.put(lot.id(), lot.toListing());
+                    } else if (row instanceof WholesaleOffer offer) {
+                        byId.put(offer.id(), offer.toListing());
+                    }
+                }
+                for (var row : data.values()) {
+                    if (row instanceof Listing listing) {
+                        byId.putIfAbsent(listing.id(), listing);
+                    }
+                }
+                return byId.values().stream().map(type::cast).toList();
+            }
+            return data.values().stream().filter(type::isInstance).map(type::cast).toList();
+        }
+
+        private long updatedAtOf(Class<?> type, String id) {
+            if (type == Listing.class) {
+                String lotKey = key(ClearanceLot.class, id);
+                if (updatedAt.containsKey(lotKey)) {
+                    return updatedAt.get(lotKey);
+                }
+                String offerKey = key(WholesaleOffer.class, id);
+                if (updatedAt.containsKey(offerKey)) {
+                    return updatedAt.get(offerKey);
+                }
+            }
+            return updatedAt.getOrDefault(key(type, id), 0L);
         }
 
         @Override
@@ -566,8 +641,8 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             Objects.requireNonNull(state);
             var counts = new HashMap<String, Long>();
             if (!merchantIds.isEmpty())
-                for (var row : data.values()) {
-                    if (type.isInstance(row) && state.equals(row.state()) && merchantIds.contains(row.merchantId()))
+                for (var row : allOf(type)) {
+                    if (state.equals(row.state()) && merchantIds.contains(row.merchantId()))
                         counts.merge(row.merchantId(), 1L, Long::sum);
                 }
             return Map.copyOf(counts);
@@ -576,15 +651,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         @Override
         public <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
             var counts = new HashMap<String, Long>();
-            for (var row : data.values()) {
-                if (type.isInstance(row) && (merchantId == null || merchantId.equals(row.merchantId())))
+            for (var row : allOf(type)) {
+                if (merchantId == null || merchantId.equals(row.merchantId()))
                     counts.merge(row.state(), 1L, Long::sum);
             }
             return Map.copyOf(counts);
         }
 
         public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
-            return data.values().stream().filter(type::isInstance).map(type::cast)
+            return allOf(type).stream()
                     .filter(a -> q.ownerId() == null || a.ownerId().equals(q.ownerId()))
                     .filter(a -> q.merchantId() == null || a.merchantId().equals(q.merchantId()))
                     .filter(a -> q.state() == null || a.state().equals(q.state()))
@@ -613,28 +688,28 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             || (pageQuery.merchantId() != null && !anchor.merchantId().equals(pageQuery.merchantId()))
                             || (pageQuery.state() != null && !anchor.state().equals(pageQuery.state())))
                         return new NewestPage<>(List.of(), null);
-                    cursorTs = updatedAt.getOrDefault(key(type, pageQuery.afterId()), 0L);
+                    cursorTs = updatedAtOf(type, pageQuery.afterId());
                     cursorId = pageQuery.afterId();
                 }
             }
             final Long resolvedCursorTs = cursorTs;
             final String resolvedCursorId = cursorId;
-            var entries = data.values().stream().filter(type::isInstance).map(type::cast)
+            var entries = allOf(type).stream()
                     .filter(a -> pageQuery.ownerId() == null || a.ownerId().equals(pageQuery.ownerId()))
                     .filter(a -> pageQuery.merchantId() == null || a.merchantId().equals(pageQuery.merchantId()))
                     .filter(a -> pageQuery.state() == null || a.state().equals(pageQuery.state()))
                     .filter(a -> {
                         if (resolvedCursorTs == null)
                             return true;
-                        long ts = updatedAt.getOrDefault(key(type, a.id()), 0L);
+                        long ts = updatedAtOf(type, a.id());
                         return ts <= resolvedCursorTs
                                 && (ts < resolvedCursorTs || a.id().compareTo(resolvedCursorId) > 0);
                     })
-                    .sorted(Comparator.<T>comparingLong(a -> updatedAt.getOrDefault(key(type, a.id()), 0L))
+                    .sorted(Comparator.<T>comparingLong(a -> updatedAtOf(type, a.id()))
                             .reversed()
                             .thenComparing(Aggregate::id))
                     .limit(pageQuery.limit())
-                    .map(a -> new NewestEntry<>(a, updatedAt.getOrDefault(key(type, a.id()), 0L)))
+                    .map(a -> new NewestEntry<>(a, updatedAtOf(type, a.id())))
                     .toList();
             String nextCursor = entries.size() < pageQuery.limit() || entries.isEmpty()
                     ? null
@@ -645,7 +720,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         @Override
         public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
             String kw = catalogQuery.keyword() == null ? null : catalogQuery.keyword().toLowerCase(Locale.ROOT);
-            return data.values().stream().filter(Listing.class::isInstance).map(Listing.class::cast)
+            return allOf(Listing.class).stream()
                     .filter(l -> l.state().equals("PUBLISHED"))
                     .filter(l -> catalogQuery.afterId() == null || l.id().compareTo(catalogQuery.afterId()) > 0)
                     .filter(l -> catalogQuery.scene() == null || l.scene().equals(catalogQuery.scene()))

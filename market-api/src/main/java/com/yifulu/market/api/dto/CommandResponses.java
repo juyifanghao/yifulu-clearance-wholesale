@@ -80,7 +80,11 @@ public final class CommandResponses {
             String fulfillmentMode,
             String supplierId,
             String supplierSkuCode,
-            Long supplierCostCents) implements HttpData {}
+            Long supplierCostCents,
+            String state,
+            String reviewReason,
+            Instant publishedAt,
+            String stockId) implements HttpData {}
 
     public record AssetLine(
             String assetRef,
@@ -420,7 +424,11 @@ public final class CommandResponses {
             String fulfillmentMode,
             String supplierId,
             String supplierSkuCode,
-            Long supplierCostCents) implements HttpData {}
+            Long supplierCostCents,
+            String state,
+            String reviewReason,
+            Instant publishedAt,
+            String stockId) implements HttpData {}
 
     public record Tier(
             int threshold,

@@ -183,7 +183,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
             Instant winStart = f.time.instant().minusSeconds(60);
             var qWx = f.preview(wxBuyer, offer.id(), 2);
-            var ordWx = f.checkout.place(wxBuyer, f.key(), new PlaceOrder(qWx.id()));
+            var ordWx = f.checkout.place(wxBuyer, f.key(), PlaceOrder.fromQuote(qWx));
             var payWx = payCases.create(wxBuyer, f.key(), new PaymentCreate(ordWx.id(), "WECHAT"));
             wxCases.prepare(wxBuyer, payWx.id());
             var snappedWx = f.get(PaymentOrder.class, payWx.id());
@@ -273,7 +273,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
             // 2. Deleted buyer preserves snapshotted payerOpenId against spoofing
             var wxBuyer = createWechatBuyer(f, "del09");
-            var ordDel = f.checkout.place(wxBuyer, f.key(), new PlaceOrder(f.preview(wxBuyer, offer.id(), 1).id()));
+            var ordDel = f.checkout.place(wxBuyer, f.key(), PlaceOrder.fromQuote(f.preview(wxBuyer, offer.id(), 1)));
             var payDel = payCases.create(wxBuyer, f.key(), new PaymentCreate(ordDel.id(), "WECHAT"));
             wxCases.prepare(wxBuyer, payDel.id());
             String realOpenId = f.get(PaymentOrder.class, payDel.id()).payerOpenId();
@@ -315,7 +315,7 @@ class Phase2Pr03PaymentFundsConservationTest {
             var wxBuyer = createWechatBuyer(f, "maker09b");
             var offer = f.offer(1, 1, 10);
 
-            var ord = f.checkout.place(wxBuyer, f.key(), new PlaceOrder(f.preview(wxBuyer, offer.id(), 2).id()));
+            var ord = f.checkout.place(wxBuyer, f.key(), PlaceOrder.fromQuote(f.preview(wxBuyer, offer.id(), 2)));
             var pay = payCases.create(wxBuyer, f.key(), new PaymentCreate(ord.id(), "WECHAT"));
             wxCases.prepare(wxBuyer, pay.id());
             String openId = f.get(PaymentOrder.class, pay.id()).payerOpenId();
@@ -440,7 +440,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
             var wxBuyer = createWechatBuyer(f, "cancel11");
             var offer = f.offer(1, 1, 10);
-            var ord = f.checkout.place(wxBuyer, f.key(), new PlaceOrder(f.preview(wxBuyer, offer.id(), 2).id()));
+            var ord = f.checkout.place(wxBuyer, f.key(), PlaceOrder.fromQuote(f.preview(wxBuyer, offer.id(), 2)));
             var pay = payCases.create(wxBuyer, f.key(), new PaymentCreate(ord.id(), "WECHAT"));
             wxCases.prepare(wxBuyer, pay.id());
             String openId = f.get(PaymentOrder.class, pay.id()).payerOpenId();

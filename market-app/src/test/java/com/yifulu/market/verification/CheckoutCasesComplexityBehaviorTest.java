@@ -10,6 +10,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -78,7 +80,7 @@ class CheckoutCasesComplexityBehaviorTest {
             assertEquals(quote.goodsCents() + quote.freightCents(), quote.totalCents());
             assertTrue(quote.boundVersions().containsKey("mixed:" + policy.id()));
 
-            TradeOrder order = instrumentedCheckout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            TradeOrder order = instrumentedCheckout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             List<String> expectedLockOrder = quote.lines().stream().map(OrderLine::stockId).sorted().toList();
             assertEquals(expectedLockOrder, lockedStockOrder);
             assertEquals(quote.totalCents(), order.totalCents());
@@ -91,27 +93,28 @@ class CheckoutCasesComplexityBehaviorTest {
     void placeLocksInventoryInAscendingStockIdOrderEvenWhenQuoteLinesHaveDescendingStockIds() {
         try (var f = new MarketTestWorld()) {
             String img = f.proof(SELLER, "PRODUCT").id();
-            var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                    f.merchant.id(), "spu-rev-a", "SKU-REV-A", "逆序锁序商品A", "GENERAL", "件",
-                    1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
-                    Set.of(DeliveryMethod.SHIP), 300, "说明A", List.of(img), 20));
-            var offerB = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                    f.merchant.id(), "spu-rev-b", "SKU-REV-B", "逆序锁序商品B", "GENERAL", "件",
-                    1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
-                    Set.of(DeliveryMethod.SHIP), 400, "说明B", List.of(img), 20));
-
-            // 构造 listingId 升序但 stockId 严格降序的挂牌：lst_a_first -> stk_z_high，lst_b_second -> stk_a_low
-            String firstListingId = "lst_a_first";
-            String secondListingId = "lst_b_second";
+            // 构造 listingId 升序但 stockId 严格降序的挂牌：off_a_first -> stk_z_high，off_b_second -> stk_a_low
+            String firstListingId = "off_a_first";
+            String secondListingId = "off_b_second";
             String highStockId = "stk_z_high";
             String lowStockId = "stk_a_low";
+            var offerFirst = new WholesaleOffer(
+                    firstListingId, 0, f.merchant.id(), "spu-rev-a", "SKU-REV-A", "逆序锁序商品A", "GENERAL", "件",
+                    1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
+                    Set.of(DeliveryMethod.SHIP), 300, "说明A", List.of(img), Map.of(),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                    "PUBLISHED", "通过", f.time.instant(), highStockId);
+            var offerSecond = new WholesaleOffer(
+                    secondListingId, 0, f.merchant.id(), "spu-rev-b", "SKU-REV-B", "逆序锁序商品B", "GENERAL", "件",
+                    1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
+                    Set.of(DeliveryMethod.SHIP), 400, "说明B", List.of(img), Map.of(),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                    "PUBLISHED", "通过", f.time.instant(), lowStockId);
             f.db.transact(tx -> {
                 tx.save(new InventoryItem(highStockId, 0, f.merchant.id(), 20, 0, 0, true), -1);
                 tx.save(new InventoryItem(lowStockId, 0, f.merchant.id(), 20, 0, 0, true), -1);
-                tx.save(new Listing(firstListingId, 0, f.merchant.id(), "WHOLESALE", offerA.id(), offerA.version(),
-                        "PUBLISHED", "通过", f.time.instant(), highStockId), -1);
-                tx.save(new Listing(secondListingId, 0, f.merchant.id(), "WHOLESALE", offerB.id(), offerB.version(),
-                        "PUBLISHED", "通过", f.time.instant(), lowStockId), -1);
+                tx.save(offerFirst, -1);
+                tx.save(offerSecond, -1);
                 return null;
             });
 
@@ -130,7 +133,7 @@ class CheckoutCasesComplexityBehaviorTest {
                     quote.lines().stream().map(OrderLine::stockId).toList());
 
             // place 必须独立按 stockId 升序 [stk_a_low, stk_z_high] 加锁（删掉排序会在此必挂）
-            TradeOrder order = instrumentedCheckout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            TradeOrder order = instrumentedCheckout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             assertEquals(List.of(lowStockId, highStockId), lockedStockOrder);
             assertEquals(quote.totalCents(), order.totalCents());
             assertEquals(2, f.get(InventoryItem.class, highStockId).reserved());
@@ -165,7 +168,7 @@ class CheckoutCasesComplexityBehaviorTest {
             f.merchantCases.updatePickupPoint(SELLER, f.key(), new ScalarRequests.PickupPointUpdate(
                     point.id(), point.name(), point.address(), point.contactPhone(), point.businessHours(), false));
             BusinessException disabledAtPlace = assertThrows(BusinessException.class,
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(pointQuote.id())));
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(pointQuote)));
             assertEquals("PICKUP_POINT_DISABLED", disabledAtPlace.code());
             assertEquals(0, f.count(TradeOrder.class));
             assertEquals(0, f.count(StockReservation.class));
@@ -177,14 +180,12 @@ class CheckoutCasesComplexityBehaviorTest {
             assertEquals("总仓自提地址", fallbackQuote.delivery().address());
             assertTrue(fallbackQuote.boundVersions().containsKey("storefront:" + f.merchant.id()));
 
-            // 下单前修改门店地址导致版本漂移 -> 拒绝下单且零预占
+            // 下单前修改门店地址 -> 单事务比价下单以最新权威门店地址为准落单（不采信过期客户端地址）
             f.merchantCases.saveStorefront(SELLER, f.key(),
                     new ScalarRequests.StorefrontSave(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "新自提地址"));
-            BusinessException storefrontDrifted = assertThrows(BusinessException.class,
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(fallbackQuote.id())));
-            assertEquals("CHECKOUT_CHANGED_REPREVIEW", storefrontDrifted.code());
-            assertEquals(0, f.count(TradeOrder.class));
-            assertEquals(0, f.count(StockReservation.class));
+            TradeOrder fallbackOrder = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(fallbackQuote));
+            assertEquals("新自提地址", fallbackOrder.delivery().address());
+            assertEquals(fallbackQuote.totalCents(), fallbackOrder.totalCents());
         }
     }
 
@@ -218,12 +219,12 @@ class CheckoutCasesComplexityBehaviorTest {
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, issued.id())),
                             MarketTestWorld.delivery("SHIP"), null, false));
 
-            TradeOrder placed = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote1.id()));
+            TradeOrder placed = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote1));
             assertEquals(78000L, placed.goodsCents());
-            // 同一报价单已被消费，第二张结算快照下单必须拒绝
+            // 同一报价单已被消费，再次使用该报价单下单必须拒绝
             BusinessException reuseRejected = assertThrows(BusinessException.class,
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote2.id())));
-            assertEquals("CHECKOUT_CHANGED_REPREVIEW", reuseRejected.code());
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote2)));
+            assertEquals("QUOTE_EXPIRED_OR_UNAVAILABLE", reuseRejected.code());
         }
     }
 

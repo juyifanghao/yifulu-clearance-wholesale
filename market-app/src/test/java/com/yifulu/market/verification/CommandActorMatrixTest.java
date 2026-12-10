@@ -148,7 +148,8 @@ class CommandActorMatrixTest {
             assertNotNull(result.get("id"), name);
             witness(req, who, "first", "200", String.join("|", new TreeSet<>(expected.keySet())));
             long receipts = f.count(CommandReceipt.class);
-            assertEquals(before + 1, receipts, name);
+            boolean stateless = "checkout.preview".equals(name);
+            assertEquals(stateless ? before : before + 1, receipts, name);
             assertEquals(result, data(req), name);
             witness(req, who, "replay", "200", "same-data");
             if (outsiderCode != null) {
@@ -268,9 +269,9 @@ class CommandActorMatrixTest {
             s.write(s.staff, "listing.resubmit", new ListingResubmit(id),
                     Map.of("state", "PENDING_REVIEW", "targetId", id), "FORBIDDEN");
             s.write(s.staff, "wholesale.revise",
-                    new WholesaleRevise(id, 0, "Updated offer", "edited", images, delivery, 10, specs),
+                    new WholesaleRevise(id, 3, "Updated offer", "edited", images, delivery, 10, specs),
                     Map.of("title", "Updated offer", "specs", specs), "FORBIDDEN");
-            var priced = s.write(s.staff, "wholesale.reprice", new Reprice(id, 1, 2, 1, tiers),
+            var priced = s.write(s.staff, "wholesale.reprice", new Reprice(id, 4, 2, 1, tiers),
                     Map.of("id", id, "minOrderQty", 2L), "FORBIDDEN");
             assertEquals(f.json.parse("[{\"threshold\":1,\"unitPriceCents\":1200}]"), priced.get("tiers"));
             s.fields(s.staff, "wholesale.reprice", "tiers[].threshold|tiers[].unitPriceCents");
@@ -347,11 +348,13 @@ class CommandActorMatrixTest {
             assertEquals(offer.id(), cartLine.get("listingId"));
             assertEquals("2", cartLine.get("quantity").toString());
             s.fields(BUYER, "cart.batchChange", "items[].listingId|items[].quantity");
-            var q = s.write(BUYER, "checkout.preview",
-                    new Preview(List.of(new Selection(offer.id(), 2, "")), delivery("SHIP")),
+            var previewPayload = new Preview(List.of(new Selection(offer.id(), 2, "")), delivery("SHIP"));
+            var q = s.write(BUYER, "checkout.preview", previewPayload,
                     Map.of("totalCents", 2300, "merchantId", s.shop), null);
-            var o = s.write(BUYER, "order.place", new PlaceOrder((String) q.get("id")),
-                    Map.of("ownerId", BUYER.userId(), "totalCents", 2300), "NOT_FOUND");
+            var o = s.write(BUYER, "order.place",
+                    new PlaceOrder(previewPayload.selections(), previewPayload.delivery(),
+                            ((Number) q.get("totalCents")).longValue()),
+                    Map.of("ownerId", BUYER.userId(), "totalCents", 2300), null);
             String order = (String) o.get("id");
             var line = (Map<?, ?>) ((List<?>) o.get("lines")).get(0);
             assertEquals(offer.id(), line.get("listingId"));
@@ -546,7 +549,7 @@ class CommandActorMatrixTest {
         try (var s = new Scenario()) {
             var f = s.f;
             var offer = f.offer(1, 1, 10);
-            var order = f.checkout.place(BUYER, f.key(), new PlaceOrder(f.previewPickup(offer.id(), 1).id()));
+            var order = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(f.previewPickup(offer.id(), 1)));
             f.paid(order);
             var shipment = f.ship(order, 1);
             String code = f.fulfill.pickupCode(BUYER, shipment.id());
@@ -574,7 +577,8 @@ class CommandActorMatrixTest {
             var buyerLine = (Map<?, ?>) ((List<?>) cancelled.get("lines")).get(0);
             assertEquals(Set.of("lineId", "listingId", "stockId", "contentVersion", "title", "quantity", "goodsCents",
                     "priceBasis", "disclosureSnapshot", "quotationId", "fulfillmentMode"), buyerLine.keySet());
-            assertEquals(f.json.encode(drop.publicDisclosureMap()), buyerLine.get("disclosureSnapshot"));
+            var publishedDrop = f.get(WholesaleOffer.class, drop.id());
+            assertEquals(f.json.encode(publishedDrop.publicDisclosureMap()), buyerLine.get("disclosureSnapshot"));
             s.fields(BUYER, "order.cancel", "lines[].exact-buyer-fields|lines[].disclosureSnapshot.public-wholesale");
             var finance = s.write(FINANCE, "payment.closeUnpaid", new CloseUnpaid(closing.id(), bank.id(), "unpaid"),
                     Map.of("state", "CANCELLED", "ownerId", BUYER.userId()), "FORBIDDEN");

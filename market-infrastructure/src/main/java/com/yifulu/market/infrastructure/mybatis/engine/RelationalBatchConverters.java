@@ -238,7 +238,10 @@ final class RelationalBatchConverters {
     }
 
     static ClearanceLot toClearanceLot(
-            ClearanceLotRow row, List<ClearanceLotAssetRow> assetRows, List<ClearanceLotImageRow> imageRows) {
+            ClearanceLotRow row,
+            List<ClearanceLotAssetRow> assetRows,
+            List<ClearanceLotImageRow> imageRows,
+            ListingRow listingRow) {
         List<ClearanceLot.AssetLine> assets = assetRows.stream()
                 .map(a -> new ClearanceLot.AssetLine(a.assetRef(), a.name(), a.quantity(), a.unit()))
                 .toList();
@@ -248,20 +251,27 @@ final class RelationalBatchConverters {
                 row.disclosurePublicLocation(), images, row.disclosureHandoverTerms(),
                 row.disclosureAfterSalesTerms(), row.disclosurePolicyVersion(),
                 row.disclosureOwnershipDeclaration());
-        return new ClearanceLot(
+        ClearanceLot lot = new ClearanceLot(
                 row.id(), row.version(), row.merchantId(), row.title(), row.categoryCode(),
                 row.saleMode(), assets, row.unitOrLotPriceCents(), row.negotiable(), disclosure,
                 decodeDeliveryMethods(row.supportsShip(), row.supportsPickup()),
                 row.deliveryFeeCents(), toInstant(row.expiresAt()),
                 FulfillmentMode.parse(row.fulfillmentMode()),
                 nonNull(row.supplierId()), nonNull(row.supplierSkuCode()), row.supplierCostCents());
+        if (listingRow == null) {
+            return lot;
+        }
+        return lot.withReviewProjection(
+                listingRow.state(), listingRow.reviewReason(), toInstant(listingRow.publishedAt()),
+                listingRow.stockId());
     }
 
     static WholesaleOffer toWholesaleOffer(
             WholesaleOfferRow row,
             List<WholesaleOfferTierRow> tierRows,
             List<WholesaleOfferImageRow> imageRows,
-            List<WholesaleOfferSpecRow> specRows) {
+            List<WholesaleOfferSpecRow> specRows,
+            ListingRow listingRow) {
         List<WholesaleOffer.Tier> tiers = tierRows.stream()
                 .map(t -> new WholesaleOffer.Tier(t.threshold(), t.unitPriceCents()))
                 .toList();
@@ -270,13 +280,19 @@ final class RelationalBatchConverters {
         for (WholesaleOfferSpecRow spec : specRows) {
             specs.put(spec.specKey(), spec.specValue());
         }
-        return new WholesaleOffer(
+        WholesaleOffer offer = new WholesaleOffer(
                 row.id(), row.version(), row.merchantId(), row.spuId(), row.skuCode(), row.title(),
                 row.categoryCode(), row.unit(), row.minOrderQty(), row.purchaseStep(), tiers,
                 nonNull(row.mixedGroupId()), decodeDeliveryMethods(row.supportsShip(), row.supportsPickup()),
                 row.deliveryFeeCents(), row.description(), images, specs,
                 FulfillmentMode.parse(row.fulfillmentMode()),
                 nonNull(row.supplierId()), nonNull(row.supplierSkuCode()), row.supplierCostCents());
+        if (listingRow == null) {
+            return offer;
+        }
+        return offer.withReviewProjection(
+                listingRow.state(), listingRow.reviewReason(), toInstant(listingRow.publishedAt()),
+                listingRow.stockId());
     }
 
     static InventoryItem toInventoryItem(InventoryItemRow row) {

@@ -393,10 +393,22 @@ describe("httpClient sessionEpoch guard and txRecovery invariants", () => {
         }),
       );
 
+    const placeOrderPayload = {
+      selections: [{ listingId: "off_1", quantity: 1 }],
+      delivery: {
+        method: "SHIP" as const,
+        receiver: "测试买家",
+        phone: "13800000000",
+        address: "测试地址",
+      },
+      fromCart: true,
+      expectedTotalCents: 1300,
+    };
+
     await expect(
       client.command(
         "order.place",
-        { checkoutQuoteId: "quote_1" },
+        placeOrderPayload,
         {
           surface: "buyer",
           idempotencyKey: "tx_order_place_1",
@@ -420,7 +432,7 @@ describe("httpClient sessionEpoch guard and txRecovery invariants", () => {
     // 使用同一幂等键重放并收到服务端明确 COMMITTED 后，自动清除恢复句柄
     const committed = await client.command<"order.place", { id: string }>(
       "order.place",
-      { checkoutQuoteId: "quote_1" },
+      placeOrderPayload,
       {
         surface: "buyer",
         idempotencyKey: "tx_order_place_1",

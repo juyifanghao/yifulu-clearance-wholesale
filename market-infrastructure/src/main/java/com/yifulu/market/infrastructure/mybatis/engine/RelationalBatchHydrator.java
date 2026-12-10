@@ -355,9 +355,13 @@ final class RelationalBatchHydrator {
                 batch.selectClearanceLotAssetsByLotIds(foundIds), ClearanceLotAssetRow::lotId);
         Map<String, List<ClearanceLotImageRow>> images = groupBy(
                 batch.selectClearanceLotImagesByLotIds(foundIds), ClearanceLotImageRow::lotId);
+        Map<String, ListingRow> listings = indexListingsById(batch.selectListingsByIds(foundIds));
         for (ClearanceLotRow row : rows) {
             sink.put(row.id(), RelationalBatchConverters.toClearanceLot(
-                    row, assets.getOrDefault(row.id(), List.of()), images.getOrDefault(row.id(), List.of())));
+                    row,
+                    assets.getOrDefault(row.id(), List.of()),
+                    images.getOrDefault(row.id(), List.of()),
+                    listings.get(row.id())));
         }
     }
 
@@ -374,13 +378,23 @@ final class RelationalBatchHydrator {
                 batch.selectWholesaleOfferImagesByOfferIds(foundIds), WholesaleOfferImageRow::offerId);
         Map<String, List<WholesaleOfferSpecRow>> specs = groupBy(
                 batch.selectWholesaleOfferSpecsByOfferIds(foundIds), WholesaleOfferSpecRow::offerId);
+        Map<String, ListingRow> listings = indexListingsById(batch.selectListingsByIds(foundIds));
         for (WholesaleOfferRow row : rows) {
             sink.put(row.id(), RelationalBatchConverters.toWholesaleOffer(
                     row,
                     tiers.getOrDefault(row.id(), List.of()),
                     images.getOrDefault(row.id(), List.of()),
-                    specs.getOrDefault(row.id(), List.of())));
+                    specs.getOrDefault(row.id(), List.of()),
+                    listings.get(row.id())));
         }
+    }
+
+    private static Map<String, ListingRow> indexListingsById(List<ListingRow> rows) {
+        var map = new HashMap<String, ListingRow>(rows.size());
+        for (ListingRow row : rows) {
+            map.put(row.id(), row);
+        }
+        return map;
     }
 
     private void loadCategories(

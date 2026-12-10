@@ -133,7 +133,11 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 lot.fulfillmentMode(),
                 lot.supplierId(),
                 lot.supplierSkuCode(),
-                lot.supplierCostCents());
+                lot.supplierCostCents(),
+                lot.state(),
+                lot.reviewReason(),
+                UtcDateTimeCodec.truncateToMillis(lot.publishedAt()),
+                lot.stockId());
     }
 
     private ClearanceLot hydrate(ClearanceLotRow row) {

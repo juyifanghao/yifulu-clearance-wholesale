@@ -168,7 +168,7 @@ class AfterSalesPoolAvailabilityTest {
                     List.of(new WholesaleOffer.Tier(1, 1000)), "", Set.of(DeliveryMethod.PICKUP, DeliveryMethod.SHIP),
                     0, "说明", List.of(f.proof(SELLER, "PRODUCT").id()), 20));
             f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(pkOffer.id(), pkOffer.version(), true, "ok"));
-            var pkOrd = f.checkout.place(BUYER, f.key(), new PlaceOrder(f.previewPickup(pkOffer.id(), 4).id()));
+            var pkOrd = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(f.previewPickup(pkOffer.id(), 4)));
             f.paid(pkOrd);
             String pkLine = pkOrd.lines().get(0).lineId();
             f.fulfill.ship(SELLER, f.key(), new Ship(pkOrd.id(), Map.of(pkLine, 2), "", "", "一号仓",
@@ -187,7 +187,7 @@ class AfterSalesPoolAvailabilityTest {
             var qAcc = f.quotations.acceptQuote(BUYER, f.key(), new QuoteId(qIss.id()));
             var ndPrev = f.checkout.preview(BUYER, f.key(),
                     new Preview(List.of(new Selection(lot.id(), 3, qAcc.id())), MarketTestWorld.delivery("PICKUP")));
-            var ndOrd = f.checkout.place(BUYER, f.key(), new PlaceOrder(ndPrev.id()));
+            var ndOrd = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(ndPrev));
             f.paid(ndOrd);
             String ndLine = ndOrd.lines().get(0).lineId();
             f.after.open(BUYER, f.key(), new AfterSalesOpen(ndOrd.id(), "REFUND_ONLY", Map.of(ndLine, 1), false,

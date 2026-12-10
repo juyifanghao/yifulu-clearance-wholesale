@@ -5,7 +5,6 @@ import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.Repository;
@@ -70,12 +69,10 @@ final class ClearanceListingFlow {
                             command.supplierSkuCode(),
                             command.supplierCostCents());
                     claimClearancePhysicalAssets(tx, lot);
-                    tx.save(lot, -1);
                     tx.save(
                             new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
                             -1);
-                    ListingLifecycleCases.saveInitialPendingListing(
-                            tx, lot.id(), lot.merchantId(), MarketScene.CLEARANCE, lot.version());
+                    tx.save(lot, -1);
                     eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, lot);
                     return lot;
                 });
@@ -97,14 +94,13 @@ final class ClearanceListingFlow {
                     runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                 },
                 tx -> {
-                    // 1. 按库存 -> 挂牌 -> 清仓批次顺序加锁，校验版本、已下架、无预占且整批未售出
+                    // 1. 按库存 -> 清仓批次顺序加锁，校验版本、未上架、无预占且整批未售出
                     runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
-                    var listingPeek = tx.get(Listing.class, command.lotId());
-                    var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-                    var listing = tx.getForUpdate(Listing.class, command.lotId());
+                    var lotPeek = tx.get(ClearanceLot.class, command.lotId());
+                    var stock = tx.getForUpdate(InventoryItem.class, lotPeek.stockId());
                     var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
-                    validateClearanceRevision(tx, actor, listing, stock, old, command);
-                    // 2. 解析履约归属与代发供应商，落库新版批次并重置挂牌为待审核
+                    validateClearanceRevision(tx, actor, stock, old, command);
+                    // 2. 解析履约归属与代发供应商，落库新版批次并直接切回待审核态
                     var fulfillment = ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
                             tx,
                             old.merchantId(),
@@ -116,14 +112,8 @@ final class ClearanceListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents());
-                    var next = new ClearanceLot(
-                            old.id(),
-                            old.version() + 1,
-                            old.merchantId(),
+                    var next = old.revise(
                             command.title(),
-                            old.category(),
-                            old.saleMode(),
-                            old.assets(),
                             command.priceCents(),
                             command.negotiable(),
                             command.disclosure(),
@@ -135,7 +125,6 @@ final class ClearanceListingFlow {
                             fulfillment.supplierSkuCode(),
                             fulfillment.supplierCostCents());
                     tx.save(next, old.version());
-                    ListingLifecycleCases.savePendingReviewListing(tx, listing, next.version(), "修订披露和价格，须重新审核");
                     eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_REVISED, next);
                     return next;
                 });
@@ -169,17 +158,15 @@ final class ClearanceListingFlow {
     private void validateClearanceRevision(
             Repository tx,
             Actor actor,
-            Listing listing,
             InventoryItem stock,
             ClearanceLot old,
             Commands.ClearanceRevise command) {
-        ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.CLEARANCE);
         require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
         var merchant = tx.get(Merchant.class, old.merchantId());
         merchant.sell(old.category());
         runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         runtime.validation().requireCategory(tx, old.category(), MarketScene.CLEARANCE.name());
-        require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
+        require(!old.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
         require(stock.reserved() == 0, CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
         require(!old.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
         require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);

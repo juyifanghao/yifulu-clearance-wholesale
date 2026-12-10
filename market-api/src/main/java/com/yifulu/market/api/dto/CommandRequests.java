@@ -50,6 +50,9 @@ public final class CommandRequests {
     public record PreviewRequestDTO(List<Selection> selections, Delivery delivery, String pickupPointId,
             Boolean fromCart) {}
 
+    public record PlaceOrderRequestDTO(List<Selection> selections, Delivery delivery, String pickupPointId,
+            Boolean fromCart, long expectedTotalCents) {}
+
     public record AssetLine(String assetRef, String name, int quantity, String unit) {}
 
     public record Disclosure(String condition, String defects, Integer manufactureYear, String publicLocation,

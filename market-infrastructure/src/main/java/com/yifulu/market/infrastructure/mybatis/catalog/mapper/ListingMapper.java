@@ -19,6 +19,16 @@ public interface ListingMapper {
             """)
     ListingRow selectById(@Param("id") String id);
 
+    @Select("""
+            SELECT id, version, merchant_id, scene, target_id, stock_id, spu_id,
+                   category_code, title, min_price_cents, content_version, state,
+                   review_reason, published_at
+            FROM listing
+            WHERE id = #{id}
+            FOR UPDATE
+            """)
+    ListingRow selectByIdForUpdate(@Param("id") String id);
+
     @Insert("""
             INSERT INTO listing (
                 id, version, merchant_id, scene, target_id, stock_id, spu_id,
@@ -91,6 +101,35 @@ public interface ListingMapper {
             @Param("reviewReason") String reviewReason,
             @Param("publishedAt") LocalDateTime publishedAt,
             @Param("expectedVersion") long expectedVersion);
+
+    /** 过渡期同步商品审核/上架状态至 listing 索引表（以 ClearanceLot/WholesaleOffer 乐观锁为准，待 Phase C 删表）。 */
+    @Update("""
+            UPDATE listing
+            SET stock_id = #{stockId},
+                spu_id = #{spuId},
+                category_code = #{categoryCode},
+                title = #{title},
+                min_price_cents = #{minPriceCents},
+                content_version = #{contentVersion},
+                state = #{state},
+                review_reason = #{reviewReason},
+                published_at = #{publishedAt},
+                version = #{version},
+                updated_at = CURRENT_TIMESTAMP(3)
+            WHERE id = #{id}
+            """)
+    int updateListingProjectionById(
+            @Param("id") String id,
+            @Param("stockId") String stockId,
+            @Param("spuId") String spuId,
+            @Param("categoryCode") String categoryCode,
+            @Param("title") String title,
+            @Param("minPriceCents") long minPriceCents,
+            @Param("contentVersion") long contentVersion,
+            @Param("state") String state,
+            @Param("reviewReason") String reviewReason,
+            @Param("publishedAt") LocalDateTime publishedAt,
+            @Param("version") long version);
 
     /** 商家视角按状态与可选场景分页，命中 ix_listing_merchant_state。 */
     @Select("""

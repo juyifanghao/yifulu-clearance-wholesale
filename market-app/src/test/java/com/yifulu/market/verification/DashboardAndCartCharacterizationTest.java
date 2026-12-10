@@ -253,12 +253,11 @@ class DashboardAndCartCharacterizationTest {
             var offerDisabledCat = new WholesaleOffer(
                     "off_cat_dis", 0, shop, "spu-cat-dis", "sku-cat-dis", "禁用类目品", "CAT_TMP", "件", 1, 1,
                     List.of(new WholesaleOffer.Tier(1, 900)), "", Set.of(DeliveryMethod.SHIP), 0, "desc",
-                    List.of(imgId), Map.of());
+                    List.of(imgId), Map.of(), FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                    "PUBLISHED", "ok", f.time.instant(), "off_cat_dis");
             f.db.transact(tx -> {
                 tx.save(offerDisabledCat, -1);
                 tx.save(new InventoryItem(offerDisabledCat.id(), 0, shop, 10, 0, 0, true), -1);
-                tx.save(new Listing(offerDisabledCat.id(), 0, shop, "WHOLESALE", offerDisabledCat.id(), 0, "PUBLISHED",
-                        "ok", f.time.instant()), -1);
                 return null;
             });
 

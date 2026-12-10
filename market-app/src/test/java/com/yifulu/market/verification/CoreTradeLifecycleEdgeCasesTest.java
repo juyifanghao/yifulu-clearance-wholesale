@@ -84,10 +84,10 @@ class CoreTradeLifecycleEdgeCasesTest {
 
             var preview = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(quoteLot.id(), 2, qId)), delivery("SHIP")));
-            f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(preview.id()));
+            f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preview));
             assertEquals("CONSUMED", f.get(Quotation.class, qId).state());
-            assertBizError("CHECKOUT_CHANGED_REPREVIEW",
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(preview.id())));
+            assertBizError("QUOTE_EXPIRED_OR_UNAVAILABLE",
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preview)));
 
             // Viewing appointment never locks stock; expired clearance lot not purchasable
             var takeAll = f.lot("TAKE_ALL", 5);
@@ -125,11 +125,11 @@ class CoreTradeLifecycleEdgeCasesTest {
                     List.of(new Commands.Selection(freshLot.id(), 1, ""), new Commands.Selection(tiered.id(), 1, "")),
                     delivery("SHIP"))));
 
-            // Suspension & reprice invalidate previously generated checkout quotes
+            // Suspension rejects checkout place with LISTING_NOT_PUBLISHED
             var qSuspend = f.preview(BUYER, tiered.id(), 1);
             f.listings.suspendListing(SELLER, f.key(), new ScalarRequests.ListingSuspend(tiered.id(), "下架调整"));
-            assertBizError("CHECKOUT_CHANGED_REPREVIEW",
-                    () -> f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(qSuspend.id())));
+            assertBizError("LISTING_NOT_PUBLISHED",
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(qSuspend)));
         }
     }
 
@@ -254,7 +254,7 @@ class CoreTradeLifecycleEdgeCasesTest {
 
             f.cart.cart(delActor, f.key(), new ScalarRequests.CartChange(stdOffer.id(), 4, -1));
             var delOrder = f.checkout.place(delActor, f.key(),
-                    new ScalarRequests.PlaceOrder(f.preview(delActor, stdOffer.id(), 4).id()));
+                    Commands.PlaceOrder.fromQuote(f.preview(delActor, stdOffer.id(), 4)));
             var pendingDelRes = api.command("identity.deleteAccount", delReg.token(), f.key(),
                     Map.of("confirmation", "DELETE"));
             assertEquals(409, pendingDelRes.status());

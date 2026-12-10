@@ -669,7 +669,7 @@ class WechatCryptoAndGatewayContractTest {
             var q = f.checkout.preview(abnBuyer, f.key(), new Commands.Preview(
                     List.of(new Commands.Selection(offer.id(), 2, "")),
                     new Delivery("SHIP", "收货人", "13800138000", "测试地址")));
-            var ord2 = f.checkout.place(abnBuyer, f.key(), new ScalarRequests.PlaceOrder(q.id()));
+            var ord2 = f.checkout.place(abnBuyer, f.key(), Commands.PlaceOrder.fromQuote(q));
             var p2 = wxPay.create(abnBuyer, f.key(), new ScalarRequests.PaymentCreate(ord2.id(), "WECHAT"));
             port.fact = new WechatPayPort.PaymentFact(p2.merchantId(), p2.payeeRef(),
                     f.s.security.hash(p2.id()).substring(0, 32), "WXTX_ABN_01", "openid-abn",

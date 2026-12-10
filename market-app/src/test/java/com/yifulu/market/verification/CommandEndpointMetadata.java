@@ -59,7 +59,8 @@ public final class CommandEndpointMetadata {
             CommandRequests.WholesaleCreateRequestDTO.class, Commands.WholesaleCreate.class,
             CommandRequests.WholesaleReviseRequestDTO.class, Commands.WholesaleRevise.class,
             CommandRequests.RepriceRequestDTO.class, Commands.Reprice.class,
-            CommandRequests.PreviewRequestDTO.class, Commands.Preview.class);
+            CommandRequests.PreviewRequestDTO.class, Commands.Preview.class,
+            CommandRequests.PlaceOrderRequestDTO.class, Commands.PlaceOrder.class);
 
     private static final Map<String, String> HISTORICAL_PUBLISHED_NAME_ALIASES = Map.of(
             "merchant.suspend", "MerchantSuspend",

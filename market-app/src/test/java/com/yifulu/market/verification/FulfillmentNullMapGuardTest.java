@@ -128,7 +128,7 @@ class FulfillmentNullMapGuardTest {
 
             // Shipment.handover self-defends against null / empty / null key / null value
             var pickupQuote = f.previewPickup(offer.id(), 2);
-            var pickupOrder = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(pickupQuote.id()));
+            var pickupOrder = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(pickupQuote));
             f.paid(pickupOrder);
             String pickupLine = pickupOrder.lines().get(0).lineId();
             var pickupShipment = f.ship(pickupOrder, 2);
@@ -281,7 +281,7 @@ class FulfillmentNullMapGuardTest {
 
             // Normal pickup prepare + handover flow remains green
             var pickupQuote = f.previewPickup(offer.id(), 2);
-            var pickupOrder = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(pickupQuote.id()));
+            var pickupOrder = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(pickupQuote));
             f.paid(pickupOrder);
             String pickupLine = pickupOrder.lines().get(0).lineId();
             var prepared = postRawCommand(router, "shipment.create", f.key(), sellerToken,

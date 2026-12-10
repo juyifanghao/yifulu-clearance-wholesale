@@ -6,7 +6,6 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.shared.Repository;
@@ -249,7 +248,7 @@ public final class CatalogQueryService {
                 detailHydrator.prefetchCatalogPage(pageFacts, batchIds);
                 for (int index = 0; index < batchIds.size(); index++) {
                     String id = batchIds.get(index);
-                    var view = detailHydrator.publicView(pageFacts, pageFacts.get(Listing.class, id));
+                    var view = detailHydrator.publicView(pageFacts, id);
                     if (view == null) {
                         continue;
                     }

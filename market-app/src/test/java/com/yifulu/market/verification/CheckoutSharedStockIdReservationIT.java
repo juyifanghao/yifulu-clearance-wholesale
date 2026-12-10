@@ -2,7 +2,6 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -41,7 +40,7 @@ class CheckoutSharedStockIdReservationIT {
                             new Commands.Selection(cancelPair.listingA(), 2, ""),
                             new Commands.Selection(cancelPair.listingB(), 3, "")),
                     MarketTestWorld.delivery("SHIP"), null, false));
-            TradeOrder oCancel = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(qCancel.id()));
+            TradeOrder oCancel = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(qCancel));
             assertEquals(Map.of(cancelPair.stockId(), 5), f.get(StockReservation.class, oCancel.id()).quantities());
             assertEquals(5, f.get(InventoryItem.class, cancelPair.stockId()).reserved());
             f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(oCancel.id()));
@@ -79,7 +78,7 @@ class CheckoutSharedStockIdReservationIT {
                 var r1 = pool.submit(() -> {
                     barrier.await(10, TimeUnit.SECONDS);
                     try {
-                        return f.checkout.place(BUYER, key1, new ScalarRequests.PlaceOrder(qBuyer.id())).id();
+                        return f.checkout.place(BUYER, key1, Commands.PlaceOrder.fromQuote(qBuyer)).id();
                     } catch (BusinessException ex) {
                         return "ERR:" + ex.code();
                     }
@@ -87,7 +86,7 @@ class CheckoutSharedStockIdReservationIT {
                 var r2 = pool.submit(() -> {
                     barrier.await(10, TimeUnit.SECONDS);
                     try {
-                        return f.checkout.place(OTHER, key2, new ScalarRequests.PlaceOrder(qOther.id())).id();
+                        return f.checkout.place(OTHER, key2, Commands.PlaceOrder.fromQuote(qOther)).id();
                     } catch (BusinessException ex) {
                         return "ERR:" + ex.code();
                     }
@@ -123,24 +122,20 @@ class CheckoutSharedStockIdReservationIT {
                 offerAId, 0, f.merchant.id(), "spu-it-a-" + stockId, "SKU-IT-A-" + stockId, "IT共享A",
                 "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
                 Set.of(DeliveryMethod.SHIP), 200, "说明A", List.of(img), Map.of(),
-                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                "PUBLISHED", "通过", f.time.instant(), stockId);
         var offerB = new WholesaleOffer(
                 offerBId, 0, f.merchant.id(), "spu-it-b-" + stockId, "SKU-IT-B-" + stockId, "IT共享B",
                 "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
                 Set.of(DeliveryMethod.SHIP), 300, "说明B", List.of(img), Map.of(),
-                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
-        String listingA = "lst_a_" + stockId;
-        String listingB = "lst_b_" + stockId;
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
+                "PUBLISHED", "通过", f.time.instant(), stockId);
         f.db.transact(tx -> {
+            tx.save(new InventoryItem(stockId, 0, f.merchant.id(), onHand, 0, 0, true), -1);
             tx.save(offerA, -1);
             tx.save(offerB, -1);
-            tx.save(new InventoryItem(stockId, 0, f.merchant.id(), onHand, 0, 0, true), -1);
-            tx.save(new Listing(listingA, 0, f.merchant.id(), "WHOLESALE", offerA.id(), offerA.version(),
-                    "PUBLISHED", "通过", f.time.instant(), stockId), -1);
-            tx.save(new Listing(listingB, 0, f.merchant.id(), "WHOLESALE", offerB.id(), offerB.version(),
-                    "PUBLISHED", "通过", f.time.instant(), stockId), -1);
             return null;
         });
-        return new Pair(stockId, listingA, listingB);
+        return new Pair(stockId, offerAId, offerBId);
     }
 }

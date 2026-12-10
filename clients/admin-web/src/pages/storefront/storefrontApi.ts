@@ -299,10 +299,13 @@ export const storefrontApi = {
     );
   },
 
-  placeOrder(checkoutQuoteId: string, idempotencyKey?: string): Promise<BuyerOrder> {
+  placeOrder(
+    payload: CommandPayloads["order.place"],
+    idempotencyKey?: string,
+  ): Promise<BuyerOrder> {
     return runCommand<"order.place", BuyerOrder>(
       "order.place",
-      { checkoutQuoteId },
+      payload,
       idempotencyKey,
     );
   },

@@ -1,6 +1,7 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.cases.Commands.PlaceOrder;
 import com.yifulu.market.cases.Commands.WholesaleCreate;
 import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.WechatPaymentCases;
@@ -113,7 +114,7 @@ class StateMachineTimeoutGapsTest {
             var offer = f.offer(1, 1, 10);
             String stockId = f.get(Listing.class, offer.id()).stockId();
 
-            var order = f.checkout.place(wxBuyer, f.key(), new PlaceOrder(f.preview(wxBuyer, offer.id(), 2).id()));
+            var order = f.checkout.place(wxBuyer, f.key(), PlaceOrder.fromQuote(f.preview(wxBuyer, offer.id(), 2)));
             var pay = payCases.create(wxBuyer, f.key(), new PaymentCreate(order.id(), "WECHAT"));
             wxCases.prepare(wxBuyer, pay.id());
             String openId = f.get(PaymentOrder.class, pay.id()).payerOpenId();
@@ -274,7 +275,7 @@ class StateMachineTimeoutGapsTest {
                     new ListingReview(pickupOffer.id(), pickupOffer.version(), true, "通过"));
 
             // Scenario A: Zero-handover READY pickup expires -> CANCELLED, pickupHash cleared, order.shipped released
-            var ordZero = f.checkout.place(BUYER, f.key(), new PlaceOrder(f.previewPickup(pickupOffer.id(), 4).id()));
+            var ordZero = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(f.previewPickup(pickupOffer.id(), 4)));
             f.paid(ordZero);
             String lineZero = ordZero.lines().get(0).lineId();
             Instant expZero = f.time.instant().plus(Duration.ofDays(3));
@@ -314,7 +315,7 @@ class StateMachineTimeoutGapsTest {
             // Scenario B: Partial-handover READY pickup expires -> RECEIVED preserving handed-over count,
             // releasing only the unpicked remainder from order.shipped
             var ordPartial = f.checkout.place(BUYER, f.key(),
-                    new PlaceOrder(f.previewPickup(pickupOffer.id(), 4).id()));
+                    PlaceOrder.fromQuote(f.previewPickup(pickupOffer.id(), 4)));
             f.paid(ordPartial);
             String linePartial = ordPartial.lines().get(0).lineId();
             Instant expPartial = f.time.instant().plus(Duration.ofDays(3));
@@ -348,7 +349,7 @@ class StateMachineTimeoutGapsTest {
             assertEquals(3, updatedOrdPartial.shippableQuantity(linePartial));
 
             // Scenario C: Active after-sales case blocks READY auto-expire until resolved
-            var ordHeld = f.checkout.place(BUYER, f.key(), new PlaceOrder(f.previewPickup(pickupOffer.id(), 2).id()));
+            var ordHeld = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(f.previewPickup(pickupOffer.id(), 2)));
             f.paid(ordHeld);
             String lineHeld = ordHeld.lines().get(0).lineId();
             Instant expHeld = f.time.instant().plus(Duration.ofDays(2));

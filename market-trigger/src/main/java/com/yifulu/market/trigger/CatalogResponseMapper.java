@@ -59,7 +59,11 @@ final class CatalogResponseMapper {
                 value.fulfillmentMode() == null ? null : value.fulfillmentMode().name(),
                 value.supplierId(),
                 value.supplierSkuCode(),
-                value.supplierCostCents());
+                value.supplierCostCents(),
+                value.state(),
+                value.reviewReason(),
+                value.publishedAt(),
+                value.stockId());
     }
 
     static CommandResponses.AssetLine from(AssetLine value) {
@@ -159,7 +163,11 @@ final class CatalogResponseMapper {
                 value.fulfillmentMode() == null ? null : value.fulfillmentMode().name(),
                 value.supplierId(),
                 value.supplierSkuCode(),
-                value.supplierCostCents());
+                value.supplierCostCents(),
+                value.state(),
+                value.reviewReason(),
+                value.publishedAt(),
+                value.stockId());
     }
 
     static CommandResponses.Tier from(Tier value) {

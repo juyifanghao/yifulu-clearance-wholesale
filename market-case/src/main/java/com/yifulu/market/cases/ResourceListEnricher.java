@@ -264,19 +264,17 @@ final class ResourceListEnricher {
             lotIds.add(quotation.lotId());
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
-        var listings = tx.findAll(Listing.class, lotIds);
         Instant now = runtime.now();
         boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
         var enriched = new ArrayList<Object>(quotes.size());
         for (var quotation : quotes) {
             var row = recordToMap(quotation);
             var lot = lots.get(quotation.lotId());
-            var listing = listings.get(quotation.lotId());
             var validity = quotation.validity(
                     lot != null,
                     lot != null ? lot.version() : -1L,
                     lot != null ? lot.expiresAt() : null,
-                    listing != null && listing.stateEnum() == ListingState.PUBLISHED,
+                    lot != null && lot.isPublished(),
                     now);
             String unit = lot != null && !lot.assets().isEmpty()
                     ? (lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL ? "批" : lot.assets().get(0).unit())

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -17,7 +16,6 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -194,23 +192,20 @@ class WholesaleOfferAndCartB04Test {
                 inactiveShop, 0L, "s2", "暂停店", "q2", Set.of("GENERAL"), Map.of(),
                 "SUSPENDED", "paused", "p2", false, SellerType.MERCHANT));
 
-        var validOffer = sampleOffer("lst_ok", activeShop, 2, 1, "", Set.of(DeliveryMethod.SHIP));
-        var unpubOffer = sampleOffer("lst_unpub", activeShop, 2, 1, "", Set.of(DeliveryMethod.SHIP));
-        var inactiveOffer = sampleOffer("lst_inactive", inactiveShop, 2, 1, "", Set.of(DeliveryMethod.SHIP));
+        var validOffer = sampleOffer("lst_ok", activeShop, 2, 1, "", Set.of(DeliveryMethod.SHIP))
+                .withReviewProjection("PUBLISHED", "ok", NOW, "lst_ok");
+        var unpubOffer = sampleOffer("lst_unpub", activeShop, 2, 1, "", Set.of(DeliveryMethod.SHIP))
+                .withReviewProjection("SUSPENDED", "off", NOW, "lst_unpub");
+        var inactiveOffer = sampleOffer("lst_inactive", inactiveShop, 2, 1, "", Set.of(DeliveryMethod.SHIP))
+                .withReviewProjection("PUBLISHED", "ok", NOW, "lst_inactive");
         repo.put(validOffer);
         repo.put(new InventoryItem(validOffer.id(), 0L, activeShop, 20, 0, 0, true, 0));
-        repo.put(new Listing(validOffer.id(), 0L, activeShop, MarketScene.WHOLESALE.name(),
-                validOffer.id(), 0L, "PUBLISHED", "ok", NOW));
 
         repo.put(unpubOffer);
         repo.put(new InventoryItem(unpubOffer.id(), 0L, activeShop, 20, 0, 0, true, 0));
-        repo.put(new Listing(unpubOffer.id(), 0L, activeShop, MarketScene.WHOLESALE.name(),
-                unpubOffer.id(), 0L, "SUSPENDED", "off", NOW));
 
         repo.put(inactiveOffer);
         repo.put(new InventoryItem(inactiveOffer.id(), 0L, inactiveShop, 20, 0, 0, true, 0));
-        repo.put(new Listing(inactiveOffer.id(), 0L, inactiveShop, MarketScene.WHOLESALE.name(),
-                inactiveOffer.id(), 0L, "PUBLISHED", "ok", NOW));
 
         var projector = new CartViewProjector(stubRuntime(repo));
         var cart = new Cart("buyer_1", 0L, "buyer_1", List.of(
@@ -241,16 +236,17 @@ class WholesaleOfferAndCartB04Test {
                 shop, 0L, "s1", "配送测试店", "q1", Set.of("GENERAL"), Map.of(),
                 "ACTIVE", "ok", "p1", false, SellerType.MERCHANT));
 
-        var shipOnly = sampleOffer("lst_ship", shop, 1, 1, "", Set.of(DeliveryMethod.SHIP));
-        var pickupOnly = sampleOffer("lst_pickup", shop, 1, 1, "", Set.of(DeliveryMethod.PICKUP));
+        var shipOnly = sampleOffer("lst_ship", shop, 1, 1, "", Set.of(DeliveryMethod.SHIP))
+                .withReviewProjection("PUBLISHED", "ok", NOW, "lst_ship");
+        var pickupOnly = sampleOffer("lst_pickup", shop, 1, 1, "", Set.of(DeliveryMethod.PICKUP))
+                .withReviewProjection("PUBLISHED", "ok", NOW, "lst_pickup");
         var bothMethods = sampleOffer(
-                "lst_both", shop, 1, 1, "", Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP));
+                "lst_both", shop, 1, 1, "", Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP))
+                .withReviewProjection("PUBLISHED", "ok", NOW, "lst_both");
 
         for (var offer : List.of(shipOnly, pickupOnly, bothMethods)) {
             repo.put(offer);
             repo.put(new InventoryItem(offer.id(), 0L, shop, 30, 0, 0, true, 0));
-            repo.put(new Listing(offer.id(), 0L, shop, MarketScene.WHOLESALE.name(),
-                    offer.id(), 0L, "PUBLISHED", "ok", NOW));
         }
 
         var projector = new CartViewProjector(stubRuntime(repo));

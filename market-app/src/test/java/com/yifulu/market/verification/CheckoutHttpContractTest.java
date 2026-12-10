@@ -17,7 +17,8 @@ class CheckoutHttpContractTest {
                     MarketTestWorld.delivery("SHIP"));
             var quote = executeTwice(fixture, router, buyer.token(), "checkout.preview", preview);
             var order = executeTwice(fixture, router, buyer.token(), "order.place",
-                    new ScalarRequests.PlaceOrder((String) quote.get("id")));
+                    new Commands.PlaceOrder(preview.selections(), preview.delivery(), preview.pickupPointId(),
+                            preview.fromCart(), ((Number) quote.get("totalCents")).longValue()));
             assertEquals(quote.get("totalCents"), order.get("totalCents"));
             assertEquals(1, fixture.count(TradeOrder.class));
         }

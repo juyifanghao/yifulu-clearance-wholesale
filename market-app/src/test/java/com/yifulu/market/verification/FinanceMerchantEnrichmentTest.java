@@ -258,7 +258,7 @@ class FinanceMerchantEnrichmentTest {
                 new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "审核通过"));
 
         var order = f.checkout.place(buyer, f.key(),
-                new ScalarRequests.PlaceOrder(f.preview(buyer, offer.id(), 2).id()));
+                Commands.PlaceOrder.fromQuote(f.preview(buyer, offer.id(), 2)));
         var paid = f.paid(order);
         String invoiceId = null;
         if (createInvoice) {
@@ -276,7 +276,7 @@ class FinanceMerchantEnrichmentTest {
         String voucherId = null;
         if (createInvoice) {
             var bankOrder = f.checkout.place(buyer, f.key(),
-                    new ScalarRequests.PlaceOrder(f.preview(buyer, offer.id(), 1).id()));
+                    Commands.PlaceOrder.fromQuote(f.preview(buyer, offer.id(), 1)));
             var bankPay = f.pay.create(buyer, f.key(), new ScalarRequests.PaymentCreate(bankOrder.id(), "BANK"));
             var voucher = f.pay.voucher(buyer, f.key(), new ScalarRequests.VoucherSubmit(
                     bankPay.id(), List.of(f.proof(buyer, "PAYMENT").id()), label + " 转账附言"));

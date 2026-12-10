@@ -147,7 +147,7 @@ class Phase2Pr01ConcurrencyIT {
                         Future<HttpOutcome> placeFuture = executor.submit(() -> {
                             barrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, buyerAuth.token(), "order.place",
-                                    new ScalarRequests.PlaceOrder(quote.id()));
+                                    Commands.PlaceOrder.fromQuote(quote));
                         });
                         Future<HttpOutcome> suspendFuture = executor.submit(() -> {
                             barrier.await(10, TimeUnit.SECONDS);
@@ -183,14 +183,15 @@ class Phase2Pr01ConcurrencyIT {
                                         "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
                                         Set.of(DeliveryMethod.SHIP), 0, "desc", List.of(prodImg.id()), 10),
                                 WholesaleOffer.class);
-                        invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new ScalarRequests.ListingReview(reprOffer.id(), reprOffer.version(), true, "通过"));
+                        Listing reviewedOffer = invokeAs(rt, reviewerAuth.token(), "listing.review",
+                                new ScalarRequests.ListingReview(reprOffer.id(), reprOffer.version(), true, "通过"),
+                                Listing.class);
 
                         CyclicBarrier reprBarrier = new CyclicBarrier(2);
                         Future<HttpOutcome> reprFuture = executor.submit(() -> {
                             reprBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, sellerAuth.token(), "wholesale.reprice",
-                                    new Commands.Reprice(reprOffer.id(), reprOffer.version(), 2, 1,
+                                    new Commands.Reprice(reprOffer.id(), reviewedOffer.version(), 2, 1,
                                             List.of(new WholesaleOffer.Tier(1, 950))));
                         });
                         Future<HttpOutcome> suspFuture = executor.submit(() -> {
@@ -200,9 +201,12 @@ class Phase2Pr01ConcurrencyIT {
                         });
                         HttpOutcome reprOut = reprFuture.get(20, TimeUnit.SECONDS);
                         HttpOutcome suspOut = suspFuture.get(20, TimeUnit.SECONDS);
-                        assertEquals(200, reprOut.status(), reprOut.body());
-                        assertTrue(suspOut.status() == 200 || "INVALID_LISTING_STATE".equals(suspOut.code()),
-                                "Unexpected suspend outcome: " + suspOut);
+                        boolean repriceWon = reprOut.status() == 200
+                                && "INVALID_LISTING_STATE".equals(suspOut.code());
+                        boolean suspendWon = suspOut.status() == 200
+                                && "VERSION_CONFLICT".equals(reprOut.code());
+                        assertTrue(repriceWon || suspendWon,
+                                "Unexpected reprice vs suspend outcome: reprice=" + reprOut + ", suspend=" + suspOut);
                     }
 
                     // 2. Heterogeneous SPU/state multi-SKU order.place vs suspendMerchant across 6 rounds
@@ -236,7 +240,7 @@ class Phase2Pr01ConcurrencyIT {
                         Future<HttpOutcome> multiPlace = executor.submit(() -> {
                             merBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, buyerAuth.token(), "order.place",
-                                    new ScalarRequests.PlaceOrder(multiQuote.id()));
+                                    Commands.PlaceOrder.fromQuote(multiQuote));
                         });
                         Future<HttpOutcome> merSuspend = executor.submit(() -> {
                             merBarrier.await(10, TimeUnit.SECONDS);

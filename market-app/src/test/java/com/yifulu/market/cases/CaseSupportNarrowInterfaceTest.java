@@ -301,9 +301,12 @@ class CaseSupportNarrowInterfaceTest {
                 FulfillmentMode.COMPANY_WAREHOUSE,
                 "",
                 "",
-                null);
-        var listing = new Listing(
-                "lot-1", 0, "merchant-1", "CLEARANCE", "lot-1", 0, "PUBLISHED", "ok", FIXED_NOW, "stock-1");
+                null,
+                "PUBLISHED",
+                "ok",
+                FIXED_NOW,
+                "stock-1");
+        var listing = lot.toListing();
         var merchant = new Merchant(
                 "merchant-1",
                 0,

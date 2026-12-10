@@ -61,7 +61,7 @@ class SpecialRouteContractTest {
     private TradeOrder order(User buyer, String listing, String method) {
         var quote = f.checkout.preview(buyer.actor(), f.key(),
                 new Commands.Preview(List.of(new Commands.Selection(listing, 1, "")), delivery(method)));
-        return f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+        return f.checkout.place(buyer.actor(), f.key(), Commands.PlaceOrder.fromQuote(quote));
     }
     private ApiResponse send(ApiCall req) {
         return api.send(req.method(), req.path(), req.query(), req.headers(), req.body(), "local");
@@ -609,7 +609,7 @@ class SpecialRouteContractTest {
         var quote = f.checkout.preview(buyer.actor(), f.key(), new Commands.Preview(
                 List.of(new Commands.Selection(item.id(), 2, ""), new Commands.Selection(own.id(), 1, "")),
                 delivery("SHIP")));
-        var order = f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+        var order = f.checkout.place(buyer.actor(), f.key(), Commands.PlaceOrder.fromQuote(quote));
         f.paid(order);
         var dispatch = (FulfillmentDispatch) f.query
                 .list(SELLER, "dispatches", "merchant", shop, supplier.id(), null, null).items().get(0);

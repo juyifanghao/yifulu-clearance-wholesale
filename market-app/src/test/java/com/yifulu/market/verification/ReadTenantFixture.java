@@ -83,7 +83,7 @@ final class ReadTenantFixture {
         row("appointments", appointment.id(), "lotId", lot.id());
 
         var order = f.checkout.place(customer, f.key(),
-                new ScalarRequests.PlaceOrder(f.preview(customer, offer.id(), 3).id()));
+                Commands.PlaceOrder.fromQuote(f.preview(customer, offer.id(), 3)));
         var paid = f.paid(order);
         row("orders", order.id(), "merchantId", merchant);
         row("payments", paid.id(), "orderId", order.id());
@@ -104,7 +104,7 @@ final class ReadTenantFixture {
         row("aftersales", after.id(), "orderId", order.id());
         row("refunds", refund.id(), "paymentId", paid.id());
         var bankOrder = f.checkout.place(customer, f.key(),
-                new ScalarRequests.PlaceOrder(f.preview(customer, offer.id(), 1).id()));
+                Commands.PlaceOrder.fromQuote(f.preview(customer, offer.id(), 1)));
         var bank = f.pay.create(customer, f.key(), new ScalarRequests.PaymentCreate(bankOrder.id(), "BANK"));
         var voucher = f.pay.voucher(customer, f.key(), new ScalarRequests.VoucherSubmit(bank.id(),
                 List.of(f.proof(customer, "PAYMENT").id()), label + " payment"));

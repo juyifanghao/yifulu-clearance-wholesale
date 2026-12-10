@@ -15,7 +15,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -155,14 +155,14 @@ final class AfterSalesReturnFlow {
         if (order.sceneEnum() != MarketScene.CLEARANCE) {
             return;
         }
-        var listings = confirmedQuantities.keySet().stream().map(order::line)
+        var lotIds = confirmedQuantities.keySet().stream().map(order::line)
                 .map(OrderLine::listingId).distinct().sorted().toList();
-        for (String listingId : listings) {
-            var listing = tx.getForUpdate(Listing.class, listingId);
-            if (listing.stateEnum() == ListingState.PUBLISHED) {
-                var suspended = listing.suspend("清仓退货已验收，重新核验成色后送审");
-                tx.save(suspended, listing.version());
-                eventJournal.emit(tx, recordingActor, OutboxEventType.LISTING_SUSPENDED, suspended);
+        for (String lotId : lotIds) {
+            var lot = tx.getForUpdate(ClearanceLot.class, lotId);
+            if (lot.reviewState() == ListingState.PUBLISHED) {
+                var suspended = lot.suspend("清仓退货已验收，重新核验成色后送审");
+                tx.save(suspended, lot.version());
+                eventJournal.emit(tx, recordingActor, OutboxEventType.LISTING_SUSPENDED, suspended.toListing());
             }
         }
     }

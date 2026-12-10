@@ -17,6 +17,13 @@ import com.yifulu.market.infrastructure.mybatis.catalog.MyBatisListingRelational
 import com.yifulu.market.infrastructure.mybatis.catalog.MyBatisMixedBatchPolicyRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.catalog.MyBatisStockReservationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.catalog.MyBatisWholesaleOfferRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.mapper.ListingMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.row.ListingRow;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
@@ -63,9 +70,9 @@ final class CatalogInventoryAggregateAdapter implements SubdomainAggregateAdapte
             case CATEGORY -> new MyBatisCategoryRelationalRepository(session).findByCode(id);
             case INVENTORY_ITEM -> new MyBatisInventoryItemRelationalRepository(session).findById(id);
             case LISTING -> new MyBatisListingRelationalRepository(session).findById(id);
-            case CLEARANCE_LOT -> new MyBatisClearanceLotRelationalRepository(session).findById(id);
+            case CLEARANCE_LOT -> findClearanceLotWithReviewState(session, id);
             case MIXED_BATCH_POLICY -> new MyBatisMixedBatchPolicyRelationalRepository(session).findById(id);
-            case WHOLESALE_OFFER -> new MyBatisWholesaleOfferRelationalRepository(session).findById(id);
+            case WHOLESALE_OFFER -> findWholesaleOfferWithReviewState(session, id);
             case STOCK_RESERVATION -> new MyBatisStockReservationRelationalRepository(session).findById(id);
             default -> throw new IllegalArgumentException("Unsupported catalog/inventory aggregate: " + type.getName());
         };
@@ -85,6 +92,24 @@ final class CatalogInventoryAggregateAdapter implements SubdomainAggregateAdapte
         }
         if (table == RelationalAggregateTable.STOCK_RESERVATION) {
             return (Optional<T>) new MyBatisStockReservationRelationalRepository(session).findByIdForUpdate(id);
+        }
+        if (table == RelationalAggregateTable.CLEARANCE_LOT) {
+            String locked = session.getMapper(RelationalEngineWriteMapper.class).lockRowById(table, id);
+            if (locked == null) {
+                return Optional.empty();
+            }
+            ListingRow listingRow = session.getMapper(ListingMapper.class).selectByIdForUpdate(id);
+            return (Optional<T>) new MyBatisClearanceLotRelationalRepository(session).findById(id)
+                    .map(lot -> overlayReviewState(lot, listingRow));
+        }
+        if (table == RelationalAggregateTable.WHOLESALE_OFFER) {
+            String locked = session.getMapper(RelationalEngineWriteMapper.class).lockRowById(table, id);
+            if (locked == null) {
+                return Optional.empty();
+            }
+            ListingRow listingRow = session.getMapper(ListingMapper.class).selectByIdForUpdate(id);
+            return (Optional<T>) new MyBatisWholesaleOfferRelationalRepository(session).findById(id)
+                    .map(offer -> overlayReviewState(offer, listingRow));
         }
         return SubdomainAggregateAdapter.super.findForUpdate(session, type, id);
     }
@@ -111,6 +136,7 @@ final class CatalogInventoryAggregateAdapter implements SubdomainAggregateAdapte
                 InventoryItem item = (InventoryItem) aggregate;
                 if (isInsert) {
                     repo.insert(item);
+                    syncMissingListingForInventory(session, item);
                 } else {
                     repo.updateWithOptimisticLock(item, expectedVersion);
                 }
@@ -170,28 +196,118 @@ final class CatalogInventoryAggregateAdapter implements SubdomainAggregateAdapte
 
     private void saveClearanceLot(SqlSession session, ClearanceLot lot, long expectedVersion) {
         var repo = new MyBatisClearanceLotRelationalRepository(session);
-        if (expectedVersion == -1L) {
-            repo.insert(lot);
-            return;
-        }
-        repo.updateWithOptimisticLock(lot, expectedVersion);
-        ListingCatalogIndex index = indexOfClearanceLot(lot);
-        session.getMapper(RelationalEngineWriteMapper.class).syncListingCatalogIndexByTarget(
-                MarketScene.CLEARANCE.name(), lot.id(), index.spuId(), index.categoryCode(),
-                index.title(), index.minPriceCents());
+        ClearanceLot saved = expectedVersion == -1L
+                ? repo.insert(lot)
+                : repo.updateWithOptimisticLock(lot, expectedVersion);
+        syncTransitionalListing(session, saved.toListing(), indexOfClearanceLot(saved));
     }
 
     private void saveWholesaleOffer(SqlSession session, WholesaleOffer offer, long expectedVersion) {
         var repo = new MyBatisWholesaleOfferRelationalRepository(session);
-        if (expectedVersion == -1L) {
-            repo.insert(offer);
+        WholesaleOffer saved = expectedVersion == -1L
+                ? repo.insert(offer)
+                : repo.updateWithOptimisticLock(offer, expectedVersion);
+        syncTransitionalListing(session, saved.toListing(), indexOfWholesaleOffer(saved));
+    }
+
+    private Optional<ClearanceLot> findClearanceLotWithReviewState(SqlSession session, String id) {
+        return new MyBatisClearanceLotRelationalRepository(session).findById(id)
+                .map(lot -> overlayReviewState(lot, session.getMapper(ListingMapper.class).selectById(id)));
+    }
+
+    private Optional<WholesaleOffer> findWholesaleOfferWithReviewState(SqlSession session, String id) {
+        return new MyBatisWholesaleOfferRelationalRepository(session).findById(id)
+                .map(offer -> overlayReviewState(offer, session.getMapper(ListingMapper.class).selectById(id)));
+    }
+
+    private static ClearanceLot overlayReviewState(ClearanceLot lot, ListingRow listingRow) {
+        if (listingRow == null) {
+            return lot;
+        }
+        return lot.withReviewProjection(
+                listingRow.state(),
+                listingRow.reviewReason(),
+                toUtcInstant(listingRow.publishedAt()),
+                listingRow.stockId());
+    }
+
+    private static WholesaleOffer overlayReviewState(WholesaleOffer offer, ListingRow listingRow) {
+        if (listingRow == null) {
+            return offer;
+        }
+        return offer.withReviewProjection(
+                listingRow.state(),
+                listingRow.reviewReason(),
+                toUtcInstant(listingRow.publishedAt()),
+                listingRow.stockId());
+    }
+
+    /**
+     * Phase B-2 过渡期同步：ClearanceLot/WholesaleOffer 是唯一权威写入源，
+     * 持久化层顺带维护 V2 {@code listing} 索引表以兼容既有只读 SQL 投影与外键约束，待 Phase C 物理删表。
+     */
+    private void syncTransitionalListing(SqlSession session, Listing projection, ListingCatalogIndex index) {
+        ListingMapper listingMapper = session.getMapper(ListingMapper.class);
+        LocalDateTime publishedAt = toUtcDateTime(projection.publishedAt());
+        String reason = projection.reviewReason() == null ? "" : projection.reviewReason();
+        int updated = listingMapper.updateListingProjectionById(
+                projection.id(),
+                projection.stockId(),
+                index.spuId(),
+                index.categoryCode(),
+                index.title(),
+                index.minPriceCents(),
+                projection.contentVersion(),
+                projection.state(),
+                reason,
+                publishedAt,
+                projection.version());
+        if (updated > 0) {
             return;
         }
-        repo.updateWithOptimisticLock(offer, expectedVersion);
-        ListingCatalogIndex index = indexOfWholesaleOffer(offer);
-        session.getMapper(RelationalEngineWriteMapper.class).syncListingCatalogIndexByTarget(
-                MarketScene.WHOLESALE.name(), offer.id(), index.spuId(), index.categoryCode(),
-                index.title(), index.minPriceCents());
+        if (session.getMapper(InventoryItemMapper.class).selectById(projection.stockId()) == null) {
+            return;
+        }
+        listingMapper.insertListing(
+                projection.id(),
+                projection.version(),
+                projection.merchantId(),
+                projection.scene(),
+                projection.targetId(),
+                projection.stockId(),
+                index.spuId(),
+                index.categoryCode(),
+                index.title(),
+                index.minPriceCents(),
+                projection.contentVersion(),
+                projection.state(),
+                reason,
+                publishedAt);
+    }
+
+    /** 兼容先插商品再插同名库存的测试夹具顺序，补齐过渡期 listing 索引行。 */
+    private void syncMissingListingForInventory(SqlSession session, InventoryItem item) {
+        ListingMapper listingMapper = session.getMapper(ListingMapper.class);
+        if (listingMapper.selectById(item.id()) != null) {
+            return;
+        }
+        Optional<ClearanceLot> lot = new MyBatisClearanceLotRelationalRepository(session).findById(item.id());
+        if (lot.isPresent()) {
+            syncTransitionalListing(session, lot.get().toListing(), indexOfClearanceLot(lot.get()));
+            return;
+        }
+        Optional<WholesaleOffer> offer = new MyBatisWholesaleOfferRelationalRepository(session).findById(item.id());
+        if (offer.isPresent()) {
+            syncTransitionalListing(session, offer.get().toListing(), indexOfWholesaleOffer(offer.get()));
+        }
+    }
+
+    private static Instant toUtcInstant(LocalDateTime dateTime) {
+        return dateTime == null ? null : dateTime.toInstant(ZoneOffset.UTC);
+    }
+
+    private static LocalDateTime toUtcDateTime(Instant instant) {
+        return instant == null ? null : LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
     }
 
     private static ListingCatalogIndex indexOfClearanceLot(ClearanceLot lot) {
