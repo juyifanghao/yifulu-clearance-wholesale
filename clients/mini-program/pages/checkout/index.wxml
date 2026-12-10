@@ -2,17 +2,6 @@
 <view class="page with-bottom-bar">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
-  <view wx:if="{{pendingTx}}" class="card">
-    <view class="card-head">
-      <text class="card-title">存在待核实的订单提交</text>
-    </view>
-    <view class="muted">为避免重复锁库存与重复下单，请先向服务端只读核对提交结果。</view>
-    <view class="row-inline" style="margin-top:14rpx">
-      <button class="primary" bindtap="verifyPendingOrder" loading="{{verifyingPending}}" disabled="{{verifyingPending || busy}}">核对提交结果</button>
-      <button wx:if="{{canReplayPending}}" class="ghost" bindtap="retryPendingOrder" disabled="{{verifyingPending || busy}}">按原结算单重试</button>
-    </view>
-  </view>
-
   <view wx:if="{{!selections.length}}" class="state-card">
     <view class="state-title">暂未选择商品</view>
     <view class="state-action">
@@ -182,9 +171,9 @@
           <view class="price-diff-desc">当前议价单已过期或被撤回，如需继续购买可改按商品挂牌原价重新核价。</view>
           <view class="text-link" style="margin-top:10rpx" bindtap="fallbackToListingPrice">改按挂牌原价重新结算</view>
         </view>
-        <view wx:if="{{estGoodsText}}" class="summary-row">
-          <text class="muted">{{negotiatedQuoteFailed ? '挂牌参考金额' : '商品金额'}}</text>
-          <text style="font-weight:700">¥{{estGoodsText}}</text>
+        <view class="summary-row">
+          <text class="muted">商品金额</text>
+          <text class="muted">填写联系信息后由服务端实时试算</text>
         </view>
         <view class="summary-row">
           <text class="muted">运费</text>
@@ -221,21 +210,13 @@
           </view>
           <view class="muted">{{method === 'PICKUP' ? '免运费' : '含运费 ¥' + quote.freightText}}</view>
         </block>
-        <block wx:elif="{{estGoodsText}}">
-          <view class="price-row">
-            <text class="subtext" style="margin-right:8rpx">预计</text>
-            <text class="price-symbol">¥</text>
-            <text class="price-int">{{estGoodsText}}</text>
-          </view>
-          <view class="muted">{{method === 'PICKUP' ? '免运费' : '待计算运费'}}</view>
-        </block>
         <block wx:else="">
-          <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '议价结算' : '待确认总价'}}</view>
-          <view class="muted">{{method === 'PICKUP' ? '门店自提' : '快递物流'}}</view>
+          <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '议价结算' : '待服务端试算总价'}}</view>
+          <view class="muted">{{method === 'PICKUP' ? '门店自提 · 免运费' : '快递物流 · 填写地址后试算'}}</view>
         </block>
       </view>
       <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
-      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">{{pendingTx ? '请先核对原订单' : (contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单')))}}</button>
+      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">{{contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单'))}}</button>
     </view>
   </block>
 </view>

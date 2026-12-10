@@ -226,7 +226,7 @@ Page({
         evidenceIds: this.data.evidenceIds.concat(x.id),
         evidenceItems: (this.data.evidenceItems || []).concat({
           id: x.id,
-          url: x.tempFilePath || "",
+          url: x.publicUrl || x.tempFilePath || "",
         }),
       });
     });

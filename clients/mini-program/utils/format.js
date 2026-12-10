@@ -187,12 +187,18 @@ function label(group, value) {
     : value || "";
 }
 
+function isAbsoluteHttpUrl(raw) {
+  return typeof raw === "string" && /^https?:\/\//i.test(raw.trim());
+}
 function mediaUrl(listingId, evidenceId) {
+  const ref = String(evidenceId || "").trim();
+  if (!ref) return "";
+  if (isAbsoluteHttpUrl(ref)) return ref;
   const path =
     "/api/media/" +
     encodeURIComponent(listingId) +
     "/" +
-    encodeURIComponent(evidenceId);
+    encodeURIComponent(ref);
   return api && typeof api.url === "function" ? api.url(path) : path;
 }
 /**
@@ -207,8 +213,32 @@ function shopLogoUrl(merchantId) {
 }
 function images(item) {
   if (!item) return [];
+  const directUrls =
+    (item.disclosure && Array.isArray(item.disclosure.imageUrls) && item.disclosure.imageUrls) ||
+    (Array.isArray(item.imageUrls) && item.imageUrls) ||
+    null;
+  if (directUrls && directUrls.length > 0) {
+    return directUrls
+      .map((entry) => {
+        if (typeof entry === "string") return mediaUrl(item.id, entry);
+        if (entry && typeof entry === "object") {
+          const direct = entry.publicUrl || entry.url || entry.id || "";
+          return mediaUrl(item.id, direct);
+        }
+        return "";
+      })
+      .filter(Boolean);
+  }
   const list = item.disclosure ? item.disclosure.images : item.images;
-  return (list || []).map((id) => mediaUrl(item.id, id));
+  return (list || [])
+    .map((entry) => {
+      if (typeof entry === "string") return mediaUrl(item.id, entry);
+      if (entry && typeof entry === "object") {
+        return mediaUrl(item.id, entry.publicUrl || entry.url || entry.id || "");
+      }
+      return "";
+    })
+    .filter(Boolean);
 }
 function snapshotImageId(line) {
   if (!line || !line.disclosureSnapshot) return "";

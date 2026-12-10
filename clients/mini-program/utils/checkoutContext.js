@@ -4,12 +4,19 @@ const {
   resolveListingUnavailableMessage,
 } = require("./listingAvailability");
 
+const CHECKOUT_SELECTIONS_KEY = "market.checkout.selections";
+const CHECKOUT_FROM_CART_KEY = "market.checkout.fromCart";
+
+function clearCheckoutDraftStorage() {
+  wx.removeStorageSync(CHECKOUT_SELECTIONS_KEY);
+  wx.removeStorageSync(CHECKOUT_FROM_CART_KEY);
+}
+
 function createInitialCheckoutData(canChooseAddress) {
   return {
     selections: [],
     fromCart: false,
     previewItems: [],
-    estGoodsText: "",
     hasNegotiated: false,
     negotiatedQuoteFailed: false,
     canChooseAddress: Boolean(canChooseAddress),
@@ -43,9 +50,6 @@ function createInitialCheckoutData(canChooseAddress) {
     priceDiffNotice: null,
     cartChangeNotice: null,
     busy: false,
-    verifyingPending: false,
-    pendingTx: null,
-    canReplayPending: false,
     error: "",
     errorRef: "",
     authState: "",
@@ -125,7 +129,6 @@ function buildUnavailableStatePatch(cause) {
     contextLoadFailed: false,
     detailLoadError: "",
     previewItems: [],
-    estGoodsText: "",
     shopName: "",
     shopLegalName: "",
     sellerType: "",
@@ -244,8 +247,6 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
         ? "商品详情加载异常，请点击重新加载"
         : "部分商品详情加载异常，请点击重新加载"
       : "";
-  let estGoodsCents = 0;
-  let hasPriceEstimate = false;
   let hasNegotiated = false;
   const fulfillmentModes = [];
   const previewItems = [];
@@ -266,24 +267,6 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
           : "件"
         : d.unit || "件";
     const imgs = uiHelper.images(d);
-    let lineEstText = "";
-    if (!s.quotationId && d.priceCents !== undefined && d.priceCents !== null) {
-      const hitTier =
-        d.scene === "WHOLESALE"
-          ? uiHelper.matchedTier(d.tiers, s.quantity)
-          : null;
-      const unitCents = hitTier
-        ? hitTier.unitPriceCents
-        : Number(d.priceCents || 0);
-      const mult =
-        d.scene === "CLEARANCE" && d.saleMode === "TAKE_ALL"
-          ? 1
-          : Number(s.quantity || 1);
-      const sub = unitCents * mult;
-      estGoodsCents += sub;
-      hasPriceEstimate = true;
-      lineEstText = uiHelper.money(sub);
-    }
     previewItems.push({
       listingId: s.listingId,
       title: d.title || "",
@@ -291,7 +274,9 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
       specSummary: uiHelper.specText(d.specs),
       quantity: s.quantity,
       unit,
-      lineEstText,
+      lineEstText: "",
+      unitPriceText: "",
+      explain: "",
       negotiated: !!s.quotationId,
     });
   }
@@ -322,7 +307,6 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     contextLoadFailed,
     detailLoadError,
     previewItems,
-    estGoodsText: hasPriceEstimate ? uiHelper.money(estGoodsCents) : "",
     hasNegotiated,
     fulfillmentModes,
     deliveryMethods,
@@ -364,13 +348,29 @@ function mergeShopDetails(base, shop) {
   };
 }
 
+function normalizeSelectionsForCommand(selections) {
+  return (Array.isArray(selections) ? selections : [])
+    .filter((s) => s && s.listingId)
+    .map((s) => {
+      const entry = {
+        listingId: s.listingId,
+        quantity: Number(s.quantity),
+      };
+      if (s.quotationId) {
+        entry.quotationId = s.quotationId;
+      }
+      return entry;
+    });
+}
+
 function buildCheckoutPreviewPayload(data) {
+  const selections = normalizeSelectionsForCommand(data.selections);
   if (data.method === "PICKUP") {
     const points = data.pickupPoints || [];
     if (points.length > 0) {
       const pointId = data.pickupPointId || points[0].id;
       return {
-        selections: data.selections,
+        selections,
         fromCart: Boolean(data.fromCart),
         pickupPointId: pointId,
         delivery: {
@@ -387,7 +387,7 @@ function buildCheckoutPreviewPayload(data) {
       String(data.address || "").trim() ||
       "到店自提";
     return {
-      selections: data.selections,
+      selections,
       fromCart: Boolean(data.fromCart),
       delivery: {
         method: "PICKUP",
@@ -398,7 +398,7 @@ function buildCheckoutPreviewPayload(data) {
     };
   }
   return {
-    selections: data.selections,
+    selections,
     fromCart: Boolean(data.fromCart),
     delivery: {
       method: "SHIP",
@@ -409,7 +409,198 @@ function buildCheckoutPreviewPayload(data) {
   };
 }
 
+/**
+ * Build authoritative `order.place` request payload from server `checkout.preview` output.
+ * Always submits server-computed `expectedTotalCents` for atomic price verification.
+ * @param {any} activeQuote
+ * @param {any[]} fallbackSelections
+ * @param {boolean} fromCart
+ */
+function buildPlaceOrderPayload(activeQuote, fallbackSelections, fromCart) {
+  if (!activeQuote || typeof activeQuote !== "object") {
+    throw new Error("缺少服务端试算结果，请重新刷新价格后再提交");
+  }
+  const expectedTotalCents = Number(activeQuote.totalCents);
+  if (!Number.isInteger(expectedTotalCents) || expectedTotalCents < 0) {
+    throw new Error("试算金额异常，请刷新价格后再提交");
+  }
+  const fallbackQuoteByListing = Object.create(null);
+  for (const s of Array.isArray(fallbackSelections) ? fallbackSelections : []) {
+    if (s && s.listingId && s.quotationId) {
+      fallbackQuoteByListing[s.listingId] = s.quotationId;
+    }
+  }
+  const sourceLines =
+    Array.isArray(activeQuote.lines) && activeQuote.lines.length > 0
+      ? activeQuote.lines
+      : Array.isArray(fallbackSelections)
+        ? fallbackSelections
+        : [];
+  const selections = sourceLines
+    .filter((line) => line && line.listingId)
+    .map((line) => {
+      const quotationId =
+        line.quotationId || fallbackQuoteByListing[line.listingId] || "";
+      const entry = {
+        listingId: line.listingId,
+        quantity: Number(line.quantity),
+      };
+      if (quotationId) {
+        entry.quotationId = quotationId;
+      }
+      return entry;
+    });
+  const qDelivery = (activeQuote.delivery && typeof activeQuote.delivery === "object")
+    ? activeQuote.delivery
+    : {};
+  const deliveryMethod = qDelivery.method === "PICKUP" ? "PICKUP" : "SHIP";
+  return {
+    selections,
+    delivery: {
+      method: deliveryMethod,
+      receiver: qDelivery.receiver || "",
+      phone: qDelivery.phone || "",
+      address: qDelivery.address != null ? qDelivery.address : null,
+      pickupPointId: qDelivery.pickupPointId != null ? qDelivery.pickupPointId : null,
+      pickupPointName: qDelivery.pickupPointName != null ? qDelivery.pickupPointName : null,
+      pickupPointPhone: qDelivery.pickupPointPhone != null ? qDelivery.pickupPointPhone : null,
+      pickupPointHours: qDelivery.pickupPointHours != null ? qDelivery.pickupPointHours : null,
+    },
+    pickupPointId: qDelivery.pickupPointId || null,
+    fromCart: Boolean(fromCart),
+    expectedTotalCents,
+  };
+}
+
+/**
+ * Project authoritative server `checkout.preview` response into page display state.
+ * Performs zero local tier/mixed price calculation.
+ */
+function projectServerPreviewPatch({
+  q,
+  payload,
+  data,
+  prevShown,
+  preserveCartNotice,
+  uiHelper,
+  buildDisclosureView,
+}) {
+  const { money } = uiHelper;
+  const pricingMap = Object.create(null);
+  for (const p of q.pricingBreakdown || []) {
+    if (p && p.lineId) pricingMap[p.lineId] = p;
+  }
+  const thumbMap = Object.create(null);
+  for (const p of data.previewItems || []) {
+    if (p && p.thumb) thumbMap[p.listingId] = p.thumb;
+  }
+  const lines = (q.lines || []).map((x) => {
+    const p = pricingMap[x.lineId] || null;
+    return Object.assign({}, x, {
+      thumb: thumbMap[x.listingId] || thumbMap[x.lineId] || "",
+      goodsText: money(x.goodsCents),
+      unitPriceText: p ? money(p.unitPriceCents) : "",
+      explain: p ? uiHelper.humanizeExplain(p.explanation || p.explain) : "",
+    });
+  });
+  const qDelivery = q.delivery || payload.delivery;
+  let priceDiffNotice = null;
+  if (
+    !preserveCartNotice &&
+    prevShown &&
+    (Number(q.goodsCents) !== Number(prevShown.goodsCents) ||
+      Number(q.freightCents) !== Number(prevShown.freightCents) ||
+      Number(q.totalCents) !== Number(prevShown.totalCents))
+  ) {
+    priceDiffNotice = {
+      prevGoodsText: money(prevShown.goodsCents),
+      prevFreightText: money(prevShown.freightCents),
+      prevTotalText: money(prevShown.totalCents),
+      nextGoodsText: money(q.goodsCents),
+      nextFreightText: money(q.freightCents),
+      nextTotalText: money(q.totalCents),
+    };
+  }
+  const decoratedQuote = Object.assign({}, q, {
+    delivery: qDelivery,
+    goodsText: money(q.goodsCents),
+    freightText: money(q.freightCents),
+    totalText: money(q.totalCents),
+    expiresText: uiHelper.timeText(q.expiresAt),
+    deliveryText:
+      qDelivery.method === "PICKUP"
+        ? "门店自提"
+        : uiHelper.label("delivery", qDelivery.method || data.method),
+    lines,
+  });
+  const disclosureView = buildDisclosureView({
+    sellerType: data.sellerType,
+    shopLegalName: data.shopLegalName,
+    shopName: data.shopName,
+    fulfillmentModes: data.fulfillmentModes,
+    method: qDelivery.method || data.method,
+    quote: decoratedQuote,
+    hasValidItems:
+      (data.previewItems || []).length > 0 &&
+      !data.listingUnavailable &&
+      !data.contextLoadFailed,
+  });
+  const lineById = Object.create(null);
+  for (const ql of lines) {
+    if (ql.listingId) lineById[ql.listingId] = ql;
+    if (ql.lineId) lineById[ql.lineId] = ql;
+  }
+  const prevItems = data.previewItems || [];
+  const activeIds = new Set((data.selections || []).map((s) => s.listingId));
+  const filteredPrevItems = prevItems.filter((pi) =>
+    activeIds.has(pi.listingId),
+  );
+  const syncedPreviewItems = filteredPrevItems.length
+    ? filteredPrevItems.map((pi) => {
+        const ql = lineById[pi.listingId];
+        if (!ql) return pi;
+        return Object.assign({}, pi, {
+          quantity: ql.quantity,
+          lineEstText: ql.goodsText,
+          unitPriceText: ql.unitPriceText || "",
+          explain: ql.explain || "",
+        });
+      })
+    : lines.map((ql) => ({
+        listingId: ql.listingId || ql.lineId,
+        title: ql.title,
+        thumb: ql.thumb || "",
+        specSummary: "",
+        quantity: ql.quantity,
+        unit: "件",
+        lineEstText: ql.goodsText,
+        unitPriceText: ql.unitPriceText || "",
+        explain: ql.explain || "",
+        negotiated: Boolean(ql.quotationId),
+      }));
+  const patch = {
+    quote: decoratedQuote,
+    previewItems: syncedPreviewItems,
+    lastShownQuote: {
+      id: q.id || "",
+      goodsCents: Number(q.goodsCents || 0),
+      freightCents: Number(q.freightCents || 0),
+      totalCents: Number(q.totalCents || 0),
+    },
+    quoteDirty: false,
+    priceDiffNotice,
+    disclosureView,
+  };
+  if (!preserveCartNotice) {
+    patch.cartChangeNotice = null;
+  }
+  return patch;
+}
+
 module.exports = {
+  CHECKOUT_SELECTIONS_KEY,
+  CHECKOUT_FROM_CART_KEY,
+  clearCheckoutDraftStorage,
   createInitialCheckoutData,
   normalizePickupPoints,
   contactStorageKey,
@@ -423,4 +614,6 @@ module.exports = {
   resolveCatalogSettlementContext,
   mergeShopDetails,
   buildCheckoutPreviewPayload,
+  buildPlaceOrderPayload,
+  projectServerPreviewPatch,
 };

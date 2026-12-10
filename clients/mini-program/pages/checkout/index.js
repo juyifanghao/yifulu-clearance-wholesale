@@ -4,6 +4,8 @@ const {
   isListingUnavailableError,
 } = require("../../utils/listingAvailability");
 const {
+  CHECKOUT_SELECTIONS_KEY,
+  CHECKOUT_FROM_CART_KEY,
   createInitialCheckoutData,
   normalizePickupPoints,
   readContactDraft,
@@ -19,17 +21,8 @@ const {
 const {
   runCheckoutPreview,
   runSyncCartAndRePreview,
-} = require("../../utils/checkoutPricing");
-const {
-  runVerifyPendingOrder,
-  runRetryPendingOrder,
   runCheckoutSubmit,
 } = require("../../utils/checkoutOrderSubmit");
-const {
-  CHECKOUT_SELECTIONS_KEY,
-  CHECKOUT_FROM_CART_KEY,
-  resolvePendingTxSyncState,
-} = require("../../utils/checkoutTx");
 const { api, run, form } = ui;
 
 Page({
@@ -41,14 +34,6 @@ Page({
   _activePreviewSeq: 0,
   _submitting: false,
   data: createInitialCheckoutData(typeof wx.chooseAddress === "function"),
-  syncPendingTx() {
-    const synced = resolvePendingTxSyncState(api, this.data.canReplayPending);
-    if (!synced.supported) {
-      return null;
-    }
-    this.setData(synced.patch);
-    return synced.pending;
-  },
   onLoad() {
     this._unloaded = false;
     const selections = wx.getStorageSync(CHECKOUT_SELECTIONS_KEY) || [];
@@ -62,7 +47,6 @@ Page({
       readContactDraft(api) || {},
     );
     this.setData(init);
-    this.syncPendingTx();
     if (selections.length && api && typeof api.request === "function") {
       this.loadContext(selections);
     }
@@ -71,7 +55,6 @@ Page({
     if (api && typeof api.requireLogin === "function") {
       if (!api.requireLogin()) return;
     }
-    this.syncPendingTx();
     if (!this.data.receiver && !this.data.phone && !this.data.address) {
       const contactPatch = readContactDraft(api);
       if (contactPatch) {
@@ -168,7 +151,6 @@ Page({
         contextLoadFailed,
         detailLoadError,
         previewItems,
-        estGoodsText,
         hasNegotiated,
         fulfillmentModes,
         deliveryMethods,
@@ -229,7 +211,6 @@ Page({
         deliveryConflict: Boolean(deliveryConflict),
         blockedReason: "",
         detailLoadError,
-        estGoodsText,
         hasNegotiated,
         shopName,
         shopLegalName,
@@ -280,7 +261,12 @@ Page({
     const patch = buildQuoteInvalidationPatch(form(e));
     this._invalidatePreview(patch);
     this.setData(patch);
-    persistContactDraft(api, this.data.receiver, this.data.phone, this.data.address);
+    persistContactDraft(
+      api,
+      this.data.receiver,
+      this.data.phone,
+      this.data.address,
+    );
     this.schedulePreview();
   },
   importWechatAddress() {
@@ -301,7 +287,11 @@ Page({
   },
   pickMethod(e) {
     const next = e.currentTarget.dataset.method;
-    if (this._submitting || !next || !this.data.deliveryMethods.includes(next)) {
+    if (
+      this._submitting ||
+      !next ||
+      !this.data.deliveryMethods.includes(next)
+    ) {
       return Promise.resolve();
     }
     const { list, chosenId, selected } = normalizePickupPoints(
@@ -373,7 +363,6 @@ Page({
       api,
       ui,
       buildDisclosureView,
-      isListingUnavailableError,
     });
   },
   syncCartAndRePreview(shownBefore, attempt, expectedSeq) {
@@ -381,12 +370,6 @@ Page({
       api,
       ui,
     });
-  },
-  verifyPendingOrder() {
-    return runVerifyPendingOrder(this, { api, ui });
-  },
-  retryPendingOrder() {
-    return runRetryPendingOrder(this, { api, ui, run });
   },
   submit() {
     return runCheckoutSubmit(this, { api, ui, run });

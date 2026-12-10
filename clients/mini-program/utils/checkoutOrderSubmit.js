@@ -1,126 +1,401 @@
 const {
-  ORDER_PLACE_COMMAND,
-  PENDING_TX_MESSAGES,
-  createOrderPlaceTxKey,
-  buildOrderPlaceTxHandleInput,
-  decidePendingReceiptOutcome,
-  decideRetryPendingFailure,
-  decideSubmitOrderFailure,
-  removePendingTxHandle,
+  formatCartCheckoutDiffEntry,
+  reconcileCheckoutSelectionsWithCart,
+} = require("./checkoutCartSync");
+const { isNegotiatedQuoteInvalidCode } = require("./clearanceValidity");
+const { isListingUnavailableError } = require("./listingAvailability");
+const {
+  CHECKOUT_SELECTIONS_KEY,
   clearCheckoutDraftStorage,
-} = require("./checkoutTx");
+  buildCheckoutPreviewPayload,
+  buildPlaceOrderPayload,
+  persistContactDraft,
+  projectServerPreviewPatch,
+} = require("./checkoutContext");
 
-async function runVerifyPendingOrder(page, deps) {
-  const { api, ui } = deps;
-  const pending = page.data.pendingTx || page.syncPendingTx();
-  const s = api && typeof api.session === "function" ? api.session() : null;
-  if (
-    page._unloaded ||
-    !pending ||
-    !s ||
-    !s.userId ||
-    page.data.verifyingPending ||
-    !api ||
-    typeof api.queryCommandReceipt !== "function"
-  ) {
-    return;
+function collectCartTitleMap(previewItems, latestCart) {
+  const titleById = Object.create(null);
+  for (const pi of previewItems || []) {
+    if (pi && pi.listingId && pi.title) titleById[pi.listingId] = pi.title;
   }
-  page.setData({ verifyingPending: true, error: "" });
-  try {
-    const receipt = await api.queryCommandReceipt(
-      ORDER_PLACE_COMMAND,
-      pending.key,
-      pending.quoteId,
+  for (const g of (latestCart && latestCart.merchantGroups) || []) {
+    for (const line of (g && g.lines) || []) {
+      if (line && line.listingId && line.title) {
+        titleById[line.listingId] = line.title;
+      }
+    }
+  }
+  return titleById;
+}
+
+function buildReconciledPreviewItems(previewItems, nextSelections) {
+  const nextQtyById = Object.create(null);
+  for (const s of nextSelections || []) {
+    nextQtyById[s.listingId] = s.quantity;
+  }
+  return (previewItems || [])
+    .filter((pi) =>
+      Object.prototype.hasOwnProperty.call(nextQtyById, pi.listingId),
+    )
+    .map((pi) =>
+      Object.assign({}, pi, {
+        quantity: nextQtyById[pi.listingId],
+      }),
     );
-    const decision = decidePendingReceiptOutcome(receipt);
-    if (decision.removeHandle) {
-      removePendingTxHandle(api, s.userId, pending.key);
-    }
-    if (decision.clearCheckoutStorage) {
-      clearCheckoutDraftStorage();
-    }
-    if (page._unloaded) {
-      return;
-    }
-    page.setData(decision.patch);
-    if (decision.navigateUrl) {
-      ui.go(
-        decision.navigateUrl,
-        decision.redirect ? { redirect: true } : undefined,
-      );
-    }
-  } catch (e) {
-    if (page._unloaded) {
-      return;
-    }
-    page.setData({
-      error: (e && e.message) || PENDING_TX_MESSAGES.VERIFY_FAILED_FALLBACK,
-    });
-  } finally {
-    if (!page._unloaded) {
-      page.setData({ verifyingPending: false });
-    }
+}
+
+function buildCartChangeNotice({
+  reconciled,
+  shownBefore,
+  refreshedQuote,
+  formatMoney,
+}) {
+  const changeText = reconciled.changes
+    .map(formatCartCheckoutDiffEntry)
+    .filter(Boolean)
+    .join("；");
+  if (refreshedQuote) {
+    return {
+      summaryText: reconciled.summaryText,
+      changeText,
+      prevGoodsText: shownBefore ? formatMoney(shownBefore.goodsCents) : "",
+      prevFreightText: shownBefore ? formatMoney(shownBefore.freightCents) : "",
+      prevTotalText: shownBefore ? formatMoney(shownBefore.totalCents) : "",
+      nextGoodsText: formatMoney(refreshedQuote.goodsCents),
+      nextFreightText: formatMoney(refreshedQuote.freightCents),
+      nextTotalText: formatMoney(refreshedQuote.totalCents),
+      hasAmountDiff: Boolean(shownBefore),
+    };
+  }
+  return {
+    summaryText:
+      "购物车已变更，当前待结算商品暂不满足下单条件，请返回进货车调整",
+    changeText,
+    hasAmountDiff: false,
+  };
+}
+
+function releaseActivePreview(page, seq, extraPatch) {
+  if (page._unloaded || page._activePreviewSeq !== seq) return;
+  page._activePreviewSeq = 0;
+  page.setData(Object.assign({ busy: false }, extraPatch || {}));
+}
+
+function showNoticeToast(title) {
+  if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+    wx.showToast({ title, icon: "none" });
   }
 }
 
-async function runRetryPendingOrder(page, deps) {
-  const { api, ui, run } = deps;
-  const pending = page.data.pendingTx;
-  const s = api && typeof api.session === "function" ? api.session() : null;
+/**
+ * Notify buyer clearly when server rejects `order.place` due to `PRICE_CHANGED`
+ * (or checkout changes) and the latest authoritative `checkout.preview` has been refreshed.
+ * @param {{ prevTotalText?: string, nextTotalText: string, isPriceChanged: boolean }} params
+ */
+function notifyPriceChangedModal(params) {
+  const { prevTotalText, nextTotalText, isPriceChanged } = params;
+  const changed = Boolean(prevTotalText && prevTotalText !== nextTotalText);
+  const title = isPriceChanged ? "商品价格已变动" : "结算金额已刷新";
+  const content = changed
+    ? `应付金额已由 ¥${prevTotalText} 更新为 ¥${nextTotalText}，请核对最新价格后重新点击提交订单。`
+    : `已为您刷新最新服务端试算金额（¥${nextTotalText}），请确认无误后重新提交订单。`;
+  if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+    wx.showModal({
+      title,
+      content,
+      showCancel: false,
+      confirmText: "我知道了",
+    });
+    return;
+  }
+  showNoticeToast(
+    changed
+      ? `价格已更新为 ¥${nextTotalText}，请确认后提交`
+      : "价格已刷新，请确认后提交",
+  );
+}
+
+/**
+ * Decide recovery path after `order.place` fails.
+ * Priority: listing unavailable -> CART_CHANGED_REPREVIEW(fromCart) -> PRICE_CHANGED -> CHECKOUT_CHANGED_REPREVIEW/CHECKOUT_QUOTE_EXPIRED -> rethrow.
+ * @param {{ err: any, fromCart: boolean, hasSelections: boolean }} params
+ * @returns {{
+ *   outcome: "LISTING_UNAVAILABLE" | "CART_CHANGED" | "PRICE_CHANGED" | "STALE_QUOTE" | "REJECTED",
+ *   recovery: "UNAVAILABLE" | "SYNC_CART" | "REPREVIEW_PRICE_CHANGED" | "REPREVIEW" | "NONE",
+ *   rethrow: boolean,
+ * }}
+ */
+function decideSubmitOrderFailure(params) {
+  const { err, fromCart, hasSelections } = params;
+  if (isListingUnavailableError(err)) {
+    return {
+      outcome: "LISTING_UNAVAILABLE",
+      recovery: "UNAVAILABLE",
+      rethrow: false,
+    };
+  }
+  if (err && err.code === "CART_CHANGED_REPREVIEW" && fromCart) {
+    return {
+      outcome: "CART_CHANGED",
+      recovery: "SYNC_CART",
+      rethrow: false,
+    };
+  }
+  if (err && err.code === "PRICE_CHANGED" && hasSelections) {
+    return {
+      outcome: "PRICE_CHANGED",
+      recovery: "REPREVIEW_PRICE_CHANGED",
+      rethrow: false,
+    };
+  }
+  if (
+    err &&
+    (err.code === "CHECKOUT_QUOTE_EXPIRED" ||
+      err.code === "CHECKOUT_CHANGED_REPREVIEW") &&
+    hasSelections
+  ) {
+    return {
+      outcome: "STALE_QUOTE",
+      recovery: "REPREVIEW",
+      rethrow: false,
+    };
+  }
+  return {
+    outcome: "REJECTED",
+    recovery: "NONE",
+    rethrow: true,
+  };
+}
+
+async function runCheckoutPreview(page, options, deps) {
+  const { api, ui, buildDisclosureView } = deps;
   if (
     page._unloaded ||
     page._submitting ||
-    !pending ||
-    !pending.quoteId ||
-    !s ||
-    !s.userId ||
-    page.data.busy
+    page.data.listingUnavailable ||
+    page.data.deliveryConflict ||
+    page.data.contextLoadFailed
   ) {
-    return;
+    return false;
   }
-  page._submitting = true;
-  try {
-    await run(page, async () => {
-      try {
-        const result = await api.command(
-          "order.place",
-          { checkoutQuoteId: pending.quoteId },
-          "place." + pending.quoteId,
-          pending.key,
-        );
-        removePendingTxHandle(api, s.userId, pending.key);
-        clearCheckoutDraftStorage();
-        if (page._unloaded) {
-          return;
-        }
-        page.setData({
-          pendingTx: null,
-          canReplayPending: false,
-          priceDiffNotice: null,
-          cartChangeNotice: null,
-        });
-        ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
-          redirect: true,
-        });
-      } catch (e) {
-        const decision = decideRetryPendingFailure(api, e);
-        if (decision.removeHandle) {
-          removePendingTxHandle(api, s.userId, pending.key);
-        }
-        if (page._unloaded) {
-          return;
-        }
-        page.setData(decision.patch);
-        if (decision.enterUnavailable) {
-          page.enterUnavailableState(e);
-          return;
-        }
-        throw e;
+  if (page._previewTimer && typeof clearTimeout === "function") {
+    clearTimeout(page._previewTimer);
+    page._previewTimer = null;
+  }
+  const opts = options && typeof options === "object" ? options : {};
+  const preserveCartNotice = Boolean(opts.preserveCartNotice);
+  const syncAttempt = Number(opts.syncAttempt || 0);
+  const prevShown = page.data.lastShownQuote;
+  const reqSeq = (page._previewSeq || 0) + 1;
+  page._previewSeq = reqSeq;
+  page._activePreviewSeq = reqSeq;
+  let cartChanged = false;
+  page.setData({ busy: true, error: "", errorRef: "", authState: "" });
+  const executeAttempt = async () => {
+    const payload = buildCheckoutPreviewPayload(page.data);
+    persistContactDraft(
+      api,
+      page.data.receiver,
+      page.data.phone,
+      page.data.address,
+    );
+    let q;
+    try {
+      q = await api.command("checkout.preview", payload);
+    } catch (e) {
+      if (page._unloaded || reqSeq !== page._previewSeq) return false;
+      if (isListingUnavailableError(e)) {
+        page.enterUnavailableState(e);
+        return false;
       }
+      if (
+        e &&
+        e.code === "CART_CHANGED_REPREVIEW" &&
+        page.data.fromCart &&
+        syncAttempt < 2
+      ) {
+        cartChanged = true;
+        return false;
+      }
+      const hasQuotedSel = (page.data.selections || []).some((s) =>
+        Boolean(s && s.quotationId),
+      );
+      if (hasQuotedSel && isNegotiatedQuoteInvalidCode(e && e.code)) {
+        page.setData({ quote: null, negotiatedQuoteFailed: true });
+      }
+      throw e;
+    }
+    if (page._unloaded || reqSeq !== page._previewSeq) return false;
+    if (page.data.negotiatedQuoteFailed) {
+      page.setData({ negotiatedQuoteFailed: false });
+    }
+    const patch = projectServerPreviewPatch({
+      q,
+      payload,
+      data: page.data,
+      prevShown,
+      preserveCartNotice,
+      uiHelper: ui,
+      buildDisclosureView,
     });
+    page.setData(patch);
+    return true;
+  };
+  let applied = false;
+  try {
+    applied = await executeAttempt();
+  } catch (e) {
+    if (page._unloaded || reqSeq !== page._previewSeq) return false;
+    page.setData({
+      error: (e && (e.message || e.errMsg)) || "操作失败",
+      errorRef: (e && e.ref) || "",
+      authState:
+        e && e.loginRequired
+          ? "LOGIN_REQUIRED"
+          : e && e.forbidden
+            ? "FORBIDDEN"
+            : "",
+    });
+    return false;
   } finally {
-    page._submitting = false;
+    releaseActivePreview(page, reqSeq);
   }
+  if (
+    cartChanged &&
+    !page._unloaded &&
+    !page._submitting &&
+    reqSeq === page._previewSeq
+  ) {
+    return page.syncCartAndRePreview(prevShown, syncAttempt, reqSeq);
+  }
+  return Boolean(applied);
+}
+
+async function runSyncCartAndRePreview(
+  page,
+  shownBefore,
+  attempt,
+  expectedSeq,
+  deps,
+) {
+  const { api, ui } = deps;
+  const syncAttempt = Number(attempt || 0);
+  if (page._unloaded || page._submitting) return false;
+  let syncSeq;
+  if (typeof expectedSeq === "number") {
+    if (expectedSeq !== page._previewSeq) return false;
+    syncSeq = expectedSeq;
+  } else {
+    syncSeq = (page._previewSeq || 0) + 1;
+    page._previewSeq = syncSeq;
+  }
+  const isStale = () =>
+    page._unloaded || page._submitting || syncSeq !== page._previewSeq;
+  if (!api || typeof api.request !== "function") {
+    page.setData({ quote: null, error: "购物车已变更，请返回进货车重新核对" });
+    return false;
+  }
+  page._activePreviewSeq = syncSeq;
+  page.setData({ busy: true, error: "" });
+  let latestCart;
+  try {
+    latestCart = await api.request("/api/cart");
+  } catch (err) {
+    releaseActivePreview(
+      page,
+      syncSeq,
+      isStale()
+        ? null
+        : {
+            quote: null,
+            error: (err && err.message) || "购物车已变更，请返回进货车重新核对",
+          },
+    );
+    return false;
+  }
+  if (isStale()) {
+    releaseActivePreview(page, syncSeq);
+    return false;
+  }
+  if (latestCart && typeof ui.syncCartBadge === "function") {
+    ui.syncCartBadge(latestCart);
+  }
+  const titleById = collectCartTitleMap(page.data.previewItems, latestCart);
+  const reconciled = reconcileCheckoutSelectionsWithCart(
+    page.data.selections || [],
+    (latestCart && latestCart.items) || [],
+    titleById,
+  );
+  if (reconciled.empty) {
+    clearCheckoutDraftStorage();
+    if (page._activePreviewSeq === syncSeq) page._activePreviewSeq = 0;
+    page.setData({
+      busy: false,
+      selections: [],
+      previewItems: [],
+      quote: null,
+      lastShownQuote: null,
+      priceDiffNotice: null,
+      cartChangeNotice: null,
+      error: "",
+    });
+    showNoticeToast("购物车已变更，已返回进货单");
+    page.backCart();
+    return false;
+  }
+  wx.setStorageSync(CHECKOUT_SELECTIONS_KEY, reconciled.nextSelections);
+  const nextPreviewItems = buildReconciledPreviewItems(
+    page.data.previewItems,
+    reconciled.nextSelections,
+  );
+  if (page._activePreviewSeq === syncSeq) page._activePreviewSeq = 0;
+  page.setData({
+    busy: false,
+    selections: reconciled.nextSelections,
+    previewItems: nextPreviewItems,
+    quote: null,
+    lastShownQuote: shownBefore || page.data.lastShownQuote,
+    priceDiffNotice: null,
+    error: "",
+  });
+  const expectedNestedSeq = syncSeq + 1;
+  const repreviewApplied = await page.preview({
+    preserveCartNotice: true,
+    syncAttempt: syncAttempt + 1,
+  });
+  if (
+    page._unloaded ||
+    page._submitting ||
+    page._previewSeq !== expectedNestedSeq
+  ) {
+    return false;
+  }
+  const refreshedQuote = page.data.quote;
+  if (repreviewApplied && refreshedQuote && !page.data.error) {
+    page.setData({
+      cartChangeNotice: buildCartChangeNotice({
+        reconciled,
+        shownBefore,
+        refreshedQuote,
+        formatMoney: ui.money,
+      }),
+    });
+    showNoticeToast("购物车已变更，请核对后提交");
+  } else if (
+    page.data.selections &&
+    page.data.selections.length &&
+    !page.data.listingUnavailable
+  ) {
+    page.setData({
+      cartChangeNotice: buildCartChangeNotice({
+        reconciled,
+        shownBefore: null,
+        refreshedQuote: null,
+        formatMoney: ui.money,
+      }),
+    });
+  }
+  return false;
 }
 
 async function runCheckoutSubmit(page, deps) {
@@ -135,13 +410,6 @@ async function runCheckoutSubmit(page, deps) {
     page.data.contextLoadFailed ||
     page.data.detailLoadError
   ) {
-    return;
-  }
-  const blocking = page.data.pendingTx || page.syncPendingTx();
-  if (blocking) {
-    page.setData({
-      error: PENDING_TX_MESSAGES.BLOCKING_SUBMIT,
-    });
     return;
   }
   if (!page.data.quote) {
@@ -171,44 +439,35 @@ async function runCheckoutSubmit(page, deps) {
     ) {
       return;
     }
-    const blockingAfter = page.data.pendingTx || page.syncPendingTx();
-    if (blockingAfter) {
-      page.setData({ error: PENDING_TX_MESSAGES.BLOCKING_SUBMIT });
-      return;
-    }
   }
+  const activeQuote = page.data.quote;
   const shownBeforePlace = page.data.lastShownQuote || {
-    id: page.data.quote.id,
-    goodsCents: Number(page.data.quote.goodsCents || 0),
-    freightCents: Number(page.data.quote.freightCents || 0),
-    totalCents: Number(page.data.quote.totalCents || 0),
+    id: activeQuote.id || "",
+    goodsCents: Number(activeQuote.goodsCents || 0),
+    freightCents: Number(activeQuote.freightCents || 0),
+    totalCents: Number(activeQuote.totalCents || 0),
   };
-  const s = api && typeof api.session === "function" ? api.session() : null;
-  const txKey = createOrderPlaceTxKey(api);
-  let savedHandle = null;
-  if (s && s.userId && api && typeof api.saveTxHandle === "function") {
-    savedHandle = api.saveTxHandle(
-      buildOrderPlaceTxHandleInput({
-        userId: s.userId,
-        txKey,
-        quote: page.data.quote,
-        fromCart: Boolean(page.data.fromCart),
-      }),
+  let placePayload;
+  try {
+    placePayload = buildPlaceOrderPayload(
+      activeQuote,
+      page.data.selections,
+      Boolean(page.data.fromCart),
     );
+  } catch (err) {
+    page.setData({
+      error: (err && err.message) || "试算金额异常，请刷新价格后重试",
+      errorRef: "",
+    });
+    return;
   }
-  let staleQuote = false;
+  let repreviewMode = "";
   let cartChanged = false;
   page._submitting = true;
   try {
     await run(page, async () => {
       try {
-        const result = await api.command(
-          "order.place",
-          { checkoutQuoteId: page.data.quote.id },
-          "place." + page.data.quote.id,
-          txKey,
-        );
-        removePendingTxHandle(api, s && s.userId, txKey);
+        const result = await api.command("order.place", placePayload, "place");
         const placedFromCart = Boolean(page.data.fromCart);
         clearCheckoutDraftStorage();
         if (placedFromCart && api && typeof api.request === "function") {
@@ -225,30 +484,20 @@ async function runCheckoutSubmit(page, deps) {
         page.setData({
           priceDiffNotice: null,
           cartChangeNotice: null,
-          pendingTx: null,
-          canReplayPending: false,
         });
         ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
           redirect: true,
         });
       } catch (e) {
         const decision = decideSubmitOrderFailure({
-          apiClient: api,
           err: e,
           fromCart: Boolean(page.data.fromCart),
           hasSelections: Boolean(
             page.data.selections && page.data.selections.length,
           ),
-          savedHandle,
         });
-        if (decision.removeHandle) {
-          removePendingTxHandle(api, s && s.userId, txKey);
-        }
         if (page._unloaded) {
           return;
-        }
-        if (decision.patch) {
-          page.setData(decision.patch);
         }
         if (decision.recovery === "UNAVAILABLE") {
           page.enterUnavailableState(e);
@@ -258,8 +507,11 @@ async function runCheckoutSubmit(page, deps) {
           cartChanged = true;
           return;
         }
-        if (decision.recovery === "REPREVIEW") {
-          staleQuote = true;
+        if (
+          decision.recovery === "REPREVIEW_PRICE_CHANGED" ||
+          decision.recovery === "REPREVIEW"
+        ) {
+          repreviewMode = decision.recovery;
           return;
         }
         if (decision.rethrow) {
@@ -274,7 +526,7 @@ async function runCheckoutSubmit(page, deps) {
     await page.syncCartAndRePreview(shownBeforePlace, 0);
     return;
   }
-  if (staleQuote && !page._unloaded) {
+  if (repreviewMode && !page._unloaded) {
     page.setData({ quote: null, lastShownQuote: shownBeforePlace });
     const refreshed = await page.preview();
     if (
@@ -282,21 +534,27 @@ async function runCheckoutSubmit(page, deps) {
       !page._unloaded &&
       page.data.quote &&
       !page.data.error &&
-      !page.data.cartChangeNotice &&
-      typeof wx.showToast === "function"
+      !page.data.cartChangeNotice
     ) {
-      wx.showToast({
-        title: page.data.priceDiffNotice
-          ? "价格已变动，请确认后提交"
-          : "价格已刷新，请确认提交",
-        icon: "none",
+      const prevTotalText = ui.money(shownBeforePlace.totalCents);
+      const nextTotalText =
+        page.data.quote.totalText || ui.money(page.data.quote.totalCents);
+      notifyPriceChangedModal({
+        prevTotalText,
+        nextTotalText,
+        isPriceChanged: repreviewMode === "REPREVIEW_PRICE_CHANGED",
       });
     }
   }
 }
 
 module.exports = {
-  runVerifyPendingOrder,
-  runRetryPendingOrder,
+  collectCartTitleMap,
+  buildReconciledPreviewItems,
+  buildCartChangeNotice,
+  notifyPriceChangedModal,
+  decideSubmitOrderFailure,
+  runCheckoutPreview,
+  runSyncCartAndRePreview,
   runCheckoutSubmit,
 };
