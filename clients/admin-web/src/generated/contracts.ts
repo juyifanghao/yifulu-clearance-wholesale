@@ -354,7 +354,6 @@ export interface CommandResponsesAfterSalesCase {
   decisionReason: string;
   evidenceIds: Array<string>;
   id: string;
-  legacyRestockSource: boolean;
   merchantId: string;
   orderId: string;
   ownerId: string;
@@ -455,7 +454,6 @@ export interface CommandResponsesEvidence {
 }
 
 export interface CommandResponsesInventoryItem {
-  frozenLegacyRestockQuota: number;
   id: string;
   merchantId: string;
   onHand: number;
@@ -910,7 +908,6 @@ export interface EnrichedAFTER_SALESBuyer {
   decisionReason?: string;
   evidenceIds?: Array<string>;
   id?: string;
-  legacyRestockSource?: boolean;
   merchantId?: string;
   orderId?: string;
   ownerId?: string;
@@ -925,18 +922,13 @@ export interface EnrichedAFTER_SALESBuyer {
 }
 
 export interface EnrichedAFTER_SALESStaff {
-  _historicalShipmentEvidenceOptions?: Record<string, Record<string, number>>;
-  _historicalShipmentOptions?: Record<string, Record<string, number>>;
-  _legacyStockReviews?: Record<string, { "countRequired"?: boolean; "onHand"?: number; "pendingOrders"?: Array<string>; "releaseLimit"?: number; "reserved"?: number; "saleMode"?: string; "stockId"?: string; "version"?: number }>;
   _order?: FinanceOrderResponseDTO | null;
   _refund?: CommandResponsesRefundOrder | null;
-  _refundSourceOptions?: Record<string, Record<string, number>>;
   allocation?: CommandResponsesAllocation;
   createdAt?: string;
   decisionReason?: string;
   evidenceIds?: Array<string>;
   id?: string;
-  legacyRestockSource?: boolean;
   merchantId?: string;
   orderId?: string;
   ownerId?: string;
@@ -986,7 +978,6 @@ export interface EnrichedINVOICESStaff {
 }
 
 export interface EnrichedLISTINGSBuyer {
-  _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
   _effectiveState?: string;
   _expired?: boolean;
@@ -1007,7 +998,6 @@ export interface EnrichedLISTINGSBuyer {
 }
 
 export interface EnrichedLISTINGSStaff {
-  _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
   _effectiveState?: string;
   _expired?: boolean;
@@ -1380,7 +1370,6 @@ export interface ReadResponsesAfterSalesLinePool {
   postReceiptAvailable: number;
   postReceiptOccupied: number;
   preReceiptAutoAvailable: number;
-  preReceiptHistoricalBlocked: boolean;
   received: number;
   requiresPoolSelection: boolean;
   requiresShipmentSelection: boolean;
@@ -1552,33 +1541,6 @@ export interface ReadResponsesWaybillResult {
   provider: string;
   trackingNo: string;
   waybillId: string;
-}
-
-export interface RecordLegacyStocktake {
-  countedOnHand: number;
-  expectedVersion: number;
-  originalUnits?: Array<RecordLegacyStocktakeOriginalUnit> | null;
-  physicalEvidenceId: string;
-  reason: string;
-  stockId: string;
-  units?: Array<RecordLegacyStocktakeUnit> | null;
-}
-
-export interface RecordLegacyStocktakeOriginalUnit {
-  assetRef: string;
-  batchReceiptVerified: boolean;
-  disposition: string;
-  originalEvidenceId: string;
-  physicalUnitRef: string;
-  unitNumber: number;
-}
-
-export interface RecordLegacyStocktakeUnit {
-  afterSalesId: string;
-  disposition: string;
-  lineId: string;
-  physicalUnitRef: string;
-  unitNumber: number;
 }
 
 export interface ReencryptPiiResponseDTO {
@@ -2124,23 +2086,6 @@ export interface TradeOrderResponseDTO {
   version: number;
 }
 
-export interface VerifyLegacyFulfillment {
-  expectedVersion: number;
-  orderId: string;
-  physicalEvidenceId: string;
-  reason: string;
-  stockId: string;
-}
-
-export interface VerifyLegacyRestockUnit {
-  afterSalesId: string;
-  lineId: string;
-  physicalEvidenceId: string;
-  physicalUnitRef: string;
-  reason: string;
-  unitNumber: number;
-}
-
 export type ClearanceLotAssetLine = CommandRequestsAssetLine;
 
 export type CommandsBankClaim = ScalarRequestsBankClaim;
@@ -2171,9 +2116,6 @@ export const COMMAND_NAMES = [
   "finance.reconcile",
   "identity.deleteAccount",
   "inventory.adjust",
-  "inventory.recordLegacyStocktake",
-  "inventory.verifyLegacyFulfillment",
-  "inventory.verifyLegacyRestockUnit",
   "invoice.issue",
   "invoice.markRedFlushed",
   "invoice.profileDelete",
@@ -2256,9 +2198,6 @@ export interface CommandPayloads {
   "finance.reconcile": ScalarRequestsReconcile;
   "identity.deleteAccount": ScalarRequestsAccountDelete;
   "inventory.adjust": ScalarRequestsStockAdjust;
-  "inventory.recordLegacyStocktake": RecordLegacyStocktake;
-  "inventory.verifyLegacyFulfillment": VerifyLegacyFulfillment;
-  "inventory.verifyLegacyRestockUnit": VerifyLegacyRestockUnit;
   "invoice.issue": ScalarRequestsInvoiceIssue;
   "invoice.markRedFlushed": ScalarRequestsInvoiceMarkRedFlushed;
   "invoice.profileDelete": ScalarRequestsInvoiceProfileDelete;

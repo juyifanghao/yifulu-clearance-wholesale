@@ -21,7 +21,7 @@ import java.util.TreeMap;
 import org.apache.ibatis.exceptions.PersistenceException;
 import org.apache.ibatis.session.SqlSession;
 
-/** 库存预占单主子表关系型 MyBatis 仓储实现（彻底剔除 legacy stocktakeCandidates）。 */
+/** 库存预占单主子表关系型 MyBatis 仓储实现。 */
 public final class MyBatisStockReservationRelationalRepository implements StockReservationRelationalRepository {
     private final StockReservationMapper mapper;
 
@@ -174,10 +174,6 @@ public final class MyBatisStockReservationRelationalRepository implements StockR
         Checks.text(reservation.ownerId(), "OWNER_ID", 80);
         Checks.text(reservation.merchantId(), "MERCHANT_ID", 80);
         Checks.notNull(reservation.expiresAt(), "EXPIRES_AT");
-        // 彻底禁止历史 stocktakeCandidates 兼容字段进入 V2 关系表。
-        BusinessException.require(
-                reservation.stocktakeCandidates().isEmpty(),
-                InventoryErrorCode.INVENTORY_INVARIANT);
     }
 
     private static StockReservation toDomain(StockReservationRow row, Map<String, Integer> quantities) {

@@ -69,7 +69,7 @@ public class MarketUseCaseConfig {
             MarketEnvironment marketEnv) {
         var identity = new IdentityCases(
                 kernel, authorization, journal, runtime, wechatIdentityPort, authorizationCases, userSessionStore);
-        MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identity, authorizationCases);
+        MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identity);
         return identity;
     }
 
@@ -80,9 +80,7 @@ public class MarketUseCaseConfig {
             EventJournal journal,
             CaseRuntime runtime,
             AuthorizationCases authorizationCases) {
-        var merchant = new MerchantOnboardingCases(kernel, authorization, journal, runtime, authorizationCases);
-        merchant.backfillLegacyPayeeClaims();
-        return merchant;
+        return new MerchantOnboardingCases(kernel, authorization, journal, runtime, authorizationCases);
     }
 
     @Bean

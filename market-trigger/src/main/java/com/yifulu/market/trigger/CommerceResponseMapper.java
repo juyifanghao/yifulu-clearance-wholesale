@@ -35,8 +35,7 @@ final class CommerceResponseMapper {
                 value.reviewDeadline(),
                 value.timeline() == null
                         ? List.of()
-                        : value.timeline().stream().map(CommerceResponseMapper::from).toList(),
-                value.legacyRestockSource());
+                        : value.timeline().stream().map(CommerceResponseMapper::from).toList());
     }
 
     static CommandResponses.TimelineEntry from(TimelineEntry value) {

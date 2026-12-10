@@ -431,7 +431,6 @@ public class MarketOpenApiConfig {
         return switch (schemaName) {
             case "ScalarRequestsAfterSalesReview" -> "returnDisposition".equals(field);
             case "ScalarRequestsAfterSalesOpen" -> Set.of("refundPool", "shipmentId").contains(field);
-            case "RecordLegacyStocktake" -> "units".equals(field) || "originalUnits".equals(field);
             case "ScalarRequestsAttributeHistoricalRefund" ->
                 Set.of("afterSalesId", "refundReceiptEvidenceId", "carrierEvidenceId").contains(field);
             case "CommandRequestsMerchantReviewRequestDTO" -> "sellerType".equals(field);

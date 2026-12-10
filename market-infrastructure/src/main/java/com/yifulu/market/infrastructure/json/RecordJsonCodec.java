@@ -32,14 +32,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
 /**
  * 基于 Jackson ObjectMapper 的严格边界编解码器。
  * - HTTP 传输边界（decode/convert）：拒绝重复字段、未知 DTO 字段、超深嵌套、非整数截断与非法枚举值。
- * - 持久化快照边界（decodeSnapshot/convertSnapshot/decodeReceipt）：执行 SnapshotUpcasters，容忍已废弃旧字段并为缺省新增原始字段提供零值兜底。
+ * - 持久化快照与回执边界（decodeSnapshot/convertSnapshot/decodeReceipt）：容忍未知字段并为缺省新增原始字段提供零值兜底，保持确定性指纹编码。
  */
 public final class RecordJsonCodec implements Codec {
     private static final int MAX_DEPTH = 64;
@@ -49,18 +48,7 @@ public final class RecordJsonCodec implements Codec {
 
     private static final ObjectMapper MAPPER = buildObjectMapper();
 
-    private final SnapshotUpcasters upcasters;
-
     public RecordJsonCodec() {
-        this(SnapshotUpcasters.defaults());
-    }
-
-    public RecordJsonCodec(SnapshotUpcasters upcasters) {
-        this.upcasters = Objects.requireNonNull(upcasters, "upcasters");
-    }
-
-    public RecordJsonCodec withUpcasters(SnapshotUpcasters nextUpcasters) {
-        return new RecordJsonCodec(nextUpcasters);
     }
 
     private static ObjectMapper buildObjectMapper() {
@@ -384,14 +372,13 @@ public final class RecordJsonCodec implements Codec {
                 }
                 stringKeyed.put(sk, v);
             });
-            Map<String, Object> upcastFields = upcasters.apply(targetClass, stringKeyed);
             var components = targetClass.getRecordComponents();
             Set<String> names = new HashSet<>();
             for (var rc : components) {
                 names.add(rc.getName());
             }
             if (!snapshotMode) {
-                for (String key : upcastFields.keySet()) {
+                for (String key : stringKeyed.keySet()) {
                     if (!names.contains(key)) {
                         throw unknownFieldException(key);
                     }
@@ -402,8 +389,8 @@ public final class RecordJsonCodec implements Codec {
             for (int componentIndex = 0; componentIndex < components.length; componentIndex++) {
                 var rc = components[componentIndex];
                 signature[componentIndex] = rc.getType();
-                boolean keyPresent = upcastFields.containsKey(rc.getName());
-                Object rawField = upcastFields.get(rc.getName());
+                boolean keyPresent = stringKeyed.containsKey(rc.getName());
+                Object rawField = stringKeyed.get(rc.getName());
                 if (!keyPresent && snapshotMode && signature[componentIndex].isPrimitive()) {
                     parameters[componentIndex] = defaultPrimitiveValue(signature[componentIndex]);
                 } else {

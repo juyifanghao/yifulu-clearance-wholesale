@@ -234,11 +234,10 @@ class LogisticsAdapterAndMapperTest {
         assertEquals("stk_1", listingDto.stockId());
         assertEquals(NOW, listingDto.publishedAt());
 
-        var inventory = new InventoryItem("stk_1", 4, "mer_1", 20, 5, 10, false, 2, 1);
+        var inventory = new InventoryItem("stk_1", 4, "mer_1", 20, 5, 10, false, 2);
         var inventoryDto = CommandResponseMapper.from(inventory);
         assertEquals(20, inventoryDto.onHand());
         assertEquals(2, inventoryDto.refundRestockQuota());
-        assertEquals(1, inventoryDto.frozenLegacyRestockQuota());
 
         var policy = new MixedBatchPolicy("mix_1", 1, "mer_1", "QUANTITY", 10, true, "箱", true);
         var policyDto = CommandResponseMapper.from(policy);
@@ -266,13 +265,12 @@ class LogisticsAdapterAndMapperTest {
         var allocation = new Allocation(Map.of("line_1", 2), Map.of("line_1", 4000L), 500L);
         var afterSales = new AfterSalesCase("as_1", 1, "buyer_1", "mer_1", "ord_1", "RETURN_REFUND",
                 allocation, "破损退货", List.of("ev_1"), "APPROVED", "同意退货", "SF", "SF999",
-                NOW, NOW.plusSeconds(3600), List.of(timelineEntry), null, true);
+                NOW, NOW.plusSeconds(3600), List.of(timelineEntry), null);
         var afterSalesDto = CommandResponseMapper.from(afterSales);
         assertEquals("as_1", afterSalesDto.id());
         assertEquals(500L, afterSalesDto.allocation().freightCents());
         assertEquals(1, afterSalesDto.timeline().size());
         assertEquals("APPLIED", afterSalesDto.timeline().get(0).targetState());
-        assertTrue(afterSalesDto.legacyRestockSource());
 
         var afterSalesNullAlloc = new AfterSalesCase("as_2", 0, "buyer_1", "mer_1", "ord_2", "REFUND_ONLY",
                 null, "仅退款测试", List.of("ev_2"), "APPLIED", "", "", "", NOW, null, null);

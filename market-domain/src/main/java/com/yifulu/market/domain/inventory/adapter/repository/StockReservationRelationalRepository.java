@@ -8,7 +8,7 @@ import java.util.Optional;
 /**
  * 库存预占单及其明细子表关系型仓储接口（纯领域契约，零框架依赖）。
  *
- * <p>彻底剔除历史 {@code stocktakeCandidates} 兼容字段，并强制状态机单向迁移
+ * <p>强制状态机单向迁移
  * （{@code RESERVED -> CONFIRMED | RELEASED}，终态不可逆、禁止重复确认或重复释放）。
  */
 public interface StockReservationRelationalRepository {

@@ -524,7 +524,6 @@ class MultiInstanceJobCoordinationMySqlIT {
             }
             return null;
         });
-        auth.migrateLegacyRoles();
         Evidence qual = worker.evidence().upload(
                 SELLER, "k_" + UUID.randomUUID(),
                 new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));

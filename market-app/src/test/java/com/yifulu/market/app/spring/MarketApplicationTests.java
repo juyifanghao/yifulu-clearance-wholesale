@@ -476,6 +476,7 @@ class MarketApplicationTests {
             var u = tx.getForUpdate(UserAccount.class, financeSession.userId());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), u.openId(),
                     Set.of("FINANCE"), true), u.version());
+            authorizationCases.replacePresetRoles(tx, u.id(), "PLATFORM", "", Set.of("FINANCE"));
             if (tx.find(com.yifulu.market.domain.merchant.model.aggregate.Merchant.class, merchantId).isEmpty()) {
                 tx.save(new com.yifulu.market.domain.merchant.model.aggregate.Merchant(
                         merchantId, 0, buyerSession.userId(), "对账五千行压测商家", "qual-56", Set.of("GENERAL"),
@@ -484,7 +485,6 @@ class MarketApplicationTests {
             }
             return null;
         });
-        authorizationCases.migrateLegacyRoles();
 
         var sb = new StringBuilder(900_000);
         sb.append("{\"merchantId\":\"").append(merchantId)

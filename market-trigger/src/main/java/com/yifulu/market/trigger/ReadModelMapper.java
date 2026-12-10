@@ -200,7 +200,6 @@ public final class ReadModelMapper {
                 pool.preReceiptAutoAvailable(),
                 pool.requiresPoolSelection(),
                 pool.requiresShipmentSelection(),
-                pool.preReceiptHistoricalBlocked(),
                 pool.blockedCode())));
         return new ReadResponses.AfterSalesPools(value.orderId(), lines);
     }

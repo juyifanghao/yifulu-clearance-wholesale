@@ -163,6 +163,5 @@ public final class ReadResponses {
             int preReceiptAutoAvailable,
             boolean requiresPoolSelection,
             boolean requiresShipmentSelection,
-            boolean preReceiptHistoricalBlocked,
             String blockedCode) implements HttpData {}
 }

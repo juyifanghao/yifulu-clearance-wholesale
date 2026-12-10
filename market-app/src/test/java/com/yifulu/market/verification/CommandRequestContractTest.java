@@ -32,7 +32,7 @@ class CommandRequestContractTest {
     @Test
     void everyRegisteredRequestPreservesItsPublishedWireShapeAndHasNoDomainInputs() {
         var allCommands = CommandEndpointMetadata.allCommands();
-        assertEquals(80, allCommands.size(), "Native command controllers must expose all 80 commands");
+        assertEquals(77, allCommands.size(), "Native command controllers must expose all 77 commands");
         var mapped = new TreeSet<String>();
         for (var spec : allCommands) {
             if (spec.type() != spec.publishedType()) {
@@ -279,7 +279,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(71, routes.size());
+            assertEquals(68, routes.size());
             assertEquals(allCommands.stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(CommandEndpointMetadata.CommandEntry::name).collect(java.util.stream.Collectors.toSet()),
                     routes);
@@ -298,15 +298,6 @@ class CommandRequestContractTest {
             h.rejected("category.save", "{\"scenes\":[\"CLEARANCE\",\" CLEARANCE \"]}", "DUPLICATE_SET_VALUE");
             h.rejected("category.save", "{\"scenes\":[\"OTHER\"]}", "INVALID_SCENE");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"DRONE\"}}", "INVALID_DELIVERY");
-            h.rejected("inventory.recordLegacyStocktake", "{\"stockId\":\"s\",\"expectedVersion\":1}",
-                    "JSON_REQUIRED_PRIMITIVE");
-            h.rejected("inventory.verifyLegacyFulfillment", "{\"stockId\":\"s\",\"orderId\":\"o\"}",
-                    "JSON_REQUIRED_PRIMITIVE");
-            String count = "{\"stockId\":\"s\",\"expectedVersion\":1,\"countedOnHand\":1,\"units\":";
-            h.rejected("inventory.recordLegacyStocktake", count + "[{\"unknownUnitField\":true}]}",
-                    "UNKNOWN_FIELD_unknownUnitField");
-            h.rejected("inventory.recordLegacyStocktake", count + "[{\"unitNumber\":1.5}]}",
-                    "JSON_INTEGER_REQUIRED");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"b\"}}",
                     "INVALID_ADDRESS");
             h.rejected("checkout.preview", "{\"selections\":[{\"quantity\":1.5}]}", "JSON_INTEGER_REQUIRED");

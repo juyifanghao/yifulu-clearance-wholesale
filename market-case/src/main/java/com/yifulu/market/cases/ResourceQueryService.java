@@ -5,7 +5,6 @@ import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -32,6 +31,7 @@ import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
@@ -244,11 +244,12 @@ public final class ResourceQueryService {
                     TradeErrorCode.ORDER_NOT_PAID);
             var active = AfterSalesCases.listOpenCasesForOrder(tx, order);
             var shipments = !order.shipped().isEmpty() ? OrderShipments.list(tx, order) : List.<Shipment>of();
-            var balances = new TreeMap<String, TransitRefundBalance>();
+            var inTransitByLine = new TreeMap<String, Map<String, Integer>>();
             for (var line : order.lines()) {
-                balances.put(line.lineId(), OrderShipments.refundBalance(order, shipments, line.lineId()));
+                inTransitByLine.put(line.lineId(),
+                        OrderShipments.remainingInTransitByShipment(order, shipments, line.lineId()));
             }
-            return RefundTargetPolicy.availability(order, active, balances);
+            return RefundTargetPolicy.availability(order, active, inTransitByLine);
         });
     }
 

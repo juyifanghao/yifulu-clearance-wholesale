@@ -213,6 +213,7 @@ class MultiInstanceJobCoordinationTest {
     }
 
     private static Merchant bootstrapActorsAndMerchant(CatalogUnitOfWork db, WorkerNode node) {
+        var auth = new AuthorizationCases(node.support());
         db.transact(tx -> {
             for (Actor actor : List.of(SELLER, BUYER, REVIEWER, FINANCE, FINANCE_CHECKER)) {
                 Set<String> roles = actor.equals(REVIEWER)
@@ -224,10 +225,12 @@ class MultiInstanceJobCoordinationTest {
                 if (tx.find(UserAccount.class, actor.userId()).isEmpty()) {
                     tx.save(new UserAccount(actor.userId(), 0, actor.userId(), "", openId, roles, true), -1);
                 }
+                if (!roles.isEmpty()) {
+                    auth.replacePresetRoles(tx, actor.userId(), "PLATFORM", "", roles);
+                }
             }
             return null;
         });
-        new AuthorizationCases(node.support()).migrateLegacyRoles();
         Evidence qualification = node.evidence().upload(
                 SELLER,
                 "k_" + UUID.randomUUID(),

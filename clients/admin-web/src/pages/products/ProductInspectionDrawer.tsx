@@ -97,9 +97,7 @@ export function ProductInspectionDrawer({
                       onClose();
                     }}
                   >
-                    {detailProduct.conditionReviewRequired
-                      ? "确认已核实找回件成色并上架"
-                      : "审核通过并上架"}
+                    审核通过并上架
                   </Button>
                   <Button
                     danger

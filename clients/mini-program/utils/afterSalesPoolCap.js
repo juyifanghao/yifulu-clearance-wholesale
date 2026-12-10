@@ -5,7 +5,7 @@
  *   wholeRemaining: number, received: number, postReceiptAvailable: number,
  *   postReceiptOccupied: number, unshippedAvailable: number, inTransitByShipment: Quantities,
  *   preReceiptAutoAvailable: number, requiresPoolSelection: boolean,
- *   requiresShipmentSelection: boolean, preReceiptHistoricalBlocked: boolean, blockedCode: string
+ *   requiresShipmentSelection: boolean, blockedCode: string
  * }} AfterSalesLinePool
  * @typedef {{ orderId: string, lines: Record<string, AfterSalesLinePool> }} AfterSalesPoolsSnapshot
  * @typedef {{
@@ -95,11 +95,6 @@ function resolveAfterSalesLineCap(pool, afType, refundTarget, shipmentPhysicalIn
     return make(postAvail, postReceiptCaption(received, postOcc, postAvail));
   }
   if (refundTarget === "PRE_RECEIPT") {
-    if (pool.preReceiptHistoricalBlocked) {
-      return make(0, "在途包裹待核实 · 最多可退 0", {
-        blockedCode: "HISTORICAL_SHIPMENT_REVIEW_REQUIRED",
-      });
-    }
     return make(
       preAuto,
       pool.requiresShipmentSelection
@@ -131,11 +126,6 @@ function resolveAfterSalesLineCap(pool, afType, refundTarget, shipmentPhysicalIn
       postAvail,
       postOcc > 0 ? postReceiptCaption(received, postOcc, postAvail) : `最多可退 ${postAvail}`,
     );
-  }
-  if (pool.preReceiptHistoricalBlocked) {
-    return make(0, "在途包裹待核实 · 最多可退 0", {
-      blockedCode: "HISTORICAL_SHIPMENT_REVIEW_REQUIRED",
-    });
   }
   const caption = pool.requiresShipmentSelection
     ? preAuto > 0

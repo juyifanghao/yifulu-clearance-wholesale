@@ -66,7 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Phase 4 统一 API 输入边界治理与畸形请求生命周期矩阵守护测试：
  * 1) RecordJsonCodec 顶层 null 拒绝与非快照模式 List/Set 空元素拒绝（兼容快照演化与 PR #186 Map 空值语义）；
- * 2) 全量 80 个注册命令 + 全部专用 POST 路由在顶层畸形请求体下 100% 返回确定性 4xx 且零 CommandReceipt 污染；
+ * 2) 全量 77 个注册命令 + 全部专用 POST 路由在顶层畸形请求体下 100% 返回确定性 4xx 且零 CommandReceipt 污染；
  * 3) 反射驱动全量命令 DTO 与专用路由 DTO 集合/字典/引用字段空值变异矩阵，穿过真实鉴权与聚合装载验证零 HTTP 500。
  */
 public class ApiInputBoundaryMatrixTest {
@@ -170,7 +170,7 @@ public class ApiInputBoundaryMatrixTest {
     void allRegisteredCommandsAndDedicatedPostRoutesRejectTopLevelMalformedBodiesWithout500OrReceipts() {
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-top-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(80, commandTypes.size(), "Expected all 80 registered commands in native command controllers");
+            assertEquals(77, commandTypes.size(), "Expected all 77 registered commands in native command controllers");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
             List<Actor> actors = List.of(MarketTestWorld.ADMIN, MarketTestWorld.SELLER, MarketTestWorld.BUYER);
@@ -217,7 +217,7 @@ public class ApiInputBoundaryMatrixTest {
                     }
                 }
             }
-            assertEquals(80 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
+            assertEquals(77 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
             assertEquals(initialReceipts, env.f.count(CommandReceipt.class),
                     "Malformed top-level command requests must never persist CommandReceipt");
 
@@ -259,7 +259,7 @@ public class ApiInputBoundaryMatrixTest {
         boolean pr186Merged = isPr186FulfillmentQuantityMapHardened();
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-matrix-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(80, commandTypes.size());
+            assertEquals(77, commandTypes.size());
 
             List<Actor> matrixActors = List.of(
                     MarketTestWorld.ADMIN,

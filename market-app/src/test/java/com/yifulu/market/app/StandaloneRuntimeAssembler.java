@@ -13,7 +13,6 @@ import com.yifulu.market.cases.DefaultEventJournal;
 import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.LogisticsQueryCases;
-import com.yifulu.market.cases.MerchantOnboardingCases;
 import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.WechatPaymentCases;
@@ -112,7 +111,7 @@ final class StandaloneRuntimeAssembler {
                     new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
                     authorization,
                     userSessions);
-            MarketRuntimeConfig.bootstrapIdentityAndRoles(env, identity, authorization);
+            MarketRuntimeConfig.bootstrapIdentityAndRoles(env, identity);
 
             WechatPayPort gateway = wechatSimulator
                     ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, clock)
@@ -138,9 +137,6 @@ final class StandaloneRuntimeAssembler {
                     ? new WechatPaymentCases(kernel, actorAuth, journal, runtime, payments, afterSales, gateway,
                             auditLogs)
                     : null;
-
-            var merchant = new MerchantOnboardingCases(kernel, actorAuth, journal, runtime, authorization);
-            merchant.backfillLegacyPayeeClaims();
 
             return new Components(
                     runtime, actorAuth, journal, kernel, uow, blobStore, gateway, identity,

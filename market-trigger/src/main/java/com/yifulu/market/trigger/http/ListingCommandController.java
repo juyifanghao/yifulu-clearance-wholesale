@@ -2,10 +2,7 @@ package com.yifulu.market.trigger.http;
 
 import com.yifulu.market.api.dto.CommandRequests;
 import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.RecordLegacyStocktake;
 import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
-import com.yifulu.market.api.dto.VerifyLegacyRestockUnit;
 import com.yifulu.market.cases.InventoryCases;
 import com.yifulu.market.cases.ListingLifecycleCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -18,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 清仓批次、批发商品、混批策略、上架审核与库存命令控制器（13 条显式端点，含 3 条已退役库存兼容命令 422 闭环）。 */
+/** 清仓批次、批发商品、混批策略、上架审核与库存命令控制器（10 条显式端点）。 */
 @RestController
 @RequestMapping("/api/commands")
 public class ListingCommandController {
@@ -116,33 +113,6 @@ public class ListingCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @RequestBody ScalarRequests.ListingResubmit request) {
         return CommandResponseMapper.from(listings.resubmitListing(actor, idempotencyKey, request));
-    }
-
-    @CommandEndpoint("inventory.verifyLegacyRestockUnit")
-    @PostMapping("/inventory.verifyLegacyRestockUnit")
-    public CommandResponses.InventoryItem verifyLegacyRestockUnit(
-            Actor actor,
-            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody VerifyLegacyRestockUnit request) {
-        return CommandResponseMapper.from(inventory.verifyLegacyRestockUnit(actor, idempotencyKey, request));
-    }
-
-    @CommandEndpoint("inventory.recordLegacyStocktake")
-    @PostMapping("/inventory.recordLegacyStocktake")
-    public CommandResponses.InventoryItem recordLegacyStocktake(
-            Actor actor,
-            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody RecordLegacyStocktake request) {
-        return CommandResponseMapper.from(inventory.recordLegacyStocktake(actor, idempotencyKey, request));
-    }
-
-    @CommandEndpoint("inventory.verifyLegacyFulfillment")
-    @PostMapping("/inventory.verifyLegacyFulfillment")
-    public CommandResponses.InventoryItem verifyLegacyFulfillment(
-            Actor actor,
-            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody VerifyLegacyFulfillment request) {
-        return CommandResponseMapper.from(inventory.verifyLegacyFulfillment(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("inventory.adjust")

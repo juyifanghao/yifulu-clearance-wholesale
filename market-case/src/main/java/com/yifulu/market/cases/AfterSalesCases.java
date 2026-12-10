@@ -14,7 +14,6 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
@@ -31,6 +30,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
@@ -118,13 +118,14 @@ public final class AfterSalesCases {
                     var shipments = !order.shipped().isEmpty()
                             ? OrderShipments.list(tx, order)
                             : List.<Shipment>of();
-                    var balances = new TreeMap<String, TransitRefundBalance>();
+                    var inTransitByLine = new TreeMap<String, Map<String, Integer>>();
                     for (String lineId : command.quantities().keySet()) {
                         require(lineId != null, TradeErrorCode.INVALID_ORDER_LINE);
-                        balances.put(lineId, OrderShipments.refundBalance(order, shipments, lineId));
+                        inTransitByLine.put(lineId,
+                                OrderShipments.remainingInTransitByShipment(order, shipments, lineId));
                     }
                     AfterSalesCase.RefundTarget target = RefundTargetPolicy.reserve(
-                            order, activeCases, balances, command.quantities(),
+                            order, activeCases, inTransitByLine, command.quantities(),
                             afterSalesType.name(),
                             command.refundPool(), command.shipmentId());
                     RefundBudget refundBudget = order.refundBudget();

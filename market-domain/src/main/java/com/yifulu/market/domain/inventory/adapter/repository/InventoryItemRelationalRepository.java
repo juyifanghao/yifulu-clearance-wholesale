@@ -7,8 +7,7 @@ import java.util.Optional;
 /**
  * 实物库存关系型仓储接口（纯领域契约，零框架依赖）。
  *
- * <p>彻底剔除 {@code legacySnapshot} / {@code legacyStocktake} / {@code frozenLegacyRestockQuota} 历史包袱，
- * 强校验库存三量守恒（{@code onHand >= reserved >= 0}、{@code sold >= 0}、{@code 0 <= refundRestockQuota <= sold}）。
+ * <p>强校验库存三量守恒（{@code onHand >= reserved >= 0}、{@code sold >= 0}、{@code 0 <= refundRestockQuota <= sold}）。
  */
 public interface InventoryItemRelationalRepository {
     /** 按库存主键只读查询。 */
@@ -23,7 +22,7 @@ public interface InventoryItemRelationalRepository {
      */
     List<InventoryItem> findByIdsForUpdate(List<String> inventoryIds);
 
-    /** 新增库存记录（严禁携带历史盘点/冻结配额字段）。 */
+    /** 新增库存记录。 */
     InventoryItem insert(InventoryItem item);
 
     /** 按乐观锁版本号更新库存并守卫三量守恒；冲突抛出 {@code VERSION_CONFLICT}。 */

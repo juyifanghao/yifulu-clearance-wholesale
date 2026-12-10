@@ -1072,11 +1072,7 @@ async function executeListingStatusUpdate(
   const trimmedReason = reason?.trim() ?? "";
 
   if (status === "PUBLISHED") {
-    const resolvedReason =
-      trimmedReason ||
-      (product.conditionReviewRequired
-        ? "已核实本批次找回件的实物成色和披露"
-        : "工作台审核通过");
+    const resolvedReason = trimmedReason || "工作台审核通过";
     await httpClient.command(
       "listing.review",
       {
@@ -1307,7 +1303,6 @@ export function useAdjustInventoryMutation(
           typeof raw?.replenishable === "boolean"
             ? raw.replenishable
             : product.replenishable,
-        frozenLegacyRestockQuota: Number(raw?.frozenLegacyRestockQuota ?? 0),
         refundRestockQuota: Number(raw?.refundRestockQuota ?? 0),
         inventoryVersion: Number(
           raw?.version ?? (product.inventoryVersion ?? 0) + 1,

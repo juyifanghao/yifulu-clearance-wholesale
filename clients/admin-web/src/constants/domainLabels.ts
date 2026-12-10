@@ -280,9 +280,6 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   ResubmitListing: "商品修改重新提审",
   SaveCategory: "维护平台商品类目",
   AdjustStock: "库存盘点调整",
-  RecordLegacyStocktake: "登记历史旧库存盘点核准",
-  VerifyLegacyFulfillment: "核验历史履约在途库存归属",
-  VerifyLegacyRestockUnit: "核验历史旧返仓库存额度",
   ChangeCart: "更新采购进货单",
   BatchChangeCart: "批量更新采购进货单",
   PreviewCheckout: "生成结算预览单",
@@ -404,7 +401,7 @@ export const classifyAuditGroup = (cmd: string): AuditGroup => {
   if (/Merchant|Storefront|PickupPoint|Supplier/.test(cmd)) {
     return "商家与准入";
   }
-  if (/Listing|Clearance|Wholesale|Mixed|Category|Stock|LegacyFulfillment|LegacyRestock/.test(cmd)) {
+  if (/Listing|Clearance|Wholesale|Mixed|Category|Stock/.test(cmd)) {
     return "商品与类目";
   }
   if (/Payment|Voucher|BankReceipt|Refund|Reconcile|Invoice|WechatShipping/.test(cmd)) {

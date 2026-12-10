@@ -6,7 +6,6 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
@@ -157,25 +156,24 @@ class AfterSalesRefundComplexityBehaviorTest {
     }
 
     @Test
-    void refundBalanceComputesRemainingAndUnassignedWithoutRepositoryScans() {
+    void remainingInTransitComputesBalancedShipmentsAndRejectsInconsistentTotals() {
         String buyerId = "buyer-q1";
         String merchantId = "mch-q1";
         String orderId = "ord-q1";
         String lineId = "line-q1";
         OrderLine line = sampleLine(lineId, 4, 40000L);
 
-        var zeroOrder = buildOrderWithTransitRefunded(orderId, buyerId, merchantId, line, 1);
+        var balancedOrder = buildOrderWithTransitRefunded(orderId, buyerId, merchantId, line, 1);
         var bookedShipment = buildShipment("shp-zero", buyerId, merchantId, orderId, lineId, 4, Map.of(lineId, 1));
-        TransitRefundBalance balA = OrderShipments.refundBalance(zeroOrder, List.of(bookedShipment), lineId);
-        assertEquals(0, balA.unassigned());
-        assertEquals(Map.of("shp-zero", 3), balA.remainingByShipment());
+        Map<String, Integer> remaining = OrderShipments.remainingInTransitByShipment(
+                balancedOrder, List.of(bookedShipment), lineId);
+        assertEquals(Map.of("shp-zero", 3), remaining);
 
-        var unbookedOrder = buildOrderWithTransitRefunded("ord-mod", buyerId, merchantId, line, 1);
+        var mismatchedOrder = buildOrderWithTransitRefunded("ord-mod", buyerId, merchantId, line, 1);
         var unbookedShip = buildShipment("shp-mod-1", buyerId, merchantId, "ord-mod", lineId, 4, Map.of());
-        TransitRefundBalance balB = OrderShipments.refundBalance(unbookedOrder, List.of(unbookedShip), lineId);
-        assertTrue(balB.unknown());
-        assertEquals(1, balB.unassigned());
-        assertEquals(Map.of("shp-mod-1", 4), balB.remainingByShipment());
+        BusinessException mismatch = assertThrows(BusinessException.class,
+                () -> OrderShipments.remainingInTransitByShipment(mismatchedOrder, List.of(unbookedShip), lineId));
+        assertEquals("INCONSISTENT_SHIPMENT_REFUND", mismatch.code());
     }
 
     private static void verifyLegacyPreTimelineReceiptReplay(
@@ -239,7 +237,7 @@ class AfterSalesRefundComplexityBehaviorTest {
         var allocation = new RefundBudget.Allocation(Map.of("line-pre", 1), Map.of("line-pre", 10000L), 0L);
         return new AfterSalesCase(caseId, version, buyerId, merchantId, orderId, AfterSalesType.REFUND_ONLY.name(),
                 allocation, "旧单", List.of("ev-1"), state, "旧版审核", "", "",
-                FIXED_NOW, FIXED_NOW.plusSeconds(3600), List.of(), null, false, null, Map.of(), Map.of());
+                FIXED_NOW, FIXED_NOW.plusSeconds(3600), List.of(), null, Map.of());
     }
 
     private static TradeOrder createPaidOrderWithHeldCase(
@@ -291,22 +289,6 @@ class AfterSalesRefundComplexityBehaviorTest {
                 Map.of(lineId, shippedQty), Map.of(), "顺丰", "TRK-" + id, "", null, "", "SHIPPED",
                 FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL", "", "", 0, "", "",
                 inTransitRefunded, Set.of());
-    }
-
-    private static AfterSalesCase buildRefundedCase(
-            String id,
-            String buyerId,
-            String merchantId,
-            String orderId,
-            String lineId,
-            int qty,
-            AfterSalesCase.RefundTarget target,
-            AfterSalesCase.ParcelRefundFact fact) {
-        var allocation = new RefundBudget.Allocation(Map.of(lineId, qty), Map.of(lineId, qty * 10000L), 0L);
-        return new AfterSalesCase(id, 0, buyerId, merchantId, orderId, AfterSalesType.REFUND_ONLY.name(),
-                allocation, "在途退款", List.of("ev-1"), AfterSalesState.REFUNDED.name(), "已退", "", "",
-                FIXED_NOW.minusSeconds(300), FIXED_NOW.plusSeconds(3600), List.of(),
-                target, false, fact, Map.of(), Map.of());
     }
 
     private static OrderLine sampleLine(String lineId, int qty, long goodsCents) {

@@ -114,8 +114,7 @@ final class CatalogResponseMapper {
                 value.reserved(),
                 value.sold(),
                 value.replenishable(),
-                value.refundRestockQuota(),
-                value.frozenLegacyRestockQuota());
+                value.refundRestockQuota());
     }
 
     static CommandResponses.MixedBatchPolicy from(MixedBatchPolicy value) {

@@ -179,7 +179,7 @@ public final class ReadContracts {
             .add(INTEGER, "version contentVersion").add(TIME.nullable(), "publishedAt")
             .add(LISTING_DETAIL.nullable(), "_detail")
             .add(INVENTORY_ITEM.nullable(), "_inventory")
-            .add(FLAG, "_merchantActive _conditionReviewRequired _expired").build();
+            .add(FLAG, "_merchantActive _expired").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
                     "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
@@ -229,20 +229,11 @@ public final class ReadContracts {
     }
 
     private ResponseShape enrichedAfterSales(boolean buyer) {
-        var columns = fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
+        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
                 .add(TEXT.nullable(), "returnCarrier returnTracking")
-                .add(FLAG, "legacyRestockSource").add(INTEGER, "version").add(ALLOCATION, "allocation")
+                .add(INTEGER, "version").add(ALLOCATION, "allocation")
                 .add(TEXTS, "evidenceIds")
-                .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline");
-        if (!buyer) {
-            columns.add(dictionary(dictionary(INTEGER)),
-                    "_refundSourceOptions _historicalShipmentOptions _historicalShipmentEvidenceOptions");
-            var stockReview = fields().add(TEXT, "stockId saleMode")
-                    .add(INTEGER, "version onHand reserved releaseLimit")
-                    .add(FLAG, "countRequired").add(TEXTS, "pendingOrders").build();
-            columns.add(dictionary(stockReview), "_legacyStockReviews");
-        }
-        return columns
+                .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline")
                 .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
                 .build();
     }

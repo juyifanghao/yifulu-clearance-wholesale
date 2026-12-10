@@ -1,6 +1,6 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -8,9 +8,11 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
+import static com.yifulu.market.types.BusinessException.require;
 
-/** 订单关联物流/自提包裹查询与现代在途退款余量核算。 */
+/** 订单关联物流/自提包裹查询与在途退款余量核算。 */
 final class OrderShipments {
     private OrderShipments() {
     }
@@ -20,17 +22,21 @@ final class OrderShipments {
                 - shipment.inTransitRefunded().getOrDefault(line, 0);
     }
 
-    static TransitRefundBalance refundBalance(TradeOrder order, List<Shipment> shipments, String line) {
-        int missing = order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
+    static Map<String, Integer> remainingInTransitByShipment(TradeOrder order, List<Shipment> shipments, String line) {
+        int orderInTransitRefunded = order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
+        int shipmentInTransitRefunded = 0;
         var remaining = new TreeMap<String, Integer>();
         for (var shipment : shipments) {
-            missing -= shipment.inTransitRefunded().getOrDefault(line, 0);
+            shipmentInTransitRefunded = Math.addExact(
+                    shipmentInTransitRefunded, shipment.inTransitRefunded().getOrDefault(line, 0));
             int available = outstanding(shipment, line);
             if (available > 0) {
                 remaining.put(shipment.id(), available);
             }
         }
-        return TransitRefundBalance.unresolved(missing, remaining);
+        require(orderInTransitRefunded == shipmentInTransitRefunded,
+                AfterSalesErrorCode.INCONSISTENT_SHIPMENT_REFUND);
+        return Map.copyOf(remaining);
     }
 
     static List<Shipment> list(ReadRepository tx, TradeOrder order) {

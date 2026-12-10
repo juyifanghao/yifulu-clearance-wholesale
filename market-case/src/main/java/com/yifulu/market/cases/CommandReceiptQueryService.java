@@ -607,21 +607,6 @@ public final class CommandReceiptQueryService {
         registerMode(map, CommandId.LISTING_REVIEW, Listing.class, AuthMode.LISTING_REVIEW, Set.of());
         registerMode(map, CommandId.LISTING_SUSPEND, Listing.class, AuthMode.LISTING_SUSPEND, Set.of());
         registerMode(map, CommandId.LISTING_RESUBMIT, Listing.class, AuthMode.LISTING_RESUBMIT, Set.of());
-        registerPlatform(
-                map,
-                CommandId.INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT,
-                InventoryItem.class,
-                PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
-        registerPlatform(
-                map,
-                CommandId.INVENTORY_RECORD_LEGACY_STOCKTAKE,
-                InventoryItem.class,
-                PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
-        registerPlatform(
-                map,
-                CommandId.INVENTORY_VERIFY_LEGACY_FULFILLMENT,
-                InventoryItem.class,
-                PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
         registerMerchant(
                 map, CommandId.INVENTORY_ADJUST, InventoryItem.class, PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
     }
