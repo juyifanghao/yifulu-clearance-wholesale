@@ -50,5 +50,5 @@ node verification/js/live-behavioral-e2e.cjs --spawn
 ## 与后端连接与设计约束
 
 - 生产构建（`build_console.py`）强制设置 `VITE_LIVE_MODE=true`，关闭静态 Mock 预览并同源调用 `/api/*`；未设置 `VITE_LIVE_MODE=true` 时仅用于本地离线页面调试。
-- 所有写命令经 `src/services/api.ts` 携带 `Idempotency-Key` 调用 `POST /api/commands/{command}`，列表批量读取支持 `GET /api/query?...&enrich=true` 与游标分页。
+- 所有写命令经 `src/services/httpClient.ts` 携带 `Idempotency-Key` 调用 `POST /api/commands/{command}` 并基于 OpenAPI 自动生成契约推导强类型载荷与响应，列表批量读取支持 `GET /api/query?...&enrich=true` 与游标分页。
 - 前端按 `/api/me` 动态权限码与职责分离（Maker-Checker）辅助显隐菜单与按钮，最终授权、资源归属与业务不变量全部由后端 DDD Case 强制复核。

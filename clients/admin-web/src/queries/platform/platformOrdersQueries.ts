@@ -1,21 +1,46 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { formatQuoteSummary } from "../../domain/clearanceValidity";
+import { mapTradeOrder, type RawTradeOrder } from "../../domain/orderModel";
 import type {
-  CommandResponsesClearanceLot,
-  CommandResponsesShipment,
+  ClearanceLotResponseDTO,
   EnrichedQUOTESStaff,
   FinanceOrderResponseDTO,
+  ShipmentResponseDTO,
 } from "../../generated/contracts";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
-import {
-  buildMerchantNameMap,
-  mapOrder,
-  mapQuote,
-  text,
-} from "../../services/apiMappers";
+import { getCachedOrderMediaUrl } from "../../services/apiCore";
 import { httpClient, type PagedResponse } from "../../services/httpClient";
 import type { Merchant, Order, Product, Quote } from "../../types";
 import { platformQueryKeys } from "./platformDashboardQueries";
 import { fetchShopSafe } from "./platformMerchantsQueries";
+
+function formatPlatformOrder(
+  raw: RawTradeOrder,
+  merchantNames: ReadonlyMap<string, string>,
+): Order {
+  return mapTradeOrder(raw, {
+    merchantName: merchantNames.get(raw.merchantId ?? "") ?? "入驻商家",
+    resolveCachedThumb: (orderId, evidenceId) =>
+      getCachedOrderMediaUrl(orderId, evidenceId),
+  });
+}
+
+function buildMerchantNameMap(
+  items?: ReadonlyArray<Merchant | Product>,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!items) return map;
+  for (const item of items) {
+    if ("merchantName" in item) {
+      if (item.merchantId && item.merchantName) {
+        map.set(item.merchantId, item.merchantName);
+      }
+    } else if (item.id && item.name) {
+      map.set(item.id, item.name);
+    }
+  }
+  return map;
+}
 
 export async function fetchPlatformOrdersPage(options: {
   merchants?: readonly Merchant[];
@@ -34,7 +59,7 @@ export async function fetchPlatformOrdersPage(options: {
   const missingIds = Array.from(
     new Set(
       page.items
-        .map((row) => text(row.merchantId))
+        .map((row) => row.merchantId ?? "")
         .filter((id) => id && !nameMap.has(id)),
     ),
   );
@@ -47,7 +72,7 @@ export async function fetchPlatformOrdersPage(options: {
     );
   }
   return {
-    items: page.items.map((row) => mapOrder(row, nameMap)),
+    items: page.items.map((row) => formatPlatformOrder(row, nameMap)),
     nextCursor: page.nextCursor ?? null,
   };
 }
@@ -63,12 +88,12 @@ export async function fetchPlatformOrderDetail(
     { surface: "platform" },
   );
   const nameMap = buildMerchantNameMap(contextItems);
-  const mId = text(raw?.merchantId);
+  const mId = raw?.merchantId ?? "";
   if (mId && !nameMap.has(mId)) {
     const shop = await fetchShopSafe(mId, "platform", signal);
     if (shop?.shopName) nameMap.set(mId, shop.shopName);
   }
-  return mapOrder(raw, nameMap);
+  return formatPlatformOrder(raw, nameMap);
 }
 
 export async function fetchPlatformQuotesPage(options: {
@@ -86,16 +111,16 @@ export async function fetchPlatformQuotesPage(options: {
   const items = await Promise.all(
     page.items.map(async (row) => {
       if ("_lot" in row || "_lotTitle" in row) {
-        return mapQuote(row, row._lot);
+        return formatQuoteSummary(row, row._lot);
       }
       const lot = await httpClient
-        .request<CommandResponsesClearanceLot>(
-          `/api/resources/lots/${encodeURIComponent(text(row.lotId))}`,
+        .request<ClearanceLotResponseDTO>(
+          `/api/resources/lots/${encodeURIComponent(row.lotId ?? "")}`,
           { signal: options.signal },
           { surface: "platform" },
         )
         .catch(() => undefined);
-      return mapQuote(row, lot);
+      return formatQuoteSummary(row, lot);
     }),
   );
   return { items, nextCursor: page.nextCursor ?? null };
@@ -105,8 +130,8 @@ export async function fetchPlatformOrderShipmentsPage(options: {
   orderId: string;
   cursor?: string | null;
   signal?: AbortSignal;
-}): Promise<PagedResponse<CommandResponsesShipment>> {
-  return httpClient.queryPage<CommandResponsesShipment>({
+}): Promise<PagedResponse<ShipmentResponseDTO>> {
+  return httpClient.queryPage<ShipmentResponseDTO>({
     view: "shipments",
     scope: "platform",
     surface: "platform",
@@ -119,8 +144,8 @@ export async function fetchPlatformOrderShipmentsPage(options: {
 export async function fetchPlatformShipmentDetail(
   shipmentId: string,
   signal?: AbortSignal,
-): Promise<CommandResponsesShipment> {
-  return httpClient.request<CommandResponsesShipment>(
+): Promise<ShipmentResponseDTO> {
+  return httpClient.request<ShipmentResponseDTO>(
     `/api/resources/shipments/${encodeURIComponent(shipmentId)}`,
     { signal },
     { surface: "platform" },

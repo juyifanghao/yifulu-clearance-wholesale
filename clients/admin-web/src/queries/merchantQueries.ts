@@ -4,39 +4,36 @@ import {
   useInfiniteQuery,
   useQuery,
 } from "@tanstack/react-query";
+import { formatAfterSalesSummary } from "../domain/afterSalesTimeline";
+import { formatQuoteSummary } from "../domain/clearanceValidity";
 import { formatShanghaiDateTime } from "../domain/dateTime";
+import { normalizeSellerType } from "../domain/merchantEntry";
 import { centsToYuan } from "../domain/money";
+import { mapTradeOrder } from "../domain/orderModel";
 import type {
-  ClearanceLotAssetLine,
+  AssetLineRequestDTO,
+  CategoryResponseDTO,
+  ClearanceLotResponseDTO,
   CommandPayloads,
-  CommandResponsesCategory,
-  CommandResponsesClearanceLot,
-  CommandResponsesInventoryItem,
-  CommandResponsesListing,
-  CommandResponsesMerchant,
-  CommandResponsesMixedBatchPolicy,
-  CommandResponsesPickupPoint,
-  CommandResponsesStorefront,
-  CommandResponsesWholesaleOffer,
   DeliveryMethod,
-  Disclosure,
+  DisclosureRequestDTO,
   EnrichedAFTER_SALESStaff,
   EnrichedLISTINGSStaff,
   EnrichedQUOTESStaff,
   FinanceOrderResponseDTO,
   FulfillmentMode,
+  InventoryItemResponseDTO,
+  MerchantResponseDTO,
+  MixedBatchPolicyResponseDTO,
+  PickupPointResponseDTO,
   SellerType,
+  StorefrontResponseDTO,
+  WholesaleOfferResponseDTO,
 } from "../generated/contracts";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
 import { isRecord } from "../services/apiBoundary";
-import {
-  mapAfterSales,
-  mapOrder,
-  mapQuote,
-  normalizeSellerType,
-  text,
-} from "../services/apiMappers";
+import { getCachedOrderMediaUrl } from "../services/apiCore";
 import {
   formatClientError,
   httpClient,
@@ -117,10 +114,10 @@ export interface MerchantClearanceLotRecord {
   title: string;
   category: string;
   saleMode: "PIECE" | "TAKE_ALL";
-  assets: ClearanceLotAssetLine[];
+  assets: AssetLineRequestDTO[];
   unitOrLotPriceCents: number;
   negotiable: boolean;
-  disclosure: Disclosure;
+  disclosure: DisclosureRequestDTO;
   deliveryMethods: DeliveryMethod[];
   deliveryFeeCents: number;
   expiresAt: string;
@@ -345,7 +342,10 @@ export function normalizeMerchantSellerType(
   value: unknown,
   fallback: SellerType = "MERCHANT",
 ): SellerType {
-  return normalizeSellerType(value) ?? fallback;
+  return (
+    normalizeSellerType(typeof value === "string" ? value : undefined) ??
+    fallback
+  );
 }
 
 export interface MerchantSellerTypeMeta {
@@ -397,7 +397,7 @@ export async function fetchAuthorizedMerchantEvidenceUrl(
 const WHOLESALE_ACCENTS = ["mint", "dark", "orange", "purple"] as const;
 
 export function normalizeMerchantWholesaleDetail(
-  raw: CommandResponsesWholesaleOffer,
+  raw: WholesaleOfferResponseDTO,
 ): MerchantWholesaleDetail {
   const specs: Record<string, string> = {};
   if (raw?.specs && typeof raw.specs === "object") {
@@ -446,7 +446,7 @@ export function normalizeMerchantWholesaleDetail(
 }
 
 export function normalizeMerchantMixedPolicy(
-  raw: CommandResponsesMixedBatchPolicy,
+  raw: MixedBatchPolicyResponseDTO,
   fallbackMerchantId: string,
 ): MerchantMixedPolicy {
   return {
@@ -465,7 +465,7 @@ export function normalizeMerchantMixedPolicy(
 }
 
 export function normalizeMerchantInventorySnapshot(
-  raw: CommandResponsesInventoryItem,
+  raw: InventoryItemResponseDTO,
   fallbackStockId: string,
 ): MerchantInventorySnapshot {
   return {
@@ -481,7 +481,7 @@ export function normalizeMerchantInventorySnapshot(
 }
 
 export function normalizeMerchantPickupPoint(
-  raw: CommandResponsesPickupPoint,
+  raw: PickupPointResponseDTO,
   fallbackMerchantId: string,
 ): MerchantPickupPointItem {
   return {
@@ -539,7 +539,13 @@ export async function fetchMerchantOrdersPage(options: {
     nameMap.set(options.merchantId, options.merchantName);
   }
   return {
-    items: page.items.map((row) => mapOrder(row, nameMap)),
+    items: page.items.map((row) =>
+      mapTradeOrder(row, {
+        merchantName: nameMap.get(row.merchantId ?? "") ?? "入驻商家",
+        resolveCachedThumb: (orderId, evidenceId) =>
+          getCachedOrderMediaUrl(orderId, evidenceId),
+      }),
+    ),
     nextCursor: page.nextCursor ?? null,
   };
 }
@@ -562,16 +568,16 @@ export async function fetchMerchantQuotesPage(options: {
   const items = await Promise.all(
     page.items.map(async (row) => {
       if ("_lot" in row || "_lotTitle" in row) {
-        return mapQuote(row, row._lot);
+        return formatQuoteSummary(row, row._lot);
       }
       const lot = await httpClient
-        .request<CommandResponsesClearanceLot>(
-          `/api/resources/lots/${encodeURIComponent(text(row.lotId))}`,
+        .request<ClearanceLotResponseDTO>(
+          `/api/resources/lots/${encodeURIComponent(row.lotId ?? "")}`,
           { signal: options.signal },
           { surface: "merchant" },
         )
         .catch(() => undefined);
-      return mapQuote(row, lot);
+      return formatQuoteSummary(row, lot);
     }),
   );
   return { items, nextCursor: page.nextCursor ?? null };
@@ -595,16 +601,16 @@ export async function fetchMerchantAfterSalesSummaryPage(options: {
   const items = await Promise.all(
     page.items.map(async (row) => {
       if ("_order" in row) {
-        return mapAfterSales(row, row._order);
+        return formatAfterSalesSummary(row, row._order);
       }
       const order = await httpClient
         .request<FinanceOrderResponseDTO>(
-          `/api/resources/orders/${encodeURIComponent(text(row.orderId))}`,
+          `/api/resources/orders/${encodeURIComponent(row.orderId ?? "")}`,
           { signal: options.signal },
           { surface: "merchant" },
         )
         .catch(() => undefined);
-      return mapAfterSales(row, order);
+      return formatAfterSalesSummary(row, order);
     }),
   );
   return { items, nextCursor: page.nextCursor ?? null };
@@ -645,7 +651,7 @@ export async function fetchMerchantWholesaleCatalogPage(options: {
     const rawDetail = listing?._detail;
     if (!rawDetail) return;
     const detail = normalizeMerchantWholesaleDetail(
-      rawDetail as CommandResponsesWholesaleOffer,
+      rawDetail as WholesaleOfferResponseDTO,
     );
     const offerId = detail.id || String(listing.targetId ?? listing.id ?? "");
     if (offerId) details[offerId] = detail;
@@ -787,7 +793,7 @@ export async function fetchMerchantOfferDetail(
 ): Promise<MerchantWholesaleDetail | null> {
   if (!offerId) return null;
   try {
-    const raw = await httpClient.request<CommandResponsesWholesaleOffer>(
+    const raw = await httpClient.request<WholesaleOfferResponseDTO>(
       `/api/resources/offers/${encodeURIComponent(offerId)}`,
       { signal },
       { surface: "merchant" },
@@ -804,7 +810,7 @@ export async function fetchMerchantMixedPolicies(
   signal?: AbortSignal,
 ): Promise<MerchantMixedPolicy[]> {
   if (!merchantId) return [];
-  const page = await httpClient.queryPage<CommandResponsesMixedBatchPolicy>({
+  const page = await httpClient.queryPage<MixedBatchPolicyResponseDTO>({
     view: "mixed",
     scope: "merchant",
     surface: "merchant",
@@ -838,7 +844,7 @@ export async function fetchMerchantClearanceLotsPage(options: {
   for (const listing of page.items) {
     if (String(listing?.scene ?? "").toUpperCase() !== "CLEARANCE") continue;
     const lot = listing?._detail as
-      | CommandResponsesClearanceLot
+      | ClearanceLotResponseDTO
       | null
       | undefined;
     if (!lot) continue;
@@ -848,7 +854,7 @@ export async function fetchMerchantClearanceLotsPage(options: {
     const hasInventory = canReadInventory && inventory != null;
     const saleMode: "PIECE" | "TAKE_ALL" =
       lot.saleMode === "TAKE_ALL" ? "TAKE_ALL" : "PIECE";
-    const assets: ClearanceLotAssetLine[] = Array.isArray(lot.assets)
+    const assets: AssetLineRequestDTO[] = Array.isArray(lot.assets)
       ? lot.assets.map((asset) => ({
           assetRef: String(asset.assetRef ?? ""),
           name: String(asset.name ?? ""),
@@ -959,10 +965,10 @@ export function flattenMerchantClearancePages(
 export async function fetchMerchantClearanceDetail(
   lotId: string,
   signal?: AbortSignal,
-): Promise<CommandResponsesClearanceLot | null> {
+): Promise<ClearanceLotResponseDTO | null> {
   if (!lotId) return null;
   try {
-    return await httpClient.request<CommandResponsesClearanceLot>(
+    return await httpClient.request<ClearanceLotResponseDTO>(
       `/api/resources/lots/${encodeURIComponent(lotId)}`,
       { signal },
       { surface: "merchant" },
@@ -977,7 +983,7 @@ export async function fetchMerchantInventoryItem(
   stockId: string,
   signal?: AbortSignal,
 ): Promise<MerchantInventorySnapshot> {
-  const raw = await httpClient.request<CommandResponsesInventoryItem>(
+  const raw = await httpClient.request<InventoryItemResponseDTO>(
     `/api/resources/inventory/${encodeURIComponent(stockId)}`,
     { signal },
     { surface: "merchant" },
@@ -1035,7 +1041,7 @@ export async function fetchMerchantStorefront(options: {
         categories: [],
       };
     }
-    const sf = await httpClient.request<CommandResponsesStorefront>(
+    const sf = await httpClient.request<StorefrontResponseDTO>(
       `/api/resources/storefronts/${encodeURIComponent(options.merchantId)}`,
       { signal: options.signal },
       { surface: "merchant" },
@@ -1058,7 +1064,7 @@ export async function fetchMerchantPickupPoints(
   signal?: AbortSignal,
 ): Promise<MerchantPickupPointItem[]> {
   if (!merchantId) return [];
-  const page = await httpClient.queryPage<CommandResponsesPickupPoint>({
+  const page = await httpClient.queryPage<PickupPointResponseDTO>({
     view: "pickupPoints",
     scope: "merchant",
     surface: "merchant",
@@ -1075,7 +1081,7 @@ export async function fetchMerchantQualification(
   if (!merchantId) return null;
   try {
     const raw = await httpClient.request<
-      Partial<CommandResponsesMerchant> & { reason?: string }
+      Partial<MerchantResponseDTO> & { reason?: string }
     >(
       `/api/resources/merchants/${encodeURIComponent(merchantId)}`,
       { signal },
@@ -1133,7 +1139,7 @@ export async function fetchMerchantSceneCategories(
 ): Promise<CategoryOption[]> {
   try {
     const items = await httpClient.request<
-      Array<CommandResponsesCategory & Pick<CategoryOption, "scenes">>
+      Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>
     >(
       `/api/categories?scene=${encodeURIComponent(scene)}`,
       { signal },
@@ -1316,7 +1322,7 @@ export function merchantClearanceDetailQueryOptions(
   enabled = true,
 ) {
   const mid = merchantId ?? "";
-  return queryOptions<CommandResponsesClearanceLot | null>({
+  return queryOptions<ClearanceLotResponseDTO | null>({
     queryKey: merchantQueryKeys.clearanceDetail(userId, mid, lotId),
     enabled: enabled && Boolean(mid) && Boolean(lotId),
     queryFn: ({ signal }) => fetchMerchantClearanceDetail(lotId, signal),
@@ -1610,15 +1616,11 @@ export function useMerchantSceneCategoriesQuery(
 export async function createWholesaleOfferWithKey(
   payload: CommandPayloads["wholesale.create"],
   idempotencyKey: string,
-): Promise<CommandResponsesWholesaleOffer> {
-  return httpClient.command<"wholesale.create", CommandResponsesWholesaleOffer>(
-    "wholesale.create",
-    payload,
-    {
-      surface: "merchant",
-      idempotencyKey,
-    },
-  );
+): Promise<WholesaleOfferResponseDTO> {
+  return httpClient.command("wholesale.create", payload, {
+    surface: "merchant",
+    idempotencyKey,
+  });
 }
 
 export function useCreateWholesaleOfferMutation(
@@ -1630,17 +1632,13 @@ export function useCreateWholesaleOfferMutation(
       payload: CommandPayloads["wholesale.create"];
       idempotencyKey?: string;
     },
-    CommandResponsesWholesaleOffer
+    WholesaleOfferResponseDTO
   >({
     mutationFn: ({ payload, idempotencyKey }) =>
-      httpClient.command<"wholesale.create", CommandResponsesWholesaleOffer>(
-        "wholesale.create",
-        payload,
-        {
-          surface: "merchant",
-          idempotencyKey,
-        },
-      ),
+      httpClient.command("wholesale.create", payload, {
+        surface: "merchant",
+        idempotencyKey,
+      }),
     invalidateKeys: [
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
@@ -1652,10 +1650,7 @@ export function useRepriceWholesaleOfferMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<
-    "wholesale.reprice",
-    CommandResponsesWholesaleOffer
-  >({
+  return useCommandMutation({
     command: "wholesale.reprice",
     surface: "merchant",
     invalidateKeys: [
@@ -1679,7 +1674,7 @@ export function useReviseWholesaleOfferMutation(
   >({
     mutationFn: async ({ autoSuspendListingId, payload }) => {
       if (autoSuspendListingId) {
-        await httpClient.command<"listing.suspend", CommandResponsesListing>(
+        await httpClient.command(
           "listing.suspend",
           {
             listingId: autoSuspendListingId,
@@ -1688,10 +1683,9 @@ export function useReviseWholesaleOfferMutation(
           { surface: "merchant" },
         );
       }
-      const raw = await httpClient.command<
-        "wholesale.revise",
-        CommandResponsesWholesaleOffer
-      >("wholesale.revise", payload, { surface: "merchant" });
+      const raw = await httpClient.command("wholesale.revise", payload, {
+        surface: "merchant",
+      });
       return normalizeMerchantWholesaleDetail(raw);
     },
     invalidateKeys: [
@@ -1711,10 +1705,9 @@ export function useCreateMixedBatchPolicyMutation(
     MerchantMixedPolicy
   >({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
-        "wholesale.mixed",
-        CommandResponsesMixedBatchPolicy
-      >("wholesale.mixed", payload, { surface: "merchant" });
+      const raw = await httpClient.command("wholesale.mixed", payload, {
+        surface: "merchant",
+      });
       return normalizeMerchantMixedPolicy(raw, payload.merchantId);
     },
     invalidateKeys: [
@@ -1727,10 +1720,7 @@ export function useCreateClearanceLotMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<
-    "clearance.create",
-    CommandResponsesClearanceLot
-  >({
+  return useCommandMutation({
     command: "clearance.create",
     surface: "merchant",
     invalidateKeys: [
@@ -1749,11 +1739,11 @@ export function useReviseClearanceLotMutation(
       autoSuspendListingId?: string;
       payload: CommandPayloads["clearance.revise"];
     },
-    CommandResponsesClearanceLot
+    ClearanceLotResponseDTO
   >({
     mutationFn: async ({ autoSuspendListingId, payload }) => {
       if (autoSuspendListingId) {
-        await httpClient.command<"listing.suspend", CommandResponsesListing>(
+        await httpClient.command(
           "listing.suspend",
           {
             listingId: autoSuspendListingId,
@@ -1762,10 +1752,9 @@ export function useReviseClearanceLotMutation(
           { surface: "merchant" },
         );
       }
-      return httpClient.command<
-        "clearance.revise",
-        CommandResponsesClearanceLot
-      >("clearance.revise", payload, { surface: "merchant" });
+      return httpClient.command("clearance.revise", payload, {
+        surface: "merchant",
+      });
     },
     invalidateKeys: [
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
@@ -1784,10 +1773,9 @@ export function useAdjustMerchantInventoryMutation(
     MerchantInventorySnapshot
   >({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
-        "inventory.adjust",
-        CommandResponsesInventoryItem
-      >("inventory.adjust", payload, { surface: "merchant" });
+      const raw = await httpClient.command("inventory.adjust", payload, {
+        surface: "merchant",
+      });
       return normalizeMerchantInventorySnapshot(raw, payload.stockId);
     },
     invalidateKeys: [
@@ -1803,10 +1791,7 @@ export function useSuspendMerchantListingMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<
-    "listing.suspend",
-    CommandResponsesListing
-  >({
+  return useCommandMutation({
     command: "listing.suspend",
     surface: "merchant",
     invalidateKeys: [
@@ -1821,10 +1806,7 @@ export function useResubmitMerchantListingMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<
-    "listing.resubmit",
-    CommandResponsesListing
-  >({
+  return useCommandMutation({
     command: "listing.resubmit",
     surface: "merchant",
     invalidateKeys: [
@@ -1851,13 +1833,13 @@ export function useBatchMerchantListingMutation(
       let succeededCount = 0;
       for (const listingId of listingIds) {
         if (action === "suspend") {
-          await httpClient.command<"listing.suspend", CommandResponsesListing>(
+          await httpClient.command(
             "listing.suspend",
             { listingId, reason: reason ?? "工作台下架" },
             { surface: "merchant" },
           );
         } else {
-          await httpClient.command<"listing.resubmit", CommandResponsesListing>(
+          await httpClient.command(
             "listing.resubmit",
             { listingId },
             { surface: "merchant" },
@@ -1879,10 +1861,7 @@ export function useSaveMerchantStorefrontMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<
-    "merchant.storefront",
-    CommandResponsesStorefront
-  >({
+  return useCommandMutation({
     command: "merchant.storefront",
     surface: "merchant",
     invalidateKeys: [
@@ -1900,10 +1879,11 @@ export function useCreateMerchantPickupPointMutation(
     MerchantPickupPointItem
   >({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
+      const raw = await httpClient.command(
         "merchant.pickupPointCreate",
-        CommandResponsesPickupPoint
-      >("merchant.pickupPointCreate", payload, { surface: "merchant" });
+        payload,
+        { surface: "merchant" },
+      );
       return normalizeMerchantPickupPoint(raw, payload.merchantId);
     },
     invalidateKeys: [
@@ -1921,10 +1901,11 @@ export function useUpdateMerchantPickupPointMutation(
     MerchantPickupPointItem
   >({
     mutationFn: async (payload) => {
-      const raw = await httpClient.command<
+      const raw = await httpClient.command(
         "merchant.pickupPointUpdate",
-        CommandResponsesPickupPoint
-      >("merchant.pickupPointUpdate", payload, { surface: "merchant" });
+        payload,
+        { surface: "merchant" },
+      );
       return normalizeMerchantPickupPoint(raw, merchantId ?? "");
     },
     invalidateKeys: [
@@ -1938,7 +1919,7 @@ export async function fetchAllEnabledCategories(
 ): Promise<CategoryOption[]> {
   try {
     const items = await httpClient.request<
-      Array<CommandResponsesCategory & Pick<CategoryOption, "scenes">>
+      Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>
     >("/api/categories", { signal }, { surface: "merchant" });
     return items.filter((item) => item.enabled !== false);
   } catch (cause) {
@@ -1999,7 +1980,7 @@ export function useSubmitMerchantOnboardingMutation(
         qualificationRef = String(proof.id);
       }
       if (isResubmit && rejectedMerchantId) {
-        await httpClient.command<"merchant.resubmit", CommandResponsesMerchant>(
+        await httpClient.command(
           "merchant.resubmit",
           {
             merchantId: rejectedMerchantId,
@@ -2009,7 +1990,7 @@ export function useSubmitMerchantOnboardingMutation(
           { surface: "buyer" },
         );
       } else {
-        await httpClient.command<"merchant.apply", CommandResponsesMerchant>(
+        await httpClient.command(
           "merchant.apply",
           {
             legalName: legalName.trim(),

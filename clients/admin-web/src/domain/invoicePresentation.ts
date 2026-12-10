@@ -1,4 +1,4 @@
-import type { ReadResponsesInvoiceDocument } from "../generated/contracts";
+import type { InvoiceDocumentResponseDTO } from "../generated/contracts";
 
 export interface InvoiceSummaryInput {
   state: string;
@@ -6,7 +6,7 @@ export interface InvoiceSummaryInput {
   redFlushInvoiceNo?: string | null;
   redFlushReason?: string | null;
   redAmountVerificationRequired?: boolean;
-  history?: ReadonlyArray<Pick<ReadResponsesInvoiceDocument, "number" | "blueInvoiceNo" | "amountCents">> | null;
+  history?: ReadonlyArray<Pick<InvoiceDocumentResponseDTO, "number" | "blueInvoiceNo" | "amountCents">> | null;
 }
 
 export interface InvoiceDocumentSummary {
@@ -74,9 +74,9 @@ export function formatBuyerInvoiceReason(reason: string | null | undefined): str
 }
 
 function findRedDocument(
-  history: ReadonlyArray<Pick<ReadResponsesInvoiceDocument, "number" | "blueInvoiceNo">> | undefined | null,
+  history: ReadonlyArray<Pick<InvoiceDocumentResponseDTO, "number" | "blueInvoiceNo">> | undefined | null,
   redFlushInvoiceNo: string,
-): Pick<ReadResponsesInvoiceDocument, "number" | "blueInvoiceNo"> | undefined {
+): Pick<InvoiceDocumentResponseDTO, "number" | "blueInvoiceNo"> | undefined {
   if (!redFlushInvoiceNo || !Array.isArray(history)) return undefined;
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const doc = history[i];
@@ -177,8 +177,8 @@ export function describeInvoiceSummary(inv: InvoiceSummaryInput): InvoiceDocumen
  * - Which blue invoice is currently active vs already red-flushed.
  */
 export function describeInvoiceHistoryDocument(
-  doc: Pick<ReadResponsesInvoiceDocument, "number" | "blueInvoiceNo">,
-  allDocuments: ReadonlyArray<Pick<ReadResponsesInvoiceDocument, "number" | "blueInvoiceNo">>,
+  doc: Pick<InvoiceDocumentResponseDTO, "number" | "blueInvoiceNo">,
+  allDocuments: ReadonlyArray<Pick<InvoiceDocumentResponseDTO, "number" | "blueInvoiceNo">>,
   current?: { state?: string | null; invoiceNo?: string | null },
 ): InvoiceHistoryDocumentView {
   const number = (doc.number ?? "").trim();

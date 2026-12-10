@@ -106,6 +106,7 @@ test("platform, merchant and buyer clients preserve their 401 session rules", as
   const { httpClient } = await load("./httpClient.ts");
   const merchantRequest = path => httpClient.request(path, {}, { surface: "merchant" });
   const { storefrontApi } = await load("../pages/storefront/storefrontApi.ts");
+  const { fetchShopSafe } = await load("../queries/platform/platformMerchantsQueries.ts");
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response("Unauthorized", { status: 401 }));
   await assert.rejects(storefrontApi.loadShop("m"), { status: 401 });
   await assert.rejects(api.login("buyer_bad", "wrong"), { status: 401 });
@@ -129,7 +130,8 @@ test("platform, merchant and buyer clients preserve their 401 session rules", as
   fetch.mock.mockImplementation(async () => new Response("Unavailable", { status: 503 }));
   await assert.rejects(api.health(), { status: 503 });
   fetch.mock.mockImplementation(async () => Response.json({ data: null }));
-  assert.equal(await api.loadShop("m"), null);
+  assert.equal(await storefrontApi.loadShop("m"), null);
+  assert.equal(await fetchShopSafe("m", "platform"), null);
 });
 
 test("aborted error bodies preserve the abort and skip session expiration", async () => {

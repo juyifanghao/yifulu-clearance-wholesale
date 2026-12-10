@@ -1,6 +1,5 @@
 import {
   classifyCommandOutcome,
-  normalizePageResponse,
   unwrapJsonResponse,
 } from "./apiBoundary";
 import {
@@ -18,16 +17,8 @@ import {
   fetchJsonRequest,
   generateIdemKey,
 } from "./webTransport";
+import type { EvidenceResponseDTO } from "../generated/contracts";
 import type { LiveSession, LiveUser } from "../types";
-import type { CommandName, CommandPayloads } from "../generated/contracts";
-
-export type Page<T> = { items: T[]; nextCursor?: string | null };
-
-export interface QueryOptions {
-  cursor?: string;
-  orderId?: string;
-  enrich?: boolean;
-}
 
 const MAX_BLOB_CACHE_ENTRIES = 160;
 const MAX_PENDING_COMMAND_KEYS = 200;
@@ -187,54 +178,6 @@ export const request = async <T>(
   );
 };
 
-export const postIdempotent = async <T>(
-  path: string,
-  fingerprint: string,
-  serialized: string,
-  explicitKey?: string,
-  strictCommandEnvelope = true,
-): Promise<T> => {
-  const { key: idempotencyKey, managed } = pendingCommandKeys.resolve(
-    fingerprint,
-    explicitKey,
-  );
-  try {
-    const result = await request<T>(
-      path,
-      {
-        method: "POST",
-        headers: { "Idempotency-Key": idempotencyKey },
-        body: serialized,
-      },
-      strictCommandEnvelope,
-    );
-    if (managed) {
-      pendingCommandKeys.drop(fingerprint, idempotencyKey);
-    }
-    return result;
-  } catch (err) {
-    if (managed && classifyCommandOutcome(err) === "REJECTED") {
-      pendingCommandKeys.drop(fingerprint, idempotencyKey);
-    }
-    throw err;
-  }
-};
-
-export const command = <N extends CommandName, T = unknown>(
-  name: N,
-  payload: CommandPayloads[N],
-  explicitKey?: string,
-): Promise<T> => {
-  const serialized = JSON.stringify(payload);
-  return postIdempotent<T>(
-    `/api/commands/${name}`,
-    `${name}:${serialized}`,
-    serialized,
-    explicitKey,
-    true,
-  );
-};
-
 export const getCachedEvidenceUrl = (
   evidenceId?: string | null,
 ): string | undefined => (evidenceId ? evidenceUrlCache.get(evidenceId) : undefined);
@@ -278,37 +221,8 @@ export const apiCoreMethods = {
       ).catch(() => undefined);
     }
   },
-  async deleteAccount(
-    this: { clearSession: () => void },
-    confirmation: string,
-  ): Promise<void> {
-    await command("identity.deleteAccount", { confirmation });
-    this.clearSession();
-  },
   async me(): Promise<LiveUser> {
     return request<LiveUser>("/api/me");
-  },
-  async query<T = unknown>(
-    view: string,
-    scope: "platform" | "merchant" | "supplier" | "buyer" = "buyer",
-    merchantId?: string,
-    state?: string,
-    supplierId?: string,
-    options?: QueryOptions,
-  ): Promise<Page<T>> {
-    const params = new URLSearchParams({ view, scope });
-    if (merchantId) params.set("merchantId", merchantId);
-    if (supplierId) params.set("supplierId", supplierId);
-    if (state) params.set("state", state);
-    if (options?.cursor) params.set("cursor", options.cursor);
-    if (options?.orderId) params.set("orderId", options.orderId);
-    if (options?.enrich) params.set("enrich", "true");
-    return normalizePageResponse<T>(
-      await request<unknown>(`/api/query?${params.toString()}`),
-    );
-  },
-  async resource<T = unknown>(kind: string, id: string): Promise<T> {
-    return request<T>(`/api/resources/${kind}/${encodeURIComponent(id)}`);
   },
   publicMediaUrl(listingId: string, evidenceId: string): string {
     return `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(evidenceId)}`;
@@ -392,7 +306,7 @@ export const apiCoreMethods = {
   async uploadEvidence(
     file: File,
     purpose = "PRODUCT",
-  ): Promise<{ id: string; publicUrl?: string | null }> {
+  ): Promise<EvidenceResponseDTO> {
     if (file.size > 2 * 1024 * 1024) {
       throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
     }
@@ -404,9 +318,9 @@ export const apiCoreMethods = {
     const formData = new FormData();
     formData.append("file", file, file.name);
     formData.append("purpose", purpose);
-    let uploaded: { id: string; publicUrl?: string | null };
+    let uploaded: EvidenceResponseDTO;
     try {
-      uploaded = await request<{ id: string; publicUrl?: string | null }>(
+      uploaded = await request<EvidenceResponseDTO>(
         "/api/evidence/upload",
         {
           method: "POST",

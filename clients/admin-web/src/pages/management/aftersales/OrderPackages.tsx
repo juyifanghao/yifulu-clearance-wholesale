@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Card, Descriptions, Space } from "antd";
 import { CopyId } from "../../../components/primitives";
-import type { CommandResponsesShipment } from "../../../generated/contracts";
+import type { ShipmentResponseDTO } from "../../../generated/contracts";
 import {
   fetchPlatformOrderShipmentsPage,
   fetchPlatformShipmentDetail,
@@ -10,7 +10,7 @@ import {
 export function OrderPackages({ orderId }: { orderId: string }) {
   const [ids, setIds] = useState<string[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>(undefined);
-  const [detail, setDetail] = useState<CommandResponsesShipment | null>(null);
+  const [detail, setDetail] = useState<ShipmentResponseDTO | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 

@@ -1,4 +1,11 @@
+import type {
+  ClearanceLotResponseDTO,
+  EnrichedQUOTESStaff,
+} from "../generated/contracts";
 import type { ProductStatus, Quote } from "../types";
+import { shortCode } from "../utils/format";
+import { formatShanghaiDateTime } from "./dateTime";
+import { centsToYuan } from "./money";
 
 export type QuoteEffectiveState =
   | "REQUESTED"
@@ -358,4 +365,67 @@ export function nextExpiryDelayMs(
     }
   }
   return earliest;
+}
+
+export function formatQuoteSummary(
+  raw: EnrichedQUOTESStaff & { createdAt?: string | null },
+  lot?: (ClearanceLotResponseDTO & { publicLocation?: string }) | null,
+): Quote {
+  const resolvedLot:
+    | (ClearanceLotResponseDTO & { publicLocation?: string })
+    | undefined
+    | null = lot ?? raw._lot;
+  const quantity = raw.quantity ?? 0;
+  const ownerId = raw.ownerId ?? "";
+  const enrichedTitle = (raw._lotTitle ?? "").trim();
+  const enrichedUnit = (raw._lotUnit ?? "").trim();
+  const rawState = raw.state ?? "";
+  const expiresAtIso = raw.expiresAt || undefined;
+  const lotVersion =
+    typeof raw.lotVersion === "number" ? raw.lotVersion : undefined;
+  const currentLotVersion =
+    typeof resolvedLot?.version === "number" ? resolvedLot.version : undefined;
+  const lotExpiresAtIso = resolvedLot?.expiresAt || undefined;
+  const validity = resolveQuoteValidity({
+    state: rawState,
+    expiresAt: expiresAtIso,
+    lotVersion,
+    currentLotVersion,
+    lotExpiresAtIso,
+    _effectiveState: raw._effectiveState,
+    _expired: raw._expired,
+    _invalidReason: raw._invalidReason,
+    _actionable: raw._actionable,
+  });
+  return {
+    id: raw.id ?? "",
+    buyer: ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户",
+    buyerId: ownerId,
+    product: enrichedTitle || (resolvedLot?.title ?? "清仓商品批次"),
+    quantity,
+    target: quantity > 0 ? centsToYuan(raw.goodsTotalCents) / quantity : 0,
+    status: validity.merchantStatus,
+    expires: expiresAtIso ? formatShanghaiDateTime(expiresAtIso) : "—",
+    expiresAtIso,
+    rawState,
+    effectiveState: validity.effectiveState,
+    invalidReason: validity.invalidReason,
+    expired: validity.expired,
+    actionable: validity.actionable,
+    lotVersion,
+    currentLotVersion,
+    lotExpiresAtIso,
+    lotId: raw.lotId ?? "",
+    merchantId: raw.merchantId ?? "",
+    version: raw.version ?? 0,
+    saleMode: raw.saleMode ?? "",
+    message: raw.message ?? "",
+    unit: enrichedUnit || (resolvedLot?.assets?.[0]?.unit ?? "件"),
+    region:
+      resolvedLot?.disclosure?.publicLocation ??
+      resolvedLot?.publicLocation ??
+      "仓配直发 / 门店自提",
+    createdAt: formatShanghaiDateTime(raw.createdAt ?? "") || "近期提交",
+    expectedDelivery: "报价确认后安排交接",
+  };
 }

@@ -1,11 +1,11 @@
 import type {
-  ReadResponsesAfterSalesLinePool,
-  ReadResponsesAfterSalesPools,
+  AfterSalesLinePoolResponseDTO,
+  AfterSalesPoolsResponseDTO,
 } from "../generated/contracts";
 
 export type AfterSalesType = "REFUND_ONLY" | "RETURN_REFUND";
-export type AfterSalesLinePool = ReadResponsesAfterSalesLinePool;
-export type AfterSalesPoolsSnapshot = ReadResponsesAfterSalesPools;
+export type AfterSalesLinePool = AfterSalesLinePoolResponseDTO;
+export type AfterSalesPoolsSnapshot = AfterSalesPoolsResponseDTO;
 
 export interface ShipmentCapLike {
   id: string;

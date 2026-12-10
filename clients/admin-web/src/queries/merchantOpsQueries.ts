@@ -9,27 +9,33 @@ import {
   dispatchQuantity,
   resolveCarrierCode,
 } from "../constants/trackingSources";
-import { formatShanghaiDateTime } from "../domain/dateTime";
+import {
+  formatShanghaiDate,
+  formatShanghaiDateTime,
+} from "../domain/dateTime";
 import { buildSurfaceErrorDictionary } from "../domain/errorCatalog";
 import { multiplyYuanQtyToCents } from "../domain/money";
 import { mapTradeOrder, type RawTradeOrder } from "../domain/orderModel";
 import type {
+  AfterSalesCaseResponseDTO,
+  AppointmentResponseDTO,
+  ClearanceLotResponseDTO,
   CommandPayloads,
-  CommandResponsesAfterSalesCase,
-  CommandResponsesAppointment,
-  CommandResponsesClearanceLot,
-  CommandResponsesRefundOrder,
-  CommandResponsesShipment,
-  CommandResponsesTimelineEntry,
   EnrichedAFTER_SALESStaff,
   FinanceOrderResponseDTO,
   FulfillmentMode,
-  ReadResponsesTrackingResult,
+  RefundOrderResponseDTO,
+  ShipmentResponseDTO,
+  SupplierResponseDTO,
+  TimelineEntryResponseDTO,
+  TrackingResultResponseDTO,
 } from "../generated/contracts";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
 import { isRecord } from "../services/apiBoundary";
+import { configuredBase, getAuthToken } from "../services/apiCore";
 import { httpClient, type PagedResponse } from "../services/httpClient";
+import { captureSessionSnapshot } from "../services/sessionGuard";
 import type {
   FulfillmentDispatchItem,
   Order,
@@ -106,7 +112,7 @@ export interface MerchantAppointmentItem {
   reply: string;
 }
 
-export type AfterSalesTimelineEntry = CommandResponsesTimelineEntry;
+export type AfterSalesTimelineEntry = TimelineEntryResponseDTO;
 
 export interface MerchantAfterSalesDetail {
   id: string;
@@ -201,7 +207,7 @@ function isAbortLike(cause: unknown): boolean {
    ========================================================================== */
 
 export function mapMerchantShipment(
-  raw: CommandResponsesShipment,
+  raw: ShipmentResponseDTO,
   fallbackMerchantId = "",
 ): MerchantShipment {
   return {
@@ -271,7 +277,7 @@ export async function fetchMerchantShipmentsPage(options: {
   if (!options.merchantId) {
     return { items: [], nextCursor: null };
   }
-  const page = await httpClient.queryPage<CommandResponsesShipment>({
+  const page = await httpClient.queryPage<ShipmentResponseDTO>({
     view: "shipments",
     scope: "merchant",
     surface: "merchant",
@@ -308,8 +314,8 @@ export async function fetchMerchantWechatShippingPage(options: {
 export async function fetchMerchantShipmentTracking(
   shipmentId: string,
   signal?: AbortSignal,
-): Promise<ReadResponsesTrackingResult> {
-  return httpClient.request<ReadResponsesTrackingResult>(
+): Promise<TrackingResultResponseDTO> {
+  return httpClient.request(
     `/api/shipments/${encodeURIComponent(shipmentId)}/tracking`,
     { signal },
     { surface: "merchant" },
@@ -378,7 +384,7 @@ export async function shipMerchantOrder(
     order.delivery === "物流"
       ? (payload.carrierCode ?? resolveCarrierCode(payload.carrier))
       : "";
-  await httpClient.command<"shipment.create", CommandResponsesShipment>(
+  await httpClient.command(
     "shipment.create",
     {
       orderId: order.id,
@@ -401,7 +407,7 @@ export async function shipMerchantOrder(
 }
 
 function mapAppointmentRecord(
-  raw: CommandResponsesAppointment,
+  raw: AppointmentResponseDTO,
   fallbackMerchantId: string,
   lotTitleMap?: ReadonlyMap<string, string>,
 ): MerchantAppointmentItem {
@@ -442,7 +448,7 @@ export async function fetchMerchantAppointmentsPage(options: {
   if (!options.merchantId) {
     return { items: [], nextCursor: null };
   }
-  const page = await httpClient.queryPage<CommandResponsesAppointment>({
+  const page = await httpClient.queryPage<AppointmentResponseDTO>({
     view: "appointments",
     scope: "merchant",
     surface: "merchant",
@@ -463,7 +469,7 @@ export async function fetchMerchantAppointmentsPage(options: {
     await Promise.all(
       missingLotIds.map(async (lotId) => {
         const lot = await httpClient
-          .request<CommandResponsesClearanceLot>(
+          .request<ClearanceLotResponseDTO>(
             `/api/resources/lots/${encodeURIComponent(lotId)}`,
             { signal: options.signal },
             { surface: "merchant" },
@@ -676,10 +682,28 @@ export async function downloadMerchantSupplierReconciliationCsv(
   merchantId: string,
   supplierId?: string,
 ): Promise<void> {
-  return api.downloadSupplierReconciliationCsv(
-    merchantId,
-    supplierId || undefined,
+  const params = new URLSearchParams({ format: "csv" });
+  if (merchantId) params.set("merchantId", merchantId);
+  if (supplierId) params.set("supplierId", supplierId);
+  const headers = new Headers();
+  const activeToken = getAuthToken() || captureSessionSnapshot().token;
+  if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
+  const response = await fetch(
+    `${configuredBase}/api/reports/supplier-reconciliation?${params.toString()}`,
+    { headers, credentials: "include" },
   );
+  if (!response.ok) {
+    throw new Error(`对账 CSV 导出失败（${response.status}）`);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `supplier-reconciliation-${formatShanghaiDate()}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /* ==========================================================================
@@ -985,10 +1009,7 @@ export function useCorrectMerchantTrackingMutation(
     mutationFn: async (payload) => {
       const resolvedCode =
         payload.carrierCode ?? resolveCarrierCode(payload.carrier);
-      const raw = await httpClient.command<
-        "shipment.correctTracking",
-        CommandResponsesShipment
-      >(
+      const raw = await httpClient.command(
         "shipment.correctTracking",
         {
           shipmentId: payload.shipmentId,
@@ -1013,7 +1034,7 @@ export function useExtendMerchantPickupMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<"shipment.extendPickup", CommandResponsesShipment>({
+  return useCommandMutation({
     command: "shipment.extendPickup",
     surface: "merchant",
     invalidateKeys: [
@@ -1037,10 +1058,7 @@ export function useVerifyMerchantPickupMutation(
     { shipment: MerchantShipment; order: Order | null }
   >({
     mutationFn: async ({ shipmentId, code, orderId, fallbackOrder }) => {
-      const raw = await httpClient.command<
-        "shipment.pickup",
-        CommandResponsesShipment
-      >(
+      const raw = await httpClient.command(
         "shipment.pickup",
         {
           shipmentId,
@@ -1134,10 +1152,9 @@ export function useReplyMerchantAppointmentMutation(
     MerchantAppointmentItem
   >({
     mutationFn: async ({ payload, lotTitleMap }) => {
-      const raw = await httpClient.command<
-        "appointment.reply",
-        CommandResponsesAppointment
-      >("appointment.reply", payload, { surface: "merchant" });
+      const raw = await httpClient.command("appointment.reply", payload, {
+        surface: "merchant",
+      });
       return mapAppointmentRecord(
         raw,
         String(raw?.merchantId ?? merchantId ?? ""),
@@ -1162,7 +1179,7 @@ export function useReviewMerchantAfterSalesMutation(
       reason: string;
       alsoRequestRefund?: boolean;
     },
-    CommandResponsesAfterSalesCase
+    AfterSalesCaseResponseDTO
   >({
     mutationFn: async ({
       afterSalesId,
@@ -1170,16 +1187,13 @@ export function useReviewMerchantAfterSalesMutation(
       reason,
       alsoRequestRefund,
     }) => {
-      const reviewed = await httpClient.command<
-        "aftersales.review",
-        CommandResponsesAfterSalesCase
-      >(
+      const reviewed = await httpClient.command(
         "aftersales.review",
         { afterSalesId, approve, reason },
         { surface: "merchant" },
       );
       if (approve && alsoRequestRefund) {
-        await httpClient.command<"refund.request", CommandResponsesRefundOrder>(
+        await httpClient.command(
           "refund.request",
           { afterSalesId },
           { surface: "merchant" },
@@ -1207,7 +1221,7 @@ export function useInspectMerchantReturnMutation(
       note: string;
       alsoRequestRefund?: boolean;
     },
-    CommandResponsesAfterSalesCase
+    AfterSalesCaseResponseDTO
   >({
     mutationFn: async ({
       afterSalesId,
@@ -1215,16 +1229,13 @@ export function useInspectMerchantReturnMutation(
       note,
       alsoRequestRefund,
     }) => {
-      const inspected = await httpClient.command<
-        "aftersales.inspect",
-        CommandResponsesAfterSalesCase
-      >(
+      const inspected = await httpClient.command(
         "aftersales.inspect",
         { afterSalesId, approved, note },
         { surface: "merchant" },
       );
       if (approved && alsoRequestRefund) {
-        await httpClient.command<"refund.request", CommandResponsesRefundOrder>(
+        await httpClient.command(
           "refund.request",
           { afterSalesId },
           { surface: "merchant" },
@@ -1245,7 +1256,7 @@ export function useRequestMerchantRefundMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<"refund.request", CommandResponsesRefundOrder>({
+  return useCommandMutation<"refund.request", RefundOrderResponseDTO>({
     command: "refund.request",
     surface: "merchant",
     invalidateKeys: [
@@ -1270,7 +1281,7 @@ export function useSaveMerchantSupplierMutation(
         mode: "edit";
         payload: CommandPayloads["supplier.update"];
       },
-    unknown
+    SupplierResponseDTO
   >({
     mutationFn: (input) =>
       input.mode === "create"
@@ -1291,7 +1302,7 @@ export function useSetMerchantSupplierMembersMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<"supplier.setMembers", unknown>({
+  return useCommandMutation({
     command: "supplier.setMembers",
     surface: "merchant",
     invalidateKeys: [merchantOpsQueryKeys.suppliersPrefix(userId, merchantId)],
@@ -1302,7 +1313,7 @@ export function useSetMerchantSupplierStateMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<"supplier.setState", unknown>({
+  return useCommandMutation({
     command: "supplier.setState",
     surface: "merchant",
     invalidateKeys: [
@@ -1321,11 +1332,7 @@ export function useRotateMerchantSupplierApiKeyMutation(
     { supplierId: string; apiKey: string; apiKeyPrefix: string }
   >({
     mutationFn: ({ supplierId }) =>
-      httpClient.request<{
-        supplierId: string;
-        apiKey: string;
-        apiKeyPrefix: string;
-      }>(
+      httpClient.request(
         `/api/suppliers/${encodeURIComponent(supplierId)}/api-key`,
         { method: "POST" },
         { surface: "merchant" },
@@ -1338,7 +1345,7 @@ export function useRevokeMerchantSupplierApiKeyMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<"supplier.revokeApiKey", unknown>({
+  return useCommandMutation({
     command: "supplier.revokeApiKey",
     surface: "merchant",
     invalidateKeys: [merchantOpsQueryKeys.suppliersPrefix(userId, merchantId)],

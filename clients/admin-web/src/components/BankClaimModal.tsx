@@ -3,7 +3,7 @@ import { Alert, Button, DatePicker, Input, Modal, Space } from "antd";
 import dayjs from "dayjs";
 import { toLocalDateTimeInputValue } from "../domain/dateTime";
 import { centsToYuanInput, parseYuanToCents } from "../domain/money";
-import type { CommandsBankClaim } from "../generated/contracts";
+import type { BankClaimRequestDTO } from "../generated/contracts";
 import { fetchFinanceResource } from "../queries/financeQueries";
 import type { PlatformPaymentItem } from "../types";
 
@@ -38,7 +38,7 @@ export function BankClaimModal({
   busy?: boolean;
   submitError?: string;
   onClose: () => void;
-  onSubmitClaim: (payload: CommandsBankClaim) => void;
+  onSubmitClaim: (payload: BankClaimRequestDTO) => void;
 }) {
   const [form, setForm] = useState<BankClaimFormState>(EMPTY_FORM);
   const [lookupBusy, setLookupBusy] = useState(false);

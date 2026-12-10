@@ -1,5 +1,5 @@
 import { centsToYuanInput, parseYuanToCents } from "../../../domain/money";
-import type { CommandsBankVerify } from "../../../generated/contracts";
+import type { BankVerifyRequestDTO } from "../../../generated/contracts";
 import type {
   HealthStatus,
   PlatformPaymentItem,
@@ -35,7 +35,7 @@ export interface BankPaymentRowDecision {
 }
 
 export type BankVerificationValidationResult =
-  | { ok: true; payload: CommandsBankVerify }
+  | { ok: true; payload: BankVerifyRequestDTO }
   | { ok: false; error: string };
 
 export const EMPTY_BANK_VERIFICATION_DRAFT: BankVerificationDraft = {

@@ -1,17 +1,18 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { formatShanghaiDateTime } from "../../domain/dateTime";
 import {
   normalizeRoleBindingItem,
   type RoleBindingMemberItem,
 } from "../../domain/permissionMembers";
 import type {
+  AuditEntryResponseDTO,
   CommandName,
   CommandPayloads,
-  CommandResponsesRoleDefinition,
+  CommandResultMap,
   EnrichedROLE_BINDINGSStaff,
-  ReadResponsesAuditEntry,
+  RoleDefinitionResponseDTO,
 } from "../../generated/contracts";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
-import { mapAuditLogItem } from "../../services/apiMappers";
 import {
   httpClient,
   type ClientSurface,
@@ -54,7 +55,7 @@ export async function fetchGovernanceRolesSnapshot(options: {
   const targetMerchant = options.isPlatform ? undefined : options.merchantId;
 
   const [rolesRes, bindingsRes] = await Promise.allSettled([
-    httpClient.queryPage<CommandResponsesRoleDefinition>({
+    httpClient.queryPage<RoleDefinitionResponseDTO>({
       view: "roles",
       scope,
       surface: scope,
@@ -102,11 +103,27 @@ export async function fetchGovernanceRolesSnapshot(options: {
   return { roles, bindings };
 }
 
+function formatAuditLogEntry(item: AuditEntryResponseDTO): AuditLogItem {
+  return {
+    id: item.id ?? "",
+    version: item.version ?? 0,
+    ownerId: item.ownerId ?? "",
+    merchantId: item.merchantId ?? "",
+    command: item.command ?? "",
+    targetType: item.targetType ?? "",
+    targetId: item.targetId ?? "",
+    requestKey: item.requestKey ?? "",
+    occurredAt: item.occurredAt
+      ? formatShanghaiDateTime(item.occurredAt, true)
+      : "—",
+  };
+}
+
 export async function fetchPlatformAuditLogsPage(options: {
   cursor?: string | null;
   signal?: AbortSignal;
 }): Promise<PagedResponse<AuditLogItem>> {
-  const page = await httpClient.queryPage<ReadResponsesAuditEntry>({
+  const page = await httpClient.queryPage<AuditEntryResponseDTO>({
     view: "audit",
     scope: "platform",
     surface: "platform",
@@ -114,7 +131,7 @@ export async function fetchPlatformAuditLogsPage(options: {
     signal: options.signal,
   });
   return {
-    items: page.items.map(mapAuditLogItem),
+    items: page.items.map(formatAuditLogEntry),
     nextCursor: page.nextCursor ?? null,
   };
 }
@@ -168,7 +185,7 @@ export function usePlatformPiiStatusQuery(
       queryKey: platformQueryKeys.piiStatus(userId),
       enabled,
       queryFn: ({ signal }) =>
-        httpClient.request<PiiEncryptionStatusInfo>(
+        httpClient.request(
           "/api/admin/pii-encryption-status",
           { signal },
           { surface: "platform" },
@@ -178,7 +195,10 @@ export function usePlatformPiiStatusQuery(
   );
 }
 
-function useRbacTypedCommand<N extends CommandName, TData = unknown>(
+function useRbacTypedCommand<
+  N extends CommandName,
+  TData = CommandResultMap[N],
+>(
   userId: string | null | undefined,
   command: N,
   scopeOptions: { isPlatform: boolean; merchantId?: string },
@@ -205,13 +225,16 @@ function useRbacTypedCommand<N extends CommandName, TData = unknown>(
 export const useRoleBindingMutation = (
   userId: string | null | undefined,
   scopeOptions: { isPlatform: boolean; merchantId?: string },
-  options?: PlatformMutationCallbacks<unknown, CommandPayloads["role.binding"]>,
+  options?: PlatformMutationCallbacks<
+    CommandResultMap["role.binding"],
+    CommandPayloads["role.binding"]
+  >,
 ) => useRbacTypedCommand(userId, "role.binding", scopeOptions, options);
 
 export const useGrantPlatformRolesMutation = (
   userId: string | null | undefined,
   options?: PlatformMutationCallbacks<
-    unknown,
+    CommandResultMap["platform.roles"],
     CommandPayloads["platform.roles"]
   >,
 ) =>
@@ -225,7 +248,7 @@ export const useGrantPlatformRolesMutation = (
 export const usePlatformUserStatusMutation = (
   userId: string | null | undefined,
   options?: PlatformMutationCallbacks<
-    unknown,
+    CommandResultMap["platform.userStatus"],
     CommandPayloads["platform.userStatus"]
   >,
 ) =>
@@ -242,7 +265,7 @@ export function useRunSystemJobsMutation(
 ) {
   return useCommandMutation<void, SystemJobsResult>({
     mutationFn: () =>
-      httpClient.request<SystemJobsResult>(
+      httpClient.request(
         "/api/admin/run-jobs",
         { method: "POST", body: "{}" },
         { surface: "platform" },
@@ -264,7 +287,7 @@ export function useReencryptPiiMutation(
 ) {
   return useCommandMutation<number | undefined, PiiReencryptResult>({
     mutationFn: (batchLimit = 200) =>
-      httpClient.request<PiiReencryptResult>(
+      httpClient.request(
         "/api/admin/reencrypt-pii",
         { method: "POST", body: JSON.stringify({ batchLimit }) },
         { surface: "platform" },

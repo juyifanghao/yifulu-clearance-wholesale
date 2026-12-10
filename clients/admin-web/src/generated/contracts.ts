@@ -2068,58 +2068,6 @@ export interface WholesaleReviseRequestDTO {
   title: string;
 }
 
-export type ClearanceLotAssetLine = AssetLineRequestDTO;
-
-export type CommandResponsesAfterSalesCase = AfterSalesCaseResponseDTO;
-
-export type CommandResponsesAllocation = AllocationResponseDTO;
-
-export type CommandResponsesAppointment = AppointmentResponseDTO;
-
-export type CommandResponsesCategory = CategoryResponseDTO;
-
-export type CommandResponsesClearanceLot = ClearanceLotResponseDTO;
-
-export type CommandResponsesInventoryItem = InventoryItemResponseDTO;
-
-export type CommandResponsesListing = ListingResponseDTO;
-
-export type CommandResponsesMerchant = MerchantResponseDTO;
-
-export type CommandResponsesMixedBatchPolicy = MixedBatchPolicyResponseDTO;
-
-export type CommandResponsesPickupPoint = PickupPointResponseDTO;
-
-export type CommandResponsesRefundOrder = RefundOrderResponseDTO;
-
-export type CommandResponsesRoleDefinition = RoleDefinitionResponseDTO;
-
-export type CommandResponsesShipment = ShipmentResponseDTO;
-
-export type CommandResponsesStorefront = StorefrontResponseDTO;
-
-export type CommandResponsesTimelineEntry = TimelineEntryResponseDTO;
-
-export type CommandResponsesWholesaleOffer = WholesaleOfferResponseDTO;
-
-export type CommandsBankClaim = BankClaimRequestDTO;
-
-export type CommandsBankVerify = BankVerifyRequestDTO;
-
-export type Disclosure = DisclosureRequestDTO;
-
-export type ReadResponsesAfterSalesLinePool = AfterSalesLinePoolResponseDTO;
-
-export type ReadResponsesAfterSalesPools = AfterSalesPoolsResponseDTO;
-
-export type ReadResponsesAuditEntry = AuditEntryResponseDTO;
-
-export type ReadResponsesInvoiceDocument = InvoiceDocumentResponseDTO;
-
-export type ReadResponsesTrackingResult = TrackingResultResponseDTO;
-
-export type ReadResponsesWaybillResult = WaybillResultResponseDTO;
-
 export const COMMAND_NAMES = [
   "aftersales.attributeRefundSource",
   "aftersales.dispute",
@@ -2277,3 +2225,247 @@ export interface CommandPayloads {
   "wholesale.reprice": RepriceRequestDTO;
   "wholesale.revise": WholesaleReviseRequestDTO;
 }
+
+export interface CommandResultMap {
+  "aftersales.attributeRefundSource": AfterSalesCaseResponseDTO;
+  "aftersales.dispute": AfterSalesCaseResponseDTO;
+  "aftersales.inspect": AfterSalesCaseResponseDTO;
+  "aftersales.open": AfterSalesCaseResponseDTO;
+  "aftersales.return": AfterSalesCaseResponseDTO;
+  "aftersales.review": AfterSalesCaseResponseDTO;
+  "aftersales.withdraw": AfterSalesCaseResponseDTO;
+  "appointment.cancel": AppointmentResponseDTO;
+  "appointment.reply": AppointmentResponseDTO;
+  "appointment.request": AppointmentResponseDTO;
+  "cart.batchChange": CartResponseDTO;
+  "cart.change": CartResponseDTO;
+  "category.save": CategoryResponseDTO;
+  "checkout.preview": CheckoutPreviewResponseDTO;
+  "clearance.create": ClearanceLotResponseDTO;
+  "clearance.revise": ClearanceLotResponseDTO;
+  "dispatch.ship": ShipmentResponseDTO;
+  "evidence.upload": EvidenceResponseDTO;
+  "finance.reconcile": ReconciliationResponseDTO;
+  "identity.deleteAccount": UserAccountResponseDTO;
+  "inventory.adjust": InventoryItemResponseDTO;
+  "invoice.issue": InvoiceRequestResponseDTO;
+  "invoice.markRedFlushed": InvoiceRequestResponseDTO;
+  "invoice.profileDelete": InvoiceProfileResponseDTO;
+  "invoice.profileSave": InvoiceProfileResponseDTO;
+  "invoice.reject": InvoiceRequestResponseDTO;
+  "invoice.request": InvoiceRequestResponseDTO;
+  "listing.resubmit": ListingResponseDTO;
+  "listing.review": ListingResponseDTO;
+  "listing.suspend": ListingResponseDTO;
+  "merchant.apply": MerchantResponseDTO;
+  "merchant.member": MerchantResponseDTO;
+  "merchant.pickupPointCreate": PickupPointResponseDTO;
+  "merchant.pickupPointUpdate": PickupPointResponseDTO;
+  "merchant.restore": MerchantResponseDTO;
+  "merchant.resubmit": MerchantResponseDTO;
+  "merchant.review": MerchantResponseDTO;
+  "merchant.sellerType": MerchantResponseDTO;
+  "merchant.storefront": StorefrontResponseDTO;
+  "merchant.suspend": MerchantResponseDTO;
+  "order.cancel": TradeOrderResponseDTO;
+  "order.place": TradeOrderResponseDTO;
+  "payment.claimBank": PaymentOrderResponseDTO;
+  "payment.closeUnpaid": FinanceOrderResponseDTO | TradeOrderResponseDTO;
+  "payment.create": PaymentOrderResponseDTO;
+  "payment.reverseLate": RefundOrderResponseDTO;
+  "payment.testConfirm": PaymentOrderResponseDTO;
+  "payment.verifyBank": PaymentVoucherResponseDTO;
+  "payment.voucher": PaymentVoucherResponseDTO;
+  "platform.roles": UserAccountResponseDTO;
+  "platform.userStatus": UserAccountResponseDTO;
+  "quotation.accept": QuotationResponseDTO;
+  "quotation.issue": QuotationResponseDTO;
+  "quotation.request": QuotationResponseDTO;
+  "quotation.withdraw": QuotationResponseDTO;
+  "refund.cancel": RefundOrderResponseDTO;
+  "refund.confirm": RefundOrderResponseDTO;
+  "refund.request": RefundOrderResponseDTO;
+  "role.binding": RoleBindingResponseDTO;
+  "shipment.attributeHistoricalRefund": ShipmentResponseDTO;
+  "shipment.correctTracking": ShipmentResponseDTO;
+  "shipment.create": ShipmentResponseDTO;
+  "shipment.extendPickup": ShipmentResponseDTO;
+  "shipment.pickup": ShipmentResponseDTO;
+  "shipment.receive": ShipmentResponseDTO;
+  "supplier.create": SupplierResponseDTO;
+  "supplier.revokeApiKey": SupplierResponseDTO;
+  "supplier.setMembers": SupplierResponseDTO;
+  "supplier.setState": SupplierResponseDTO;
+  "supplier.update": SupplierResponseDTO;
+  "wechatShipping.retry": WechatShippingSyncResponseDTO;
+  "wholesale.create": WholesaleOfferResponseDTO;
+  "wholesale.mixed": MixedBatchPolicyResponseDTO;
+  "wholesale.reprice": WholesaleOfferResponseDTO;
+  "wholesale.revise": WholesaleOfferResponseDTO;
+}
+
+export type CommandResult<N extends CommandName> = CommandResultMap[N];
+
+export interface ApiPathResponses {
+  "/api/admin/pii-encryption-status": PiiEncryptionStatusResponseDTO;
+  "/api/admin/reencrypt-pii": ReencryptPiiResponseDTO;
+  "/api/admin/run-jobs": AdminJobRunResponseDTO;
+  "/api/auth/login": LoginResultResponseDTO;
+  "/api/auth/logout": LogoutResponseDTO;
+  "/api/auth/register": LoginResultResponseDTO;
+  "/api/auth/wechat": LoginResultResponseDTO;
+  "/api/cart": CartViewResponseDTO;
+  "/api/catalog": PageResponseDTOCatalogItemResponseDTO;
+  "/api/catalog/{listingId}": CatalogItemResponseDTO;
+  "/api/categories": Array<CategoryResponseDTO>;
+  "/api/command-receipts": CommandReceiptResponseDTO;
+  "/api/commands/aftersales.attributeRefundSource": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.dispute": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.inspect": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.open": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.return": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.review": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.withdraw": AfterSalesCaseResponseDTO;
+  "/api/commands/appointment.cancel": AppointmentResponseDTO;
+  "/api/commands/appointment.reply": AppointmentResponseDTO;
+  "/api/commands/appointment.request": AppointmentResponseDTO;
+  "/api/commands/cart.batchChange": CartResponseDTO;
+  "/api/commands/cart.change": CartResponseDTO;
+  "/api/commands/category.save": CategoryResponseDTO;
+  "/api/commands/checkout.preview": CheckoutPreviewResponseDTO;
+  "/api/commands/clearance.create": ClearanceLotResponseDTO;
+  "/api/commands/clearance.revise": ClearanceLotResponseDTO;
+  "/api/commands/dispatch.ship": ShipmentResponseDTO;
+  "/api/commands/evidence.upload": EvidenceResponseDTO;
+  "/api/commands/finance.reconcile": ReconciliationResponseDTO;
+  "/api/commands/identity.deleteAccount": UserAccountResponseDTO;
+  "/api/commands/inventory.adjust": InventoryItemResponseDTO;
+  "/api/commands/invoice.issue": InvoiceRequestResponseDTO;
+  "/api/commands/invoice.markRedFlushed": InvoiceRequestResponseDTO;
+  "/api/commands/invoice.profileDelete": InvoiceProfileResponseDTO;
+  "/api/commands/invoice.profileSave": InvoiceProfileResponseDTO;
+  "/api/commands/invoice.reject": InvoiceRequestResponseDTO;
+  "/api/commands/invoice.request": InvoiceRequestResponseDTO;
+  "/api/commands/listing.resubmit": ListingResponseDTO;
+  "/api/commands/listing.review": ListingResponseDTO;
+  "/api/commands/listing.suspend": ListingResponseDTO;
+  "/api/commands/merchant.apply": MerchantResponseDTO;
+  "/api/commands/merchant.member": MerchantResponseDTO;
+  "/api/commands/merchant.pickupPointCreate": PickupPointResponseDTO;
+  "/api/commands/merchant.pickupPointUpdate": PickupPointResponseDTO;
+  "/api/commands/merchant.restore": MerchantResponseDTO;
+  "/api/commands/merchant.resubmit": MerchantResponseDTO;
+  "/api/commands/merchant.review": MerchantResponseDTO;
+  "/api/commands/merchant.sellerType": MerchantResponseDTO;
+  "/api/commands/merchant.storefront": StorefrontResponseDTO;
+  "/api/commands/merchant.suspend": MerchantResponseDTO;
+  "/api/commands/order.cancel": TradeOrderResponseDTO;
+  "/api/commands/order.place": TradeOrderResponseDTO;
+  "/api/commands/payment.claimBank": PaymentOrderResponseDTO;
+  "/api/commands/payment.closeUnpaid": FinanceOrderResponseDTO | TradeOrderResponseDTO;
+  "/api/commands/payment.create": PaymentOrderResponseDTO;
+  "/api/commands/payment.reverseLate": RefundOrderResponseDTO;
+  "/api/commands/payment.testConfirm": PaymentOrderResponseDTO;
+  "/api/commands/payment.verifyBank": PaymentVoucherResponseDTO;
+  "/api/commands/payment.voucher": PaymentVoucherResponseDTO;
+  "/api/commands/platform.roles": UserAccountResponseDTO;
+  "/api/commands/platform.userStatus": UserAccountResponseDTO;
+  "/api/commands/quotation.accept": QuotationResponseDTO;
+  "/api/commands/quotation.issue": QuotationResponseDTO;
+  "/api/commands/quotation.request": QuotationResponseDTO;
+  "/api/commands/quotation.withdraw": QuotationResponseDTO;
+  "/api/commands/refund.cancel": RefundOrderResponseDTO;
+  "/api/commands/refund.confirm": RefundOrderResponseDTO;
+  "/api/commands/refund.request": RefundOrderResponseDTO;
+  "/api/commands/role.binding": RoleBindingResponseDTO;
+  "/api/commands/shipment.attributeHistoricalRefund": ShipmentResponseDTO;
+  "/api/commands/shipment.correctTracking": ShipmentResponseDTO;
+  "/api/commands/shipment.create": ShipmentResponseDTO;
+  "/api/commands/shipment.extendPickup": ShipmentResponseDTO;
+  "/api/commands/shipment.pickup": ShipmentResponseDTO;
+  "/api/commands/shipment.receive": ShipmentResponseDTO;
+  "/api/commands/supplier.create": SupplierResponseDTO;
+  "/api/commands/supplier.revokeApiKey": SupplierResponseDTO;
+  "/api/commands/supplier.setMembers": SupplierResponseDTO;
+  "/api/commands/supplier.setState": SupplierResponseDTO;
+  "/api/commands/supplier.update": SupplierResponseDTO;
+  "/api/commands/wechatShipping.retry": WechatShippingSyncResponseDTO;
+  "/api/commands/wholesale.create": WholesaleOfferResponseDTO;
+  "/api/commands/wholesale.mixed": MixedBatchPolicyResponseDTO;
+  "/api/commands/wholesale.reprice": WholesaleOfferResponseDTO;
+  "/api/commands/wholesale.revise": WholesaleOfferResponseDTO;
+  "/api/dashboard": DashboardResponseDTO;
+  "/api/evidence/upload": EvidenceResponseDTO;
+  "/api/health": HealthResponseDTO;
+  "/api/me": IdentityMeResponseDTO;
+  "/api/orders/{orderId}/aftersales-pools": AfterSalesPoolsResponseDTO;
+  "/api/pickup-code/lookup": PickupPreviewResponseDTO;
+  "/api/pickup-code/{shipmentId}": PickupCodeResponseDTO;
+  "/api/query": PageResponseDTOObject;
+  "/api/resources/{view}/{id}": HttpData;
+  "/api/shipments/{shipmentId}/tracking": TrackingResultResponseDTO;
+  "/api/shops/{merchantId}": ShopResponseDTO;
+  "/api/supplier-api/shipments": ShipmentResponseDTO;
+  "/api/suppliers/{supplierId}/api-key": SupplierApiKeyResponseDTO;
+  "/api/waybills/issue": WaybillResultResponseDTO;
+  "/api/wechat/close": FinanceOrderResponseDTO | TradeOrderResponseDTO;
+  "/api/wechat/prepay": PrepayResponseDTO;
+  "/api/wechat/query": PaymentOrderResponseDTO;
+  "/api/wechat/refund": RefundOrderResponseDTO;
+  "/api/wechat/refund-abnormal-resolve": RefundOrderResponseDTO;
+  "/api/wechat/simulator/pay": PaymentOrderResponseDTO;
+}
+
+export interface ApiPostPathRequests {
+  "/api/admin/reencrypt-pii": ReencryptPiiRequestDTO;
+  "/api/auth/login": CredentialsRequestDTO;
+  "/api/auth/register": CredentialsRequestDTO;
+  "/api/auth/wechat": WechatCodeRequestDTO;
+  "/api/pickup-code/lookup": PickupLookupRequestDTO;
+  "/api/supplier-api/shipments": SupplierApiShipRequestDTO;
+  "/api/waybills/issue": WaybillIssueRequestDTO;
+  "/api/wechat/close": PaymentReferenceRequestDTO;
+  "/api/wechat/notify/{accountKey}": string;
+  "/api/wechat/prepay": PaymentReferenceRequestDTO;
+  "/api/wechat/query": PaymentReferenceRequestDTO;
+  "/api/wechat/refund": RefundReferenceRequestDTO;
+  "/api/wechat/refund-abnormal-resolve": AbnormalRefundResolutionRequestDTO;
+  "/api/wechat/simulator/pay": SimulatedPaymentRequestDTO;
+}
+
+export type KnownApiPath =
+  | keyof ApiPathResponses
+  | `${keyof ApiPathResponses}?${string}`
+  | `/api/commands/${CommandName}`
+  | `/api/orders/${string}/aftersales-pools`
+  | `/api/orders/${string}/aftersales-pools?${string}`
+  | `/api/shipments/${string}/tracking`
+  | `/api/shipments/${string}/tracking?${string}`
+  | `/api/suppliers/${string}/api-key`
+  | `/api/suppliers/${string}/api-key?${string}`
+  | `/api/catalog/${string}`
+  | `/api/catalog/${string}?${string}`
+  | `/api/pickup-code/${string}`
+  | `/api/pickup-code/${string}?${string}`
+  | `/api/shops/${string}`
+  | `/api/shops/${string}?${string}`;
+
+export type StripApiQuery<P extends string> = P extends `${infer Base}?${string}` ? Base : P;
+
+export type ResolveApiPathResponse<P extends string> =
+  string extends P
+    ? unknown
+    : StripApiQuery<P> extends keyof ApiPathResponses
+      ? ApiPathResponses[StripApiQuery<P>]
+      : StripApiQuery<P> extends `/api/commands/${infer C}`
+        ? C extends CommandName
+          ? CommandResultMap[C]
+          : unknown
+        : StripApiQuery<P> extends `/api/orders/${infer P0}/aftersales-pools` ? ((P0) extends `${string}/${string}` ? unknown : AfterSalesPoolsResponseDTO)
+          : StripApiQuery<P> extends `/api/shipments/${infer P0}/tracking` ? ((P0) extends `${string}/${string}` ? unknown : TrackingResultResponseDTO)
+          : StripApiQuery<P> extends `/api/suppliers/${infer P0}/api-key` ? ((P0) extends `${string}/${string}` ? unknown : SupplierApiKeyResponseDTO)
+          : StripApiQuery<P> extends `/api/resources/${infer P0}/${infer P1}` ? ((P0 | P1) extends `${string}/${string}` ? unknown : HttpData)
+          : StripApiQuery<P> extends `/api/catalog/${infer P0}` ? ((P0) extends `${string}/${string}` ? unknown : CatalogItemResponseDTO)
+          : StripApiQuery<P> extends `/api/pickup-code/${infer P0}` ? ((P0) extends `${string}/${string}` ? unknown : PickupCodeResponseDTO)
+          : StripApiQuery<P> extends `/api/shops/${infer P0}` ? ((P0) extends `${string}/${string}` ? unknown : ShopResponseDTO)
+          : unknown;

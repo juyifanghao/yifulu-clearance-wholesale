@@ -1,10 +1,11 @@
 import type {
-  CommandResponsesTimelineEntry,
   DeliveryMethod,
   FulfillmentMode,
+  InvoiceDocumentResponseDTO,
   MarketScene,
-  ReadResponsesWaybillResult,
   SellerType,
+  TimelineEntryResponseDTO,
+  WaybillResultResponseDTO,
 } from "./generated/contracts";
 
 export type { DeliveryMethod, FulfillmentMode, MarketScene, SellerType };
@@ -280,7 +281,7 @@ export interface Quote {
   expectedDelivery?: string;
 }
 
-export type AfterSalesTimelineItem = CommandResponsesTimelineEntry;
+export type AfterSalesTimelineItem = TimelineEntryResponseDTO;
 
 export interface AfterSalesItem {
   id: string;
@@ -351,7 +352,7 @@ export interface HealthStatus {
   pcStorefrontEnabled?: boolean;
 }
 
-export type WaybillIssueResult = ReadResponsesWaybillResult;
+export type WaybillIssueResult = WaybillResultResponseDTO;
 
 export interface AuditLogItem {
   id: string;
@@ -517,7 +518,7 @@ export interface DashboardSummary {
 
 export interface PlatformInvoiceItem {
   redAmountVerificationRequired?: boolean;
-  history?: import("./generated/contracts").ReadResponsesInvoiceDocument[];
+  history?: InvoiceDocumentResponseDTO[];
   id: string;
   version: number;
   ownerId: string;
