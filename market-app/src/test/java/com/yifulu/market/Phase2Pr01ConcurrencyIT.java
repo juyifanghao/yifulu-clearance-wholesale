@@ -1,11 +1,10 @@
 package com.yifulu.market;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
+import com.yifulu.market.verification.MockMvcApiDriver;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.IdentityCases;
@@ -366,14 +365,8 @@ class Phase2Pr01ConcurrencyIT {
     }
 
     private static HttpOutcome invokeRaw(RuntimeWiring rt, String bearerToken, String cmdName, Object payload) {
-        Response res = rt.router.handle(new Request(
-                "POST",
-                "/api/commands/" + cmdName,
-                Map.of(),
-                Map.of("authorization", "Bearer " + bearerToken, "idempotency-key", "idem_" + UUID.randomUUID()),
-                rt.support.codec.encode(payload),
-                "127.0.0.1"));
-        String body = new String(res.body(), StandardCharsets.UTF_8);
+        var res = MockMvcApiDriver.forRuntime(rt).command(cmdName, bearerToken, "idem_" + UUID.randomUUID(), payload);
+        String body = res.bodyText();
         String code = "";
         try {
             Object parsed = rt.support.codec.parse(body);

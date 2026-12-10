@@ -1,12 +1,9 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.ScalarRequests.AccountDelete;
 import com.yifulu.market.api.dto.ScalarRequests.UserStatusChange;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
+import com.yifulu.market.verification.MockMvcApiDriver.ApiResponse;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,12 +26,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class UserDisableSessionRevocationTest {
     private static final String PASSWORD = "DisableSession#1234";
     private MarketTestWorld f;
-    private ApiRouter router;
+    private MockMvcApiDriver api;
 
     @BeforeEach
     void setUp() {
         f = new MarketTestWorld();
-        router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+        api = MockMvcApiDriver.of(f);
     }
 
     @AfterEach
@@ -44,13 +41,12 @@ class UserDisableSessionRevocationTest {
         }
     }
 
-    private Response getMe(String token) {
-        return router.handle(new Request("GET", "/api/me", Map.of(),
-                Map.of("authorization", "Bearer " + token), "", "127.0.0.1"));
+    private ApiResponse getMe(String token) {
+        return api.get("/api/me", token);
     }
 
-    private Map<?, ?> json(Response r) {
-        return (Map<?, ?>) f.json.parse(new String(r.body(), StandardCharsets.UTF_8));
+    private Map<?, ?> json(ApiResponse r) {
+        return (Map<?, ?>) f.json.parse(r.bodyText());
     }
 
     @Test
@@ -73,8 +69,8 @@ class UserDisableSessionRevocationTest {
         assertEquals("ACCOUNT_DISABLED", json(disabled2).get("code"));
 
         // 停用期间密码登录返回 401 INVALID_CREDENTIALS
-        var loginWhileDisabled = router.handle(new Request("POST", "/api/auth/login", Map.of(), Map.of(),
-                f.json.encode(Map.of("login", "disable_target_1", "password", PASSWORD)), "127.0.0.1"));
+        var loginWhileDisabled = api.post("/api/auth/login",
+                f.json.encode(Map.of("login", "disable_target_1", "password", PASSWORD)));
         assertEquals(401, loginWhileDisabled.status());
         assertEquals("INVALID_CREDENTIALS", json(loginWhileDisabled).get("code"));
 

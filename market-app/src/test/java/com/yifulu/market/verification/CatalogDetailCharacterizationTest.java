@@ -8,13 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -69,8 +66,7 @@ class CatalogDetailCharacterizationTest {
     @SuppressWarnings("unchecked")
     void clearanceAndWholesaleListAndDetailLockPhysicalAbsenceOfConditionalKeysAndHttpParity() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             var enabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
                     new ScalarRequests.PickupPointCreate(
                             f.merchant.id(), "主自提仓", "杭州萧山1号", "13800001111", "09:00-18:00"));
@@ -174,10 +170,10 @@ class CatalogDetailCharacterizationTest {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> getData(
-            MarketTestWorld f, ApiRouter router, String path, Map<String, String> query) {
-        var response = router.handle(new Request("GET", path, query, Map.of(), "", "127.0.0.1"));
+            MarketTestWorld f, MockMvcApiDriver api, String path, Map<String, String> query) {
+        var response = api.get(path, query);
         assertEquals(200, response.status(), path);
-        var envelope = (Map<String, Object>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        var envelope = (Map<String, Object>) f.json.parse(response.bodyText());
         return (Map<String, Object>) assertInstanceOf(Map.class, envelope.get("data"));
     }
 

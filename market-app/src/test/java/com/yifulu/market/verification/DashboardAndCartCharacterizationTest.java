@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.CatalogQueryService;
@@ -43,9 +42,7 @@ import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.Codec;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -114,8 +111,7 @@ class DashboardAndCartCharacterizationTest {
     void dashboardPermissionMatrixPhysicallyOmitsUnauthorizedKeysAcrossServiceAndHttp() {
         try (var f = new MarketTestWorld()) {
             seedRichDashboardData(f);
-            var router = new ApiRouter(
-                    f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.of(f);
             String shop = f.merchant.id();
 
             List<PermissionCase> cases = List.of(
@@ -195,11 +191,9 @@ class DashboardAndCartCharacterizationTest {
                 if (!isPlatform) {
                     params.put("merchantId", shop);
                 }
-                var response = router.handle(new Request(
-                        "GET", "/api/dashboard", params, Map.of("authorization", "Bearer " + login.token()), "",
-                        "local"));
+                var response = api.get("/api/dashboard", params, login.token());
                 assertEquals(200, response.status(), tc.label() + " HTTP status");
-                String rawJson = new String(response.body(), StandardCharsets.UTF_8);
+                String rawJson = response.bodyText();
                 var httpData = (Map<String, Object>) ((Map<String, Object>) f.json.parse(rawJson)).get("data");
                 assertEquals(expectedAllKeys, httpData.keySet(), tc.label() + " HTTP keySet");
                 for (String key : ALL_DASHBOARD_METRIC_KEYS) {
@@ -224,8 +218,7 @@ class DashboardAndCartCharacterizationTest {
     @SuppressWarnings("unchecked")
     void cartViewProjectorCharacterizationLocksAllStatusesKeyShapesAndHttpParity() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(
-                    f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.of(f);
             String shop = f.merchant.id();
             var buyerLogin = f.identity.register("cart_char_buyer", PASSWORD);
             Actor buyer = new Actor(buyerLogin.userId());
@@ -349,11 +342,9 @@ class DashboardAndCartCharacterizationTest {
             var inactiveLines = groups.get(1).lines();
             assertEquals("MERCHANT_INACTIVE", inactiveLines.get(0).statusCode());
 
-            var httpResp = router.handle(new Request(
-                    "GET", "/api/cart", Map.of(), Map.of("authorization", "Bearer " + buyerLogin.token()), "",
-                    "local"));
+            var httpResp = api.get("/api/cart", buyerLogin.token());
             assertEquals(200, httpResp.status());
-            var httpEnvelope = (Map<String, Object>) f.json.parse(new String(httpResp.body(), StandardCharsets.UTF_8));
+            var httpEnvelope = (Map<String, Object>) f.json.parse(httpResp.bodyText());
             assertEquals(serializedView, httpEnvelope.get("data"));
             var httpData = (Map<String, Object>) httpEnvelope.get("data");
             var httpGroups = (List<Map<String, Object>>) httpData.get("merchantGroups");
@@ -437,15 +428,12 @@ class DashboardAndCartCharacterizationTest {
                 "intro", "servicePhone", "pickupAddress", "categories", "pickupPoints");
         var pointKeys = Set.of("id", "merchantId", "name", "address", "contactPhone", "businessHours");
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
 
             // Default fallback before Storefront is saved: shopName falls back to legalName, optional strings empty
-            var defaultResp = router.handle(new Request(
-                    "GET", "/api/shops/" + f.merchant.id(), Map.of(), Map.of(), "", "local"));
+            var defaultResp = api.get("/api/shops/" + f.merchant.id());
             assertEquals(200, defaultResp.status());
-            var defaultEnvelope = (Map<String, Object>) f.json.parse(
-                    new String(defaultResp.body(), StandardCharsets.UTF_8));
+            var defaultEnvelope = (Map<String, Object>) f.json.parse(defaultResp.bodyText());
             var defaultData = (Map<String, Object>) defaultEnvelope.get("data");
             assertEquals(shopKeys, defaultData.keySet());
             assertEquals(f.merchant.legalName(), defaultData.get("shopName"));
@@ -472,11 +460,9 @@ class DashboardAndCartCharacterizationTest {
                     disabledPoint.id(), disabledPoint.name(), disabledPoint.address(),
                     disabledPoint.contactPhone(), disabledPoint.businessHours(), false));
 
-            var customResp = router.handle(new Request(
-                    "GET", "/api/shops/" + f.merchant.id(), Map.of(), Map.of(), "", "local"));
+            var customResp = api.get("/api/shops/" + f.merchant.id());
             assertEquals(200, customResp.status());
-            var customEnvelope = (Map<String, Object>) f.json.parse(
-                    new String(customResp.body(), StandardCharsets.UTF_8));
+            var customEnvelope = (Map<String, Object>) f.json.parse(customResp.bodyText());
             var customData = (Map<String, Object>) customEnvelope.get("data");
             assertEquals(shopKeys, customData.keySet());
             assertEquals("华东品牌展厅", customData.get("shopName"));

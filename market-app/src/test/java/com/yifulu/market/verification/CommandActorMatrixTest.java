@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.RecordLegacyStocktake;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
@@ -16,9 +15,7 @@ import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.trigger.ApiRouter;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.MarketTestWorld.*;
@@ -26,10 +23,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CommandActorMatrixTest {
 
+    private record ApiCall(
+            String method, String path, Map<String, String> query, Map<String, String> headers, String body) {}
+
     private static final class Scenario implements AutoCloseable {
         final MarketTestWorld f = new MarketTestWorld();
-        ApiRouter router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                f.commands);
+        MockMvcApiDriver api = MockMvcApiDriver.of(f);
         final String shop = f.merchant.id();
         final Actor staff;
         final Actor reader;
@@ -37,9 +36,9 @@ class CommandActorMatrixTest {
         Actor supplierMember;
         String adminRole;
         final Map<Actor, String> tokens = new HashMap<>();
-        final Map<Request, Map<?, ?>> firstResults = new LinkedHashMap<>();
-        final Map<Request, String> variants = new HashMap<>();
-        final Map<Actor, List<Request>> completed = new LinkedHashMap<>();
+        final Map<ApiCall, Map<?, ?>> firstResults = new LinkedHashMap<>();
+        final Map<ApiCall, String> variants = new HashMap<>();
+        final Map<Actor, List<ApiCall>> completed = new LinkedHashMap<>();
 
         Scenario() {
             var member = f.identity.register("matrix-staff", "ContractPass#1234");
@@ -69,32 +68,36 @@ class CommandActorMatrixTest {
             }
         }
 
-        Map<?, ?> data(Request req) {
-            var response = router.handle(req);
-            var body = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        MockMvcApiDriver.ApiResponse send(ApiCall req) {
+            return api.send(req.method(), req.path(), req.query(), req.headers(), req.body(), "local");
+        }
+
+        Map<?, ?> data(ApiCall req) {
+            var response = send(req);
+            var body = (Map<?, ?>) f.json.parse(response.bodyText());
             assertEquals(200, response.status(), () -> req.path() + " " + body.get("code"));
             var data = (Map<?, ?>) body.get("data");
             PublishedCommandFields.check(req.path(), data);
             return data;
         }
 
-        void denied(Request req, String code) {
-            var response = router.handle(req);
+        void denied(ApiCall req, String code) {
+            var response = send(req);
             int status = switch (code) {
                 case "UNAUTHORIZED" -> 401;
                 case "NOT_FOUND" -> 404;
                 default -> 403;
             };
             assertEquals(status, response.status(), req.path());
-            var body = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(response.bodyText());
             assertEquals(code, body.get("code"), req.path());
             assertFalse(body.containsKey("data"), req.path());
         }
 
-        Request as(Request req, Actor who) {
+        ApiCall as(ApiCall req, Actor who) {
             var headers = new HashMap<>(req.headers());
             headers.put("authorization", "Bearer " + tokens.get(who));
-            return new Request(req.method(), req.path(), req.query(), headers, req.body(), "local");
+            return new ApiCall(req.method(), req.path(), req.query(), Map.copyOf(headers), req.body());
         }
 
         String subject(Actor who) {
@@ -113,15 +116,15 @@ class CommandActorMatrixTest {
             return who.userId();
         }
 
-        void witness(Request req, Actor who, String phase, String outcome, String fields) {
+        void witness(ApiCall req, Actor who, String phase, String outcome, String fields) {
             String name = req.path().substring("/api/commands/".length());
             System.out.println("COMMAND_HTTP " + f.json.encode(List.of(name, variants.getOrDefault(req, "default"),
                     subject(who), phase, outcome, fields)));
         }
 
         Map<?, ?> write(Actor who, String name, Object payload, Map<String, ?> expected, String outsiderCode) {
-            var req = as(new Request("POST", "/api/commands/" + name, Map.of(), Map.of("idempotency-key", f.key()),
-                    f.json.encode(payload), "local"), who);
+            var req = as(new ApiCall("POST", "/api/commands/" + name, Map.of(), Map.of("idempotency-key", f.key()),
+                    f.json.encode(payload)), who);
             String variant = subject(who) + (expected.containsKey("state") ? "/" + expected.get("state") : "");
             if (expected.containsKey("scopeId"))
                 variant += ((String) expected.get("scopeId")).isEmpty() ? "/platform" : "/merchant";
@@ -133,8 +136,8 @@ class CommandActorMatrixTest {
                 witness(req, reader, "different-role-first", outsiderCode, "error-only");
                 witness(req, OTHER, "other-merchant-first", outsiderCode, "error-only");
             } else {
-                denied(new Request(req.method(), req.path(), req.query(),
-                        Map.of("idempotency-key", req.headers().get("idempotency-key")), req.body(), "local"),
+                denied(new ApiCall(req.method(), req.path(), req.query(),
+                        Map.of("idempotency-key", req.headers().get("idempotency-key")), req.body()),
                         "UNAUTHORIZED");
                 System.out.println("COMMAND_HTTP " + f.json
                         .encode(List.of(name, variant, "anonymous", "no-session-first", "UNAUTHORIZED", "error-only")));
@@ -172,9 +175,9 @@ class CommandActorMatrixTest {
         }
 
         /** 对已退役命令执行真实 HTTP 越权拒绝与独立仲裁 422 闭环拒绝断言，确认零命令回执落库。 */
-        Request writeRetired(Actor who, String name, Object payload, String retiredCode) {
-            var req = as(new Request("POST", "/api/commands/" + name, Map.of(), Map.of("idempotency-key", f.key()),
-                    f.json.encode(payload), "local"), who);
+        ApiCall writeRetired(Actor who, String name, Object payload, String retiredCode) {
+            var req = as(new ApiCall("POST", "/api/commands/" + name, Map.of(), Map.of("idempotency-key", f.key()),
+                    f.json.encode(payload)), who);
             variants.put(req, subject(who) + "/retired");
             long before = f.count(CommandReceipt.class);
             denied(as(req, reader), "FORBIDDEN");
@@ -182,9 +185,9 @@ class CommandActorMatrixTest {
             witness(req, reader, "different-role-first", "FORBIDDEN", "error-only");
             witness(req, OTHER, "other-merchant-first", "FORBIDDEN", "error-only");
             assertEquals(before, f.count(CommandReceipt.class), name);
-            var response = router.handle(req);
+            var response = send(req);
             assertEquals(422, response.status(), req.path());
-            var body = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(response.bodyText());
             assertEquals(retiredCode, body.get("code"), req.path());
             assertFalse(body.containsKey("data"), req.path());
             assertEquals(before, f.count(CommandReceipt.class), name);
@@ -639,13 +642,7 @@ class CommandActorMatrixTest {
                 }
             };
             var sync = new com.yifulu.market.cases.WechatShippingSyncCases(f.s, port);
-            var catalog = com.yifulu.market.trigger.CommandCatalog.standard(f.s, f.merchantCases, f.listings,
-                    f.inventory,
-                    f.cart, f.quotations, f.appointments, f.checkout, f.pay, f.fulfill, f.after, f.evidenceCases,
-                    f.reconciliation,
-                    f.identity, f.authorization, f.suppliers, f.invoices, sync);
-            s.router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    catalog);
+            s.api = MockMvcApiDriver.builder(f).withWechatShipping(sync).build();
             var result = s
                     .write(FINANCE, "wechatShipping.retry", new WechatShippingRetry(failed.id()),
                             Map.of("state", "PENDING",
@@ -664,9 +661,9 @@ class CommandActorMatrixTest {
     void deletionRevokesTheSuccessfulCallersSession() {
         try (var s = new Scenario()) {
             var f = s.f;
-            var req = s.as(new Request("POST", "/api/commands/identity.deleteAccount", Map.of(),
+            var req = s.as(new ApiCall("POST", "/api/commands/identity.deleteAccount", Map.of(),
                     Map.of("idempotency-key", f.key()),
-                    f.json.encode(new AccountDelete("DELETE")), "local"), BUYER);
+                    f.json.encode(new AccountDelete("DELETE"))), BUYER);
             var before = f.get(UserAccount.class, BUYER.userId());
             var result = s.data(req);
             assertEquals(Set.of("id", "version", "login", "enabled", "platformRoles"), result.keySet());
@@ -677,17 +674,17 @@ class CommandActorMatrixTest {
             assertEquals(BigDecimal.valueOf(before.version() + 1), result.get("version"));
             long count = f.count(CommandReceipt.class);
             s.witness(req, BUYER, "first", "200", "id|login|enabled|platformRoles|version");
-            var replay = s.router.handle(req);
+            var replay = s.send(req);
             assertEquals(401, replay.status());
-            var body = (Map<?, ?>) f.json.parse(new String(replay.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(replay.bodyText());
             assertEquals("UNAUTHORIZED", body.get("code"));
             assertFalse(body.containsKey("data"));
             assertEquals(count, f.count(CommandReceipt.class));
             s.witness(req, BUYER, "replay", "UNAUTHORIZED", "error-only");
             s.witness(req, BUYER, "revoked", "UNAUTHORIZED", "session-revoked-by-deletion");
-            var other = s.router.handle(s.as(req, OTHER));
+            var other = s.send(s.as(req, OTHER));
             assertEquals(409, other.status());
-            var conflict = (Map<?, ?>) f.json.parse(new String(other.body(), StandardCharsets.UTF_8));
+            var conflict = (Map<?, ?>) f.json.parse(other.bodyText());
             assertEquals("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE", conflict.get("code"));
             assertFalse(conflict.containsKey("data"));
             s.witness(req, OTHER, "different-role", "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE", "error-only");
@@ -746,9 +743,9 @@ class CommandActorMatrixTest {
             var after = f.refund(order, 1);
             f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), false, "declined"));
             f.after.dispute(BUYER, f.key(), new AfterSalesDispute(after.id(), "review evidence"));
-            var req = s.as(new Request("POST", "/api/commands/aftersales.review", Map.of(),
+            var req = s.as(new ApiCall("POST", "/api/commands/aftersales.review", Map.of(),
                     Map.of("idempotency-key", f.key()),
-                    f.json.encode(new AfterSalesReview(after.id(), true, "evidence accepted")), "local"), SUPPORT);
+                    f.json.encode(new AfterSalesReview(after.id(), true, "evidence accepted"))), SUPPORT);
             s.variants.put(req, "disputed-platform-decision");
             s.denied(s.as(req, s.reader), "FORBIDDEN");
             s.witness(req, s.reader, "different-role", "FORBIDDEN", "error-only");
@@ -831,9 +828,9 @@ class CommandActorMatrixTest {
                             "application/pdf"),
                     "FORBIDDEN");
             String documentId = (String) receipt.get("id");
-            var download = new Request("GET", "/api/evidence/" + documentId, Map.of(), Map.of(), "", "local");
+            var download = new ApiCall("GET", "/api/evidence/" + documentId, Map.of(), Map.of(), "");
             for (var actor : List.of(SUPPORT, REVIEWER)) {
-                var response = s.router.handle(s.as(download, actor));
+                var response = s.send(s.as(download, actor));
                 assertEquals(200, response.status());
                 assertArrayEquals(Base64.getDecoder().decode(PDF), response.body());
             }
@@ -845,7 +842,7 @@ class CommandActorMatrixTest {
         }
     }
 
-    /** 验证 5 条退役历史命令在真实 ApiRouter 下保持独立鉴权拒绝、422 业务闭环拒绝与撤权后 403，且零回执零变更。 */
+    /** 验证 5 条退役历史命令在原生 MockMvcApiDriver 下保持独立鉴权拒绝、422 业务闭环拒绝与撤权后 403，且零回执零变更。 */
     @Test
     void retiredLegacyCommandsMatrix() {
         try (var s = new Scenario()) {

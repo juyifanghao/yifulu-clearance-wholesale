@@ -7,12 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.mybatis.engine.RelationalEngineExplainFixtures;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
+import com.yifulu.market.verification.MockMvcApiDriver;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -1053,32 +1052,21 @@ class RelationalEngineCutoverMySqlIT {
         if (idempotencyKey != null) {
             headers.put("idempotency-key", idempotencyKey);
         }
-        Response response = runtime.router.handle(
-                new Request("POST", path, Map.of(), headers, CODEC.encode(payload), "127.0.0.1"));
-        String text = new String(response.body(), StandardCharsets.UTF_8);
+        var response = MockMvcApiDriver.forRuntime(runtime)
+                .send("POST", path, Map.of(), headers, CODEC.encode(payload), "127.0.0.1");
+        String text = response.bodyText();
         assertEquals(200, response.status(), "POST " + path + " 应返回 200，实际=" + text);
         return asMap(asMap(CODEC.parse(text)).get("data"));
     }
 
     private static Map<String, Object> getOk(RuntimeWiring runtime, String rawPath, String token) {
-        String path = rawPath;
-        var query = new LinkedHashMap<String, String>();
-        int qIdx = rawPath.indexOf('?');
-        if (qIdx >= 0) {
-            path = rawPath.substring(0, qIdx);
-            for (String pair : rawPath.substring(qIdx + 1).split("&")) {
-                int eq = pair.indexOf('=');
-                if (eq > 0) {
-                    query.put(pair.substring(0, eq), pair.substring(eq + 1));
-                }
-            }
-        }
         var headers = new LinkedHashMap<String, String>();
         if (token != null) {
             headers.put("authorization", "Bearer " + token);
         }
-        Response response = runtime.router.handle(new Request("GET", path, query, headers, "", "127.0.0.1"));
-        String text = new String(response.body(), StandardCharsets.UTF_8);
+        var response = MockMvcApiDriver.forRuntime(runtime)
+                .send("GET", rawPath, Map.of(), headers, "", "127.0.0.1");
+        String text = response.bodyText();
         assertEquals(200, response.status(), "GET " + rawPath + " 应返回 200，实际=" + text);
         return asMap(asMap(CODEC.parse(text)).get("data"));
     }

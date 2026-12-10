@@ -1,7 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.CommandRequests;
 import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.ScalarRequests;
@@ -35,15 +33,14 @@ import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.json.CodecErrorCode;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.SpecialContract;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.ErrorCodeRegistry;
+import com.yifulu.market.verification.MockMvcApiDriver.ApiResponse;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -173,7 +170,7 @@ public class ApiInputBoundaryMatrixTest {
     @Test
     void allRegisteredCommandsAndDedicatedPostRoutesRejectTopLevelMalformedBodiesWithout500OrReceipts() {
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-top-sim.json"))) {
-            Map<String, Class<?>> commandTypes = env.router.commandTypes();
+            Map<String, Class<?>> commandTypes = env.commandTypes();
             assertEquals(80, commandTypes.size(), "Expected all 80 registered commands in CommandCatalog");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
@@ -182,27 +179,41 @@ public class ApiInputBoundaryMatrixTest {
 
             for (String commandName : commandTypes.keySet()) {
                 // Unauthenticated top-level null must return 401 UNAUTHORIZED without 500
-                Response unauth = env.send("POST", "/api/commands/" + commandName, Map.of(), Map.of(), "null");
+                ApiResponse unauth = env.send("POST", "/api/commands/" + commandName, Map.of(), Map.of(), "null");
                 assertEquals(401, unauth.status(), commandName);
 
                 for (Actor actor : actors) {
+                    boolean preflightReconcileDenied = "finance.reconcile".equals(commandName)
+                            && actor != MarketTestWorld.ADMIN;
                     for (String rawBody : TOP_LEVEL_MALFORMED_BODIES) {
-                        Response res = env.postCommandRaw(actor, commandName, rawBody);
+                        ApiResponse res = env.postCommandRaw(actor, commandName, rawBody);
                         assertNotEquals(500, res.status(),
                                 () -> commandName + " (" + actor.userId() + ") returned 500 on body <" + rawBody + ">");
-                        assertEquals(422, res.status(),
-                                () -> commandName + " unexpected status " + res.status() + ": " + env.bodyString(res));
-                        Map<String, Object> envelope = env.parseEnvelope(res);
-                        String code = (String) envelope.get("code");
-                        String expectedCode = ("null".equals(rawBody) || "[]".equals(rawBody) || "123".equals(rawBody))
-                                ? CodecErrorCode.JSON_EXPECTED_OBJECT.code()
-                                : CodecErrorCode.INVALID_JSON.code();
-                        assertEquals(expectedCode, code, commandName + " body=<" + rawBody + ">");
-                        assertTrue(ErrorCodeRegistry.find(code).isPresent(), code);
-                        String txOutcome = (String) envelope.get("txOutcome");
-                        assertTrue("UNKNOWN".equals(txOutcome) || "REJECTED".equals(txOutcome),
-                                () -> commandName + " unexpected txOutcome=" + txOutcome);
-                        assertFalse(envelope.containsKey("data"), commandName);
+                        if (preflightReconcileDenied) {
+                            assertEquals(403, res.status(),
+                                    () -> commandName + " preflight must reject unauthorized actor with 403: "
+                                            + env.bodyString(res));
+                            Map<String, Object> envelope = env.parseEnvelope(res);
+                            assertEquals("FORBIDDEN", envelope.get("code"), commandName);
+                            assertEquals("UNKNOWN", envelope.get("txOutcome"), commandName);
+                            assertFalse(envelope.containsKey("data"), commandName);
+                        } else {
+                            assertEquals(422, res.status(),
+                                    () -> commandName + " unexpected status " + res.status() + ": "
+                                            + env.bodyString(res));
+                            Map<String, Object> envelope = env.parseEnvelope(res);
+                            String code = (String) envelope.get("code");
+                            String expectedCode = ("null".equals(rawBody) || "[]".equals(rawBody)
+                                    || "123".equals(rawBody))
+                                            ? CodecErrorCode.JSON_EXPECTED_OBJECT.code()
+                                            : CodecErrorCode.INVALID_JSON.code();
+                            assertEquals(expectedCode, code, commandName + " body=<" + rawBody + ">");
+                            assertTrue(ErrorCodeRegistry.find(code).isPresent(), code);
+                            String txOutcome = (String) envelope.get("txOutcome");
+                            assertTrue("UNKNOWN".equals(txOutcome) || "REJECTED".equals(txOutcome),
+                                    () -> commandName + " unexpected txOutcome=" + txOutcome);
+                            assertFalse(envelope.containsKey("data"), commandName);
+                        }
                         commandChecks++;
                     }
                 }
@@ -217,7 +228,7 @@ public class ApiInputBoundaryMatrixTest {
             int dedicatedChecks = 0;
             for (DedicatedPostTarget target : dedicatedTargets) {
                 for (String rawBody : TOP_LEVEL_MALFORMED_BODIES) {
-                    Response res = env.send("POST", target.concretePath(), Map.of(), target.headers(), rawBody);
+                    ApiResponse res = env.send("POST", target.concretePath(), Map.of(), target.headers(), rawBody);
                     assertNotEquals(500, res.status(),
                             () -> "POST " + target.concretePath() + " returned 500 on <" + rawBody + ">: "
                                     + env.bodyString(res));
@@ -248,7 +259,7 @@ public class ApiInputBoundaryMatrixTest {
     void reflectionDrivenCollectionMapAndNullFieldMatrixAcrossAllCommandsAndDedicatedRoutesNeverReturns500() {
         boolean pr186Merged = isPr186FulfillmentQuantityMapHardened();
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-matrix-sim.json"))) {
-            Map<String, Class<?>> commandTypes = env.router.commandTypes();
+            Map<String, Class<?>> commandTypes = env.commandTypes();
             assertEquals(80, commandTypes.size());
 
             List<Actor> matrixActors = List.of(
@@ -278,7 +289,7 @@ public class ApiInputBoundaryMatrixTest {
                     if (mutation.kind() == MutationKind.COLLECTION_NULL_ELEMENT) {
                         long receiptsBefore = env.f.count(CommandReceipt.class);
                         env.lastInternalError = null;
-                        Response res = env.postCommandJson(MarketTestWorld.ADMIN, commandName, mutation.payload());
+                        ApiResponse res = env.postCommandJson(MarketTestWorld.ADMIN, commandName, mutation.payload());
                         if (res.status() != 422) {
                             violations.add(commandName + " [" + mutation.description() + "] expected 422, got "
                                     + res.status() + ": " + env.bodyString(res) + env.formatLastError());
@@ -299,7 +310,7 @@ public class ApiInputBoundaryMatrixTest {
 
                     for (Actor actor : matrixActors) {
                         env.lastInternalError = null;
-                        Response res = env.postCommandJson(actor, commandName, mutation.payload());
+                        ApiResponse res = env.postCommandJson(actor, commandName, mutation.payload());
                         if (res.status() == 500) {
                             violations.add("500 COMMAND " + commandName + " (" + actor.userId() + ") ["
                                     + mutation.description() + "]" + env.formatLastError());
@@ -341,7 +352,7 @@ public class ApiInputBoundaryMatrixTest {
                 }
                 for (Actor actor : matrixActors) {
                     env.lastInternalError = null;
-                    Response res = env.postCommandRaw(actor, commandName, "{}");
+                    ApiResponse res = env.postCommandRaw(actor, commandName, "{}");
                     if (res.status() == 500) {
                         violations.add("500 EMPTY_OBJECT " + commandName + " (" + actor.userId() + ")"
                                 + env.formatLastError());
@@ -367,7 +378,7 @@ public class ApiInputBoundaryMatrixTest {
                 }
                 if (pr186Merged || !"/api/supplier-api/shipments".equals(target.concretePath())) {
                     env.lastInternalError = null;
-                    Response emptyObjRes = env.send("POST", target.concretePath(), Map.of(), target.headers(), "{}");
+                    ApiResponse emptyObjRes = env.send("POST", target.concretePath(), Map.of(), target.headers(), "{}");
                     if (emptyObjRes.status() == 500) {
                         violations.add("500 DEDICATED_EMPTY_OBJECT " + target.concretePath() + env.formatLastError());
                     }
@@ -384,7 +395,7 @@ public class ApiInputBoundaryMatrixTest {
                 env.collectFieldMutations(filterKey, target.dtoType(), base, "", pr186Merged, mutations);
                 for (FieldMutation mutation : mutations) {
                     env.lastInternalError = null;
-                    Response res = env.send("POST", target.concretePath(), Map.of(), target.headers(),
+                    ApiResponse res = env.send("POST", target.concretePath(), Map.of(), target.headers(),
                             env.f.json.encode(mutation.payload()));
                     if (res.status() == 500) {
                         violations.add("500 DEDICATED " + target.concretePath() + " [" + mutation.description() + "]"
@@ -480,7 +491,7 @@ public class ApiInputBoundaryMatrixTest {
 
     private static final class SeededMatrixEnvironment implements AutoCloseable {
         final MarketTestWorld f;
-        final ApiRouter router;
+        final MockMvcApiDriver api;
         final Map<Actor, String> tokens = new HashMap<>();
         final AtomicInteger ipCounter = new AtomicInteger(1);
         Throwable lastInternalError;
@@ -541,15 +552,16 @@ public class ApiInputBoundaryMatrixTest {
             };
             var routerSupport = new com.yifulu.market.cases.CaseSupport(
                     f.db, f.json, f.s.security, f.time, f.s.settings, capturingLog);
-            this.router = new ApiRouter(
-                    routerSupport, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
-            this.router.enableWechat(wxSim.wx());
-            this.router.enableLogistics(new LogisticsQueryCases(
-                    f.s,
-                    LogisticsAdapterFactory.trackingFromEnvironment(
-                            Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null),
-                    LogisticsAdapterFactory.waybillFromEnvironment(
-                            Map.of("WAYBILL_PROVIDER", "SIMULATOR"), false, f.json, null)));
+            this.api = MockMvcApiDriver.builder(f)
+                    .withCaseSupport(routerSupport)
+                    .withWechat(wxSim.wx())
+                    .withLogistics(new LogisticsQueryCases(
+                            f.s,
+                            LogisticsAdapterFactory.trackingFromEnvironment(
+                                    Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null),
+                            LogisticsAdapterFactory.waybillFromEnvironment(
+                                    Map.of("WAYBILL_PROVIDER", "SIMULATOR"), false, f.json, null)))
+                    .build();
 
             f.makeSelfOperated();
 
@@ -710,27 +722,36 @@ public class ApiInputBoundaryMatrixTest {
             return "10." + ((n >> 16) & 255) + "." + ((n >> 8) & 255) + "." + ((n % 250) + 1);
         }
 
-        Response send(String method, String path, Map<String, String> query, Map<String, String> headers, String body) {
-            return router.handle(new Request(method, path, query, headers, body, nextClientIp()));
+        Map<String, Class<?>> commandTypes() {
+            Map<String, Class<?>> types = new LinkedHashMap<>();
+            for (var spec : f.commands.commands()) {
+                types.put(spec.name(), spec.type());
+            }
+            return Collections.unmodifiableMap(types);
         }
 
-        Response postCommandRaw(Actor actor, String commandName, String rawBody) {
+        ApiResponse send(String method, String path, Map<String, String> query, Map<String, String> headers,
+                String body) {
+            return api.send(method, path, query, headers, body, nextClientIp());
+        }
+
+        ApiResponse postCommandRaw(Actor actor, String commandName, String rawBody) {
             Map<String, String> headers = Map.of(
                     "authorization", "Bearer " + tokenFor(actor),
                     "idempotency-key", f.key());
             return send("POST", "/api/commands/" + commandName, Map.of(), headers, rawBody);
         }
 
-        Response postCommandJson(Actor actor, String commandName, Map<String, Object> payload) {
+        ApiResponse postCommandJson(Actor actor, String commandName, Map<String, Object> payload) {
             return postCommandRaw(actor, commandName, f.json.encode(payload));
         }
 
-        String bodyString(Response response) {
-            return new String(response.body(), StandardCharsets.UTF_8);
+        String bodyString(ApiResponse response) {
+            return response.bodyText();
         }
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> parseEnvelope(Response response) {
+        Map<String, Object> parseEnvelope(ApiResponse response) {
             return (Map<String, Object>) f.json.parse(bodyString(response));
         }
 

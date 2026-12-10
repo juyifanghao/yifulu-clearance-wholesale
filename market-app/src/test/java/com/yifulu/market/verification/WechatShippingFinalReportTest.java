@@ -28,11 +28,6 @@ class WechatShippingFinalReportTest {
         }
     }
 
-    /** Temporary IT bridge for WechatSplitDeliveryIT until ITs migrate to MarketTestWorld. */
-    static void verify(CoreVerification.Fixture legacy, Scenario scenario) {
-        verify(new MarketTestWorld(legacy.db), scenario);
-    }
-
     static void verify(MarketTestWorld f, Scenario scenario) {
         var order = f.order(f.offer(1, 1, 8).id(), 3);
         f.paid(order);

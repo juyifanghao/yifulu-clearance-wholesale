@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.*;
@@ -11,8 +10,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
+import com.yifulu.market.verification.MockMvcApiDriver.ApiResponse;
 import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -26,12 +24,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class CommandReceiptQueryContractTest {
     private static final String PASSWORD = "ReceiptPass#1234";
     private MarketTestWorld f;
-    private ApiRouter router;
+    private MockMvcApiDriver api;
 
     @BeforeEach
     void setUp() {
         f = new MarketTestWorld();
-        router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+        api = MockMvcApiDriver.of(f);
     }
 
     @AfterEach
@@ -53,11 +51,11 @@ class CommandReceiptQueryContractTest {
         return new User(new Actor(r.userId()), r.token());
     }
 
-    private Map<?, ?> json(Response r) {
-        return (Map<?, ?>) f.json.parse(new String(r.body(), StandardCharsets.UTF_8));
+    private Map<?, ?> json(ApiResponse r) {
+        return (Map<?, ?>) f.json.parse(r.bodyText());
     }
 
-    private Response postCommand(String command, String key, User user, Object body) {
+    private ApiResponse postCommand(String command, String key, User user, Object body) {
         var headers = new LinkedHashMap<String, String>();
         if (user != null) {
             headers.put("authorization", "Bearer " + user.token());
@@ -65,11 +63,11 @@ class CommandReceiptQueryContractTest {
         if (key != null) {
             headers.put("idempotency-key", key);
         }
-        return router.handle(new Request("POST", "/api/commands/" + command, Map.of(), headers,
-                f.json.encode(body), "local"));
+        return api.send("POST", "/api/commands/" + command, Map.of(), headers,
+                f.json.encode(body), "local");
     }
 
-    private Response queryReceipt(User user, String command, String key, String quoteId) {
+    private ApiResponse queryReceipt(User user, String command, String key, String quoteId) {
         var params = new LinkedHashMap<String, String>();
         if (command != null) {
             params.put("command", command);
@@ -83,7 +81,7 @@ class CommandReceiptQueryContractTest {
         var headers = user == null
                 ? Map.<String, String>of()
                 : Map.of("authorization", "Bearer " + user.token());
-        return router.handle(new Request("GET", "/api/command-receipts", params, headers, "", "local"));
+        return api.send("GET", "/api/command-receipts", params, headers, "", "local");
     }
 
     private String openShop(User owner) {
@@ -112,8 +110,7 @@ class CommandReceiptQueryContractTest {
                 .readOnly(tx -> tx.query(TradeOrder.class, new Repository.Query(null, null, null, null, 100))).size();
 
         // Logout old session, re-login with fresh token, expire quote, and disable WHOLESALE scene
-        var logoutResp = router.handle(new Request("POST", "/api/auth/logout", Map.of(),
-                Map.of("authorization", "Bearer " + buyer.token()), "", "local"));
+        var logoutResp = api.post("/api/auth/logout", buyer.token(), "");
         assertEquals(200, logoutResp.status());
         assertEquals(401, queryReceipt(buyer, "order.place", placeKey, quote.id()).status());
 
@@ -124,14 +121,12 @@ class CommandReceiptQueryContractTest {
                 Duration.ofDays(7), Duration.ofHours(72),
                 Set.of(MarketScene.CLEARANCE), Set.of(SellerType.SELF_OPERATED), true);
         var disabledFixture = new MarketTestWorld(f.db, disabledSceneSettings);
-        var disabledRouter = new ApiRouter(disabledFixture.s, disabledFixture.identity, disabledFixture.fulfill,
-                disabledFixture.suppliers, disabledFixture.evidenceCases, disabledFixture.query,
-                disabledFixture.jobs, disabledFixture.commands);
+        var disabledApi = MockMvcApiDriver.of(disabledFixture);
 
-        var receiptResp = disabledRouter.handle(new Request("GET", "/api/command-receipts",
+        var receiptResp = disabledApi.get("/api/command-receipts",
                 Map.of("command", "order.place", "key", placeKey, "quoteId", quote.id()),
-                Map.of("authorization", "Bearer " + relogged.token()), "", "local"));
-        assertEquals(200, receiptResp.status(), () -> new String(receiptResp.body(), StandardCharsets.UTF_8));
+                relogged.token());
+        assertEquals(200, receiptResp.status(), receiptResp::bodyText);
         var env = json(receiptResp);
         assertEquals(Set.of("requestId", "data"), env.keySet());
         var data = (Map<?, ?>) env.get("data");
@@ -153,8 +148,7 @@ class CommandReceiptQueryContractTest {
         assertEquals(ordersBefore, ordersAfter);
 
         // Authorized detail fetch works immediately with resultId
-        var orderDetail = disabledRouter.handle(new Request("GET", "/api/resources/orders/" + orderId,
-                Map.of(), Map.of("authorization", "Bearer " + relogged.token()), "", "local"));
+        var orderDetail = disabledApi.get("/api/resources/orders/" + orderId, relogged.token());
         assertEquals(200, orderDetail.status());
         assertEquals(orderId, ((Map<?, ?>) json(orderDetail).get("data")).get("id"));
     }

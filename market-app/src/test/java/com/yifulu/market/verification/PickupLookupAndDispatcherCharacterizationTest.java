@@ -1,18 +1,17 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests.MemberChange;
 import com.yifulu.market.api.dto.ScalarRequests.Pickup;
 import com.yifulu.market.api.dto.ScalarRequests.PickupLookup;
 import com.yifulu.market.api.dto.ScalarRequests.PlaceOrder;
 import com.yifulu.market.api.dto.ScalarRequests.Ship;
 import com.yifulu.market.cases.Commands;
-import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 
 import static com.yifulu.market.verification.MarketTestWorld.BUYER;
 import static com.yifulu.market.verification.MarketTestWorld.SELLER;
@@ -30,8 +29,7 @@ class PickupLookupAndDispatcherCharacterizationTest {
     @Test
     void pickupLookupHttpRoutePreservesExactJsonKeysPartialAndCompletingStatesAndAuthGuards() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(
-                    f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.of(f);
             var clerk = f.identity.register("w312b_pickup_clerk", "StrongPass!12345");
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChange(f.merchant.id(), clerk.userId(), Set.of("FULFILLMENT")));
@@ -47,12 +45,10 @@ class PickupLookupAndDispatcherCharacterizationTest {
             var sh1 = f.fulfill.ship(SELLER, f.key(), new Ship(order.id(), Map.of(offerId, 2),
                     "", "", "杭州萧山1号自提台", f.time.instant().plusSeconds(1800)));
             String code1 = f.fulfill.pickupCode(BUYER, sh1.id());
-            var resp1 = router.handle(new Request(
-                    "POST", "/api/pickup-code/lookup", Map.of(),
-                    Map.of("authorization", "Bearer " + clerk.token()),
-                    f.json.encode(new PickupLookup(f.merchant.id(), code1)), "127.0.0.1"));
+            var resp1 = api.post("/api/pickup-code/lookup", clerk.token(),
+                    f.json.encode(new PickupLookup(f.merchant.id(), code1)));
             assertEquals(200, resp1.status());
-            var body1 = assertInstanceOf(Map.class, f.json.parse(new String(resp1.body(), StandardCharsets.UTF_8)));
+            var body1 = assertInstanceOf(Map.class, f.json.parse(resp1.bodyText()));
             var data1 = assertInstanceOf(Map.class, body1.get("data"));
             assertEquals(Set.of("shipmentId", "orderId", "merchantId", "receiver", "phone",
                     "pickupLocation", "pickupExpiresAt", "lines", "willCompleteOrder"), data1.keySet());
@@ -72,18 +68,13 @@ class PickupLookupAndDispatcherCharacterizationTest {
             assertEquals(0L, ((Number) row1.get("receivedQty")).longValue());
 
             // 2) Cross-merchant forbidden & invalid code rejected
-            var forbidden = router.handle(new Request(
-                    "POST", "/api/pickup-code/lookup", Map.of(),
-                    Map.of("authorization", "Bearer " + outsider.token()),
-                    f.json.encode(new PickupLookup(f.merchant.id(), code1)), "127.0.0.1"));
+            var forbidden = api.post("/api/pickup-code/lookup", outsider.token(),
+                    f.json.encode(new PickupLookup(f.merchant.id(), code1)));
             assertEquals(403, forbidden.status());
-            var badCode = router.handle(new Request(
-                    "POST", "/api/pickup-code/lookup", Map.of(),
-                    Map.of("authorization", "Bearer " + clerk.token()),
-                    f.json.encode(new PickupLookup(f.merchant.id(), "bad-code")), "127.0.0.1"));
+            var badCode = api.post("/api/pickup-code/lookup", clerk.token(),
+                    f.json.encode(new PickupLookup(f.merchant.id(), "bad-code")));
             assertEquals(422, badCode.status());
-            var badCodeBody = assertInstanceOf(Map.class,
-                    f.json.parse(new String(badCode.body(), StandardCharsets.UTF_8)));
+            var badCodeBody = assertInstanceOf(Map.class, f.json.parse(badCode.bodyText()));
             assertEquals("INVALID_PICKUP_CODE", badCodeBody.get("code"));
 
             // 3) Hand over first batch, prepare remaining 3 -> willCompleteOrder=true, receivedQty=2
@@ -91,14 +82,11 @@ class PickupLookupAndDispatcherCharacterizationTest {
             var sh2 = f.fulfill.ship(SELLER, f.key(), new Ship(order.id(), Map.of(offerId, 3),
                     "", "", "杭州萧山1号自提台", f.time.instant().plusSeconds(1800)));
             String code2 = f.fulfill.pickupCode(BUYER, sh2.id());
-            var resp2 = router.handle(new Request(
-                    "POST", "/api/pickup-code/lookup", Map.of(),
-                    Map.of("authorization", "Bearer " + clerk.token()),
-                    f.json.encode(new PickupLookup(f.merchant.id(), code2)), "127.0.0.1"));
+            var resp2 = api.post("/api/pickup-code/lookup", clerk.token(),
+                    f.json.encode(new PickupLookup(f.merchant.id(), code2)));
             assertEquals(200, resp2.status());
             var data2 = assertInstanceOf(Map.class,
-                    assertInstanceOf(Map.class, f.json.parse(new String(resp2.body(), StandardCharsets.UTF_8)))
-                            .get("data"));
+                    assertInstanceOf(Map.class, f.json.parse(resp2.bodyText())).get("data"));
             assertEquals(Boolean.TRUE, data2.get("willCompleteOrder"));
             var row2 = assertInstanceOf(Map.class, assertInstanceOf(List.class, data2.get("lines")).get(0));
             assertEquals(3L, ((Number) row2.get("shipmentQty")).longValue());
@@ -110,46 +98,44 @@ class PickupLookupAndDispatcherCharacterizationTest {
     @Test
     void supplierReconciliationRoutePreservesJsonCsvHeadersAndInstantValidation() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(
-                    f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.of(f);
             var staff = f.identity.register("w312b_recon_staff", "StrongPass!12345");
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChange(f.merchant.id(), staff.userId(), Set.of("FULFILLMENT")));
 
             // 1) JSON report with valid from/to window
-            var jsonResp = router.handle(new Request(
-                    "GET", "/api/reports/supplier-reconciliation",
+            var jsonResp = api.get(
+                    "/api/reports/supplier-reconciliation",
                     Map.of("merchantId", f.merchant.id(), "from", "2026-01-01T00:00:00Z", "to", "2026-12-31T23:59:59Z"),
-                    Map.of("authorization", "Bearer " + staff.token()), "", "127.0.0.1"));
+                    staff.token());
             assertEquals(200, jsonResp.status());
-            var jsonBody = assertInstanceOf(Map.class,
-                    f.json.parse(new String(jsonResp.body(), StandardCharsets.UTF_8)));
+            var jsonBody = assertInstanceOf(Map.class, f.json.parse(jsonResp.bodyText()));
             var reportData = assertInstanceOf(Map.class, jsonBody.get("data"));
             assertTrue(reportData.containsKey("summary"));
             assertTrue(reportData.containsKey("rows"));
 
             // 2) CSV export preserves exact Content-Type, headers, and UTF-8 BOM header line
-            var csvResp = router.handle(new Request(
-                    "GET", "/api/reports/supplier-reconciliation",
+            var csvResp = api.get(
+                    "/api/reports/supplier-reconciliation",
                     Map.of("merchantId", f.merchant.id(), "format", "CSV"),
-                    Map.of("authorization", "Bearer " + staff.token()), "", "127.0.0.1"));
+                    staff.token());
             assertEquals(200, csvResp.status());
-            assertEquals("text/csv; charset=utf-8", csvResp.contentType());
+            assertEquals(new MediaType("text", "csv", StandardCharsets.UTF_8),
+                    MediaType.parseMediaType(csvResp.contentType()));
             assertEquals("no-store", csvResp.headers().get("Cache-Control"));
             assertEquals("nosniff", csvResp.headers().get("X-Content-Type-Options"));
             assertEquals("attachment; filename=\"supplier-reconciliation.csv\"",
                     csvResp.headers().get("Content-Disposition"));
-            String csvText = new String(csvResp.body(), StandardCharsets.UTF_8);
+            String csvText = csvResp.bodyText();
             assertTrue(csvText.startsWith("\uFEFFdispatchId,"), "CSV must start with UTF-8 BOM and header");
 
             // 3) Invalid instant fails closed with 422 INVALID_INSTANT
-            var invalidResp = router.handle(new Request(
-                    "GET", "/api/reports/supplier-reconciliation",
+            var invalidResp = api.get(
+                    "/api/reports/supplier-reconciliation",
                     Map.of("merchantId", f.merchant.id(), "from", "not-an-instant"),
-                    Map.of("authorization", "Bearer " + staff.token()), "", "127.0.0.1"));
+                    staff.token());
             assertEquals(422, invalidResp.status());
-            var errBody = assertInstanceOf(Map.class,
-                    f.json.parse(new String(invalidResp.body(), StandardCharsets.UTF_8)));
+            var errBody = assertInstanceOf(Map.class, f.json.parse(invalidResp.bodyText()));
             assertEquals("INVALID_INSTANT", errBody.get("code"));
         }
     }

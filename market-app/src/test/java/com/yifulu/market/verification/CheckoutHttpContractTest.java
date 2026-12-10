@@ -1,11 +1,7 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
-
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -16,8 +12,7 @@ class CheckoutHttpContractTest {
         try (var fixture = new MarketTestWorld()) {
             var buyer = fixture.identity.register("dto_contract_buyer", "ContractPass#1234");
             var offer = fixture.offer(1, 1, 5);
-            var router = new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers,
-                    fixture.evidenceCases, fixture.query, fixture.jobs, fixture.commands);
+            var router = MockMvcApiDriver.of(fixture);
             var preview = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
                     MarketTestWorld.delivery("SHIP"));
             var quote = executeTwice(fixture, router, buyer.token(), "checkout.preview", preview);
@@ -32,8 +27,7 @@ class CheckoutHttpContractTest {
     void bothCurrentCheckoutProducersKeepEveryPublishedDisclosureFieldOnReplay() {
         try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("snapshot_contract", "ContractPass#1234");
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             var lot = f.lot("PIECE", 5);
             var offer = f.offer(1, 1, 5);
             var snapshots = Map.of(lot.id(), lot.publicDisclosureMap(), offer.id(), offer.publicDisclosureMap());
@@ -47,20 +41,16 @@ class CheckoutHttpContractTest {
         }
     }
 
-    private static Map<?, ?> executeTwice(MarketTestWorld fixture, ApiRouter router,
+    private static Map<?, ?> executeTwice(MarketTestWorld fixture, MockMvcApiDriver api,
             String token, String command, Object payload) {
-        var request = new Request("POST", "/api/commands/" + command, Map.of(),
-                Map.of("authorization", "Bearer " + token, "idempotency-key", fixture.key()),
-                fixture.json.encode(payload),
-                "127.0.0.1");
-        var first = router.handle(request);
-        var replay = router.handle(request);
+        String key = fixture.key();
+        String encoded = fixture.json.encode(payload);
+        var first = api.command(command, token, key, encoded);
+        var replay = api.command(command, token, key, encoded);
         assertEquals(200, first.status());
         assertEquals(200, replay.status());
-        var firstData = (Map<?, ?>) ((Map<?, ?>) fixture.json.parse(new String(first.body(), StandardCharsets.UTF_8)))
-                .get("data");
-        var replayData = (Map<?, ?>) ((Map<?, ?>) fixture.json.parse(new String(replay.body(), StandardCharsets.UTF_8)))
-                .get("data");
+        var firstData = (Map<?, ?>) ((Map<?, ?>) fixture.json.parse(first.bodyText())).get("data");
+        var replayData = (Map<?, ?>) ((Map<?, ?>) fixture.json.parse(replay.bodyText())).get("data");
         assertEquals(firstData, replayData);
         var line = (Map<?, ?>) ((List<?>) firstData.get("lines")).get(0);
         assertEquals(Set.of("lineId", "listingId", "stockId", "contentVersion", "title", "quantity",

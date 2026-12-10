@@ -1,10 +1,6 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
-
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -52,8 +48,7 @@ class DedicatedHttpContractTest {
     @Test
     void publishedCatalogAndOwnWorkspaceKeepTheirNestedFields() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             var user = f.identity.register("dedicated_contract", "ContractPass#1234");
             var actor = new Actor(user.userId());
             var lot = f.lot("TAKE_ALL", 1);
@@ -71,8 +66,7 @@ class DedicatedHttpContractTest {
     @Test
     void multiWorkspaceIdentityMePreservesNestedMerchantAndSupplierJsonContract() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             var user = f.identity.register("dedicated_multi_ws", "ContractPass#1234");
             var actor = new Actor(user.userId());
             f.identity.grant(MarketTestWorld.ADMIN, f.key(),
@@ -88,9 +82,8 @@ class DedicatedHttpContractTest {
             assertEquals(List.of("BUYER", "MERCHANT", "PLATFORM", "SUPPLIER"), view.workspaces());
             assertSameJson(f, router, "/api/me", user.token(), view);
 
-            var response = router.handle(new Request("GET", "/api/me", Map.of(),
-                    Map.of("authorization", "Bearer " + user.token()), "", "local"));
-            var envelope = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var response = router.get("/api/me", user.token());
+            var envelope = (Map<?, ?>) f.json.parse(response.bodyText());
             var data = (Map<?, ?>) envelope.get("data");
             assertEquals(Set.of("id", "login", "workspaces", "platformRoles", "permissions",
                     "platformRevision", "merchants", "suppliers"), data.keySet());
@@ -104,12 +97,11 @@ class DedicatedHttpContractTest {
         }
     }
 
-    private static void assertSameJson(MarketTestWorld f, ApiRouter router, String path, String token,
+    private static void assertSameJson(MarketTestWorld f, MockMvcApiDriver api, String path, String token,
             Object published) {
-        var response = router.handle(new Request("GET", path, Map.of(), Map.of("authorization", "Bearer " + token),
-                "", "local"));
+        var response = api.get(path, token);
         assertEquals(200, response.status(), path);
-        var envelope = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        var envelope = (Map<?, ?>) f.json.parse(response.bodyText());
         assertEquals(f.json.parse(f.json.encode(published)), envelope.get("data"), path);
     }
 }

@@ -2,16 +2,13 @@ package com.yifulu.market.verification;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -32,11 +29,11 @@ class AfterSalesPoolAvailabilityTest {
         return token;
     }
 
-    private static JsonNode getPools(ApiRouter router, MarketTestWorld f, String token, String orderId,
+    private static JsonNode getPools(MockMvcApiDriver api, MarketTestWorld f, String token, String orderId,
             int expectedStatus) {
-        var response = router.handle(new Request("GET", "/api/orders/" + orderId + "/aftersales-pools",
-                Map.of(), Map.of("authorization", "Bearer " + token), "", "local"));
-        String body = new String(response.body(), StandardCharsets.UTF_8);
+        var response = api.send("GET", "/api/orders/" + orderId + "/aftersales-pools",
+                Map.of(), Map.of("authorization", "Bearer " + token), "", "local");
+        String body = response.bodyText();
         assertEquals(expectedStatus, response.status(), body);
         return MAPPER.valueToTree(f.json.parse(body));
     }
@@ -44,8 +41,7 @@ class AfterSalesPoolAvailabilityTest {
     @Test
     void issue135SplitFulfillmentMultiPoolOccupancyAndLifecycleTransitions() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             String buyerTok = issueToken(f, BUYER);
 
             // Issue #135 setup: 10 units -> Shipment 1 delivered/received 4, Shipment 2 in-transit 3, 3 unshipped.
@@ -133,8 +129,7 @@ class AfterSalesPoolAvailabilityTest {
     @Test
     void multiShipmentPickupNonDivisibleAndAuthorizationBoundaries() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             String buyerTok = issueToken(f, BUYER);
             String otherTok = issueToken(f, OTHER);
             String sellerTok = issueToken(f, SELLER);

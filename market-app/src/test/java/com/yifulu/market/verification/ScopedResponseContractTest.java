@@ -1,14 +1,10 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
-
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.MarketTestWorld.*;
@@ -38,17 +34,15 @@ class ScopedResponseContractTest {
                     new ScalarRequests.RoleBindingChange(staff.userId(), role.id(), "MERCHANT", merchant, true));
             f.merchantCases.member(SELLER, f.key(),
                     new ScalarRequests.MemberChange(merchant, reader.userId(), Set.of("FULFILLMENT")));
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
-            var requests = new ArrayList<Request>();
+            var router = MockMvcApiDriver.of(f);
+            var requests = new ArrayList<ApiCall>();
             var create = command(f, staff.token(), "supplier.create",
                     new ScalarRequests.SupplierCreate(merchant, "Factory", "Office", "12345", "note"));
             requests.add(create);
             var profile = success(f, router, create);
             String id = (String) profile.get("id");
             String path = "/api/suppliers/" + id + "/api-key";
-            var rotate = new Request("POST", path, Map.of(), Map.of("authorization", "Bearer " + staff.token()), "",
-                    "local");
+            var rotate = new ApiCall("POST", path, Map.of(), Map.of("authorization", "Bearer " + staff.token()), "");
             var key = success(f, router, rotate);
             assertEquals(Set.of("supplierId", "apiKey", "apiKeyPrefix"), key.keySet());
             assertEquals(id, key.get("supplierId"));
@@ -79,10 +73,9 @@ class ScopedResponseContractTest {
             assertEquals("", receipts.get(3).get("apiKeyPrefix"));
             assertEquals("DISABLED", receipts.get(4).get("state"));
 
-            var detail = new Request("GET", "/api/resources/suppliers/" + id, Map.of(), rotate.headers(), "", "local");
-            var list = new Request("GET", "/api/query",
-                    Map.of("view", "suppliers", "scope", "merchant", "merchantId", merchant), rotate.headers(), "",
-                    "local");
+            var detail = new ApiCall("GET", "/api/resources/suppliers/" + id, Map.of(), rotate.headers(), "");
+            var list = new ApiCall("GET", "/api/query",
+                    Map.of("view", "suppliers", "scope", "merchant", "merchantId", merchant), rotate.headers(), "");
             for (var allowed : List.of(staff.token(), reader.token())) {
                 assertEquals(receipts.get(4), success(f, router, as(detail, allowed)));
                 assertEquals(List.of(receipts.get(4)), success(f, router, as(list, allowed)).get("items"));
@@ -125,8 +118,7 @@ class ScopedResponseContractTest {
                     .orElseThrow().id();
             f.authorization.bind(ADMIN, f.key(),
                     new ScalarRequests.RoleBindingChange(admin.userId(), adminRole, "PLATFORM", "", true));
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             var input = new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "Example Co",
                     "91330100MA27X66666",
                     "owner@example.test", "", "", "", "");
@@ -136,12 +128,10 @@ class ScopedResponseContractTest {
             assertEquals(input.email(), profile.get("email"));
             assertEquals(profile, success(f, router, create));
             String id = (String) profile.get("id");
-            var detail = new Request("GET", "/api/resources/invoiceProfiles/" + id, Map.of(), create.headers(), "",
-                    "local");
-            var platform = new Request("GET", "/api/query", Map.of("view", "invoiceProfiles", "scope", "platform"),
-                    detail.headers(), "", "local");
-            var own = new Request("GET", "/api/query", Map.of("view", "invoiceProfiles"), detail.headers(), "",
-                    "local");
+            var detail = new ApiCall("GET", "/api/resources/invoiceProfiles/" + id, Map.of(), create.headers(), "");
+            var platform = new ApiCall("GET", "/api/query", Map.of("view", "invoiceProfiles", "scope", "platform"),
+                    detail.headers(), "");
+            var own = new ApiCall("GET", "/api/query", Map.of("view", "invoiceProfiles"), detail.headers(), "");
             assertEquals(profile, success(f, router, detail));
             assertEquals(profile, success(f, router, as(detail, admin.token())));
             assertEquals(List.of(profile), success(f, router, own).get("items"));
@@ -173,8 +163,7 @@ class ScopedResponseContractTest {
     @Test
     void merchantViewsFilterTwoPublishedCatalogsAndRecheckRemovedMembership() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             var staff = f.identity.register("catalog_staff", "ContractPass#1234");
             var second = f.identity.register("second_publisher", "ContractPass#1234");
             var secondOwner = new Actor(second.userId());
@@ -237,14 +226,17 @@ class ScopedResponseContractTest {
         }
     }
 
-    private static Request merchantPage(String token, String view, String merchant) {
-        return new Request("GET", "/api/query", Map.of("view", view, "scope", "merchant", "merchantId", merchant,
-                "enrich", "true"), Map.of("authorization", "Bearer " + token), "", "local");
+    private record ApiCall(
+            String method, String path, Map<String, String> query, Map<String, String> headers, String body) {}
+
+    private static ApiCall merchantPage(String token, String view, String merchant) {
+        return new ApiCall("GET", "/api/query", Map.of("view", view, "scope", "merchant", "merchantId", merchant,
+                "enrich", "true"), Map.of("authorization", "Bearer " + token), "");
     }
 
-    private static Request resource(String token, String view, String id) {
-        return new Request("GET", "/api/resources/" + view + "/" + id, Map.of(),
-                Map.of("authorization", "Bearer " + token), "", "local");
+    private static ApiCall resource(String token, String view, String id) {
+        return new ApiCall("GET", "/api/resources/" + view + "/" + id, Map.of(),
+                Map.of("authorization", "Bearer " + token), "");
     }
 
     private static Map<?, ?> onlyRow(Map<?, ?> page) {
@@ -253,31 +245,29 @@ class ScopedResponseContractTest {
         return (Map<?, ?>) items.get(0);
     }
 
-    private static Request command(MarketTestWorld f, String token, String name, Object payload) {
-        return new Request("POST", "/api/commands/" + name, Map.of(),
-                Map.of("authorization", "Bearer " + token, "idempotency-key", f.key()), f.json.encode(payload),
-                "local");
+    private static ApiCall command(MarketTestWorld f, String token, String name, Object payload) {
+        return new ApiCall("POST", "/api/commands/" + name, Map.of(),
+                Map.of("authorization", "Bearer " + token, "idempotency-key", f.key()), f.json.encode(payload));
     }
 
-    private static Request as(Request request, String token) {
+    private static ApiCall as(ApiCall request, String token) {
         var headers = new HashMap<>(request.headers());
         headers.put("authorization", "Bearer " + token);
-        return new Request(request.method(), request.path(), request.query(), headers, request.body(),
-                request.remoteAddress());
+        return new ApiCall(request.method(), request.path(), request.query(), headers, request.body());
     }
 
-    private static Map<?, ?> envelope(MarketTestWorld f, ApiRouter router, Request req, int status) {
-        var response = router.handle(req);
+    private static Map<?, ?> envelope(MarketTestWorld f, MockMvcApiDriver api, ApiCall req, int status) {
+        var response = api.send(req.method(), req.path(), req.query(), req.headers(), req.body(), "local");
         assertEquals(status, response.status(), req.path());
-        return (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        return (Map<?, ?>) f.json.parse(response.bodyText());
     }
 
-    private static Map<?, ?> success(MarketTestWorld f, ApiRouter router, Request req) {
-        return (Map<?, ?>) envelope(f, router, req, 200).get("data");
+    private static Map<?, ?> success(MarketTestWorld f, MockMvcApiDriver api, ApiCall req) {
+        return (Map<?, ?>) envelope(f, api, req, 200).get("data");
     }
 
-    private static void denied(MarketTestWorld f, ApiRouter router, Request req, int status, String code) {
-        var error = envelope(f, router, req, status);
+    private static void denied(MarketTestWorld f, MockMvcApiDriver api, ApiCall req, int status, String code) {
+        var error = envelope(f, api, req, status);
         assertEquals(code, error.get("code"), req.path());
         assertFalse(error.containsKey("data"), req.path());
     }

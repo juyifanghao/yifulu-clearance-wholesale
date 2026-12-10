@@ -1,12 +1,11 @@
 package com.yifulu.market;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
 import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.api.dto.TradeOrderResponseDTO;
 import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.verification.MockMvcApiDriver;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.Commands;
@@ -334,14 +333,14 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
         if (idemKey != null) {
             headers.put("idempotency-key", idemKey);
         }
-        Response res = rt.router.handle(new Request(
+        var res = MockMvcApiDriver.forRuntime(rt).send(
                 method,
                 path,
                 Map.of(),
                 headers,
                 payload == null ? "" : rt.support.codec.encode(payload),
-                "127.0.0.1"));
-        String body = new String(res.body(), StandardCharsets.UTF_8);
+                "127.0.0.1");
+        String body = res.bodyText();
         String code = "";
         try {
             Object parsed = rt.support.codec.parse(body);

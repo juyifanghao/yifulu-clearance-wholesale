@@ -12,7 +12,7 @@ import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.json.CodecErrorCode;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
-import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -97,22 +97,22 @@ class ErrorCodeGovernanceTest {
                 case SERVICE_UNAVAILABLE -> 503;
                 case INTERNAL -> 500;
             };
-            assertEquals(expected, ApiRouter.httpStatus(ec.code()), "Status mismatch for " + ec.code());
+            assertEquals(expected, HttpStatusMapper.httpStatus(ec.code()), "Status mismatch for " + ec.code());
         }
 
         // Verify key 503 / 403 / 409 codes explicitly promoted out of substring heuristics
-        assertEquals(503, ApiRouter.httpStatus(IdentityErrorCode.WECHAT_LOGIN_NOT_CONFIGURED.code()));
-        assertEquals(503, ApiRouter.httpStatus(PaymentErrorCode.WECHAT_ACCOUNT_NOT_CONFIGURED.code()));
-        assertEquals(503, ApiRouter.httpStatus(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED.code()));
-        assertEquals(503, ApiRouter.httpStatus(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED.code()));
-        assertEquals(403, ApiRouter.httpStatus(MerchantErrorCode.SUPPLIER_DISABLED.code()));
-        assertEquals(409, ApiRouter.httpStatus(InventoryErrorCode.OUT_OF_STOCK.code()));
+        assertEquals(503, HttpStatusMapper.httpStatus(IdentityErrorCode.WECHAT_LOGIN_NOT_CONFIGURED.code()));
+        assertEquals(503, HttpStatusMapper.httpStatus(PaymentErrorCode.WECHAT_ACCOUNT_NOT_CONFIGURED.code()));
+        assertEquals(503, HttpStatusMapper.httpStatus(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED.code()));
+        assertEquals(503, HttpStatusMapper.httpStatus(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED.code()));
+        assertEquals(403, HttpStatusMapper.httpStatus(MerchantErrorCode.SUPPLIER_DISABLED.code()));
+        assertEquals(409, HttpStatusMapper.httpStatus(InventoryErrorCode.OUT_OF_STOCK.code()));
 
         // Negative counterexamples: unregistered codes with FORBIDDEN/CONFLICT/NOT_CONFIGURED substrings stay 422
-        assertEquals(422, ApiRouter.httpStatus("UNKNOWN_FIELD_FORBIDDEN"));
-        assertEquals(422, ApiRouter.httpStatus("SYNTHETIC_CUSTOM_CONFLICT"));
-        assertEquals(422, ApiRouter.httpStatus("SYNTHETIC_CUSTOM_FORBIDDEN"));
-        assertEquals(422, ApiRouter.httpStatus("SYNTHETIC_CUSTOM_NOT_CONFIGURED"));
+        assertEquals(422, HttpStatusMapper.httpStatus("UNKNOWN_FIELD_FORBIDDEN"));
+        assertEquals(422, HttpStatusMapper.httpStatus("SYNTHETIC_CUSTOM_CONFLICT"));
+        assertEquals(422, HttpStatusMapper.httpStatus("SYNTHETIC_CUSTOM_FORBIDDEN"));
+        assertEquals(422, HttpStatusMapper.httpStatus("SYNTHETIC_CUSTOM_NOT_CONFIGURED"));
     }
 
     @Test

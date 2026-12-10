@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests.MemberChange;
 import com.yifulu.market.api.dto.ScalarRequests.PlaceOrder;
 import com.yifulu.market.api.dto.ScalarRequests.RoleBindingChange;
@@ -17,9 +16,7 @@ import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -46,11 +43,10 @@ class TypedRouteAndCaseViewCharacterizationTest {
     @Test
     void readPageHttpProjectionPreservesNullAndNonNullNextCursorKeys() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
-            var response = router.handle(new Request("GET", "/api/catalog", Map.of(), Map.of(), "", "127.0.0.1"));
+            var api = MockMvcApiDriver.of(f);
+            var response = api.get("/api/catalog");
             assertEquals(200, response.status());
-            var body = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(response.bodyText());
             var data = assertInstanceOf(Map.class, body.get("data"));
             assertEquals(Set.of("items", "nextCursor"), data.keySet());
             assertTrue(data.containsKey("nextCursor"));
@@ -59,11 +55,11 @@ class TypedRouteAndCaseViewCharacterizationTest {
             var sellerSession = f.identity.register("b4a_query_page_user", "StrongPass!12345");
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChange(f.merchant.id(), sellerSession.userId(), Set.of("CATALOG")));
-            var queryResp = router.handle(new Request("GET", "/api/query",
+            var queryResp = api.get("/api/query",
                     Map.of("view", "listings", "scope", "merchant", "merchantId", f.merchant.id()),
-                    Map.of("authorization", "Bearer " + sellerSession.token()), "", "127.0.0.1"));
+                    sellerSession.token());
             assertEquals(200, queryResp.status());
-            var queryBody = (Map<?, ?>) f.json.parse(new String(queryResp.body(), StandardCharsets.UTF_8));
+            var queryBody = (Map<?, ?>) f.json.parse(queryResp.bodyText());
             var queryData = assertInstanceOf(Map.class, queryBody.get("data"));
             assertEquals(Set.of("items", "nextCursor"), queryData.keySet());
             assertTrue(queryData.containsKey("nextCursor"));
@@ -78,11 +74,10 @@ class TypedRouteAndCaseViewCharacterizationTest {
                 Duration.ofHours(72), Duration.ofHours(24));
         assertNull(disabledSettings.bankPayeeDisclosure());
         try (var f = new MarketTestWorld(new MemoryUnitOfWork(), disabledSettings)) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
-            var res = router.handle(new Request("GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
+            var api = MockMvcApiDriver.of(f);
+            var res = api.get("/api/health");
             assertEquals(200, res.status());
-            var body = (Map<?, ?>) f.json.parse(new String(res.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(res.bodyText());
             var data = assertInstanceOf(Map.class, body.get("data"));
             assertEquals(Boolean.FALSE, data.get("bankTransfer"));
             assertFalse(data.containsKey("bankPayee"), "bankPayee must be physically absent when disabled");
@@ -102,11 +97,10 @@ class TypedRouteAndCaseViewCharacterizationTest {
         assertFalse(disclosure.simulated());
 
         try (var f = new MarketTestWorld(new MemoryUnitOfWork(), liveSettings)) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
-            var res = router.handle(new Request("GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
+            var api = MockMvcApiDriver.of(f);
+            var res = api.get("/api/health");
             assertEquals(200, res.status());
-            var body = (Map<?, ?>) f.json.parse(new String(res.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(res.bodyText());
             var data = assertInstanceOf(Map.class, body.get("data"));
             assertEquals(Boolean.TRUE, data.get("bankTransfer"));
             var bankPayee = assertInstanceOf(Map.class, data.get("bankPayee"));
@@ -132,8 +126,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
         assertTrue(partiallyEncrypted.allowPlaintextRead());
 
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var api = MockMvcApiDriver.of(f);
             var ownerSession = f.identity.register("b4a_sup_owner", "StrongPass!12345");
             var staffRole = f.authorization.create(SELLER, f.key(),
                     new RoleCreate("MERCHANT", f.merchant.id(), "B4A_STAFF_MGR", "供应商密钥管理",
@@ -148,10 +141,9 @@ class TypedRouteAndCaseViewCharacterizationTest {
             assertTrue(direct.apiKey().startsWith("supk_"));
             assertTrue(direct.apiKey().startsWith(direct.apiKeyPrefix()));
 
-            var httpRes = router.handle(new Request("POST", "/api/suppliers/" + supplier.id() + "/api-key",
-                    Map.of(), Map.of("authorization", "Bearer " + ownerSession.token()), "", "127.0.0.1"));
+            var httpRes = api.post("/api/suppliers/" + supplier.id() + "/api-key", ownerSession.token(), "");
             assertEquals(200, httpRes.status());
-            var body = (Map<?, ?>) f.json.parse(new String(httpRes.body(), StandardCharsets.UTF_8));
+            var body = (Map<?, ?>) f.json.parse(httpRes.bodyText());
             var data = assertInstanceOf(Map.class, body.get("data"));
             assertEquals(Set.of("supplierId", "apiKeyPrefix", "apiKey"), data.keySet());
             assertEquals(supplier.id(), data.get("supplierId"));
