@@ -27,7 +27,7 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -84,7 +84,7 @@ class MerchantPayeeBackfillMySqlIT {
     @Test
     void mysqlEnforcesPayeeUniquenessAcrossActiveAndSuspendedStatesWithZeroDirtyWrite() throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
-            var codec = new RecordJsonCodec();
+            var codec = new StrictJacksonJsonCodec();
             Actor reviewer = new Actor("usr_mysql_rev_" + suffix);
             Actor appFirst = new Actor("usr_mysql_app1_" + suffix);
             Actor appSecond = new Actor("usr_mysql_app2_" + suffix);
@@ -141,7 +141,7 @@ class MerchantPayeeBackfillMySqlIT {
     @Test
     void mysqlMultiConnectionConcurrentReviewMerchantContentionAllowsSingleWinner() throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
-            var codec = new RecordJsonCodec();
+            var codec = new StrictJacksonJsonCodec();
             Actor reviewerOne = new Actor("usr_sql_race_rev1_" + suffix);
             Actor reviewerTwo = new Actor("usr_sql_race_rev2_" + suffix);
             Actor appRaceOne = new Actor("usr_sql_app_r1_" + suffix);
@@ -230,7 +230,7 @@ class MerchantPayeeBackfillMySqlIT {
 
     private static MySqlHarness harness(
             UnitOfWork uow,
-            RecordJsonCodec codec,
+            StrictJacksonJsonCodec codec,
             List<Actor> reviewers,
             List<Actor> applicants) {
         var security = new SecurityAdapter(TEST_SECRET);

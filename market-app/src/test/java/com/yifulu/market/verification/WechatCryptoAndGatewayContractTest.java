@@ -50,7 +50,7 @@ import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Crypto;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.types.BusinessException;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -88,7 +88,7 @@ import org.junit.jupiter.api.io.TempDir;
  * 模拟器持久化重启恢复及双人复核退款契约测试（沉淀自原 WechatVerification）。
  */
 class WechatCryptoAndGatewayContractTest {
-    private static final RecordJsonCodec JSON = new RecordJsonCodec();
+    private static final StrictJacksonJsonCodec JSON = new StrictJacksonJsonCodec();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-11-15T00:00:00Z"), ZoneOffset.UTC);
     private static final String API_KEY = "01234567890123456789012345678901";
 

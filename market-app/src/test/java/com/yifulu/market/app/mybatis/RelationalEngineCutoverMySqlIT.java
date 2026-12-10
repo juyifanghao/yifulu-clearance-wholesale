@@ -12,6 +12,7 @@ import com.yifulu.market.app.mybatis.engine.RelationalEngineExplainFixtures;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.verification.MockMvcApiDriver;
+import com.yifulu.market.app.MarketRuntimeConfig;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
@@ -22,14 +23,13 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceProfileRelationalRepository;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -97,7 +97,7 @@ class RelationalEngineCutoverMySqlIT {
     private static final byte[] SAMPLE_PDF = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
             .getBytes(StandardCharsets.US_ASCII);
 
-    private static final RecordJsonCodec CODEC = new RecordJsonCodec();
+    private static final StrictJacksonJsonCodec CODEC = new StrictJacksonJsonCodec();
     private static final DiagnosticLogPort SILENT_LOG = new DiagnosticLogPort() {
         @Override
         public void info(String event, Map<String, Object> fields) {
@@ -708,7 +708,7 @@ class RelationalEngineCutoverMySqlIT {
                         IllegalStateException.class,
                         () -> new RuntimeWiring(retiredK12Env, poolPlaintext, null, SILENT_LOG, uowPlaintextCheck,
                                 null));
-                assertEquals(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE, gateBlocked.getMessage());
+                assertEquals(MarketRuntimeConfig.PII_PLAINTEXT_FORBIDDEN_CODE, gateBlocked.getMessage());
             }
         }
     }

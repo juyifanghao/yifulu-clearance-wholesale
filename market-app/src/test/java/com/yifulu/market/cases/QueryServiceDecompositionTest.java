@@ -23,7 +23,7 @@ import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -66,7 +66,7 @@ class QueryServiceDecompositionTest {
     private static CaseSupport newSupport(MemoryUnitOfWork uow) {
         return new CaseSupport(
                 uow,
-                new RecordJsonCodec(),
+                new StrictJacksonJsonCodec(),
                 new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),
                 FIXED_CLOCK,
                 Settings.local());

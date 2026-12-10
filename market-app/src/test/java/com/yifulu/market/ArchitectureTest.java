@@ -311,6 +311,14 @@ class ArchitectureTest {
             .orShould().haveSimpleName("DedicatedResponses")
             .orShould().haveSimpleName("ReadResponses");
 
+    /** 永久禁止在生产代码重新引入已拆除的手写反射 RecordJsonCodec 或废弃信封加密器 AggregateEnvelopeCipher。 */
+    @ArchTest
+    static final ArchRule retired_record_json_codec_and_envelope_cipher_are_permanently_removed = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market..")
+            .should().haveSimpleName("RecordJsonCodec")
+            .orShould().haveSimpleName("AggregateEnvelopeCipher");
+
     private static final Set<String> ALLOWED_BINARY_MEDIA_CONTROLLER_METHODS = Set.of(
             "com.yifulu.market.trigger.http.PublicCatalogController#shopLogo",
             "com.yifulu.market.trigger.http.PublicCatalogController#publicMedia",

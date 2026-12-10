@@ -23,7 +23,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -59,7 +59,7 @@ class CaseSupportNarrowInterfaceTest {
 
     @Test
     void caseSupportImplementsAllNarrowInterfacesAndGettersMatchLegacyFields() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         var settings = Settings.local();
@@ -138,7 +138,7 @@ class CaseSupportNarrowInterfaceTest {
 
     @Test
     void appointmentCasesExecutesWithLightweightNarrowInterfaceStubsWithoutCaseSupport() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         try (var uow = new MemoryUnitOfWork()) {
             seedClearanceListing(uow);
@@ -174,7 +174,7 @@ class CaseSupportNarrowInterfaceTest {
 
     @Test
     void evidenceCasesAuthorizedReadWorksWithoutCaseSupportOrEventJournal() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var storedBytes = "sample-evidence-bytes".getBytes(StandardCharsets.UTF_8);
         var blobStore = new StubObjectStoragePort();
@@ -207,7 +207,7 @@ class CaseSupportNarrowInterfaceTest {
 
     @Test
     void authorizationRejectionInGuardStopsCommandBeforePersistenceAndEvents() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         try (var uow = new MemoryUnitOfWork()) {
             var existing = new Appointment(
@@ -249,7 +249,7 @@ class CaseSupportNarrowInterfaceTest {
 
     @Test
     void authorizationRejectionInActionStopsPersistenceAndEventEmission() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         try (var uow = new MemoryUnitOfWork()) {
             seedClearanceListing(uow);

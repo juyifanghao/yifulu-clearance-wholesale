@@ -60,7 +60,7 @@ import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapte
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -127,7 +127,7 @@ public final class MarketTestWorld implements AutoCloseable {
     }
 
     public final CatalogUnitOfWork db;
-    public final RecordJsonCodec json = new RecordJsonCodec();
+    public final StrictJacksonJsonCodec json = new StrictJacksonJsonCodec();
     public final Clock clock;
     public final Time time;
     public final CaseSupport s;

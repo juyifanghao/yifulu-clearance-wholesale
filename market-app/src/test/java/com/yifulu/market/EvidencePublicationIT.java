@@ -17,7 +17,7 @@ import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.types.BusinessException;
@@ -57,7 +57,7 @@ class EvidencePublicationIT {
     private static final String COMMAND = "UploadEvidence";
     private static final byte[] PNG = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final StrictJacksonJsonCodec codec = new StrictJacksonJsonCodec();
     private final SecurityAdapter security = new SecurityAdapter("publication-it-only-synthetic-credential-2026");
     @TempDir
     Path files;

@@ -12,7 +12,7 @@ import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.http.RequestContext;
@@ -52,7 +52,7 @@ class AuthenticatedActorResolverTest {
                 Duration.ofHours(24));
         var support = new CaseSupport(
                 new MemoryUnitOfWork(),
-                new RecordJsonCodec(),
+                new StrictJacksonJsonCodec(),
                 new SecurityAdapter("actor-resolver-test-pickup-secret-0123456789abcdef"),
                 Clock.fixed(Instant.parse("2026-04-02T10:00:00Z"), ZoneOffset.UTC),
                 settings);

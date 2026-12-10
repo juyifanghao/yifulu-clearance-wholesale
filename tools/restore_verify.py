@@ -157,7 +157,6 @@ def resolve_verifier_classpath(work_dir: Path) -> str:
     ]
     target_markers = [
         ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
-        ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.class",
         ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
     ]
     if all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in target_markers) and all(
@@ -168,7 +167,6 @@ def resolve_verifier_classpath(work_dir: Path) -> str:
         build_dir = ROOT / ".build"
         build_markers = [
             build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
-            build_dir / "com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.class",
             build_dir / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
         ]
         if not all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in build_markers):

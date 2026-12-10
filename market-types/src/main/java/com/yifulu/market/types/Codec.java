@@ -21,4 +21,9 @@ public interface Codec {
     default <T> T convertSnapshot(Object value, Class<T> type) {
         return convert(value, type);
     }
+
+    /** 返回对指定类型在编码时省略 null 字段的编解码器视图（默认回退到当前实例）。 */
+    default Codec omittingNullFieldsFor(Class<?>... types) {
+        return this;
+    }
 }

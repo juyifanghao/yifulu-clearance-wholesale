@@ -35,9 +35,8 @@ import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import java.nio.file.Path;
@@ -82,11 +81,11 @@ final class StandaloneRuntimeAssembler {
                     ? logOverride
                     : new StructuredJsonLogger(clock, System.err::println);
             var proxyResolver = TrustedProxyResolver.fromEnvironment(env);
-            var codec = new RecordJsonCodec();
+            var codec = new StrictJacksonJsonCodec();
             var security = new SecurityAdapter(secret);
-            var envelopeCipher = AggregateEnvelopeCipher.fromEnvironment(env, live, secret, codec);
+            boolean allowPlaintextRead = MarketRuntimeConfig.parseAllowPlaintextRead(env, live);
             Path dataDir = MarketRuntimeConfig.dataDir(env);
-            MarketRuntimeConfig.verifyPiiPlaintextGate(uow, envelopeCipher, log);
+            MarketRuntimeConfig.verifyPiiPlaintextGate(uow, allowPlaintextRead, log);
 
             var settings = MarketRuntimeConfig.buildSettings(env, live);
             InfraStoreProvider infraStores = resolveInfraStores(uow);

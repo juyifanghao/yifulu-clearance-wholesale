@@ -59,7 +59,7 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
@@ -215,7 +215,7 @@ class Round4TradeAndConservationContractTest {
         assertEquals(0L, b3.held());
 
         // Legacy JSON snapshot upcast compatibility
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var legacyBudget = codec.decodeSnapshot(
                 "{\"heldQty\":{},\"paidQty\":{\"l1\":2},\"heldCents\":{},\"paidCents\":{\"l1\":200},\"freightHeld\":0,\"freightPaid\":0}",
                 RefundBudget.class);

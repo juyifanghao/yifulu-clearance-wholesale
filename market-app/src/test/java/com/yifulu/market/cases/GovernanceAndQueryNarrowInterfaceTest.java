@@ -19,7 +19,7 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -205,7 +205,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
 
     @Test
     void identityQueryServiceExecutesWithNarrowStubsWithoutCaseSupport() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         try (var uow = new MemoryUnitOfWork()) {
@@ -259,7 +259,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
 
     @Test
     void reconciliationCasesExecutesWithNarrowStubsAndBlocksUnauthorizedCallerBeforeWrite() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         try (var uow = new MemoryUnitOfWork()) {
@@ -313,7 +313,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
 
     @Test
     void platformMaintenanceCasesEnforcesAdminGuardWithNarrowStubs() throws Exception {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         try (var uow = new MemoryUnitOfWork()) {

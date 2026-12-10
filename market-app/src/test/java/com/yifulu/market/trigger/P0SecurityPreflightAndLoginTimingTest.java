@@ -12,7 +12,7 @@ import com.yifulu.market.cases.ReconciliationCases;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
@@ -54,7 +54,7 @@ class P0SecurityPreflightAndLoginTimingTest {
         try (var db = new MemoryUnitOfWork()) {
             var support = new CaseSupport(
                     db,
-                    new RecordJsonCodec(),
+                    new StrictJacksonJsonCodec(),
                     new SecurityAdapter(TEST_PICKUP_SECRET),
                     FIXED_CLOCK,
                     Settings.local());
@@ -237,7 +237,7 @@ class P0SecurityPreflightAndLoginTimingTest {
     void loginRunsIdenticalPbkdf2VerificationPathForMissingDisabledWechatOnlyAndValidAccounts() {
         try (var db = new MemoryUnitOfWork()) {
             var spySecurity = new SpySecurityPort(new SecurityAdapter(TEST_PICKUP_SECRET));
-            var support = new CaseSupport(db, new RecordJsonCodec(), spySecurity, FIXED_CLOCK, Settings.local());
+            var support = new CaseSupport(db, new StrictJacksonJsonCodec(), spySecurity, FIXED_CLOCK, Settings.local());
             var authCases = new AuthorizationCases(support);
 
             assertEquals(0, spySecurity.hashPasswordCalls.get(), "No password hashes before IdentityCases init");

@@ -23,7 +23,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -46,7 +46,7 @@ class P04PickupSecretIndependenceTest {
 
     @Test
     void pickupCodeLookupAndHandoverSucceedAfterPickupSecretRotationOrClearing() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
         try (var uow = new MemoryUnitOfWork()) {

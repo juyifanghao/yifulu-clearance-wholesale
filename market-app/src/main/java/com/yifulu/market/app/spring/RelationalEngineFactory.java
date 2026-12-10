@@ -1,11 +1,11 @@
 package com.yifulu.market.app.spring;
 
+import com.yifulu.market.app.MarketRuntimeConfig;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.BackupArchiveCipher;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
 import com.yifulu.market.infrastructure.storage.s3.S3StorageConfig;
@@ -52,7 +52,7 @@ public final class RelationalEngineFactory {
         FieldCipher fieldCipher = resolveFieldCipher(env, live, pickupSecret);
         BlindIndexHasher blindIndexHasher = resolveBlindIndexHasher(env, live, fieldCipher, pickupSecret);
         FieldCryptoSupport cryptoSupport = new FieldCryptoSupport(fieldCipher, blindIndexHasher);
-        boolean allowPlaintextRead = AggregateEnvelopeCipher.parseAllowPlaintextRead(env, live);
+        boolean allowPlaintextRead = MarketRuntimeConfig.parseAllowPlaintextRead(env, live);
         return new MyBatisRelationalUnitOfWork(
                 dataSource, cryptoSupport, fieldCipher, allowPlaintextRead, Clock.systemUTC());
     }
@@ -101,7 +101,7 @@ public final class RelationalEngineFactory {
         Objects.requireNonNull(cryptoComponents, "cryptoComponents");
         Objects.requireNonNull(env, "env");
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        boolean allowPlaintextRead = AggregateEnvelopeCipher.parseAllowPlaintextRead(env, live);
+        boolean allowPlaintextRead = MarketRuntimeConfig.parseAllowPlaintextRead(env, live);
         return new MyBatisRelationalUnitOfWork(
                 dataSource,
                 transactionManager,

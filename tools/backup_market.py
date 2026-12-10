@@ -152,7 +152,6 @@ def resolve_cipher_classpath() -> str:
     ]
     target_markers = [
         ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
-        ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.class",
     ]
     if all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in target_markers) and all(
         (d / "com").is_dir() for d in module_dirs
@@ -162,7 +161,6 @@ def resolve_cipher_classpath() -> str:
     build_dir = ROOT / ".build"
     build_markers = [
         build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
-        build_dir / "com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.class",
     ]
     if all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in build_markers):
         return str(build_dir)

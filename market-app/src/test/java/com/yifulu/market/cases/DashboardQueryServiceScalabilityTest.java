@@ -25,7 +25,7 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.Codec;
@@ -250,7 +250,7 @@ class DashboardQueryServiceScalabilityTest {
 
     private static ReadOnlyCaseRuntime recordingReadOnlyRuntime(
             MemoryUnitOfWork uow, List<String> queryLog, List<String> countLog) {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var settings = Settings.local();

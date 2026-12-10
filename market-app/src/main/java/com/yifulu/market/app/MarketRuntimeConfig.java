@@ -5,18 +5,21 @@ import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /** 纯 JDK 运行期配置校验与共享装配原语（供 Spring {@code @Configuration} 与独立测试装配共同复用）。 */
 public final class MarketRuntimeConfig {
     public static final String STORE_BACKEND_MYSQL_V2 = "mysql-v2";
+    public static final String ENV_ALLOW_PLAINTEXT_READ = "PII_ALLOW_PLAINTEXT_READ";
+    public static final String PII_PLAINTEXT_FORBIDDEN_CODE = "PII_PLAINTEXT_FORBIDDEN";
 
     private MarketRuntimeConfig() {
     }
@@ -101,16 +104,34 @@ public final class MarketRuntimeConfig {
         return new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
     }
 
+    public static boolean parseAllowPlaintextRead(Map<String, String> env, boolean liveMode) {
+        Objects.requireNonNull(env, "env");
+        String raw = env.get(ENV_ALLOW_PLAINTEXT_READ);
+        if (raw == null || raw.isBlank()) {
+            // Live mode is fail-closed: an unset flag must not silently allow plaintext sensitive reads.
+            return !liveMode;
+        }
+        String normalized = raw.strip().toLowerCase(Locale.ROOT);
+        if ("true".equals(normalized)) {
+            return true;
+        }
+        if ("false".equals(normalized)) {
+            return false;
+        }
+        throw new IllegalArgumentException(
+                "Invalid PII_ALLOW_PLAINTEXT_READ (expected true or false): " + raw.strip());
+    }
+
     public static void verifyPiiPlaintextGate(
-            CatalogUnitOfWork uow, AggregateEnvelopeCipher envelopeCipher, DiagnosticLogPort log) {
-        if (!envelopeCipher.allowPlaintextRead()) {
+            CatalogUnitOfWork uow, boolean allowPlaintextRead, DiagnosticLogPort log) {
+        if (!allowPlaintextRead) {
             var piiStatus = uow.piiEncryptionStatus();
             if (piiStatus.unencryptedCount() > 0) {
                 log.warn("security.pii.plaintext_cutover_blocked", Map.of(
                         "unencryptedCount", piiStatus.unencryptedCount(),
                         "staleKeyCount", piiStatus.staleKeyCount(),
                         "activeKeyId", piiStatus.activeKeyId()));
-                throw new IllegalStateException(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
+                throw new IllegalStateException(PII_PLAINTEXT_FORBIDDEN_CODE);
             }
         }
     }

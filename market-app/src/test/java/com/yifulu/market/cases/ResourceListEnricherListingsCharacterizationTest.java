@@ -17,7 +17,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import java.time.Clock;
@@ -60,7 +60,7 @@ class ResourceListEnricherListingsCharacterizationTest {
         var uow = new MemoryUnitOfWork();
         var support = new CaseSupport(
                 uow,
-                new RecordJsonCodec(),
+                new StrictJacksonJsonCodec(),
                 new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),
                 FIXED_CLOCK,
                 Settings.local());

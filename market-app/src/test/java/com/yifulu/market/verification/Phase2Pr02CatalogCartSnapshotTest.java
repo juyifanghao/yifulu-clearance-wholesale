@@ -31,7 +31,7 @@ import com.yifulu.market.domain.shared.model.valobj.Money;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.time.Duration;
@@ -209,7 +209,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
             assertEquals("REQUESTED", inv.state());
 
             // 3. Legacy JSON without sellerType decodes cleanly and preserves TradeOrderResponseDTO sellerType
-            var codec = new RecordJsonCodec();
+            var codec = new StrictJacksonJsonCodec();
             @SuppressWarnings("unchecked")
             var rawMap = new LinkedHashMap<>((Map<String, Object>) codec.parse(codec.encode(ordSelf)));
             assertEquals("SELF_OPERATED", rawMap.get("sellerType"));

@@ -31,7 +31,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -64,7 +64,7 @@ class AfterSalesRefundComplexityBehaviorTest {
 
     @Test
     void reviewLocksOrderBeforeCaseOnRejectReleasesBudgetOnDisputeCloseAndAuthorizesReplays() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
         var lockOrder = new ArrayList<String>();
@@ -179,7 +179,7 @@ class AfterSalesRefundComplexityBehaviorTest {
     private static void verifyLegacyPreTimelineReceiptReplay(
             MemoryUnitOfWork memory,
             CommandKernel kernel,
-            RecordJsonCodec codec,
+            StrictJacksonJsonCodec codec,
             AfterSalesCases afterSales,
             Actor seller,
             Actor supportA,
@@ -217,7 +217,7 @@ class AfterSalesRefundComplexityBehaviorTest {
     private static void saveLegacyReceipt(
             MemoryUnitOfWork memory,
             CommandKernel kernel,
-            RecordJsonCodec codec,
+            StrictJacksonJsonCodec codec,
             Actor actor,
             String key,
             AfterSalesReviewRequestDTO cmd,

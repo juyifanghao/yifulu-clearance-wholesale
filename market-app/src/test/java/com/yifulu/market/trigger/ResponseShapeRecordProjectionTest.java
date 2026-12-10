@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.verification.SupplierReconciliationCharacterizationTest;
 import java.time.Instant;
 import java.util.LinkedHashSet;
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 /**
  * 验证 {@link ResponseShape.Fields} 对公开 {@link Record} 的投影契约：
  * 覆盖嵌套 record、List/Set、Map 字典、Instant/Enum/整数/布尔、null 值保留、可选缺省键物理缺席、
- * 必需字段缺失拒绝、非 public record 拒绝（不走 setAccessible）以及与 RecordJsonCodec JSON 等价性。
+ * 必需字段缺失拒绝、非 public record 拒绝（不走 setAccessible）以及与 StrictJacksonJsonCodec JSON 等价性。
  */
 public class ResponseShapeRecordProjectionTest {
     public enum SampleState {
@@ -72,8 +72,8 @@ public class ResponseShapeRecordProjectionTest {
             .build();
 
     @Test
-    void projectsPublicRecordWithNestedCollectionsNullsAndMatchesRecordJsonCodec() {
-        var codec = new RecordJsonCodec();
+    void projectsPublicRecordWithNestedCollectionsNullsAndMatchesStrictJacksonJsonCodec() {
+        var codec = new StrictJacksonJsonCodec();
         Instant ts = Instant.parse("2026-12-04T00:00:00Z");
         var primary = new NestedItem("SKU-1", 1250L, null);
         var secondary = new NestedItem("SKU-2", 2500L, 800L);

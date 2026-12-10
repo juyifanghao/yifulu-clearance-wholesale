@@ -37,7 +37,6 @@ import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
@@ -271,7 +270,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     @Override
     public synchronized PiiEncryptionStatus piiEncryptionStatus() {
         return new PiiEncryptionStatus(
-                AggregateEnvelopeCipher.SENSITIVE_TYPES.size(),
+                21,
                 0L,
                 0L,
                 activeEncryptionKeyId(),

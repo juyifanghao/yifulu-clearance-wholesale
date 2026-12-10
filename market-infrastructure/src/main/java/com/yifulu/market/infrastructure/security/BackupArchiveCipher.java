@@ -16,7 +16,10 @@ import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -33,9 +36,11 @@ public final class BackupArchiveCipher {
     public static final int DEFAULT_CHUNK_SIZE = 64 * 1024;
     private static final int MIN_CHUNK_SIZE = 1024;
     private static final int MAX_CHUNK_SIZE = 16 * 1024 * 1024;
+    private static final int KEY_BYTES = 32;
     private static final int IV_BYTES = 12;
     private static final int GCM_TAG_BITS = 128;
     private static final int GCM_TAG_BYTES = 16;
+    private static final Pattern HEX_256_PATTERN = Pattern.compile("[0-9a-fA-F]{64}");
     private static final byte[] MAGIC = "YFLBKUP1".getBytes(StandardCharsets.US_ASCII);
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -43,7 +48,38 @@ public final class BackupArchiveCipher {
     }
 
     public static byte[] parseKey(String rawKey) {
-        return AggregateEnvelopeCipher.decodeKeyBytes(rawKey, ENV_KEY_NAME);
+        if (rawKey == null || rawKey.isBlank()) {
+            throw new IllegalArgumentException(ENV_KEY_NAME + " must not be blank");
+        }
+        String trimmed = rawKey.strip();
+        byte[] decoded;
+        try {
+            if (HEX_256_PATTERN.matcher(trimmed).matches()) {
+                decoded = HexFormat.of().parseHex(trimmed);
+            } else if (trimmed.indexOf('+') >= 0 || trimmed.indexOf('/') >= 0) {
+                decoded = Base64.getDecoder().decode(padBase64(trimmed));
+            } else {
+                decoded = Base64.getUrlDecoder().decode(padBase64(trimmed));
+            }
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException(ENV_KEY_NAME + " is not valid 64-char hex or base64", ex);
+        }
+        if (decoded.length != KEY_BYTES) {
+            throw new IllegalArgumentException(
+                    ENV_KEY_NAME + " must decode to exactly 32 bytes (256 bits), got " + decoded.length);
+        }
+        return decoded;
+    }
+
+    private static String padBase64(String base64Text) {
+        int rem = base64Text.length() % 4;
+        if (rem == 2) {
+            return base64Text + "==";
+        }
+        if (rem == 3) {
+            return base64Text + "=";
+        }
+        return base64Text;
     }
 
     public static void encryptFile(Path plainIn, Path encryptedOut, byte[] key32, String aadFilename)

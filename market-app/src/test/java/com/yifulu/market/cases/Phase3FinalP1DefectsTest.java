@@ -36,7 +36,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.HttpStatusMapper;
@@ -55,7 +55,7 @@ import org.junit.jupiter.api.Test;
  * Phase 3 FINAL P1 独立缺陷反例测试（先红后绿）：
  * 1) AfterSalesCases 5参公共窄构造器在代发订单退款确认时必须同步冲减/关闭 FulfillmentDispatch；
  * 2) WechatPaymentCases 7参公共窄构造器执行对账补偿 sweep() 不得抛出 IllegalStateException；
- * 3) RecordJsonCodec UNKNOWN_FIELD_<key> 与 HttpStatusMapper 不得因未知字段名含 FORBIDDEN/CONFLICT/NOT_CONFIGURED 伪造 403/409/503；
+ * 3) StrictJacksonJsonCodec UNKNOWN_FIELD_<key> 与 HttpStatusMapper 不得因未知字段名含 FORBIDDEN/CONFLICT/NOT_CONFIGURED 伪造 403/409/503；
  * 4) LogisticsQueryCases.issueWaybill 在渠道调用异常返回 WAYBILL_OUTCOME_UNKNOWN 时必须保留根因 suppressed 与告警日志；
  * 5) PermissionCatalog.platform(Set.of("ADMIN")) 严禁混入 merchant.* 权限。
  */
@@ -65,7 +65,7 @@ class Phase3FinalP1DefectsTest {
 
     @Test
     void narrowAfterSalesPublicConstructorSyncsDropshipDispatchOnConfirmedRefund() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
 
@@ -199,7 +199,7 @@ class Phase3FinalP1DefectsTest {
 
     @Test
     void narrowWechatPaymentPublicConstructorExecutesSweepWithoutIllegalState() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
 
@@ -275,7 +275,7 @@ class Phase3FinalP1DefectsTest {
 
     @Test
     void unknownJsonFieldNeverSpoofsForbiddenConflictOrUnavailableStatusAndBoundsKeyEcho() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
 
         for (String sneakyField : List.of(
                 "FORBIDDEN",
@@ -302,7 +302,7 @@ class Phase3FinalP1DefectsTest {
 
     @Test
     void waybillUnknownOutcomePreservesRootCauseAndEmitsStructuredWarnLog() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
         var warnEvents = new ArrayList<String>();

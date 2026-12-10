@@ -55,7 +55,7 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.json.CodecErrorCode;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.types.BusinessException;
@@ -89,7 +89,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Phase 4 统一 API 输入边界治理与畸形请求生命周期矩阵守护测试：
- * 1) RecordJsonCodec 顶层 null 拒绝与非快照模式 List/Set 空元素拒绝（兼容快照演化与 PR #186 Map 空值语义）；
+ * 1) StrictJacksonJsonCodec 顶层 null 拒绝与非快照模式 List/Set 空元素拒绝（兼容快照演化与 PR #186 Map 空值语义）；
  * 2) 全量 77 个注册命令 + 全部专用 POST 路由在顶层畸形请求体下 100% 返回确定性 4xx 且零 CommandReceipt 污染；
  * 3) 反射驱动全量命令 DTO 与专用路由 DTO 集合/字典/引用字段空值变异矩阵，穿过真实鉴权与聚合装载验证零 HTTP 500。
  */
@@ -135,7 +135,7 @@ public class ApiInputBoundaryMatrixTest {
 
     @Test
     void codecRejectsTopLevelNullAndCollectionNullElementsWhilePreservingSnapshots() {
-        var codec = new RecordJsonCodec();
+        var codec = new StrictJacksonJsonCodec();
 
         assertNull(codec.convert(null, Object.class));
         assertNull(codec.decode("null", Object.class));
