@@ -451,7 +451,7 @@ class BackgroundJobsExplainAndCleanupMySqlIT {
                             ? nowUtc.minusDays(20).minusHours(i)
                             : nowUtc.minusDays(3).plusMinutes(i);
                     LocalDateTime pickupExp = "PICKUP".equals(method)
-                            ? ((i % 2 == 0) ? nowUtc.minusHours(i) : nowUtc.plusDays(2).plusHours(i))
+                            ? (((i / 4) % 2 == 0) ? nowUtc.minusHours(i) : nowUtc.plusDays(2).plusHours(i))
                             : null;
                     shipPs.setString(1, sid);
                     shipPs.setString(2, uid);
