@@ -283,7 +283,6 @@ export function ProductPage({
     (p) =>
       isPlatform &&
       p.status === "PENDING_REVIEW" &&
-      !p.conditionReviewRequired &&
       canReviewProduct(p),
   );
   const batchSuspendable = selectedProducts.filter(

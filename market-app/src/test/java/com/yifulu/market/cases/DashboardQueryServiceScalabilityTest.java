@@ -246,7 +246,7 @@ class DashboardQueryServiceScalabilityTest {
         return new AfterSalesCase(id, 0, "buyer-1", "m-1", "ord-active", "REFUND_ONLY",
                 new RefundBudget.Allocation(Map.of("line-1", 1), Map.of("line-1", 1000L), 0L), "质量问题",
                 List.of("ev-as-" + id), state, "", "", "", FIXED_NOW, FIXED_NOW.plusSeconds(86400), List.of(),
-                null, false, null, Map.of(), Map.of());
+                null, Map.of());
     }
 
     private static ReadOnlyCaseRuntime recordingReadOnlyRuntime(

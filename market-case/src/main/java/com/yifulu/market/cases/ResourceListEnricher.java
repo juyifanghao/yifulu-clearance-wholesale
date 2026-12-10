@@ -88,11 +88,10 @@ final class ResourceListEnricher {
             Map<String, InventoryItem> inventories,
             Map<String, Merchant> merchants,
             Map<String, Storefront> storefronts,
-            Map<String, Boolean> invPermByMerchant,
-            boolean canReviewCondition) {}
+            Map<String, Boolean> invPermByMerchant) {}
 
     ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page, boolean platformScope) {
-        var batch = loadListingEnrichmentBatch(tx, actor, page.items(), platformScope);
+        var batch = loadListingEnrichmentBatch(tx, actor, page.items());
         Instant now = runtime.now();
         var enriched = new ArrayList<Object>(batch.listings().size());
         for (var listing : batch.listings()) {
@@ -102,14 +101,12 @@ final class ResourceListEnricher {
     }
 
     private ListingEnrichmentBatch loadListingEnrichmentBatch(
-            ReadRepository tx, Actor actor, List<?> items, boolean platformScope) {
+            ReadRepository tx, Actor actor, List<?> items) {
         var listings = new ArrayList<Listing>(items.size());
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
         boolean isAdmin = authorization.platformRoles(tx, actor).contains("ADMIN");
-        boolean canReviewCondition = platformScope
-                && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW);
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : items) {
@@ -125,7 +122,7 @@ final class ResourceListEnricher {
                     listing.merchantId(),
                     merchantId -> isAdmin
                             || authorization.hasMerchantAny(tx, actor, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
-            if (canReadInv || canReviewCondition && listing.sceneEnum() == MarketScene.CLEARANCE) {
+            if (canReadInv) {
                 allowedStockIds.add(listing.stockId());
             }
         }
@@ -141,7 +138,7 @@ final class ResourceListEnricher {
         var merchants = tx.findAll(Merchant.class, merchantIds);
         var storefronts = tx.findAll(Storefront.class, merchantIds);
         return new ListingEnrichmentBatch(
-                listings, offers, lots, inventories, merchants, storefronts, invPermByMerchant, canReviewCondition);
+                listings, offers, lots, inventories, merchants, storefronts, invPermByMerchant);
     }
 
     private Object enrichListingRow(Listing listing, ListingEnrichmentBatch batch, Instant now) {
@@ -161,12 +158,6 @@ final class ResourceListEnricher {
                 : listing.state();
         row.put("_detail", detail);
         row.put("_inventory", canReadInv ? batch.inventories().get(listing.stockId()) : null);
-        if (batch.canReviewCondition() && listing.sceneEnum() == MarketScene.CLEARANCE) {
-            var stock = batch.inventories().get(listing.stockId());
-            if (stock != null && stock.conditionReviewPending()) {
-                row.put("_conditionReviewRequired", true);
-            }
-        }
         row.put("_merchantName", merchantName);
         row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
         row.put("_merchantActive", merchant != null && merchant.stateEnum() == MerchantState.ACTIVE);
@@ -318,10 +309,7 @@ final class ResourceListEnricher {
         var enriched = new ArrayList<Object>(cases.size());
         for (var afterSales : cases) {
             var row = recordToMap(afterSales);
-            row.remove("parcelRefundFact");
-            row.remove("reviewedParcels");
             var order = orders.get(afterSales.orderId());
-            row.put("_refundSourceOptions", Map.of());
             TradeOrder visibleOrder = order;
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(

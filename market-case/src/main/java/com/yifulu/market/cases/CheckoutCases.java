@@ -99,10 +99,6 @@ public final class CheckoutCases {
 
     private record PlacementContext(Merchant merchant, Map<String, Integer> orderedByListing) {}
 
-    private record StockReservationTotals(
-            Map<String, Set<String>> stocktakeCandidates,
-            Map<String, Integer> reservedQuantityByStockId) {}
-
     public CheckoutQuote preview(Actor buyer, String idempotencyKey, Commands.Preview command) {
         return commandKernel.write(buyer, CommandId.CHECKOUT_PREVIEW, idempotencyKey, command, CheckoutQuote.class,
                 tx -> {
@@ -418,7 +414,7 @@ public final class CheckoutCases {
                     PlacementContext context = validateQuoteForPlacement(tx, buyer, quote);
                     String orderId = runtime.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
-                    StockReservationTotals reserved = reserveQuoteLinesInStockOrder(
+                    Map<String, Integer> reservedQuantityByStockId = reserveQuoteLinesInStockOrder(
                             tx, buyer, quote, context.merchant(), orderId);
                     validateBoundVersions(tx, quote, false);
                     Instant deadline = runtime.now().plus(runtime.settings().reservationTtl());
@@ -432,9 +428,9 @@ public final class CheckoutCases {
                             quote.payeeRef(), "PENDING_PAYMENT", "UNPAID", Map.of(), Map.of(), RefundBudget.empty(),
                             runtime.now(), deadline, resolvedSellerType);
                     tx.save(new StockReservation(orderId, 0, buyer.userId(), context.merchant().id(),
-                            reserved.reservedQuantityByStockId(),
+                            reservedQuantityByStockId,
                             deadline,
-                            "RESERVED", reserved.stocktakeCandidates()), -1);
+                            "RESERVED"), -1);
                     tx.save(order, -1);
                     if (quote.fromCart()) {
                         deductOrderedItemsFromCart(tx, buyer, quote, context.orderedByListing());
@@ -467,10 +463,9 @@ public final class CheckoutCases {
         return new PlacementContext(merchant, orderedByListing);
     }
 
-    private StockReservationTotals reserveQuoteLinesInStockOrder(
+    private Map<String, Integer> reserveQuoteLinesInStockOrder(
             Repository tx, Actor buyer, CheckoutQuote quote, Merchant merchant, String orderId) {
         CheckoutStockRepository inventory = stockRepository.apply(tx);
-        var stocktakeCandidates = new TreeMap<String, Set<String>>();
         var reservedQuantityByStockId = new TreeMap<String, Integer>();
         var linesByStockId = new TreeMap<String, List<OrderLine>>();
         for (OrderLine line : quote.lines()) {
@@ -486,10 +481,9 @@ public final class CheckoutCases {
                     inventory,
                     entry.getKey(),
                     entry.getValue(),
-                    stocktakeCandidates,
                     reservedQuantityByStockId);
         }
-        return new StockReservationTotals(stocktakeCandidates, reservedQuantityByStockId);
+        return reservedQuantityByStockId;
     }
 
     private static Map<String, Integer> validateCartCoverageForPlace(
@@ -547,7 +541,6 @@ public final class CheckoutCases {
             CheckoutStockRepository inventory,
             String stockId,
             List<OrderLine> stockLines,
-            Map<String, Set<String>> stocktakeCandidates,
             Map<String, Integer> reservedQuantityByStockId) {
         InventoryItem item = inventory.lockForReservation(stockId);
         var listings = new ArrayList<Listing>(stockLines.size());
@@ -559,10 +552,6 @@ public final class CheckoutCases {
         require(totalQuantity <= item.available(), InventoryErrorCode.OUT_OF_STOCK);
         int reservedQuantity = Math.toIntExact(totalQuantity);
         inventory.reserve(item, reservedQuantity);
-        Set<String> candidates = item.stocktakeSaleCandidates();
-        if (!candidates.isEmpty()) {
-            stocktakeCandidates.put(item.id(), candidates);
-        }
         reservedQuantityByStockId.put(item.id(), reservedQuantity);
         for (int i = 0; i < stockLines.size(); i++) {
             OrderLine line = stockLines.get(i);

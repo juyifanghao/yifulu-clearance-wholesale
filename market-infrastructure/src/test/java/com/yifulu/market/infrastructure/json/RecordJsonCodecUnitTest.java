@@ -88,20 +88,16 @@ class RecordJsonCodecUnitTest {
         assertCode(CodecErrorCode.UNSUPPORTED_GENERIC_TYPE.code(),
                 () -> codec.decode("{\"opt\":\"x\"}", WithUnsupportedGeneric.class));
 
-        var upcasters = SnapshotUpcasters.builder()
-                .register(SampleDto.class, SnapshotUpcasters.renameField("legacyName", "name"))
-                .build();
-        var customCodec = codec.withUpcasters(upcasters);
-        String legacyJson = "{\"legacyName\":\"old\",\"retired\":99}";
-        assertCode("UNKNOWN_FIELD_retired", () -> customCodec.decode(legacyJson, SampleDto.class));
+        String snapshotJson = "{\"name\":\"current\",\"retired\":99}";
+        assertCode("UNKNOWN_FIELD_retired", () -> codec.decode(snapshotJson, SampleDto.class));
 
-        SampleDto snapshot = customCodec.decodeSnapshot(legacyJson, SampleDto.class);
-        assertEquals("old", snapshot.name());
+        SampleDto snapshot = codec.decodeSnapshot(snapshotJson, SampleDto.class);
+        assertEquals("current", snapshot.name());
         assertEquals(0, snapshot.count());
         assertEquals(false, snapshot.active());
         assertNull(snapshot.method());
 
-        SampleDto receipt = customCodec.decodeReceipt(legacyJson, SampleDto.class);
+        SampleDto receipt = codec.decodeReceipt(snapshotJson, SampleDto.class);
         assertEquals(snapshot, receipt);
     }
 

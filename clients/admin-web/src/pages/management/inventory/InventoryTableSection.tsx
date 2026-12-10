@@ -138,11 +138,6 @@ export function InventoryTableSection({
               已售 {product.sold.toLocaleString()} · 可返仓{" "}
               {product.refundRestockQuota ?? 0}
             </div>
-            {Boolean(product.frozenLegacyRestockQuota) && (
-              <div className="text-caption text-status-warning">
-                旧额度待运营核实 {product.frozenLegacyRestockQuota}
-              </div>
-            )}
           </div>
         );
       },

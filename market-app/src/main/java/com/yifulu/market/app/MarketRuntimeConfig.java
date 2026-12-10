@@ -1,6 +1,5 @@
 package com.yifulu.market.app;
 
-import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
@@ -107,13 +106,11 @@ public final class MarketRuntimeConfig {
         }
     }
 
-    public static void bootstrapIdentityAndRoles(
-            Map<String, String> env, IdentityCases identityCases, AuthorizationCases authorization) {
+    public static void bootstrapIdentityAndRoles(Map<String, String> env, IdentityCases identityCases) {
         String bootstrapLogin = env.get("BOOTSTRAP_ADMIN_LOGIN");
         if (bootstrapLogin != null && !bootstrapLogin.isBlank()) {
             identityCases.bootstrap(bootstrapLogin, required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
         }
-        authorization.migrateLegacyRoles();
     }
 
     /** 演示模拟支付：只允许 LIVE_MODE=false 且未配置任何真实微信商户凭据；任一冲突直接拒绝启动。 */

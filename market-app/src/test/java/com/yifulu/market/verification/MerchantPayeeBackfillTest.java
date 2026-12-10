@@ -15,7 +15,6 @@ import com.yifulu.market.cases.CommandKernel;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.MerchantOnboardingCases;
-import com.yifulu.market.cases.MerchantOnboardingCases.PayeeBackfillReport;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -23,20 +22,18 @@ import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
-import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -49,7 +46,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,10 +57,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * GitHub Issue #176 回归与反例测试（先红后绿）：
- * 验证存量/预置 ACTIVE 与 SUSPENDED 商家缺失 merchantPayee 唯一占位时的自动回填、
- * 大小写与空白规范化、历史重复脏数据容错（!ambiguous 标记不阻塞无关商家且仍拒绝复用冲突收款户）、
- * 超页分页（>200 商家）以及 RuntimeWiring 启动回填与文件持久化重启保持。
+ * 商家收款账户（payeeRef）跨商家唯一占位、大小写/空白规范化、暂停态持续占位、
+ * 稳态 O(1) 零表扫描、重启保持与多线程并发防重回归测试。
  */
 class MerchantPayeeBackfillTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-12-03T04:00:00Z");
@@ -76,51 +70,18 @@ class MerchantPayeeBackfillTest {
     private static final Actor APPLICANT_C = new Actor("usr_applicant_c");
     private static final Actor APPLICANT_D = new Actor("usr_applicant_d");
 
-    private record LogEntry(String level, String event, Map<String, Object> fields) {}
-
-    private static final class RecordingDiagnosticLog implements DiagnosticLogPort {
-        private final List<LogEntry> entries = new CopyOnWriteArrayList<>();
-
-        @Override
-        public void info(String event, Map<String, Object> fields) {
-            entries.add(new LogEntry("INFO", event, fields == null ? Map.of() : Map.copyOf(fields)));
-        }
-
-        @Override
-        public void warn(String event, Map<String, Object> fields, Throwable error) {
-            entries.add(new LogEntry("WARN", event, fields == null ? Map.of() : Map.copyOf(fields)));
-        }
-
-        @Override
-        public void error(String event, Map<String, Object> fields, Throwable error) {
-            entries.add(new LogEntry("ERROR", event, fields == null ? Map.of() : Map.copyOf(fields)));
-        }
-
-        List<LogEntry> warningsFor(String event) {
-            return entries.stream()
-                    .filter(e -> "WARN".equals(e.level()) && event.equals(e.event()))
-                    .toList();
-        }
-
-        List<LogEntry> allEntries() {
-            return List.copyOf(entries);
-        }
-    }
-
     private record Harness(
             CaseSupport support,
             AuthorizationCases authorization,
             MerchantOnboardingCases merchantCases,
             RecordJsonCodec codec,
-            SecurityAdapter security,
-            RecordingDiagnosticLog log) {}
+            SecurityAdapter security) {}
 
     private static Harness harness(UnitOfWork uow, boolean narrowConstructor) {
         var codec = new RecordJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var security = new SecurityAdapter(TEST_SECRET);
-        var log = new RecordingDiagnosticLog();
-        var support = new CaseSupport(uow, codec, security, clock, Settings.local(), log);
+        var support = new CaseSupport(uow, codec, security, clock, Settings.local(), DiagnosticLogPort.NOOP);
         var authorization = new AuthorizationCases(support);
         MerchantOnboardingCases merchantCases = narrowConstructor
                 ? new MerchantOnboardingCases(
@@ -132,14 +93,14 @@ class MerchantPayeeBackfillTest {
                 : new MerchantOnboardingCases(support, authorization);
         uow.transact(tx -> {
             seedUserIfAbsent(tx, REVIEWER.userId(), Set.of("REVIEWER"));
+            authorization.replacePresetRoles(tx, REVIEWER.userId(), "PLATFORM", "", Set.of("REVIEWER"));
             seedUserIfAbsent(tx, APPLICANT_A.userId(), Set.of());
             seedUserIfAbsent(tx, APPLICANT_B.userId(), Set.of());
             seedUserIfAbsent(tx, APPLICANT_C.userId(), Set.of());
             seedUserIfAbsent(tx, APPLICANT_D.userId(), Set.of());
             return null;
         });
-        authorization.migrateLegacyRoles();
-        return new Harness(support, authorization, merchantCases, codec, security, log);
+        return new Harness(support, authorization, merchantCases, codec, security);
     }
 
     private static void seedUserIfAbsent(Repository tx, String userId, Set<String> platformRoles) {
@@ -148,37 +109,10 @@ class MerchantPayeeBackfillTest {
         }
     }
 
-    private static Merchant seedLegacyMerchant(
-            UnitOfWork uow,
-            String merchantId,
-            String ownerId,
-            MerchantState state,
-            String payeeRef,
-            SellerType sellerType) {
-        return uow.transact(tx -> {
-            seedUserIfAbsent(tx, ownerId, Set.of());
-            var merchant = new Merchant(
-                    merchantId,
-                    0,
-                    ownerId,
-                    "存量商家-" + merchantId,
-                    "ev_legacy_" + merchantId,
-                    Set.of("GENERAL"),
-                    Map.of(),
-                    state.name(),
-                    "历史准入",
-                    payeeRef,
-                    sellerType == SellerType.SELF_OPERATED,
-                    sellerType);
-            tx.save(merchant, -1);
-            return merchant;
-        });
-    }
-
     private static Merchant applyNewMerchant(UnitOfWork uow, Harness h, Actor applicant, String legalName) {
         String evidenceId = "ev_qual_" + UUID.randomUUID().toString().replace("-", "");
         uow.transact(tx -> {
-            ((com.yifulu.market.domain.shared.InfraStoreProvider) uow).evidenceStore().append(new Evidence(
+            ((InfraStoreProvider) uow).evidenceStore().append(new Evidence(
                     evidenceId, 0, applicant.userId(), "image/png", "sha_" + evidenceId, 128,
                     "blob/" + evidenceId, "QUALIFICATION", FIXED_NOW));
             return null;
@@ -199,20 +133,22 @@ class MerchantPayeeBackfillTest {
     }
 
     @Test
-    void legacyActiveMerchantWithoutClaimBlocksExactCaseAndWhitespaceVariantsWithZeroDirtyWrite() {
+    void activeAndSuspendedMerchantsBlockExactCaseAndWhitespacePayeeVariantsWithZeroDirtyWrite() {
         try (var uow = new MemoryUnitOfWork()) {
-            seedLegacyMerchant(
-                    uow,
-                    "mer_legacy_self",
-                    "usr_legacy_self",
-                    MerchantState.ACTIVE,
-                    "demo-payee-yifulu-self",
-                    SellerType.SELF_OPERATED);
             var h = harness(uow, true);
-            assertEquals(Optional.empty(), uow.readOnly(
-                    tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "demo-payee-yifulu-self"))));
+            var first = applyNewMerchant(uow, h, APPLICANT_A, "自营旗舰商行");
+            Merchant approvedFirst = h.merchantCases().reviewMerchant(
+                    REVIEWER,
+                    "rev_first_" + UUID.randomUUID(),
+                    new Commands.MerchantReview(
+                            first.id(), true, "审核通过", "demo-payee-yifulu-self", "SELF_OPERATED"));
+            assertEquals(MerchantState.ACTIVE.name(), approvedFirst.state());
+            assertEquals(
+                    Optional.of(first.id()),
+                    uow.readOnly(
+                            tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "demo-payee-yifulu-self"))));
 
-            var candidate = applyNewMerchant(uow, h, APPLICANT_A, "仿冒自营结算户三方商行");
+            var candidate = applyNewMerchant(uow, h, APPLICANT_B, "仿冒自营结算户三方商行");
             int reviewsBefore = uow.allReviewRecords().size();
             int eventsBefore = uow.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).size();
 
@@ -237,175 +173,43 @@ class MerchantPayeeBackfillTest {
             assertEquals(reviewsBefore, uow.allReviewRecords().size());
             assertEquals(eventsBefore, uow.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).size());
 
-            // 更换独立收款户后可正常审批，且同时落盘历史回填占位与索引版本标记
-            Merchant approved = h.merchantCases().reviewMerchant(
+            // 暂停首家商家后，其收款户唯一占位仍持续阻止复用
+            h.merchantCases().suspendMerchant(
+                    REVIEWER, "sus_" + UUID.randomUUID(), new ScalarRequests.MerchantStatusReason(first.id(), "整改暂停"));
+            assertConflict(() -> h.merchantCases().reviewMerchant(
+                    REVIEWER,
+                    "rev_sus_" + UUID.randomUUID(),
+                    new Commands.MerchantReview(candidate.id(), true, "通过", "DEMO-PAYEE-YIFULU-SELF", "MERCHANT")));
+
+            // 驳回申请不占收款户，其他商家仍可使用独立收款户正常通过
+            var rejectedCandidate = applyNewMerchant(uow, h, APPLICANT_C, "待补材料商行");
+            Merchant rejected = h.merchantCases().reviewMerchant(
+                    REVIEWER,
+                    "rev_rej_" + UUID.randomUUID(),
+                    new Commands.MerchantReview(rejectedCandidate.id(), false, "资料不全", "", "MERCHANT"));
+            assertEquals(MerchantState.REJECTED.name(), rejected.state());
+
+            Merchant approvedSecond = h.merchantCases().reviewMerchant(
                     REVIEWER,
                     "rev_ok_" + UUID.randomUUID(),
                     new Commands.MerchantReview(candidate.id(), true, "合规通过", "distinct-payee-a", "MERCHANT"));
-            assertEquals(MerchantState.ACTIVE.name(), approved.state());
-            assertEquals("distinct-payee-a", approved.payeeRef());
-            assertEquals(
-                    Optional.of("mer_legacy_self"),
-                    uow.readOnly(
-                            tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "demo-payee-yifulu-self"))));
+            assertEquals(MerchantState.ACTIVE.name(), approvedSecond.state());
             assertEquals(
                     Optional.of(candidate.id()),
                     uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "distinct-payee-a"))));
 
-            // 新审批后的收款户同样受到跨商家唯一约束保护
-            var second = applyNewMerchant(uow, h, APPLICANT_B, "重复新收款户商行");
+            var third = applyNewMerchant(uow, h, APPLICANT_D, "重复新收款户商行");
             assertConflict(() -> h.merchantCases().reviewMerchant(
                     REVIEWER,
                     "rev_dup_new_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(second.id(), true, "审核通过", "  DISTINCT-PAYEE-A  ", "MERCHANT")));
+                    new Commands.MerchantReview(third.id(), true, "审核通过", "  DISTINCT-PAYEE-A  ", "MERCHANT")));
         }
     }
 
     @Test
-    void legacySuspendedMerchantWithoutClaimBlocksReuseAndUnstrippedOrBlankLegacyPayeesHandledSafely() {
-        try (var uow = new MemoryUnitOfWork()) {
-            seedLegacyMerchant(
-                    uow,
-                    "mer_legacy_suspended",
-                    "usr_legacy_sus",
-                    MerchantState.SUSPENDED,
-                    "  mch_payee_1c310469  ",
-                    SellerType.MERCHANT);
-            seedLegacyMerchant(
-                    uow,
-                    "mer_legacy_blank",
-                    "usr_legacy_blank",
-                    MerchantState.ACTIVE,
-                    "   ",
-                    SellerType.MERCHANT);
-            // 未获批的 APPLIED / REJECTED 不应占据收款户
-            seedLegacyMerchant(
-                    uow,
-                    "mer_legacy_rejected",
-                    "usr_legacy_rej",
-                    MerchantState.REJECTED,
-                    "free-rejected-payee",
-                    SellerType.MERCHANT);
-            seedLegacyMerchant(
-                    uow,
-                    "mer_legacy_applied",
-                    "usr_legacy_app",
-                    MerchantState.APPLIED,
-                    "free-applied-payee",
-                    SellerType.MERCHANT);
-
-            var h = harness(uow, false);
-            var candidateA = applyNewMerchant(uow, h, APPLICANT_A, "抢占暂停商家收款户");
-            assertConflict(() -> h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_sus_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(candidateA.id(), true, "通过", "MCH_PAYEE_1C310469", "MERCHANT")));
-            assertEquals(MerchantState.APPLIED.name(),
-                    uow.readOnly(tx -> tx.get(Merchant.class, candidateA.id())).state());
-
-            // 空白存量记录不阻塞正常审批；REJECTED / APPLIED 快照残留也不阻塞正常审批
-            Merchant okRejected = h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_rej_free_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(candidateA.id(), true, "通过", "free-rejected-payee", "MERCHANT"));
-            assertEquals(MerchantState.ACTIVE.name(), okRejected.state());
-
-            var candidateB = applyNewMerchant(uow, h, APPLICANT_B, "正常商家B");
-            Merchant okApplied = h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_app_free_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(candidateB.id(), true, "通过", "free-applied-payee", "FACTORY"));
-            assertEquals(MerchantState.ACTIVE.name(), okApplied.state());
-
-            // 回填完成后，暂停商家即使仍处于 SUSPENDED，其唯一占位仍持久阻止后续复用
-            var candidateC = applyNewMerchant(uow, h, APPLICANT_C, "二次抢占暂停商家收款户");
-            assertConflict(() -> h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_sus_after_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(candidateC.id(), true, "通过", "mch_payee_1c310469", "MERCHANT")));
-        }
-    }
-
-    @Test
-    void legacyDuplicatePayeesMarkConflictWithoutBreakingUnrelatedApprovalsAndStillBlockThirdPartyReuse() {
-        try (var uow = new MemoryUnitOfWork()) {
-            // 场景 1：两家存量商家均无 unique_claim 但共享同一收款户（含大小写与空白差异）
-            seedLegacyMerchant(
-                    uow, "mer_dup_1", "usr_dup_1", MerchantState.ACTIVE, "legacy-shared-payee",
-                    SellerType.SELF_OPERATED);
-            seedLegacyMerchant(
-                    uow, "mer_dup_2", "usr_dup_2", MerchantState.SUSPENDED, " LEGACY-SHARED-PAYEE ",
-                    SellerType.MERCHANT);
-            // 场景 2：修复前已发生一次越过冲突的审批（其中一家有 claim，另一家无 claim）
-            seedLegacyMerchant(
-                    uow, "mer_partial_legacy", "usr_part_1", MerchantState.ACTIVE, "partial-shared-payee",
-                    SellerType.SELF_OPERATED);
-            seedLegacyMerchant(
-                    uow, "mer_partial_newer", "usr_part_2", MerchantState.ACTIVE, "partial-shared-payee",
-                    SellerType.MERCHANT);
-
-            var h = harness(uow, false);
-            uow.transact(tx -> {
-                tx.claim("merchantPayee", payeeKey(h.security(), "partial-shared-payee"), "mer_partial_newer");
-                return null;
-            });
-
-            // 1. 审批无关收款户商家必须顺畅成功（不被历史重复数据拖垮）
-            var unrelated = applyNewMerchant(uow, h, APPLICANT_A, "无关合规商家");
-            Merchant approved = h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_unrelated_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(unrelated.id(), true, "通过", "clean-unique-payee", "MERCHANT"));
-            assertEquals(MerchantState.ACTIVE.name(), approved.state());
-
-            // 两处历史冲突均被升级/标记为冲突占位，且不冒充单一归属
-            assertEquals(
-                    Optional.of("!ambiguous"),
-                    uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "legacy-shared-payee"))));
-            assertEquals(
-                    Optional.of("!ambiguous"),
-                    uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "partial-shared-payee"))));
-
-            // 2. 第三家商家尝试绑定任一历史冲突收款户，必须仍被 409 UNIQUE_CLAIM_CONFLICT 拒绝
-            var intruder1 = applyNewMerchant(uow, h, APPLICANT_B, "第三家冲突商家1");
-            assertConflict(() -> h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_conflict_1_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(intruder1.id(), true, "通过", "legacy-shared-payee", "MERCHANT")));
-            assertEquals(MerchantState.APPLIED.name(),
-                    uow.readOnly(tx -> tx.get(Merchant.class, intruder1.id())).state());
-
-            var intruder2 = applyNewMerchant(uow, h, APPLICANT_C, "第三家冲突商家2");
-            assertConflict(() -> h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_conflict_2_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(intruder2.id(), true, "通过", "  PARTIAL-SHARED-PAYEE  ", "MERCHANT")));
-            assertEquals(MerchantState.APPLIED.name(),
-                    uow.readOnly(tx -> tx.get(Merchant.class, intruder2.id())).state());
-        }
-    }
-
-    @Test
-    void backfillPaginatesBeyondSingleQueryPageOf200LegacyMerchants() {
-        try (var uow = new MemoryUnitOfWork()) {
-            for (int i = 0; i < 205; i++) {
-                String id = String.format("mer_page_%03d", i);
-                MerchantState state = i == 204 ? MerchantState.SUSPENDED : MerchantState.ACTIVE;
-                seedLegacyMerchant(uow, id, "usr_page_" + i, state, "paged-payee-" + i, SellerType.MERCHANT);
-            }
-            var h = harness(uow, false);
-            var intruder = applyNewMerchant(uow, h, APPLICANT_A, "撞击第205家存量收款户");
-            assertConflict(() -> h.merchantCases().reviewMerchant(
-                    REVIEWER,
-                    "rev_page_204_" + UUID.randomUUID(),
-                    new Commands.MerchantReview(intruder.id(), true, "通过", "PAGED-PAYEE-204", "MERCHANT")));
-        }
-    }
-
-    @Test
-    void runtimeWiringBackfillsLegacyDemoPayeesAtStartupPersistsAcrossRestartAndSkipsEmptyDbWrite(
-            @TempDir Path tempDir) throws Exception {
-        // 1. 空白库启动 RuntimeWiring 不产生无谓写事务
+    void runtimeWiringEmptyStartupWritesZeroAndPersistsPayeeUniquenessAcrossRestart(@TempDir Path tempDir)
+            throws Exception {
+        // 1. 空白库启动 RuntimeWiring 零写事务
         Path emptyDir = tempDir.resolve("empty");
         Files.createDirectories(emptyDir);
         var emptyWrites = new AtomicInteger();
@@ -423,191 +227,76 @@ class MerchantPayeeBackfillTest {
             assertEquals(0, emptyWrites.get(), "Empty DB startup should perform zero write transactions");
         }
 
-        // 2. 构造预置存量库（含三大演示在营商家，零 merchantPayee 占位）
-        Path legacyDir = tempDir.resolve("legacy");
-        Files.createDirectories(legacyDir);
+        // 2. 通过原生 Spring MVC 审批首家商家后重启 RuntimeWiring，验证收款户唯一占位持久生效 -> 409 UNIQUE_CLAIM_CONFLICT
+        Path persistDir = tempDir.resolve("persist");
+        Files.createDirectories(persistDir);
         var codec = new RecordJsonCodec();
-        var security = new SecurityAdapter(TEST_SECRET);
         var sharedStore = new MemoryUnitOfWork();
-        seedLegacyMerchant(
-                sharedStore, "mer_demo_self", "usr_demo_self", MerchantState.ACTIVE,
-                "demo-payee-yifulu-self", SellerType.SELF_OPERATED);
-        seedLegacyMerchant(
-                sharedStore, "mer_demo_factory", "usr_demo_factory", MerchantState.ACTIVE,
-                "demo-payee-jinggong-factory", SellerType.FACTORY);
-        seedLegacyMerchant(
-                sharedStore, "mer_demo_merchant", "usr_demo_merchant", MerchantState.SUSPENDED,
-                "demo-payee-huanan-merchant", SellerType.MERCHANT);
-        assertEquals(Optional.empty(), sharedStore.readOnly(
-                tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-yifulu-self"))));
 
-        // 3. 启动 RuntimeWiring 自动回填，并在重启后依然持久生效，HTTP merchant.review 返回 409 UNIQUE_CLAIM_CONFLICT
+        String reviewerToken;
         try (var rt = new RuntimeWiring(Map.of(
                 "STORE_BACKEND", "mysql-v2",
-                "DATA_DIR", legacyDir.toString(),
+                "DATA_DIR", persistDir.toString(),
                 "PICKUP_SECRET", TEST_SECRET,
                 "BOOTSTRAP_ADMIN_LOGIN", "admin_176",
                 "BOOTSTRAP_ADMIN_PASSWORD", "Admin#176StrongPass!"), null, null, null, sharedStore, null)) {
-            assertEquals(
-                    Optional.of("mer_demo_self"),
-                    rt.support.uow.readOnly(
-                            tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-yifulu-self"))));
-            assertEquals(
-                    Optional.of("mer_demo_factory"),
-                    rt.support.uow.readOnly(
-                            tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-jinggong-factory"))));
-            assertEquals(
-                    Optional.of("mer_demo_merchant"),
-                    rt.support.uow.readOnly(
-                            tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-huanan-merchant"))));
+            var adminLogin = rt.identity.login("admin_176", "Admin#176StrongPass!");
+            var reviewerReg = rt.identity.register("rev_http_176", "Reviewer#176Pass!");
+            var applicant1 = rt.identity.register("app1_http_176", "Applicant1#176Pass!");
+            reviewerToken = reviewerReg.token();
+
+            assertEquals(200, postCmd(rt, adminLogin.token(), "platform.roles",
+                    new ScalarRequests.RoleChange(reviewerReg.userId(), Set.of("REVIEWER"))).status());
+
+            String firstMerchantId = applyViaHttp(rt, codec, applicant1.token(), "首发合规商行");
+            MockMvcApiDriver.ApiResponse okRes = postCmd(
+                    rt, reviewerToken, "merchant.review",
+                    new Commands.MerchantReview(
+                            firstMerchantId, true, "通过", "demo-payee-yifulu-self", "SELF_OPERATED"));
+            assertEquals(200, okRes.status(), bodyText(okRes));
         }
 
-        // 重启后验证：通过原生 Spring MVC（MockMvcApiDriver）提交新商家申请并尝试绑定 demo-payee-yifulu-self -> 409 UNIQUE_CLAIM_CONFLICT
         try (var restarted = new RuntimeWiring(Map.of(
                 "STORE_BACKEND", "mysql-v2",
-                "DATA_DIR", legacyDir.toString(),
+                "DATA_DIR", persistDir.toString(),
                 "PICKUP_SECRET", TEST_SECRET), null, null, null, sharedStore, null)) {
-            var adminLogin = restarted.identity.login("admin_176", "Admin#176StrongPass!");
-            var reviewerReg = restarted.identity.register("rev_http_176", "Reviewer#176Pass!");
-            var applicantReg = restarted.identity.register("app_http_176", "Applicant#176Pass!");
-
-            MockMvcApiDriver.ApiResponse grantRes = postCmd(
-                    restarted, adminLogin.token(), "platform.roles",
-                    new ScalarRequests.RoleChange(reviewerReg.userId(), Set.of("REVIEWER")));
-            assertEquals(200, grantRes.status(), bodyText(grantRes));
-
-            MockMvcApiDriver.ApiResponse evRes = postCmd(
-                    restarted, applicantReg.token(), "evidence.upload",
-                    new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));
-            assertEquals(200, evRes.status(), bodyText(evRes));
-            @SuppressWarnings("unchecked")
-            Map<String, Object> evBody = (Map<String, Object>) codec.parse(bodyText(evRes));
-            @SuppressWarnings("unchecked")
-            String qualId = ((Map<String, Object>) evBody.get("data")).get("id").toString();
-
-            MockMvcApiDriver.ApiResponse applyRes = postCmd(
-                    restarted, applicantReg.token(), "merchant.apply",
-                    new ScalarRequests.MerchantApply("三方冒名收款商行", qualId, Set.of("GENERAL")));
-            assertEquals(200, applyRes.status(), bodyText(applyRes));
-            @SuppressWarnings("unchecked")
-            Map<String, Object> applyBody = (Map<String, Object>) codec.parse(bodyText(applyRes));
-            @SuppressWarnings("unchecked")
-            String newMerchantId = ((Map<String, Object>) applyBody.get("data")).get("id").toString();
+            var applicant2 = restarted.identity.register("app2_http_176", "Applicant2#176Pass!");
+            String secondMerchantId = applyViaHttp(restarted, codec, applicant2.token(), "三方冒名收款商行");
 
             MockMvcApiDriver.ApiResponse reviewConflict = postCmd(
-                    restarted, reviewerReg.token(), "merchant.review",
-                    new Commands.MerchantReview(newMerchantId, true, "通过", "  DEMO-PAYEE-YIFULU-SELF  ", "MERCHANT"));
+                    restarted, reviewerToken, "merchant.review",
+                    new Commands.MerchantReview(
+                            secondMerchantId, true, "通过", "  DEMO-PAYEE-YIFULU-SELF  ", "MERCHANT"));
             assertEquals(409, reviewConflict.status(), bodyText(reviewConflict));
             assertTrue(bodyText(reviewConflict).contains("\"code\":\"UNIQUE_CLAIM_CONFLICT\""),
                     bodyText(reviewConflict));
             assertEquals(
                     MerchantState.APPLIED.name(),
-                    restarted.support.uow.readOnly(tx -> tx.get(Merchant.class, newMerchantId)).state());
+                    restarted.support.uow.readOnly(tx -> tx.get(Merchant.class, secondMerchantId)).state());
         }
     }
 
     @Test
-    void runtimeWiringStartsCleanlyWithLegacyDuplicatesAllowsUnrelatedAndBlocksConflictedPayee(@TempDir Path tempDir)
-            throws Exception {
-        Path dupDir = tempDir.resolve("legacy-dups");
-        Files.createDirectories(dupDir);
-        var codec = new RecordJsonCodec();
-        var security = new SecurityAdapter(TEST_SECRET);
-        var dupStore = new MemoryUnitOfWork();
-        seedLegacyMerchant(
-                dupStore, "mer_dup_self", "usr_dup_self", MerchantState.ACTIVE,
-                "demo-payee-yifulu-self", SellerType.SELF_OPERATED);
-        seedLegacyMerchant(
-                dupStore, "mer_dup_third", "usr_dup_third", MerchantState.SUSPENDED,
-                "  DEMO-PAYEE-YIFULU-SELF  ", SellerType.MERCHANT);
-
-        var startupLog = new RecordingDiagnosticLog();
-        try (var rt = new RuntimeWiring(
-                Map.of(
-                        "STORE_BACKEND", "mysql-v2",
-                        "DATA_DIR", dupDir.toString(),
-                        "PICKUP_SECRET", TEST_SECRET,
-                        "BOOTSTRAP_ADMIN_LOGIN", "admin_dup_176",
-                        "BOOTSTRAP_ADMIN_PASSWORD", "Admin#Dup176Strong!"),
-                null,
-                null,
-                startupLog,
-                dupStore,
-                null)) {
-            String expectedKey = payeeKey(security, "demo-payee-yifulu-self");
-            assertEquals(
-                    Optional.of("!ambiguous"),
-                    rt.support.uow.readOnly(
-                            tx -> tx.claimOwner("merchantPayee", expectedKey)));
-            List<LogEntry> dupWarnings = startupLog.warningsFor("merchant.payee_backfill.duplicate_detected");
-            assertEquals(1, dupWarnings.size());
-            assertEquals(expectedKey, dupWarnings.get(0).fields().get("claimKey"));
-            assertEquals(List.of("mer_dup_self", "mer_dup_third"), dupWarnings.get(0).fields().get("merchantIds"));
-            assertFalse(dupWarnings.toString().toLowerCase(Locale.ROOT).contains("demo-payee-yifulu-self"));
-
-            var adminLogin = rt.identity.login("admin_dup_176", "Admin#Dup176Strong!");
-            var reviewerReg = rt.identity.register("rev_dup_176", "Reviewer#Dup176!");
-            var app1Reg = rt.identity.register("app1_dup_176", "Applicant1#Dup176!");
-            var app2Reg = rt.identity.register("app2_dup_176", "Applicant2#Dup176!");
-
-            assertEquals(200, postCmd(rt, adminLogin.token(), "platform.roles",
-                    new ScalarRequests.RoleChange(reviewerReg.userId(), Set.of("REVIEWER"))).status());
-
-            String m1Id = applyViaHttp(rt, codec, app1Reg.token(), "独立合规商行");
-            MockMvcApiDriver.ApiResponse okRes = postCmd(rt, reviewerReg.token(), "merchant.review",
-                    new Commands.MerchantReview(m1Id, true, "通过", "independent-payee-176", "MERCHANT"));
-            assertEquals(200, okRes.status(), bodyText(okRes));
-
-            String m2Id = applyViaHttp(rt, codec, app2Reg.token(), "冒充冲突收款户商行");
-            MockMvcApiDriver.ApiResponse conflictRes = postCmd(rt, reviewerReg.token(), "merchant.review",
-                    new Commands.MerchantReview(m2Id, true, "通过", "demo-payee-yifulu-self", "MERCHANT"));
-            assertEquals(409, conflictRes.status(), bodyText(conflictRes));
-            assertTrue(bodyText(conflictRes).contains("\"code\":\"UNIQUE_CLAIM_CONFLICT\""), bodyText(conflictRes));
-        }
-    }
-
-    @Test
-    void steadyStateReviewAndRestartBackfillRunInConstantTimeWithZeroMerchantTableScans() {
+    void reviewMerchantRunsInConstantTimeWithZeroMerchantTableScans() {
         var merchantQueries = new AtomicInteger();
         var writeTransactions = new AtomicInteger();
         try (var raw = new MemoryUnitOfWork()) {
             var countingUow = new CountingMerchantQueryUnitOfWork(raw, merchantQueries, writeTransactions);
-            for (int i = 0; i < 205; i++) {
-                seedLegacyMerchant(
-                        raw,
-                        String.format("mer_perf_%03d", i),
-                        "usr_perf_" + i,
-                        i % 2 == 0 ? MerchantState.ACTIVE : MerchantState.SUSPENDED,
-                        "perf-payee-" + i,
-                        SellerType.MERCHANT);
-            }
             var h = harness(countingUow, true);
             var m1 = applyNewMerchant(countingUow, h, APPLICANT_A, "稳态测试商家1");
             var m2 = applyNewMerchant(countingUow, h, APPLICANT_B, "稳态测试商家2");
 
-            // 首次审批触发一次性主键分页回填（205 存量 + 2 待审 = 207 条 -> 2 次 200 页查询）
             merchantQueries.set(0);
             h.merchantCases().reviewMerchant(
                     REVIEWER,
                     "rev_perf_1_" + UUID.randomUUID(),
                     new Commands.MerchantReview(m1.id(), true, "通过", "steady-payee-1", "MERCHANT"));
-            assertEquals(2, merchantQueries.get(), "One-time backfill should scan exactly ceil(207/200) = 2 PK pages");
-
-            // 稳态后续审批：O(1) 单次索引标记查询，零 Merchant 表扫描
-            merchantQueries.set(0);
             h.merchantCases().reviewMerchant(
                     REVIEWER,
                     "rev_perf_2_" + UUID.randomUUID(),
                     new Commands.MerchantReview(m2.id(), true, "通过", "steady-payee-2", "FACTORY"));
             assertEquals(0, merchantQueries.get(),
-                    "Steady-state reviewMerchant must perform zero Merchant table scans");
-
-            // 稳态重启执行 backfillLegacyPayeeClaims：零 Merchant 表扫描且零写事务
-            merchantQueries.set(0);
-            writeTransactions.set(0);
-            h.merchantCases().backfillLegacyPayeeClaims();
-            assertEquals(0, merchantQueries.get(), "Steady-state startup backfill must perform zero Merchant scans");
-            assertEquals(0, writeTransactions.get(), "Steady-state startup backfill must open zero write transactions");
+                    "reviewMerchant must enforce payee uniqueness in O(1) with zero Merchant table scans");
         }
     }
 
@@ -637,68 +326,6 @@ class MerchantPayeeBackfillTest {
     }
 
     @Test
-    void backfillReportAndOnDemandInspectionIdentifyCollidingMerchantsWithoutExposingRawPayeePii() {
-        try (var uow = new MemoryUnitOfWork()) {
-            seedLegacyMerchant(
-                    uow, "mer_clean_active", "usr_clean_1", MerchantState.ACTIVE,
-                    "clean-secret-payee-01", SellerType.SELF_OPERATED);
-            seedLegacyMerchant(
-                    uow, "mer_clean_suspended", "usr_clean_2", MerchantState.SUSPENDED,
-                    "clean-secret-payee-02", SellerType.MERCHANT);
-            // 故意乱序写入两家占户态重复商家，以及两家非占户态（APPLIED / REJECTED）同收款户记录
-            seedLegacyMerchant(
-                    uow, "mer_dup_z", "usr_dup_z", MerchantState.ACTIVE,
-                    "raw-pii-dup-account-7788", SellerType.MERCHANT);
-            seedLegacyMerchant(
-                    uow, "mer_dup_a", "usr_dup_a", MerchantState.SUSPENDED,
-                    "  RAW-PII-DUP-ACCOUNT-7788  ", SellerType.FACTORY);
-            seedLegacyMerchant(
-                    uow, "mer_ignored_applied", "usr_ign_app", MerchantState.APPLIED,
-                    "raw-pii-dup-account-7788", SellerType.MERCHANT);
-            seedLegacyMerchant(
-                    uow, "mer_ignored_rejected", "usr_ign_rej", MerchantState.REJECTED,
-                    "raw-pii-dup-account-7788", SellerType.MERCHANT);
-
-            var h = harness(uow, true);
-            String dupKey = payeeKey(h.security(), "raw-pii-dup-account-7788");
-
-            // 回填前只读巡检即可精确识别冲突商家列表（升序且排除 APPLIED / REJECTED）
-            assertEquals(
-                    Map.of(dupKey, List.of("mer_dup_a", "mer_dup_z")),
-                    h.merchantCases().inspectDuplicatePayeeGroups());
-
-            PayeeBackfillReport report = h.merchantCases().backfillLegacyPayeeClaims();
-            assertEquals(2, report.backfilledClaims());
-            assertEquals(1, report.quarantinedConflicts());
-            assertEquals(Map.of(dupKey, List.of("mer_dup_a", "mer_dup_z")), report.duplicateMerchantGroups());
-            assertThrows(
-                    UnsupportedOperationException.class,
-                    () -> report.duplicateMerchantGroups().put("tamper", List.of("m1", "m2")));
-            assertThrows(
-                    UnsupportedOperationException.class,
-                    () -> report.duplicateMerchantGroups().get(dupKey).add("tamper"));
-
-            // 结构化告警日志只含 SHA-256 claimKey 与升序 merchantIds，绝不泄露明文收款户 PII
-            List<LogEntry> warnings = h.log().warningsFor("merchant.payee_backfill.duplicate_detected");
-            assertEquals(1, warnings.size());
-            assertEquals(dupKey, warnings.get(0).fields().get("claimKey"));
-            assertEquals(List.of("mer_dup_a", "mer_dup_z"), warnings.get(0).fields().get("merchantIds"));
-            for (LogEntry entry : h.log().allEntries()) {
-                assertFalse(entry.toString().toLowerCase(Locale.ROOT).contains("raw-pii-dup-account-7788"));
-            }
-
-            // 重复调用 backfillLegacyPayeeClaims 为 O(1) 空报告，不重复刷告警
-            assertEquals(PayeeBackfillReport.EMPTY, h.merchantCases().backfillLegacyPayeeClaims());
-            assertEquals(1, h.log().warningsFor("merchant.payee_backfill.duplicate_detected").size());
-
-            // 即使 merchantPayeeArchive:merchants-v1 已标记完成，按需只读巡检仍可定位存量冲突商家
-            assertEquals(
-                    Map.of(dupKey, List.of("mer_dup_a", "mer_dup_z")),
-                    h.merchantCases().inspectDuplicatePayeeGroups());
-        }
-    }
-
-    @Test
     void concurrentReviewMerchantContentionAllowsSingleWinnerAndRollsBackLoserCleanly() throws Exception {
         try (var uow = new MemoryUnitOfWork()) {
             var h = harness(uow, true);
@@ -707,9 +334,10 @@ class MerchantPayeeBackfillTest {
             uow.transact(tx -> {
                 seedUserIfAbsent(tx, reviewerOne.userId(), Set.of("REVIEWER"));
                 seedUserIfAbsent(tx, reviewerTwo.userId(), Set.of("REVIEWER"));
+                h.authorization().replacePresetRoles(tx, reviewerOne.userId(), "PLATFORM", "", Set.of("REVIEWER"));
+                h.authorization().replacePresetRoles(tx, reviewerTwo.userId(), "PLATFORM", "", Set.of("REVIEWER"));
                 return null;
             });
-            h.authorization().migrateLegacyRoles();
 
             ExecutorService pool = Executors.newFixedThreadPool(2);
             try {
@@ -798,113 +426,6 @@ class MerchantPayeeBackfillTest {
             } finally {
                 pool.shutdownNow();
             }
-        }
-    }
-
-    @Test
-    void concurrentReviewMerchantRacingAgainstBackfillSerializesViaArchiveMarkerWithZeroLostLegacyClaims()
-            throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            // 1) 独立新收款户首次审批 vs 启动回填并发竞态：零丢失历史 claim、零重复冲突告警
-            try (var uow = new MemoryUnitOfWork()) {
-                seedLegacyMerchant(
-                        uow, "mer_bf_race_1", "usr_bf_1", MerchantState.ACTIVE, "bf-race-payee-1",
-                        SellerType.SELF_OPERATED);
-                seedLegacyMerchant(
-                        uow, "mer_bf_race_2", "usr_bf_2", MerchantState.SUSPENDED, "bf-race-payee-2",
-                        SellerType.MERCHANT);
-                seedLegacyMerchant(
-                        uow, "mer_bf_dup_1", "usr_bf_d1", MerchantState.ACTIVE, "bf-race-dup",
-                        SellerType.MERCHANT);
-                seedLegacyMerchant(
-                        uow, "mer_bf_dup_2", "usr_bf_d2", MerchantState.SUSPENDED, " BF-RACE-DUP ",
-                        SellerType.FACTORY);
-
-                var h = harness(uow, true);
-                Merchant candidateOk = applyNewMerchant(uow, h, APPLICANT_A, "并发回填期间合规商家");
-
-                var barrier = new CyclicBarrier(2);
-                Future<PayeeBackfillReport> backfillFuture = pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    return h.merchantCases().backfillLegacyPayeeClaims();
-                });
-                Future<Merchant> reviewFuture = pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    return h.merchantCases().reviewMerchant(
-                            REVIEWER,
-                            "idem_bf_race_ok_" + UUID.randomUUID(),
-                            new Commands.MerchantReview(
-                                    candidateOk.id(), true, "通过", "bf-race-new-payee", "MERCHANT"));
-                });
-
-                backfillFuture.get(5, TimeUnit.SECONDS);
-                Merchant approved = reviewFuture.get(5, TimeUnit.SECONDS);
-                assertEquals(MerchantState.ACTIVE.name(), approved.state());
-
-                assertEquals(
-                        Optional.of("merchants-v1"),
-                        uow.readOnly(tx -> tx.claimOwner("merchantPayeeArchive", "merchants-v1")));
-                assertEquals(
-                        Optional.of("mer_bf_race_1"),
-                        uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "bf-race-payee-1"))));
-                assertEquals(
-                        Optional.of("mer_bf_race_2"),
-                        uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "bf-race-payee-2"))));
-                assertEquals(
-                        Optional.of("!ambiguous"),
-                        uow.readOnly(tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "bf-race-dup"))));
-                assertEquals(
-                        Optional.of(candidateOk.id()),
-                        uow.readOnly(
-                                tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "bf-race-new-payee"))));
-                assertEquals(
-                        1,
-                        h.log().warningsFor("merchant.payee_backfill.duplicate_detected").size(),
-                        "Duplicate group must emit structured warning exactly once under race");
-            }
-
-            // 2) 撞击存量收款户的首次审批 vs 启动回填并发竞态：回填成功、冲突审批确定性 409 回滚
-            try (var uow = new MemoryUnitOfWork()) {
-                seedLegacyMerchant(
-                        uow, "mer_bf_protected", "usr_bf_prot", MerchantState.ACTIVE,
-                        "legacy-protected-race-payee", SellerType.SELF_OPERATED);
-                var h = harness(uow, true);
-                Merchant intruder = applyNewMerchant(uow, h, APPLICANT_B, "并发抢占存量收款户商家");
-
-                var barrier = new CyclicBarrier(2);
-                Future<PayeeBackfillReport> backfillFuture = pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    return h.merchantCases().backfillLegacyPayeeClaims();
-                });
-                Future<BusinessException> reviewConflictFuture = pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    return assertThrows(
-                            BusinessException.class,
-                            () -> h.merchantCases().reviewMerchant(
-                                    REVIEWER,
-                                    "idem_bf_race_conflict_" + UUID.randomUUID(),
-                                    new Commands.MerchantReview(
-                                            intruder.id(),
-                                            true,
-                                            "通过",
-                                            "  LEGACY-PROTECTED-RACE-PAYEE  ",
-                                            "MERCHANT")));
-                });
-
-                backfillFuture.get(5, TimeUnit.SECONDS);
-                BusinessException ex = reviewConflictFuture.get(5, TimeUnit.SECONDS);
-                assertEquals(Optional.of(CommonErrorCode.UNIQUE_CLAIM_CONFLICT), ex.errorCode());
-                assertEquals(
-                        Optional.of("mer_bf_protected"),
-                        uow.readOnly(tx -> tx.claimOwner(
-                                "merchantPayee", payeeKey(h.security(), "legacy-protected-race-payee"))));
-                assertEquals(MerchantState.APPLIED.name(),
-                        uow.readOnly(tx -> tx.get(Merchant.class, intruder.id())).state());
-                assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, intruder.id())).isEmpty());
-            }
-        } finally {
-            pool.shutdownNow();
         }
     }
 

@@ -282,7 +282,7 @@ final class AfterSalesRefundFlow {
                 AfterSalesState.REFUNDED,
                 externalReference);
         tx.save(afterSalesCase.refunded(entry)
-                .withSettlementFacts(null, plan.fulfillment().unshippedByLine()),
+                .withSettledUnshipped(plan.fulfillment().unshippedByLine()),
                 afterSalesCase.version());
         return updatedOrder;
     }
@@ -295,7 +295,7 @@ final class AfterSalesRefundFlow {
             return AfterSalesSettlementPlan.empty();
         }
         AfterSalesCase.RefundTarget target = afterSalesCase.refundTarget();
-        require(target != null, AfterSalesErrorCode.HISTORICAL_REFUND_TARGET_UNRESOLVED);
+        require(target != null, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return resolveReservedRefundOnlyPlan(tx, order, afterSalesCase, target);
     }
 

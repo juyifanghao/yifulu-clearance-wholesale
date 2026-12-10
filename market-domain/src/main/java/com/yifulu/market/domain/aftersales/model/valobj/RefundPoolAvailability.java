@@ -18,7 +18,6 @@ public record RefundPoolAvailability(String orderId, Map<String, LinePool> lines
             int preReceiptAutoAvailable,
             boolean requiresPoolSelection,
             boolean requiresShipmentSelection,
-            boolean preReceiptHistoricalBlocked,
             String blockedCode) {
         public LinePool {
             inTransitByShipment = Map.copyOf(inTransitByShipment);

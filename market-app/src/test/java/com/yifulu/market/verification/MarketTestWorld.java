@@ -225,7 +225,6 @@ public final class MarketTestWorld implements AutoCloseable {
             }
             return null;
         });
-        authorization.migrateLegacyRoles();
         var existing = db.transact(tx -> tx.query(Merchant.class, CaseSupport.owned(SELLER.userId())));
         if (existing.isEmpty()) {
             var e = proof(SELLER, "QUALIFICATION");

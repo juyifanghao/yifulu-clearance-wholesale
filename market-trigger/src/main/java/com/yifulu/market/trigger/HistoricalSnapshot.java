@@ -8,7 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** HTTP projections of frozen JSON documents. Route context selects the producer's shape. */
+/**
+ * 交易下单商品披露快照与审核记录快照的 HTTP 白名单投影器（按路由语境严格裁剪敏感成本与隐私字段）。
+ * 仅承担真实业务冻结快照的读投影与脱敏，不包含旧版历史数据结构兼容升版逻辑。
+ */
 final class HistoricalSnapshot {
     private HistoricalSnapshot() {
     }

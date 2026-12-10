@@ -146,9 +146,6 @@ export const mapProduct = (
       : typeof inventory?.replenishable === "boolean"
         ? inventory.replenishable
         : mode !== "clearance",
-    frozenLegacyRestockQuota: stockRestricted
-      ? undefined
-      : Number(inventory?.frozenLegacyRestockQuota ?? 0),
     refundRestockQuota: stockRestricted
       ? undefined
       : Number(inventory?.refundRestockQuota ?? 0),
@@ -222,6 +219,5 @@ export const mapProduct = (
       ? clearanceState.effectiveState
       : statusOf(text(listing.state)),
     reason: text(listing.reviewReason, "") || undefined,
-    conditionReviewRequired: listing._conditionReviewRequired === true,
   };
 };

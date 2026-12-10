@@ -124,12 +124,6 @@ public final class MyBatisInventoryItemRelationalRepository implements Inventory
         Objects.requireNonNull(item, "item");
         Checks.text(item.id(), "INVENTORY_ID", 80);
         Checks.text(item.merchantId(), "MERCHANT_ID", 80);
-        // 严禁任何历史盘点或冻结返仓配额进入 V2 关系型库存表。
-        BusinessException.require(
-                item.frozenLegacyRestockQuota() == 0
-                        && !item.legacySnapshot()
-                        && item.legacyStocktake() == null,
-                InventoryErrorCode.INVENTORY_INVARIANT);
         BusinessException.require(
                 item.onHand() >= 0
                         && item.reserved() >= 0

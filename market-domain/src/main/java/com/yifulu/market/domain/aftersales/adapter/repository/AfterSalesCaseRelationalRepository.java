@@ -11,8 +11,7 @@ import java.util.Optional;
  * 售后工单（{@link AfterSalesCase}）关系型仓储端口。
  *
  * <p>维护 {@code after_sales_case} 主表与 {@code after_sales_line}、{@code after_sales_evidence}、
- * {@code after_sales_timeline} 三张子表原子一致性；补齐 {@code GAP-AFTERSALES-01} 严格超时扫描能力，
- * 并彻底拒绝写入 {@code legacyRestockSource} 等历史兼容包袱字段。
+ * {@code after_sales_timeline} 三张子表原子一致性，补齐 {@code GAP-AFTERSALES-01} 严格超时扫描能力。
  */
 public interface AfterSalesCaseRelationalRepository {
 
@@ -55,10 +54,10 @@ public interface AfterSalesCaseRelationalRepository {
      */
     List<AfterSalesCase> listDueForTimeout(AfterSalesState state, Instant now, int limit);
 
-    /** 写入新售后工单及其三张子表（拒绝 {@code legacyRestockSource} 等历史包袱字段）。 */
+    /** 写入新售后工单及其三张子表。 */
     void insert(AfterSalesCase afterSalesCase);
 
-    /** 基于显式预期版本号执行乐观锁更新，并同事务同步三张子表（拒绝历史包袱字段）。 */
+    /** 基于显式预期版本号执行乐观锁更新，并同事务同步三张子表。 */
     void updateWithOptimisticLock(AfterSalesCase afterSalesCase, long expectedVersion);
 
     /** 基于 {@code (createdAt DESC, id DESC)} 复合游标的稳定分页结果。 */

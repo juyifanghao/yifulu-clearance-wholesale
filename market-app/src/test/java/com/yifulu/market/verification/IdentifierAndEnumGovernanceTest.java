@@ -13,8 +13,6 @@ import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
-import com.yifulu.market.domain.inventory.model.valobj.LegacyOriginalUnitDisposition;
-import com.yifulu.market.domain.inventory.model.valobj.LegacyUnitDisposition;
 import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
@@ -77,8 +75,6 @@ class IdentifierAndEnumGovernanceTest {
                 RefundOrderState.REQUESTED,
                 AfterSalesReturnDisposition.ACCEPT_RETURN,
                 RefundSourcePool.PRE_RECEIPT,
-                LegacyUnitDisposition.REFUND_CREDIT,
-                LegacyOriginalUnitDisposition.ORIGINAL_UNSOLD,
                 MixedThresholdType.QUANTITY,
                 StatementEntryType.SUMMARY);
         for (CodedEnum sample : codedSamples) {
@@ -94,20 +90,6 @@ class IdentifierAndEnumGovernanceTest {
                     () -> RefundSourcePool.parseNullable(invalidPool));
             assertSame(AfterSalesErrorCode.INVALID_REFUND_POOL, badPool.errorCode().orElseThrow());
         }
-
-        assertSame(LegacyUnitDisposition.REFUND_CREDIT, LegacyUnitDisposition.tryParse("REFUND_CREDIT").orElseThrow());
-        assertSame(LegacyUnitDisposition.PREVIOUSLY_BOOKED,
-                LegacyUnitDisposition.tryParse("PREVIOUSLY_BOOKED").orElseThrow());
-        assertSame(LegacyUnitDisposition.NEW_RETURN, LegacyUnitDisposition.tryParse("NEW_RETURN").orElseThrow());
-        assertTrue(LegacyUnitDisposition.tryParse(null).isEmpty());
-        assertTrue(LegacyUnitDisposition.tryParse("UNKNOWN").isEmpty());
-
-        assertSame(LegacyOriginalUnitDisposition.ORIGINAL_UNSOLD,
-                LegacyOriginalUnitDisposition.tryParse("ORIGINAL_UNSOLD").orElseThrow());
-        assertSame(LegacyOriginalUnitDisposition.SOURCE_UNRESOLVED,
-                LegacyOriginalUnitDisposition.tryParse("SOURCE_UNRESOLVED").orElseThrow());
-        assertTrue(LegacyOriginalUnitDisposition.tryParse(null).isEmpty());
-        assertTrue(LegacyOriginalUnitDisposition.tryParse("UNKNOWN").isEmpty());
 
         assertTrue(PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT.isPersistenceContention());
         assertFalse(PersistenceErrorCode.INVALID_AGGREGATE_VERSION.isPersistenceContention());
@@ -182,8 +164,8 @@ class IdentifierAndEnumGovernanceTest {
                 assertThrows(IllegalStateException.class, cmd::requireHttpName);
             }
         }
-        assertEquals(83, receiptActions.size());
-        assertEquals(81, httpNames.size());
+        assertEquals(80, receiptActions.size());
+        assertEquals(78, httpNames.size());
 
         Set<String> eventCodes = new HashSet<>();
         for (OutboxEventType ev : OutboxEventType.values()) {
@@ -200,7 +182,7 @@ class IdentifierAndEnumGovernanceTest {
         Path repoRoot = resolveRepoRoot();
         List<String> rawViolations = new ArrayList<>();
         var controllerCommands = CommandEndpointMetadata.allCommands();
-        assertEquals(80, controllerCommands.size(), "Native command controllers must expose 80 commands");
+        assertEquals(77, controllerCommands.size(), "Native command controllers must expose 77 commands");
         for (var entry : controllerCommands) {
             if (CommandId.findByHttpName(entry.name()).isEmpty()) {
                 rawViolations.add("Native controller @CommandEndpoint unregistered in CommandId: " + entry.name());

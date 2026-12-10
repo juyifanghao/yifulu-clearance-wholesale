@@ -113,11 +113,6 @@ export function resolveAfterSalesLineCap(
     return make(postAvail, postReceiptCaption(received, postOcc, postAvail));
   }
   if (refundTarget === "PRE_RECEIPT") {
-    if (pool.preReceiptHistoricalBlocked) {
-      return make(0, "在途包裹待核实 · 最多可退 0", {
-        blockedCode: "HISTORICAL_SHIPMENT_REVIEW_REQUIRED",
-      });
-    }
     return make(
       preAuto,
       pool.requiresShipmentSelection
@@ -151,11 +146,6 @@ export function resolveAfterSalesLineCap(
       postAvail,
       postOcc > 0 ? postReceiptCaption(received, postOcc, postAvail) : `最多可退 ${postAvail}`,
     );
-  }
-  if (pool.preReceiptHistoricalBlocked) {
-    return make(0, "在途包裹待核实 · 最多可退 0", {
-      blockedCode: "HISTORICAL_SHIPMENT_REVIEW_REQUIRED",
-    });
   }
   const caption = pool.requiresShipmentSelection
     ? preAuto > 0

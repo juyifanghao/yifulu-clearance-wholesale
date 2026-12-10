@@ -44,14 +44,14 @@ import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
- * Maven 驱动的 springdoc-openapi 实时 {@code /v3/api-docs} 扫描、117 路径契约校验与导出入口。
+ * Maven 驱动的 springdoc-openapi 实时 {@code /v3/api-docs} 扫描、114 路径契约校验与导出入口。
  *
  * <ul>
  *   <li>导出到仓库正式目录：
  *       {@code mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test}</li>
  *   <li>导出到指定目录：
  *       {@code mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true -Dmarket.export.openapi.dir=/tmp/out test}</li>
- *   <li>常规 {@code mvn test} 默认校验实时 {@code GET /v3/api-docs} 117 条路径与已提交的
+ *   <li>常规 {@code mvn test} 默认校验实时 {@code GET /v3/api-docs} 114 条路径与已提交的
  *       {@code docs/api/openapi.json}、{@code docs/api/command-registry.json} 零漂移，不修改工作区文件。</li>
  * </ul>
  */
@@ -172,7 +172,7 @@ class OpenApiExportRunnerTest {
         verifyLiveOpenApiContract(apiNode);
 
         Map<String, Object> commandRegistry = buildCommandRegistry(apiNode);
-        assertEquals(80, commandRegistry.size(), "command-registry.json 必须包含全部 80 条写命令");
+        assertEquals(77, commandRegistry.size(), "command-registry.json 必须包含全部 77 条写命令");
 
         Object canonicalApiObj = CANONICAL_MAPPER.treeToValue(apiNode, Object.class);
         String exportedApi = CANONICAL_MAPPER.writeValueAsString(canonicalApiObj) + "\n";
@@ -235,18 +235,18 @@ class OpenApiExportRunnerTest {
                     "命令端点必须在 CommandId 注册: " + cmd.name());
             expectedCommandPaths.add("/api/commands/" + cmd.name());
         }
-        assertEquals(80, expectedCommandPaths.size(), "9 个原生命令控制器必须注册 80 条写命令");
+        assertEquals(77, expectedCommandPaths.size(), "9 个原生命令控制器必须注册 77 条写命令");
         assertEquals(37, DEDICATED_API_PATHS.size(), "专用路由基线必须为 37 条");
 
         Set<String> expectedAllPaths = new LinkedHashSet<>(expectedCommandPaths);
         expectedAllPaths.addAll(DEDICATED_API_PATHS);
-        assertEquals(117, expectedAllPaths.size(), "总路径基线必须为 117 条");
-        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 80 命令 + 37 专用 = 117 条路径完全一致");
+        assertEquals(114, expectedAllPaths.size(), "总路径基线必须为 114 条");
+        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 77 命令 + 37 专用 = 114 条路径完全一致");
 
         Set<String> commandEndpointPaths = resolveCommandEndpointPaths();
-        assertEquals(82, commandEndpointPaths.size(), "必须识别全部 82 条 @CommandEndpoint 端点");
+        assertEquals(79, commandEndpointPaths.size(), "必须识别全部 79 条 @CommandEndpoint 端点");
         assertTrue(commandEndpointPaths.containsAll(expectedCommandPaths),
-                "Spring MVC RequestMappingHandlerMapping 必须覆盖全部 80 条 /api/commands/* 端点");
+                "Spring MVC RequestMappingHandlerMapping 必须覆盖全部 77 条 /api/commands/* 端点");
 
         Iterator<Map.Entry<String, JsonNode>> pathIt = pathsNode.fields();
         while (pathIt.hasNext()) {

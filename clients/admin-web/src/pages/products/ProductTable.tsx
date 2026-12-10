@@ -243,15 +243,9 @@ export function ProductTable({
                         ? "当前账号无对应板块商品审核权限"
                         : undefined
                   }
-                  onClick={() =>
-                    product.conditionReviewRequired
-                      ? onOpenDetail(product.id)
-                      : onStatus(product, "PUBLISHED")
-                  }
+                  onClick={() => onStatus(product, "PUBLISHED")}
                 >
-                  {product.conditionReviewRequired
-                    ? "核实找回件成色"
-                    : "通过"}
+                  通过
                 </Button>
                 <Button
                   type="link"

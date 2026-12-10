@@ -35,7 +35,6 @@ export interface PriceTier {
 }
 
 export interface Product {
-  conditionReviewRequired?: boolean;
   id: string;
   /** Listing aggregate id used by moderation commands. */
   listingId?: string;
@@ -64,7 +63,6 @@ export interface Product {
   stockRestricted?: boolean;
   replenishable?: boolean;
   refundRestockQuota?: number;
-  frozenLegacyRestockQuota?: number;
   sold: number;
   updatedAt: string;
   cover: string;

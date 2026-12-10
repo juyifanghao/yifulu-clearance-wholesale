@@ -176,7 +176,7 @@ final class RelationalBatchConverters {
                 row.id(), row.version(), row.ownerId(), row.merchantId(), row.orderId(), row.type(),
                 allocation, row.reason(), evidences, row.state(), row.decisionReason(),
                 row.returnCarrier(), row.returnTracking(), toInstant(row.createdAt()),
-                toInstant(row.reviewDeadline()), timeline, target, false, null, Map.of(), settledUnshipped);
+                toInstant(row.reviewDeadline()), timeline, target, settledUnshipped);
     }
 
     static Shipment toShipment(FieldCryptoSupport crypto, ShipmentRow row, List<ShipmentLineRow> lineRows) {

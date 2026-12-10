@@ -1,26 +1,25 @@
 package com.yifulu.market.domain.aftersales.service;
 
-import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
-import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
-import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
-import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
-import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.RefundTarget;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
+import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.ErrorCode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import static com.yifulu.market.types.BusinessException.require;
 
+/** 订单各售后来源池（未发货、在途包裹、已签收）容量核算与预占策略。 */
 public final class RefundTargetPolicy {
     private RefundTargetPolicy() {
     }
@@ -31,11 +30,13 @@ public final class RefundTargetPolicy {
             int availablePost,
             int availableUnshipped,
             TreeMap<String, Integer> remainingByShipment,
-            boolean legacyUnresolved,
             boolean nonDivisibleInProgress) {}
 
-    private static ComputedLine computeLine(TradeOrder order, List<AfterSalesCase> active,
-            TransitRefundBalance historical, String lineId) {
+    private static ComputedLine computeLine(
+            TradeOrder order,
+            List<AfterSalesCase> active,
+            Map<String, Integer> inTransitRemaining,
+            String lineId) {
         var line = order.line(lineId);
         var budget = order.refundBudget();
         int heldQty = budget.heldQty().getOrDefault(lineId, 0);
@@ -46,78 +47,68 @@ public final class RefundTargetPolicy {
         int availablePost = received - budget.confirmedReceived(lineId)
                 - budget.frozenAt(lineId, RefundBudget.RECEIVED);
         int availableUnshipped = order.shippableQuantity(lineId);
-        var remainingByShipment = new TreeMap<>(historical.remainingByShipment());
-        remainingByShipment.replaceAll((id, capacity) -> Math.max(0, capacity - budget.frozenAt(lineId, id)));
-        if (historical.unassigned() > 0 && historical.soleShipmentId() != null)
-            remainingByShipment.computeIfPresent(historical.soleShipmentId(),
-                    (id, available) -> Math.max(0, available - historical.unassigned()));
+        var remainingByShipment = new TreeMap<String, Integer>();
+        if (inTransitRemaining != null) {
+            inTransitRemaining.forEach((id, capacity) -> remainingByShipment.put(
+                    id, Math.max(0, capacity - budget.frozenAt(lineId, id))));
+        }
         if (order.delivery().method() == DeliveryMethod.PICKUP) {
             availableUnshipped += remainingByShipment.values().stream().mapToInt(Integer::intValue).sum();
             remainingByShipment.clear();
         }
-        boolean legacyUnresolved = false;
         for (var other : active) {
             int held = other.allocation().quantities().getOrDefault(lineId, 0);
-            if (held == 0)
+            if (held == 0) {
                 continue;
+            }
             var target = other.refundTarget();
             if (target == null) {
-                if (!other.typeEnum().isReturnRefund()) {
-                    legacyUnresolved = true;
-                    continue;
-                }
                 availablePost -= held;
-            } else {
-                availablePost -= target.postReceipt().getOrDefault(lineId, 0);
-                availableUnshipped -= target.unshipped().getOrDefault(lineId, 0);
-                String bound = target.shipmentByLine().get(lineId);
-                if (bound != null)
-                    remainingByShipment.merge(bound, -target.inTransit().get(lineId), Integer::sum);
+                continue;
+            }
+            availablePost -= target.postReceipt().getOrDefault(lineId, 0);
+            availableUnshipped -= target.unshipped().getOrDefault(lineId, 0);
+            String bound = target.shipmentByLine().get(lineId);
+            if (bound != null) {
+                remainingByShipment.merge(bound, -target.inTransit().get(lineId), Integer::sum);
             }
         }
         remainingByShipment.values().removeIf(value -> value <= 0);
         return new ComputedLine(wholeRemaining, received, availablePost, availableUnshipped,
-                remainingByShipment, legacyUnresolved, nonDivisibleInProgress);
+                remainingByShipment, nonDivisibleInProgress);
     }
 
-    public static RefundPoolAvailability availability(TradeOrder order, List<AfterSalesCase> active,
-            Map<String, TransitRefundBalance> balances) {
+    public static RefundPoolAvailability availability(
+            TradeOrder order,
+            List<AfterSalesCase> active,
+            Map<String, Map<String, Integer>> inTransitByLine) {
         var lines = new LinkedHashMap<String, RefundPoolAvailability.LinePool>();
         for (var line : order.lines()) {
             String lineId = line.lineId();
-            var historical = balances.get(lineId);
-            var computed = computeLine(order, active, historical, lineId);
+            var computed = computeLine(order, active, inTransitByLine.getOrDefault(lineId, Map.of()), lineId);
             int wholeRemaining = computed.wholeRemaining();
-            String blockedCode = computed.legacyUnresolved()
-                    ? "HISTORICAL_REFUND_TARGET_UNRESOLVED"
-                    : computed.nonDivisibleInProgress()
-                            ? "NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS"
-                            : "";
+            String blockedCode = computed.nonDivisibleInProgress()
+                    ? "NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS"
+                    : "";
             boolean hardBlocked = !blockedCode.isEmpty();
             int rawPostAvailable = Math.min(wholeRemaining, Math.max(0, computed.availablePost()));
             int postAvailable = hardBlocked ? 0 : rawPostAvailable;
             int postOccupied = Math.max(0, computed.received() - rawPostAvailable);
-            boolean preReceiptHistoricalBlocked = historical.unassigned() > 0 && historical.soleShipmentId() == null;
-            var blockedShipments = preReceiptHistoricalBlocked
-                    ? historical.possibleCapacity().keySet()
-                    : Set.<String>of();
             var inTransit = new TreeMap<String, Integer>();
             if (!hardBlocked) {
                 computed.remainingByShipment().forEach((shipmentId, remaining) -> {
-                    if (!blockedShipments.contains(shipmentId)) {
-                        int capped = Math.min(wholeRemaining, remaining);
-                        if (capped > 0)
-                            inTransit.put(shipmentId, capped);
+                    int capped = Math.min(wholeRemaining, remaining);
+                    if (capped > 0) {
+                        inTransit.put(shipmentId, capped);
                     }
                 });
             }
-            int unshippedAvailable = hardBlocked || preReceiptHistoricalBlocked
+            int unshippedAvailable = hardBlocked
                     ? 0
                     : Math.min(wholeRemaining, Math.max(0, computed.availableUnshipped()));
-            boolean requiresShipmentSelection = !hardBlocked && !preReceiptHistoricalBlocked
-                    && computed.remainingByShipment().size() > 1;
+            boolean requiresShipmentSelection = !hardBlocked && computed.remainingByShipment().size() > 1;
             int preReceiptAutoAvailable;
-            if (hardBlocked || preReceiptHistoricalBlocked) {
+            if (hardBlocked) {
                 preReceiptAutoAvailable = 0;
             } else if (computed.remainingByShipment().size() == 1) {
                 int sole = computed.remainingByShipment().values().iterator().next();
@@ -137,15 +128,19 @@ public final class RefundTargetPolicy {
                     preReceiptAutoAvailable,
                     requiresPoolSelection,
                     requiresShipmentSelection,
-                    preReceiptHistoricalBlocked,
                     blockedCode));
         }
         return new RefundPoolAvailability(order.id(), lines);
     }
 
-    public static RefundTarget reserve(TradeOrder order, List<AfterSalesCase> active,
-            Map<String, TransitRefundBalance> balances,
-            Map<String, Integer> quantities, String type, String pool, String shipmentId) {
+    public static RefundTarget reserve(
+            TradeOrder order,
+            List<AfterSalesCase> active,
+            Map<String, Map<String, Integer>> inTransitByLine,
+            Map<String, Integer> quantities,
+            String type,
+            String pool,
+            String shipmentId) {
         boolean returned = AfterSalesType.RETURN_REFUND.name().equals(type);
         RefundSourcePool selectedPool = RefundSourcePool.parseNullable(pool);
         require(!returned || shipmentId == null && selectedPool != RefundSourcePool.PRE_RECEIPT,
@@ -161,9 +156,7 @@ public final class RefundTargetPolicy {
             String lineId = item.getKey();
             require(lineId != null, TradeErrorCode.INVALID_ORDER_LINE);
             int requested = Checks.qty(item.getValue());
-            var historical = balances.get(lineId);
-            var computed = computeLine(order, active, historical, lineId);
-            require(!computed.legacyUnresolved(), AfterSalesErrorCode.HISTORICAL_REFUND_TARGET_UNRESOLVED);
+            var computed = computeLine(order, active, inTransitByLine.getOrDefault(lineId, Map.of()), lineId);
             int availablePost = computed.availablePost();
             int availableUnshipped = computed.availableUnshipped();
             var remainingByShipment = computed.remainingByShipment();
@@ -179,13 +172,14 @@ public final class RefundTargetPolicy {
                 postReceipt.put(lineId, requested);
                 continue;
             }
-            historical.requireIdentifiable(shipmentId);
             int fromUnshipped = shipmentId == null ? Math.min(requested, Math.max(0, availableUnshipped)) : 0;
-            if (fromUnshipped > 0)
+            if (fromUnshipped > 0) {
                 unshipped.put(lineId, fromUnshipped);
+            }
             int fromTransit = requested - fromUnshipped;
-            if (fromTransit == 0)
+            if (fromTransit == 0) {
                 continue;
+            }
             require(shipmentId != null || remainingByShipment.size() <= 1,
                     AfterSalesErrorCode.REFUND_SHIPMENT_REQUIRED);
             String selected = shipmentId == null && !remainingByShipment.isEmpty()

@@ -129,7 +129,7 @@ public final class FulfillmentExplainGateSuite {
                     null, null, ts, ts.plusSeconds(600),
                     List.of(new AfterSalesCase.TimelineEntry(ts, uid, "BUYER", "OPENED", asState.name(), "init")),
                     new AfterSalesCase.RefundTarget(Map.of("ln_1", 1), Map.of(), Map.of(), Map.of()),
-                    false, null, Map.of(), Map.of()));
+                    Map.of()));
 
             String profileId = String.format(Locale.ROOT, "prof_exp_%03d", idx);
             String taxId = String.format(Locale.ROOT, "91330782MA2EXP%04d", idx);

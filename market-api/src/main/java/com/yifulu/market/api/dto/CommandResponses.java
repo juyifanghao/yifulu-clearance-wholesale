@@ -25,7 +25,7 @@ public final class CommandResponses {
             String returnTracking,
             Instant createdAt,
             Instant reviewDeadline,
-            List<TimelineEntry> timeline, boolean legacyRestockSource) implements HttpData {}
+            List<TimelineEntry> timeline) implements HttpData {}
 
     public record TimelineEntry(
             Instant occurredAt,
@@ -189,7 +189,7 @@ public final class CommandResponses {
             int reserved,
             int sold,
             boolean replenishable,
-            int refundRestockQuota, int frozenLegacyRestockQuota) implements HttpData {}
+            int refundRestockQuota) implements HttpData {}
 
     public record InvoiceProfile(
             String id,

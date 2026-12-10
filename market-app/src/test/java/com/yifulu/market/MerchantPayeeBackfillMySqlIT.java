@@ -1,7 +1,6 @@
 package com.yifulu.market;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,7 +15,6 @@ import com.yifulu.market.cases.CommandKernel;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.MerchantOnboardingCases;
-import com.yifulu.market.cases.MerchantOnboardingCases.PayeeBackfillReport;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -24,13 +22,11 @@ import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
-import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -50,7 +46,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -62,14 +57,13 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 /**
- * 真实 MySQL 存量商家收款户回填、历史重复账户识别与多连接并发审批集成测试
+ * 真实 MySQL 商家收款户唯一约束与多连接并发审批防重集成测试
  * （独立临时 *_test 库 + Flyway 全量迁移，测完自动 DROP）：
  * <ol>
- *   <li>直接落盘缺失 unique_claim 行的 ACTIVE / SUSPENDED 存量商家 -> backfillLegacyPayeeClaims() 幂等补齐唯一占位；</li>
- *   <li>跨商家重复存量收款户 -> duplicateMerchantGroups 精确输出碰撞商家 ID、记录脱敏告警日志、写入 !ambiguous，
- *       不拖垮无关商家准入，且继续以 UNIQUE_CLAIM_CONFLICT 拦截冲突收款户复用；</li>
- *   <li>HikariDataSource 多物理连接 + CyclicBarrier 并发执行 reviewMerchant 与首次回填竞态 ->
- *       仅 1 个连接胜出（ACTIVE），败方确定性返回 UNIQUE_CLAIM_CONFLICT 且零残余写入。</li>
+ *   <li>审批通过（ACTIVE）与后续暂停（SUSPENDED）商家均在 {@code unique_claim} 持久持有 {@code merchantPayee} 唯一占位，
+ *       拦截精确/大小写/空白变体复用且败方零脏写；</li>
+ *   <li>HikariDataSource 多物理连接 + CyclicBarrier 并发执行 {@code reviewMerchant} 争抢等价收款户 ->
+ *       仅 1 个连接胜出（ACTIVE），败方确定性返回 {@code UNIQUE_CLAIM_CONFLICT} 且零残余写入。</li>
  * </ol>
  */
 class MerchantPayeeBackfillMySqlIT {
@@ -82,241 +76,91 @@ class MerchantPayeeBackfillMySqlIT {
         void run(String ephemeralUrl, String user, String password, String suffix) throws Exception;
     }
 
-    private record LogEntry(String level, String event, Map<String, Object> fields) {}
-
-    private static final class RecordingDiagnosticLog implements DiagnosticLogPort {
-        private final List<LogEntry> entries = new CopyOnWriteArrayList<>();
-
-        @Override
-        public void info(String event, Map<String, Object> fields) {
-            entries.add(new LogEntry("INFO", event, fields == null ? Map.of() : Map.copyOf(fields)));
-        }
-
-        @Override
-        public void warn(String event, Map<String, Object> fields, Throwable error) {
-            entries.add(new LogEntry("WARN", event, fields == null ? Map.of() : Map.copyOf(fields)));
-        }
-
-        @Override
-        public void error(String event, Map<String, Object> fields, Throwable error) {
-            entries.add(new LogEntry("ERROR", event, fields == null ? Map.of() : Map.copyOf(fields)));
-        }
-
-        List<LogEntry> warningsFor(String event) {
-            return entries.stream()
-                    .filter(e -> "WARN".equals(e.level()) && event.equals(e.event()))
-                    .toList();
-        }
-
-        List<LogEntry> allEntries() {
-            return List.copyOf(entries);
-        }
-    }
-
     private record MySqlHarness(
             MerchantOnboardingCases merchantCases,
             AuthorizationCases authorization,
-            SecurityAdapter security,
-            RecordingDiagnosticLog log) {}
+            SecurityAdapter security) {}
 
     @Test
-    void mysqlBackfillsLegacyActiveAndSuspendedMerchantsWithoutUniqueClaimIdempotently() throws Exception {
+    void mysqlEnforcesPayeeUniquenessAcrossActiveAndSuspendedStatesWithZeroDirtyWrite() throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
             var codec = new RecordJsonCodec();
             Actor reviewer = new Actor("usr_mysql_rev_" + suffix);
-            Actor applicant = new Actor("usr_mysql_app_" + suffix);
+            Actor appFirst = new Actor("usr_mysql_app1_" + suffix);
+            Actor appSecond = new Actor("usr_mysql_app2_" + suffix);
+            Actor appThird = new Actor("usr_mysql_app3_" + suffix);
 
             try (var pool = pool(url, user, password, 4);
                     var uow = RelationalEngineFactory.createUnitOfWork(pool, v2Env())) {
-                seedLegacyMerchant(
-                        uow, "mer_sql_active", "usr_sql_act", MerchantState.ACTIVE,
-                        "mysql-legacy-active-acct", SellerType.SELF_OPERATED);
-                seedLegacyMerchant(
-                        uow, "mer_sql_suspended", "usr_sql_sus", MerchantState.SUSPENDED,
-                        "  mysql-legacy-suspended-acct  ", SellerType.MERCHANT);
-                seedLegacyMerchant(
-                        uow, "mer_sql_rejected", "usr_sql_rej", MerchantState.REJECTED,
-                        "mysql-free-rejected-acct", SellerType.MERCHANT);
-                seedLegacyMerchant(
-                        uow, "mer_sql_applied", "usr_sql_app", MerchantState.APPLIED,
-                        "mysql-free-applied-acct", SellerType.MERCHANT);
+                var h = harness(uow, codec, List.of(reviewer), List.of(appFirst, appSecond, appThird));
 
-                var h = harness(uow, codec, List.of(reviewer), List.of(applicant));
-                assertEquals(0, countPayeeClaimsInSql(url, user, password));
-
-                PayeeBackfillReport first = h.merchantCases().backfillLegacyPayeeClaims();
-                assertEquals(2, first.backfilledClaims());
-                assertEquals(0, first.quarantinedConflicts());
-                assertEquals(Map.of(), first.duplicateMerchantGroups());
-                assertEquals(0, h.log().warningsFor("merchant.payee_backfill.duplicate_detected").size());
-
+                Merchant first = applyNewMerchant(uow, h, appFirst, "MySQL首发自营商行");
+                Merchant approved = h.merchantCases().reviewMerchant(
+                        reviewer,
+                        "idem_sql_first_" + UUID.randomUUID(),
+                        new Commands.MerchantReview(
+                                first.id(), true, "通过", "  mysql-active-acct-01  ", "SELF_OPERATED"));
+                assertEquals(MerchantState.ACTIVE.name(), approved.state());
                 assertEquals(
-                        Optional.of("merchants-v1"),
-                        queryUniqueClaimInSql(url, user, password, "merchantPayeeArchive", "merchants-v1"));
-                assertEquals(
-                        Optional.of("mer_sql_active"),
+                        Optional.of(first.id()),
                         queryUniqueClaimInSql(
                                 url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-legacy-active-acct")));
-                assertEquals(
-                        Optional.of("mer_sql_suspended"),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-legacy-suspended-acct")));
-                assertEquals(
-                        Optional.empty(),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-free-rejected-acct")));
+                                payeeKey(h.security(), "mysql-active-acct-01")));
 
-                // 二次幂等调用零新增、空报告
-                assertEquals(PayeeBackfillReport.EMPTY, h.merchantCases().backfillLegacyPayeeClaims());
+                // 暂停该商家后，收款户唯一占位仍阻止大小写与空白变体复用
+                h.merchantCases().suspendMerchant(
+                        reviewer,
+                        "idem_sql_sus_" + UUID.randomUUID(),
+                        new ScalarRequests.MerchantStatusReason(first.id(), "整改暂停"));
 
-                Merchant candidate = applyNewMerchant(uow, h, applicant, "MySQL撞击存量收款户商行");
+                Merchant intruder = applyNewMerchant(uow, h, appSecond, "MySQL撞击收款户商行");
                 BusinessException conflict = assertThrows(
                         BusinessException.class,
                         () -> h.merchantCases().reviewMerchant(
                                 reviewer,
                                 "idem_sql_conflict_" + UUID.randomUUID(),
                                 new Commands.MerchantReview(
-                                        candidate.id(), true, "通过", "  MYSQL-LEGACY-SUSPENDED-ACCT  ", "MERCHANT")));
+                                        intruder.id(), true, "通过", "MYSQL-ACTIVE-ACCT-01", "MERCHANT")));
                 assertEquals(Optional.of(CommonErrorCode.UNIQUE_CLAIM_CONFLICT), conflict.errorCode());
-                assertEquals(MerchantState.APPLIED.name(),
-                        uow.readOnly(tx -> tx.get(Merchant.class, candidate.id())).state());
-            }
-        });
-    }
-
-    @Test
-    void mysqlQuarantinesLegacyDuplicatePayeesRecordsStructuredWarningAndBlocksReuseWhileAllowingUnrelated()
-            throws Exception {
-        withEphemeralDatabase((url, user, password, suffix) -> {
-            var codec = new RecordJsonCodec();
-            Actor reviewer = new Actor("usr_mysql_dup_rev_" + suffix);
-            Actor appOk = new Actor("usr_mysql_dup_ok_" + suffix);
-            Actor appBlocked = new Actor("usr_mysql_dup_blk_" + suffix);
-
-            try (var pool = pool(url, user, password, 4);
-                    var uow = RelationalEngineFactory.createUnitOfWork(pool, v2Env())) {
-                seedLegacyMerchant(
-                        uow, "mer_sql_dup_b", "usr_sql_db", MerchantState.ACTIVE,
-                        "mysql-shared-dup-9001", SellerType.SELF_OPERATED);
-                seedLegacyMerchant(
-                        uow, "mer_sql_dup_a", "usr_sql_da", MerchantState.SUSPENDED,
-                        "  MYSQL-SHARED-DUP-9001  ", SellerType.MERCHANT);
-                seedLegacyMerchant(
-                        uow, "mer_sql_clean", "usr_sql_cln", MerchantState.ACTIVE,
-                        "mysql-clean-single-9002", SellerType.FACTORY);
-
-                var h = harness(uow, codec, List.of(reviewer), List.of(appOk, appBlocked));
-                String dupKey = payeeKey(h.security(), "mysql-shared-dup-9001");
-
-                PayeeBackfillReport report = h.merchantCases().backfillLegacyPayeeClaims();
-                assertEquals(1, report.backfilledClaims());
-                assertEquals(1, report.quarantinedConflicts());
-                assertEquals(Map.of(dupKey, List.of("mer_sql_dup_a", "mer_sql_dup_b")),
-                        report.duplicateMerchantGroups());
-
-                List<LogEntry> warnings = h.log().warningsFor("merchant.payee_backfill.duplicate_detected");
-                assertEquals(1, warnings.size());
-                assertEquals(dupKey, warnings.get(0).fields().get("claimKey"));
-                assertEquals(List.of("mer_sql_dup_a", "mer_sql_dup_b"), warnings.get(0).fields().get("merchantIds"));
-                for (LogEntry entry : h.log().allEntries()) {
-                    assertFalse(entry.toString().toLowerCase(Locale.ROOT).contains("mysql-shared-dup-9001"));
-                }
-
-                assertEquals(
-                        Optional.of("!ambiguous"),
-                        queryUniqueClaimInSql(url, user, password, "merchantPayee", dupKey));
-                assertEquals(
-                        Map.of(dupKey, List.of("mer_sql_dup_a", "mer_sql_dup_b")),
-                        h.merchantCases().inspectDuplicatePayeeGroups());
-
-                Merchant okMerchant = applyNewMerchant(uow, h, appOk, "MySQL无关合规商行");
-                Merchant approved = h.merchantCases().reviewMerchant(
-                        reviewer,
-                        "idem_sql_unrelated_" + UUID.randomUUID(),
-                        new Commands.MerchantReview(okMerchant.id(), true, "通过", "mysql-brand-new-payee", "MERCHANT"));
-                assertEquals(MerchantState.ACTIVE.name(), approved.state());
-                assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, okMerchant.id())).isPresent());
-
-                Merchant intruder = applyNewMerchant(uow, h, appBlocked, "MySQL复用冲突收款户商行");
-                BusinessException ex = assertThrows(
-                        BusinessException.class,
-                        () -> h.merchantCases().reviewMerchant(
-                                reviewer,
-                                "idem_sql_dup_block_" + UUID.randomUUID(),
-                                new Commands.MerchantReview(
-                                        intruder.id(), true, "通过", "mysql-shared-dup-9001", "MERCHANT")));
-                assertEquals(Optional.of(CommonErrorCode.UNIQUE_CLAIM_CONFLICT), ex.errorCode());
                 assertEquals(MerchantState.APPLIED.name(),
                         uow.readOnly(tx -> tx.get(Merchant.class, intruder.id())).state());
                 assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, intruder.id())).isEmpty());
+
+                // 独立收款户的新商家仍可正常审批通过
+                Merchant clean = applyNewMerchant(uow, h, appThird, "MySQL独立合规商行");
+                Merchant cleanApproved = h.merchantCases().reviewMerchant(
+                        reviewer,
+                        "idem_sql_clean_" + UUID.randomUUID(),
+                        new Commands.MerchantReview(clean.id(), true, "通过", "mysql-distinct-acct-02", "MERCHANT"));
+                assertEquals(MerchantState.ACTIVE.name(), cleanApproved.state());
+                assertEquals(
+                        Optional.of(clean.id()),
+                        queryUniqueClaimInSql(
+                                url, user, password, "merchantPayee",
+                                payeeKey(h.security(), "mysql-distinct-acct-02")));
             }
         });
     }
 
     @Test
-    void mysqlMultiConnectionConcurrentReviewMerchantAndBackfillContentionAllowsSingleWinner() throws Exception {
+    void mysqlMultiConnectionConcurrentReviewMerchantContentionAllowsSingleWinner() throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
             var codec = new RecordJsonCodec();
             Actor reviewerOne = new Actor("usr_sql_race_rev1_" + suffix);
             Actor reviewerTwo = new Actor("usr_sql_race_rev2_" + suffix);
-            Actor appBfRace = new Actor("usr_sql_app_bf_" + suffix);
             Actor appRaceOne = new Actor("usr_sql_app_r1_" + suffix);
             Actor appRaceTwo = new Actor("usr_sql_app_r2_" + suffix);
 
             ExecutorService threads = Executors.newFixedThreadPool(2);
             try (var pool = pool(url, user, password, 6);
                     var uow = RelationalEngineFactory.createUnitOfWork(pool, v2Env())) {
-                seedLegacyMerchant(
-                        uow, "mer_sql_race_legacy", "usr_sql_rl1", MerchantState.ACTIVE,
-                        "mysql-race-legacy-payee", SellerType.SELF_OPERATED);
-                seedLegacyMerchant(
-                        uow, "mer_sql_race_dup_1", "usr_sql_rd1", MerchantState.ACTIVE,
-                        "mysql-race-dup-payee", SellerType.MERCHANT);
-                seedLegacyMerchant(
-                        uow, "mer_sql_race_dup_2", "usr_sql_rd2", MerchantState.SUSPENDED,
-                        " MYSQL-RACE-DUP-PAYEE ", SellerType.FACTORY);
-
                 var h = harness(
                         uow,
                         codec,
                         List.of(reviewerOne, reviewerTwo),
-                        List.of(appBfRace, appRaceOne, appRaceTwo));
+                        List.of(appRaceOne, appRaceTwo));
 
-                // 阶段 A：真实多连接下首次 backfillLegacyPayeeClaims() 与首次 reviewMerchant() 并发抢占版本标记
-                Merchant bfCandidate = applyNewMerchant(uow, h, appBfRace, "MySQL并发回填期新商家");
-                var bfBarrier = new CyclicBarrier(2);
-                Future<PayeeBackfillReport> bfFuture = threads.submit(() -> {
-                    bfBarrier.await(10, TimeUnit.SECONDS);
-                    return h.merchantCases().backfillLegacyPayeeClaims();
-                });
-                Future<Merchant> firstReviewFuture = threads.submit(() -> {
-                    bfBarrier.await(10, TimeUnit.SECONDS);
-                    return h.merchantCases().reviewMerchant(
-                            reviewerOne,
-                            "idem_sql_bf_race_" + UUID.randomUUID(),
-                            new Commands.MerchantReview(
-                                    bfCandidate.id(), true, "通过", "mysql-bf-race-ok-payee", "MERCHANT"));
-                });
-
-                bfFuture.get(10, TimeUnit.SECONDS);
-                Merchant bfApproved = firstReviewFuture.get(10, TimeUnit.SECONDS);
-                assertEquals(MerchantState.ACTIVE.name(), bfApproved.state());
-                assertEquals(
-                        Optional.of("mer_sql_race_legacy"),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-race-legacy-payee")));
-                assertEquals(
-                        Optional.of("!ambiguous"),
-                        queryUniqueClaimInSql(
-                                url, user, password, "merchantPayee",
-                                payeeKey(h.security(), "mysql-race-dup-payee")));
-                assertEquals(1, h.log().warningsFor("merchant.payee_backfill.duplicate_detected").size());
-
-                // 阶段 B：真实多连接下两名审核员通过 CyclicBarrier 同时审批等价收款户 -> 1 胜 1 败(409)
+                // 真实多连接下两名审核员通过 CyclicBarrier 同时审批等价收款户 -> 1 胜 1 败(409)
                 Merchant mOne = applyNewMerchant(uow, h, appRaceOne, "MySQL并发争抢商家1");
                 Merchant mTwo = applyNewMerchant(uow, h, appRaceTwo, "MySQL并发争抢商家2");
                 var raceBarrier = new CyclicBarrier(2);
@@ -401,8 +245,8 @@ class MerchantPayeeBackfillMySqlIT {
             List<Actor> reviewers,
             List<Actor> applicants) {
         var security = new SecurityAdapter(TEST_SECRET);
-        var log = new RecordingDiagnosticLog();
-        var support = new CaseSupport(uow, codec, security, Clock.fixed(NOW, ZoneOffset.UTC), Settings.local(), log);
+        var support = new CaseSupport(
+                uow, codec, security, Clock.fixed(NOW, ZoneOffset.UTC), Settings.local(), DiagnosticLogPort.NOOP);
         var authorization = new AuthorizationCases(
                 (CommandKernel) support,
                 (ActorAuthorization) support,
@@ -424,41 +268,13 @@ class MerchantPayeeBackfillMySqlIT {
             }
             return null;
         });
-        authorization.migrateLegacyRoles();
-        return new MySqlHarness(merchantCases, authorization, security, log);
+        return new MySqlHarness(merchantCases, authorization, security);
     }
 
     private static void seedUserIfAbsent(Repository tx, String userId, Set<String> roles) {
         if (tx.find(UserAccount.class, userId).isEmpty()) {
             tx.save(new UserAccount(userId, 0, userId, "", "", roles, true), -1);
         }
-    }
-
-    private static Merchant seedLegacyMerchant(
-            UnitOfWork uow,
-            String merchantId,
-            String ownerId,
-            MerchantState state,
-            String payeeRef,
-            SellerType sellerType) {
-        return uow.transact(tx -> {
-            seedUserIfAbsent(tx, ownerId, Set.of());
-            var merchant = new Merchant(
-                    merchantId,
-                    0,
-                    ownerId,
-                    "MySQL存量商家-" + merchantId,
-                    "ev_sql_legacy_" + merchantId,
-                    Set.of("GENERAL"),
-                    Map.of(),
-                    state.name(),
-                    "历史准入",
-                    payeeRef,
-                    sellerType == SellerType.SELF_OPERATED,
-                    sellerType);
-            tx.save(merchant, -1);
-            return merchant;
-        });
     }
 
     private static Merchant applyNewMerchant(UnitOfWork uow, MySqlHarness h, Actor applicant, String legalName) {
@@ -477,16 +293,6 @@ class MerchantPayeeBackfillMySqlIT {
 
     private static String payeeKey(SecurityAdapter security, String payeeRef) {
         return security.hash(payeeRef.strip().toUpperCase(Locale.ROOT));
-    }
-
-    private static int countPayeeClaimsInSql(String url, String user, String password) throws Exception {
-        try (var conn = DriverManager.getConnection(url, user, password);
-                var st = conn.createStatement();
-                ResultSet rs = st.executeQuery(
-                        "SELECT COUNT(*) FROM unique_claim WHERE claim_namespace IN ('merchantPayee', 'merchantPayeeArchive')")) {
-            assertTrue(rs.next());
-            return rs.getInt(1);
-        }
     }
 
     private static Optional<String> queryUniqueClaimInSql(

@@ -303,24 +303,8 @@ class CatalogInventoryRelationalMySqlIT {
             SeedAnchor anchor) throws SQLException {
         try (SqlSession session = sessionFactory.openSession(false)) {
             var invRepo = new MyBatisInventoryRelationalRepository(session).items();
-            var resRepo = new MyBatisInventoryRelationalRepository(session).reservations();
 
-            // 1) 历史包袱字段（frozenLegacyRestockQuota / legacySnapshot / legacyStocktake / stocktakeCandidates）严禁入库
-            var legacyItem = new InventoryItem("inv_legacy_ban", 0L, anchor.merchantId(), 10, 0, 5, false, 0, 2);
-            assertEquals(InventoryErrorCode.INVENTORY_INVARIANT,
-                    assertThrows(BusinessException.class, () -> invRepo.insert(legacyItem))
-                            .errorCode().orElse(null));
-
-            var legacyRes = new StockReservation(
-                    "res_legacy_ban", 0L, anchor.buyerId(), anchor.merchantId(),
-                    Map.of(anchor.inventoryWholesaleId(), 1),
-                    anchor.baseInstant().plusSeconds(600), "RESERVED",
-                    Map.of(anchor.inventoryWholesaleId(), Set.of("legacy-unit-1")));
-            assertEquals(InventoryErrorCode.INVENTORY_INVARIANT,
-                    assertThrows(BusinessException.class, () -> resRepo.insert(legacyRes))
-                            .errorCode().orElse(null));
-
-            // 2) 低库存列表验证（按可用量升序、主键升序）
+            // 1) 低库存列表验证（按可用量升序、主键升序）
             invRepo.insert(new InventoryItem("inv_low_0", 0L, anchor.merchantId(), 2, 2, 1, true));
             invRepo.insert(new InventoryItem("inv_low_1", 0L, anchor.merchantId(), 4, 3, 1, true));
             List<InventoryItem> lowStock = invRepo.listLowStockByMerchant(anchor.merchantId(), 1, 10);

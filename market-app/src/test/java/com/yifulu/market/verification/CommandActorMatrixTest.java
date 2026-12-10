@@ -1,9 +1,6 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.RecordLegacyStocktake;
 import com.yifulu.market.api.dto.ScalarRequests.*;
-import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
-import com.yifulu.market.api.dto.VerifyLegacyRestockUnit;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -842,7 +839,7 @@ class CommandActorMatrixTest {
         }
     }
 
-    /** 验证 5 条退役历史命令在原生 MockMvcApiDriver 下保持独立鉴权拒绝、422 业务闭环拒绝与撤权后 403，且零回执零变更。 */
+    /** 验证剩余 2 条退役历史命令在原生 MockMvcApiDriver 下保持独立鉴权拒绝、422 业务闭环拒绝与撤权后 403，且零回执零变更。 */
     @Test
     void retiredLegacyCommandsMatrix() {
         try (var s = new Scenario()) {
@@ -861,30 +858,17 @@ class CommandActorMatrixTest {
             f.after.confirmRefund(FINANCE, f.key(),
                     new RefundConfirm(refund.id(), "REF-MATRIX-RETIRE-1", refund.amountCents()));
             InventoryItem stockBefore = f.get(InventoryItem.class, offer.id());
-            String supportPhoto = f.proof(SUPPORT, "AFTERSALES").id();
 
             var retiredRequests = List.of(
                     s.writeRetired(SUPPORT, "aftersales.attributeRefundSource",
                             new AttributeRefundSource(afterSales.id(), lineId, "UNSHIPPED", 1, buyerProof, "退役矩阵验证"),
                             "HISTORICAL_REFUND_QUANTITY_EXCEEDED"),
-                    s.writeRetired(SUPPORT, "inventory.recordLegacyStocktake",
-                            new RecordLegacyStocktake(stockBefore.id(), stockBefore.version(), stockBefore.onHand(),
-                                    supportPhoto, "退役矩阵验证"),
-                            "NO_LEGACY_STOCK_REVIEW"),
-                    s.writeRetired(SUPPORT, "inventory.verifyLegacyFulfillment",
-                            new VerifyLegacyFulfillment(stockBefore.id(), stockBefore.version(), order.id(),
-                                    supportPhoto, "退役矩阵验证"),
-                            "NO_PENDING_LEGACY_FULFILLMENT"),
-                    s.writeRetired(SUPPORT, "inventory.verifyLegacyRestockUnit",
-                            new VerifyLegacyRestockUnit(afterSales.id(), lineId, 1, "TAG-MATRIX-1", supportPhoto,
-                                    "退役矩阵验证"),
-                            "NOT_LEGACY_RESTOCK_SOURCE"),
                     s.writeRetired(SUPPORT, "shipment.attributeHistoricalRefund",
                             new AttributeHistoricalRefund(shipment.id(), lineId, 1, "退役矩阵验证"),
                             "HISTORICAL_REFUND_QUANTITY_EXCEEDED"));
             assertEquals(stockBefore, f.get(InventoryItem.class, offer.id()));
 
-            // 撤销独立仲裁平台角色后，5 条退役命令必须一律返回 403 且不生成命令回执
+            // 撤销独立仲裁平台角色后，2 条退役命令必须一律返回 403 且不生成命令回执
             f.identity.grant(ADMIN, f.key(), new RoleChange(SUPPORT.userId(), Set.of()));
             long receiptsAfterRevoke = f.count(CommandReceipt.class);
             for (var req : retiredRequests) {

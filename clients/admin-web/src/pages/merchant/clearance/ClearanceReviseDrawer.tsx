@@ -376,9 +376,6 @@ export function ClearanceReviseDrawer({
         {showStock && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-dense text-ink-secondary">
             <span>退款可返仓额度：{restockQuota}</span>
-            {Boolean(lot.frozenLegacyRestockQuota) && (
-              <span>待运营逐件核实的旧额度：{lot.frozenLegacyRestockQuota}</span>
-            )}
           </div>
         )}
 

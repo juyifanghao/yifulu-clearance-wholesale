@@ -415,23 +415,12 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
         var step5 = step4.refunded(AfterSalesCase.TimelineEntry.of(
                 BASE.plusSeconds(50), "fin_01", AfterSalesActorRole.PLATFORM,
                 AfterSalesTimelineAction.REFUND_CONFIRMED, AfterSalesState.REFUNDED, "退款到账"))
-                .withSettlementFacts(null, Map.of("ln_1", 1));
+                .withSettledUnshipped(Map.of("ln_1", 1));
         afterSalesRepo.updateWithOptimisticLock(step5, 4L);
         AfterSalesCase hydrated = afterSalesRepo.findById("as_rt_001").orElseThrow();
         assertEquals(step5, hydrated);
         assertEquals(6, hydrated.timeline().size());
         assertEquals(List.of("ev_as_1", "ev_as_2", "ev_as_3"), hydrated.evidenceIds());
-
-        // 彻底拒绝 legacyRestockSource=true / parcelRefundFact / reviewedParcels 写入
-        AfterSalesCase legacyCase = new AfterSalesCase(
-                "as_legacy_reject", 0L, "u_001", "mer_001", "ord_0005", AfterSalesType.REFUND_ONLY.name(),
-                alloc, "旧字段拒绝验证", List.of("ev_leg_1"), AfterSalesState.APPLIED.name(), "",
-                null, null, BASE, BASE.plusSeconds(3600), List.of(), null, true);
-        assertThrows(IllegalArgumentException.class, () -> afterSalesRepo.insert(legacyCase));
-
-        AfterSalesCase withReviewedParcel = hydrated.reviewHistoricalParcel("ship_rt_001", "ln_1", 1);
-        assertThrows(IllegalArgumentException.class,
-                () -> afterSalesRepo.updateWithOptimisticLock(withReviewedParcel, 5L));
 
         // 严格超时扫描验证（GAP-AFTERSALES-01）：review_deadline < now 返回，== now 不返回，覆盖三态
         Instant checkNow = BASE.plusSeconds(10000);
@@ -466,7 +455,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                 state == AfterSalesState.RETURN_IN_TRANSIT ? "SF-TO-1" : null,
                 BASE, deadline,
                 List.of(new AfterSalesCase.TimelineEntry(BASE, "u_004", "BUYER", "OPENED", state.name(), "probe")),
-                null, false, null, Map.of(), Map.of()));
+                null, Map.of()));
     }
 
     private static void verifyInvoiceProfileSevenEncryptedColsAadTaxLookupAndKeyset(

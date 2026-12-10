@@ -51,7 +51,6 @@ export interface ClearanceLotRecord {
   reserved: number;
   sold: number;
   refundRestockQuota?: number;
-  frozenLegacyRestockQuota?: number;
   inventoryVersion: number;
   imageUrl?: string;
 }
@@ -173,9 +172,6 @@ export async function loadMerchantClearanceLotsPage(
       onHand: hasInventory ? Number(inventory.onHand ?? 0) : 0,
       reserved: hasInventory ? Number(inventory.reserved ?? 0) : 0,
       sold: hasInventory ? Number(inventory.sold ?? 0) : 0,
-      frozenLegacyRestockQuota: hasInventory
-        ? Number(inventory.frozenLegacyRestockQuota ?? 0)
-        : undefined,
       refundRestockQuota: hasInventory
         ? Number(inventory.refundRestockQuota ?? 0)
         : undefined,

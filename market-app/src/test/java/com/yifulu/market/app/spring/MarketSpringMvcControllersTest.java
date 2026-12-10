@@ -70,9 +70,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
- * 原生 Spring MVC 14 个领域 {@code @RestController}（117 条显式强类型端点）与预检过滤链 MockMvc 验证：
+ * 原生 Spring MVC 14 个领域 {@code @RestController}（114 条显式强类型端点）与预检过滤链 MockMvc 验证：
  * 证明不存在 {@code /api/**} 兜底映射与 {@code /api/commands/{commandName}} 通配壳，
- * 全部 80 条写命令与 37 条专用路由由 14 个强类型控制器直接分发，
+ * 全部 77 条写命令与 37 条专用路由由 14 个强类型控制器直接分发，
  * 且完整保持 JSON 信封、严格 JSON 边界错误码、双类型命令错误序、幂等回放、二进制/CSV/204 透传与零字节预检契约。
  */
 @SpringBootTest(classes = {MarketApplication.class, MarketSpringMvcControllersTest.TestConfig.class})
@@ -206,7 +206,7 @@ class MarketSpringMvcControllersTest {
     RequestMappingHandlerAdapter handlerAdapter;
 
     @Test
-    void handlerMappingRegistersAll117ExplicitEndpointsAcross14ControllersWithZeroWildcardAndCorrectMvcConfig() {
+    void handlerMappingRegistersAll114ExplicitEndpointsAcross14ControllersWithZeroWildcardAndCorrectMvcConfig() {
         // 1. 验证 MarketWebMvcConfig 将 StrictRecordJsonHttpMessageConverter 注册在转换器首位且无重复
         var converters = handlerAdapter.getMessageConverters();
         assertFalse(converters.isEmpty());
@@ -221,7 +221,7 @@ class MarketSpringMvcControllersTest {
                         .anyMatch(AuthenticatedActorResolver.class::isInstance),
                 "AuthenticatedActorResolver must be registered in MVC argument resolvers");
 
-        // 2. 验证 117 条显式 /api/* 路由（37 专用 + 80 写命令）与零通配
+        // 2. 验证 114 条显式 /api/* 路由（37 专用 + 77 写命令）与零通配
         Map<RequestMappingInfo, HandlerMethod> mappings = handlerMapping.getHandlerMethods();
         Set<String> allApiPatterns = mappings.keySet().stream()
                 .flatMap(info -> info.getPatternValues().stream())
@@ -238,20 +238,20 @@ class MarketSpringMvcControllersTest {
                         "Command endpoint must be registered in CommandId: " + spec.name()))
                 .map(spec -> "/api/commands/" + spec.name())
                 .collect(Collectors.toSet());
-        assertEquals(80, expectedCommandPatterns.size(),
-                "Native command controllers must contain exactly 80 commands");
+        assertEquals(77, expectedCommandPatterns.size(),
+                "Native command controllers must contain exactly 77 commands");
         assertEquals(37, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 37");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
-        Set<String> expectedAll117 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
-        expectedAll117.addAll(expectedCommandPatterns);
-        assertEquals(117, expectedAll117.size(), "Total expected explicit /api/* endpoints must be 117");
-        assertEquals(expectedAll117, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 117 explicit endpoints");
+        Set<String> expectedAll114 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
+        expectedAll114.addAll(expectedCommandPatterns);
+        assertEquals(114, expectedAll114.size(), "Total expected explicit /api/* endpoints must be 114");
+        assertEquals(expectedAll114, allApiPatterns,
+                "Registered Spring MVC /api/* patterns must exactly match the 114 explicit endpoints");
 
-        // 3. 验证 14 个领域控制器全部注册且全部 82 条写命令端点标注 @CommandEndpoint
+        // 3. 验证 14 个领域控制器全部注册且全部 79 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()
                 .filter(e -> e.getKey().getPatternValues().stream()
                         .anyMatch(p -> p.equals("/api") || p.startsWith("/api/")))
@@ -273,8 +273,8 @@ class MarketSpringMvcControllersTest {
                 }
             }
         }
-        assertEquals(82, commandAnnotatedPatterns.size(),
-                "All 82 command write endpoints (80 /api/commands/* + 2 dedicated) must carry @CommandEndpoint");
+        assertEquals(79, commandAnnotatedPatterns.size(),
+                "All 79 command write endpoints (77 /api/commands/* + 2 dedicated) must carry @CommandEndpoint");
     }
 
     @Test
@@ -491,9 +491,9 @@ class MarketSpringMvcControllersTest {
             var u = tx.getForUpdate(UserAccount.class, adminSession.userId());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), u.openId(),
                     Set.of("ADMIN"), true), u.version());
+            authorizationCases.replacePresetRoles(tx, u.id(), "PLATFORM", "", Set.of("ADMIN"));
             return null;
         });
-        authorizationCases.migrateLegacyRoles();
 
         mockMvc.perform(get("/api/admin/pii-encryption-status")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token()))
@@ -542,26 +542,20 @@ class MarketSpringMvcControllersTest {
                 .andExpect(jsonPath("$.data.scope").value("platform"))
                 .andExpect(jsonPath("$.data.publishedListings").doesNotExist());
 
-        // 管理员触发已退役库存兼容命令 -> 422 NO_LEGACY_STOCK_REVIEW + txOutcome=REJECTED
-        uow.transact(tx -> {
-            tx.save(new com.yifulu.market.domain.merchant.model.aggregate.Merchant(
-                    "mer_legacy_1", 0, buyerUserId, "历史盘点测试商家", "qual-legacy", Set.of("GENERAL"),
-                    Map.of(), "ACTIVE", "审批通过", "payee_legacy", false,
-                    com.yifulu.market.domain.shared.model.valobj.SellerType.MERCHANT), -1);
-            tx.save(new com.yifulu.market.domain.inventory.model.aggregate.InventoryItem(
-                    "st_legacy", 0, "mer_legacy_1", 10, 0, 0, true, 0, 0), -1);
-            return null;
-        });
-        mockMvc.perform(post("/api/commands/inventory.recordLegacyStocktake")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token())
-                .header("Idempotency-Key", "idem-legacy-stocktake-1")
-                .content(
-                        "{\"stockId\":\"st_legacy\",\"expectedVersion\":0,\"countedOnHand\":1,\"physicalEvidenceId\":\"\",\"reason\":\"legacy\"}"))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(handler().handlerType(ListingCommandController.class))
-                .andExpect(jsonPath("$.code").value("NO_LEGACY_STOCK_REVIEW"))
-                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
+        // 已物理删除的 3 条历史库存墓碑端点返回 404 NOT_FOUND + txOutcome=UNKNOWN
+        for (String removedCommand : Set.of(
+                "inventory.recordLegacyStocktake",
+                "inventory.verifyLegacyFulfillment",
+                "inventory.verifyLegacyRestockUnit")) {
+            mockMvc.perform(post("/api/commands/" + removedCommand)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token())
+                    .header("Idempotency-Key", "idem-removed-" + removedCommand)
+                    .content("{}"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                    .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+        }
 
         // 8. Logout invalidates token
         mockMvc.perform(post("/api/auth/logout")

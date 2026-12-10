@@ -28,8 +28,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
  *   <li>主表与 {@code after_sales_line}/{@code after_sales_evidence}/{@code after_sales_timeline}
  *       在单次 {@code REPEATABLE READ} 快照内组装；{@link #findByIdForUpdate(String)} 四表同加 {@code FOR UPDATE}；</li>
  *   <li>{@link #listDueForTimeout(AfterSalesState, Instant, int)} 严格 {@code review_deadline < now} 命中
- *       {@code ix_after_sales_state_deadline}；</li>
- *   <li>彻底拒绝写入 {@code legacyRestockSource}、{@code parcelRefundFact}、{@code reviewedParcels} 历史包袱字段。</li>
+ *       {@code ix_after_sales_state_deadline}。</li>
  * </ul>
  */
 public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSalesCaseRelationalRepository {
@@ -153,7 +152,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
     @Override
     public void insert(AfterSalesCase afterSalesCase) {
         Objects.requireNonNull(afterSalesCase, "afterSalesCase");
-        rejectLegacyFields(afterSalesCase);
+        validateRefundTargetKeys(afterSalesCase);
         FulfillmentSqlErrors.requireInitialVersion(afterSalesCase.version());
         LocalDateTime createdAtUtc = FulfillmentSqlErrors.toUtcDateTime(afterSalesCase.createdAt());
         FulfillmentSqlErrors.writeInTransaction(
@@ -186,7 +185,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
     @Override
     public void updateWithOptimisticLock(AfterSalesCase afterSalesCase, long expectedVersion) {
         Objects.requireNonNull(afterSalesCase, "afterSalesCase");
-        rejectLegacyFields(afterSalesCase);
+        validateRefundTargetKeys(afterSalesCase);
         FulfillmentSqlErrors.requireNextVersion(afterSalesCase.version(), expectedVersion);
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
@@ -206,19 +205,6 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, Map.of()));
-    }
-
-    private static void rejectLegacyFields(AfterSalesCase afterSalesCase) {
-        if (afterSalesCase.legacyRestockSource()) {
-            throw new IllegalArgumentException("关系型 V2 仓储拒绝写入历史包袱字段 legacyRestockSource=true");
-        }
-        if (afterSalesCase.parcelRefundFact() != null) {
-            throw new IllegalArgumentException("关系型 V2 仓储拒绝写入历史包袱字段 parcelRefundFact");
-        }
-        if (!afterSalesCase.reviewedParcels().isEmpty()) {
-            throw new IllegalArgumentException("关系型 V2 仓储拒绝写入历史包袱字段 reviewedParcels");
-        }
-        validateRefundTargetKeys(afterSalesCase);
     }
 
     private static void validateRefundTargetKeys(AfterSalesCase afterSalesCase) {
@@ -461,9 +447,6 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                 FulfillmentSqlErrors.fromNullableUtcDateTime(row.reviewDeadline()),
                 timeline,
                 refundTarget,
-                false,
-                null,
-                Map.of(),
                 settledUnshipped);
     }
 

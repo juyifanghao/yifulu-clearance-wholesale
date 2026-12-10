@@ -8,7 +8,6 @@ import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -98,13 +97,7 @@ class ResourceListEnricherListingsCharacterizationTest {
         var listingExpC = new Listing(
                 "lot_exp_c", 0, "mer_c", "CLEARANCE", "lot_exp_c", 1, "PENDING_REVIEW", "", null);
 
-        var pendingIds = new StocktakeIdentities(
-                Set.of(), List.of(), 0, true, 0, 1, Set.of(), Set.of(), Set.of(), Map.of(), Map.of());
-        var pendingStockA = new InventoryItem(
-                "lot_rev_a", 0, "mer_a", 1, 0, 1, false, 0, 0, true,
-                new InventoryItem.LegacyStocktake(
-                        false, 0, 0, Set.of(),
-                        new InventoryItem.CountedUnits(0, 0, Set.of(), Set.of(), Set.of(), Set.of(), pendingIds)));
+        var clearanceStockA = new InventoryItem("lot_rev_a", 0, "mer_a", 1, 0, 1, false, 0);
 
         uow.transact(tx -> {
             tx.save(new UserAccount(ADMIN.userId(), 0, "admin", "h", "", Set.of("ADMIN"), true), -1L);
@@ -144,7 +137,7 @@ class ResourceListEnricherListingsCharacterizationTest {
             tx.save(lotExpB, -1L);
             tx.save(lotExpC, -1L);
             tx.save(new InventoryItem("off_a", 0, "mer_a", 100, 5, 20, true), -1L);
-            tx.save(pendingStockA, -1L);
+            tx.save(clearanceStockA, -1L);
             tx.save(new InventoryItem("lot_exp_b", 0, "mer_b", 1, 0, 0, false), -1L);
             tx.save(new InventoryItem("lot_exp_c", 0, "mer_c", 1, 0, 0, false), -1L);
             return null;
@@ -161,32 +154,31 @@ class ResourceListEnricherListingsCharacterizationTest {
         var page = new ReadPage(allListings, "cursor_next_1");
 
         // 1) Platform clearance reviewer (NOT admin, NOT merchant member) in platformScope=true:
-        //    fetches InventoryItem ONLY for CLEARANCE rows, hides _inventory, attaches _conditionReviewRequired ONLY
-        //    where stock.conditionReviewPending() is true (physically absent elsewhere).
+        //    skips InventoryItem findAll completely and hides _inventory.
         var reviewerRows = f.uow().readOnly(tx -> {
             var probe = new CountingReadRepo(tx);
             ReadPage out = f.enricher().enrichListings(probe, REVIEWER, page, true);
             assertEquals("cursor_next_1", out.nextCursor());
-            assertEquals(5, probe.findAllCalls.size(), "Mixed page must issue exactly 5 batched findAll queries");
-            assertEquals(Set.of("lot_rev_a", "lot_exp_b", "lot_exp_c"),
-                    Set.copyOf(probe.findAllIds(InventoryItem.class)));
+            assertEquals(4, probe.findAllCalls.size(),
+                    "Reviewer without inventory perm must skip InventoryItem findAll");
+            assertFalse(probe.findAllCalls.containsKey(InventoryItem.class));
             return toRowsById(out);
         });
-        assertRow(reviewerRows.get("off_a"), false, false, "甲旗舰好店", "SELF_OPERATED", true, false, "PUBLISHED");
-        assertRow(reviewerRows.get("lot_rev_a"), false, true, "甲旗舰好店", "SELF_OPERATED", true, false, "PUBLISHED");
-        assertRow(reviewerRows.get("lot_exp_b"), false, false, "乙暂停商家", "MERCHANT", false, true, "EXPIRED");
-        assertRow(reviewerRows.get("lot_exp_c"), false, false, "丙工厂主体", "FACTORY", true, true, "PENDING_REVIEW");
+        assertRow(reviewerRows.get("off_a"), false, "甲旗舰好店", "SELF_OPERATED", true, false, "PUBLISHED");
+        assertRow(reviewerRows.get("lot_rev_a"), false, "甲旗舰好店", "SELF_OPERATED", true, false, "PUBLISHED");
+        assertRow(reviewerRows.get("lot_exp_b"), false, "乙暂停商家", "MERCHANT", false, true, "EXPIRED");
+        assertRow(reviewerRows.get("lot_exp_c"), false, "丙工厂主体", "FACTORY", true, true, "PENDING_REVIEW");
 
-        // Same reviewer in platformScope=false: canReviewCondition=false -> skips InventoryItem query completely!
+        // Same reviewer in platformScope=false: also skips InventoryItem findAll completely.
         var reviewerNonPlatform = f.uow().readOnly(tx -> {
             var probe = new CountingReadRepo(tx);
             ReadPage out = f.enricher().enrichListings(probe, REVIEWER, page, false);
             assertEquals(4, probe.findAllCalls.size(),
-                    "Must skip InventoryItem findAll when neither invPerm nor platform review");
+                    "Must skip InventoryItem findAll when caller lacks inventory permission");
             assertFalse(probe.findAllCalls.containsKey(InventoryItem.class));
             return toRowsById(out);
         });
-        assertFalse(reviewerNonPlatform.get("lot_rev_a").containsKey("_conditionReviewRequired"));
+        assertNull(reviewerNonPlatform.get("lot_rev_a").get("_inventory"));
 
         // 2) Merchant staff with MERCHANT_INVENTORY_READ on mer_a only: sees _inventory ONLY on mer_a rows.
         var staffRows = f.uow().readOnly(tx -> {
@@ -200,11 +192,9 @@ class ResourceListEnricherListingsCharacterizationTest {
         assertNotNull(staffRows.get("lot_rev_a").get("_inventory"));
         assertTrue(staffRows.get("lot_exp_b").containsKey("_inventory"));
         assertNull(staffRows.get("lot_exp_b").get("_inventory"));
-        assertFalse(staffRows.get("lot_rev_a").containsKey("_conditionReviewRequired"));
 
-        // 3) Platform ADMIN sees _inventory across all merchants (even without merchant membership) and short-circuits
-        //    hasMerchantAny for a missing merchant (merchant == null -> _merchantName="", _sellerType=null, active=false);
-        //    does NOT get _conditionReviewRequired unless also holding PLATFORM_CLEARANCE_REVIEW.
+        // 3) Platform ADMIN sees _inventory across all merchants (even without merchant membership) and handles
+        //    missing merchant safely (merchant == null -> _merchantName="", _sellerType=null, active=false).
         var orphanListing = new Listing("lot_orphan", 0, "mer_missing", "CLEARANCE", "lot_orphan", 1, "PUBLISHED", "",
                 NOW);
         var adminPage = new ReadPage(
@@ -218,7 +208,6 @@ class ResourceListEnricherListingsCharacterizationTest {
         });
         assertNotNull(adminRows.get("off_a").get("_inventory"));
         assertNotNull(adminRows.get("lot_exp_b").get("_inventory"));
-        assertFalse(adminRows.get("lot_rev_a").containsKey("_conditionReviewRequired"));
         assertEquals("", adminRows.get("lot_orphan").get("_merchantName"));
         assertTrue(adminRows.get("lot_orphan").containsKey("_sellerType"));
         assertNull(adminRows.get("lot_orphan").get("_sellerType"));
@@ -254,7 +243,6 @@ class ResourceListEnricherListingsCharacterizationTest {
     private static void assertRow(
             Map<String, Object> row,
             boolean expectInventory,
-            boolean expectConditionReviewKey,
             String merchantName,
             String sellerType,
             boolean merchantActive,
@@ -267,10 +255,7 @@ class ResourceListEnricherListingsCharacterizationTest {
         } else {
             assertNull(row.get("_inventory"));
         }
-        assertEquals(expectConditionReviewKey, row.containsKey("_conditionReviewRequired"));
-        if (expectConditionReviewKey) {
-            assertEquals(Boolean.TRUE, row.get("_conditionReviewRequired"));
-        }
+        assertFalse(row.containsKey("_conditionReviewRequired"));
         assertEquals(merchantName, row.get("_merchantName"));
         assertTrue(row.containsKey("_sellerType"));
         assertEquals(sellerType, row.get("_sellerType"));

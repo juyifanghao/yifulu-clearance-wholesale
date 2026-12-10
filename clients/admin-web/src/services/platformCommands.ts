@@ -55,9 +55,7 @@ export const platformCommandMethods = {
           : "NORMAL";
     const nextReason =
       status === "PUBLISHED"
-        ? product.conditionReviewRequired
-          ? "已核实本批次找回件的实物成色和披露"
-          : "工作台审核通过"
+        ? "工作台审核通过"
         : status === "SUSPENDED"
           ? "工作台下架"
           : product.reason;
@@ -374,7 +372,6 @@ export const platformCommandMethods = {
         typeof raw?.replenishable === "boolean"
           ? raw.replenishable
           : product.replenishable,
-      frozenLegacyRestockQuota: Number(raw?.frozenLegacyRestockQuota ?? 0),
       refundRestockQuota: Number(raw?.refundRestockQuota ?? 0),
       inventoryVersion: Number(
         raw?.version ?? (product.inventoryVersion ?? 0) + 1,
