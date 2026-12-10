@@ -1,7 +1,7 @@
 package com.yifulu.market;
 
-import com.yifulu.market.cases.ReadAccessPolicy;
-import com.yifulu.market.cases.ReadView;
+import com.yifulu.market.cases.identity.ReadAccessPolicy;
+import com.yifulu.market.cases.operations.ReadView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;

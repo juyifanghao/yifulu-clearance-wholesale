@@ -5,11 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.AuthorizationCases;
-import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.ReconciliationCases;
-import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.identity.AuthorizationCases;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.payment.ReconciliationCases;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;

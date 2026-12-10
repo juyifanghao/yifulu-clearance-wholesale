@@ -1,10 +1,11 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.cases.operations.ReadView;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
 import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
-import com.yifulu.market.cases.*;
-import com.yifulu.market.cases.IdentityCases.LoginResult;
+import com.yifulu.market.cases.identity.IdentityCases.LoginResult;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;

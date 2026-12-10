@@ -10,7 +10,7 @@ import com.yifulu.market.api.dto.merchant.MerchantReviewRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
 import com.yifulu.market.api.dto.trade.PlaceOrderRequestDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.AuthController;
 import com.yifulu.market.trigger.http.CommandEndpoint;

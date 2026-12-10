@@ -18,13 +18,13 @@ import com.yifulu.market.api.dto.trade.ClosedOrderResponseDTO;
 import com.yifulu.market.api.dto.fulfillment.PickupCodeResponseDTO;
 import com.yifulu.market.api.dto.fulfillment.PickupPreviewResponseDTO;
 import com.yifulu.market.api.dto.merchant.SupplierApiKeyResponseDTO;
-import com.yifulu.market.cases.ActorAuthorization;
-import com.yifulu.market.cases.FulfillmentCases;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.LogisticsQueryCases;
-import com.yifulu.market.cases.ReadOnlyCaseRuntime;
-import com.yifulu.market.cases.SupplierCases;
-import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.fulfillment.FulfillmentCases;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
+import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.cases.merchant.SupplierCases;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -92,7 +92,7 @@ public class WechatLogisticsController {
     @PostMapping("/api/wechat/simulator/pay")
     public PaymentOrderResponseDTO wechatSimulatePay(
             @Valid @RequestBody SimulatedPaymentRequestDTO payload, HttpServletRequest request) {
-        if (wechat == null || !wechat.simulator()) {
+        if (wechat == null || !wechat.enabled() || !wechat.simulator()) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         Actor actor = resolveAuthenticatedActor(request);
@@ -211,7 +211,7 @@ public class WechatLogisticsController {
     }
 
     private void requireWechatConfigured() {
-        if (wechat == null) {
+        if (wechat == null || !wechat.enabled()) {
             throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
         }
     }

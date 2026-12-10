@@ -15,14 +15,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yifulu.market.cases.ActorAuthorization;
-import com.yifulu.market.cases.AuthorizationCases;
-import com.yifulu.market.cases.CaseRuntime;
-import com.yifulu.market.cases.CommandId;
-import com.yifulu.market.cases.CommandKernel;
-import com.yifulu.market.cases.EventJournal;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.SupplierCases;
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.identity.AuthorizationCases;
+import com.yifulu.market.cases.shared.CaseRuntime;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.merchant.SupplierCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
@@ -684,19 +684,19 @@ class MarketSpringMvcControllersTest {
             }
         };
 
-        var wechatCases = new com.yifulu.market.cases.WechatPaymentCases(
+        var wechatCases = new com.yifulu.market.cases.payment.WechatPaymentCases(
                 commandKernel,
                 actorAuthorization,
                 eventJournal,
                 caseRuntime,
-                new com.yifulu.market.cases.PaymentCases(
+                new com.yifulu.market.cases.payment.PaymentCases(
                         commandKernel,
                         actorAuthorization,
                         eventJournal,
                         caseRuntime,
                         stubPort,
                         com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository::new),
-                new com.yifulu.market.cases.AfterSalesCases(
+                new com.yifulu.market.cases.aftersales.AfterSalesCases(
                         commandKernel,
                         actorAuthorization,
                         eventJournal,
@@ -707,7 +707,7 @@ class MarketSpringMvcControllersTest {
                 actorAuthorization,
                 caseRuntime,
                 identityCases,
-                new com.yifulu.market.cases.FulfillmentCases(
+                new com.yifulu.market.cases.fulfillment.FulfillmentCases(
                         commandKernel,
                         actorAuthorization,
                         eventJournal,

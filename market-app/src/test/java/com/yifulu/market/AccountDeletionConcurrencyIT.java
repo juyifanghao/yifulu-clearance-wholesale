@@ -23,7 +23,7 @@ import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.verification.MockMvcApiDriver;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;

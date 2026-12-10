@@ -1,5 +1,12 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.aftersales.AfterSalesCases;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.ReceiptIdentity;
+import com.yifulu.market.cases.shared.Settings;
+import com.yifulu.market.cases.trade.OrderShipments;
 import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;

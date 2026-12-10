@@ -1,13 +1,18 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.cases.JobProgress;
-import com.yifulu.market.cases.LeaseLostException;
-import com.yifulu.market.cases.ReliabilityJobs;
-import com.yifulu.market.cases.WechatPaymentCases;
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.app.MarketRuntimeConfig;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.cases.shared.JobProgress;
+import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
+import com.yifulu.market.trigger.ApiRateLimiters;
+import java.time.Clock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -16,10 +21,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -31,7 +38,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 @Configuration
 @EnableScheduling
-@Import(MarketDefaultPortsSelector.class)
+@ComponentScan("com.yifulu.market.cases")
+@Import({MarketDefaultPortsSelector.class, MarketAspectConfig.class})
 public class MarketConfiguration {
     private static final List<String> KNOWN_ENV_KEYS = List.of(
             "LIVE_MODE", "STORE_BACKEND", "STORAGE_BACKEND", "PICKUP_SECRET",
@@ -60,6 +68,28 @@ public class MarketConfiguration {
     @Bean(destroyMethod = "close")
     MarketHealthMonitor marketHealthMonitor(CatalogUnitOfWork uow, ObjectStorageAccessPort objectStorage) {
         return new MarketHealthMonitor(uow, objectStorage);
+    }
+
+    @Bean
+    ApiRateLimiters apiRateLimiters(Clock clock) {
+        return new ApiRateLimiters(clock);
+    }
+
+    /**
+     * 启动期极简收口接线：完成微信发货同步事件挂载与默认管理员引导，彻底替代已退役的 {@code MarketUseCaseConfig}。
+     */
+    @Bean
+    SmartInitializingSingleton marketCaseStartupWiring(
+            MarketEnvironment marketEnv,
+            IdentityCases identityCases,
+            EventJournal eventJournal,
+            WechatShippingSyncCases wechatShippingSyncCases,
+            ReliabilityJobs reliabilityJobs) {
+        return () -> {
+            eventJournal.attachWechatShipping(wechatShippingSyncCases);
+            reliabilityJobs.attachWechatShipping(wechatShippingSyncCases);
+            MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identityCases);
+        };
     }
 
     /**
@@ -171,7 +201,7 @@ public class MarketConfiguration {
             lastHeartbeatMs.set(System.currentTimeMillis());
             runIsolated("expire", jobs::expire);
             runIsolated("dispatch", jobs::dispatch);
-            if (wechat != null) {
+            if (wechat != null && wechat.enabled()) {
                 runIsolated("wechat.sweep", () -> {
                     var result = wechat.sweep();
                     if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0) {

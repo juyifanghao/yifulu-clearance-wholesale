@@ -6,7 +6,7 @@ import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;

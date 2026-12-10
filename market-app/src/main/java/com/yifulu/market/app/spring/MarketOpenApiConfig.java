@@ -10,7 +10,7 @@ import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
 import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
 import com.yifulu.market.api.dto.common.HttpData;
 import com.yifulu.market.api.dto.common.PageResponseDTO;
-import com.yifulu.market.cases.ReadView;
+import com.yifulu.market.cases.operations.ReadView;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.ReadContracts;
 import com.yifulu.market.trigger.http.CommandEndpoint;

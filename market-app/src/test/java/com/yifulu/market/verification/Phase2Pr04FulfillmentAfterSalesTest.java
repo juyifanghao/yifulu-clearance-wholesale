@@ -1,5 +1,10 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
+import com.yifulu.market.cases.payment.PaymentCases;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
@@ -18,8 +23,7 @@ import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
-import com.yifulu.market.cases.*;
-import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.cases.shared.Commands.*;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;

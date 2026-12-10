@@ -1,5 +1,7 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
@@ -8,7 +10,6 @@ import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
-import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.Repository;

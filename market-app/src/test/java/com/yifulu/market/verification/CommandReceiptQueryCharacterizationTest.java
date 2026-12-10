@@ -28,9 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.CommandId;
-import com.yifulu.market.cases.CommandReceiptQueryService;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.operations.CommandReceiptQueryService;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
@@ -50,7 +50,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
- * {@link com.yifulu.market.cases.CommandReceiptQueryService} 行为特征测试：
+ * {@link com.yifulu.market.cases.operations.CommandReceiptQueryService} 行为特征测试：
  * 锁定 81 个 HTTP 命令注册完整性、全部 13 种鉴权模式的前置/撤权行为、9 键 JSON 语义与常量逐字等价性。
  */
 class CommandReceiptQueryCharacterizationTest {

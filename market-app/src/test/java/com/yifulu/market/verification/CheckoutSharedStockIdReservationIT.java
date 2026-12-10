@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;

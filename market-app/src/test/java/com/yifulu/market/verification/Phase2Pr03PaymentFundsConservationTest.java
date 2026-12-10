@@ -1,5 +1,7 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.cases.payment.PaymentCases;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
@@ -15,8 +17,7 @@ import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
 import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
-import com.yifulu.market.cases.*;
-import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.cases.shared.Commands.*;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;

@@ -1,5 +1,11 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.catalog.CatalogDetailHydrator;
+import com.yifulu.market.cases.catalog.CatalogItemView;
+import com.yifulu.market.cases.catalog.CatalogQueryService;
+import com.yifulu.market.cases.operations.ReadPage;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.Settings;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

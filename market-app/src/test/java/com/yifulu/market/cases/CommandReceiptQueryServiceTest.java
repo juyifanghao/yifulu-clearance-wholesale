@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.operations.CommandReceiptQueryService;
+import com.yifulu.market.cases.shared.CommandId;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -40,7 +42,7 @@ class CommandReceiptQueryServiceTest {
         }
         assertNotNull(repoRoot);
         String source = Files.readString(repoRoot.resolve(
-                "market-case/src/main/java/com/yifulu/market/cases/CommandReceiptQueryService.java"));
+                "market-case/src/main/java/com/yifulu/market/cases/operations/CommandReceiptQueryService.java"));
         String withoutComments = source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)//.*$", "");
         assertFalse(withoutComments.contains("\"ADMIN\""), "Use PermissionCatalog.ROLE_ADMIN");
         assertFalse(withoutComments.contains("\"order.place\""), "Use CommandId.ORDER_PLACE.requireHttpName()");

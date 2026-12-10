@@ -1,6 +1,6 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;

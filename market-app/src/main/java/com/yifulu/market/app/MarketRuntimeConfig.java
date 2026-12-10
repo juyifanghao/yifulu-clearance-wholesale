@@ -1,7 +1,7 @@
 package com.yifulu.market.app;
 
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;

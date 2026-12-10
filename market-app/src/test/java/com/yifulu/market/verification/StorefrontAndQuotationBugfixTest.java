@@ -26,11 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.CatalogItemView;
-import com.yifulu.market.cases.Commands;
-import com.yifulu.market.cases.EvidenceCases;
-import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.catalog.CatalogItemView;
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.operations.EvidenceCases;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;

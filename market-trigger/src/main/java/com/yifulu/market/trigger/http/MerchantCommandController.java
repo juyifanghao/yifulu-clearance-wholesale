@@ -15,7 +15,7 @@ import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
 import jakarta.validation.Valid;
-import com.yifulu.market.cases.MerchantOnboardingCases;
+import com.yifulu.market.cases.merchant.MerchantOnboardingCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandRequestMapper;
 import com.yifulu.market.trigger.CommandResponseMapper;

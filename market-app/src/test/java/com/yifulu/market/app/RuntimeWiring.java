@@ -1,15 +1,15 @@
 package com.yifulu.market.app;
 
-import com.yifulu.market.cases.ActorAuthorization;
-import com.yifulu.market.cases.CaseRuntime;
-import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.CommandKernel;
-import com.yifulu.market.cases.EventJournal;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.LogisticsQueryCases;
-import com.yifulu.market.cases.ReliabilityJobs;
-import com.yifulu.market.cases.WechatPaymentCases;
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.shared.CaseRuntime;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;

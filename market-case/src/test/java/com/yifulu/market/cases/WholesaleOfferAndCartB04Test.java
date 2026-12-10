@@ -1,5 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.cart.CartViewProjector;
+import com.yifulu.market.cases.catalog.CatalogQueryService;
+import com.yifulu.market.cases.shared.CommandValidation;
+import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.cases.shared.Settings;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;

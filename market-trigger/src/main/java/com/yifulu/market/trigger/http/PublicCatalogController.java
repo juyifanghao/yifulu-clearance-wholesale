@@ -5,14 +5,14 @@ import com.yifulu.market.api.dto.catalog.CatalogItemResponseDTO;
 import com.yifulu.market.api.dto.operations.HealthResponseDTO;
 import com.yifulu.market.api.dto.common.PageResponseDTO;
 import com.yifulu.market.api.dto.merchant.ShopResponseDTO;
-import com.yifulu.market.cases.EvidenceCases;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.LogisticsQueryCases;
-import com.yifulu.market.cases.QueryFacade;
-import com.yifulu.market.cases.ReadOnlyCaseRuntime;
-import com.yifulu.market.cases.Settings;
-import com.yifulu.market.cases.WechatPaymentCases;
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.cases.operations.EvidenceCases;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
+import com.yifulu.market.cases.operations.QueryFacade;
+import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.cases.shared.Settings;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.HttpStatusMapper;
@@ -71,7 +71,8 @@ public class PublicCatalogController {
         boolean diskUp = safeCheck(healthProbe::diskHealthy);
         boolean schedulerUp = safeCheck(healthProbe::schedulerHealthy);
         boolean allUp = storageUp && diskUp && schedulerUp;
-        boolean wechatSim = wechat != null && wechat.simulator();
+        boolean wechatUp = wechat != null && wechat.enabled();
+        boolean wechatSim = wechatUp && wechat.simulator();
         boolean wxShipSim = wechatShipping != null && wechatShipping.simulator();
         boolean wxShipUp = wechatShipping != null && wechatShipping.configured();
         Settings settings = runtime.settings();
@@ -107,9 +108,9 @@ public class PublicCatalogController {
                 settings.bankTransferEnabled(),
                 bankPayee,
                 identity.wechatLoginConfigured(),
-                wechat != null && !wechatSim,
+                wechatUp && !wechatSim,
                 wechatSim,
-                wechat == null ? "DISABLED" : wechatSim ? "SIMULATOR" : "WECHAT_V3",
+                !wechatUp ? "DISABLED" : wechatSim ? "SIMULATOR" : "WECHAT_V3",
                 wxShipUp,
                 wxShipSim,
                 !wxShipUp ? "DISABLED" : wxShipSim ? "SIMULATOR" : "WECHAT_API",

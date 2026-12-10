@@ -1,0 +1,173 @@
+package com.yifulu.market.cases.catalog;
+
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.shared.CaseRuntime;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.CommandValidation;
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import java.util.Locale;
+import java.util.Objects;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 清仓批次创建与内容修订子流程（由 ListingLifecycleCases 编排委托）。 */
+final class ClearanceListingFlow {
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
+
+    ClearanceListingFlow(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+    }
+
+    ClearanceLot clearance(Actor actor, String key, Commands.ClearanceCreate command) {
+        return commandKernel.write(
+                actor,
+                CommandId.CLEARANCE_CREATE,
+                key,
+                command,
+                ClearanceLot.class,
+                tx -> {
+                    Merchant merchant = authorization.merchant(tx, actor, command.merchantId(),
+                            PermissionCatalog.MERCHANT_CLEARANCE_CREATE);
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
+                },
+                tx -> {
+                    // 1. 校验清仓板块、商家经营资质、类目、有效期、实拍图与代发供应商
+                    validateClearanceCreate(tx, actor, command);
+                    // 2. 构造清仓批次、独占物理资产并初始化库存与待审核挂牌
+                    var lot = new ClearanceLot(
+                            runtime.id("lot"),
+                            0,
+                            command.merchantId(),
+                            command.title(),
+                            command.category(),
+                            command.saleMode(),
+                            command.assets(),
+                            command.priceCents(),
+                            command.negotiable(),
+                            command.disclosure(),
+                            command.deliveryMethods(),
+                            command.deliveryFeeCents(),
+                            command.expiresAt(),
+                            command.fulfillmentMode(),
+                            command.supplierId(),
+                            command.supplierSkuCode(),
+                            command.supplierCostCents());
+                    tx.save(
+                            new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
+                            -1);
+                    tx.save(lot, -1);
+                    eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, lot);
+                    return lot;
+                });
+    }
+
+    ClearanceLot reviseClearance(Actor actor, String key, Commands.ClearanceRevise command) {
+        return commandKernel.write(
+                actor,
+                CommandId.CLEARANCE_REVISE,
+                key,
+                command,
+                ClearanceLot.class,
+                tx -> {
+                    var lot = tx.get(ClearanceLot.class, command.lotId());
+                    var merchant = authorization.merchant(tx, actor, lot.merchantId(),
+                            PermissionCatalog.MERCHANT_CLEARANCE_EDIT);
+                    runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
+                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                    runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
+                },
+                tx -> {
+                    // 1. 按库存 -> 清仓批次顺序加锁，校验版本、未上架、无预占且整批未售出
+                    runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
+                    var lotPeek = tx.get(ClearanceLot.class, command.lotId());
+                    var stock = tx.getForUpdate(InventoryItem.class, lotPeek.stockId());
+                    var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
+                    validateClearanceRevision(tx, actor, stock, old, command);
+                    // 2. 解析履约归属与代发供应商，落库新版批次并直接切回待审核态
+                    var fulfillment = ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
+                            tx,
+                            old.merchantId(),
+                            old.fulfillmentMode(),
+                            old.supplierId(),
+                            old.supplierSkuCode(),
+                            old.supplierCostCents(),
+                            command.fulfillmentMode(),
+                            command.supplierId(),
+                            command.supplierSkuCode(),
+                            command.supplierCostCents());
+                    var next = old.revise(
+                            command.title(),
+                            command.priceCents(),
+                            command.negotiable(),
+                            command.disclosure(),
+                            command.deliveryMethods(),
+                            command.deliveryFeeCents(),
+                            command.expiresAt(),
+                            fulfillment.mode(),
+                            fulfillment.supplierId(),
+                            fulfillment.supplierSkuCode(),
+                            fulfillment.supplierCostCents());
+                    tx.save(next, old.version());
+                    eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_REVISED, next);
+                    return next;
+                });
+    }
+
+    private void validateClearanceCreate(Repository tx, Actor actor, Commands.ClearanceCreate command) {
+        CommandValidation validation = runtime.validation();
+        validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
+        Merchant merchant = tx.getForUpdate(Merchant.class, command.merchantId());
+        merchant.sell(command.category());
+        validation.requireSellerTypeAllowed(merchant.sellerType());
+        validation.requireCategory(tx, command.category(), MarketScene.CLEARANCE.name());
+        require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
+        require(runtime.now().isBefore(command.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+        require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
+        validation.productImages(tx, actor, command.disclosure().images());
+        ListingLifecycleCases.validateSupplier(
+                tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+    }
+
+    private void validateClearanceRevision(
+            Repository tx,
+            Actor actor,
+            InventoryItem stock,
+            ClearanceLot old,
+            Commands.ClearanceRevise command) {
+        require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
+        var merchant = tx.get(Merchant.class, old.merchantId());
+        merchant.sell(old.category());
+        runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+        runtime.validation().requireCategory(tx, old.category(), MarketScene.CLEARANCE.name());
+        require(!old.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
+        require(stock.reserved() == 0, CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
+        require(!old.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
+        require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
+        require(command.expiresAt().isAfter(runtime.now()), CatalogErrorCode.LISTING_EXPIRED);
+        require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
+        runtime.validation().productImages(tx, actor, command.disclosure().images());
+    }
+}

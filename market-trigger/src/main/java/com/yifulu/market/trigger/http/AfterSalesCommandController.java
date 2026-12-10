@@ -12,7 +12,7 @@ import com.yifulu.market.api.dto.payment.RefundCancelRequestDTO;
 import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
 import jakarta.validation.Valid;
-import com.yifulu.market.cases.AfterSalesCases;
+import com.yifulu.market.cases.aftersales.AfterSalesCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import java.util.Objects;

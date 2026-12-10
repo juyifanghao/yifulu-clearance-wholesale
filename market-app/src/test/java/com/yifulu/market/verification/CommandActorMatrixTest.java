@@ -65,7 +65,7 @@ import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteIdRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
-import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.cases.shared.Commands.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -722,7 +722,7 @@ class CommandActorMatrixTest {
                     throw new AssertionError("Unexpected upload during retry");
                 }
             };
-            var sync = new com.yifulu.market.cases.WechatShippingSyncCases(f.s, port);
+            var sync = new com.yifulu.market.cases.fulfillment.WechatShippingSyncCases(f.s, port);
             s.api = MockMvcApiDriver.builder(f).withWechatShipping(sync).build();
             var result = s
                     .write(FINANCE, "wechatShipping.retry", new WechatShippingRetryRequestDTO(failed.id()),
