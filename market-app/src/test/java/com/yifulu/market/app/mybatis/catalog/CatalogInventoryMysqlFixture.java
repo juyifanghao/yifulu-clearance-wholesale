@@ -541,6 +541,20 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
     private static void putListingParams(Map<String, Object> params, SeedAnchor anchor) {
         String prefix = ListingMapper.class.getName() + ".";
         params.put(prefix + "selectById", Map.of("id", anchor.listingId()));
+        params.put(prefix + "selectByIdForUpdate", Map.of("id", anchor.listingId()));
+        var projectionParams = new LinkedHashMap<String, Object>();
+        projectionParams.put("id", anchor.listingId());
+        projectionParams.put("stockId", anchor.inventoryLotId());
+        projectionParams.put("spuId", "SPU_001");
+        projectionParams.put("categoryCode", anchor.categoryCode());
+        projectionParams.put("title", "更新标题");
+        projectionParams.put("minPriceCents", 3900L);
+        projectionParams.put("contentVersion", 1L);
+        projectionParams.put("state", "PUBLISHED");
+        projectionParams.put("reviewReason", "ok");
+        projectionParams.put("publishedAt", anchor.now());
+        projectionParams.put("version", 1L);
+        params.put(prefix + "updateListingProjectionById", projectionParams);
         params.put(prefix + "updateListingStateOptimistic", Map.of(
                 "id", anchor.listingId(),
                 "contentVersion", 1L,
