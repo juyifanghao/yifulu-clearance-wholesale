@@ -6,12 +6,10 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import type { PlatformOrderTab } from "../../domain/orderModel";
-import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
-  usePlatformOrdersQuery,
-  usePlatformProductsQuery,
-} from "../../queries/platformQueries";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { usePlatformProductsQuery } from "../../queries/platform/platformCatalogQueries";
+import { usePlatformOrdersQuery } from "../../queries/platform/platformOrdersQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { Order, Product, SearchSeed, ToastMessage } from "../../types";
 import { OrderDetailDrawer } from "./orders/OrderDetailDrawer";
 import {

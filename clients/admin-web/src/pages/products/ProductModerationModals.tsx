@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Alert, Button, Input, Modal, Space, Tag } from "antd";
-import { useModerateListingMutation } from "../../queries/platformQueries";
+import { useModerateListingMutation } from "../../queries/platform/platformCatalogQueries";
 import type { Product, ToastMessage } from "../../types";
 import { formatCategory, modeLabel } from "../../utils/format";
 import { REJECT_PRESETS, SUSPEND_PRESETS } from "./productHelpers";

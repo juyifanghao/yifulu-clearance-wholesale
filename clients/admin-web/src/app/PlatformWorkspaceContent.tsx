@@ -8,14 +8,14 @@ import {
   type AccessContext,
 } from "../domain/accessControl";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
+import { usePlatformProductsQuery } from "../queries/platform/platformCatalogQueries";
 import {
-  flattenInfinitePages,
   platformQueryKeys,
   usePlatformDashboardSummaryQuery,
-  usePlatformMerchantsQuery,
-  usePlatformOrdersQuery,
-  usePlatformProductsQuery,
-} from "../queries/platformQueries";
+} from "../queries/platform/platformDashboardQueries";
+import { usePlatformMerchantsQuery } from "../queries/platform/platformMerchantsQueries";
+import { usePlatformOrdersQuery } from "../queries/platform/platformOrdersQueries";
+import { flattenInfinitePages } from "../queries/supplierQueries";
 import type {
   LiveUser,
   PlatformSection,
@@ -55,7 +55,7 @@ export interface PlatformWorkspaceContentProps {
 
 /**
  * 平台治理端视图装配与模块权限守卫组件：
- * - 彻底拆解原 34+ props 巨石钻取，各业务页面通过 `platformQueries.ts` 按需自主订阅缓存；
+ * - 彻底拆解原 34+ props 巨石钻取，各业务页面通过 `queries/platform/*` 子域模块按需自主订阅缓存；
  * - 壳层侧边栏待办角标仅消费轻量 `dashboardSummary` Query，零首屏 10 页订单串行拉取。
  */
 export function PlatformWorkspaceContent({

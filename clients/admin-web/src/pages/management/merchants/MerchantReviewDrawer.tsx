@@ -17,7 +17,7 @@ import {
   MERCHANT_APPROVE_PRESETS as APPROVE_PRESETS,
   MERCHANT_REJECT_PRESETS as REJECT_PRESETS,
 } from "../../../constants/domainLabels";
-import { useReviewMerchantMutation } from "../../../queries/platformQueries";
+import { useReviewMerchantMutation } from "../../../queries/platform/platformMerchantsQueries";
 import type { Merchant, SellerType, ToastMessage } from "../../../types";
 import { formatCategories } from "../../../utils/format";
 

@@ -2,6 +2,7 @@ import { formatShanghaiDateTime } from "../domain/dateTime";
 import { centsToYuan } from "../domain/money";
 import { resolveClearanceLotState } from "../domain/clearanceValidity";
 import type {
+  CategoryOption,
   DeliveryMethod,
   FulfillmentMode,
   Product,
@@ -10,13 +11,14 @@ import type {
   SellerType,
 } from "../types";
 import type {
+  CommandResponsesCategory,
   CommandResponsesClearanceLot,
   CommandResponsesInventoryItem,
   CommandResponsesWholesaleOffer,
   EnrichedLISTINGSStaff,
 } from "../generated/contracts";
 import { configuredBase, getCachedEvidenceUrl } from "./apiCore";
-import { firstChar, text } from "./apiMappers";
+import { firstChar, normalizeSellerType, text } from "./apiMappers";
 
 const accentFor = (scene: string, index: number) =>
   scene === "CLEARANCE"
@@ -221,3 +223,127 @@ export const mapProduct = (
     reason: text(listing.reviewReason, "") || undefined,
   };
 };
+
+export type CategoryOptionFallback = Partial<
+  Pick<CategoryOption, "name" | "parentCode" | "sortOrder">
+> &
+  Pick<CategoryOption, "scenes" | "enabled">;
+
+export function mapCategoryOption(
+  code: string,
+  raw: Partial<CommandResponsesCategory> & { scenes?: unknown },
+  fallback: CategoryOptionFallback,
+): CategoryOption {
+  return {
+    code,
+    name: text(raw.name, fallback.name ?? code),
+    parentCode: text(raw.parentCode, fallback.parentCode ?? ""),
+    scenes: Array.isArray(raw.scenes)
+      ? (raw.scenes as CategoryOption["scenes"])
+      : fallback.scenes,
+    sortOrder: Number(raw.sortOrder ?? fallback.sortOrder ?? 10),
+    enabled: raw.enabled != null ? Boolean(raw.enabled) : fallback.enabled,
+    version: Number(raw.version ?? 0),
+  };
+}
+
+export function mapResolvedListingProduct(options: {
+  listing: EnrichedLISTINGSStaff;
+  detail: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
+  inventory: CommandResponsesInventoryItem | null | undefined;
+  index: number;
+  canReadInventory: boolean;
+  names: ReadonlyMap<string, string>;
+  activeFlags: ReadonlyMap<string, boolean>;
+  sellerTypes: ReadonlyMap<string, SellerType | undefined>;
+}): Product {
+  const {
+    listing,
+    detail,
+    inventory,
+    index,
+    canReadInventory,
+    names,
+    activeFlags,
+    sellerTypes,
+  } = options;
+  const mId = text(listing.merchantId);
+  const enriched = "_detail" in listing;
+  const resolvedName = enriched
+    ? text(listing._merchantName).trim() || names.get(mId) || "入驻商家"
+    : (names.get(mId) ?? "入驻商家");
+  const resolvedSellerType =
+    (enriched ? normalizeSellerType(listing._sellerType) : undefined) ??
+    sellerTypes.get(mId);
+  const resolvedActive =
+    enriched && typeof listing._merchantActive === "boolean"
+      ? listing._merchantActive
+      : (activeFlags.get(mId) ?? true);
+  return mapProduct(
+    listing,
+    detail,
+    inventory,
+    resolvedName,
+    index,
+    resolvedSellerType,
+    resolvedActive,
+    !canReadInventory || inventory == null,
+  );
+}
+
+export function applyListingStatusToProduct(
+  product: Product,
+  status: Extract<ProductStatus, "PUBLISHED" | "REJECTED" | "SUSPENDED">,
+  resolvedReason: string,
+): Product {
+  if (status === "SUSPENDED") {
+    return {
+      ...product,
+      status: "SUSPENDED",
+      quoteStatus: "NORMAL",
+      reason: resolvedReason,
+    };
+  }
+  if (status === "REJECTED") {
+    return {
+      ...product,
+      status: "REJECTED",
+      quoteStatus: "ABNORMAL",
+      reason: resolvedReason,
+    };
+  }
+  const imageUrl =
+    product.evidenceId && product.listingId
+      ? `${configuredBase}/api/media/${encodeURIComponent(product.listingId)}/${encodeURIComponent(product.evidenceId)}`
+      : product.imageUrl;
+  return {
+    ...product,
+    status: "PUBLISHED",
+    quoteStatus: "NORMAL",
+    reason: resolvedReason,
+    imageUrl,
+  };
+}
+
+export function applyAdjustedInventoryToProduct(
+  product: Product,
+  signedDelta: number,
+  raw: CommandResponsesInventoryItem | null | undefined,
+): Product {
+  const onHand = Number(raw?.onHand ?? product.stock + signedDelta);
+  const reserved = Number(raw?.reserved ?? 0);
+  return {
+    ...product,
+    stock: Math.max(0, onHand - reserved),
+    sold: Number(raw?.sold ?? product.sold),
+    replenishable:
+      typeof raw?.replenishable === "boolean"
+        ? raw.replenishable
+        : product.replenishable,
+    refundRestockQuota: Number(raw?.refundRestockQuota ?? 0),
+    inventoryVersion: Number(
+      raw?.version ?? (product.inventoryVersion ?? 0) + 1,
+    ),
+    updatedAt: "刚刚",
+  };
+}

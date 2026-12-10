@@ -6,7 +6,7 @@ import {
   formatSelectedAccountHint,
   type MemberAccountMeta,
 } from "../../../domain/permissionMembers";
-import { usePlatformUserStatusMutation } from "../../../queries/platformQueries";
+import { usePlatformUserStatusMutation } from "../../../queries/platform/platformGovernanceQueries";
 import type { ToastMessage } from "../../../types";
 
 export interface UserStatusRequest {

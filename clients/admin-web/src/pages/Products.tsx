@@ -13,13 +13,13 @@ import {
   hasPermission,
   type AccessContext,
 } from "../domain/accessControl";
+import { isForbiddenQueryError } from "../queries/financeQueries";
 import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
   useBatchModerateListingsMutation,
   useModerateListingMutation,
   usePlatformProductsQuery,
-} from "../queries/platformQueries";
+} from "../queries/platform/platformCatalogQueries";
+import { flattenInfinitePages } from "../queries/supplierQueries";
 import type {
   PlatformSection,
   Product,

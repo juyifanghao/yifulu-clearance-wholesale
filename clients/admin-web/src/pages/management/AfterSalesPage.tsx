@@ -21,11 +21,9 @@ import {
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
-import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
-  usePlatformAfterSalesQuery,
-} from "../../queries/platformQueries";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { usePlatformAfterSalesQuery } from "../../queries/platform/platformAfterSalesQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type {
   AfterSalesItem,
   PlatformSection,

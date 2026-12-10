@@ -10,11 +10,9 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import { resolveMerchantQuoteStatus } from "../../domain/clearanceValidity";
-import {
-  flattenInfinitePages,
-  isForbiddenQueryError,
-  usePlatformQuotesQuery,
-} from "../../queries/platformQueries";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { usePlatformQuotesQuery } from "../../queries/platform/platformOrdersQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { Quote, ToastMessage } from "../../types";
 import { money } from "../../utils/format";
 

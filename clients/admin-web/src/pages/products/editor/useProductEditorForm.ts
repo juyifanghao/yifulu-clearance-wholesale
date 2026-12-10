@@ -7,7 +7,7 @@ import type {
 import {
   platformQueryKeys,
   uploadImageEvidence,
-} from "../../../queries/platformQueries";
+} from "../../../queries/platform/platformDashboardQueries";
 import { useCommandMutation } from "../../../queries/useCommandMutation";
 import { httpClient } from "../../../services/httpClient";
 import type { Product, ProductMode } from "../../../types";

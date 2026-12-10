@@ -24,15 +24,15 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import { formatMerchantFulfillmentSummary } from "../../domain/managementConsole";
+import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { usePlatformProductsQuery } from "../../queries/platform/platformCatalogQueries";
+import { usePlatformHealthQuery } from "../../queries/platform/platformDashboardQueries";
 import {
   enrichPlatformMerchants,
-  flattenInfinitePages,
-  isForbiddenQueryError,
-  usePlatformHealthQuery,
   usePlatformMerchantsQuery,
-  usePlatformOrdersQuery,
-  usePlatformProductsQuery,
-} from "../../queries/platformQueries";
+} from "../../queries/platform/platformMerchantsQueries";
+import { usePlatformOrdersQuery } from "../../queries/platform/platformOrdersQueries";
+import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { Merchant, SearchSeed, SellerType, ToastMessage } from "../../types";
 import { compactMoney, formatCategories } from "../../utils/format";
 import {
