@@ -1,11 +1,11 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.CartChange;
-import com.yifulu.market.api.dto.ScalarRequests.ListingReview;
-import com.yifulu.market.api.dto.ScalarRequests.ListingSuspend;
-import com.yifulu.market.api.dto.ScalarRequests.MixedCreate;
-import com.yifulu.market.api.dto.ScalarRequests.SupplierCreate;
-import com.yifulu.market.api.dto.ScalarRequests.SupplierStateChange;
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
 import com.yifulu.market.cases.Commands.ClearanceCreate;
 import com.yifulu.market.cases.Commands.ClearanceRevise;
 import com.yifulu.market.cases.Commands.WholesaleCreate;
@@ -59,11 +59,11 @@ class W310bListingAndCartCharacterizationTest {
 
             BusinessException staleEx = assertThrows(BusinessException.class,
                     () -> f.listings.reviewListing(REVIEWER, f.key(),
-                            new ListingReview(lot.id(), lot.version() + 1, true, "过期版本")));
+                            new ListingReviewRequestDTO(lot.id(), lot.version() + 1, true, "过期版本")));
             assertSame(CatalogErrorCode.CONTENT_VERSION_CONFLICT, staleEx.errorCode().orElseThrow());
 
             Listing rejected = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(lot.id(), lot.version(), false, "补充细节图"));
+                    new ListingReviewRequestDTO(lot.id(), lot.version(), false, "补充细节图"));
             assertSame(ListingState.REJECTED, rejected.stateEnum());
             assertEquals("补充细节图", rejected.reviewReason());
 
@@ -72,7 +72,7 @@ class W310bListingAndCartCharacterizationTest {
                     2, 1, List.of(new WholesaleOffer.Tier(1, 1000L)), "",
                     Set.of(DeliveryMethod.SHIP), 300L, "说明", List.of(img.id()), 20));
             Listing published = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(offer.id(), offer.version(), true, "通过"));
+                    new ListingReviewRequestDTO(offer.id(), offer.version(), true, "通过"));
             assertSame(ListingState.PUBLISHED, published.stateEnum());
             assertEquals(offer.version() + 1, published.contentVersion());
             assertEquals(published.contentVersion(), f.get(WholesaleOffer.class, offer.id()).version());
@@ -99,7 +99,7 @@ class W310bListingAndCartCharacterizationTest {
                     f.time.instant().plusSeconds(86400))));
 
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(lot.id(), lot.version(), true, "上架"));
+                    new ListingReviewRequestDTO(lot.id(), lot.version(), true, "上架"));
             var publishedLot = f.get(ClearanceLot.class, lot.id());
             BusinessException publishedEx = assertThrows(BusinessException.class,
                     () -> f.listings.reviseClearance(SELLER, f.key(), new ClearanceRevise(
@@ -107,10 +107,10 @@ class W310bListingAndCartCharacterizationTest {
                             Set.of(DeliveryMethod.SHIP), 200L, f.time.instant().plusSeconds(86400))));
             assertSame(CommonErrorCode.SUSPEND_BEFORE_REVISION, publishedEx.errorCode().orElseThrow());
 
-            f.listings.suspendListing(SELLER, f.key(), new ListingSuspend(lot.id(), "下架改价"));
+            f.listings.suspendListing(SELLER, f.key(), new ListingSuspendRequestDTO(lot.id(), "下架改价"));
             var suspendedLot = f.get(ClearanceLot.class, lot.id());
             var supplier = f.suppliers.create(SELLER, f.key(),
-                    new SupplierCreate(f.merchant.id(), "代发工厂A", "张工", "13900001111", "清仓代发"));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "代发工厂A", "张工", "13900001111", "清仓代发"));
 
             // 切到 SUPPLIER_DROPSHIP 并绑定供应商/SKU/成本
             ClearanceLot dropshipLot = f.listings.reviseClearance(SELLER, f.key(), new ClearanceRevise(
@@ -153,7 +153,7 @@ class W310bListingAndCartCharacterizationTest {
         try (var f = new MarketTestWorld()) {
             var img = f.proof(SELLER, "PRODUCT");
             var qtyPolicy = f.listings.mixed(SELLER, f.key(),
-                    new MixedCreate(f.merchant.id(), "QUANTITY", 10L, true, "箱"));
+                    new MixedCreateRequestDTO(f.merchant.id(), "QUANTITY", 10L, true, "箱"));
 
             BusinessException unitMismatch = assertThrows(BusinessException.class,
                     () -> f.listings.wholesale(SELLER, f.key(), new WholesaleCreate(
@@ -174,7 +174,7 @@ class W310bListingAndCartCharacterizationTest {
                     Set.of(DeliveryMethod.SHIP), 100L, "说明", List.of(img.id()), 10)));
 
             var supplier = f.suppliers.create(SELLER, f.key(),
-                    new SupplierCreate(f.merchant.id(), "批发代发厂", "李工", "13900002222", "备注"));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "批发代发厂", "李工", "13900002222", "备注"));
             WholesaleOffer dropshipOffer = f.listings.reviseWholesale(SELLER, f.key(), new WholesaleRevise(
                     offer.id(), offer.version(), "批发代发版", "更新描述", List.of(img.id()),
                     Set.of(DeliveryMethod.SHIP), 120L, Map.of("规格", "大箱"),
@@ -185,7 +185,7 @@ class W310bListingAndCartCharacterizationTest {
             assertSame(ListingState.PENDING_REVIEW, listing.stateEnum());
             assertEquals("修订内容，须重新审核", listing.reviewReason());
 
-            f.suppliers.setState(SELLER, f.key(), new SupplierStateChange(supplier.id(), "DISABLED", "停用"));
+            f.suppliers.setState(SELLER, f.key(), new SupplierStateChangeRequestDTO(supplier.id(), "DISABLED", "停用"));
             BusinessException inactiveSup = assertThrows(BusinessException.class,
                     () -> f.listings.reviseWholesale(SELLER, f.key(), new WholesaleRevise(
                             offer.id(), dropshipOffer.version(), "停用供应商仍改", "描述", List.of(img.id()),
@@ -203,32 +203,33 @@ class W310bListingAndCartCharacterizationTest {
 
             // 首次版本冲突
             BusinessException conflictEx = assertThrows(BusinessException.class,
-                    () -> f.cart.cart(BUYER, f.key(), new CartChange(offer.id(), 2, 0L, Boolean.TRUE)));
+                    () -> f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(offer.id(), 2, 0L, Boolean.TRUE)));
             assertSame(CommonErrorCode.VERSION_CONFLICT, conflictEx.errorCode().orElseThrow());
 
             // 清仓商品不可加车或用 quantity=0 清除
             BusinessException clearanceAdd = assertThrows(BusinessException.class,
-                    () -> f.cart.cart(BUYER, f.key(), new CartChange(lot.id(), 1, -1L, Boolean.TRUE)));
+                    () -> f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(lot.id(), 1, -1L, Boolean.TRUE)));
             assertSame(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY, clearanceAdd.errorCode().orElseThrow());
             BusinessException clearanceZero = assertThrows(BusinessException.class,
-                    () -> f.cart.cart(BUYER, f.key(), new CartChange(lot.id(), 0, -1L, null)));
+                    () -> f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(lot.id(), 0, -1L, null)));
             assertSame(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY, clearanceZero.errorCode().orElseThrow());
 
             // 正常加批发商品
-            Cart added = f.cart.cart(BUYER, f.key(), new CartChange(offer.id(), 3, -1L, null));
+            Cart added = f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(offer.id(), 3, -1L, null));
             assertEquals(1, added.items().size());
             assertEquals(3, added.items().get(0).quantity());
             assertTrue(added.items().get(0).selected());
 
             // 商品下架后仍允许同数量取消勾选（保留 F-LC-01 既有绕过校验语义）
-            f.listings.suspendListing(SELLER, f.key(), new ListingSuspend(offer.id(), "临时下架"));
+            f.listings.suspendListing(SELLER, f.key(), new ListingSuspendRequestDTO(offer.id(), "临时下架"));
             Cart deselected = f.cart.cart(BUYER, f.key(),
-                    new CartChange(offer.id(), 3, added.version(), Boolean.FALSE));
+                    new CartChangeRequestDTO(offer.id(), 3, added.version(), Boolean.FALSE));
             assertEquals(1, deselected.items().size());
             assertFalse(deselected.items().get(0).selected());
 
             // quantity=0 移除条目
-            Cart cleared = f.cart.cart(BUYER, f.key(), new CartChange(offer.id(), 0, deselected.version(), null));
+            Cart cleared = f.cart.cart(BUYER, f.key(),
+                    new CartChangeRequestDTO(offer.id(), 0, deselected.version(), null));
             assertTrue(cleared.items().isEmpty());
         }
     }

@@ -1,7 +1,19 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
+import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconciliationResponseDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.IdentityCases;
@@ -44,10 +56,10 @@ public class GovernanceCommandController {
 
     @CommandEndpoint("evidence.upload")
     @PostMapping("/evidence.upload")
-    public CommandResponses.Evidence uploadEvidence(
+    public EvidenceResponseDTO uploadEvidence(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.EvidenceUpload request,
+            @Valid @RequestBody EvidenceUploadRequestDTO request,
             HttpServletRequest servletRequest) {
         if (!RequestContext.isPreflightVerified(servletRequest)) {
             rateLimiters.acquireUpload(actor.userId(), RequestContext.resolveClientIp(servletRequest));
@@ -59,10 +71,10 @@ public class GovernanceCommandController {
 
     @CommandEndpoint("finance.reconcile")
     @PostMapping("/finance.reconcile")
-    public CommandResponses.Reconciliation reconcileFinance(
+    public ReconciliationResponseDTO reconcileFinance(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.Reconcile request,
+            @Valid @RequestBody ReconcileRequestDTO request,
             HttpServletRequest servletRequest) {
         if (!RequestContext.isPreflightVerified(servletRequest)) {
             rateLimiters.acquireReconcile(actor.userId(), RequestContext.resolveClientIp(servletRequest));
@@ -72,55 +84,55 @@ public class GovernanceCommandController {
 
     @CommandEndpoint("platform.roles")
     @PostMapping("/platform.roles")
-    public CommandResponses.UserAccount grantPlatformRoles(
+    public UserAccountResponseDTO grantPlatformRoles(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.RoleChange request) {
+            @Valid @RequestBody RoleChangeRequestDTO request) {
         return CommandResponseMapper.from(identity.grant(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("platform.userStatus")
     @PostMapping("/platform.userStatus")
-    public CommandResponses.UserAccount changeUserStatus(
+    public UserAccountResponseDTO changeUserStatus(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.UserStatusChange request) {
+            @Valid @RequestBody UserStatusChangeRequestDTO request) {
         return CommandResponseMapper.from(identity.changeStatus(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("identity.deleteAccount")
     @PostMapping("/identity.deleteAccount")
-    public CommandResponses.UserAccount deleteAccount(
+    public UserAccountResponseDTO deleteAccount(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AccountDelete request) {
+            @Valid @RequestBody AccountDeleteRequestDTO request) {
         return CommandResponseMapper.from(identity.deleteAccount(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("role.create")
     @PostMapping("/role.create")
-    public CommandResponses.RoleDefinition createRole(
+    public RoleDefinitionResponseDTO createRole(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.RoleCreate request) {
+            @Valid @RequestBody RoleCreateRequestDTO request) {
         return CommandResponseMapper.from(authorization.create(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("role.update")
     @PostMapping("/role.update")
-    public CommandResponses.RoleDefinition updateRole(
+    public RoleDefinitionResponseDTO updateRole(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.RoleUpdate request) {
+            @Valid @RequestBody RoleUpdateRequestDTO request) {
         return CommandResponseMapper.from(authorization.update(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("role.binding")
     @PostMapping("/role.binding")
-    public CommandResponses.RoleBinding changeRoleBinding(
+    public RoleBindingResponseDTO changeRoleBinding(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.RoleBindingChange request) {
+            @Valid @RequestBody RoleBindingChangeRequestDTO request) {
         return CommandResponseMapper.from(authorization.bind(actor, idempotencyKey, request));
     }
 }

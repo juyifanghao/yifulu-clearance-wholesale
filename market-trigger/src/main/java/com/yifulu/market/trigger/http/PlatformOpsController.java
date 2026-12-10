@@ -1,9 +1,10 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.AdminJobRunResponseDTO;
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.PiiEncryptionStatusResponseDTO;
-import com.yifulu.market.api.dto.ReencryptPiiResponseDTO;
+import com.yifulu.market.api.dto.operations.ReencryptPiiRequestDTO;
+import jakarta.validation.Valid;
+import com.yifulu.market.api.dto.operations.AdminJobRunResponseDTO;
+import com.yifulu.market.api.dto.operations.PiiEncryptionStatusResponseDTO;
+import com.yifulu.market.api.dto.operations.ReencryptPiiResponseDTO;
 import com.yifulu.market.cases.PlatformMaintenanceCases;
 import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.WechatPaymentCases;
@@ -65,7 +66,7 @@ public class PlatformOpsController {
     public ReencryptPiiResponseDTO reencryptPii(
             Actor actor,
             @RequestParam(required = false) String batchLimit,
-            @RequestBody(required = false) DedicatedRequests.ReencryptPiiRequest body) {
+            @Valid @RequestBody(required = false) ReencryptPiiRequestDTO body) {
         maintenance.requireAdministrator(actor);
         Integer queryVal = (batchLimit != null && !batchLimit.isBlank())
                 ? Integer.parseInt(batchLimit.strip())

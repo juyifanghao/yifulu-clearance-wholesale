@@ -1,7 +1,17 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AttributeRefundSourceRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnInspectRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundCancelRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
@@ -26,91 +36,91 @@ public class AfterSalesCommandController {
 
     @CommandEndpoint("aftersales.open")
     @PostMapping("/aftersales.open")
-    public CommandResponses.AfterSalesCase openAfterSales(
+    public AfterSalesCaseResponseDTO openAfterSales(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AfterSalesOpen request) {
+            @Valid @RequestBody AfterSalesOpenRequestDTO request) {
         return CommandResponseMapper.from(afterSales.open(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.review")
     @PostMapping("/aftersales.review")
-    public CommandResponses.AfterSalesCase reviewAfterSales(
+    public AfterSalesCaseResponseDTO reviewAfterSales(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AfterSalesReview request) {
+            @Valid @RequestBody AfterSalesReviewRequestDTO request) {
         return CommandResponseMapper.from(afterSales.review(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.attributeRefundSource")
     @PostMapping("/aftersales.attributeRefundSource")
-    public CommandResponses.AfterSalesCase attributeRefundSource(
+    public AfterSalesCaseResponseDTO attributeRefundSource(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AttributeRefundSource request) {
+            @Valid @RequestBody AttributeRefundSourceRequestDTO request) {
         return CommandResponseMapper.from(afterSales.attributeRefundSource(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.dispute")
     @PostMapping("/aftersales.dispute")
-    public CommandResponses.AfterSalesCase disputeAfterSales(
+    public AfterSalesCaseResponseDTO disputeAfterSales(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AfterSalesDispute request) {
+            @Valid @RequestBody AfterSalesDisputeRequestDTO request) {
         return CommandResponseMapper.from(afterSales.dispute(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.withdraw")
     @PostMapping("/aftersales.withdraw")
-    public CommandResponses.AfterSalesCase withdrawAfterSales(
+    public AfterSalesCaseResponseDTO withdrawAfterSales(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AfterSalesId request) {
+            @Valid @RequestBody AfterSalesIdRequestDTO request) {
         return CommandResponseMapper.from(afterSales.withdraw(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.return")
     @PostMapping("/aftersales.return")
-    public CommandResponses.AfterSalesCase returnGoods(
+    public AfterSalesCaseResponseDTO returnGoods(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.ReturnGoods request) {
+            @Valid @RequestBody ReturnGoodsRequestDTO request) {
         return CommandResponseMapper.from(afterSales.returnGoods(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.inspect")
     @PostMapping("/aftersales.inspect")
-    public CommandResponses.AfterSalesCase inspectReturn(
+    public AfterSalesCaseResponseDTO inspectReturn(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.ReturnInspect request) {
+            @Valid @RequestBody ReturnInspectRequestDTO request) {
         return CommandResponseMapper.from(afterSales.inspect(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("refund.request")
     @PostMapping("/refund.request")
-    public CommandResponses.RefundOrder requestRefund(
+    public RefundOrderResponseDTO requestRefund(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AfterSalesId request) {
+            @Valid @RequestBody AfterSalesIdRequestDTO request) {
         return CommandResponseMapper.from(afterSales.requestRefund(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("refund.confirm")
     @PostMapping("/refund.confirm")
-    public CommandResponses.RefundOrder confirmRefund(
+    public RefundOrderResponseDTO confirmRefund(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.RefundConfirm request) {
+            @Valid @RequestBody RefundConfirmRequestDTO request) {
         return CommandResponseMapper.from(afterSales.confirmRefund(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("refund.cancel")
     @PostMapping("/refund.cancel")
-    public CommandResponses.RefundOrder cancelRefund(
+    public RefundOrderResponseDTO cancelRefund(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.RefundCancel request) {
+            @Valid @RequestBody RefundCancelRequestDTO request) {
         return CommandResponseMapper.from(afterSales.cancelRefund(actor, idempotencyKey, request));
     }
 }

@@ -1,11 +1,11 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiCommandResponseDTO;
-import com.yifulu.market.api.dto.ApiDataResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.api.dto.PageResponseDTO;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiCommandResponseDTO;
+import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
 import com.yifulu.market.cases.CommandExecutionOutcome;
 import com.yifulu.market.cases.TxOutcome;
 import com.yifulu.market.trigger.http.CommandEndpoint;

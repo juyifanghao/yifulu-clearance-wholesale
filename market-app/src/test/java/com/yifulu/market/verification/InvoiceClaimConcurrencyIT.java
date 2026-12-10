@@ -1,6 +1,8 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceIssueRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -21,15 +23,16 @@ class InvoiceClaimConcurrencyIT {
     private static String pdf(MarketTestWorld f, Actor owner, String label) {
         String content = new String(Base64.getDecoder().decode(PDF), StandardCharsets.US_ASCII)
                 .replace("%%EOF", "% " + label + "\n%%EOF");
-        return f.evidenceCases.upload(owner, f.key(), new EvidenceUpload("application/pdf",
+        return f.evidenceCases.upload(owner, f.key(), new EvidenceUploadRequestDTO("application/pdf",
                 Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.US_ASCII)), "INVOICE")).id();
     }
 
     private static InvoiceRequest invoice(MarketTestWorld f) {
         var order = f.order(f.offer(1, 1, 12).id(), 3);
         f.paid(order);
-        return f.invoices.request(BUYER, f.key(), new InvoiceRequestCreate(order.id(), null, "NORMAL", "PERSONAL",
-                "Invoice concurrency", "", "", "", "", "", ""));
+        return f.invoices.request(BUYER, f.key(),
+                new InvoiceRequestCreateRequestDTO(order.id(), null, "NORMAL", "PERSONAL",
+                        "Invoice concurrency", "", "", "", "", "", ""));
     }
 
     private static String attempt(Callable<InvoiceRequest> command, CyclicBarrier start) throws Exception {
@@ -66,7 +69,7 @@ class InvoiceClaimConcurrencyIT {
         for (int i = 0; i < 2; i++) {
             int slot = i;
             calls.add(() -> f.invoices.issue(actors.get(slot), keys.get(slot),
-                    new InvoiceIssue(invoices.get(slot).id(), numbers.get(slot), files.get(slot))));
+                    new InvoiceIssueRequestDTO(invoices.get(slot).id(), numbers.get(slot), files.get(slot))));
         }
         var outcomes = race(calls.get(0), calls.get(1));
         assertEquals(1, Collections.frequency(outcomes, "ISSUED"), outcomes.toString());
@@ -81,7 +84,7 @@ class InvoiceClaimConcurrencyIT {
         String retryFile = sharedNumber ? files.get(loser) : pdf(f, actors.get(loser), "replacement PDF");
         String retryNumber = sharedNumber ? "REPLACEMENT-NUMBER" : numbers.get(loser);
         assertEquals("ISSUED", f.invoices.issue(actors.get(loser), keys.get(loser),
-                new InvoiceIssue(invoices.get(loser).id(), retryNumber, retryFile)).state());
+                new InvoiceIssueRequestDTO(invoices.get(loser).id(), retryNumber, retryFile)).state());
     }
 
     @Test

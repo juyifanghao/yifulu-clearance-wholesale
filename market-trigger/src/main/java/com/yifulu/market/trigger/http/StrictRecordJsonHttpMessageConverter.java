@@ -1,14 +1,22 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ApiCommandResponseDTO;
-import com.yifulu.market.api.dto.ApiDataResponseDTO;
-import com.yifulu.market.api.dto.CartViewResponseDTO;
-import com.yifulu.market.api.dto.CatalogItemResponseDTO;
-import com.yifulu.market.api.dto.CommandRequests;
-import com.yifulu.market.api.dto.DashboardResponseDTO;
-import com.yifulu.market.api.dto.HealthResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.api.dto.PageResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceReviseRequestDTO;
+import com.yifulu.market.api.dto.catalog.RepriceRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleReviseRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantReviewRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
+import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
+import com.yifulu.market.api.dto.common.ApiCommandResponseDTO;
+import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.cart.CartViewResponseDTO;
+import com.yifulu.market.api.dto.catalog.CatalogItemResponseDTO;
+import com.yifulu.market.api.dto.operations.DashboardResponseDTO;
+import com.yifulu.market.api.dto.operations.HealthResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
@@ -44,15 +52,15 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
     private static final MediaType UTF8_APPLICATION_JSON = new MediaType(
             MediaType.APPLICATION_JSON, StandardCharsets.UTF_8);
     private static final Map<Class<?>, Class<?>> DUAL_CONTRACT_PUBLISHED_TYPES = Map.of(
-            CommandRequests.MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
-            CommandRequests.MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
-            CommandRequests.CategorySaveRequestDTO.class, Commands.CategorySave.class,
-            CommandRequests.ClearanceCreateRequestDTO.class, Commands.ClearanceCreate.class,
-            CommandRequests.ClearanceReviseRequestDTO.class, Commands.ClearanceRevise.class,
-            CommandRequests.WholesaleCreateRequestDTO.class, Commands.WholesaleCreate.class,
-            CommandRequests.WholesaleReviseRequestDTO.class, Commands.WholesaleRevise.class,
-            CommandRequests.RepriceRequestDTO.class, Commands.Reprice.class,
-            CommandRequests.PreviewRequestDTO.class, Commands.Preview.class);
+            MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
+            MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
+            CategorySaveRequestDTO.class, Commands.CategorySave.class,
+            ClearanceCreateRequestDTO.class, Commands.ClearanceCreate.class,
+            ClearanceReviseRequestDTO.class, Commands.ClearanceRevise.class,
+            WholesaleCreateRequestDTO.class, Commands.WholesaleCreate.class,
+            WholesaleReviseRequestDTO.class, Commands.WholesaleRevise.class,
+            RepriceRequestDTO.class, Commands.Reprice.class,
+            PreviewRequestDTO.class, Commands.Preview.class);
 
     private final Codec codec;
 
@@ -116,6 +124,8 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
                 codec.convert(fields, publishedType);
                 throw dtoError;
             }
+            // 在 @Valid 之前先执行嵌套领域值对象构造校验，保持历史嵌套错误码（如 INVALID_ADDRESS / PRICE_MUST_BE_POSITIVE）零回归。
+            codec.convert(fields, publishedType);
         }
         if (decoded == null) {
             throw codecException("JSON_EXPECTED_OBJECT");

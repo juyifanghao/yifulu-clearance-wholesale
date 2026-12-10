@@ -1,6 +1,71 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AttributeRefundSourceRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnInspectRequestDTO;
+import com.yifulu.market.api.dto.cart.CartBatchChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartItemMutationRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.AttributeHistoricalRefundRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.DispatchShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ExtendPickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
+import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResubmitRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierIdRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.BankClaimRequestDTO;
+import com.yifulu.market.api.dto.payment.BankVerifyRequestDTO;
+import com.yifulu.market.api.dto.payment.CloseUnpaidRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceIssueRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceMarkRedFlushedRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileDeleteRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRejectRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundCancelRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentIdRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIdRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -42,15 +107,16 @@ class CommandActorMatrixTest {
             staff = new Actor(member.userId());
             tokens.put(staff, member.token());
             f.merchantCases.member(SELLER, f.key(),
-                    new MemberChange(shop, staff.userId(), Set.of("CATALOG", "FULFILLMENT", "AFTERSALES")));
+                    new MemberChangeRequestDTO(shop, staff.userId(), Set.of("CATALOG", "FULFILLMENT", "AFTERSALES")));
             var low = f.identity.register("matrix_reader", "ContractPass#1234");
             reader = new Actor(low.userId());
             tokens.put(reader, low.token());
             var role = f.authorization.create(SELLER, f.key(),
-                    new RoleCreate("MERCHANT", shop, "READ_ONLY", "Read inventory", Set.of("merchant.inventory.read")));
+                    new RoleCreateRequestDTO("MERCHANT", shop, "READ_ONLY", "Read inventory",
+                            Set.of("merchant.inventory.read")));
             f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChange(low.userId(), role.id(), "MERCHANT", shop, true));
-            var second = f.merchantCases.apply(OTHER, f.key(), new MerchantApply("Second merchant",
+                    new RoleBindingChangeRequestDTO(low.userId(), role.id(), "MERCHANT", shop, true));
+            var second = f.merchantCases.apply(OTHER, f.key(), new MerchantApplyRequestDTO("Second merchant",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                     new MerchantReview(second.id(), true, "verified", "second-payee"));
@@ -222,17 +288,17 @@ class CommandActorMatrixTest {
                 String code;
                 if (who.equals(delegatedAdmin)) {
                     f.authorization.bind(ADMIN, f.key(),
-                            new RoleBindingChange(who.userId(), adminRole, "PLATFORM", "", false));
+                            new RoleBindingChangeRequestDTO(who.userId(), adminRole, "PLATFORM", "", false));
                     code = "FORBIDDEN";
                 } else if (who.equals(staff)) {
-                    f.merchantCases.member(SELLER, f.key(), new MemberChange(shop, staff.userId(), Set.of()));
+                    f.merchantCases.member(SELLER, f.key(), new MemberChangeRequestDTO(shop, staff.userId(), Set.of()));
                     code = "FORBIDDEN";
                 } else if (List.of(REVIEWER, FINANCE, FINANCE_CHECKER, SUPPORT).contains(who)) {
-                    f.identity.grant(ADMIN, f.key(), new RoleChange(who.userId(), Set.of()));
+                    f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(who.userId(), Set.of()));
                     code = "FORBIDDEN";
                 } else {
                     f.identity.changeStatus(ADMIN, f.key(),
-                            new UserStatusChange(who.userId(), false, "account closed"));
+                            new UserStatusChangeRequestDTO(who.userId(), false, "account closed"));
                     code = "ACCOUNT_DISABLED";
                 }
                 long receipts = f.count(CommandReceipt.class);
@@ -262,11 +328,11 @@ class CommandActorMatrixTest {
                             "", delivery, 10, "original", images, 9, specs),
                     Map.of("merchantId", shop, "skuCode", "matrix-sku", "specs", specs, "images", images), "FORBIDDEN");
             String id = (String) offer.get("id");
-            s.write(REVIEWER, "listing.review", new ListingReview(id, 0, true, "checked"),
+            s.write(REVIEWER, "listing.review", new ListingReviewRequestDTO(id, 0, true, "checked"),
                     Map.of("targetId", id, "state", "PUBLISHED"), "FORBIDDEN");
-            s.write(s.staff, "listing.suspend", new ListingSuspend(id, "edit"),
+            s.write(s.staff, "listing.suspend", new ListingSuspendRequestDTO(id, "edit"),
                     Map.of("state", "SUSPENDED", "targetId", id), "FORBIDDEN");
-            s.write(s.staff, "listing.resubmit", new ListingResubmit(id),
+            s.write(s.staff, "listing.resubmit", new ListingResubmitRequestDTO(id),
                     Map.of("state", "PENDING_REVIEW", "targetId", id), "FORBIDDEN");
             s.write(s.staff, "wholesale.revise",
                     new WholesaleRevise(id, 3, "Updated offer", "edited", images, delivery, 10, specs),
@@ -275,9 +341,9 @@ class CommandActorMatrixTest {
                     Map.of("id", id, "minOrderQty", 2L), "FORBIDDEN");
             assertEquals(f.json.parse("[{\"threshold\":1,\"unitPriceCents\":1200}]"), priced.get("tiers"));
             s.fields(s.staff, "wholesale.reprice", "tiers[].threshold|tiers[].unitPriceCents");
-            s.write(s.staff, "inventory.adjust", new StockAdjust(id, 0, 3, "recount"),
+            s.write(s.staff, "inventory.adjust", new StockAdjustRequestDTO(id, 0, 3, "recount"),
                     Map.of("merchantId", shop, "onHand", 12L), "FORBIDDEN");
-            s.write(s.staff, "wholesale.mixed", new MixedCreate(shop, "QUANTITY", 4, true, "box"),
+            s.write(s.staff, "wholesale.mixed", new MixedCreateRequestDTO(shop, "QUANTITY", 4, true, "box"),
                     Map.of("quantityUnit", "box", "minimum", 4L), "FORBIDDEN");
             var template = f.lot("PIECE", 3);
             var disclosure = template.disclosure();
@@ -293,13 +359,15 @@ class CommandActorMatrixTest {
                             template.expiresAt()),
                     Map.of("title", "Equipment V2", "unitOrLotPriceCents", 330L), "FORBIDDEN");
             s.write(s.staff, "merchant.storefront",
-                    new StorefrontSave(shop, "Matrix shop", "", "description", "12345", "warehouse"),
+                    new StorefrontSaveRequestDTO(shop, "Matrix shop", "", "description", "12345", "warehouse"),
                     Map.of("shopName", "Matrix shop", "pickupAddress", "warehouse"), "FORBIDDEN");
             var pickup = s.write(s.staff, "merchant.pickupPointCreate",
-                    new PickupPointCreate(shop, "Dock", "Warehouse road", "12345", "9-17"),
+                    new PickupPointCreateRequestDTO(shop, "Dock", "Warehouse road", "12345", "9-17"),
                     Map.of("merchantId", shop, "contactPhone", "12345"), "FORBIDDEN");
-            s.write(s.staff, "merchant.pickupPointUpdate", new PickupPointUpdate((String) pickup.get("id"), "Dock B",
-                    "Warehouse road", "12345", "10-18", false), Map.of("enabled", false, "businessHours", "10-18"),
+            s.write(s.staff, "merchant.pickupPointUpdate",
+                    new PickupPointUpdateRequestDTO((String) pickup.get("id"), "Dock B",
+                            "Warehouse road", "12345", "10-18", false),
+                    Map.of("enabled", false, "businessHours", "10-18"),
                     "FORBIDDEN");
             s.write(REVIEWER, "category.save",
                     new CategorySave("MATRIX", "Matrix goods", "", Set.of(MarketScene.WHOLESALE), 1, true),
@@ -314,21 +382,24 @@ class CommandActorMatrixTest {
             var f = s.f;
             var lot = f.lot("PIECE", 3);
             var time = f.time.instant().plusSeconds(300);
-            var apt = s.write(BUYER, "appointment.request", new AppointmentCreate(lot.id(), time, "inspect lot"),
+            var apt = s.write(BUYER, "appointment.request",
+                    new AppointmentCreateRequestDTO(lot.id(), time, "inspect lot"),
                     Map.of("ownerId", BUYER.userId(), "message", "inspect lot", "lotId", lot.id()), null);
             String aptId = (String) apt.get("id");
-            s.write(s.staff, "appointment.reply", new AppointmentReply(aptId, "dock B", true),
+            s.write(s.staff, "appointment.reply", new AppointmentReplyRequestDTO(aptId, "dock B", true),
                     Map.of("state", "ACCEPTED", "reply", "dock B"), "FORBIDDEN");
-            s.write(BUYER, "appointment.cancel", new AppointmentId(aptId),
+            s.write(BUYER, "appointment.cancel", new AppointmentIdRequestDTO(aptId),
                     Map.of("state", "CANCELLED", "ownerId", BUYER.userId()), "FORBIDDEN");
-            var quote = s.write(BUYER, "quotation.request", new QuoteRequest(lot.id(), 1, "one unit"),
+            var quote = s.write(BUYER, "quotation.request", new QuoteRequestDTO(lot.id(), 1, "one unit"),
                     Map.of("ownerId", BUYER.userId(), "lotId", lot.id(), "message", "one unit"), null);
             String quoteId = (String) quote.get("id");
-            s.write(s.staff, "quotation.issue", new QuoteIssue(quoteId, 550, time),
+            s.write(s.staff, "quotation.issue", new QuoteIssueRequestDTO(quoteId, 550, time),
                     Map.of("state", "ISSUED", "goodsTotalCents", 550L), "FORBIDDEN");
-            s.write(BUYER, "quotation.accept", new QuoteId(quoteId), Map.of("state", "ACCEPTED", "id", quoteId),
+            s.write(BUYER, "quotation.accept", new QuoteIdRequestDTO(quoteId),
+                    Map.of("state", "ACCEPTED", "id", quoteId),
                     "NOT_FOUND");
-            s.write(BUYER, "quotation.withdraw", new QuoteId(quoteId), Map.of("state", "WITHDRAWN", "id", quoteId),
+            s.write(BUYER, "quotation.withdraw", new QuoteIdRequestDTO(quoteId),
+                    Map.of("state", "WITHDRAWN", "id", quoteId),
                     "FORBIDDEN");
             s.revokeAndCheck();
         }
@@ -340,9 +411,10 @@ class CommandActorMatrixTest {
             var f = s.f;
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 20);
-            s.write(BUYER, "cart.change", new CartChange(offer.id(), 1, -1), Map.of("ownerId", BUYER.userId()), null);
+            s.write(BUYER, "cart.change", new CartChangeRequestDTO(offer.id(), 1, -1),
+                    Map.of("ownerId", BUYER.userId()), null);
             var batch = s.write(BUYER, "cart.batchChange",
-                    new CartBatchChange(List.of(new CartItemMutation(offer.id(), 2, null))),
+                    new CartBatchChangeRequestDTO(List.of(new CartItemMutationRequestDTO(offer.id(), 2, null))),
                     Map.of("ownerId", BUYER.userId()), null);
             var cartLine = (Map<?, ?>) ((List<?>) batch.get("items")).get(0);
             assertEquals(offer.id(), cartLine.get("listingId"));
@@ -359,49 +431,51 @@ class CommandActorMatrixTest {
             var line = (Map<?, ?>) ((List<?>) o.get("lines")).get(0);
             assertEquals(offer.id(), line.get("listingId"));
             var quantities = Map.of((String) line.get("lineId"), 2);
-            var pay = s.write(BUYER, "payment.create", new PaymentCreate(order, "TEST"),
+            var pay = s.write(BUYER, "payment.create", new PaymentCreateRequestDTO(order, "TEST"),
                     Map.of("channel", "TEST", "orderId", order, "amountCents", 2300), "NOT_FOUND");
             String payment = (String) pay.get("id");
             s.write(FINANCE, "payment.testConfirm",
-                    new TestPayment(payment, 2300, (String) pay.get("payeeRef"), "matrix-paid"),
+                    new TestPaymentRequestDTO(payment, 2300, (String) pay.get("payeeRef"), "matrix-paid"),
                     Map.of("providerTradeNo", "matrix-paid", "state", "SUCCEEDED"), "FORBIDDEN");
             var invoice = s.write(
-                    BUYER, "invoice.request", new InvoiceRequestCreate(order, null, "NORMAL", "PERSONAL",
+                    BUYER, "invoice.request", new InvoiceRequestCreateRequestDTO(order, null, "NORMAL", "PERSONAL",
                             "Fixture buyer", "", "", "", "", "", ""),
                     Map.of("orderId", order, "title", "Fixture buyer", "amountCents", 2300), "NOT_FOUND");
             String inv = (String) invoice.get("id");
             var pdf = f.invoicePdf(FINANCE);
-            s.write(FINANCE, "invoice.issue", new InvoiceIssue(inv, "MATRIX-BLUE", pdf.id()),
+            s.write(FINANCE, "invoice.issue", new InvoiceIssueRequestDTO(inv, "MATRIX-BLUE", pdf.id()),
                     Map.of("evidenceId", pdf.id(), "issuedBy", FINANCE.userId(), "state", "ISSUED"), "FORBIDDEN");
             var ship = s.write(s.staff, "shipment.create",
-                    new Ship(order, quantities, "SF", "track-first", "", null, "SF"),
+                    new ShipRequestDTO(order, quantities, "SF", "track-first", "", null, "SF"),
                     Map.of("orderId", order, "quantities", quantities, "trackingNo", "track-first"), "FORBIDDEN");
             String shipment = (String) ship.get("id");
             s.write(s.staff, "shipment.correctTracking",
-                    new CorrectTracking(shipment, "SF", "SF", "track-final", "corrected"),
+                    new CorrectTrackingRequestDTO(shipment, "SF", "SF", "track-final", "corrected"),
                     Map.of("previousTrackingNo", "track-first", "trackingNo", "track-final"), "FORBIDDEN");
-            s.write(BUYER, "shipment.receive", new Receive(shipment, quantities),
+            s.write(BUYER, "shipment.receive", new ReceiveRequestDTO(shipment, quantities),
                     Map.of("received", quantities, "ownerId", BUYER.userId()), "NOT_FOUND");
             var evidence = List.of(f.proof(BUYER, "AFTERSALES").id());
             var after = s.write(BUYER, "aftersales.open",
-                    new AfterSalesOpen(order, "RETURN_REFUND", quantities, false, "wrong item", evidence),
+                    new AfterSalesOpenRequestDTO(order, "RETURN_REFUND", quantities, false, "wrong item", evidence),
                     Map.of("state", "APPLIED", "evidenceIds", evidence), "NOT_FOUND");
             String afterId = (String) after.get("id");
-            var approved = s.write(s.staff, "aftersales.review", new AfterSalesReview(afterId, true, "accepted"),
+            var approved = s.write(s.staff, "aftersales.review",
+                    new AfterSalesReviewRequestDTO(afterId, true, "accepted"),
                     Map.of("state", "RETURN_REQUIRED", "decisionReason", "accepted"), "FORBIDDEN");
             var timeline = (List<?>) approved.get("timeline");
             assertEquals(s.staff.userId(), ((Map<?, ?>) timeline.get(timeline.size() - 1)).get("actorId"));
             s.fields(s.staff, "aftersales.review", "timeline[].actorId");
-            s.write(BUYER, "aftersales.return", new ReturnGoods(afterId, "SF", "return-123"),
+            s.write(BUYER, "aftersales.return", new ReturnGoodsRequestDTO(afterId, "SF", "return-123"),
                     Map.of("state", "RETURN_IN_TRANSIT", "returnTracking", "return-123"), "NOT_FOUND");
-            s.write(s.staff, "aftersales.inspect", new ReturnInspect(afterId, true, "received"),
+            s.write(s.staff, "aftersales.inspect", new ReturnInspectRequestDTO(afterId, true, "received"),
                     Map.of("state", "APPROVED", "returnTracking", "return-123"), "FORBIDDEN");
-            var refund = s.write(s.staff, "refund.request", new AfterSalesId(afterId),
+            var refund = s.write(s.staff, "refund.request", new AfterSalesIdRequestDTO(afterId),
                     Map.of("afterSalesId", afterId, "requestedBy", s.staff.userId(), "amountCents", 2000), "FORBIDDEN");
-            s.write(FINANCE, "refund.confirm", new RefundConfirm((String) refund.get("id"), "MATRIX-REFUND", 2000),
+            s.write(FINANCE, "refund.confirm",
+                    new RefundConfirmRequestDTO((String) refund.get("id"), "MATRIX-REFUND", 2000),
                     Map.of("state", "SUCCEEDED", "providerRefundNo", "MATRIX-REFUND"), "FORBIDDEN");
             var red = f.invoicePdf(FINANCE);
-            s.write(FINANCE, "invoice.markRedFlushed", new InvoiceMarkRedFlushed(inv, "MATRIX-RED", red.id()),
+            s.write(FINANCE, "invoice.markRedFlushed", new InvoiceMarkRedFlushedRequestDTO(inv, "MATRIX-RED", red.id()),
                     Map.of("redFlushEvidenceId", red.id(), "redFlushInvoiceNo", "MATRIX-RED"), "FORBIDDEN");
             s.revokeAndCheck();
         }
@@ -414,31 +488,33 @@ class CommandActorMatrixTest {
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 20);
             var o = f.order(offer.id(), 1);
-            var pay = f.pay.create(BUYER, f.key(), new PaymentCreate(o.id(), "BANK"));
+            var pay = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(o.id(), "BANK"));
             var evidence = List.of(f.proof(BUYER, "PAYMENT").id());
-            var v = s.write(BUYER, "payment.voucher", new VoucherSubmit(pay.id(), evidence, "bank receipt"),
+            var v = s.write(BUYER, "payment.voucher", new VoucherSubmitRequestDTO(pay.id(), evidence, "bank receipt"),
                     Map.of("evidenceIds", evidence, "payerNote", "bank receipt"), "NOT_FOUND");
             s.write(FINANCE, "payment.verifyBank",
-                    new BankVerify((String) v.get("id"), true, "bank-first", o.totalCents(), o.payeeRef(),
+                    new BankVerifyRequestDTO((String) v.get("id"), true, "bank-first", o.totalCents(), o.payeeRef(),
                             f.time.instant()),
                     Map.of("bankReference", "bank-first", "reviewedBy", FINANCE.userId()), "FORBIDDEN");
             var other = f.order(offer.id(), 1);
-            f.pay.create(BUYER, f.key(), new PaymentCreate(other.id(), "BANK"));
+            f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(other.id(), "BANK"));
             s.write(FINANCE, "payment.claimBank",
-                    new BankClaim(other.id(), "BANK-CLAIM", other.totalCents(), other.payeeRef(), f.time.instant()),
+                    new BankClaimRequestDTO(other.id(), "BANK-CLAIM", other.totalCents(), other.payeeRef(),
+                            f.time.instant()),
                     Map.of("orderId", other.id(), "state", "SUCCEEDED"), "FORBIDDEN");
             var closing = f.order(offer.id(), 1);
-            var pending = f.pay.create(BUYER, f.key(), new PaymentCreate(closing.id(), "BANK"));
-            s.write(BUYER, "order.cancel", new OrderId(closing.id()), Map.of("state", "CLOSING", "merchantId", s.shop),
+            var pending = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(closing.id(), "BANK"));
+            s.write(BUYER, "order.cancel", new OrderIdRequestDTO(closing.id()),
+                    Map.of("state", "CLOSING", "merchantId", s.shop),
                     "NOT_FOUND");
             var closed = s.write(FINANCE, "payment.closeUnpaid",
-                    new CloseUnpaid(closing.id(), pending.id(), "confirmed unpaid"),
+                    new CloseUnpaidRequestDTO(closing.id(), pending.id(), "confirmed unpaid"),
                     Map.of("state", "CANCELLED", "id", closing.id()), "FORBIDDEN");
             var line = (Map<?, ?>) ((List<?>) closed.get("lines")).get(0);
             assertTrue(line.keySet().containsAll(Set.of("supplierId", "supplierSkuCode", "supplierCostCents")));
             var reconciliation = s.write(FINANCE, "finance.reconcile",
-                    new Reconcile(s.shop, "matrix statement",
-                            List.of(new StatementRow("bank-first", o.totalCents(), 0))),
+                    new ReconcileRequestDTO(s.shop, "matrix statement",
+                            List.of(new StatementRowRequestDTO("bank-first", o.totalCents(), 0))),
                     Map.of("sourceReference", "matrix statement", "merchantId", s.shop), "FORBIDDEN");
             assertTrue(reconciliation.keySet().containsAll(Set.of("channel", "payeeRef")));
             assertNull(reconciliation.get("channel"));
@@ -454,20 +530,20 @@ class CommandActorMatrixTest {
             var f = s.f;
             var proof = f.proof(BUYER, "QUALIFICATION");
             var applied = s.write(BUYER, "merchant.apply",
-                    new MerchantApply("Matrix applicant", proof.id(), Set.of("GENERAL")),
+                    new MerchantApplyRequestDTO("Matrix applicant", proof.id(), Set.of("GENERAL")),
                     Map.of("qualificationRef", proof.id(), "ownerId", BUYER.userId()), "NOT_FOUND");
             String id = (String) applied.get("id");
             s.write(REVIEWER, "merchant.review", new MerchantReview(id, false, "more evidence", ""),
                     Map.of("state", "REJECTED", "reason", "more evidence"), "FORBIDDEN");
-            s.write(BUYER, "merchant.resubmit", new MerchantResubmit(id, proof.id(), Set.of("GENERAL")),
+            s.write(BUYER, "merchant.resubmit", new MerchantResubmitRequestDTO(id, proof.id(), Set.of("GENERAL")),
                     Map.of("state", "APPLIED", "qualificationRef", proof.id()), "NOT_FOUND");
             s.write(REVIEWER, "merchant.review", new MerchantReview(id, true, "checked", "local-payee"),
                     Map.of("state", "ACTIVE", "payeeRef", "local-payee"), "FORBIDDEN");
             s.write(REVIEWER, "merchant.sellerType", new MerchantSellerTypeChange(id, "SELF_OPERATED", "new ownership"),
                     Map.of("selfOperated", true, "sellerType", "SELF_OPERATED"), "FORBIDDEN");
-            s.write(REVIEWER, "merchant.suspend", new MerchantStatusReason(id, "paused"),
+            s.write(REVIEWER, "merchant.suspend", new MerchantStatusReasonRequestDTO(id, "paused"),
                     Map.of("state", "SUSPENDED", "id", id), "FORBIDDEN");
-            s.write(REVIEWER, "merchant.restore", new MerchantStatusReason(id, "resumed"),
+            s.write(REVIEWER, "merchant.restore", new MerchantStatusReasonRequestDTO(id, "resumed"),
                     Map.of("state", "ACTIVE", "id", id), "FORBIDDEN");
             s.revokeAndCheck();
         }
@@ -485,26 +561,27 @@ class CommandActorMatrixTest {
                     .map(com.yifulu.market.domain.identity.model.aggregate.RoleDefinition.class::cast)
                     .filter(role -> role.code().equals("ADMIN")).findFirst().orElseThrow().id();
             f.authorization.bind(ADMIN, f.key(),
-                    new RoleBindingChange(operator.userId(), s.adminRole, "PLATFORM", "", true));
+                    new RoleBindingChangeRequestDTO(operator.userId(), s.adminRole, "PLATFORM", "", true));
             var member = f.identity.register("matrix_target", "ContractPass#1234");
-            s.write(operator, "platform.roles", new RoleChange(member.userId(), Set.of("SUPPORT")),
+            s.write(operator, "platform.roles", new RoleChangeRequestDTO(member.userId(), Set.of("SUPPORT")),
                     Map.of("login", "matrix_target", "enabled", true), "FORBIDDEN");
-            s.write(operator, "platform.userStatus", new UserStatusChange(member.userId(), true, "verified"),
+            s.write(operator, "platform.userStatus", new UserStatusChangeRequestDTO(member.userId(), true, "verified"),
                     Map.of("id", member.userId(), "enabled", true), "FORBIDDEN");
             for (var scope : List.of("PLATFORM", "MERCHANT")) {
                 var admin = scope.equals("PLATFORM") ? operator : SELLER;
                 String target = scope.equals("PLATFORM") ? "" : s.shop;
                 var perms = Set.of(scope.equals("PLATFORM") ? "platform.audit.read" : "merchant.order.read");
                 var role = s.write(admin, "role.create",
-                        new RoleCreate(scope, target, "LOCAL_AUDIT", "Local audit", perms),
+                        new RoleCreateRequestDTO(scope, target, "LOCAL_AUDIT", "Local audit", perms),
                         Map.of("scopeType", scope, "scopeId", target, "permissions", List.copyOf(perms)), "FORBIDDEN");
                 String id = (String) role.get("id");
-                s.write(admin, "role.update", new RoleUpdate(id, "Updated role", perms, true),
+                s.write(admin, "role.update", new RoleUpdateRequestDTO(id, "Updated role", perms, true),
                         Map.of("name", "Updated role", "permissions", List.copyOf(perms)), "FORBIDDEN");
-                s.write(admin, "role.binding", new RoleBindingChange(member.userId(), id, scope, target, true),
+                s.write(admin, "role.binding",
+                        new RoleBindingChangeRequestDTO(member.userId(), id, scope, target, true),
                         Map.of("roleId", id, "ownerId", member.userId(), "scopeId", target), "FORBIDDEN");
             }
-            s.write(SELLER, "merchant.member", new MemberChange(s.shop, member.userId(), Set.of("CATALOG")),
+            s.write(SELLER, "merchant.member", new MemberChangeRequestDTO(s.shop, member.userId(), Set.of("CATALOG")),
                     Map.of("id", s.shop, "ownerId", SELLER.userId()), "FORBIDDEN");
             s.revokeAndCheck();
         }
@@ -519,26 +596,27 @@ class CommandActorMatrixTest {
             var o = f.order(offer.id(), 2);
             f.paid(o);
             var req = f.invoices.request(BUYER, f.key(),
-                    new InvoiceRequestCreate(o.id(), null, "NORMAL", "PERSONAL", "Fixture", "", "", "", "", "", ""));
-            s.write(FINANCE, "invoice.reject", new InvoiceReject(req.id(), "incorrect title"),
+                    new InvoiceRequestCreateRequestDTO(o.id(), null, "NORMAL", "PERSONAL", "Fixture", "", "", "", "",
+                            "", ""));
+            s.write(FINANCE, "invoice.reject", new InvoiceRejectRequestDTO(req.id(), "incorrect title"),
                     Map.of("state", "REJECTED", "rejectReason", "incorrect title"), "FORBIDDEN");
             var after = f.refund(o, 1);
-            f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), false, "declined"));
-            s.write(BUYER, "aftersales.dispute", new AfterSalesDispute(after.id(), "please review"),
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(after.id(), false, "declined"));
+            s.write(BUYER, "aftersales.dispute", new AfterSalesDisputeRequestDTO(after.id(), "please review"),
                     Map.of("state", "DISPUTED", "orderId", o.id()), "NOT_FOUND");
-            s.write(BUYER, "aftersales.withdraw", new AfterSalesId(after.id()),
+            s.write(BUYER, "aftersales.withdraw", new AfterSalesIdRequestDTO(after.id()),
                     Map.of("state", "CLOSED", "orderId", o.id()), "NOT_FOUND");
             var late = f.order(offer.id(), 1);
-            var payment = f.pay.create(BUYER, f.key(), new PaymentCreate(late.id(), "TEST"));
+            var payment = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(late.id(), "TEST"));
             f.time.add(1801);
             f.jobs.expire();
             f.pay.testConfirm(FINANCE, f.key(),
-                    new TestPayment(payment.id(), payment.amountCents(), payment.payeeRef(), "matrix-late"));
+                    new TestPaymentRequestDTO(payment.id(), payment.amountCents(), payment.payeeRef(), "matrix-late"));
             var lateRef = s.write(FINANCE_CHECKER, "payment.reverseLate",
-                    new LatePaymentRefund(late.id(), "late receipt"),
+                    new LatePaymentRefundRequestDTO(late.id(), "late receipt"),
                     Map.of("orderId", late.id(), "amountCents", payment.amountCents()), "FORBIDDEN");
             s.write(FINANCE, "refund.cancel",
-                    new RefundCancel((String) lateRef.get("id"), "cancel unremitted late refund"),
+                    new RefundCancelRequestDTO((String) lateRef.get("id"), "cancel unremitted late refund"),
                     Map.of("id", lateRef.get("id"), "state", "CANCELLED"), "FORBIDDEN");
             s.revokeAndCheck();
         }
@@ -554,25 +632,28 @@ class CommandActorMatrixTest {
             var shipment = f.ship(order, 1);
             String code = f.fulfill.pickupCode(BUYER, shipment.id());
             var extendedExpiry = shipment.pickupExpiresAt().plusSeconds(3600);
-            s.write(s.staff, "shipment.extendPickup", new ExtendPickup(shipment.id(), extendedExpiry, "买家预约延期"),
+            s.write(s.staff, "shipment.extendPickup",
+                    new ExtendPickupRequestDTO(shipment.id(), extendedExpiry, "买家预约延期"),
                     Map.of("orderId", order.id(), "pickupExpiresAt", extendedExpiry.toString()), "FORBIDDEN");
-            s.write(s.staff, "shipment.pickup", new Pickup(shipment.id(), code),
+            s.write(s.staff, "shipment.pickup", new PickupRequestDTO(shipment.id(), code),
                     Map.of("orderId", order.id(), "received", shipment.quantities()), "FORBIDDEN");
-            var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreate(s.shop, "Local factory", "", "", ""));
+            var supplier = f.suppliers.create(SELLER, f.key(),
+                    new SupplierCreateRequestDTO(s.shop, "Local factory", "", "", ""));
             var dispatchUser = f.identity.register("matrix_dispatcher", "ContractPass#1234");
             var member = new Actor(dispatchUser.userId());
             s.supplierMember = member;
             s.tokens.put(member, dispatchUser.token());
-            f.suppliers.setMembers(SELLER, f.key(), new SupplierMembersSet(supplier.id(), Set.of(member.userId())));
+            f.suppliers.setMembers(SELLER, f.key(),
+                    new SupplierMembersSetRequestDTO(supplier.id(), Set.of(member.userId())));
             var drop = f.listings.wholesale(SELLER, f.key(),
                     new WholesaleCreate(s.shop, "matrix-drop", "matrix-drop-sku", "Drop", "GENERAL", "box", 1, 1,
                             offer.tiers(), "", Set.of(DeliveryMethod.SHIP), 0, "Fixture", offer.images(), 10, Map.of(),
                             "SUPPLIER_DROPSHIP", supplier.id(), "factory-sku", 300L));
-            f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(drop.id(), 0, true, "checked"));
+            f.listings.reviewListing(REVIEWER, f.key(), new ListingReviewRequestDTO(drop.id(), 0, true, "checked"));
             f.makeSelfOperated();
             var closing = f.order(drop.id(), 1);
-            var bank = f.pay.create(BUYER, f.key(), new PaymentCreate(closing.id(), "BANK"));
-            var cancelled = s.write(BUYER, "order.cancel", new OrderId(closing.id()),
+            var bank = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(closing.id(), "BANK"));
+            var cancelled = s.write(BUYER, "order.cancel", new OrderIdRequestDTO(closing.id()),
                     Map.of("state", "CLOSING", "id", closing.id()), "NOT_FOUND");
             var buyerLine = (Map<?, ?>) ((List<?>) cancelled.get("lines")).get(0);
             assertEquals(Set.of("lineId", "listingId", "stockId", "contentVersion", "title", "quantity", "goodsCents",
@@ -580,7 +661,8 @@ class CommandActorMatrixTest {
             var publishedDrop = f.get(WholesaleOffer.class, drop.id());
             assertEquals(f.json.encode(publishedDrop.publicDisclosureMap()), buyerLine.get("disclosureSnapshot"));
             s.fields(BUYER, "order.cancel", "lines[].exact-buyer-fields|lines[].disclosureSnapshot.public-wholesale");
-            var finance = s.write(FINANCE, "payment.closeUnpaid", new CloseUnpaid(closing.id(), bank.id(), "unpaid"),
+            var finance = s.write(FINANCE, "payment.closeUnpaid",
+                    new CloseUnpaidRequestDTO(closing.id(), bank.id(), "unpaid"),
                     Map.of("state", "CANCELLED", "ownerId", BUYER.userId()), "FORBIDDEN");
             var cost = (Map<?, ?>) ((List<?>) finance.get("lines")).get(0);
             assertEquals(supplier.id(), cost.get("supplierId"));
@@ -594,17 +676,17 @@ class CommandActorMatrixTest {
                     .list(member, "dispatches", "supplier", null, null, null).items().get(0);
             var quantities = Map.of(trade.lines().get(0).lineId(), 1);
             var dispatched = s.write(member, "dispatch.ship",
-                    new DispatchShip(dispatch.id(), quantities, "SF", "SF", "matrix-dispatch"),
+                    new DispatchShipRequestDTO(dispatch.id(), quantities, "SF", "SF", "matrix-dispatch"),
                     Map.of("dispatchId", dispatch.id(), "supplierId", supplier.id(), "quantities", quantities),
                     "FORBIDDEN");
             s.write(member, "shipment.correctTracking",
-                    new CorrectTracking((String) dispatched.get("id"), "SF", "SF", "factory-track",
+                    new CorrectTrackingRequestDTO((String) dispatched.get("id"), "SF", "SF", "factory-track",
                             "factory correction"),
                     Map.of("supplierId", supplier.id(), "trackingNo", "factory-track", "previousTrackingNo",
                             "matrix-dispatch"),
                     "FORBIDDEN");
             s.replayLater();
-            f.suppliers.setMembers(SELLER, f.key(), new SupplierMembersSet(supplier.id(), Set.of()));
+            f.suppliers.setMembers(SELLER, f.key(), new SupplierMembersSetRequestDTO(supplier.id(), Set.of()));
             long receipts = f.count(CommandReceipt.class);
             for (var req : s.completed.remove(member)) {
                 s.denied(req, "FORBIDDEN");
@@ -645,7 +727,7 @@ class CommandActorMatrixTest {
             var sync = new com.yifulu.market.cases.WechatShippingSyncCases(f.s, port);
             s.api = MockMvcApiDriver.builder(f).withWechatShipping(sync).build();
             var result = s
-                    .write(FINANCE, "wechatShipping.retry", new WechatShippingRetry(failed.id()),
+                    .write(FINANCE, "wechatShipping.retry", new WechatShippingRetryRequestDTO(failed.id()),
                             Map.of("state", "PENDING",
                                     "attempts", 0, "shipmentId", shipment.id(), "transactionId", "simulated-txn"),
                             "FORBIDDEN");
@@ -664,7 +746,7 @@ class CommandActorMatrixTest {
             var f = s.f;
             var req = s.as(new ApiCall("POST", "/api/commands/identity.deleteAccount", Map.of(),
                     Map.of("idempotency-key", f.key()),
-                    f.json.encode(new AccountDelete("DELETE"))), BUYER);
+                    f.json.encode(new AccountDeleteRequestDTO("DELETE"))), BUYER);
             var before = f.get(UserAccount.class, BUYER.userId());
             var result = s.data(req);
             assertEquals(Set.of("id", "version", "login", "enabled", "platformRoles"), result.keySet());
@@ -698,33 +780,36 @@ class CommandActorMatrixTest {
         try (var s = new Scenario()) {
             var f = s.f;
             var supplier = s.write(SELLER, "supplier.create",
-                    new SupplierCreate(s.shop, "Fixture factory", "Contact", "12345", "local"),
+                    new SupplierCreateRequestDTO(s.shop, "Fixture factory", "Contact", "12345", "local"),
                     Map.of("merchantId", s.shop, "contactPhone", "12345"), "FORBIDDEN");
             String id = (String) supplier.get("id");
             var issuedKey = f.suppliers.rotateApiKey(SELLER, id);
             var updated = s.write(SELLER, "supplier.update",
-                    new SupplierUpdate(id, "Factory B", "Dock", "67890", "updated"),
+                    new SupplierUpdateRequestDTO(id, "Factory B", "Dock", "67890", "updated"),
                     Map.of("name", "Factory B", "apiKeyPrefix", issuedKey.apiKeyPrefix()), "FORBIDDEN");
             assertEquals(Set.of("id", "version", "merchantId", "name", "contactName", "contactPhone", "state",
                     "memberUserIds", "apiKeyPrefix", "note"), updated.keySet());
             s.fields(SELLER, "supplier.update", "exact-supplier-fields-with-issued-prefix");
-            s.write(SELLER, "supplier.setMembers", new SupplierMembersSet(id, Set.of(BUYER.userId())),
+            s.write(SELLER, "supplier.setMembers", new SupplierMembersSetRequestDTO(id, Set.of(BUYER.userId())),
                     Map.of("memberUserIds", List.of(BUYER.userId()), "merchantId", s.shop), "FORBIDDEN");
-            s.write(SELLER, "supplier.revokeApiKey", new SupplierId(id), Map.of("apiKeyPrefix", "", "id", id),
+            s.write(SELLER, "supplier.revokeApiKey", new SupplierIdRequestDTO(id), Map.of("apiKeyPrefix", "", "id", id),
                     "FORBIDDEN");
-            s.write(SELLER, "supplier.setState", new SupplierStateChange(id, "DISABLED", "paused"),
+            s.write(SELLER, "supplier.setState", new SupplierStateChangeRequestDTO(id, "DISABLED", "paused"),
                     Map.of("state", "DISABLED", "id", id), "FORBIDDEN");
-            var profile = f.invoices.saveProfile(BUYER, f.key(), new InvoiceProfileSave(null, "NORMAL", "ENTERPRISE",
-                    "Fixture Co", "91330100MA27X66666", "a@example.test", "", "", "", ""));
-            var edit = new InvoiceProfileSave(profile.id(), "SPECIAL", "ENTERPRISE", "Edited Co", profile.taxId(),
+            var profile = f.invoices.saveProfile(BUYER, f.key(),
+                    new InvoiceProfileSaveRequestDTO(null, "NORMAL", "ENTERPRISE",
+                            "Fixture Co", "91330100MA27X66666", "a@example.test", "", "", "", ""));
+            var edit = new InvoiceProfileSaveRequestDTO(profile.id(), "SPECIAL", "ENTERPRISE", "Edited Co",
+                    profile.taxId(),
                     "b@example.test", "Fixture Bank", "fixture-account", "Fixture address", "12345");
             s.write(BUYER, "invoice.profileSave", edit, Map.of("title", "Edited Co", "taxId", profile.taxId(), "email",
                     "b@example.test", "ownerId", BUYER.userId(), "bankName", edit.bankName(), "bankAccount",
                     edit.bankAccount(), "registerAddress", edit.registerAddress(), "registerPhone",
                     edit.registerPhone()), "NOT_FOUND");
-            s.write(BUYER, "invoice.profileDelete", new InvoiceProfileDelete(profile.id()),
+            s.write(BUYER, "invoice.profileDelete", new InvoiceProfileDeleteRequestDTO(profile.id()),
                     Map.of("state", "DELETED", "id", profile.id()), "NOT_FOUND");
-            var meta = s.write(FINANCE, "evidence.upload", new EvidenceUpload("application/pdf", PDF, "INVOICE"),
+            var meta = s.write(FINANCE, "evidence.upload",
+                    new EvidenceUploadRequestDTO("application/pdf", PDF, "INVOICE"),
                     Map.of("mediaType", "application/pdf", "purpose", "INVOICE", "ownerId", FINANCE.userId()),
                     "FORBIDDEN");
             assertEquals(
@@ -745,11 +830,11 @@ class CommandActorMatrixTest {
             var order = f.order(f.offer(1, 1, 10).id(), 1);
             f.paid(order);
             var after = f.refund(order, 1);
-            f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), false, "declined"));
-            f.after.dispute(BUYER, f.key(), new AfterSalesDispute(after.id(), "review evidence"));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(after.id(), false, "declined"));
+            f.after.dispute(BUYER, f.key(), new AfterSalesDisputeRequestDTO(after.id(), "review evidence"));
             var req = s.as(new ApiCall("POST", "/api/commands/aftersales.review", Map.of(),
                     Map.of("idempotency-key", f.key()),
-                    f.json.encode(new AfterSalesReview(after.id(), true, "evidence accepted"))), SUPPORT);
+                    f.json.encode(new AfterSalesReviewRequestDTO(after.id(), true, "evidence accepted"))), SUPPORT);
             s.variants.put(req, "disputed-platform-decision");
             s.denied(s.as(req, s.reader), "FORBIDDEN");
             s.witness(req, s.reader, "different-role", "FORBIDDEN", "error-only");
@@ -764,7 +849,7 @@ class CommandActorMatrixTest {
             assertEquals(result, s.data(req), "same adjudicator must receive the original decision");
             assertEquals(count, f.count(CommandReceipt.class));
             s.witness(req, SUPPORT, "replay", "200", "same-data");
-            f.identity.grant(ADMIN, f.key(), new RoleChange(SUPPORT.userId(), Set.of()));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(SUPPORT.userId(), Set.of()));
             long afterRevocation = f.count(CommandReceipt.class);
             s.denied(req, "FORBIDDEN");
             assertEquals(afterRevocation, f.count(CommandReceipt.class));
@@ -777,22 +862,22 @@ class CommandActorMatrixTest {
         try (var s = new Scenario()) {
             var f = s.f;
             var lot = f.lot("PIECE", 4);
-            var quote = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequest(lot.id(), 1, "buyer request"));
+            var quote = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequestDTO(lot.id(), 1, "buyer request"));
             var apt = f.appointments.appointment(BUYER, f.key(),
-                    new AppointmentCreate(lot.id(), f.time.instant().plusSeconds(500), "buyer viewing"));
-            s.write(s.staff, "appointment.cancel", new AppointmentId(apt.id()),
+                    new AppointmentCreateRequestDTO(lot.id(), f.time.instant().plusSeconds(500), "buyer viewing"));
+            s.write(s.staff, "appointment.cancel", new AppointmentIdRequestDTO(apt.id()),
                     Map.of("state", "CANCELLED", "ownerId", BUYER.userId()), "FORBIDDEN");
-            s.write(s.staff, "quotation.withdraw", new QuoteId(quote.id()),
+            s.write(s.staff, "quotation.withdraw", new QuoteIdRequestDTO(quote.id()),
                     Map.of("state", "WITHDRAWN", "ownerId", BUYER.userId()), "FORBIDDEN");
-            s.write(REVIEWER, "listing.suspend", new ListingSuspend(lot.id(), "catalog review"),
+            s.write(REVIEWER, "listing.suspend", new ListingSuspendRequestDTO(lot.id(), "catalog review"),
                     Map.of("state", "SUSPENDED", "targetId", lot.id()), "FORBIDDEN");
             var o = f.order(f.offer(1, 1, 2).id(), 1);
             f.paid(o);
             var after = f.refund(o, 1);
-            f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "accepted"));
-            var refund = s.write(FINANCE, "refund.request", new AfterSalesId(after.id()),
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(after.id(), true, "accepted"));
+            var refund = s.write(FINANCE, "refund.request", new AfterSalesIdRequestDTO(after.id()),
                     Map.of("requestedBy", FINANCE.userId(), "afterSalesId", after.id()), "FORBIDDEN");
-            var confirm = new RefundConfirm((String) refund.get("id"), "matrix-independent",
+            var confirm = new RefundConfirmRequestDTO((String) refund.get("id"), "matrix-independent",
                     ((Number) refund.get("amountCents")).longValue());
             var approved = s.write(FINANCE_CHECKER, "refund.confirm", confirm,
                     Map.of("state", "SUCCEEDED", "authorizedBy", FINANCE_CHECKER.userId()), "FORBIDDEN");
@@ -811,10 +896,11 @@ class CommandActorMatrixTest {
     void buyerCreatesOwnProfileAndOrdinaryEvidence() {
         try (var s = new Scenario()) {
             s.write(BUYER, "invoice.profileSave",
-                    new InvoiceProfileSave(null, "NORMAL", "PERSONAL", "Local buyer", "", "person@example.test", "", "",
+                    new InvoiceProfileSaveRequestDTO(null, "NORMAL", "PERSONAL", "Local buyer", "",
+                            "person@example.test", "", "",
                             "", ""),
                     Map.of("ownerId", BUYER.userId(), "email", "person@example.test", "title", "Local buyer"), null);
-            var meta = s.write(BUYER, "evidence.upload", new EvidenceUpload("image/png", PNG, "AFTERSALES"),
+            var meta = s.write(BUYER, "evidence.upload", new EvidenceUploadRequestDTO("image/png", PNG, "AFTERSALES"),
                     Map.of("ownerId", BUYER.userId(), "purpose", "AFTERSALES", "mediaType", "image/png"), null);
             assertEquals(s.f.s.security.hashBytes(Base64.getDecoder().decode(PNG)), meta.get("sha256"));
             s.fields(BUYER, "evidence.upload", "sha256");
@@ -827,7 +913,7 @@ class CommandActorMatrixTest {
     void warehouseReceiptEvidenceUploadDownloadAcl() {
         try (var s = new Scenario()) {
             var receipt = s.write(SUPPORT, "evidence.upload",
-                    new EvidenceUpload("application/pdf", PDF, "WAREHOUSE_RECEIPT"),
+                    new EvidenceUploadRequestDTO("application/pdf", PDF, "WAREHOUSE_RECEIPT"),
                     Map.of("ownerId", SUPPORT.userId(), "purpose", "WAREHOUSE_RECEIPT", "mediaType",
                             "application/pdf"),
                     "FORBIDDEN");
@@ -857,26 +943,27 @@ class CommandActorMatrixTest {
             String lineId = order.lines().get(0).lineId();
             var shipment = f.ship(order, 1);
             String buyerProof = f.proof(BUYER, "AFTERSALES").id();
-            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "部分仅退款", List.of(buyerProof),
                     "PRE_RECEIPT", null));
-            f.after.review(SELLER, f.key(), new AfterSalesReview(afterSales.id(), true, "同意"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(afterSales.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(afterSales.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(afterSales.id()));
             f.after.confirmRefund(FINANCE, f.key(),
-                    new RefundConfirm(refund.id(), "REF-MATRIX-RETIRE-1", refund.amountCents()));
+                    new RefundConfirmRequestDTO(refund.id(), "REF-MATRIX-RETIRE-1", refund.amountCents()));
             InventoryItem stockBefore = f.get(InventoryItem.class, offer.id());
 
             var retiredRequests = List.of(
                     s.writeRetired(SUPPORT, "aftersales.attributeRefundSource",
-                            new AttributeRefundSource(afterSales.id(), lineId, "UNSHIPPED", 1, buyerProof, "退役矩阵验证"),
+                            new AttributeRefundSourceRequestDTO(afterSales.id(), lineId, "UNSHIPPED", 1, buyerProof,
+                                    "退役矩阵验证"),
                             "HISTORICAL_REFUND_QUANTITY_EXCEEDED"),
                     s.writeRetired(SUPPORT, "shipment.attributeHistoricalRefund",
-                            new AttributeHistoricalRefund(shipment.id(), lineId, 1, "退役矩阵验证"),
+                            new AttributeHistoricalRefundRequestDTO(shipment.id(), lineId, 1, "退役矩阵验证"),
                             "HISTORICAL_REFUND_QUANTITY_EXCEEDED"));
             assertEquals(stockBefore, f.get(InventoryItem.class, offer.id()));
 
             // 撤销独立仲裁平台角色后，2 条退役命令必须一律返回 403 且不生成命令回执
-            f.identity.grant(ADMIN, f.key(), new RoleChange(SUPPORT.userId(), Set.of()));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(SUPPORT.userId(), Set.of()));
             long receiptsAfterRevoke = f.count(CommandReceipt.class);
             for (var req : retiredRequests) {
                 s.denied(req, "FORBIDDEN");

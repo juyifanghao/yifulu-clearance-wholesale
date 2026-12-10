@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentIdRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -8,7 +11,6 @@ import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.ErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -45,7 +47,7 @@ public final class AppointmentCases {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    public Appointment appointment(Actor buyer, String key, ScalarRequests.AppointmentCreate command) {
+    public Appointment appointment(Actor buyer, String key, AppointmentCreateRequestDTO command) {
         return commandKernel.write(
                 buyer,
                 CommandId.APPOINTMENT_REQUEST,
@@ -95,7 +97,7 @@ public final class AppointmentCases {
                 (tx, committed) -> authorization.owner(buyer, committed));
     }
 
-    public Appointment appointmentReply(Actor merchantOperator, String key, ScalarRequests.AppointmentReply command) {
+    public Appointment appointmentReply(Actor merchantOperator, String key, AppointmentReplyRequestDTO command) {
         return commandKernel.write(
                 merchantOperator,
                 CommandId.APPOINTMENT_REPLY,
@@ -130,7 +132,7 @@ public final class AppointmentCases {
                         Set.of(PermissionCatalog.MERCHANT_QUOTE_REPLY, PermissionCatalog.MERCHANT_CLEARANCE_EDIT)));
     }
 
-    public Appointment cancelAppointment(Actor actor, String key, ScalarRequests.AppointmentId command) {
+    public Appointment cancelAppointment(Actor actor, String key, AppointmentIdRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.APPOINTMENT_CANCEL,

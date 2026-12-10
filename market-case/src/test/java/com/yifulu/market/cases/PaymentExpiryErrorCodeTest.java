@@ -1,9 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -235,11 +236,11 @@ class PaymentExpiryErrorCodeTest {
         var cases = new PaymentCases(h.kernel(), h.auth(), h.events(), h.runtime(), h.wechatPort(true), r -> null);
 
         BusinessException expiredErr = assertThrows(BusinessException.class,
-                () -> cases.create(BUYER, "k1", new ScalarRequests.PaymentCreate(expiredOrder.id(), "BANK")));
+                () -> cases.create(BUYER, "k1", new PaymentCreateRequestDTO(expiredOrder.id(), "BANK")));
         assertEquals(TradeErrorCode.ORDER_EXPIRED.code(), expiredErr.code());
 
         BusinessException stateErr = assertThrows(BusinessException.class,
-                () -> cases.create(BUYER, "k2", new ScalarRequests.PaymentCreate(cancelledOrder.id(), "BANK")));
+                () -> cases.create(BUYER, "k2", new PaymentCreateRequestDTO(cancelledOrder.id(), "BANK")));
         assertEquals(TradeErrorCode.ORDER_NOT_PAYABLE.code(), stateErr.code());
     }
 
@@ -274,17 +275,17 @@ class PaymentExpiryErrorCodeTest {
         var cases = new PaymentCases(h.kernel(), h.auth(), h.events(), h.runtime(), h.wechatPort(true), r -> null);
 
         BusinessException err1 = assertThrows(BusinessException.class,
-                () -> cases.voucher(BUYER, "k1", new ScalarRequests.VoucherSubmit(
+                () -> cases.voucher(BUYER, "k1", new VoucherSubmitRequestDTO(
                         payOnExpiredOrder.id(), List.of("evi_1"), "备注")));
         assertEquals(TradeErrorCode.ORDER_EXPIRED.code(), err1.code());
 
         BusinessException err2 = assertThrows(BusinessException.class,
-                () -> cases.voucher(BUYER, "k2", new ScalarRequests.VoucherSubmit(
+                () -> cases.voucher(BUYER, "k2", new VoucherSubmitRequestDTO(
                         payWithExpiredVoucherDeadline.id(), List.of("evi_1"), "备注")));
         assertEquals(TradeErrorCode.ORDER_EXPIRED.code(), err2.code());
 
         BusinessException err3 = assertThrows(BusinessException.class,
-                () -> cases.voucher(BUYER, "k3", new ScalarRequests.VoucherSubmit(
+                () -> cases.voucher(BUYER, "k3", new VoucherSubmitRequestDTO(
                         payOnClosingOrder.id(), List.of("evi_1"), "备注")));
         assertEquals(TradeErrorCode.ORDER_NOT_PAYABLE.code(), err3.code());
     }

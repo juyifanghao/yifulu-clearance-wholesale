@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.aftersales.AttributeRefundSourceRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnInspectRequestDTO;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
@@ -11,7 +14,6 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
@@ -77,7 +79,7 @@ final class AfterSalesReturnFlow {
         }
     }
 
-    AfterSalesCase returnGoods(Actor buyer, String key, ScalarRequests.ReturnGoods command) {
+    AfterSalesCase returnGoods(Actor buyer, String key, ReturnGoodsRequestDTO command) {
         return commandKernel.write(buyer, CommandId.AFTERSALES_RETURN, key, command, AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
@@ -93,7 +95,7 @@ final class AfterSalesReturnFlow {
                 });
     }
 
-    AfterSalesCase inspect(Actor returnInspector, String key, ScalarRequests.ReturnInspect command) {
+    AfterSalesCase inspect(Actor returnInspector, String key, ReturnInspectRequestDTO command) {
         return commandKernel.write(returnInspector, CommandId.AFTERSALES_INSPECT, key, command, AfterSalesCase.class,
                 tx -> {
                     var after = tx.get(AfterSalesCase.class, command.afterSalesId());
@@ -120,7 +122,7 @@ final class AfterSalesReturnFlow {
     }
 
     /** 已退役的历史退款来源归属核实命令：保留独立仲裁鉴权与入参校验，业务层一律明确拒绝。 */
-    AfterSalesCase attributeRefundSource(Actor operator, String key, ScalarRequests.AttributeRefundSource command) {
+    AfterSalesCase attributeRefundSource(Actor operator, String key, AttributeRefundSourceRequestDTO command) {
         return commandKernel.write(operator, CommandId.AFTERSALES_ATTRIBUTE_REFUND_SOURCE, key, command,
                 AfterSalesCase.class,
                 tx -> authorizeReviewer(tx, operator, tx.get(AfterSalesCase.class, command.afterSalesId()), true),

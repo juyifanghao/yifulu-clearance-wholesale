@@ -1,8 +1,33 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.CommandRequests;
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.common.MarketScene;
+import com.yifulu.market.api.dto.fulfillment.PickupLookupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
+import com.yifulu.market.api.dto.identity.CredentialsRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.identity.WechatCodeRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.operations.ReencryptPiiRequestDTO;
+import com.yifulu.market.api.dto.payment.AbnormalRefundResolutionRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentReferenceRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundReferenceRequestDTO;
+import com.yifulu.market.api.dto.payment.SimulatedPaymentRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
+import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.cases.CaseErrorCodeBootstrap;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.LogisticsQueryCases;
@@ -94,7 +119,7 @@ public class ApiInputBoundaryMatrixTest {
             List<Boolean> flags,
             List<List<String>> nestedLists,
             List<Map<String, String>> nestedMaps,
-            Set<CommandRequests.MarketScene> scenes,
+            Set<MarketScene> scenes,
             List<String> tags) {}
 
     @BeforeAll
@@ -123,13 +148,13 @@ public class ApiInputBoundaryMatrixTest {
         assertCodecError("JSON_EXPECTED_LIST", () -> codec.convert(null, Set.class));
         assertCodecError("JSON_EXPECTED_MAP", () -> codec.convert(null, Map.class));
         assertCodecError("JSON_EXPECTED_STRING", () -> codec.convert(null, String.class));
-        assertCodecError("JSON_EXPECTED_STRING", () -> codec.convert(null, CommandRequests.MarketScene.class));
+        assertCodecError("JSON_EXPECTED_STRING", () -> codec.convert(null, MarketScene.class));
         assertCodecError("JSON_EXPECTED_BOOLEAN", () -> codec.convert(null, Boolean.class));
         assertCodecError("JSON_INTEGER_REQUIRED", () -> codec.convert(null, Integer.class));
         assertCodecError("JSON_INTEGER_REQUIRED", () -> codec.convert(null, Long.class));
-        assertCodecError("JSON_EXPECTED_OBJECT", () -> codec.decode("null", ScalarRequests.OrderId.class));
+        assertCodecError("JSON_EXPECTED_OBJECT", () -> codec.decode("null", OrderIdRequestDTO.class));
         assertCodecError("JSON_EXPECTED_OBJECT",
-                () -> codec.decode("null", CommandRequests.PreviewRequestDTO.class));
+                () -> codec.decode("null", PreviewRequestDTO.class));
 
         // Non-snapshot HTTP wire mode rejects null elements inside List<T> and Set<T> with matching CodecErrorCode
         assertCodecError("JSON_INTEGER_REQUIRED",
@@ -147,19 +172,19 @@ public class ApiInputBoundaryMatrixTest {
         assertCodecError("JSON_EXPECTED_STRING",
                 () -> codec.decode("{\"tags\":[\"ok\",null]}", SyntheticNestedCollectionProbe.class));
         assertCodecError("JSON_EXPECTED_OBJECT",
-                () -> codec.decode("{\"selections\":[null]}", CommandRequests.PreviewRequestDTO.class));
+                () -> codec.decode("{\"selections\":[null]}", PreviewRequestDTO.class));
 
         // Compatibility with PR #186: Map<K, V> null values pass through codec to domain-specific guards
-        ScalarRequests.Receive decodedReceive = codec.decode(
+        ReceiveRequestDTO decodedReceive = codec.decode(
                 "{\"shipmentId\":\"ship_1\",\"cumulative\":{\"line_1\":null}}",
-                ScalarRequests.Receive.class);
+                ReceiveRequestDTO.class);
         assertEquals("ship_1", decodedReceive.shipmentId());
         assertTrue(decodedReceive.cumulative().containsKey("line_1"));
         assertNull(decodedReceive.cumulative().get("line_1"));
 
         // Historical snapshot mode remains untouched for top-level null, nested optional fields, and list nulls
-        assertNull(codec.decodeSnapshot("null", ScalarRequests.OrderId.class));
-        assertNull(codec.convertSnapshot(null, ScalarRequests.OrderId.class));
+        assertNull(codec.decodeSnapshot("null", OrderIdRequestDTO.class));
+        assertNull(codec.convertSnapshot(null, OrderIdRequestDTO.class));
         SyntheticNestedCollectionProbe snap = codec.decodeSnapshot(
                 "{\"tags\":[\"legacy\",null]}", SyntheticNestedCollectionProbe.class);
         assertEquals(2, snap.tags().size());
@@ -578,7 +603,7 @@ public class ApiInputBoundaryMatrixTest {
             this.financeInvoicePdfId = f.invoicePdf(MarketTestWorld.FINANCE).id();
 
             PickupPoint point = f.merchantCases.createPickupPoint(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.PickupPointCreate(f.merchant.id(), "主自提点", "杭州市滨江区1号", "13800001111",
+                    new PickupPointCreateRequestDTO(f.merchant.id(), "主自提点", "杭州市滨江区1号", "13800001111",
                             "09:00-18:00"));
             this.pickupPointId = point.id();
 
@@ -608,11 +633,11 @@ public class ApiInputBoundaryMatrixTest {
             this.publishedOfferId = pubOffer.id();
 
             Quotation quoteReq = f.quotations.requestQuote(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.QuoteRequest(publishedLotId, 1, "诚心询价"));
+                    new QuoteRequestDTO(publishedLotId, 1, "诚心询价"));
             this.quotationId = quoteReq.id();
 
             Appointment appt = f.appointments.appointment(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.AppointmentCreate(publishedLotId, f.time.instant().plusSeconds(3600), "预约看货"));
+                    new AppointmentCreateRequestDTO(publishedLotId, f.time.instant().plusSeconds(3600), "预约看货"));
             this.appointmentId = appt.id();
 
             CheckoutQuote checkoutQuote = f.preview(MarketTestWorld.BUYER, publishedOfferId, 2);
@@ -622,16 +647,16 @@ public class ApiInputBoundaryMatrixTest {
             TradeOrder unpaidOrder = f.order(publishedOfferId, 2);
             this.unpaidOrderId = unpaidOrder.id();
             PaymentOrder bankPay = f.pay.create(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(unpaidOrderId, "BANK"));
+                    new PaymentCreateRequestDTO(unpaidOrderId, "BANK"));
             this.bankPaymentId = bankPay.id();
             PaymentVoucher voucher = f.pay.voucher(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.VoucherSubmit(bankPaymentId, List.of(buyerPaymentEvidenceId), "银行水单"));
+                    new VoucherSubmitRequestDTO(bankPaymentId, List.of(buyerPaymentEvidenceId), "银行水单"));
             this.voucherId = voucher.id();
 
             // WeChat payment order
             TradeOrder wxOrder = f.order(publishedOfferId, 1);
             PaymentOrder wxPay = wxSim.pay().create(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(wxOrder.id(), "WECHAT"));
+                    new PaymentCreateRequestDTO(wxOrder.id(), "WECHAT"));
             this.wechatPaymentId = wxPay.id();
 
             // Paid order + shipment + aftersales + refund + invoice
@@ -649,34 +674,34 @@ public class ApiInputBoundaryMatrixTest {
                     Commands.PlaceOrder.fromQuote(pickupQuote));
             f.paid(pickupOrder);
             Shipment pickupShip = f.fulfill.ship(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.Ship(pickupOrder.id(), Map.of(pickupOrder.lines().get(0).lineId(), 1),
+                    new ShipRequestDTO(pickupOrder.id(), Map.of(pickupOrder.lines().get(0).lineId(), 1),
                             "", "", "主自提点", f.time.instant().plusSeconds(7200)));
             this.pickupShipmentId = pickupShip.id();
 
             var afterCase = f.refund(paidOrder, 1);
             this.afterSalesId = afterCase.id();
             f.after.review(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.AfterSalesReview(afterSalesId, true, "同意退款"));
+                    new AfterSalesReviewRequestDTO(afterSalesId, true, "同意退款"));
             RefundOrder refund = f.after.requestRefund(MarketTestWorld.FINANCE, f.key(),
-                    new ScalarRequests.AfterSalesId(afterSalesId));
+                    new AfterSalesIdRequestDTO(afterSalesId));
             this.refundId = refund.id();
 
             var invOrder = f.order(publishedOfferId, 1);
             f.paid(invOrder);
             var profile = f.invoices.saveProfile(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "测试采购有限公司",
+                    new InvoiceProfileSaveRequestDTO(null, "NORMAL", "ENTERPRISE", "测试采购有限公司",
                             "91330100MA27123456", "buyer@example.com", "", "", "", ""));
             this.invoiceProfileId = profile.id();
             var invReq = f.invoices.request(MarketTestWorld.BUYER, f.key(),
-                    ScalarRequests.InvoiceRequestCreate.fromProfile(invOrder.id(), invoiceProfileId));
+                    InvoiceRequestCreateRequestDTO.fromProfile(invOrder.id(), invoiceProfileId));
             this.invoiceId = invReq.id();
 
             // Supplier + dropship dispatch + active API key
             Supplier supplier = f.suppliers.create(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.SupplierCreate(f.merchant.id(), "矩阵测试供应商", "张厂长", "13900002222", "备注"));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "矩阵测试供应商", "张厂长", "13900002222", "备注"));
             this.supplierId = supplier.id();
             f.suppliers.setMembers(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.SupplierMembersSet(supplierId, Set.of(supplierOperator.userId())));
+                    new SupplierMembersSetRequestDTO(supplierId, Set.of(supplierOperator.userId())));
             this.supplierApiKey = f.suppliers.rotateApiKey(MarketTestWorld.SELLER, supplierId).apiKey();
 
             WholesaleOffer dropshipOffer = f.listings.wholesale(MarketTestWorld.SELLER, f.key(),
@@ -686,7 +711,7 @@ public class ApiInputBoundaryMatrixTest {
                             Set.of(DeliveryMethod.SHIP), 0L, "代发说明", List.of(productImageId),
                             30, Map.of(), "SUPPLIER_DROPSHIP", supplierId, "SUP-SKU-1", 1000L));
             f.listings.reviewListing(MarketTestWorld.REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(dropshipOffer.id(), dropshipOffer.version(), true, "代发通过"));
+                    new ListingReviewRequestDTO(dropshipOffer.id(), dropshipOffer.version(), true, "代发通过"));
             TradeOrder dropshipOrder = f.order(dropshipOffer.id(), 2);
             f.paid(dropshipOrder);
             this.dropshipLineId = dropshipOrder.lines().get(0).lineId();
@@ -695,7 +720,7 @@ public class ApiInputBoundaryMatrixTest {
             this.dispatchId = dispatches.get(0).id();
 
             RoleDefinition customRole = f.authorization.create(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.RoleCreate("MERCHANT", f.merchant.id(), "MATRIX_CUSTOM_ROLE", "矩阵自定义岗",
+                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "MATRIX_CUSTOM_ROLE", "矩阵自定义岗",
                             Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
             this.customRoleId = customRole.id();
         }
@@ -764,9 +789,9 @@ public class ApiInputBoundaryMatrixTest {
             for (String path : CommandEndpointMetadata.allDedicatedPostPaths()) {
                 switch (path) {
                     case "/api/auth/register", "/api/auth/login" -> targets.add(new DedicatedPostTarget(
-                            path, Map.of(), true, false, DedicatedRequests.Credentials.class));
+                            path, Map.of(), true, false, CredentialsRequestDTO.class));
                     case "/api/auth/wechat" -> targets.add(new DedicatedPostTarget(
-                            path, Map.of(), true, false, DedicatedRequests.WechatCode.class));
+                            path, Map.of(), true, false, WechatCodeRequestDTO.class));
                     case "/api/auth/logout" -> targets.add(new DedicatedPostTarget(
                             path, Map.of("authorization", buyerBearer), false, true, null));
                     case "/api/supplier-api/shipments" -> targets.add(new DedicatedPostTarget(
@@ -774,7 +799,7 @@ public class ApiInputBoundaryMatrixTest {
                             Map.of("x-supplier-id", supplierId, "x-supplier-key", supplierApiKey),
                             true,
                             false,
-                            ScalarRequests.SupplierApiShip.class));
+                            SupplierApiShipRequestDTO.class));
                     case "/api/suppliers/{supplierId}/api-key" -> targets.add(new DedicatedPostTarget(
                             "/api/suppliers/" + supplierId + "/api-key",
                             Map.of("authorization", sellerBearer),
@@ -786,38 +811,38 @@ public class ApiInputBoundaryMatrixTest {
                             Map.of("authorization", sellerBearer),
                             true,
                             false,
-                            ScalarRequests.PickupLookup.class));
+                            PickupLookupRequestDTO.class));
                     case "/api/waybills/issue" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("authorization", sellerBearer, "idempotency-key", f.key()),
                             true,
                             false,
-                            ScalarRequests.WaybillIssue.class));
+                            WaybillIssueRequestDTO.class));
                     case "/api/wechat/prepay", "/api/wechat/query", "/api/wechat/close" -> targets.add(
                             new DedicatedPostTarget(
                                     path,
                                     Map.of("authorization", buyerBearer),
                                     true,
                                     false,
-                                    DedicatedRequests.PaymentReference.class));
+                                    PaymentReferenceRequestDTO.class));
                     case "/api/wechat/simulator/pay" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("authorization", buyerBearer),
                             true,
                             false,
-                            DedicatedRequests.SimulatedPayment.class));
+                            SimulatedPaymentRequestDTO.class));
                     case "/api/wechat/refund" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("authorization", financeBearer),
                             true,
                             false,
-                            DedicatedRequests.RefundReference.class));
+                            RefundReferenceRequestDTO.class));
                     case "/api/wechat/refund-abnormal-resolve" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("authorization", financeBearer, "idempotency-key", f.key()),
                             true,
                             false,
-                            DedicatedRequests.AbnormalRefundResolution.class));
+                            AbnormalRefundResolutionRequestDTO.class));
                     case "/api/admin/run-jobs" -> targets.add(new DedicatedPostTarget(
                             path, Map.of("authorization", adminBearer), false, true, null));
                     case "/api/admin/reencrypt-pii" -> targets.add(new DedicatedPostTarget(
@@ -825,7 +850,7 @@ public class ApiInputBoundaryMatrixTest {
                             Map.of("authorization", adminBearer),
                             true,
                             true,
-                            DedicatedRequests.ReencryptPiiRequest.class));
+                            ReencryptPiiRequestDTO.class));
                     case "/api/evidence/upload" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("authorization", buyerBearer, "idempotency-key", f.key()),

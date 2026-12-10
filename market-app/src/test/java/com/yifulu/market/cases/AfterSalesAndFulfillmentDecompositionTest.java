@@ -1,6 +1,10 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
@@ -261,7 +265,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
                     () -> afterSales.review(
                             new Actor("buyer-1"),
                             "idem-self-review",
-                            new ScalarRequests.AfterSalesReview("as-1", true, "自己批", null)));
+                            new AfterSalesReviewRequestDTO("as-1", true, "自己批", null)));
             assertEquals("SELF_APPROVAL_FORBIDDEN", selfApprove.code());
             assertEquals(0, kernel.actionExecutions);
             assertTrue(journal.emittedEvents.isEmpty());
@@ -272,7 +276,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
                     () -> afterSales.returnGoods(
                             new Actor("intruder-1"),
                             "idem-bad-return",
-                            new ScalarRequests.ReturnGoods("as-1", "SF", "SF123456")));
+                            new ReturnGoodsRequestDTO("as-1", "SF", "SF123456")));
             assertEquals("NOT_FOUND", foreignReturn.code());
             assertEquals(0, kernel.actionExecutions);
             assertTrue(journal.emittedEvents.isEmpty());
@@ -281,7 +285,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
             var returned = afterSales.returnGoods(
                     new Actor("buyer-1"),
                     "idem-good-return",
-                    new ScalarRequests.ReturnGoods("as-1", "SF", "SF123456"));
+                    new ReturnGoodsRequestDTO("as-1", "SF", "SF123456"));
             assertEquals(AfterSalesState.RETURN_IN_TRANSIT.name(), returned.state());
             assertEquals("SF123456", returned.returnTracking());
             assertEquals(1, journal.emittedEvents.size());
@@ -293,7 +297,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
                     () -> afterSales.confirmRefund(
                             new Actor("finance-maker"),
                             "idem-same-maker",
-                            new ScalarRequests.RefundConfirm("refund_as-2", "EXT-REF-001", 4000L, FIXED_NOW)));
+                            new RefundConfirmRequestDTO("refund_as-2", "EXT-REF-001", 4000L, FIXED_NOW)));
             assertEquals("MAKER_CHECKER_REQUIRED", sameApprover.code());
             assertEquals("REQUESTED", uow.readOnly(tx -> tx.get(RefundOrder.class, "refund_as-2")).state());
 
@@ -301,7 +305,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
             var confirmed = afterSales.confirmRefund(
                     new Actor("finance-checker"),
                     "idem-checker-confirm",
-                    new ScalarRequests.RefundConfirm("refund_as-2", "EXT-REF-001", 4000L, FIXED_NOW));
+                    new RefundConfirmRequestDTO("refund_as-2", "EXT-REF-001", 4000L, FIXED_NOW));
             assertEquals("SUCCEEDED", confirmed.state());
             assertEquals(List.of("ord-1"), dispatchSyncCalls);
             assertTrue(journal.emittedEvents.stream().anyMatch(ev -> "RefundConfirmed".equals(ev.eventType())));
@@ -428,7 +432,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
                     () -> fulfillment.ship(
                             new Actor("intruder-op"),
                             "idem-ship-denied",
-                            new ScalarRequests.Ship(
+                            new ShipRequestDTO(
                                     "ord-pickup-1",
                                     Map.of("line-1", 1),
                                     null,
@@ -473,7 +477,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
             assertEquals("RATE_LIMITED", rateLimited.code());
 
             var handedOver = fulfillment.pickup(
-                    pickupOperator, "idem-pickup-1", new ScalarRequests.Pickup(shipmentId, code));
+                    pickupOperator, "idem-pickup-1", new PickupRequestDTO(shipmentId, code));
             assertEquals(ShipmentState.RECEIVED.name(), handedOver.state());
             assertEquals(
                     List.of("GoodsHandedOver", "GoodsReceived"),

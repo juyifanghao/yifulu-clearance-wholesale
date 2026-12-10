@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
@@ -154,7 +155,7 @@ class CaseSupportNarrowInterfaceTest {
             var created = appointments.appointment(
                     buyer,
                     "idem-apt-1",
-                    new ScalarRequests.AppointmentCreate("lot-1", requestedAt, "周三下午看货"));
+                    new AppointmentCreateRequestDTO("lot-1", requestedAt, "周三下午看货"));
 
             assertEquals("apt_stub_1", created.id());
             assertEquals("REQUESTED", created.state());
@@ -237,7 +238,7 @@ class CaseSupportNarrowInterfaceTest {
                     () -> appointments.appointmentReply(
                             new Actor("intruder-1"),
                             "idem-reply-1",
-                            new ScalarRequests.AppointmentReply("apt-1", "擅自同意", true)));
+                            new AppointmentReplyRequestDTO("apt-1", "擅自同意", true)));
             assertEquals("FORBIDDEN", ex.code());
             assertEquals(0, kernel.actionExecutions);
             assertTrue(journal.emittedEvents.isEmpty());
@@ -266,7 +267,7 @@ class CaseSupportNarrowInterfaceTest {
                     () -> appointments.appointment(
                             new Actor("disabled-buyer"),
                             "idem-disabled-1",
-                            new ScalarRequests.AppointmentCreate("lot-1", FIXED_NOW.plusSeconds(3600), "预约")));
+                            new AppointmentCreateRequestDTO("lot-1", FIXED_NOW.plusSeconds(3600), "预约")));
             assertEquals("ACCOUNT_DISABLED", ex.code());
             assertTrue(journal.emittedEvents.isEmpty());
             var savedAppointments = uow.readOnly(tx -> tx.query(Appointment.class, Repository.Query.all()));

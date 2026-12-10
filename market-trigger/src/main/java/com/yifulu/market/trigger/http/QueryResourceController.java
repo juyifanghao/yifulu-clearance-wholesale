@@ -1,14 +1,14 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ApiDataResponseDTO;
-import com.yifulu.market.api.dto.CartViewResponseDTO;
-import com.yifulu.market.api.dto.CommandReceiptResponseDTO;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.DashboardResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.api.dto.IdentityMeResponseDTO;
-import com.yifulu.market.api.dto.PageResponseDTO;
-import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.api.dto.aftersales.AfterSalesPoolsResponseDTO;
+import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
+import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.cart.CartViewResponseDTO;
+import com.yifulu.market.api.dto.operations.CommandReceiptResponseDTO;
+import com.yifulu.market.api.dto.operations.DashboardResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
+import com.yifulu.market.api.dto.identity.IdentityMeResponseDTO;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.QueryFacade;
 import com.yifulu.market.cases.ReadOnlyCaseRuntime;
@@ -160,7 +160,7 @@ public class QueryResourceController {
     }
 
     @GetMapping("/api/orders/{orderId}/aftersales-pools")
-    public ReadResponses.AfterSalesPools afterSalesPools(Actor actor, @PathVariable String orderId) {
+    public AfterSalesPoolsResponseDTO afterSalesPools(Actor actor, @PathVariable String orderId) {
         if (orderId == null || orderId.isBlank() || orderId.contains("/")) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
@@ -169,7 +169,7 @@ public class QueryResourceController {
 
     @CommandEndpoint("evidence.upload")
     @PostMapping(value = "/api/evidence/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public CommandResponses.Evidence uploadEvidenceMultipart(
+    public EvidenceResponseDTO uploadEvidenceMultipart(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @RequestPart("file") MultipartFile file,

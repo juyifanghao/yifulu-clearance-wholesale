@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.fulfillment.ExtendPickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -8,7 +10,6 @@ import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -75,7 +76,7 @@ final class PickupHandoverFlow {
         });
     }
 
-    Shipment extendPickup(Actor operator, String key, ScalarRequests.ExtendPickup command) {
+    Shipment extendPickup(Actor operator, String key, ExtendPickupRequestDTO command) {
         return commandKernel.write(operator, CommandId.SHIPMENT_EXTEND_PICKUP, key, command, Shipment.class,
                 tx -> authorization.merchant(tx, operator, tx.get(Shipment.class, command.shipmentId()).merchantId(),
                         PermissionCatalog.MERCHANT_ORDER_SHIP),
@@ -199,7 +200,7 @@ final class PickupHandoverFlow {
         return matched;
     }
 
-    Shipment pickup(Actor pickupOperator, String key, ScalarRequests.Pickup command) {
+    Shipment pickup(Actor pickupOperator, String key, PickupRequestDTO command) {
         if (command == null) {
             throw new IllegalArgumentException("Missing pickup payload");
         }
@@ -209,7 +210,7 @@ final class PickupHandoverFlow {
         boolean invalidCode = false;
         try {
             return commandKernel.write(pickupOperator, CommandId.SHIPMENT_PICKUP, key,
-                    new ScalarRequests.Pickup(command.shipmentId(), runtime.security().hash(normalizedCode)),
+                    new PickupRequestDTO(command.shipmentId(), runtime.security().hash(normalizedCode)),
                     Shipment.class,
                     tx -> authorization.merchant(tx, pickupOperator,
                             tx.get(Shipment.class, command.shipmentId()).merchantId(),

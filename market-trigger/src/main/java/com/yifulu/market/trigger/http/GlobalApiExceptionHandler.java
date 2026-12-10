@@ -1,8 +1,8 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
 import com.yifulu.market.cases.CommandExecutionOutcome;
 import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.TxOutcome;
@@ -10,19 +10,25 @@ import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.ErrorCodeRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.Objects;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
@@ -124,6 +130,48 @@ public class GlobalApiExceptionHandler {
         return buildErrorResponse(request, requestId, 413, code, TxOutcome.UNKNOWN);
     }
 
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<HttpData> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex, HttpServletRequest request) throws Exception {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
+            throw ex;
+        }
+        String requestId = RequestContext.resolveOrAssignRequestId(request);
+        String code = resolveValidationErrorCode(ex);
+        int status = HttpStatusMapper.httpStatus(code);
+        runtime.log().info("http.request", ApiRequestPreflightFilter.requestFields(
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                RequestContext.resolveActorId(request),
+                status,
+                code,
+                RequestContext.getStartNanos(request)));
+        RequestContext.markAccessLogHandled(request);
+        return buildErrorResponse(request, requestId, status, code, TxOutcome.REJECTED);
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<HttpData> handleMethodValidation(
+            HandlerMethodValidationException ex, HttpServletRequest request) throws Exception {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
+            throw ex;
+        }
+        String requestId = RequestContext.resolveOrAssignRequestId(request);
+        String code = CommonErrorCode.INVALID_ARGUMENT.code();
+        int status = HttpStatusMapper.httpStatus(code);
+        runtime.log().info("http.request", ApiRequestPreflightFilter.requestFields(
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                RequestContext.resolveActorId(request),
+                status,
+                code,
+                RequestContext.getStartNanos(request)));
+        RequestContext.markAccessLogHandled(request);
+        return buildErrorResponse(request, requestId, status, code, TxOutcome.REJECTED);
+    }
+
     @ExceptionHandler({
             IllegalArgumentException.class,
             MissingServletRequestParameterException.class,
@@ -219,6 +267,28 @@ public class GlobalApiExceptionHandler {
     private static TxOutcome resolveTxOutcome(HttpServletRequest request) {
         CommandExecutionOutcome outcome = RequestContext.getCommandOutcome(request);
         return outcome != null ? outcome.txOutcome() : TxOutcome.UNKNOWN;
+    }
+
+    private static String resolveValidationErrorCode(MethodArgumentNotValidException ex) {
+        var bindingResult = ex.getBindingResult();
+        if (bindingResult != null) {
+            var fieldErrors = bindingResult.getFieldErrors().stream()
+                    .sorted(Comparator.comparing(FieldError::getField))
+                    .toList();
+            for (FieldError error : fieldErrors) {
+                String msg = error.getDefaultMessage();
+                if (msg != null && !msg.isBlank() && ErrorCodeRegistry.find(msg).isPresent()) {
+                    return msg;
+                }
+            }
+            for (ObjectError error : bindingResult.getGlobalErrors()) {
+                String msg = error.getDefaultMessage();
+                if (msg != null && !msg.isBlank() && ErrorCodeRegistry.find(msg).isPresent()) {
+                    return msg;
+                }
+            }
+        }
+        return CommonErrorCode.INVALID_ARGUMENT.code();
     }
 
     private static BusinessException findBusinessExceptionCause(Throwable ex) {

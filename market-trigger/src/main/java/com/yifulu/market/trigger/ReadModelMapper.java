@@ -1,6 +1,20 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.api.dto.aftersales.AfterSalesLinePoolResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesPoolsResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.DispatchLineResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.FulfillmentDispatchResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.TrackingEventResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.TrackingResultResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WaybillResultResponseDTO;
+import com.yifulu.market.api.dto.identity.LoginResultResponseDTO;
+import com.yifulu.market.api.dto.operations.AuditEntryResponseDTO;
+import com.yifulu.market.api.dto.operations.InboxEntryResponseDTO;
+import com.yifulu.market.api.dto.operations.OutboxEventResponseDTO;
+import com.yifulu.market.api.dto.operations.ReviewRecordResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceDocumentResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceResponseDTO;
+import com.yifulu.market.api.dto.payment.PrepayResponseDTO;
 import com.yifulu.market.types.Codec;
 import java.util.Map;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
@@ -20,8 +34,8 @@ public final class ReadModelMapper {
     private ReadModelMapper() {
     }
 
-    public static ReadResponses.Invoice from(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest value) {
-        return new ReadResponses.Invoice(
+    public static InvoiceResponseDTO from(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest value) {
+        return new InvoiceResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -54,14 +68,14 @@ public final class ReadModelMapper {
                 value.history().stream().map(ReadModelMapper::from).toList());
     }
 
-    public static ReadResponses.InvoiceDocument from(TaxInvoiceDocument doc) {
-        return new ReadResponses.InvoiceDocument(doc.number(), doc.blueInvoiceNo(), doc.evidenceId(),
+    public static InvoiceDocumentResponseDTO from(TaxInvoiceDocument doc) {
+        return new InvoiceDocumentResponseDTO(doc.number(), doc.blueInvoiceNo(), doc.evidenceId(),
                 doc.amountCents(), doc.registeredAt(), doc.verifiedAt());
     }
 
-    public static ReadResponses.FulfillmentDispatch from(SupplierDispatchView view) {
+    public static FulfillmentDispatchResponseDTO from(SupplierDispatchView view) {
         var value = view.dispatch();
-        return new ReadResponses.FulfillmentDispatch(
+        return new FulfillmentDispatchResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -78,8 +92,8 @@ public final class ReadModelMapper {
                 view.shippableQty());
     }
 
-    public static ReadResponses.DispatchLine from(DispatchLine value) {
-        return new ReadResponses.DispatchLine(
+    public static DispatchLineResponseDTO from(DispatchLine value) {
+        return new DispatchLineResponseDTO(
                 value.lineId(),
                 value.listingId(),
                 value.title(),
@@ -88,8 +102,8 @@ public final class ReadModelMapper {
                 value.supplierCostCents());
     }
 
-    public static ReadResponses.ReviewRecord from(ReviewRecord value, Codec codec) {
-        return new ReadResponses.ReviewRecord(
+    public static ReviewRecordResponseDTO from(ReviewRecord value, Codec codec) {
+        return new ReviewRecordResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -103,8 +117,8 @@ public final class ReadModelMapper {
                 value.reviewedAt());
     }
 
-    public static ReadResponses.AuditEntry from(AuditEntry value) {
-        return new ReadResponses.AuditEntry(
+    public static AuditEntryResponseDTO from(AuditEntry value) {
+        return new AuditEntryResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -116,8 +130,8 @@ public final class ReadModelMapper {
                 value.occurredAt());
     }
 
-    public static ReadResponses.InboxEntry from(InboxEntry value) {
-        return new ReadResponses.InboxEntry(
+    public static InboxEntryResponseDTO from(InboxEntry value) {
+        return new InboxEntryResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -127,8 +141,8 @@ public final class ReadModelMapper {
                 value.occurredAt());
     }
 
-    public static ReadResponses.OutboxEvent from(OutboxEvent value) {
-        return new ReadResponses.OutboxEvent(
+    public static OutboxEventResponseDTO from(OutboxEvent value) {
+        return new OutboxEventResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -144,15 +158,15 @@ public final class ReadModelMapper {
                 value.nextAttemptAt());
     }
 
-    public static ReadResponses.LoginResult from(LoginResult value) {
-        return new ReadResponses.LoginResult(
+    public static LoginResultResponseDTO from(LoginResult value) {
+        return new LoginResultResponseDTO(
                 value.token(),
                 value.userId(),
                 value.platformRoles());
     }
 
-    public static ReadResponses.Prepay from(Prepay value) {
-        return new ReadResponses.Prepay(
+    public static PrepayResponseDTO from(Prepay value) {
+        return new PrepayResponseDTO(
                 value.timeStamp(),
                 value.nonceStr(),
                 value.packageValue(),
@@ -160,8 +174,8 @@ public final class ReadModelMapper {
                 value.paySign());
     }
 
-    public static ReadResponses.WaybillResult from(WaybillResult value) {
-        return new ReadResponses.WaybillResult(
+    public static WaybillResultResponseDTO from(WaybillResult value) {
+        return new WaybillResultResponseDTO(
                 value.provider(),
                 value.waybillId(),
                 value.carrierCode(),
@@ -169,8 +183,8 @@ public final class ReadModelMapper {
                 value.printPayload());
     }
 
-    public static ReadResponses.TrackingResult from(TrackingResult value) {
-        return new ReadResponses.TrackingResult(
+    public static TrackingResultResponseDTO from(TrackingResult value) {
+        return new TrackingResultResponseDTO(
                 value.provider(),
                 value.carrierCode(),
                 value.trackingNo(),
@@ -179,18 +193,18 @@ public final class ReadModelMapper {
                 value.fetchedAt());
     }
 
-    public static ReadResponses.TrackingEvent from(TrackingEvent value) {
-        return new ReadResponses.TrackingEvent(
+    public static TrackingEventResponseDTO from(TrackingEvent value) {
+        return new TrackingEventResponseDTO(
                 value.time(),
                 value.status(),
                 value.description(),
                 value.location());
     }
 
-    public static ReadResponses.AfterSalesPools from(
+    public static AfterSalesPoolsResponseDTO from(
             com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability value) {
-        var lines = new java.util.LinkedHashMap<String, ReadResponses.AfterSalesLinePool>();
-        value.lines().forEach((lineId, pool) -> lines.put(lineId, new ReadResponses.AfterSalesLinePool(
+        var lines = new java.util.LinkedHashMap<String, AfterSalesLinePoolResponseDTO>();
+        value.lines().forEach((lineId, pool) -> lines.put(lineId, new AfterSalesLinePoolResponseDTO(
                 pool.wholeRemaining(),
                 pool.received(),
                 pool.postReceiptAvailable(),
@@ -201,6 +215,6 @@ public final class ReadModelMapper {
                 pool.requiresPoolSelection(),
                 pool.requiresShipmentSelection(),
                 pool.blockedCode())));
-        return new ReadResponses.AfterSalesPools(value.orderId(), lines);
+        return new AfterSalesPoolsResponseDTO(value.orderId(), lines);
     }
 }

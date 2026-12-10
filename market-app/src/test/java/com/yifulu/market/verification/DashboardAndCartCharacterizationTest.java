@@ -1,5 +1,22 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import static com.yifulu.market.verification.MarketTestWorld.ADMIN;
 import static com.yifulu.market.verification.MarketTestWorld.BUYER;
 import static com.yifulu.market.verification.MarketTestWorld.FINANCE;
@@ -9,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.CatalogQueryService;
 import com.yifulu.market.cases.CommandValidation;
@@ -162,13 +178,13 @@ class DashboardAndCartCharacterizationTest {
                 var role = f.authorization.create(
                         grantor,
                         f.key(),
-                        new ScalarRequests.RoleCreate(
+                        new RoleCreateRequestDTO(
                                 scopeType, scopeId, "R_" + tc.label().toUpperCase(), tc.label(),
                                 Set.of(tc.permission())));
                 f.authorization.bind(
                         grantor,
                         f.key(),
-                        new ScalarRequests.RoleBindingChange(actor.userId(), role.id(), scopeType, scopeId, true));
+                        new RoleBindingChangeRequestDTO(actor.userId(), role.id(), scopeType, scopeId, true));
 
                 Map<String, Object> serviceResult = f.query.dashboard(
                         actor, tc.scope(), isPlatform ? null : shop, "all");
@@ -224,7 +240,7 @@ class DashboardAndCartCharacterizationTest {
             Actor buyer = new Actor(buyerLogin.userId());
 
             var mixAmount = f.listings.mixed(
-                    SELLER, f.key(), new ScalarRequests.MixedCreate(shop, "AMOUNT", 5000, false, ""));
+                    SELLER, f.key(), new MixedCreateRequestDTO(shop, "AMOUNT", 5000, false, ""));
             var offerOk = f.offer(2, 2, 20);
             var offerBelowMin = f.offer(5, 1, 20);
             var offerBadStep = f.offer(2, 3, 20);
@@ -232,9 +248,9 @@ class DashboardAndCartCharacterizationTest {
             var offerMixedUnmet = f.offer(1, 1, 20, mixAmount.id(), "件");
             var offerUnpublished = f.offer(1, 1, 10);
             f.listings.suspendListing(SELLER, f.key(),
-                    new ScalarRequests.ListingSuspend(offerUnpublished.id(), "pause"));
+                    new ListingSuspendRequestDTO(offerUnpublished.id(), "pause"));
 
-            var sup = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(shop, "停用厂", "", "", ""));
+            var sup = f.suppliers.create(SELLER, f.key(), new SupplierCreateRequestDTO(shop, "停用厂", "", "", ""));
             String imgId = f.proof(SELLER, "PRODUCT").id();
             var offerDisabledSup = f.listings.wholesale(
                     SELLER, f.key(),
@@ -244,8 +260,8 @@ class DashboardAndCartCharacterizationTest {
                             List.of(imgId), 10, Map.of(), FulfillmentMode.SUPPLIER_DROPSHIP.name(), sup.id(), "SUP-1",
                             600L));
             f.listings.reviewListing(
-                    REVIEWER, f.key(), new ScalarRequests.ListingReview(offerDisabledSup.id(), 0, true, "ok"));
-            f.suppliers.setState(SELLER, f.key(), new ScalarRequests.SupplierStateChange(sup.id(), "DISABLED", "stop"));
+                    REVIEWER, f.key(), new ListingReviewRequestDTO(offerDisabledSup.id(), 0, true, "ok"));
+            f.suppliers.setState(SELLER, f.key(), new SupplierStateChangeRequestDTO(sup.id(), "DISABLED", "stop"));
 
             f.merchantCases.saveCategory(
                     ADMIN, f.key(),
@@ -263,7 +279,7 @@ class DashboardAndCartCharacterizationTest {
 
             var otherSeller = new Actor(f.identity.register("cart_char_inactive_seller", PASSWORD).userId());
             var m2 = f.merchantCases.apply(otherSeller, f.key(),
-                    new ScalarRequests.MerchantApply("停用店", f.proof(otherSeller, "QUALIFICATION").id(),
+                    new MerchantApplyRequestDTO("停用店", f.proof(otherSeller, "QUALIFICATION").id(),
                             Set.of("GENERAL")));
             m2 = f.merchantCases.reviewMerchant(
                     REVIEWER, f.key(), new Commands.MerchantReview(m2.id(), true, "ok", "payee_m2"));
@@ -274,9 +290,9 @@ class DashboardAndCartCharacterizationTest {
                             List.of(new WholesaleOffer.Tier(1, 700)), "", Set.of(DeliveryMethod.SHIP), 0, "desc",
                             List.of(f.proof(otherSeller, "PRODUCT").id()), 10));
             f.listings.reviewListing(
-                    REVIEWER, f.key(), new ScalarRequests.ListingReview(offerInactiveM.id(), 0, true, "ok"));
+                    REVIEWER, f.key(), new ListingReviewRequestDTO(offerInactiveM.id(), 0, true, "ok"));
             f.merchantCases.suspendMerchant(
-                    REVIEWER, f.key(), new ScalarRequests.MerchantStatusReason(m2.id(), "suspend"));
+                    REVIEWER, f.key(), new MerchantStatusReasonRequestDTO(m2.id(), "suspend"));
 
             Cart cart = new Cart(
                     buyer.userId(), 0, buyer.userId(),
@@ -382,17 +398,17 @@ class DashboardAndCartCharacterizationTest {
         try (var f = new MarketTestWorld()) {
             String shop = f.merchant.id();
             var mix = f.listings.mixed(
-                    SELLER, f.key(), new ScalarRequests.MixedCreate(shop, "QUANTITY", 6, true, "件"));
+                    SELLER, f.key(), new MixedCreateRequestDTO(shop, "QUANTITY", 6, true, "件"));
             var skuOdd = f.offer(5, 2, 100, mix.id(), "件");
             var skuEven = f.offer(6, 2, 100, mix.id(), "件");
 
-            var c1 = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuOdd.id(), 7, -1, true));
+            var c1 = f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(skuOdd.id(), 7, -1, true));
             var g1 = f.query.cartView(BUYER).merchantGroups().get(0);
             var line1 = g1.lines().get(0);
             assertEquals("OK", line1.statusCode(), "单品选 7 件满足 (qty-moq)%step==0");
             assertTrue(g1.canCheckout());
 
-            f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuEven.id(), 2, c1.version(), true));
+            f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(skuEven.id(), 2, c1.version(), true));
             var g2 = f.query.cartView(BUYER).merchantGroups().get(0);
             var progress = g2.mixedProgress().get(0);
             assertTrue(progress.skuMinimumWaived());
@@ -447,15 +463,15 @@ class DashboardAndCartCharacterizationTest {
 
             // Customized storefront + 1 enabled pickup point + 1 disabled pickup point (excluded)
             var logo = f.proof(SELLER, "PRODUCT");
-            f.merchantCases.saveStorefront(SELLER, f.key(), new ScalarRequests.StorefrontSave(
+            f.merchantCases.saveStorefront(SELLER, f.key(), new StorefrontSaveRequestDTO(
                     f.merchant.id(), "华东品牌展厅", logo.id(), "专注清仓批发", "400-888-9999", "杭州萧山仓"));
             var enabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
-                    new ScalarRequests.PickupPointCreate(
+                    new PickupPointCreateRequestDTO(
                             f.merchant.id(), "1号仓", "萧山大道1号", "13800001111", "09:00-18:00"));
             var disabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
-                    new ScalarRequests.PickupPointCreate(
+                    new PickupPointCreateRequestDTO(
                             f.merchant.id(), "2号仓", "萧山大道2号", "13800002222", "09:00-18:00"));
-            f.merchantCases.updatePickupPoint(SELLER, f.key(), new ScalarRequests.PickupPointUpdate(
+            f.merchantCases.updatePickupPoint(SELLER, f.key(), new PickupPointUpdateRequestDTO(
                     disabledPoint.id(), disabledPoint.name(), disabledPoint.address(),
                     disabledPoint.contactPhone(), disabledPoint.businessHours(), false));
 
@@ -479,17 +495,17 @@ class DashboardAndCartCharacterizationTest {
         try (var f = new MarketTestWorld()) {
             Actor orderOnly = new Actor(f.identity.register("proj_order_only", PASSWORD).userId());
             var orderRole = f.authorization.create(ADMIN, f.key(),
-                    new ScalarRequests.RoleCreate("PLATFORM", "", "PROJ_ORD", "proj ord",
+                    new RoleCreateRequestDTO("PLATFORM", "", "PROJ_ORD", "proj ord",
                             Set.of("platform.order.read")));
             f.authorization.bind(ADMIN, f.key(),
-                    new ScalarRequests.RoleBindingChange(orderOnly.userId(), orderRole.id(), "PLATFORM", "", true));
+                    new RoleBindingChangeRequestDTO(orderOnly.userId(), orderRole.id(), "PLATFORM", "", true));
 
             Actor verifyOnly = new Actor(f.identity.register("proj_verify_only", PASSWORD).userId());
             var verifyRole = f.authorization.create(ADMIN, f.key(),
-                    new ScalarRequests.RoleCreate("PLATFORM", "", "PROJ_VER", "proj ver",
+                    new RoleCreateRequestDTO("PLATFORM", "", "PROJ_VER", "proj ver",
                             Set.of("platform.payment.verify")));
             f.authorization.bind(ADMIN, f.key(),
-                    new ScalarRequests.RoleBindingChange(verifyOnly.userId(), verifyRole.id(), "PLATFORM", "", true));
+                    new RoleBindingChangeRequestDTO(verifyOnly.userId(), verifyRole.id(), "PLATFORM", "", true));
 
             var summary = new ReadRepository.TradeDashboardSummary(
                     7L, Map.of("PENDING_PAYMENT", 2L, "CLOSING", 3L, "PAYMENT_EXCEPTION", 4L, "ACTIVE", 5L),
@@ -606,19 +622,19 @@ class DashboardAndCartCharacterizationTest {
         var paidOrder = f.order(offer.id(), 1);
         f.paid(paidOrder);
         f.order(offer.id(), 1);
-        f.quotations.requestQuote(BUYER, f.key(), new ScalarRequests.QuoteRequest(lot.id(), 1, "询价"));
+        f.quotations.requestQuote(BUYER, f.key(), new QuoteRequestDTO(lot.id(), 1, "询价"));
         f.appointments.appointment(
                 BUYER, f.key(),
-                new ScalarRequests.AppointmentCreate(lot.id(), f.time.instant().plus(Duration.ofHours(3)), "看货"));
+                new AppointmentCreateRequestDTO(lot.id(), f.time.instant().plus(Duration.ofHours(3)), "看货"));
         f.refund(paidOrder, 1);
         f.reconciliation.reconcile(
                 FINANCE, f.key(),
-                new ScalarRequests.Reconcile(
-                        shop, "stmt-char", List.of(new ScalarRequests.StatementRow("UNMATCHED-1", 100L, 0L))));
+                new ReconcileRequestDTO(
+                        shop, "stmt-char", List.of(new StatementRowRequestDTO("UNMATCHED-1", 100L, 0L))));
         var applicant = f.identity.register("dash_applicant", PASSWORD);
         f.merchantCases.apply(
                 new Actor(applicant.userId()), f.key(),
-                new ScalarRequests.MerchantApply(
+                new MerchantApplyRequestDTO(
                         "待审商行", f.proof(new Actor(applicant.userId()), "QUALIFICATION").id(), Set.of("GENERAL")));
         assertTrue(
                 new DashboardQueryService(f.s).dashboard(ADMIN, "platform", null, "all").containsKey("ordersCreated"));

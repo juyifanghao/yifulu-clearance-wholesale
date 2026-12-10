@@ -1,7 +1,13 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -86,7 +92,7 @@ class CommandReceiptQueryContractTest {
     }
 
     private String openShop(User owner) {
-        var merchant = f.merchantCases.apply(owner.actor(), f.key(), new ScalarRequests.MerchantApply(
+        var merchant = f.merchantCases.apply(owner.actor(), f.key(), new MerchantApplyRequestDTO(
                 "Receipt Other Shop", f.proof(owner.actor(), "QUALIFICATION").id(), Set.of("GENERAL")));
         f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                 new Commands.MerchantReview(merchant.id(), true, "ok", "other-payee"));
@@ -180,9 +186,9 @@ class CommandReceiptQueryContractTest {
         // Merchant A staff creates shipment
         var staffA = register("rcpt_staff_a");
         f.merchantCases.member(SELLER, f.key(),
-                new ScalarRequests.MemberChange(f.merchant.id(), staffA.actor().userId(), Set.of("FULFILLMENT")));
+                new MemberChangeRequestDTO(f.merchant.id(), staffA.actor().userId(), Set.of("FULFILLMENT")));
         String shipKey = "k-ship-merchant-a";
-        var shipResp = postCommand("shipment.create", shipKey, staffA, new ScalarRequests.Ship(
+        var shipResp = postCommand("shipment.create", shipKey, staffA, new ShipRequestDTO(
                 order.id(), Map.of(order.lines().get(0).lineId(), 1), "SF", "SF1234567890", "", null, "SF"));
         assertEquals(200, shipResp.status());
 
@@ -207,16 +213,16 @@ class CommandReceiptQueryContractTest {
                 new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
         var order = f.checkout.place(buyer.actor(), f.key(), Commands.PlaceOrder.fromQuote(quote));
         var payment = f.pay.create(buyer.actor(), f.key(),
-                new ScalarRequests.PaymentCreate(order.id(), "TEST"));
+                new PaymentCreateRequestDTO(order.id(), "TEST"));
 
         // Grant FINANCE to a dedicated operator
         var finStaff = register("rcpt_fin_staff");
         f.identity.grant(ADMIN, f.key(),
-                new ScalarRequests.RoleChange(finStaff.actor().userId(), Set.of("FINANCE")));
+                new RoleChangeRequestDTO(finStaff.actor().userId(), Set.of("FINANCE")));
 
         String confirmKey = "k-fin-confirm-03";
         var confirmResp = postCommand("payment.testConfirm", confirmKey, finStaff,
-                new ScalarRequests.TestPayment(payment.id(), payment.amountCents(), payment.payeeRef(), "TP-03"));
+                new TestPaymentRequestDTO(payment.id(), payment.amountCents(), payment.payeeRef(), "TP-03"));
         assertEquals(200, confirmResp.status());
 
         // Before revocation: committed key -> COMMITTED; missing key -> NOT_FOUND
@@ -231,7 +237,7 @@ class CommandReceiptQueryContractTest {
 
         // Revoke FINANCE role -> BOTH existing and missing keys return 403 FORBIDDEN (zero existence oracle)
         f.identity.grant(ADMIN, f.key(),
-                new ScalarRequests.RoleChange(finStaff.actor().userId(), Set.of()));
+                new RoleChangeRequestDTO(finStaff.actor().userId(), Set.of()));
         var afterExisting = queryReceipt(finStaff, "payment.testConfirm", confirmKey, null);
         var afterMissing = queryReceipt(finStaff, "payment.testConfirm", "k-never-existed", null);
         assertEquals(403, afterExisting.status());
@@ -245,12 +251,12 @@ class CommandReceiptQueryContractTest {
         var shopBOwner = register("rcpt_shop_b_owner");
         String shopB = openShop(shopBOwner);
         f.merchantCases.member(SELLER, f.key(),
-                new ScalarRequests.MemberChange(f.merchant.id(), dualStaff.actor().userId(), Set.of("FULFILLMENT")));
+                new MemberChangeRequestDTO(f.merchant.id(), dualStaff.actor().userId(), Set.of("FULFILLMENT")));
         f.merchantCases.member(shopBOwner.actor(), f.key(),
-                new ScalarRequests.MemberChange(shopB, dualStaff.actor().userId(), Set.of("FULFILLMENT")));
+                new MemberChangeRequestDTO(shopB, dualStaff.actor().userId(), Set.of("FULFILLMENT")));
 
         String shipKey = "k-dual-staff-ship";
-        var shipResp = postCommand("shipment.create", shipKey, dualStaff, new ScalarRequests.Ship(
+        var shipResp = postCommand("shipment.create", shipKey, dualStaff, new ShipRequestDTO(
                 order.id(), Map.of(order.lines().get(0).lineId(), 1), "SF", "SF987654321", "", null, "SF"));
         assertEquals(200, shipResp.status());
         assertEquals("COMMITTED",
@@ -259,14 +265,14 @@ class CommandReceiptQueryContractTest {
 
         // Revoke Shop A membership only (still active staff in Shop B)
         f.merchantCases.member(SELLER, f.key(),
-                new ScalarRequests.MemberChange(f.merchant.id(), dualStaff.actor().userId(), Set.of()));
+                new MemberChangeRequestDTO(f.merchant.id(), dualStaff.actor().userId(), Set.of()));
         var revokedTargetMerchant = queryReceipt(dualStaff, "shipment.create", shipKey, null);
         assertEquals(403, revokedTargetMerchant.status());
         assertEquals("FORBIDDEN", json(revokedTargetMerchant).get("code"));
 
         // Disabled account returns 403 ACCOUNT_DISABLED
         f.identity.changeStatus(ADMIN, f.key(),
-                new ScalarRequests.UserStatusChange(buyer.actor().userId(), false, "disabled"));
+                new UserStatusChangeRequestDTO(buyer.actor().userId(), false, "disabled"));
         var disabledResp = queryReceipt(buyer, "order.place", "k-any", null);
         assertEquals(403, disabledResp.status());
         assertEquals("ACCOUNT_DISABLED", json(disabledResp).get("code"));
@@ -333,16 +339,16 @@ class CommandReceiptQueryContractTest {
     void receipt05_evidenceUploadPurposePermissionRecheckedOnReceiptQuery() {
         var finUser = register("rcpt_ev_fin");
         f.identity.grant(ADMIN, f.key(),
-                new ScalarRequests.RoleChange(finUser.actor().userId(), Set.of("FINANCE")));
+                new RoleChangeRequestDTO(finUser.actor().userId(), Set.of("FINANCE")));
 
         String invKey = "k-ev-invoice";
         var invResp = postCommand("evidence.upload", invKey, finUser,
-                new ScalarRequests.EvidenceUpload("application/pdf", PDF, "INVOICE"));
+                new EvidenceUploadRequestDTO("application/pdf", PDF, "INVOICE"));
         assertEquals(200, invResp.status());
 
         String payKey = "k-ev-payment";
         var payResp = postCommand("evidence.upload", payKey, finUser,
-                new ScalarRequests.EvidenceUpload("image/png", PNG, "PAYMENT"));
+                new EvidenceUploadRequestDTO("image/png", PNG, "PAYMENT"));
         assertEquals(200, payResp.status());
 
         assertEquals("COMMITTED",
@@ -352,7 +358,7 @@ class CommandReceiptQueryContractTest {
 
         // Revoke FINANCE role -> INVOICE receipt is denied 403, ordinary PAYMENT receipt remains visible
         f.identity.grant(ADMIN, f.key(),
-                new ScalarRequests.RoleChange(finUser.actor().userId(), Set.of()));
+                new RoleChangeRequestDTO(finUser.actor().userId(), Set.of()));
         var revokedInv = queryReceipt(finUser, "evidence.upload", invKey, null);
         assertEquals(403, revokedInv.status());
         assertEquals("FORBIDDEN", json(revokedInv).get("code"));

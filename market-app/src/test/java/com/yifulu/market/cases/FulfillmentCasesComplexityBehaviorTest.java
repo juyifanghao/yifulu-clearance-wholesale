@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.fulfillment.AttributeHistoricalRefundRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
@@ -95,26 +96,26 @@ class FulfillmentCasesComplexityBehaviorTest {
 
             BusinessException mixedRejected = assertThrows(BusinessException.class, () -> fulfill.ship(
                     seller, "key-mix-1",
-                    new ScalarRequests.Ship("ord-mix", Map.of("line-wh", 1, "line-ds", 1),
+                    new ShipRequestDTO("ord-mix", Map.of("line-wh", 1, "line-ds", 1),
                             "顺丰速运", "SF1001", "", null)));
             assertEquals("MIXED_FULFILLMENT_OWNER_IN_SHIPMENT", mixedRejected.code());
 
             // 快递发货自动推断承运商编码
             Shipment shipped = fulfill.ship(seller, "key-ship-wh",
-                    new ScalarRequests.Ship("ord-mix", Map.of("line-wh", 1), "顺丰速运", "SF1002", "", null));
+                    new ShipRequestDTO("ord-mix", Map.of("line-wh", 1), "顺丰速运", "SF1002", "", null));
             assertEquals(ShipmentState.SHIPPED, shipped.stateEnum());
             assertEquals("SF", shipped.carrierCode());
 
             // 自提过期时间早于当前时刻 -> 拒绝 INVALID_PICKUP_EXPIRY
             BusinessException expiredPickup = assertThrows(BusinessException.class, () -> fulfill.ship(
                     seller, "key-pick-exp",
-                    new ScalarRequests.Ship("ord-pick", Map.of("line-wh", 1), "", "", "默认仓 · 自提区",
+                    new ShipRequestDTO("ord-pick", Map.of("line-wh", 1), "", "", "默认仓 · 自提区",
                             FIXED_NOW.minusSeconds(1))));
             assertEquals("INVALID_PICKUP_EXPIRY", expiredPickup.code());
 
             // 自提占位地址自动拼接自提点名称并生成取货码哈希
             Shipment ready = fulfill.ship(seller, "key-pick-ok",
-                    new ScalarRequests.Ship("ord-pick", Map.of("line-wh", 1), "", "", "默认仓 · 自提区",
+                    new ShipRequestDTO("ord-pick", Map.of("line-wh", 1), "", "", "默认仓 · 自提区",
                             FIXED_NOW.plusSeconds(3600)));
             assertEquals(ShipmentState.READY, ready.stateEnum());
             assertEquals("城北自提点 · 拱墅区测试路10号", ready.pickupLocation());
@@ -155,7 +156,7 @@ class FulfillmentCasesComplexityBehaviorTest {
 
             BusinessException retired = assertThrows(BusinessException.class,
                     () -> fulfill.attributeHistoricalRefund(supportActor, "key-h-retired",
-                            new ScalarRequests.AttributeHistoricalRefund("shp-h1", "line-h1", 1, "补录",
+                            new AttributeHistoricalRefundRequestDTO("shp-h1", "line-h1", 1, "补录",
                                     "as-h1", null, null)));
             assertEquals("HISTORICAL_REFUND_QUANTITY_EXCEEDED", retired.code());
             assertTrue(memory.allReviewRecords().isEmpty());

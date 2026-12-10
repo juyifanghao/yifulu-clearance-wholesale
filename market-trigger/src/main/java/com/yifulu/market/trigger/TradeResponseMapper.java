@@ -1,14 +1,14 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.BuyerOrderLineResponseDTO;
-import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
-import com.yifulu.market.api.dto.ClosedOrderResponseDTO;
-import com.yifulu.market.api.dto.DeliveryResponseDTO;
-import com.yifulu.market.api.dto.FinanceOrderLineResponseDTO;
-import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
-import com.yifulu.market.api.dto.LinePricingResponseDTO;
-import com.yifulu.market.api.dto.RefundBudgetResponseDTO;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.BuyerOrderLineResponseDTO;
+import com.yifulu.market.api.dto.trade.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.trade.ClosedOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.DeliveryResponseDTO;
+import com.yifulu.market.api.dto.trade.FinanceOrderLineResponseDTO;
+import com.yifulu.market.api.dto.trade.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.LinePricingResponseDTO;
+import com.yifulu.market.api.dto.trade.RefundBudgetResponseDTO;
+import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.ClosedOrderDisclosure;
 import com.yifulu.market.cases.ReadOnlyCaseRuntime;

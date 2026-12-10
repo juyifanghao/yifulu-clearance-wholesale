@@ -1,6 +1,7 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.fulfillment.ShipmentResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingSyncResponseDTO;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 
@@ -9,10 +10,10 @@ final class FulfillmentResponseMapper {
     private FulfillmentResponseMapper() {
     }
 
-    static CommandResponses.Shipment from(Shipment value) {
+    static ShipmentResponseDTO from(Shipment value) {
         if (value == null)
             return null;
-        return new CommandResponses.Shipment(
+        return new ShipmentResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -38,10 +39,10 @@ final class FulfillmentResponseMapper {
                 value.inTransitRefunded());
     }
 
-    static CommandResponses.WechatShippingSync from(WechatShippingSync value) {
+    static WechatShippingSyncResponseDTO from(WechatShippingSync value) {
         if (value == null)
             return null;
-        return new CommandResponses.WechatShippingSync(
+        return new WechatShippingSyncResponseDTO(
                 value.id(),
                 value.version(),
                 value.buyerUserId(),

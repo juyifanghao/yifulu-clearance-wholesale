@@ -1,6 +1,6 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.api.dto.common.HttpData;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;

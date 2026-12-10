@@ -1,6 +1,9 @@
 package com.yifulu.market;
-import com.yifulu.market.api.dto.ScalarRequests;
-
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CaseSupport;
@@ -143,19 +146,19 @@ class EvidencePublicationIT {
         return new EvidenceCases(support(openUow(factory)), new LocalBlobStore(files));
     }
 
-    private static ScalarRequests.EvidenceUpload paymentImage() {
-        return new ScalarRequests.EvidenceUpload("image/png", Base64.getEncoder().encodeToString(PNG), "PAYMENT");
+    private static EvidenceUploadRequestDTO paymentImage() {
+        return new EvidenceUploadRequestDTO("image/png", Base64.getEncoder().encodeToString(PNG), "PAYMENT");
     }
 
-    private static ScalarRequests.EvidenceUpload invoicePdf() {
+    private static EvidenceUploadRequestDTO invoicePdf() {
         byte[] contents = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        return new ScalarRequests.EvidenceUpload("application/pdf", Base64.getEncoder().encodeToString(contents),
+        return new EvidenceUploadRequestDTO("application/pdf", Base64.getEncoder().encodeToString(contents),
                 "INVOICE");
     }
 
-    private static ScalarRequests.EvidenceUpload otherPaymentImage() {
-        return new ScalarRequests.EvidenceUpload("image/png",
+    private static EvidenceUploadRequestDTO otherPaymentImage() {
+        return new EvidenceUploadRequestDTO("image/png",
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4d9sFAAT4Ah4PGRg8AAAAAElFTkSuQmCC",
                 "PAYMENT");
     }
@@ -189,7 +192,7 @@ class EvidencePublicationIT {
         }
     }
 
-    private Rows assertPublished(Evidence result, ScalarRequests.EvidenceUpload request) throws Exception {
+    private Rows assertPublished(Evidence result, EvidenceUploadRequestDTO request) throws Exception {
         byte[] expectedBytes = Base64.getDecoder().decode(request.base64());
         Rows rows = committed();
         assertEquals(List.of(result), rows.evidence());
@@ -266,7 +269,7 @@ class EvidencePublicationIT {
 
     // The two uploads have already missed the receipt and published distinct complete files.
     // Let one transaction commit, then resume the other in the final replay/conflict branch.
-    private void assertPublicationRace(ScalarRequests.EvidenceUpload secondCommand, boolean conflict) throws Exception {
+    private void assertPublicationRace(EvidenceUploadRequestDTO secondCommand, boolean conflict) throws Exception {
         var winner = new PublishedFileGate();
         var loser = new PublishedFileGate();
         var pool = Executors.newFixedThreadPool(2);
@@ -380,7 +383,7 @@ class EvidencePublicationIT {
         var invoice = invoicePdf();
         var original = uploads.upload(actor, KEY, invoice);
         var rows = assertPublished(original, invoice);
-        identity.grant(administrator, "revoke-finance", new ScalarRequests.RoleChange(actor.userId(), Set.of()));
+        identity.grant(administrator, "revoke-finance", new RoleChangeRequestDTO(actor.userId(), Set.of()));
         assertEquals("FORBIDDEN",
                 assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, invoice)).code());
         assertEquals(rows, assertPublished(original, invoice));
@@ -397,7 +400,7 @@ class EvidencePublicationIT {
     void revocationBetweenFilePublicationAndFinalWritePreventsInvoiceCommit() throws Exception {
         var administrator = grantFinance();
         assertRevocationBeforeFinalWrite(() -> identity.grant(administrator, "revoke-finance",
-                new ScalarRequests.RoleChange(actor.userId(), Set.of())));
+                new RoleChangeRequestDTO(actor.userId(), Set.of())));
     }
 
     private void assertRevocationBeforeFinalWrite(Runnable revoke) throws Exception {
@@ -470,16 +473,16 @@ class EvidencePublicationIT {
     private InvoiceGrant grantCustomInvoiceRole() {
         var administrator = new Actor(identity.bootstrap("publication_admin", PASSWORD).id());
         var roles = new AuthorizationCases(support(observer));
-        var role = roles.create(administrator, "create-custom", new ScalarRequests.RoleCreate("PLATFORM", "",
+        var role = roles.create(administrator, "create-custom", new RoleCreateRequestDTO("PLATFORM", "",
                 "INVOICE_UPLOADER", "Invoice uploader", Set.of("platform.payment.verify")));
         roles.bind(administrator, "bind-custom",
-                new ScalarRequests.RoleBindingChange(actor.userId(), role.id(), "PLATFORM", "", true));
+                new RoleBindingChangeRequestDTO(actor.userId(), role.id(), "PLATFORM", "", true));
         return new InvoiceGrant(administrator, role);
     }
 
     private void revokeInvoicePermission(AuthorizationCases editor, InvoiceGrant grant) {
         var updated = editor.update(grant.administrator(), "edit-custom",
-                new ScalarRequests.RoleUpdate(grant.role().id(), grant.role().name(), Set.of(), true));
+                new RoleUpdateRequestDTO(grant.role().id(), grant.role().name(), Set.of(), true));
         assertTrue(updated.enabled());
         assertTrue(updated.permissions().isEmpty());
     }
@@ -487,7 +490,7 @@ class EvidencePublicationIT {
     private Actor grantFinance() {
         var administrator = new Actor(identity.bootstrap("publication_admin", PASSWORD).id());
         identity.grant(administrator, "grant-finance",
-                new ScalarRequests.RoleChange(actor.userId(), Set.of("FINANCE")));
+                new RoleChangeRequestDTO(actor.userId(), Set.of("FINANCE")));
         return administrator;
     }
 

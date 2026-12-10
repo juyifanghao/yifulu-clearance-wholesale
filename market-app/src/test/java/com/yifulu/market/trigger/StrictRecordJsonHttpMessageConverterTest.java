@@ -1,5 +1,12 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
+import com.yifulu.market.api.dto.catalog.TierResponseDTO;
+import com.yifulu.market.api.dto.common.MarketScene;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -7,35 +14,32 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.AdminJobRunResponseDTO;
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiCommandResponseDTO;
-import com.yifulu.market.api.dto.ApiDataResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.CartViewResponseDTO;
-import com.yifulu.market.api.dto.CatalogItemResponseDTO;
-import com.yifulu.market.api.dto.ClosedOrderResponseDTO;
-import com.yifulu.market.api.dto.CommandReceiptResponseDTO;
-import com.yifulu.market.api.dto.CommandRequests;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.DashboardResponseDTO;
-import com.yifulu.market.api.dto.DeliveryResponseDTO;
-import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
-import com.yifulu.market.api.dto.HealthResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.api.dto.IdentityMeResponseDTO;
-import com.yifulu.market.api.dto.LogoutResponseDTO;
-import com.yifulu.market.api.dto.PageResponseDTO;
-import com.yifulu.market.api.dto.PickupCodeResponseDTO;
-import com.yifulu.market.api.dto.PickupPreviewResponseDTO;
-import com.yifulu.market.api.dto.PiiEncryptionStatusResponseDTO;
-import com.yifulu.market.api.dto.ReencryptPiiResponseDTO;
-import com.yifulu.market.api.dto.RefundBudgetResponseDTO;
-import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.api.dto.ShopResponseDTO;
-import com.yifulu.market.api.dto.SupplierApiKeyResponseDTO;
-import com.yifulu.market.api.dto.SupplierReconciliationReportResponseDTO;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.operations.AdminJobRunResponseDTO;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiCommandResponseDTO;
+import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.cart.CartViewResponseDTO;
+import com.yifulu.market.api.dto.catalog.CatalogItemResponseDTO;
+import com.yifulu.market.api.dto.trade.ClosedOrderResponseDTO;
+import com.yifulu.market.api.dto.operations.CommandReceiptResponseDTO;
+import com.yifulu.market.api.dto.operations.DashboardResponseDTO;
+import com.yifulu.market.api.dto.trade.DeliveryResponseDTO;
+import com.yifulu.market.api.dto.trade.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.operations.HealthResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
+import com.yifulu.market.api.dto.identity.IdentityMeResponseDTO;
+import com.yifulu.market.api.dto.identity.LogoutResponseDTO;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupCodeResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupPreviewResponseDTO;
+import com.yifulu.market.api.dto.operations.PiiEncryptionStatusResponseDTO;
+import com.yifulu.market.api.dto.operations.ReencryptPiiResponseDTO;
+import com.yifulu.market.api.dto.trade.RefundBudgetResponseDTO;
+import com.yifulu.market.api.dto.merchant.ShopResponseDTO;
+import com.yifulu.market.api.dto.merchant.SupplierApiKeyResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.SupplierReconciliationReportResponseDTO;
+import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.infrastructure.json.CodecErrorCode;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter;
@@ -79,7 +83,7 @@ public class StrictRecordJsonHttpMessageConverterTest {
     record NonDtoPojo(String status) {}
 
     interface GenericSignatureHost {
-        List<CommandResponses.Category> categoryList();
+        List<CategoryResponseDTO> categoryList();
 
         PageResponseDTO<CatalogItemResponseDTO> catalogPage();
 
@@ -89,8 +93,8 @@ public class StrictRecordJsonHttpMessageConverterTest {
     @Test
     void supportsOnlyApiDtosHttpDataAndTypedDtoCollectionsWithoutInterferingWithRawOrActuatorTypes()
             throws Exception {
-        assertTrue(converter.canRead(ScalarRequests.OrderId.class, null, MediaType.APPLICATION_JSON));
-        assertTrue(converter.canRead(CommandRequests.CategorySaveRequestDTO.class, null, MediaType.APPLICATION_JSON));
+        assertTrue(converter.canRead(OrderIdRequestDTO.class, null, MediaType.APPLICATION_JSON));
+        assertTrue(converter.canRead(CategorySaveRequestDTO.class, null, MediaType.APPLICATION_JSON));
         assertTrue(converter.canWrite(ApiDataResponseDTO.class, ApiDataResponseDTO.class, MediaType.APPLICATION_JSON));
         assertTrue(converter.canWrite(
                 ApiCommandResponseDTO.class, ApiCommandResponseDTO.class, MediaType.APPLICATION_JSON));
@@ -121,31 +125,31 @@ public class StrictRecordJsonHttpMessageConverterTest {
         assertFalse(converter.canWrite(Map.class, Map.class, MediaType.APPLICATION_JSON));
         assertFalse(converter.canRead(NonDtoPojo.class, null, MediaType.APPLICATION_JSON));
         assertFalse(converter.canWrite(NonDtoPojo.class, NonDtoPojo.class, MediaType.APPLICATION_JSON));
-        assertFalse(converter.canRead(ScalarRequests.OrderId.class, null, MediaType.TEXT_PLAIN));
+        assertFalse(converter.canRead(OrderIdRequestDTO.class, null, MediaType.TEXT_PLAIN));
         assertFalse(converter.canWrite(ApiDataResponseDTO.class, ApiDataResponseDTO.class, MediaType.TEXT_PLAIN));
     }
 
     @Test
     void decodesValidDtosAndPreservesDeterministicStrictErrorCodes() throws Exception {
-        var orderId = (ScalarRequests.OrderId) converter.read(
-                ScalarRequests.OrderId.class, null, input("{\"orderId\":\"ord_1001\"}"));
+        var orderId = (OrderIdRequestDTO) converter.read(
+                OrderIdRequestDTO.class, null, input("{\"orderId\":\"ord_1001\"}"));
         assertEquals("ord_1001", orderId.orderId());
 
-        var category = (CommandRequests.CategorySaveRequestDTO) converter.read(
-                CommandRequests.CategorySaveRequestDTO.class,
+        var category = (CategorySaveRequestDTO) converter.read(
+                CategorySaveRequestDTO.class,
                 null,
                 input("{\"code\":\"ELEC\",\"name\":\"电子元件\",\"parentCode\":\"\",\"scenes\":[\"WHOLESALE\",\"CLEARANCE\"],\"sortOrder\":10,\"enabled\":true}"));
         assertEquals("ELEC", category.code());
-        assertEquals(Set.of(CommandRequests.MarketScene.WHOLESALE, CommandRequests.MarketScene.CLEARANCE),
+        assertEquals(Set.of(MarketScene.WHOLESALE, MarketScene.CLEARANCE),
                 category.scenes());
 
         // 1. 重复 JSON 键 -> DUPLICATE_JSON_FIELD
-        assertReadError(CodecErrorCode.DUPLICATE_JSON_FIELD.code(), ScalarRequests.OrderId.class,
+        assertReadError(CodecErrorCode.DUPLICATE_JSON_FIELD.code(), OrderIdRequestDTO.class,
                 "{\"orderId\":\"a\",\"orderId\":\"b\"}");
 
         // 2. 嵌套超深 (>64) -> JSON_TOO_DEEP
         String deeplyNested = "{\"a\":".repeat(70) + "1" + "}".repeat(70);
-        assertReadError(CodecErrorCode.JSON_TOO_DEEP.code(), ScalarRequests.OrderId.class, deeplyNested);
+        assertReadError(CodecErrorCode.JSON_TOO_DEEP.code(), OrderIdRequestDTO.class, deeplyNested);
 
         // 3. 数组超限 (>10001) -> JSON_ARRAY_LIMIT
         StringBuilder hugeArray = new StringBuilder("{\"code\":\"OK\",\"mode\":\"ALPHA\",\"items\":[");
@@ -159,23 +163,23 @@ public class StrictRecordJsonHttpMessageConverterTest {
         assertReadError(CodecErrorCode.JSON_ARRAY_LIMIT.code(), ValidatedProbeDTO.class, hugeArray.toString());
 
         // 4. 原始类型缺失或 null -> JSON_REQUIRED_PRIMITIVE
-        assertReadError(CodecErrorCode.JSON_REQUIRED_PRIMITIVE.code(), ScalarRequests.StockAdjust.class,
+        assertReadError(CodecErrorCode.JSON_REQUIRED_PRIMITIVE.code(), StockAdjustRequestDTO.class,
                 "{\"stockId\":\"st_1\",\"expectedVersion\":1,\"reason\":\"盘点\"}");
-        assertReadError(CodecErrorCode.JSON_REQUIRED_PRIMITIVE.code(), ScalarRequests.StockAdjust.class,
+        assertReadError(CodecErrorCode.JSON_REQUIRED_PRIMITIVE.code(), StockAdjustRequestDTO.class,
                 "{\"stockId\":\"st_1\",\"expectedVersion\":null,\"delta\":2,\"reason\":\"盘点\"}");
 
         // 5. 非法整数（小数/字符串冒充整数） -> JSON_INTEGER_REQUIRED
-        assertReadError(CodecErrorCode.JSON_INTEGER_REQUIRED.code(), ScalarRequests.StockAdjust.class,
+        assertReadError(CodecErrorCode.JSON_INTEGER_REQUIRED.code(), StockAdjustRequestDTO.class,
                 "{\"stockId\":\"st_1\",\"expectedVersion\":1,\"delta\":1.5,\"reason\":\"盘点\"}");
-        assertReadError(CodecErrorCode.JSON_INTEGER_REQUIRED.code(), ScalarRequests.StockAdjust.class,
+        assertReadError(CodecErrorCode.JSON_INTEGER_REQUIRED.code(), StockAdjustRequestDTO.class,
                 "{\"stockId\":\"st_1\",\"expectedVersion\":1,\"delta\":\"5\",\"reason\":\"盘点\"}");
 
         // 6. Set 重复元素 -> DUPLICATE_SET_VALUE
-        assertReadError(CodecErrorCode.DUPLICATE_SET_VALUE.code(), ScalarRequests.RoleCreate.class,
+        assertReadError(CodecErrorCode.DUPLICATE_SET_VALUE.code(), RoleCreateRequestDTO.class,
                 "{\"scopeType\":\"PLATFORM\",\"scopeId\":\"\",\"code\":\"OPS\",\"name\":\"运营\",\"permissions\":[\"a\",\"a\"]}");
 
         // 7. 未知字段 -> UNKNOWN_FIELD_<name>
-        assertReadError("UNKNOWN_FIELD_extraFlag", ScalarRequests.OrderId.class,
+        assertReadError("UNKNOWN_FIELD_extraFlag", OrderIdRequestDTO.class,
                 "{\"orderId\":\"ord_1\",\"extraFlag\":true}");
 
         // 8. Record 紧凑构造抛 RuntimeException -> INVALID_RECORD_<SimpleName>
@@ -183,20 +187,20 @@ public class StrictRecordJsonHttpMessageConverterTest {
                 "{\"code\":\"BOOM\",\"mode\":\"ALPHA\",\"items\":[]}");
 
         // 9. 非法枚举 -> CodedEnum 精确码 / INVALID_ENUM_<TYPE>
-        assertReadError("INVALID_SCENE", CommandRequests.CategorySaveRequestDTO.class,
+        assertReadError("INVALID_SCENE", CategorySaveRequestDTO.class,
                 "{\"code\":\"ELEC\",\"name\":\"电子\",\"parentCode\":\"\",\"scenes\":[\"UNKNOWN_SCENE\"],\"sortOrder\":1,\"enabled\":true}");
         assertReadError("INVALID_ENUM_PLAINTESTENUM", ValidatedProbeDTO.class,
                 "{\"code\":\"OK\",\"mode\":\"NO_SUCH\",\"items\":[]}");
 
         // 10. 空 Body / 仅空白 Body / 截断 JSON -> INVALID_JSON（对齐 ApiInputBoundaryMatrixTest）
-        assertReadError(CodecErrorCode.INVALID_JSON.code(), ScalarRequests.OrderId.class, "");
-        assertReadError(CodecErrorCode.INVALID_JSON.code(), ScalarRequests.OrderId.class, "   \r\n\t ");
-        assertReadError(CodecErrorCode.INVALID_JSON.code(), ScalarRequests.OrderId.class, "{ ");
+        assertReadError(CodecErrorCode.INVALID_JSON.code(), OrderIdRequestDTO.class, "");
+        assertReadError(CodecErrorCode.INVALID_JSON.code(), OrderIdRequestDTO.class, "   \r\n\t ");
+        assertReadError(CodecErrorCode.INVALID_JSON.code(), OrderIdRequestDTO.class, "{ ");
 
         // 11. 顶层 null / 数组 / 标量 -> JSON_EXPECTED_OBJECT
-        assertReadError(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), ScalarRequests.OrderId.class, "null");
-        assertReadError(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), ScalarRequests.OrderId.class, "[]");
-        assertReadError(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), ScalarRequests.OrderId.class, "123");
+        assertReadError(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), OrderIdRequestDTO.class, "null");
+        assertReadError(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), OrderIdRequestDTO.class, "[]");
+        assertReadError(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), OrderIdRequestDTO.class, "123");
     }
 
     @Test
@@ -285,7 +289,7 @@ public class StrictRecordJsonHttpMessageConverterTest {
                         "lst_1", "WHOLESALE", "mer_1", "店铺", "MERCHANT", 1L, 10, "AVAILABLE",
                         "商品", "CAT", null, 500L, null, null, null, List.of("SHIP"), 0L, "COMPANY_WAREHOUSE",
                         1L, null, "spu_1", "sku_1", Map.of("颜色", "黑"), "件", 1, 1,
-                        List.of(new CommandResponses.Tier(1, 500L)), "", null, "描述", List.of(), List.of(), List.of()),
+                        List.of(new TierResponseDTO(1, 500L)), "", null, "描述", List.of(), List.of(), List.of()),
                 new CartViewResponseDTO("cart_1", 1L, "u_1", List.of(), List.of()),
                 new IdentityMeResponseDTO("u_1", "buyer1", List.of("BUYER"), Set.of(), Set.of(), 0L,
                         List.of(), List.of()),

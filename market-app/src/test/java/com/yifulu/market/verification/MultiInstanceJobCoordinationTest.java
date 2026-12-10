@@ -1,6 +1,15 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CaseSupport;
@@ -257,11 +266,11 @@ class MultiInstanceJobCoordinationTest {
         Evidence qualification = node.evidence().upload(
                 SELLER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));
+                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"));
         Merchant applied = node.merchants().apply(
                 SELLER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.MerchantApply(
+                new MerchantApplyRequestDTO(
                         "多实例并发测试商行",
                         qualification.id(),
                         Set.of("GENERAL", "EQUIPMENT", "PACKAGING")));
@@ -275,7 +284,7 @@ class MultiInstanceJobCoordinationTest {
         Evidence img = node.evidence().upload(
                 SELLER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
+                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "PRODUCT"));
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         WholesaleOffer offer = node.listings().wholesale(
                 SELLER,
@@ -299,7 +308,7 @@ class MultiInstanceJobCoordinationTest {
         node.listings().reviewListing(
                 REVIEWER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "审核通过"));
+                new ListingReviewRequestDTO(offer.id(), offer.version(), true, "审核通过"));
         return offer;
     }
 
@@ -510,7 +519,7 @@ class MultiInstanceJobCoordinationTest {
                 nodeA.fulfillment().ship(
                         SELLER,
                         "k_" + UUID.randomUUID(),
-                        new ScalarRequests.Ship(
+                        new ShipRequestDTO(
                                 order.id(),
                                 Map.of(order.lines().get(0).lineId(), 2),
                                 "顺丰速运",
@@ -640,17 +649,17 @@ class MultiInstanceJobCoordinationTest {
 
             TradeOrder fulfilledOrder = placeOrder(nodeB, offer.id(), 10);
             PaymentOrder testPay = nodeB.payments().create(
-                    BUYER, "k_" + UUID.randomUUID(), new ScalarRequests.PaymentCreate(fulfilledOrder.id(), "TEST"));
+                    BUYER, "k_" + UUID.randomUUID(), new PaymentCreateRequestDTO(fulfilledOrder.id(), "TEST"));
             nodeB.payments().testConfirm(
                     FINANCE,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.TestPayment(
+                    new TestPaymentRequestDTO(
                             testPay.id(), testPay.amountCents(), testPay.payeeRef(), "tx-exp-1"));
             String lineId = fulfilledOrder.lines().get(0).lineId();
             Shipment parcel = nodeB.fulfillment().ship(
                     SELLER,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.Ship(
+                    new ShipRequestDTO(
                             fulfilledOrder.id(),
                             Map.of(lineId, 10),
                             "顺丰",
@@ -661,32 +670,32 @@ class MultiInstanceJobCoordinationTest {
             nodeB.fulfillment().receive(
                     BUYER,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.Receive(parcel.id(), Map.of(lineId, 10)));
+                    new ReceiveRequestDTO(parcel.id(), Map.of(lineId, 10)));
 
             Evidence buyerProof = nodeB.evidence().upload(
                     BUYER, "k_" + UUID.randomUUID(),
-                    new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"));
+                    new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "AFTERSALES"));
             AfterSalesCase rejectedCase = nodeB.afterSales().open(
                     BUYER,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.AfterSalesOpen(
+                    new AfterSalesOpenRequestDTO(
                             fulfilledOrder.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "包装破损",
                             List.of(buyerProof.id())));
             nodeB.afterSales().review(
                     SELLER,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.AfterSalesReview(rejectedCase.id(), false, "签收正常"));
+                    new AfterSalesReviewRequestDTO(rejectedCase.id(), false, "签收正常"));
 
             AfterSalesCase returnCase = nodeB.afterSales().open(
                     BUYER,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.AfterSalesOpen(
+                    new AfterSalesOpenRequestDTO(
                             fulfilledOrder.id(), "RETURN_REFUND", Map.of(lineId, 3), false, "退货退款",
                             List.of(buyerProof.id())));
             nodeB.afterSales().review(
                     SELLER,
                     "k_" + UUID.randomUUID(),
-                    new ScalarRequests.AfterSalesReview(returnCase.id(), true, "同意寄回"));
+                    new AfterSalesReviewRequestDTO(returnCase.id(), true, "同意寄回"));
 
             Map<String, Long> heldBeforeExpire = db.readOnly(
                     tx -> tx.get(TradeOrder.class, fulfilledOrder.id()).refundBudget().heldCents());
@@ -938,11 +947,11 @@ class MultiInstanceJobCoordinationTest {
         Evidence proof = node.evidence().upload(
                 BUYER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"));
+                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "AFTERSALES"));
         AfterSalesCase opened = node.afterSales().open(
                 BUYER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.AfterSalesOpen(
+                new AfterSalesOpenRequestDTO(
                         order.id(),
                         "REFUND_ONLY",
                         Map.of(order.lines().get(0).lineId(), qty),
@@ -952,11 +961,11 @@ class MultiInstanceJobCoordinationTest {
         node.afterSales().review(
                 SELLER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.AfterSalesReview(opened.id(), true, "同意仅退款"));
+                new AfterSalesReviewRequestDTO(opened.id(), true, "同意仅退款"));
         RefundOrder requested = node.afterSales().requestRefund(
                 SELLER,
                 "k_" + UUID.randomUUID(),
-                new ScalarRequests.AfterSalesId(opened.id()));
+                new AfterSalesIdRequestDTO(opened.id()));
         return db.transact(tx -> {
             RefundOrder current = tx.getForUpdate(RefundOrder.class, requested.id());
             RefundOrder authorized = current.authorize(FINANCE.userId(), clock.instant());

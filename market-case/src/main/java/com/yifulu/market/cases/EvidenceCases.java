@@ -1,11 +1,11 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -83,7 +83,7 @@ public final class EvidenceCases {
         this.evidenceStore = Objects.requireNonNull(evidenceStore, "evidenceStore");
     }
 
-    public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
+    public Evidence upload(Actor actor, String key, EvidenceUploadRequestDTO command) {
         ValidatedUpload validated = decodeAndValidateBase64Upload(command);
         return publishValidatedUpload(actor, key, validated);
     }
@@ -148,7 +148,7 @@ public final class EvidenceCases {
     private record ValidatedUpload(
             EvidencePurpose purpose, String mediaType, byte[] bytes, boolean isPdf, String checksum) {}
 
-    private ValidatedUpload decodeAndValidateBase64Upload(ScalarRequests.EvidenceUpload command) {
+    private ValidatedUpload decodeAndValidateBase64Upload(EvidenceUploadRequestDTO command) {
         Checks.text(command.base64(), "FILE", 3_000_000);
         EvidencePurpose.parse(command.purpose());
         byte[] bytes;

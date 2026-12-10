@@ -1,6 +1,10 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
@@ -253,11 +257,11 @@ class TypeSafetyAndGatewayHardeningTest {
             var financeTwoLogin = identity.register("finance_two", "FinancePass#2026");
             Actor financeTwoActor = new Actor(financeTwoLogin.userId());
             identity.grant(adminActor, "idem-rev",
-                    new ScalarRequests.RoleChange(reviewerLogin.userId(), Set.of("REVIEWER")));
+                    new RoleChangeRequestDTO(reviewerLogin.userId(), Set.of("REVIEWER")));
             identity.grant(adminActor, "idem-fin1",
-                    new ScalarRequests.RoleChange(financeOneLogin.userId(), Set.of("FINANCE")));
+                    new RoleChangeRequestDTO(financeOneLogin.userId(), Set.of("FINANCE")));
             identity.grant(adminActor, "idem-fin2",
-                    new ScalarRequests.RoleChange(financeTwoLogin.userId(), Set.of("FINANCE")));
+                    new RoleChangeRequestDTO(financeTwoLogin.userId(), Set.of("FINANCE")));
 
             backing.transact(tx -> {
                 backing.evidenceStore().append(new Evidence("ev_qual_1", 0, sellerActor.userId(),
@@ -265,11 +269,11 @@ class TypeSafetyAndGatewayHardeningTest {
                 return null;
             });
             Merchant applied = onboarding.apply(sellerActor, "idem-mer-apply",
-                    new ScalarRequests.MerchantApply("锁测试商家", "ev_qual_1", Set.of("GENERAL")));
+                    new MerchantApplyRequestDTO("锁测试商家", "ev_qual_1", Set.of("GENERAL")));
             onboarding.reviewMerchant(reviewerActor, "idem-mer-rev",
                     new Commands.MerchantReview(applied.id(), true, "ok", "MERCHANT_PAYEE", "MERCHANT"));
             Supplier supplier = suppliers.create(sellerActor, "idem-sup-create",
-                    new ScalarRequests.SupplierCreate(applied.id(), "源头代发厂", "李厂长", "13800138000", ""));
+                    new SupplierCreateRequestDTO(applied.id(), "源头代发厂", "李厂长", "13800138000", ""));
 
             locks.clear();
             SupplierCases.SupplierApiKeyView rotated = suppliers.rotateApiKey(sellerActor, supplier.id());
@@ -281,7 +285,7 @@ class TypeSafetyAndGatewayHardeningTest {
 
             // Disabled supplier must fail closed with SUPPLIER_DISABLED after acquiring locks
             suppliers.setState(sellerActor, "idem-sup-disable",
-                    new ScalarRequests.SupplierStateChange(supplier.id(), "DISABLED", "停用测试"));
+                    new SupplierStateChangeRequestDTO(supplier.id(), "DISABLED", "停用测试"));
             locks.clear();
             BusinessException disabledSupplierEx = assertThrows(
                     BusinessException.class,
@@ -291,9 +295,9 @@ class TypeSafetyAndGatewayHardeningTest {
 
             // Re-enable supplier, disable actor -> must fail with ACCOUNT_DISABLED on lockActiveUser
             suppliers.setState(sellerActor, "idem-sup-enable",
-                    new ScalarRequests.SupplierStateChange(supplier.id(), "ACTIVE", "恢复启用"));
+                    new SupplierStateChangeRequestDTO(supplier.id(), "ACTIVE", "恢复启用"));
             identity.changeStatus(adminActor, "idem-disable-seller",
-                    new ScalarRequests.UserStatusChange(sellerActor.userId(), false, "冻结测试"));
+                    new UserStatusChangeRequestDTO(sellerActor.userId(), false, "冻结测试"));
             locks.clear();
             BusinessException disabledActorEx = assertThrows(
                     BusinessException.class,
@@ -328,7 +332,7 @@ class TypeSafetyAndGatewayHardeningTest {
 
             // Disabled finance approver fails immediately at lockActiveUser before RefundOrder lock
             identity.changeStatus(adminActor, "idem-disable-fin2",
-                    new ScalarRequests.UserStatusChange(financeTwoActor.userId(), false, "审批前冻结财务员"));
+                    new UserStatusChangeRequestDTO(financeTwoActor.userId(), false, "审批前冻结财务员"));
             locks.clear();
             BusinessException disabledApproverEx = assertThrows(
                     BusinessException.class,

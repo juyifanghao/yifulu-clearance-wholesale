@@ -1,6 +1,20 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.api.dto.catalog.AssetLineRequestDTO;
+import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceReviseRequestDTO;
+import com.yifulu.market.api.dto.catalog.DisclosureRequestDTO;
+import com.yifulu.market.api.dto.catalog.RepriceRequestDTO;
+import com.yifulu.market.api.dto.catalog.TierRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleReviseRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantReviewRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
+import com.yifulu.market.api.dto.trade.DeliveryRequestDTO;
+import com.yifulu.market.api.dto.trade.PlaceOrderRequestDTO;
+import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
+import com.yifulu.market.api.dto.trade.SelectionRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
@@ -20,28 +34,28 @@ public final class CommandRequestMapper {
     private CommandRequestMapper() {
     }
 
-    public static Commands.MerchantReview from(CommandRequests.MerchantReviewRequestDTO r) {
+    public static Commands.MerchantReview from(MerchantReviewRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.MerchantReview(r.merchantId(), r.approve(), r.reason(), r.payeeRef(),
                 enumValue(SellerType.class, r.sellerType()));
     }
 
-    public static Commands.MerchantSellerTypeChange from(CommandRequests.MerchantSellerTypeChangeRequestDTO r) {
+    public static Commands.MerchantSellerTypeChange from(MerchantSellerTypeChangeRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.MerchantSellerTypeChange(r.merchantId(), enumValue(SellerType.class, r.sellerType()),
                 r.reason());
     }
 
-    public static Commands.CategorySave from(CommandRequests.CategorySaveRequestDTO r) {
+    public static Commands.CategorySave from(CategorySaveRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.CategorySave(r.code(), r.name(), r.parentCode(), enumValues(MarketScene.class, r.scenes()),
                 r.sortOrder(), r.enabled());
     }
 
-    public static Commands.ClearanceCreate from(CommandRequests.ClearanceCreateRequestDTO r) {
+    public static Commands.ClearanceCreate from(ClearanceCreateRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.ClearanceCreate(r.merchantId(), r.title(), r.category(), r.saleMode(),
@@ -51,7 +65,7 @@ public final class CommandRequestMapper {
                 r.supplierCostCents());
     }
 
-    public static Commands.ClearanceRevise from(CommandRequests.ClearanceReviseRequestDTO r) {
+    public static Commands.ClearanceRevise from(ClearanceReviseRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.ClearanceRevise(r.lotId(), r.expectedVersion(), r.title(), r.priceCents(), r.negotiable(),
@@ -60,7 +74,7 @@ public final class CommandRequestMapper {
                 r.supplierSkuCode(), r.supplierCostCents());
     }
 
-    public static Commands.WholesaleCreate from(CommandRequests.WholesaleCreateRequestDTO r) {
+    public static Commands.WholesaleCreate from(WholesaleCreateRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.WholesaleCreate(r.merchantId(), r.spuId(), r.skuCode(), r.title(), r.category(), r.unit(),
@@ -70,7 +84,7 @@ public final class CommandRequestMapper {
                 r.supplierSkuCode(), r.supplierCostCents());
     }
 
-    public static Commands.WholesaleRevise from(CommandRequests.WholesaleReviseRequestDTO r) {
+    public static Commands.WholesaleRevise from(WholesaleReviseRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.WholesaleRevise(r.offerId(), r.expectedVersion(), r.title(), r.description(), r.images(),
@@ -79,34 +93,34 @@ public final class CommandRequestMapper {
                 r.supplierCostCents());
     }
 
-    public static Commands.Reprice from(CommandRequests.RepriceRequestDTO r) {
+    public static Commands.Reprice from(RepriceRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.Reprice(r.offerId(), r.expectedVersion(), r.minOrderQty(), r.purchaseStep(),
                 mapList(r.tiers(), CommandRequestMapper::from));
     }
 
-    public static Commands.Preview from(CommandRequests.PreviewRequestDTO r) {
+    public static Commands.Preview from(PreviewRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.Preview(mapList(r.selections(), CommandRequestMapper::from), from(r.delivery()),
                 r.pickupPointId(), r.fromCart());
     }
 
-    public static Commands.PlaceOrder from(CommandRequests.PlaceOrderRequestDTO r) {
+    public static Commands.PlaceOrder from(PlaceOrderRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.PlaceOrder(mapList(r.selections(), CommandRequestMapper::from), from(r.delivery()),
                 r.pickupPointId(), r.fromCart(), r.expectedTotalCents());
     }
 
-    private static ClearanceLot.AssetLine from(CommandRequests.AssetLine r) {
+    private static ClearanceLot.AssetLine from(AssetLineRequestDTO r) {
         if (r == null)
             return null;
         return new ClearanceLot.AssetLine(r.assetRef(), r.name(), r.quantity(), r.unit());
     }
 
-    private static Disclosure from(CommandRequests.Disclosure r) {
+    private static Disclosure from(DisclosureRequestDTO r) {
         if (r == null)
             return null;
         try {
@@ -118,19 +132,19 @@ public final class CommandRequestMapper {
         }
     }
 
-    private static WholesaleOffer.Tier from(CommandRequests.Tier r) {
+    private static WholesaleOffer.Tier from(TierRequestDTO r) {
         if (r == null)
             return null;
         return new WholesaleOffer.Tier(r.threshold(), r.unitPriceCents());
     }
 
-    private static Commands.Selection from(CommandRequests.Selection r) {
+    private static Commands.Selection from(SelectionRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.Selection(r.listingId(), r.quantity(), r.quotationId());
     }
 
-    private static Delivery from(CommandRequests.Delivery r) {
+    private static Delivery from(DeliveryRequestDTO r) {
         if (r == null)
             return null;
         return new Delivery(enumValue(DeliveryMethod.class, r.method()), r.receiver(), r.phone(), r.address(),

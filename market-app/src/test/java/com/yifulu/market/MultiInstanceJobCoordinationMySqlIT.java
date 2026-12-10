@@ -1,6 +1,12 @@
 package com.yifulu.market;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.AfterSalesCases;
@@ -279,16 +285,16 @@ class MultiInstanceJobCoordinationMySqlIT {
                             "wx_mysql_1");
                     Evidence proof = instanceA.evidence().upload(
                             BUYER, "k_" + UUID.randomUUID(),
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"));
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "AFTERSALES"));
                     AfterSalesCase rejectedCase = instanceA.afterSales().open(
                             BUYER, "k_" + UUID.randomUUID(),
-                            new ScalarRequests.AfterSalesOpen(
+                            new AfterSalesOpenRequestDTO(
                                     paidOrder.id(), "REFUND_ONLY",
                                     Map.of(paidOrder.lines().get(0).lineId(), 2), false, "超时申诉",
                                     List.of(proof.id())));
                     instanceA.afterSales().review(
                             SELLER, "k_" + UUID.randomUUID(),
-                            new ScalarRequests.AfterSalesReview(rejectedCase.id(), false, "不同意"));
+                            new AfterSalesReviewRequestDTO(rejectedCase.id(), false, "不同意"));
 
                     clock.advanceSeconds(Duration.ofDays(8).toSeconds());
                     var expireBarrier = new CyclicBarrier(2);
@@ -322,7 +328,7 @@ class MultiInstanceJobCoordinationMySqlIT {
                     int baseInbox = countInboxEntries(url, user, password);
                     instanceA.fulfillment().ship(
                             SELLER, "k_" + UUID.randomUUID(),
-                            new ScalarRequests.Ship(
+                            new ShipRequestDTO(
                                     paidOrder.id(),
                                     Map.of(paidOrder.lines().get(0).lineId(), 2),
                                     "顺丰", "SF-MYSQL-001", "", null, "SF"));
@@ -377,15 +383,15 @@ class MultiInstanceJobCoordinationMySqlIT {
                     // 4. Concurrent WeChat refund sweep + inflight single-flight + webhook SUCCESS vs stale timeout
                     AfterSalesCase refundCase = instanceA.afterSales().open(
                             BUYER, "k_" + UUID.randomUUID(),
-                            new ScalarRequests.AfterSalesOpen(
+                            new AfterSalesOpenRequestDTO(
                                     paidOrder.id(), "REFUND_ONLY",
                                     Map.of(paidOrder.lines().get(0).lineId(), 1), false, "少发1件",
                                     List.of(proof.id())));
                     instanceA.afterSales().review(
                             SELLER, "k_" + UUID.randomUUID(),
-                            new ScalarRequests.AfterSalesReview(refundCase.id(), true, "同意退1件"));
+                            new AfterSalesReviewRequestDTO(refundCase.id(), true, "同意退1件"));
                     RefundOrder requestedRefund = instanceA.afterSales().requestRefund(
-                            SELLER, "k_" + UUID.randomUUID(), new ScalarRequests.AfterSalesId(refundCase.id()));
+                            SELLER, "k_" + UUID.randomUUID(), new AfterSalesIdRequestDTO(refundCase.id()));
                     RefundOrder authorizedRefund = instanceA.uow().transact(tx -> {
                         RefundOrder cur = tx.getForUpdate(RefundOrder.class, requestedRefund.id());
                         RefundOrder auth = cur.authorize(FINANCE.userId(), clock.instant());
@@ -549,10 +555,10 @@ class MultiInstanceJobCoordinationMySqlIT {
         });
         Evidence qual = worker.evidence().upload(
                 SELLER, "k_" + UUID.randomUUID(),
-                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));
+                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"));
         Merchant applied = worker.merchants().apply(
                 SELLER, "k_" + UUID.randomUUID(),
-                new ScalarRequests.MerchantApply(
+                new MerchantApplyRequestDTO(
                         "MySQL双实例商行", qual.id(), Set.of("GENERAL", "EQUIPMENT", "PACKAGING")));
         return worker.merchants().reviewMerchant(
                 REVIEWER, "k_" + UUID.randomUUID(),
@@ -562,7 +568,7 @@ class MultiInstanceJobCoordinationMySqlIT {
     private static WholesaleOffer publishOffer(MySqlWorkerInstance worker, Merchant merchant, int stock) {
         Evidence img = worker.evidence().upload(
                 SELLER, "k_" + UUID.randomUUID(),
-                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
+                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "PRODUCT"));
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         WholesaleOffer offer = worker.listings().wholesale(
                 SELLER, "k_" + UUID.randomUUID(),
@@ -573,7 +579,7 @@ class MultiInstanceJobCoordinationMySqlIT {
                         List.of(img.id()), stock));
         worker.listings().reviewListing(
                 REVIEWER, "k_" + UUID.randomUUID(),
-                new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "通过"));
+                new ListingReviewRequestDTO(offer.id(), offer.version(), true, "通过"));
         return offer;
     }
 

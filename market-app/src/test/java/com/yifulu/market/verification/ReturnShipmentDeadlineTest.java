@@ -1,6 +1,9 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.BusinessException;
@@ -20,8 +23,8 @@ class ReturnShipmentDeadlineTest {
             fixture.paid(order);
             var shipment = fixture.ship(order, 2);
             String lineId = order.lines().get(0).lineId();
-            fixture.fulfill.receive(BUYER, fixture.key(), new Receive(shipment.id(), Map.of(lineId, 2)));
-            var request = new AfterSalesOpen(order.id(), "RETURN_REFUND", Map.of(lineId, 1), false, "退货",
+            fixture.fulfill.receive(BUYER, fixture.key(), new ReceiveRequestDTO(shipment.id(), Map.of(lineId, 2)));
+            var request = new AfterSalesOpenRequestDTO(order.id(), "RETURN_REFUND", Map.of(lineId, 1), false, "退货",
                     List.of(fixture.proof(BUYER, "AFTERSALES").id()));
             var late = fixture.after.open(BUYER, fixture.key(), request);
             var timely = fixture.after.open(BUYER, fixture.key(), request);
@@ -30,15 +33,16 @@ class ReturnShipmentDeadlineTest {
             fixture.jobs.expire();
             assertEquals("APPLIED", fixture.get(AfterSalesCase.class, late.id()).state());
             for (var application : List.of(late, timely))
-                fixture.after.review(SELLER, fixture.key(), new AfterSalesReview(application.id(), true, "同意退货"));
+                fixture.after.review(SELLER, fixture.key(),
+                        new AfterSalesReviewRequestDTO(application.id(), true, "同意退货"));
             var deadline = fixture.time.instant().plus(Duration.ofDays(7));
             fixture.time.value = deadline.minusNanos(1);
             fixture.jobs.expire();
             assertEquals("RETURN_REQUIRED", fixture.get(AfterSalesCase.class, late.id()).state());
-            fixture.after.returnGoods(BUYER, fixture.key(), new ReturnGoods(timely.id(), "顺丰", "SF-TIMELY"));
+            fixture.after.returnGoods(BUYER, fixture.key(), new ReturnGoodsRequestDTO(timely.id(), "顺丰", "SF-TIMELY"));
             fixture.time.value = deadline;
             var error = assertThrows(BusinessException.class, () -> fixture.after.returnGoods(BUYER, fixture.key(),
-                    new ReturnGoods(late.id(), "顺丰", "SF-LATE")));
+                    new ReturnGoodsRequestDTO(late.id(), "顺丰", "SF-LATE")));
             assertEquals("RETURN_SHIPMENT_WINDOW_EXPIRED", error.code());
             fixture.jobs.expire();
             var closed = fixture.get(AfterSalesCase.class, late.id());

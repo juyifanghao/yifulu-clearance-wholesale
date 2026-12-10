@@ -1,13 +1,23 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ClosedOrderResponseDTO;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.PickupCodeResponseDTO;
-import com.yifulu.market.api.dto.PickupPreviewResponseDTO;
-import com.yifulu.market.api.dto.ReadResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.api.dto.SupplierApiKeyResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupLookupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipmentResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.TrackingResultResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WaybillResultResponseDTO;
+import com.yifulu.market.api.dto.payment.AbnormalRefundResolutionRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentReferenceRequestDTO;
+import com.yifulu.market.api.dto.payment.PrepayResponseDTO;
+import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.RefundReferenceRequestDTO;
+import com.yifulu.market.api.dto.payment.SimulatedPaymentRequestDTO;
+import jakarta.validation.Valid;
+import com.yifulu.market.api.dto.trade.ClosedOrderResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupCodeResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupPreviewResponseDTO;
+import com.yifulu.market.api.dto.merchant.SupplierApiKeyResponseDTO;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.IdentityCases;
@@ -80,8 +90,8 @@ public class WechatLogisticsController {
     }
 
     @PostMapping("/api/wechat/simulator/pay")
-    public CommandResponses.PaymentOrder wechatSimulatePay(
-            @RequestBody DedicatedRequests.SimulatedPayment payload, HttpServletRequest request) {
+    public PaymentOrderResponseDTO wechatSimulatePay(
+            @Valid @RequestBody SimulatedPaymentRequestDTO payload, HttpServletRequest request) {
         if (wechat == null || !wechat.simulator()) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
@@ -90,40 +100,40 @@ public class WechatLogisticsController {
     }
 
     @PostMapping("/api/wechat/prepay")
-    public ReadResponses.Prepay wechatPrepay(
-            Actor actor, @RequestBody DedicatedRequests.PaymentReference payload) {
+    public PrepayResponseDTO wechatPrepay(
+            Actor actor, @Valid @RequestBody PaymentReferenceRequestDTO payload) {
         requireWechatConfigured();
         return ReadModelMapper.from(wechat.prepare(actor, payload.paymentId()));
     }
 
     @PostMapping("/api/wechat/query")
-    public CommandResponses.PaymentOrder wechatQuery(
-            Actor actor, @RequestBody DedicatedRequests.PaymentReference payload) {
+    public PaymentOrderResponseDTO wechatQuery(
+            Actor actor, @Valid @RequestBody PaymentReferenceRequestDTO payload) {
         requireWechatConfigured();
         return CommandResponseMapper.from(wechat.query(actor, payload.paymentId()));
     }
 
     @PostMapping("/api/wechat/close")
     public ClosedOrderResponseDTO wechatClose(
-            Actor actor, @RequestBody DedicatedRequests.PaymentReference payload) {
+            Actor actor, @Valid @RequestBody PaymentReferenceRequestDTO payload) {
         requireWechatConfigured();
         var closed = wechat.close(actor, payload.paymentId());
         return trade.closedOrder(authorization, runtime, actor, closed);
     }
 
     @PostMapping("/api/wechat/refund")
-    public CommandResponses.RefundOrder wechatRefund(
-            Actor actor, @RequestBody DedicatedRequests.RefundReference payload) {
+    public RefundOrderResponseDTO wechatRefund(
+            Actor actor, @Valid @RequestBody RefundReferenceRequestDTO payload) {
         requireWechatConfigured();
         return CommandResponseMapper.from(wechat.executeRefund(actor, payload.refundId()));
     }
 
     @CommandEndpoint("wechat.refundAbnormalResolve")
     @PostMapping("/api/wechat/refund-abnormal-resolve")
-    public CommandResponses.RefundOrder wechatResolveAbnormalRefund(
+    public RefundOrderResponseDTO wechatResolveAbnormalRefund(
             Actor actor,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody DedicatedRequests.AbnormalRefundResolution payload) {
+            @Valid @RequestBody AbnormalRefundResolutionRequestDTO payload) {
         requireWechatConfigured();
         var result = wechat.resolveAbnormalRefund(
                 actor,
@@ -136,10 +146,10 @@ public class WechatLogisticsController {
     }
 
     @PostMapping("/api/supplier-api/shipments")
-    public CommandResponses.Shipment supplierApiShipment(
+    public ShipmentResponseDTO supplierApiShipment(
             @RequestHeader(value = "X-Supplier-Id", required = false) String supplierId,
             @RequestHeader(value = "X-Supplier-Key", required = false) String supplierKey,
-            @RequestBody ScalarRequests.SupplierApiShip payload,
+            @Valid @RequestBody SupplierApiShipRequestDTO payload,
             HttpServletRequest request) {
         String clientIp = RequestContext.resolveClientIp(request);
         String ipKey = RequestContext.isPreflightVerified(request)
@@ -162,7 +172,7 @@ public class WechatLogisticsController {
 
     @PostMapping("/api/pickup-code/lookup")
     public PickupPreviewResponseDTO lookupPickupCode(
-            Actor actor, @RequestBody ScalarRequests.PickupLookup payload, HttpServletRequest request) {
+            Actor actor, @Valid @RequestBody PickupLookupRequestDTO payload, HttpServletRequest request) {
         String merchantId = fulfillment.verifyPickupAccessForLookup(actor, payload.merchantId());
         var preview = rateLimiters.executePickupProtected(
                 actor.userId(),
@@ -178,7 +188,7 @@ public class WechatLogisticsController {
     }
 
     @GetMapping("/api/shipments/{shipmentId}/tracking")
-    public ReadResponses.TrackingResult shipmentTracking(Actor actor, @PathVariable String shipmentId) {
+    public TrackingResultResponseDTO shipmentTracking(Actor actor, @PathVariable String shipmentId) {
         if (shipmentId == null || shipmentId.isBlank() || shipmentId.contains("/")) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
@@ -190,10 +200,10 @@ public class WechatLogisticsController {
 
     @CommandEndpoint("waybills.issue")
     @PostMapping("/api/waybills/issue")
-    public ReadResponses.WaybillResult issueWaybill(
+    public WaybillResultResponseDTO issueWaybill(
             Actor actor,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.WaybillIssue payload) {
+            @Valid @RequestBody WaybillIssueRequestDTO payload) {
         if (logistics == null) {
             throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
         }

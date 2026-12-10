@@ -1,6 +1,15 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
+import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
+import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
+import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
+import com.yifulu.market.api.dto.payment.ReconciliationResponseDTO;
+import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
@@ -17,10 +26,10 @@ final class GovernanceResponseMapper {
     private GovernanceResponseMapper() {
     }
 
-    static CommandResponses.RoleBinding from(RoleBinding value) {
+    static RoleBindingResponseDTO from(RoleBinding value) {
         if (value == null)
             return null;
-        return new CommandResponses.RoleBinding(
+        return new RoleBindingResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -30,10 +39,10 @@ final class GovernanceResponseMapper {
                 value.enabled());
     }
 
-    static CommandResponses.RoleDefinition from(RoleDefinition value) {
+    static RoleDefinitionResponseDTO from(RoleDefinition value) {
         if (value == null)
             return null;
-        return new CommandResponses.RoleDefinition(
+        return new RoleDefinitionResponseDTO(
                 value.id(),
                 value.version(),
                 value.scopeType(),
@@ -44,10 +53,10 @@ final class GovernanceResponseMapper {
                 value.enabled());
     }
 
-    static CommandResponses.UserAccount from(UserAccount value) {
+    static UserAccountResponseDTO from(UserAccount value) {
         if (value == null)
             return null;
-        return new CommandResponses.UserAccount(
+        return new UserAccountResponseDTO(
                 value.id(),
                 value.version(),
                 value.login(),
@@ -55,10 +64,10 @@ final class GovernanceResponseMapper {
                 value.enabled());
     }
 
-    static CommandResponses.Merchant from(Merchant value) {
+    static MerchantResponseDTO from(Merchant value) {
         if (value == null)
             return null;
-        return new CommandResponses.Merchant(
+        return new MerchantResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -73,10 +82,10 @@ final class GovernanceResponseMapper {
                 value.sellerType() == null ? null : value.sellerType().name());
     }
 
-    static CommandResponses.PickupPoint from(PickupPoint value) {
+    static PickupPointResponseDTO from(PickupPoint value) {
         if (value == null)
             return null;
-        return new CommandResponses.PickupPoint(
+        return new PickupPointResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -88,10 +97,10 @@ final class GovernanceResponseMapper {
                 value.updatedAt());
     }
 
-    static CommandResponses.Storefront from(Storefront value) {
+    static StorefrontResponseDTO from(Storefront value) {
         if (value == null)
             return null;
-        return new CommandResponses.Storefront(
+        return new StorefrontResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -104,10 +113,10 @@ final class GovernanceResponseMapper {
                 value.updatedAt());
     }
 
-    static CommandResponses.Supplier from(Supplier value) {
+    static SupplierResponseDTO from(Supplier value) {
         if (value == null)
             return null;
-        return new CommandResponses.Supplier(
+        return new SupplierResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -120,14 +129,14 @@ final class GovernanceResponseMapper {
                 value.note());
     }
 
-    static CommandResponses.Evidence from(Evidence value) {
+    static EvidenceResponseDTO from(Evidence value) {
         return from(value, null);
     }
 
-    static CommandResponses.Evidence from(Evidence value, String publicUrl) {
+    static EvidenceResponseDTO from(Evidence value, String publicUrl) {
         if (value == null)
             return null;
-        return new CommandResponses.Evidence(
+        return new EvidenceResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -139,10 +148,10 @@ final class GovernanceResponseMapper {
                 publicUrl);
     }
 
-    static CommandResponses.Appointment from(Appointment value) {
+    static AppointmentResponseDTO from(Appointment value) {
         if (value == null)
             return null;
-        return new CommandResponses.Appointment(
+        return new AppointmentResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -154,10 +163,10 @@ final class GovernanceResponseMapper {
                 value.reply());
     }
 
-    static CommandResponses.Reconciliation from(Reconciliation value) {
+    static ReconciliationResponseDTO from(Reconciliation value) {
         if (value == null)
             return null;
-        return new CommandResponses.Reconciliation(
+        return new ReconciliationResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),

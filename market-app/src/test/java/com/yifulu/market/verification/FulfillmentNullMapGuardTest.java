@@ -1,6 +1,11 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -210,7 +215,7 @@ class FulfillmentNullMapGuardTest {
             // Direct Java call with null key on completed (non-ACTIVE) order also rejects cleanly via codec without NPE
             assertBizError("JSON_MAP_KEY",
                     () -> f.fulfill.receive(BUYER, f.key(),
-                            new ScalarRequests.Receive(shipment.id(), mapWithNullKey(1))));
+                            new ReceiveRequestDTO(shipment.id(), mapWithNullKey(1))));
         }
     }
 
@@ -291,7 +296,7 @@ class FulfillmentNullMapGuardTest {
             assertEquals(200, prepared.status());
             String pickupShipmentId = String.valueOf(((Map<?, ?>) parseJson(f, prepared).get("data")).get("id"));
             String code = f.fulfill.pickupCode(BUYER, pickupShipmentId);
-            var handedOver = f.fulfill.pickup(SELLER, f.key(), new ScalarRequests.Pickup(pickupShipmentId, code));
+            var handedOver = f.fulfill.pickup(SELLER, f.key(), new PickupRequestDTO(pickupShipmentId, code));
             assertEquals("RECEIVED", handedOver.state());
             assertEquals("COMPLETED", f.get(TradeOrder.class, pickupOrder.id()).state());
         }
@@ -305,10 +310,10 @@ class FulfillmentNullMapGuardTest {
 
             // Set up supplier dropship order
             var sup = f.suppliers.create(SELLER, f.key(),
-                    new ScalarRequests.SupplierCreate(f.merchant.id(), "校验代发厂", "李", "13900002222", ""));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "校验代发厂", "李", "13900002222", ""));
             var supUser = f.identity.register("null_map_sup_1", "SafePass_123456!");
             f.suppliers.setMembers(SELLER, f.key(),
-                    new ScalarRequests.SupplierMembersSet(sup.id(), Set.of(supUser.userId())));
+                    new SupplierMembersSetRequestDTO(sup.id(), Set.of(supUser.userId())));
             String supToken = supUser.token();
             var rotatedKey = f.suppliers.rotateApiKey(SELLER, sup.id());
 
@@ -318,7 +323,7 @@ class FulfillmentNullMapGuardTest {
                     List.of(f.proof(SELLER, "PRODUCT").id()), 20, Map.of(), "SUPPLIER_DROPSHIP", sup.id(), "SUP-NULL",
                     600L));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(drop.id(), drop.version(), true, "ok"));
+                    new ListingReviewRequestDTO(drop.id(), drop.version(), true, "ok"));
 
             var order = f.order(drop.id(), 4);
             f.paid(order);
@@ -386,7 +391,7 @@ class FulfillmentNullMapGuardTest {
                             + "\":null},\"includeFreight\":false,\"reason\":\"空值\",\"evidenceIds\":[\"" + evidenceId
                             + "\"]}"),
                     "INVALID_QUANTITY");
-            assertBizError("JSON_MAP_KEY", () -> f.after.open(BUYER, f.key(), new ScalarRequests.AfterSalesOpen(
+            assertBizError("JSON_MAP_KEY", () -> f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", mapWithNullKey(1), false, "空键", List.of(evidenceId))));
         }
     }

@@ -1,6 +1,7 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -45,18 +46,18 @@ class CartCheckoutConsistencyTest {
                     5, 5, List.of(new WholesaleOffer.Tier(1, 2800)), "",
                     Set.of(DeliveryMethod.SHIP), 1000, "说明", List.of(img1), 50));
             this.mainSku = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(offer1.id(), offer1.version(), true, "通过"));
+                    new ListingReviewRequestDTO(offer1.id(), offer1.version(), true, "通过"));
 
             var offer2 = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(), "spu-126-b", "sku-126-b", "同店批发品B", "GENERAL", "件",
                     5, 5, List.of(new WholesaleOffer.Tier(1, 1500)), "",
                     Set.of(DeliveryMethod.SHIP), 500, "说明", List.of(img1), 50));
             this.secondSameShopSku = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(offer2.id(), offer2.version(), true, "通过"));
+                    new ListingReviewRequestDTO(offer2.id(), offer2.version(), true, "通过"));
 
             var pOther = f.proof(OTHER, "QUALIFICATION");
             var m2 = f.merchantCases.apply(OTHER, f.key(),
-                    new MerchantApply("对照店铺二", pOther.id(), Set.of("GENERAL")));
+                    new MerchantApplyRequestDTO("对照店铺二", pOther.id(), Set.of("GENERAL")));
             m2 = f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                     new Commands.MerchantReview(m2.id(), true, "通过", "payee-m2-126", SellerType.MERCHANT));
             String img2 = f.proof(OTHER, "PRODUCT").id();
@@ -65,7 +66,7 @@ class CartCheckoutConsistencyTest {
                     1, 1, List.of(new WholesaleOffer.Tier(1, 900)), "",
                     Set.of(DeliveryMethod.SHIP), 0, "说明", List.of(img2), 30));
             this.otherShopSku = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(otherOffer.id(), otherOffer.version(), true, "通过"));
+                    new ListingReviewRequestDTO(otherOffer.id(), otherOffer.version(), true, "通过"));
         }
 
         Map<String, Object> postCommand(String command, Object payload, String idempotencyKey, int expectedStatus) {

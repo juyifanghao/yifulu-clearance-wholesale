@@ -1,9 +1,8 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
-
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
@@ -280,7 +279,7 @@ public final class WechatShippingSyncCases {
         return next.stateEnum();
     }
 
-    public WechatShippingSync retry(Actor financeOperator, String key, ScalarRequests.WechatShippingRetry command) {
+    public WechatShippingSync retry(Actor financeOperator, String key, WechatShippingRetryRequestDTO command) {
         return commandKernel.write(financeOperator, CommandId.WECHAT_SHIPPING_RETRY, key, command,
                 WechatShippingSync.class,
                 tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY),

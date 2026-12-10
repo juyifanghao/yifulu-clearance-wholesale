@@ -1,8 +1,17 @@
 package com.yifulu.market;
 
-import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
-import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
+import com.yifulu.market.api.dto.trade.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
@@ -93,20 +102,20 @@ class Phase2Pr02SnapshotIsolationIT {
                     var buyerAuth = rt.identity.register("pr02_buyer_" + suffix, USER_PASS);
 
                     invokeOk(rt, adminAuth.token(), "platform.roles",
-                            new ScalarRequests.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
+                            new RoleChangeRequestDTO(reviewerAuth.userId(), Set.of("REVIEWER")));
                     invokeOk(rt, adminAuth.token(), "platform.roles",
-                            new ScalarRequests.RoleChange(financeAuth.userId(), Set.of("FINANCE")));
+                            new RoleChangeRequestDTO(financeAuth.userId(), Set.of("FINANCE")));
 
                     Evidence sellerQual = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"),
                             Evidence.class);
                     Merchant mer = invokeAs(rt, sellerAuth.token(), "merchant.apply",
-                            new ScalarRequests.MerchantApply("PR02快照隔离商行", sellerQual.id(), Set.of("GENERAL")),
+                            new MerchantApplyRequestDTO("PR02快照隔离商行", sellerQual.id(), Set.of("GENERAL")),
                             Merchant.class);
                     invokeOk(rt, reviewerAuth.token(), "merchant.review",
                             new Commands.MerchantReview(mer.id(), true, "审核通过", "payee-pr02-mer", "MERCHANT"));
                     Evidence prodImg = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
 
                     // 1. Concurrent case-insensitive merchantSku claim on real MySQL unique_claim
                     for (int round = 0; round < 8; round++) {
@@ -139,11 +148,11 @@ class Phase2Pr02SnapshotIsolationIT {
 
                     // 2. Concurrent Supplier disablement & Category disablement vs order.place
                     Supplier sup = invokeAs(rt, sellerAuth.token(), "supplier.create",
-                            new ScalarRequests.SupplierCreate(mer.id(), "PR02并发代发厂", "周厂长", "13912345678", ""),
+                            new SupplierCreateRequestDTO(mer.id(), "PR02并发代发厂", "周厂长", "13912345678", ""),
                             Supplier.class);
                     for (int round = 0; round < 6; round++) {
                         invokeOk(rt, sellerAuth.token(), "supplier.setState",
-                                new ScalarRequests.SupplierStateChange(sup.id(), "ACTIVE", "重置启用"));
+                                new SupplierStateChangeRequestDTO(sup.id(), "ACTIVE", "重置启用"));
                         WholesaleOffer dropOffer = invokeAs(rt, sellerAuth.token(), "wholesale.create",
                                 new Commands.WholesaleCreate(
                                         mer.id(), "spu-sup-" + round, "sku-sup-" + round, "代发品" + round,
@@ -152,7 +161,7 @@ class Phase2Pr02SnapshotIsolationIT {
                                         "SUPPLIER_DROPSHIP", sup.id(), "SUP-" + round, null),
                                 WholesaleOffer.class);
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new ScalarRequests.ListingReview(dropOffer.id(), dropOffer.version(), true, "通过"));
+                                new ListingReviewRequestDTO(dropOffer.id(), dropOffer.version(), true, "通过"));
 
                         var dropPreview = new Commands.Preview(List.of(new Commands.Selection(dropOffer.id(), 2, "")),
                                 new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区88号"));
@@ -170,7 +179,7 @@ class Phase2Pr02SnapshotIsolationIT {
                         Future<HttpOutcome> disableSupFuture = executor.submit(() -> {
                             supBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, sellerAuth.token(), "supplier.setState",
-                                    new ScalarRequests.SupplierStateChange(sup.id(), "DISABLED", "并发停用供应商"));
+                                    new SupplierStateChangeRequestDTO(sup.id(), "DISABLED", "并发停用供应商"));
                         });
                         HttpOutcome placeOut = placeFuture.get(20, TimeUnit.SECONDS);
                         HttpOutcome disableOut = disableSupFuture.get(20, TimeUnit.SECONDS);
@@ -188,7 +197,7 @@ class Phase2Pr02SnapshotIsolationIT {
                     }
 
                     invokeOk(rt, sellerAuth.token(), "supplier.setState",
-                            new ScalarRequests.SupplierStateChange(sup.id(), "ACTIVE", "恢复合作"));
+                            new SupplierStateChangeRequestDTO(sup.id(), "ACTIVE", "恢复合作"));
 
                     for (int round = 0; round < 6; round++) {
                         invokeOk(rt, adminAuth.token(), "category.save",
@@ -201,7 +210,7 @@ class Phase2Pr02SnapshotIsolationIT {
                                         Set.of(DeliveryMethod.SHIP), 0, "desc", List.of(prodImg.id()), 10),
                                 WholesaleOffer.class);
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new ScalarRequests.ListingReview(catOffer.id(), catOffer.version(), true, "通过"));
+                                new ListingReviewRequestDTO(catOffer.id(), catOffer.version(), true, "通过"));
 
                         var catPreview = new Commands.Preview(List.of(new Commands.Selection(catOffer.id(), 4, "")),
                                 new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区99号"));
@@ -248,7 +257,7 @@ class Phase2Pr02SnapshotIsolationIT {
                                     "SUPPLIER_DROPSHIP", sup.id(), "ISO-01", null),
                             WholesaleOffer.class);
                     invokeOk(rt, reviewerAuth.token(), "listing.review",
-                            new ScalarRequests.ListingReview(nullCostDrop.id(), nullCostDrop.version(), true, "通过"));
+                            new ListingReviewRequestDTO(nullCostDrop.id(), nullCostDrop.version(), true, "通过"));
 
                     var p3p = new Commands.Preview(List.of(new Commands.Selection(nullCostDrop.id(), 1, "")),
                             new Delivery("SHIP", "收货人", "13800138001", "杭州市西湖区100号"));
@@ -265,7 +274,7 @@ class Phase2Pr02SnapshotIsolationIT {
 
                     // Revise offer to add supplierCostCents=1500 and change merchant to SELF_OPERATED BEFORE paying ord3p
                     invokeOk(rt, sellerAuth.token(), "listing.suspend",
-                            new ScalarRequests.ListingSuspend(nullCostDrop.id(), "补录底价"));
+                            new ListingSuspendRequestDTO(nullCostDrop.id(), "补录底价"));
                     long suspendedOfferVersion = rt.support.uow
                             .readOnly(tx -> tx.get(WholesaleOffer.class, nullCostDrop.id()).version());
                     invokeOk(rt, sellerAuth.token(), "wholesale.revise",
@@ -276,9 +285,9 @@ class Phase2Pr02SnapshotIsolationIT {
                             new Commands.MerchantSellerTypeChange(mer.id(), "SELF_OPERATED", "转为自营"));
 
                     PaymentOrder pay3p = invokeAs(rt, buyerAuth.token(), "payment.create",
-                            new ScalarRequests.PaymentCreate(ord3p.id(), "TEST"), PaymentOrder.class);
+                            new PaymentCreateRequestDTO(ord3p.id(), "TEST"), PaymentOrder.class);
                     invokeOk(rt, financeAuth.token(), "payment.testConfirm",
-                            new ScalarRequests.TestPayment(pay3p.id(), pay3p.amountCents(), pay3p.payeeRef(),
+                            new TestPaymentRequestDTO(pay3p.id(), pay3p.amountCents(), pay3p.payeeRef(),
                                     "tx-iso"));
 
                     var dispatches = rt.support.uow
@@ -288,7 +297,7 @@ class Phase2Pr02SnapshotIsolationIT {
                     assertNull(disp.lines().get(0).supplierCostCents());
 
                     HttpOutcome invOut = invokeRaw(rt, buyerAuth.token(), "invoice.request",
-                            new ScalarRequests.InvoiceRequestCreate(ord3p.id(), null, "NORMAL", "ENTERPRISE",
+                            new InvoiceRequestCreateRequestDTO(ord3p.id(), null, "NORMAL", "ENTERPRISE",
                                     "杭州企业有限公司", "91330100MA27XXXXXX", "tax@example.com", "", "", "", ""));
                     assertEquals("INVOICE_SELF_OPERATED_ONLY", invOut.code(), invOut.body());
                 }

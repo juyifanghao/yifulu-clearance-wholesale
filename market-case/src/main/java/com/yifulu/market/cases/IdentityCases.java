@@ -1,10 +1,12 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
@@ -241,7 +243,7 @@ public final class IdentityCases {
             return null;
         });
     }
-    public UserAccount grant(Actor actor, String key, ScalarRequests.RoleChange cmd) {
+    public UserAccount grant(Actor actor, String key, RoleChangeRequestDTO cmd) {
         return commandKernel.write(actor, CommandId.PLATFORM_ROLES, key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN), tx -> {
                     require(cmd.roles() != null
@@ -261,7 +263,7 @@ public final class IdentityCases {
                     return user;
                 });
     }
-    public UserAccount changeStatus(Actor actor, String key, ScalarRequests.UserStatusChange cmd) {
+    public UserAccount changeStatus(Actor actor, String key, UserStatusChangeRequestDTO cmd) {
         return commandKernel.write(actor, CommandId.PLATFORM_USER_STATUS, key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN), tx -> {
                     Checks.text(cmd.reason(), "REASON", 500);
@@ -282,7 +284,7 @@ public final class IdentityCases {
                     return updated;
                 });
     }
-    public UserAccount deleteAccount(Actor actor, String key, ScalarRequests.AccountDelete cmd) {
+    public UserAccount deleteAccount(Actor actor, String key, AccountDeleteRequestDTO cmd) {
         return commandKernel.write(actor, CommandId.IDENTITY_DELETE_ACCOUNT, key, cmd, UserAccount.class, tx -> {
         }, tx -> {
             // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）

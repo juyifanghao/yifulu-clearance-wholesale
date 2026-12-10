@@ -1,8 +1,20 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandRequests;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResubmitRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantReviewRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.MerchantOnboardingCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandRequestMapper;
@@ -28,102 +40,102 @@ public class MerchantCommandController {
 
     @CommandEndpoint("merchant.apply")
     @PostMapping("/merchant.apply")
-    public CommandResponses.Merchant apply(
+    public MerchantResponseDTO apply(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.MerchantApply request) {
+            @Valid @RequestBody MerchantApplyRequestDTO request) {
         return CommandResponseMapper.from(merchant.apply(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.review")
     @PostMapping("/merchant.review")
-    public CommandResponses.Merchant review(
+    public MerchantResponseDTO review(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.MerchantReviewRequestDTO request) {
+            @Valid @RequestBody MerchantReviewRequestDTO request) {
         return CommandResponseMapper.from(
                 merchant.reviewMerchant(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("merchant.sellerType")
     @PostMapping("/merchant.sellerType")
-    public CommandResponses.Merchant sellerType(
+    public MerchantResponseDTO sellerType(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.MerchantSellerTypeChangeRequestDTO request) {
+            @Valid @RequestBody MerchantSellerTypeChangeRequestDTO request) {
         return CommandResponseMapper.from(
                 merchant.changeSellerType(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("merchant.resubmit")
     @PostMapping("/merchant.resubmit")
-    public CommandResponses.Merchant resubmit(
+    public MerchantResponseDTO resubmit(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.MerchantResubmit request) {
+            @Valid @RequestBody MerchantResubmitRequestDTO request) {
         return CommandResponseMapper.from(merchant.resubmitMerchant(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.suspend")
     @PostMapping("/merchant.suspend")
-    public CommandResponses.Merchant suspend(
+    public MerchantResponseDTO suspend(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.MerchantStatusReason request) {
+            @Valid @RequestBody MerchantStatusReasonRequestDTO request) {
         return CommandResponseMapper.from(merchant.suspendMerchant(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.restore")
     @PostMapping("/merchant.restore")
-    public CommandResponses.Merchant restore(
+    public MerchantResponseDTO restore(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.MerchantStatusReason request) {
+            @Valid @RequestBody MerchantStatusReasonRequestDTO request) {
         return CommandResponseMapper.from(merchant.restoreMerchant(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.storefront")
     @PostMapping("/merchant.storefront")
-    public CommandResponses.Storefront storefront(
+    public StorefrontResponseDTO storefront(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.StorefrontSave request) {
+            @Valid @RequestBody StorefrontSaveRequestDTO request) {
         return CommandResponseMapper.from(merchant.saveStorefront(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.pickupPointCreate")
     @PostMapping("/merchant.pickupPointCreate")
-    public CommandResponses.PickupPoint pickupPointCreate(
+    public PickupPointResponseDTO pickupPointCreate(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.PickupPointCreate request) {
+            @Valid @RequestBody PickupPointCreateRequestDTO request) {
         return CommandResponseMapper.from(merchant.createPickupPoint(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.pickupPointUpdate")
     @PostMapping("/merchant.pickupPointUpdate")
-    public CommandResponses.PickupPoint pickupPointUpdate(
+    public PickupPointResponseDTO pickupPointUpdate(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.PickupPointUpdate request) {
+            @Valid @RequestBody PickupPointUpdateRequestDTO request) {
         return CommandResponseMapper.from(merchant.updatePickupPoint(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.member")
     @PostMapping("/merchant.member")
-    public CommandResponses.Merchant member(
+    public MerchantResponseDTO member(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.MemberChange request) {
+            @Valid @RequestBody MemberChangeRequestDTO request) {
         return CommandResponseMapper.from(merchant.member(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("category.save")
     @PostMapping("/category.save")
-    public CommandResponses.Category saveCategory(
+    public CategoryResponseDTO saveCategory(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.CategorySaveRequestDTO request) {
+            @Valid @RequestBody CategorySaveRequestDTO request) {
         return CommandResponseMapper.from(
                 merchant.saveCategory(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }

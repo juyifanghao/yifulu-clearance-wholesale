@@ -1,6 +1,19 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -80,7 +93,7 @@ class FinanceMerchantEnrichmentTest {
 
             // 1) SELF_OPERATED merchant with custom storefront shopName
             f.makeSelfOperated();
-            f.merchantCases.saveStorefront(SELLER, f.key(), new ScalarRequests.StorefrontSave(
+            f.merchantCases.saveStorefront(SELLER, f.key(), new StorefrontSaveRequestDTO(
                     f.merchant.id(), "易富路自营供应链中心", "", "自营总仓", "400-100-9999", "杭州自营仓"));
             var selfSeed = createFinanceRecords(f, SELLER, f.merchant.id(), "self", true,
                     "易富路自营供应链中心", "SELF_OPERATED");
@@ -88,22 +101,22 @@ class FinanceMerchantEnrichmentTest {
             // 2) FACTORY merchant with storefront, later SUSPENDED (historical disabled merchant)
             var factorySellerLogin = f.identity.register("factory_seller_136", "FactoryPass#1234");
             var factorySeller = new Actor(factorySellerLogin.userId());
-            var factoryMerchant = f.merchantCases.apply(factorySeller, f.key(), new ScalarRequests.MerchantApply(
+            var factoryMerchant = f.merchantCases.apply(factorySeller, f.key(), new MerchantApplyRequestDTO(
                     "华东停用演示工厂有限公司", f.proof(factorySeller, "QUALIFICATION").id(),
                     Set.of("GENERAL", "EQUIPMENT")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(), new Commands.MerchantReview(
                     factoryMerchant.id(), true, "工厂准入通过", "factory-payee-136", "FACTORY"));
-            f.merchantCases.saveStorefront(factorySeller, f.key(), new ScalarRequests.StorefrontSave(
+            f.merchantCases.saveStorefront(factorySeller, f.key(), new StorefrontSaveRequestDTO(
                     factoryMerchant.id(), "华东五金直供厂", "", "工厂直发", "13800138001", "宁波工厂仓"));
             var factorySeed = createFinanceRecords(f, factorySeller, factoryMerchant.id(), "factory", false,
                     "华东五金直供厂", "FACTORY");
             f.merchantCases.suspendMerchant(REVIEWER, f.key(),
-                    new ScalarRequests.MerchantStatusReason(factoryMerchant.id(), "合规抽检暂停经营"));
+                    new MerchantStatusReasonRequestDTO(factoryMerchant.id(), "合规抽检暂停经营"));
 
             // 3) Plain MERCHANT with NO storefront shopName (must fall back to legalName)
             var plainSellerLogin = f.identity.register("plain_seller_136", "PlainPass#1234");
             var plainSeller = new Actor(plainSellerLogin.userId());
-            var plainMerchant = f.merchantCases.apply(plainSeller, f.key(), new ScalarRequests.MerchantApply(
+            var plainMerchant = f.merchantCases.apply(plainSeller, f.key(), new MerchantApplyRequestDTO(
                     "义乌普通商行贸易部", f.proof(plainSeller, "QUALIFICATION").id(),
                     Set.of("GENERAL")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(), new Commands.MerchantReview(
@@ -113,10 +126,10 @@ class FinanceMerchantEnrichmentTest {
 
             // Pure finance role: ONLY payment.verify + reconciliation.read (NO platform.merchant.review)
             var financeOnly = f.identity.register("demo_finance_only_136", "FinancePass#1234");
-            var financeRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+            var financeRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
                     "PLATFORM", "", "PURE_FINANCE_136", "Pure finance verifier",
                     Set.of("platform.payment.verify", "platform.reconciliation.read")));
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     financeOnly.userId(), financeRole.id(), "PLATFORM", "", true));
 
             var ordinaryBuyer = f.identity.register("ordinary_buyer_136", "BuyerPass#1234");
@@ -201,7 +214,7 @@ class FinanceMerchantEnrichmentTest {
             }
 
             // Revoking finance role immediately denies enriched finance query on the same live token
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     financeOnly.userId(), financeRole.id(), "PLATFORM", "", false));
             assertDenied(f, router, financeOnly.token(), "/api/query",
                     Map.of("view", "refunds", "scope", "platform", "enrich", "true"), 403, "FORBIDDEN");
@@ -225,10 +238,10 @@ class FinanceMerchantEnrichmentTest {
 
             // Merchant scope with enrich=true resolves own merchant display name and denies cross-merchant
             var merchantFinanceStaff = f.identity.register("merchant_fin_staff_136", "StaffPass#1234");
-            var merchantRefundRole = f.authorization.create(SELLER, f.key(), new ScalarRequests.RoleCreate(
+            var merchantRefundRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
                     "MERCHANT", f.merchant.id(), "M_REFUND_READER_136", "Merchant refund reader",
                     Set.of("merchant.aftersales.read")));
-            f.authorization.bind(SELLER, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
                     merchantFinanceStaff.userId(), merchantRefundRole.id(), "MERCHANT", f.merchant.id(), true));
             var staffRefundPage = okData(f, router, merchantFinanceStaff.token(), "/api/query",
                     Map.of("view", "refunds", "scope", "merchant", "merchantId", f.merchant.id(), "enrich", "true"));
@@ -255,36 +268,36 @@ class FinanceMerchantEnrichmentTest {
                 1, 1, List.of(new WholesaleOffer.Tier(1, 2000)), "",
                 Set.of(DeliveryMethod.SHIP), 0, "规格说明", List.of(photo.id()), 20));
         f.listings.reviewListing(REVIEWER, f.key(),
-                new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "审核通过"));
+                new ListingReviewRequestDTO(offer.id(), offer.version(), true, "审核通过"));
 
         var order = f.checkout.place(buyer, f.key(),
                 Commands.PlaceOrder.fromQuote(f.preview(buyer, offer.id(), 2)));
         var paid = f.paid(order);
         String invoiceId = null;
         if (createInvoice) {
-            var profile = f.invoices.saveProfile(buyer, f.key(), new ScalarRequests.InvoiceProfileSave(
+            var profile = f.invoices.saveProfile(buyer, f.key(), new InvoiceProfileSaveRequestDTO(
                     null, "NORMAL", "PERSONAL", label + " 抬头", "", label + "@example.org", "", "", "", ""));
             invoiceId = f.invoices.request(buyer, f.key(),
-                    ScalarRequests.InvoiceRequestCreate.fromProfile(order.id(), profile.id())).id();
+                    InvoiceRequestCreateRequestDTO.fromProfile(order.id(), profile.id())).id();
         }
-        var after = f.after.open(buyer, f.key(), new ScalarRequests.AfterSalesOpen(
+        var after = f.after.open(buyer, f.key(), new AfterSalesOpenRequestDTO(
                 order.id(), "REFUND_ONLY", Map.of(offer.id(), 1), false, "测试退款",
                 List.of(f.proof(buyer, "AFTERSALES").id())));
-        f.after.review(seller, f.key(), new ScalarRequests.AfterSalesReview(after.id(), true, "同意退款"));
-        var refund = f.after.requestRefund(seller, f.key(), new ScalarRequests.AfterSalesId(after.id()));
+        f.after.review(seller, f.key(), new AfterSalesReviewRequestDTO(after.id(), true, "同意退款"));
+        var refund = f.after.requestRefund(seller, f.key(), new AfterSalesIdRequestDTO(after.id()));
 
         String voucherId = null;
         if (createInvoice) {
             var bankOrder = f.checkout.place(buyer, f.key(),
                     Commands.PlaceOrder.fromQuote(f.preview(buyer, offer.id(), 1)));
-            var bankPay = f.pay.create(buyer, f.key(), new ScalarRequests.PaymentCreate(bankOrder.id(), "BANK"));
-            var voucher = f.pay.voucher(buyer, f.key(), new ScalarRequests.VoucherSubmit(
+            var bankPay = f.pay.create(buyer, f.key(), new PaymentCreateRequestDTO(bankOrder.id(), "BANK"));
+            var voucher = f.pay.voucher(buyer, f.key(), new VoucherSubmitRequestDTO(
                     bankPay.id(), List.of(f.proof(buyer, "PAYMENT").id()), label + " 转账附言"));
             voucherId = voucher.id();
         }
 
         var recon = f.reconciliation.reconcile(FINANCE, f.key(),
-                new ScalarRequests.Reconcile(merchantId, "stmt-" + label, List.of()));
+                new ReconcileRequestDTO(merchantId, "stmt-" + label, List.of()));
 
         return new MerchantSeed(merchantId, expectedName, expectedSellerType, buyerLogin,
                 paid.id(), voucherId, refund.id(), recon.id(), invoiceId);

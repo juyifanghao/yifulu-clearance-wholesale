@@ -1,5 +1,9 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -12,7 +16,7 @@ class DedicatedHttpContractTest {
                 .withImportOption(new com.tngtech.archunit.core.importer.ImportOption.DoNotIncludeTests())
                 .importPackages("com.yifulu.market");
         var models = classes.stream()
-                .filter(c -> c.isAssignableTo(com.yifulu.market.api.dto.HttpData.class) && !c.isInterface())
+                .filter(c -> c.isAssignableTo(com.yifulu.market.api.dto.common.HttpData.class) && !c.isInterface())
                 .toList();
         assertFalse(models.isEmpty());
         models.forEach(model -> verifyClosedHttpType(model.reflect()));
@@ -35,7 +39,7 @@ class DedicatedHttpContractTest {
                     Long.class, Integer.class, Boolean.class).contains(c)) {
                 return;
             }
-            if (c.isRecord() && c.getPackageName().equals("com.yifulu.market.api.dto")) {
+            if (c.isRecord() && c.getPackageName().startsWith("com.yifulu.market.api.dto.")) {
                 for (var component : c.getRecordComponents()) {
                     verifyClosedHttpType(component.getGenericType());
                 }
@@ -53,7 +57,7 @@ class DedicatedHttpContractTest {
             var actor = new Actor(user.userId());
             var lot = f.lot("TAKE_ALL", 1);
             var offer = f.offer(1, 1, 10);
-            f.cart.cart(actor, f.key(), new ScalarRequests.CartChange(offer.id(), 2, -1));
+            f.cart.cart(actor, f.key(), new CartChangeRequestDTO(offer.id(), 2, -1));
             for (var listing : List.of(lot.id(), offer.id())) {
                 assertSameJson(f, router, "/api/catalog/" + listing, user.token(), f.query.detail(listing));
             }
@@ -70,13 +74,13 @@ class DedicatedHttpContractTest {
             var user = f.identity.register("dedicated_multi_ws", "ContractPass#1234");
             var actor = new Actor(user.userId());
             f.identity.grant(MarketTestWorld.ADMIN, f.key(),
-                    new ScalarRequests.RoleChange(user.userId(), Set.of("SUPPORT")));
+                    new RoleChangeRequestDTO(user.userId(), Set.of("SUPPORT")));
             f.merchantCases.member(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), user.userId(), Set.of("CATALOG")));
+                    new MemberChangeRequestDTO(f.merchant.id(), user.userId(), Set.of("CATALOG")));
             var supplier = f.suppliers.create(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.SupplierCreate(f.merchant.id(), "契约代发厂", "赵", "13900001234", ""));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "契约代发厂", "赵", "13900001234", ""));
             f.suppliers.setMembers(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(user.userId())));
+                    new SupplierMembersSetRequestDTO(supplier.id(), Set.of(user.userId())));
 
             var view = f.query.me(actor);
             assertEquals(List.of("BUYER", "MERCHANT", "PLATFORM", "SUPPLIER"), view.workspaces());

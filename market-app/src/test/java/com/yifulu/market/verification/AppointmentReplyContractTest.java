@@ -1,6 +1,6 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.api.dto.ScalarRequests;
-
+import com.yifulu.market.api.dto.trade.AppointmentIdRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
@@ -45,10 +45,10 @@ class AppointmentReplyContractTest {
             });
 
             var key = f.key();
-            var command = new ScalarRequests.AppointmentReply(old.id(), "  original reply  ", accept);
+            var command = new AppointmentReplyRequestDTO(old.id(), "  original reply  ", accept);
             reject("FORBIDDEN", () -> f.appointments.appointmentReply(OTHER, key, command));
             reject("INVALID_REPLY", () -> f.appointments.appointmentReply(SELLER, key,
-                    new ScalarRequests.AppointmentReply(old.id(), " ", accept)));
+                    new AppointmentReplyRequestDTO(old.id(), " ", accept)));
             var result = f.appointments.appointmentReply(SELLER, key, command);
             var expected = new HashMap<String, Object>(fields);
             expected.put("version", 1);
@@ -72,15 +72,15 @@ class AppointmentReplyContractTest {
                             && e.aggregateVersion() == 1 && e.actorId().equals(SELLER.userId())));
             assertTrue(replyEvent);
             reject("APPOINTMENT_ALREADY_REPLIED", () -> f.appointments.appointmentReply(SELLER, f.key(),
-                    new ScalarRequests.AppointmentReply(old.id(), "", !accept)));
+                    new AppointmentReplyRequestDTO(old.id(), "", !accept)));
             reject("IDEMPOTENCY_CONFLICT", () -> f.appointments.appointmentReply(SELLER, key,
-                    new ScalarRequests.AppointmentReply(old.id(), "changed", !accept)));
+                    new AppointmentReplyRequestDTO(old.id(), "changed", !accept)));
             assertEquals(result, f.appointments.appointmentReply(SELLER, key, command));
             assertEquals(receipts, f.count(CommandReceipt.class));
             assertEquals(audits, f.count(AuditEntry.class));
             assertEquals(events, f.count(OutboxEvent.class));
             if (accept) {
-                f.appointments.cancelAppointment(BUYER, f.key(), new ScalarRequests.AppointmentId(old.id()));
+                f.appointments.cancelAppointment(BUYER, f.key(), new AppointmentIdRequestDTO(old.id()));
                 assertEquals(result, f.appointments.appointmentReply(SELLER, key, command));
                 assertEquals("CANCELLED", f.get(Appointment.class, old.id()).state());
             }

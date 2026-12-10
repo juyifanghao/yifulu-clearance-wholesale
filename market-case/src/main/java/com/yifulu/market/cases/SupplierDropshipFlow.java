@@ -1,9 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.fulfillment.DispatchShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -34,7 +35,7 @@ final class SupplierDropshipFlow {
     }
 
     Shipment dispatchShip(
-            Actor supplierOperator, String key, ScalarRequests.DispatchShip command, FulfillmentCases fulfillment) {
+            Actor supplierOperator, String key, DispatchShipRequestDTO command, FulfillmentCases fulfillment) {
         return commandKernel.write(supplierOperator, CommandId.DISPATCH_SHIP, key, command, Shipment.class,
                 tx -> {
                     var dispatch = tx.get(FulfillmentDispatch.class, command.dispatchId());
@@ -69,7 +70,7 @@ final class SupplierDropshipFlow {
     }
 
     Shipment supplierApiShip(
-            String supplierId, String rawApiKey, ScalarRequests.SupplierApiShip command, FulfillmentCases fulfillment) {
+            String supplierId, String rawApiKey, SupplierApiShipRequestDTO command, FulfillmentCases fulfillment) {
         if (supplierId == null || supplierId.isBlank() || rawApiKey == null || rawApiKey.isBlank()) {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }

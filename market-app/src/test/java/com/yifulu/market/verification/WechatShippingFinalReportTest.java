@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.CorrectTracking;
-import com.yifulu.market.api.dto.ScalarRequests.WechatShippingRetry;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
@@ -82,11 +82,11 @@ class WechatShippingFinalReportTest {
 
         // B changes in a separate committed transaction, after A was queued and before reservation.
         f.fulfill.correctTracking(SELLER, f.key(),
-                new CorrectTracking(b.shipmentId(), "corrected B", "YTO", "YTO-B", "verified"));
+                new CorrectTrackingRequestDTO(b.shipmentId(), "corrected B", "YTO", "YTO-B", "verified"));
         channel.rejectB = true;
         if (scenario == Scenario.DISPLAY_ONLY)
             f.fulfill.correctTracking(SELLER, f.key(),
-                    new CorrectTracking(a.shipmentId(), "renamed SF", "SF", a.trackingNo(), "verified"));
+                    new CorrectTrackingRequestDTO(a.shipmentId(), "renamed SF", "SF", a.trackingNo(), "verified"));
         var waiting = f.get(WechatShippingSync.class, a.id());
         int before = calls.size();
         var restarted = new WechatShippingSyncCases(f.s, channel);
@@ -100,7 +100,7 @@ class WechatShippingFinalReportTest {
 
         boolean authorizedPartial = scenario == Scenario.MANUAL_RETRY || scenario == Scenario.NEW_TRACKING;
         if (scenario == Scenario.MANUAL_RETRY) {
-            var command = new WechatShippingRetry(a.id());
+            var command = new WechatShippingRetryRequestDTO(a.id());
             reject("FORBIDDEN", () -> restarted.retry(BUYER, f.key(), command));
             String key = f.key();
             var reset = restarted.retry(FINANCE, key, command);
@@ -108,7 +108,7 @@ class WechatShippingFinalReportTest {
             assertEquals(reset, restarted.retry(FINANCE, key, command));
         } else if (scenario == Scenario.NEW_TRACKING) {
             f.fulfill.correctTracking(SELLER, f.key(),
-                    new CorrectTracking(a.shipmentId(), "corrected A", "SF", "SF-A2", "verified"));
+                    new CorrectTrackingRequestDTO(a.shipmentId(), "corrected A", "SF", "SF-A2", "verified"));
         }
         if (authorizedPartial) {
             assertEquals(1, restarted.sweep().get("synced"));

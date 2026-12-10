@@ -1,6 +1,12 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.cases.Commands.PlaceOrder;
 import com.yifulu.market.cases.Commands.WholesaleCreate;
 import com.yifulu.market.cases.PaymentCases;
@@ -58,9 +64,9 @@ class StateMachineTimeoutGapsTest {
             f.paid(order);
             String lineId = order.lines().get(0).lineId();
             var shipment = f.ship(order, 2);
-            f.fulfill.receive(BUYER, f.key(), new Receive(shipment.id(), Map.of(lineId, 2)));
+            f.fulfill.receive(BUYER, f.key(), new ReceiveRequestDTO(shipment.id(), Map.of(lineId, 2)));
 
-            var opened = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+            var opened = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "商品瑕疵申请仅退款",
                     List.of(f.proof(BUYER, "AFTERSALES").id())));
             long expectedHeld = opened.allocation().total();
@@ -99,7 +105,7 @@ class StateMachineTimeoutGapsTest {
 
             // 4. Platform independent arbitrator can adjudicate the escalated DISPUTED case
             var approved = f.after.review(SUPPORT, f.key(),
-                    new AfterSalesReview(opened.id(), true, "商家超期未审，平台核实支持退款"));
+                    new AfterSalesReviewRequestDTO(opened.id(), true, "商家超期未审，平台核实支持退款"));
             assertEquals(AfterSalesState.APPROVED, approved.stateEnum());
         }
     }
@@ -115,7 +121,7 @@ class StateMachineTimeoutGapsTest {
             String stockId = f.get(Listing.class, offer.id()).stockId();
 
             var order = f.checkout.place(wxBuyer, f.key(), PlaceOrder.fromQuote(f.preview(wxBuyer, offer.id(), 2)));
-            var pay = payCases.create(wxBuyer, f.key(), new PaymentCreate(order.id(), "WECHAT"));
+            var pay = payCases.create(wxBuyer, f.key(), new PaymentCreateRequestDTO(order.id(), "WECHAT"));
             wxCases.prepare(wxBuyer, pay.id());
             String openId = f.get(PaymentOrder.class, pay.id()).payerOpenId();
             port.paymentFact = new WechatPayPort.PaymentFact(
@@ -126,14 +132,14 @@ class StateMachineTimeoutGapsTest {
             // Ship & receive so post-receipt refund must NEVER auto-restock onHand
             String lineId = order.lines().get(0).lineId();
             var shipment = f.ship(order, 2);
-            f.fulfill.receive(wxBuyer, f.key(), new Receive(shipment.id(), Map.of(lineId, 2)));
+            f.fulfill.receive(wxBuyer, f.key(), new ReceiveRequestDTO(shipment.id(), Map.of(lineId, 2)));
             int onHandBeforeRefund = f.get(InventoryItem.class, stockId).onHand();
 
-            var afterSales = f.after.open(wxBuyer, f.key(), new AfterSalesOpen(
+            var afterSales = f.after.open(wxBuyer, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "部分质量瑕疵",
                     List.of(f.proof(wxBuyer, "AFTERSALES").id())));
-            f.after.review(SELLER, f.key(), new AfterSalesReview(afterSales.id(), true, "同意退款"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(afterSales.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(afterSales.id(), true, "同意退款"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(afterSales.id()));
 
             // Channel submission fails -> RefundOrder transitions to UNKNOWN
             assertBizError("WECHAT_RESULT_UNKNOWN", () -> wxCases.executeRefund(FINANCE, refund.id()));
@@ -219,7 +225,7 @@ class StateMachineTimeoutGapsTest {
             f.paid(ordPartial);
             String lineB = ordPartial.lines().get(0).lineId();
             var shipB1 = f.ship(ordPartial, 3);
-            f.fulfill.receive(BUYER, f.key(), new Receive(shipB1.id(), Map.of(lineB, 1)));
+            f.fulfill.receive(BUYER, f.key(), new ReceiveRequestDTO(shipB1.id(), Map.of(lineB, 1)));
             assertEquals(ShipmentState.PARTIALLY_RECEIVED, f.get(Shipment.class, shipB1.id()).stateEnum());
 
             // Second shipment created 5 days later
@@ -245,7 +251,7 @@ class StateMachineTimeoutGapsTest {
             f.paid(ordBlocked);
             String lineC = ordBlocked.lines().get(0).lineId();
             var shipC = f.ship(ordBlocked, 2);
-            var activeAs = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+            var activeAs = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     ordBlocked.id(), "REFUND_ONLY", Map.of(lineC, 1), false, "在途破损争议",
                     List.of(f.proof(BUYER, "AFTERSALES").id())));
             // Move past both 15d shipment auto-confirm and 7d reviewDeadline: case escalates to DISPUTED (still open!),
@@ -257,7 +263,7 @@ class StateMachineTimeoutGapsTest {
             assertEquals(TradeOrderState.ACTIVE, f.get(TradeOrder.class, ordBlocked.id()).stateEnum());
 
             // Once buyer withdraws the open after-sales case, next expire() auto-confirms shipC & completes order
-            f.after.withdraw(BUYER, f.key(), new AfterSalesId(activeAs.id()));
+            f.after.withdraw(BUYER, f.key(), new AfterSalesIdRequestDTO(activeAs.id()));
             f.jobs.expire();
             assertEquals(ShipmentState.RECEIVED, f.get(Shipment.class, shipC.id()).stateEnum());
             assertEquals(TradeOrderState.COMPLETED, f.get(TradeOrder.class, ordBlocked.id()).stateEnum());
@@ -272,7 +278,7 @@ class StateMachineTimeoutGapsTest {
                     List.of(new WholesaleOffer.Tier(1, 1000)), "", Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP),
                     0, "支持自提", List.of(f.proof(SELLER, "PRODUCT").id()), 30));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ListingReview(pickupOffer.id(), pickupOffer.version(), true, "通过"));
+                    new ListingReviewRequestDTO(pickupOffer.id(), pickupOffer.version(), true, "通过"));
 
             // Scenario A: Zero-handover READY pickup expires -> CANCELLED, pickupHash cleared, order.shipped released
             var ordZero = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(f.previewPickup(pickupOffer.id(), 4)));
@@ -280,7 +286,7 @@ class StateMachineTimeoutGapsTest {
             String lineZero = ordZero.lines().get(0).lineId();
             Instant expZero = f.time.instant().plus(Duration.ofDays(3));
             var pkZero = f.fulfill.ship(SELLER, f.key(),
-                    new Ship(ordZero.id(), Map.of(lineZero, 4), "", "", "一号自提仓", expZero));
+                    new ShipRequestDTO(ordZero.id(), Map.of(lineZero, 4), "", "", "一号自提仓", expZero));
             assertEquals(ShipmentState.READY, pkZero.stateEnum());
             assertEquals(4, f.get(TradeOrder.class, ordZero.id()).shipped().get(lineZero));
 
@@ -308,7 +314,7 @@ class StateMachineTimeoutGapsTest {
 
             // Merchant can cleanly prepare a fresh pickup shipment after expiry release
             var reissued = f.fulfill.ship(SELLER, f.key(),
-                    new Ship(ordZero.id(), Map.of(lineZero, 4), "", "", "一号自提仓",
+                    new ShipRequestDTO(ordZero.id(), Map.of(lineZero, 4), "", "", "一号自提仓",
                             f.time.instant().plus(Duration.ofDays(2))));
             assertEquals(ShipmentState.READY, reissued.stateEnum());
 
@@ -320,7 +326,7 @@ class StateMachineTimeoutGapsTest {
             String linePartial = ordPartial.lines().get(0).lineId();
             Instant expPartial = f.time.instant().plus(Duration.ofDays(3));
             var pkPartial = f.fulfill.ship(SELLER, f.key(),
-                    new Ship(ordPartial.id(), Map.of(linePartial, 4), "", "", "二号自提仓", expPartial));
+                    new ShipRequestDTO(ordPartial.id(), Map.of(linePartial, 4), "", "", "二号自提仓", expPartial));
 
             // Simulate partial handover of 1 unit (leaving 3 unpicked in READY)
             f.db.transact(tx -> {
@@ -354,15 +360,15 @@ class StateMachineTimeoutGapsTest {
             String lineHeld = ordHeld.lines().get(0).lineId();
             Instant expHeld = f.time.instant().plus(Duration.ofDays(2));
             var pkHeld = f.fulfill.ship(SELLER, f.key(),
-                    new Ship(ordHeld.id(), Map.of(lineHeld, 2), "", "", "三号自提仓", expHeld));
-            var asHeld = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+                    new ShipRequestDTO(ordHeld.id(), Map.of(lineHeld, 2), "", "", "三号自提仓", expHeld));
+            var asHeld = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     ordHeld.id(), "REFUND_ONLY", Map.of(lineHeld, 2), false, "未提货申请退款",
                     List.of(f.proof(BUYER, "AFTERSALES").id())));
             f.time.value = expHeld.plusSeconds(60);
             f.jobs.expire();
             assertEquals(ShipmentState.READY, f.get(Shipment.class, pkHeld.id()).stateEnum());
 
-            f.after.withdraw(BUYER, f.key(), new AfterSalesId(asHeld.id()));
+            f.after.withdraw(BUYER, f.key(), new AfterSalesIdRequestDTO(asHeld.id()));
             f.jobs.expire();
             assertEquals(ShipmentState.CANCELLED, f.get(Shipment.class, pkHeld.id()).stateEnum());
         }

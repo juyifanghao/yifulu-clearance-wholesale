@@ -1,9 +1,10 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -66,7 +67,7 @@ public final class ReconciliationCases {
         });
     }
 
-    public Reconciliation reconcile(Actor actor, String idempotencyKey, ScalarRequests.Reconcile command) {
+    public Reconciliation reconcile(Actor actor, String idempotencyKey, ReconcileRequestDTO command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
         require(command != null, OperationsErrorCode.INVALID_RECONCILE_REQUEST);
         String receiptId = runtime.security()
@@ -108,7 +109,7 @@ public final class ReconciliationCases {
                 });
     }
 
-    private ReconSnapshot computeReconciliation(ReadRepository tx, ScalarRequests.Reconcile command) {
+    private ReconSnapshot computeReconciliation(ReadRepository tx, ReconcileRequestDTO command) {
         tx.get(Merchant.class, command.merchantId());
         String sourceRef = Checks.text(command.sourceReference(), "STATEMENT_SOURCE", 300);
         require(command.rows() != null && command.rows().size() <= STATEMENT_ROW_LIMIT,
@@ -154,7 +155,7 @@ public final class ReconciliationCases {
 
     private ReconSnapshot computeLegacySummaryReconciliation(
             ReadRepository tx,
-            ScalarRequests.Reconcile command,
+            ReconcileRequestDTO command,
             String sourceRef,
             String filterChannel,
             String filterPayee) {
@@ -189,7 +190,7 @@ public final class ReconciliationCases {
 
     private ReconSnapshot computeLedgerReconciliation(
             ReadRepository tx,
-            ScalarRequests.Reconcile command,
+            ReconcileRequestDTO command,
             String sourceRef,
             Instant periodStart,
             Instant periodEnd,
@@ -213,7 +214,7 @@ public final class ReconciliationCases {
     }
 
     private static ExternalLedger parseExternalLedger(
-            ScalarRequests.Reconcile command, String filterChannel, String filterPayee) {
+            ReconcileRequestDTO command, String filterChannel, String filterPayee) {
         var externalPayments = new StatementMatching(command.rows().size());
         var externalRefunds = new StatementMatching(Math.min(command.rows().size(), 256));
         for (var row : command.rows()) {
@@ -241,7 +242,7 @@ public final class ReconciliationCases {
     }
 
     private static void addSummaryLedgerRow(
-            ScalarRequests.StatementRow row,
+            StatementRowRequestDTO row,
             String effectiveChannel,
             String effectivePayee,
             StatementMatching externalPayments,
@@ -490,7 +491,7 @@ public final class ReconciliationCases {
         return StatementEntryType.parseOrDefaultSummary(raw);
     }
 
-    private static String resolveRefundReference(ScalarRequests.StatementRow row) {
+    private static String resolveRefundReference(StatementRowRequestDTO row) {
         String rawRefundNo = nonBlank(row.providerRefundNo());
         if (rawRefundNo != null) {
             String rawTradeNo = nonBlank(row.providerTradeNo());

@@ -1,6 +1,10 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -27,19 +31,19 @@ class ClearanceRefundStockConservationTest {
             var shipment = fixture.ship(order, 1);
             String lineId = order.lines().get(0).lineId();
             if (received)
-                fixture.fulfill.receive(BUYER, fixture.key(), new Receive(shipment.id(), Map.of(lineId, 1)));
+                fixture.fulfill.receive(BUYER, fixture.key(), new ReceiveRequestDTO(shipment.id(), Map.of(lineId, 1)));
             var after = fixture.refund(order, 1);
-            fixture.after.review(SELLER, fixture.key(), new AfterSalesReview(after.id(), true, "同意仅退款"));
-            var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesId(after.id()));
+            fixture.after.review(SELLER, fixture.key(), new AfterSalesReviewRequestDTO(after.id(), true, "同意仅退款"));
+            var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesIdRequestDTO(after.id()));
             var fact = fixture.after.confirmRefund(FINANCE, fixture.key(),
-                    new RefundConfirm(refund.id(), "piece-" + refund.id(), refund.amountCents()));
+                    new RefundConfirmRequestDTO(refund.id(), "piece-" + refund.id(), refund.amountCents()));
             assertEquals("SUCCEEDED", fact.state());
             var stock = fixture.get(InventoryItem.class, lot.id());
             assertEquals(1, stock.onHand());
             assertEquals(1, stock.sold());
             assertEquals(0, stock.refundRestockQuota());
             reject("CLEARANCE_CANNOT_REPLENISH", () -> fixture.inventory.stock(SELLER, fixture.key(),
-                    new StockAdjust(stock.id(), stock.version(), 1, "复核留货订单")));
+                    new StockAdjustRequestDTO(stock.id(), stock.version(), 1, "复核留货订单")));
         }
     }
 }

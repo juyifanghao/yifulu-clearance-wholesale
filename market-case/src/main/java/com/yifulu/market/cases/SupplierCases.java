@@ -1,11 +1,14 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierIdRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
-
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -54,7 +57,7 @@ public final class SupplierCases {
         this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
     }
 
-    public Supplier create(Actor actor, String key, ScalarRequests.SupplierCreate command) {
+    public Supplier create(Actor actor, String key, SupplierCreateRequestDTO command) {
         return commandKernel.write(actor, CommandId.SUPPLIER_CREATE, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, command.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE),
                 tx -> {
@@ -69,7 +72,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier update(Actor actor, String key, ScalarRequests.SupplierUpdate command) {
+    public Supplier update(Actor actor, String key, SupplierUpdateRequestDTO command) {
         return commandKernel.write(actor, CommandId.SUPPLIER_UPDATE, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         PermissionCatalog.MERCHANT_STAFF_MANAGE),
@@ -84,7 +87,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier setState(Actor actor, String key, ScalarRequests.SupplierStateChange command) {
+    public Supplier setState(Actor actor, String key, SupplierStateChangeRequestDTO command) {
         return commandKernel.write(actor, CommandId.SUPPLIER_SET_STATE, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         PermissionCatalog.MERCHANT_STAFF_MANAGE),
@@ -99,7 +102,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier setMembers(Actor actor, String key, ScalarRequests.SupplierMembersSet command) {
+    public Supplier setMembers(Actor actor, String key, SupplierMembersSetRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.SUPPLIER_SET_MEMBERS,
@@ -141,7 +144,7 @@ public final class SupplierCases {
                         PermissionCatalog.MERCHANT_STAFF_MANAGE));
     }
 
-    public Supplier revokeApiKey(Actor actor, String key, ScalarRequests.SupplierId command) {
+    public Supplier revokeApiKey(Actor actor, String key, SupplierIdRequestDTO command) {
         return commandKernel.write(actor, CommandId.SUPPLIER_REVOKE_API_KEY, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         PermissionCatalog.MERCHANT_STAFF_MANAGE),

@@ -1,6 +1,13 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AttributeRefundSourceRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.AttributeHistoricalRefundRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -23,13 +30,13 @@ class LegacyRetirementGuardTest {
             String lineId = order.lines().get(0).lineId();
             var shipment = f.ship(order, 1);
             var proof = f.proof(BUYER, "AFTERSALES").id();
-            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "部分仅退款", List.of(proof),
                     "PRE_RECEIPT", null));
-            f.after.review(SELLER, f.key(), new AfterSalesReview(afterSales.id(), true, "同意"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(afterSales.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(afterSales.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(afterSales.id()));
             f.after.confirmRefund(FINANCE, f.key(),
-                    new RefundConfirm(refund.id(), "REF-RETIRE-1", refund.amountCents()));
+                    new RefundConfirmRequestDTO(refund.id(), "REF-RETIRE-1", refund.amountCents()));
 
             AfterSalesCase refundedCase = f.get(AfterSalesCase.class, afterSales.id());
             assertEquals("REFUNDED", refundedCase.state());
@@ -38,13 +45,13 @@ class LegacyRetirementGuardTest {
             InventoryItem stockBefore = f.get(InventoryItem.class, offer.id());
 
             // 1. shipment.attributeHistoricalRefund：越权 -> FORBIDDEN，独立平台 -> HISTORICAL_REFUND_QUANTITY_EXCEEDED
-            var parcelCmd = new AttributeHistoricalRefund(shipment.id(), lineId, 1, "退役探测");
+            var parcelCmd = new AttributeHistoricalRefundRequestDTO(shipment.id(), lineId, 1, "退役探测");
             reject("FORBIDDEN", () -> f.fulfill.attributeHistoricalRefund(BUYER, f.key(), parcelCmd));
             reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
                     () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(), parcelCmd));
 
             // 2. aftersales.attributeRefundSource：越权 -> FORBIDDEN，独立平台 -> HISTORICAL_REFUND_QUANTITY_EXCEEDED
-            var sourceCmd = new AttributeRefundSource(afterSales.id(), lineId, "UNSHIPPED", 1, proof, "退役探测");
+            var sourceCmd = new AttributeRefundSourceRequestDTO(afterSales.id(), lineId, "UNSHIPPED", 1, proof, "退役探测");
             reject("FORBIDDEN", () -> f.after.attributeRefundSource(SELLER, f.key(), sourceCmd));
             reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
                     () -> f.after.attributeRefundSource(SUPPORT, f.key(), sourceCmd));
@@ -55,9 +62,9 @@ class LegacyRetirementGuardTest {
             // 4. 商家成员兼平台客服双角色自仲守卫验证：对剩余 2 条退役命令均须返回 SELF_ARBITRATION_FORBIDDEN
             var dualSession = f.identity.register("dual_support_member", "ContractPass#1234");
             Actor dualMemberSupport = new Actor(dualSession.userId());
-            f.identity.grant(ADMIN, f.key(), new RoleChange(dualMemberSupport.userId(), Set.of("SUPPORT")));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(dualMemberSupport.userId(), Set.of("SUPPORT")));
             f.merchantCases.member(SELLER, f.key(),
-                    new MemberChange(f.merchant.id(), dualMemberSupport.userId(), Set.of("AFTERSALES")));
+                    new MemberChangeRequestDTO(f.merchant.id(), dualMemberSupport.userId(), Set.of("AFTERSALES")));
             reject("SELF_ARBITRATION_FORBIDDEN",
                     () -> f.fulfill.attributeHistoricalRefund(dualMemberSupport, f.key(), parcelCmd));
             reject("SELF_ARBITRATION_FORBIDDEN",

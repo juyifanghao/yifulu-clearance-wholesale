@@ -1,5 +1,18 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.payment.AbnormalRefundResolutionRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import static com.yifulu.market.verification.MarketTestWorld.ADMIN;
 import static com.yifulu.market.verification.MarketTestWorld.BUYER;
 import static com.yifulu.market.verification.MarketTestWorld.FINANCE;
@@ -14,8 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.ReliabilityJobs;
@@ -345,14 +356,14 @@ class WechatCryptoAndGatewayContractTest {
 
             var offer = f.offer(1, 1, 10);
             var nearOrd = f.order(offer.id(), 1);
-            var nearPay = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(nearOrd.id(), "WECHAT"));
+            var nearPay = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(nearOrd.id(), "WECHAT"));
             f.time.value = nearOrd.expiresAt().minusSeconds(45);
             assertBizError("ORDER_EXPIRED", () -> wx.prepare(BUYER, nearPay.id()));
             assertNull(f.get(PaymentOrder.class, nearPay.id()).prepayRequestedAt());
 
             f.time.value = Instant.parse("2026-11-27T09:00:00Z");
             var ordClose = f.order(offer.id(), 2);
-            var payClose = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ordClose.id(), "WECHAT"));
+            var payClose = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(ordClose.id(), "WECHAT"));
             String outNo = f.s.security.hash(payClose.id()).substring(0, 32);
 
             wireRef.set((m, p, h, b) -> {
@@ -371,7 +382,7 @@ class WechatCryptoAndGatewayContractTest {
             });
             assertBizError("WECHAT_RESPONSE_INVALID", () -> wx.query(BUYER, payClose.id()));
 
-            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(ordClose.id()));
+            pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(ordClose.id()));
             var closed = new AtomicBoolean(false);
             wireRef.set((m, p, h, b) -> {
                 if ("POST".equals(m) && p.endsWith("/close")) {
@@ -418,7 +429,7 @@ class WechatCryptoAndGatewayContractTest {
             // 1) Unprepaid expiring order: unsigned 404 rejected, signed 404 closes safely
             var offer = f.offer(1, 1, 5);
             var o1 = f.order(offer.id(), 2);
-            var p1 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o1.id(), "WECHAT"));
+            var p1 = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(o1.id(), "WECHAT"));
             f.time.add(1801);
             jobs.expire();
             assertEquals("CLOSING", f.get(TradeOrder.class, o1.id()).state());
@@ -434,7 +445,7 @@ class WechatCryptoAndGatewayContractTest {
 
             // 2) Prepay-attempted order: inflight 404 (<120s) and post-window 502 both hold stock; later signed 404 closes
             var o2 = f.order(offer.id(), 2);
-            var p2 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o2.id(), "WECHAT"));
+            var p2 = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(o2.id(), "WECHAT"));
             Instant prepayAt = f.time.instant();
             wireRef.set((m, p, h, b) -> {
                 throw new BusinessException("WECHAT_RESULT_UNKNOWN");
@@ -442,7 +453,7 @@ class WechatCryptoAndGatewayContractTest {
             assertBizError("WECHAT_RESULT_UNKNOWN", () -> wx.prepare(BUYER, p2.id()));
             assertEquals(prepayAt, f.get(PaymentOrder.class, p2.id()).prepayRequestedAt());
 
-            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o2.id()));
+            pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(o2.id()));
             f.time.add(10);
             wireRef.set((m, p, h, b) -> signedAtClock.apply(404, notExistBody));
             assertBizError("PAYMENT_RESULT_UNKNOWN", () -> wx.close(BUYER, p2.id()));
@@ -460,8 +471,8 @@ class WechatCryptoAndGatewayContractTest {
 
             // 3) Final-check safety rail: first query 404, post-close requery finds SUCCESS -> paid confirmed!
             var o3 = f.order(offer.id(), 1);
-            var p3 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o3.id(), "WECHAT"));
-            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o3.id()));
+            var p3 = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(o3.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(o3.id()));
             var queryCount = new AtomicInteger();
             String outNo3 = f.s.security.hash(p3.id()).substring(0, 32);
             wireRef.set((m, p, h, b) -> {
@@ -511,7 +522,7 @@ class WechatCryptoAndGatewayContractTest {
             f.time.value = Instant.parse("2026-11-26T12:00:00Z");
             var offer = f.offer(1, 1, 10);
             var ord = f.order(offer.id(), 2);
-            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ord.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(ord.id(), "WECHAT"));
             String outTradeNo = f.s.security.hash(p.id()).substring(0, 32);
 
             wireRef.set((m, path, h, b) -> {
@@ -537,8 +548,8 @@ class WechatCryptoAndGatewayContractTest {
 
             f.ship(ord, 2);
             var afterCase = f.refund(ord, 1);
-            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(afterCase.id(), true, "同意退1件"));
-            var rfReq = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(afterCase.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(afterCase.id(), true, "同意退1件"));
+            var rfReq = f.after.requestRefund(FINANCE, f.key(), new AfterSalesIdRequestDTO(afterCase.id()));
             String outRefundNo = f.s.security.hash(rfReq.id()).substring(0, 32);
 
             f.time.value = Instant.parse("2026-11-26T15:58:00Z");
@@ -588,18 +599,18 @@ class WechatCryptoAndGatewayContractTest {
             Instant nov26Start = OffsetDateTime.parse("2026-11-26T00:00:00+08:00").toInstant();
             Instant nov27Start = OffsetDateTime.parse("2026-11-27T00:00:00+08:00").toInstant();
             Instant nov28Start = OffsetDateTime.parse("2026-11-28T00:00:00+08:00").toInstant();
-            var nov26Recon = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
+            var nov26Recon = f.reconciliation.reconcile(FINANCE, f.key(), new ReconcileRequestDTO(
                     f.merchant.id(), "WX-CST-20261126",
                     List.of(
-                            new ScalarRequests.StatementRow("WXTX_W038_01", p.amountCents(), 0, "PAYMENT", "WECHAT",
+                            new StatementRowRequestDTO("WXTX_W038_01", p.amountCents(), 0, "PAYMENT", "WECHAT",
                                     f.merchant.payeeRef(), null, paidRes.paidAt()),
-                            new ScalarRequests.StatementRow("WXTX_W038_01", 0, done.amountCents(), "REFUND", "WECHAT",
+                            new StatementRowRequestDTO("WXTX_W038_01", 0, done.amountCents(), "REFUND", "WECHAT",
                                     f.merchant.payeeRef(), "WXRF_W038_01", done.providerRefundedAt())),
                     nov26Start, nov27Start, "WECHAT", f.merchant.payeeRef()));
             assertEquals("MATCHED", nov26Recon.status());
             assertEquals(1, nov26Recon.comparedRefunds());
 
-            var nov27Recon = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
+            var nov27Recon = f.reconciliation.reconcile(FINANCE, f.key(), new ReconcileRequestDTO(
                     f.merchant.id(), "WX-CST-20261127", List.of(), nov27Start, nov28Start, "WECHAT",
                     f.merchant.payeeRef()));
             assertEquals("MATCHED", nov27Recon.status());
@@ -615,7 +626,7 @@ class WechatCryptoAndGatewayContractTest {
             var sim = f.wechatSimulator(simFile);
             var offer = f.offer(1, 1, 20);
             var o1 = f.order(offer.id(), 1);
-            var p1 = sim.pay().create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o1.id(), "WECHAT"));
+            var p1 = sim.pay().create(BUYER, f.key(), new PaymentCreateRequestDTO(o1.id(), "WECHAT"));
             assertBizError("WECHAT_SIMULATOR_PREPAY_REQUIRED", () -> sim.wx().simulate(BUYER, p1.id(), "SUCCESS"));
             assertEquals("SIMULATED", sim.wx().prepare(BUYER, p1.id()).signType());
             assertBizError("NOT_FOUND", () -> sim.wx().simulate(OTHER, p1.id(), "SUCCESS"));
@@ -632,13 +643,13 @@ class WechatCryptoAndGatewayContractTest {
 
             // 2) Dual-finance Maker-Checker on simulator refund (REQUESTED untouched by sweep until authorized)
             var as1 = f.refund(o1, 1);
-            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as1.id(), true, "同意退款"));
-            var ref1 = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(as1.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(as1.id(), true, "同意退款"));
+            var ref1 = f.after.requestRefund(FINANCE, f.key(), new AfterSalesIdRequestDTO(as1.id()));
             restarted.wx().sweep();
             assertEquals("REQUESTED", f.get(RefundOrder.class, ref1.id()).state());
             assertBizError("MAKER_CHECKER_REQUIRED", () -> restarted.wx().executeRefund(FINANCE, ref1.id()));
             assertBizError("REFUND_CHANNEL_ADAPTER_REQUIRED", () -> f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new ScalarRequests.RefundConfirm(ref1.id(), "MANUAL-DENIED", ref1.amountCents())));
+                    new RefundConfirmRequestDTO(ref1.id(), "MANUAL-DENIED", ref1.amountCents())));
             var simRefundDone = restarted.wx().executeRefund(FINANCE_CHECKER, ref1.id());
             assertEquals("SUCCEEDED", simRefundDone.state());
             assertEquals(FINANCE.userId(), simRefundDone.requestedBy());
@@ -661,8 +672,8 @@ class WechatCryptoAndGatewayContractTest {
             Actor abnBuyer = new Actor(buyerCred.userId());
             var makerCred = f.identity.register("fin_wx_maker", "StrongPass#2026!");
             var checkerCred = f.identity.register("fin_wx_checker", "StrongPass#2026!");
-            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(makerCred.userId(), Set.of("FINANCE")));
-            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(checkerCred.userId(), Set.of("FINANCE")));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(makerCred.userId(), Set.of("FINANCE")));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(checkerCred.userId(), Set.of("FINANCE")));
             Actor finMaker = new Actor(makerCred.userId());
             Actor finChecker = new Actor(checkerCred.userId());
 
@@ -670,21 +681,21 @@ class WechatCryptoAndGatewayContractTest {
                     List.of(new Commands.Selection(offer.id(), 2, "")),
                     new Delivery("SHIP", "收货人", "13800138000", "测试地址")));
             var ord2 = f.checkout.place(abnBuyer, f.key(), Commands.PlaceOrder.fromQuote(q));
-            var p2 = wxPay.create(abnBuyer, f.key(), new ScalarRequests.PaymentCreate(ord2.id(), "WECHAT"));
+            var p2 = wxPay.create(abnBuyer, f.key(), new PaymentCreateRequestDTO(ord2.id(), "WECHAT"));
             port.fact = new WechatPayPort.PaymentFact(p2.merchantId(), p2.payeeRef(),
                     f.s.security.hash(p2.id()).substring(0, 32), "WXTX_ABN_01", "openid-abn",
                     p2.amountCents(), "CNY", "SUCCESS", f.time.instant());
             wxCases.query(abnBuyer, p2.id());
-            var sh = f.fulfill.ship(SELLER, f.key(), new ScalarRequests.Ship(
+            var sh = f.fulfill.ship(SELLER, f.key(), new ShipRequestDTO(
                     ord2.id(), Map.of(ord2.lines().get(0).lineId(), 2), "顺丰", "SF-ABN-1", "", null, "SF"));
             f.fulfill.receive(abnBuyer, f.key(),
-                    new ScalarRequests.Receive(sh.id(), Map.of(ord2.lines().get(0).lineId(), 2)));
+                    new ReceiveRequestDTO(sh.id(), Map.of(ord2.lines().get(0).lineId(), 2)));
 
-            var as2 = f.after.open(abnBuyer, f.key(), new ScalarRequests.AfterSalesOpen(
+            var as2 = f.after.open(abnBuyer, f.key(), new AfterSalesOpenRequestDTO(
                     ord2.id(), "REFUND_ONLY", Map.of(ord2.lines().get(0).lineId(), 1), false, "退1件",
                     List.of(f.proof(abnBuyer, "AFTERSALES").id())));
-            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as2.id(), true, "同意"));
-            var ref2 = f.after.requestRefund(finMaker, f.key(), new ScalarRequests.AfterSalesId(as2.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(as2.id(), true, "同意"));
+            var ref2 = f.after.requestRefund(finMaker, f.key(), new AfterSalesIdRequestDTO(as2.id()));
             port.refund = new WechatPayPort.RefundFact(p2.merchantId(), p2.payeeRef(),
                     f.s.security.hash(p2.id()).substring(0, 32), f.s.security.hash(ref2.id()).substring(0, 32),
                     "WXTX_ABN_01", "WXREF_ABN_01", p2.amountCents(), ref2.amountCents(), "CNY", "ABNORMAL");
@@ -693,9 +704,9 @@ class WechatCryptoAndGatewayContractTest {
                     .anyMatch(
                             ev -> "WechatRefundAbnormal".equals(ev.eventType()) && ref2.id().equals(ev.aggregateId())));
             assertBizError("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
-                    () -> f.identity.deleteAccount(abnBuyer, f.key(), new ScalarRequests.AccountDelete("DELETE")));
+                    () -> f.identity.deleteAccount(abnBuyer, f.key(), new AccountDeleteRequestDTO("DELETE")));
 
-            String resolveBody = JSON.encode(new DedicatedRequests.AbnormalRefundResolution(
+            String resolveBody = JSON.encode(new AbnormalRefundResolutionRequestDTO(
                     ref2.id(), "  OFFLINE-CMB-20261127-01  ", ref2.amountCents(), f.time.instant()));
             assertEquals(403, api.post("/api/wechat/refund-abnormal-resolve",
                     Map.of("authorization", "Bearer " + buyerCred.token(), "idempotency-key", f.key()), resolveBody)
@@ -703,7 +714,7 @@ class WechatCryptoAndGatewayContractTest {
             assertEquals(403, api.post("/api/wechat/refund-abnormal-resolve",
                     Map.of("authorization", "Bearer " + makerCred.token(), "idempotency-key", f.key()), resolveBody)
                     .status());
-            String wrongAmtBody = JSON.encode(new DedicatedRequests.AbnormalRefundResolution(
+            String wrongAmtBody = JSON.encode(new AbnormalRefundResolutionRequestDTO(
                     ref2.id(), "OFFLINE-CMB-20261127-01", ref2.amountCents() - 1, f.time.instant()));
             assertEquals(422, api.post("/api/wechat/refund-abnormal-resolve",
                     Map.of("authorization", "Bearer " + checkerCred.token(), "idempotency-key", f.key()), wrongAmtBody)
@@ -722,7 +733,7 @@ class WechatCryptoAndGatewayContractTest {
                     Map.of("authorization", "Bearer " + checkerCred.token(), "idempotency-key", idemKey), wrongAmtBody)
                     .status());
 
-            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(finChecker.userId(), Set.of()));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(finChecker.userId(), Set.of()));
             assertEquals(403, api.post("/api/wechat/refund-abnormal-resolve",
                     Map.of("authorization", "Bearer " + checkerCred.token(), "idempotency-key", idemKey), resolveBody)
                     .status());
@@ -733,7 +744,7 @@ class WechatCryptoAndGatewayContractTest {
                     .anyMatch(
                             ae -> ae instanceof AuditEntry && "WechatAbnormalRefundResolvedOffline".equals(ae.command())
                                     && ref2.id().equals(ae.targetId())));
-            assertFalse(f.identity.deleteAccount(abnBuyer, f.key(), new ScalarRequests.AccountDelete("DELETE"))
+            assertFalse(f.identity.deleteAccount(abnBuyer, f.key(), new AccountDeleteRequestDTO("DELETE"))
                     .enabled());
         }
     }

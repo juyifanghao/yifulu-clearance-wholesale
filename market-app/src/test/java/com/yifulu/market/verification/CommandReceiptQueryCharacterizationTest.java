@@ -1,5 +1,21 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.DispatchShipRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIdRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import static com.yifulu.market.verification.MarketTestWorld.ADMIN;
 import static com.yifulu.market.verification.MarketTestWorld.BUYER;
 import static com.yifulu.market.verification.MarketTestWorld.PNG;
@@ -13,7 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.cases.CommandReceiptQueryService;
 import com.yifulu.market.cases.Commands;
@@ -111,7 +126,7 @@ class CommandReceiptQueryCharacterizationTest {
             // Aggregate with blank state (Cart) yields resultState=null and matches HTTP JSON parity
             var offer = f.offer(1, 1, 10);
             String cartKey = "k-char-cart-01";
-            f.cart.cart(buyerActor, cartKey, new ScalarRequests.CartChange(offer.id(), 2, -1));
+            f.cart.cart(buyerActor, cartKey, new CartChangeRequestDTO(offer.id(), 2, -1));
             CommandReceiptQueryService.CommandReceiptView serviceReceipt = f.query.commandReceipt(
                     buyerActor, "cart.change", cartKey, null);
             var serviceSerialized = (Map<?, ?>) f.json.parse(f.json.encode(serviceReceipt));
@@ -143,17 +158,17 @@ class CommandReceiptQueryCharacterizationTest {
                             && PermissionCatalog.ROLE_ADMIN.equals(role.code()))
                     .findFirst()
                     .orElseThrow();
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     admin2.userId(), adminRole.id(), "PLATFORM", "", true));
             var target = new Actor(f.identity.register("char_target", PASSWORD).userId());
 
             String grantKey = "k-char-platform-roles";
-            f.identity.grant(admin2, grantKey, new ScalarRequests.RoleChange(target.userId(), Set.of("SUPPORT")));
+            f.identity.grant(admin2, grantKey, new RoleChangeRequestDTO(target.userId(), Set.of("SUPPORT")));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(admin2, "platform.roles", grantKey, null).status());
 
             String platformRoleKey = "k-char-platform-role-create";
-            f.authorization.create(admin2, platformRoleKey, new ScalarRequests.RoleCreate(
+            f.authorization.create(admin2, platformRoleKey, new RoleCreateRequestDTO(
                     "PLATFORM", "", "CHAR_PLAT_AUDIT", "Platform Audit",
                     Set.of(PermissionCatalog.PLATFORM_AUDIT_READ)));
             assertEquals("COMMITTED",
@@ -170,7 +185,7 @@ class CommandReceiptQueryCharacterizationTest {
             assertEquals("FORBIDDEN", deniedPreRole.code());
 
             // Revoke admin2's ADMIN role -> both PLATFORM_ADMIN and platform ROLE_SCOPE denied
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     admin2.userId(), adminRole.id(), "PLATFORM", "", false));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
@@ -181,18 +196,18 @@ class CommandReceiptQueryCharacterizationTest {
 
             // Merchant-scoped ROLE_SCOPE: create by merchant staff manager, then revoke
             var staffMgr = new Actor(f.identity.register("char_staff_mgr", PASSWORD).userId());
-            var mgrRole = f.authorization.create(SELLER, f.key(), new ScalarRequests.RoleCreate(
+            var mgrRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
                     "MERCHANT", f.merchant.id(), "CHAR_STAFF_MGR", "Staff Mgr",
                     Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE, PermissionCatalog.MERCHANT_ORDER_READ)));
-            f.authorization.bind(SELLER, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
                     staffMgr.userId(), mgrRole.id(), "MERCHANT", f.merchant.id(), true));
             String mRoleKey = "k-char-merchant-role-create";
-            f.authorization.create(staffMgr, mRoleKey, new ScalarRequests.RoleCreate(
+            f.authorization.create(staffMgr, mRoleKey, new RoleCreateRequestDTO(
                     "MERCHANT", f.merchant.id(), "CHAR_M_READ", "Order Read",
                     Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(staffMgr, "role.create", mRoleKey, null).status());
-            f.authorization.bind(SELLER, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
                     staffMgr.userId(), mgrRole.id(), "MERCHANT", f.merchant.id(), false));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
@@ -224,25 +239,25 @@ class CommandReceiptQueryCharacterizationTest {
 
             // Custom reviewer holding ONLY clearance review
             var clearanceRev = new Actor(f.identity.register("char_clr_rev", PASSWORD).userId());
-            var clrRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+            var clrRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
                     "PLATFORM", "", "CHAR_CLR_REV", "Clearance Rev",
                     Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)));
-            var wsRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+            var wsRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
                     "PLATFORM", "", "CHAR_WS_REV", "Wholesale Rev",
                     Set.of(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)));
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     clearanceRev.userId(), clrRole.id(), "PLATFORM", "", true));
 
             String reviewKey = "k-char-listing-review";
             f.listings.reviewListing(clearanceRev, reviewKey,
-                    new ScalarRequests.ListingReview(listing.id(), listing.contentVersion(), true, "approved"));
+                    new ListingReviewRequestDTO(listing.id(), listing.contentVersion(), true, "approved"));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(clearanceRev, "listing.review", reviewKey, null).status());
 
             // Swap clearance reviewer to wholesale-only reviewer -> passes preCheck, fails committed scene check!
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     clearanceRev.userId(), clrRole.id(), "PLATFORM", "", false));
-            f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     clearanceRev.userId(), wsRole.id(), "PLATFORM", "", true));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
@@ -251,20 +266,20 @@ class CommandReceiptQueryCharacterizationTest {
             // Merchant catalog staff suspends and resubmits clearance listing
             var catalogStaff = new Actor(f.identity.register("char_cat_staff", PASSWORD).userId());
             f.merchantCases.member(SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), catalogStaff.userId(), Set.of("CATALOG")));
+                    new MemberChangeRequestDTO(f.merchant.id(), catalogStaff.userId(), Set.of("CATALOG")));
             String suspendKey = "k-char-listing-suspend";
             f.listings.suspendListing(catalogStaff, suspendKey,
-                    new ScalarRequests.ListingSuspend(listing.id(), "pause"));
+                    new ListingSuspendRequestDTO(listing.id(), "pause"));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(catalogStaff, "listing.suspend", suspendKey, null).status());
 
             String resubmitKey = "k-char-listing-resubmit";
-            f.listings.resubmitListing(catalogStaff, resubmitKey, new ScalarRequests.ListingResubmit(listing.id()));
+            f.listings.resubmitListing(catalogStaff, resubmitKey, new ListingResubmitRequestDTO(listing.id()));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(catalogStaff, "listing.resubmit", resubmitKey, null).status());
 
             f.merchantCases.member(SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), catalogStaff.userId(), Set.of()));
+                    new MemberChangeRequestDTO(f.merchant.id(), catalogStaff.userId(), Set.of()));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
                     () -> f.query.commandReceipt(catalogStaff, "listing.suspend", suspendKey, null)).code());
@@ -274,13 +289,13 @@ class CommandReceiptQueryCharacterizationTest {
 
             // EVIDENCE WAREHOUSE_RECEIPT requires PLATFORM_AFTERSALES_DECIDE
             var supportOp = new Actor(f.identity.register("char_sup_ev", PASSWORD).userId());
-            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(supportOp.userId(), Set.of("SUPPORT")));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(supportOp.userId(), Set.of("SUPPORT")));
             String whEvKey = "k-char-wh-ev";
             f.evidenceCases.upload(supportOp, whEvKey,
-                    new ScalarRequests.EvidenceUpload("image/png", PNG, "WAREHOUSE_RECEIPT"));
+                    new EvidenceUploadRequestDTO("image/png", PNG, "WAREHOUSE_RECEIPT"));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(supportOp, "evidence.upload", whEvKey, null).status());
-            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(supportOp.userId(), Set.of()));
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(supportOp.userId(), Set.of()));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
                     () -> f.query.commandReceipt(supportOp, "evidence.upload", whEvKey, null)).code());
@@ -291,11 +306,11 @@ class CommandReceiptQueryCharacterizationTest {
     void supplierOwnerAndMerchantOrPlatformModesEnforceRevocationAndTypeConflict() {
         try (var f = new MarketTestWorld()) {
             // Create dropship supplier + member
-            var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(
+            var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreateRequestDTO(
                     f.merchant.id(), "Char Supplier", "Alice", "13800001111", "note"));
             var supOp = new Actor(f.identity.register("char_sup_op", PASSWORD).userId());
             f.suppliers.setMembers(SELLER, f.key(),
-                    new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(supOp.userId())));
+                    new SupplierMembersSetRequestDTO(supplier.id(), Set.of(supOp.userId())));
 
             var dropshipOffer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(),
@@ -323,7 +338,7 @@ class CommandReceiptQueryCharacterizationTest {
                     .findFirst()
                     .orElseThrow();
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(dsListing.id(), dsListing.contentVersion(), true, "ok"));
+                    new ListingReviewRequestDTO(dsListing.id(), dsListing.contentVersion(), true, "ok"));
 
             var order = f.order(dsListing.id(), 2);
             f.paid(order);
@@ -335,20 +350,20 @@ class CommandReceiptQueryCharacterizationTest {
                     .orElseThrow();
 
             String dsShipKey = "k-char-ds-ship";
-            var shipment = f.fulfill.dispatchShip(supOp, dsShipKey, new ScalarRequests.DispatchShip(
+            var shipment = f.fulfill.dispatchShip(supOp, dsShipKey, new DispatchShipRequestDTO(
                     dispatch.id(), Map.of(order.lines().get(0).lineId(), 1), "SF", "SF", "SF-CHAR-001"));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(supOp, "dispatch.ship", dsShipKey, null).status());
 
             String correctKey = "k-char-correct-tracking";
-            f.fulfill.correctTracking(supOp, correctKey, new ScalarRequests.CorrectTracking(
+            f.fulfill.correctTracking(supOp, correctKey, new CorrectTrackingRequestDTO(
                     shipment.id(), "YTO", "YTO", "YTO-CHAR-002", "fix"));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(supOp, "shipment.correctTracking", correctKey, null).status());
 
             // Remove supplier member -> both SUPPLIER_MEMBER and MERCHANT_OR_SUPPLIER denied
             f.suppliers.setMembers(SELLER, f.key(),
-                    new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of()));
+                    new SupplierMembersSetRequestDTO(supplier.id(), Set.of()));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
                     () -> f.query.commandReceipt(supOp, "dispatch.ship", dsShipKey, null)).code());
@@ -358,23 +373,23 @@ class CommandReceiptQueryCharacterizationTest {
 
             // OWNER_OR_MERCHANT_ANY (quotation.withdraw) + MERCHANT_OR_PLATFORM (aftersales.review)
             var lot = f.lot("TAKE_ALL", 1);
-            var quote = f.quotations.requestQuote(BUYER, f.key(), new ScalarRequests.QuoteRequest(lot.id(), 1, "hi"));
+            var quote = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequestDTO(lot.id(), 1, "hi"));
             String withdrawKey = "k-char-quote-withdraw";
-            f.quotations.withdrawQuote(BUYER, withdrawKey, new ScalarRequests.QuoteId(quote.id()));
+            f.quotations.withdrawQuote(BUYER, withdrawKey, new QuoteIdRequestDTO(quote.id()));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(BUYER, "quotation.withdraw", withdrawKey, null).status());
 
             var afterSales = f.refund(order, 1);
             var afterStaff = new Actor(f.identity.register("char_after_staff", PASSWORD).userId());
             f.merchantCases.member(SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), afterStaff.userId(), Set.of("AFTERSALES")));
+                    new MemberChangeRequestDTO(f.merchant.id(), afterStaff.userId(), Set.of("AFTERSALES")));
             String reviewAsKey = "k-char-as-review";
             f.after.review(afterStaff, reviewAsKey,
-                    new ScalarRequests.AfterSalesReview(afterSales.id(), false, "need info"));
+                    new AfterSalesReviewRequestDTO(afterSales.id(), false, "need info"));
             assertEquals("COMMITTED",
                     f.query.commandReceipt(afterStaff, "aftersales.review", reviewAsKey, null).status());
             f.merchantCases.member(SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), afterStaff.userId(), Set.of()));
+                    new MemberChangeRequestDTO(f.merchant.id(), afterStaff.userId(), Set.of()));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
                     () -> f.query.commandReceipt(afterStaff, "aftersales.review", reviewAsKey, null)).code());

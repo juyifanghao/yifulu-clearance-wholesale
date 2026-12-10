@@ -1,6 +1,15 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceReviseRequestDTO;
+import com.yifulu.market.api.dto.catalog.RepriceRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleReviseRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantReviewRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
+import com.yifulu.market.api.dto.trade.PlaceOrderRequestDTO;
+import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.AuthController;
@@ -51,24 +60,33 @@ public final class CommandEndpointMetadata {
             PlatformOpsController.class);
 
     private static final Map<Class<?>, Class<?>> DUAL_CONTRACT_PUBLISHED_TYPES = Map.of(
-            CommandRequests.MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
-            CommandRequests.MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
-            CommandRequests.CategorySaveRequestDTO.class, Commands.CategorySave.class,
-            CommandRequests.ClearanceCreateRequestDTO.class, Commands.ClearanceCreate.class,
-            CommandRequests.ClearanceReviseRequestDTO.class, Commands.ClearanceRevise.class,
-            CommandRequests.WholesaleCreateRequestDTO.class, Commands.WholesaleCreate.class,
-            CommandRequests.WholesaleReviseRequestDTO.class, Commands.WholesaleRevise.class,
-            CommandRequests.RepriceRequestDTO.class, Commands.Reprice.class,
-            CommandRequests.PreviewRequestDTO.class, Commands.Preview.class,
-            CommandRequests.PlaceOrderRequestDTO.class, Commands.PlaceOrder.class);
+            MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
+            MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
+            CategorySaveRequestDTO.class, Commands.CategorySave.class,
+            ClearanceCreateRequestDTO.class, Commands.ClearanceCreate.class,
+            ClearanceReviseRequestDTO.class, Commands.ClearanceRevise.class,
+            WholesaleCreateRequestDTO.class, Commands.WholesaleCreate.class,
+            WholesaleReviseRequestDTO.class, Commands.WholesaleRevise.class,
+            RepriceRequestDTO.class, Commands.Reprice.class,
+            PreviewRequestDTO.class, Commands.Preview.class,
+            PlaceOrderRequestDTO.class, Commands.PlaceOrder.class);
 
     private static final Map<String, String> HISTORICAL_PUBLISHED_NAME_ALIASES = Map.of(
             "merchant.suspend", "MerchantSuspend",
-            "merchant.restore", "MerchantRestore");
+            "merchant.restore", "MerchantRestore",
+            "quotation.request", "QuoteRequest");
 
     public record CommandEntry(String name, Class<?> type, Class<?> publishedType) {
         public String publishedName() {
-            return HISTORICAL_PUBLISHED_NAME_ALIASES.getOrDefault(name, publishedType.getSimpleName());
+            String aliased = HISTORICAL_PUBLISHED_NAME_ALIASES.get(name);
+            if (aliased != null) {
+                return aliased;
+            }
+            String simpleName = publishedType.getSimpleName();
+            if (simpleName.endsWith("RequestDTO")) {
+                return simpleName.substring(0, simpleName.length() - "RequestDTO".length());
+            }
+            return simpleName;
         }
     }
 

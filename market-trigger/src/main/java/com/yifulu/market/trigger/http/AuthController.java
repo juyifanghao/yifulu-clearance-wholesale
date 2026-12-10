@@ -1,8 +1,10 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.LogoutResponseDTO;
-import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.api.dto.identity.CredentialsRequestDTO;
+import com.yifulu.market.api.dto.identity.LoginResultResponseDTO;
+import com.yifulu.market.api.dto.identity.WechatCodeRequestDTO;
+import jakarta.validation.Valid;
+import com.yifulu.market.api.dto.identity.LogoutResponseDTO;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import com.yifulu.market.trigger.ApiRateLimiters;
@@ -32,8 +34,8 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ReadResponses.LoginResult register(
-            @RequestBody DedicatedRequests.Credentials credentials,
+    public LoginResultResponseDTO register(
+            @Valid @RequestBody CredentialsRequestDTO credentials,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             HttpServletRequest request) {
         String ipKey = acquireOrNormalizeAuthIp(request);
@@ -49,8 +51,8 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ReadResponses.LoginResult login(
-            @RequestBody DedicatedRequests.Credentials credentials, HttpServletRequest request) {
+    public LoginResultResponseDTO login(
+            @Valid @RequestBody CredentialsRequestDTO credentials, HttpServletRequest request) {
         String ipKey = acquireOrNormalizeAuthIp(request);
         String normalizedLogin = ApiRateLimiters.normalizeLoginKey(credentials.login());
         rateLimiters.acquireAuthAccount(ipKey, normalizedLogin);
@@ -60,8 +62,8 @@ public class AuthController {
     }
 
     @PostMapping("/wechat")
-    public ReadResponses.LoginResult wechatLogin(
-            @RequestBody DedicatedRequests.WechatCode wechatCode, HttpServletRequest request) {
+    public LoginResultResponseDTO wechatLogin(
+            @Valid @RequestBody WechatCodeRequestDTO wechatCode, HttpServletRequest request) {
         acquireOrNormalizeAuthIp(request);
         return ReadModelMapper.from(identity.wechat(wechatCode.code()));
     }

@@ -1,10 +1,10 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.MemberChange;
-import com.yifulu.market.api.dto.ScalarRequests.RoleBindingChange;
-import com.yifulu.market.api.dto.ScalarRequests.RoleCreate;
-import com.yifulu.market.api.dto.ScalarRequests.Ship;
-import com.yifulu.market.api.dto.ScalarRequests.SupplierCreate;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.PlatformMaintenanceCases;
@@ -53,7 +53,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
 
             var sellerSession = f.identity.register("b4a_query_page_user", "StrongPass!12345");
             f.merchantCases.member(SELLER, f.key(),
-                    new MemberChange(f.merchant.id(), sellerSession.userId(), Set.of("CATALOG")));
+                    new MemberChangeRequestDTO(f.merchant.id(), sellerSession.userId(), Set.of("CATALOG")));
             var queryResp = api.get("/api/query",
                     Map.of("view", "listings", "scope", "merchant", "merchantId", f.merchant.id()),
                     sellerSession.token());
@@ -128,12 +128,13 @@ class TypedRouteAndCaseViewCharacterizationTest {
             var api = MockMvcApiDriver.of(f);
             var ownerSession = f.identity.register("b4a_sup_owner", "StrongPass!12345");
             var staffRole = f.authorization.create(SELLER, f.key(),
-                    new RoleCreate("MERCHANT", f.merchant.id(), "B4A_STAFF_MGR", "供应商密钥管理",
+                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "B4A_STAFF_MGR", "供应商密钥管理",
                             Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE)));
             f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChange(ownerSession.userId(), staffRole.id(), "MERCHANT", f.merchant.id(), true));
+                    new RoleBindingChangeRequestDTO(ownerSession.userId(), staffRole.id(), "MERCHANT", f.merchant.id(),
+                            true));
             var supplier = f.suppliers.create(SELLER, f.key(),
-                    new SupplierCreate(f.merchant.id(), "强类型代发厂", "王厂", "13900001111", ""));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "强类型代发厂", "王厂", "13900001111", ""));
 
             SupplierCases.SupplierApiKeyView direct = f.suppliers.rotateApiKey(SELLER, supplier.id());
             assertEquals(supplier.id(), direct.supplierId());
@@ -161,7 +162,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
                     new Commands.Preview(List.of(new Commands.Selection(offerId, 2, "")), delivery("PICKUP")));
             var order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
             f.paid(order);
-            var shipment = f.fulfill.ship(SELLER, f.key(), new Ship(order.id(), Map.of(offerId, 2),
+            var shipment = f.fulfill.ship(SELLER, f.key(), new ShipRequestDTO(order.id(), Map.of(offerId, 2),
                     "", "", "萧山自提仓", f.time.instant().plusSeconds(600)));
             String code = f.fulfill.pickupCode(BUYER, shipment.id());
 

@@ -1,4 +1,10 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.payment.InvoiceIssueRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceMarkRedFlushedRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileDeleteRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRejectRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
@@ -9,8 +15,6 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
-
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
@@ -51,7 +55,7 @@ public final class InvoiceCases {
         return "inv_" + orderId;
     }
 
-    public InvoiceProfile saveProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileSave command) {
+    public InvoiceProfile saveProfile(Actor profileOwner, String key, InvoiceProfileSaveRequestDTO command) {
         return commandKernel.write(profileOwner, CommandId.INVOICE_PROFILE_SAVE, key, command, InvoiceProfile.class,
                 tx -> {
                 }, tx -> {
@@ -80,7 +84,7 @@ public final class InvoiceCases {
                 });
     }
 
-    public InvoiceProfile deleteProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileDelete command) {
+    public InvoiceProfile deleteProfile(Actor profileOwner, String key, InvoiceProfileDeleteRequestDTO command) {
         return commandKernel.write(profileOwner, CommandId.INVOICE_PROFILE_DELETE, key, command, InvoiceProfile.class,
                 tx -> {
                 }, tx -> {
@@ -94,7 +98,7 @@ public final class InvoiceCases {
                 });
     }
 
-    public InvoiceRequest request(Actor buyer, String key, ScalarRequests.InvoiceRequestCreate command) {
+    public InvoiceRequest request(Actor buyer, String key, InvoiceRequestCreateRequestDTO command) {
         return commandKernel.write(buyer, CommandId.INVOICE_REQUEST, key, command, InvoiceRequest.class, tx -> {
         }, tx -> {
             // 1. 锁定买家与订单，校验自营归属、已付款、无冻结退款及净可开票金额
@@ -154,7 +158,7 @@ public final class InvoiceCases {
             String registerPhone) {}
 
     private InvoiceHeaderSnapshot resolveHeaderSnapshot(
-            ReadRepository tx, Actor buyer, ScalarRequests.InvoiceRequestCreate command) {
+            ReadRepository tx, Actor buyer, InvoiceRequestCreateRequestDTO command) {
         if (command.profileId() != null && !command.profileId().isBlank()) {
             var profile = tx.get(InvoiceProfile.class, command.profileId().strip());
             authorization.owner(buyer, profile);
@@ -170,7 +174,7 @@ public final class InvoiceCases {
                 command.registerAddress(), command.registerPhone());
     }
 
-    public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {
+    public InvoiceRequest issue(Actor invoiceIssuer, String key, InvoiceIssueRequestDTO command) {
         return commandKernel.write(invoiceIssuer, CommandId.INVOICE_ISSUE, key, command, InvoiceRequest.class,
                 tx -> authorization.platform(tx, invoiceIssuer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     // 1. 按 TradeOrder -> InvoiceRequest 顺序加锁，校验双人复核、待开票状态及净额一致
@@ -206,7 +210,7 @@ public final class InvoiceCases {
                 });
     }
 
-    public InvoiceRequest reject(Actor invoiceReviewer, String key, ScalarRequests.InvoiceReject command) {
+    public InvoiceRequest reject(Actor invoiceReviewer, String key, InvoiceRejectRequestDTO command) {
         return commandKernel.write(invoiceReviewer, CommandId.INVOICE_REJECT, key, command, InvoiceRequest.class,
                 tx -> authorization.platform(tx, invoiceReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
@@ -227,7 +231,7 @@ public final class InvoiceCases {
     }
 
     public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key,
-            ScalarRequests.InvoiceMarkRedFlushed command) {
+            InvoiceMarkRedFlushedRequestDTO command) {
         return commandKernel.write(invoiceOperator, CommandId.INVOICE_MARK_RED_FLUSHED, key,
                 redFlushFingerprint(command),
                 InvoiceRequest.class,
@@ -275,7 +279,7 @@ public final class InvoiceCases {
                 });
     }
 
-    private static Object redFlushFingerprint(ScalarRequests.InvoiceMarkRedFlushed command) {
+    private static Object redFlushFingerprint(InvoiceMarkRedFlushedRequestDTO command) {
         if (command.actualRedAmountCents() != null)
             return command;
         var legacy = new LinkedHashMap<String, Object>();

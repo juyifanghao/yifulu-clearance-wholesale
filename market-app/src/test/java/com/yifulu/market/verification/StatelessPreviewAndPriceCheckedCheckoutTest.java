@@ -1,5 +1,10 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.cart.CartBatchChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartItemMutationRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
 import static com.yifulu.market.verification.MarketTestWorld.BUYER;
 import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
 import static com.yifulu.market.verification.MarketTestWorld.SELLER;
@@ -11,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
@@ -73,8 +77,8 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
 
             var offer = f.offer(1, 1, 25);
             var lot = f.lot("PIECE", 5);
-            f.cart.batchCart(buyerActor, f.key(), new ScalarRequests.CartBatchChange(
-                    List.of(new ScalarRequests.CartItemMutation(offer.id(), 3, null, true)), null));
+            f.cart.batchCart(buyerActor, f.key(), new CartBatchChangeRequestDTO(
+                    List.of(new CartItemMutationRequestDTO(offer.id(), 3, null, true)), null));
 
             // Drain any setup events so baseline inbox/outbox counts are exact
             f.jobs.dispatch();
@@ -173,7 +177,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             assertEquals(offer.version() + 1, repricedUp.version());
             assertEquals(ListingState.PENDING_REVIEW.name(), repricedUp.state());
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(offer.id(), repricedUp.version(), true, "调价审核通过"));
+                    new ListingReviewRequestDTO(offer.id(), repricedUp.version(), true, "调价审核通过"));
             WholesaleOffer publishedUp = f.get(WholesaleOffer.class, offer.id());
             assertEquals(ListingState.PUBLISHED.name(), publishedUp.state());
 
@@ -214,7 +218,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
                     offer.id(), publishedUp.version(), 1, 1,
                     List.of(new WholesaleOffer.Tier(1, 900), new WholesaleOffer.Tier(50, 850))));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(offer.id(), repricedDown.version(), true, "降价审核通过"));
+                    new ListingReviewRequestDTO(offer.id(), repricedDown.version(), true, "降价审核通过"));
             var staleHigherPlace = new Commands.PlaceOrder(previewCmd.selections(), previewCmd.delivery(), 3900L);
             BusinessException directDownEx = assertThrows(BusinessException.class,
                     () -> f.checkout.place(buyerActor, f.key(), staleHigherPlace));
@@ -246,8 +250,8 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
     void staleExpectedTotalCentsFromCartReturnsPriceChangedAndLeavesCartAndStockUntouched() {
         try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 15);
-            f.cart.batchCart(BUYER, f.key(), new ScalarRequests.CartBatchChange(
-                    List.of(new ScalarRequests.CartItemMutation(offer.id(), 4, null, true)), null));
+            f.cart.batchCart(BUYER, f.key(), new CartBatchChangeRequestDTO(
+                    List.of(new CartItemMutationRequestDTO(offer.id(), 4, null, true)), null));
 
             var cartPreviewCmd = new Commands.Preview(
                     List.of(new Commands.Selection(offer.id(), 4, "")), delivery("SHIP"), null, true);
@@ -258,7 +262,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             WholesaleOffer repriced = f.listings.reprice(SELLER, f.key(), new Commands.Reprice(
                     offer.id(), offer.version(), 1, 1, List.of(new WholesaleOffer.Tier(1, 1150))));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(offer.id(), repriced.version(), true, "进货车调价审核通过"));
+                    new ListingReviewRequestDTO(offer.id(), repriced.version(), true, "进货车调价审核通过"));
 
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromPreview(cartPreviewCmd, quote)));
@@ -283,7 +287,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             assertEquals(1L, offer.version());
 
             Listing suspendedOfferView = f.listings.suspendListing(SELLER, f.key(),
-                    new ScalarRequests.ListingSuspend(offer.id(), "临时盘点"));
+                    new ListingSuspendRequestDTO(offer.id(), "临时盘点"));
             WholesaleOffer suspendedOffer = f.get(WholesaleOffer.class, offer.id());
             assertEquals(ListingState.SUSPENDED.name(), suspendedOffer.state());
             assertEquals("临时盘点", suspendedOffer.reviewReason());
@@ -292,7 +296,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             assertEquals(suspendedOffer.toListing(), f.get(Listing.class, offer.id()));
 
             Listing resubmittedOfferView = f.listings.resubmitListing(SELLER, f.key(),
-                    new ScalarRequests.ListingResubmit(offer.id()));
+                    new ListingResubmitRequestDTO(offer.id()));
             WholesaleOffer resubmittedOffer = f.get(WholesaleOffer.class, offer.id());
             assertEquals(ListingState.PENDING_REVIEW.name(), resubmittedOffer.state());
             assertEquals(3L, resubmittedOffer.version());
@@ -302,7 +306,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             assertEquals(ListingState.PUBLISHED.name(), lot.state());
             assertEquals(1L, lot.version());
             Listing suspendedLotView = f.listings.suspendListing(SELLER, f.key(),
-                    new ScalarRequests.ListingSuspend(lot.id(), "更新清仓图"));
+                    new ListingSuspendRequestDTO(lot.id(), "更新清仓图"));
             ClearanceLot suspendedLot = f.get(ClearanceLot.class, lot.id());
             assertEquals(ListingState.SUSPENDED.name(), suspendedLot.state());
             assertEquals(2L, suspendedLot.version());

@@ -1,11 +1,14 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.AuthorizationCases;
@@ -120,7 +123,7 @@ class MerchantPayeeBackfillTest {
         return h.merchantCases().apply(
                 applicant,
                 "apply_" + UUID.randomUUID(),
-                new ScalarRequests.MerchantApply(legalName, evidenceId, Set.of("GENERAL")));
+                new MerchantApplyRequestDTO(legalName, evidenceId, Set.of("GENERAL")));
     }
 
     private static String payeeKey(SecurityAdapter security, String payeeRef) {
@@ -175,7 +178,7 @@ class MerchantPayeeBackfillTest {
 
             // 暂停首家商家后，其收款户唯一占位仍持续阻止复用
             h.merchantCases().suspendMerchant(
-                    REVIEWER, "sus_" + UUID.randomUUID(), new ScalarRequests.MerchantStatusReason(first.id(), "整改暂停"));
+                    REVIEWER, "sus_" + UUID.randomUUID(), new MerchantStatusReasonRequestDTO(first.id(), "整改暂停"));
             assertConflict(() -> h.merchantCases().reviewMerchant(
                     REVIEWER,
                     "rev_sus_" + UUID.randomUUID(),
@@ -246,7 +249,7 @@ class MerchantPayeeBackfillTest {
             reviewerToken = reviewerReg.token();
 
             assertEquals(200, postCmd(rt, adminLogin.token(), "platform.roles",
-                    new ScalarRequests.RoleChange(reviewerReg.userId(), Set.of("REVIEWER"))).status());
+                    new RoleChangeRequestDTO(reviewerReg.userId(), Set.of("REVIEWER"))).status());
 
             String firstMerchantId = applyViaHttp(rt, codec, applicant1.token(), "首发合规商行");
             MockMvcApiDriver.ApiResponse okRes = postCmd(
@@ -432,7 +435,7 @@ class MerchantPayeeBackfillTest {
     private static String applyViaHttp(RuntimeWiring rt, RecordJsonCodec codec, String token, String legalName) {
         MockMvcApiDriver.ApiResponse evRes = postCmd(
                 rt, token, "evidence.upload",
-                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));
+                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"));
         assertEquals(200, evRes.status(), bodyText(evRes));
         @SuppressWarnings("unchecked")
         Map<String, Object> evBody = (Map<String, Object>) codec.parse(bodyText(evRes));
@@ -441,7 +444,7 @@ class MerchantPayeeBackfillTest {
 
         MockMvcApiDriver.ApiResponse applyRes = postCmd(
                 rt, token, "merchant.apply",
-                new ScalarRequests.MerchantApply(legalName, qualId, Set.of("GENERAL")));
+                new MerchantApplyRequestDTO(legalName, qualId, Set.of("GENERAL")));
         assertEquals(200, applyRes.status(), bodyText(applyRes));
         @SuppressWarnings("unchecked")
         Map<String, Object> applyBody = (Map<String, Object>) codec.parse(bodyText(applyRes));

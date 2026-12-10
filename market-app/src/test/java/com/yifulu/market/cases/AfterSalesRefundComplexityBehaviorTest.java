@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
@@ -102,7 +103,7 @@ class AfterSalesRefundComplexityBehaviorTest {
                     memory, "ord-r1", "as-r1", buyer.userId(), merchantId, line, 1);
             lockOrder.clear();
             AfterSalesCase approved = afterSales.review(
-                    seller, "key-approve-1", new ScalarRequests.AfterSalesReview("as-r1", true, "同意退款"));
+                    seller, "key-approve-1", new AfterSalesReviewRequestDTO("as-r1", true, "同意退款"));
             assertEquals(AfterSalesState.APPROVED, approved.stateEnum());
             assertEquals(List.of("AfterSalesCase:as-r1"), lockOrder);
             assertEquals(AfterSalesCase.ACTION_MERCHANT_APPROVED,
@@ -114,7 +115,7 @@ class AfterSalesRefundComplexityBehaviorTest {
                     memory, "ord-r2", "as-r2", buyer.userId(), merchantId, line, 1);
             lockOrder.clear();
             AfterSalesCase rejected = afterSales.review(
-                    seller, "key-reject-2", new ScalarRequests.AfterSalesReview("as-r2", false, "无质量问题"));
+                    seller, "key-reject-2", new AfterSalesReviewRequestDTO("as-r2", false, "无质量问题"));
             assertEquals(AfterSalesState.REJECTED, rejected.stateEnum());
             assertEquals(List.of("TradeOrder:ord-r2", "AfterSalesCase:as-r2"), lockOrder);
             assertEquals(AfterSalesCase.ACTION_MERCHANT_REJECTED,
@@ -122,10 +123,10 @@ class AfterSalesRefundComplexityBehaviorTest {
             assertEquals(10000L, memory.readOnly(tx -> tx.get(TradeOrder.class, order2.id())).refundBudget().held());
 
             // 买家申诉 -> 平台仲裁驳回进入 CLOSED：严格先锁 TradeOrder 再锁 AfterSalesCase，并立即释放预算
-            afterSales.dispute(buyer, "key-dispute-2", new ScalarRequests.AfterSalesDispute("as-r2", "申请平台仲裁"));
+            afterSales.dispute(buyer, "key-dispute-2", new AfterSalesDisputeRequestDTO("as-r2", "申请平台仲裁"));
             lockOrder.clear();
             String arbKey = "key-arb-reject-2";
-            var arbCmd = new ScalarRequests.AfterSalesReview("as-r2", false, "维持商家意见");
+            var arbCmd = new AfterSalesReviewRequestDTO("as-r2", false, "维持商家意见");
             AfterSalesCase closed = afterSales.review(supportA, arbKey, arbCmd);
             assertEquals(AfterSalesState.CLOSED, closed.stateEnum());
             assertEquals(List.of("TradeOrder:ord-r2", "AfterSalesCase:as-r2"), lockOrder);
@@ -186,7 +187,7 @@ class AfterSalesRefundComplexityBehaviorTest {
             String merchantId) {
         OrderLine line = sampleLine("line-pre", 2, 20000L);
         createPaidOrderWithHeldCase(memory, "ord-pre", "as-pre", "buyer-r1", merchantId, line, 1);
-        var cmd = new ScalarRequests.AfterSalesReview("as-pre", true, "旧版审核");
+        var cmd = new AfterSalesReviewRequestDTO("as-pre", true, "旧版审核");
 
         // v1 APPROVED 无时间线 -> 归属商家审核员，无商家权限的平台客服不得重放
         AfterSalesCase legacyV1 = legacyNoTimelineCase("as-pre", 1L, "buyer-r1", merchantId, "ord-pre", "APPROVED");
@@ -220,7 +221,7 @@ class AfterSalesRefundComplexityBehaviorTest {
             RecordJsonCodec codec,
             Actor actor,
             String key,
-            ScalarRequests.AfterSalesReview cmd,
+            AfterSalesReviewRequestDTO cmd,
             AfterSalesCase snapshot) {
         ReceiptIdentity identity = kernel.receiptIdentity(actor, CommandId.AFTERSALES_REVIEW, key,
                 cmd.fingerprintFields());

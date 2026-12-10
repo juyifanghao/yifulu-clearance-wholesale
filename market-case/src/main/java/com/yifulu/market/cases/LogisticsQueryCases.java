@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
@@ -7,8 +8,6 @@ import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
-
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -118,7 +117,7 @@ public final class LogisticsQueryCases {
                 input.received());
     }
 
-    public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, ScalarRequests.WaybillIssue command) {
+    public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, WaybillIssueRequestDTO command) {
         return issueWaybill(fulfillmentOperator, null, command);
     }
 
@@ -153,7 +152,7 @@ public final class LogisticsQueryCases {
     }
 
     public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, String key,
-            ScalarRequests.WaybillIssue command) {
+            WaybillIssueRequestDTO command) {
         Checks.notNull(command, "WAYBILL_ISSUE");
         var issue = runtime.uow().transact(tx -> {
             authorization.lockActiveUser(tx, fulfillmentOperator);
@@ -215,7 +214,7 @@ public final class LogisticsQueryCases {
     }
 
     private WaybillContext waybillRequest(Repository tx, Actor fulfillmentOperator,
-            ScalarRequests.WaybillIssue command) {
+            WaybillIssueRequestDTO command) {
         String carrierCode = Checks.text(command.carrierCode(), "CARRIER_CODE", 40);
         String supplierId = command.supplierId() == null ? "" : command.supplierId().strip();
         String dispatchId = command.dispatchId() == null ? "" : command.dispatchId().strip();

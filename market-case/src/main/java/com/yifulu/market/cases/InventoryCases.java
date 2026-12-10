@@ -1,6 +1,6 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -37,7 +37,7 @@ public final class InventoryCases {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    public InventoryItem stock(Actor actor, String key, ScalarRequests.StockAdjust command) {
+    public InventoryItem stock(Actor actor, String key, StockAdjustRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.INVENTORY_ADJUST,
