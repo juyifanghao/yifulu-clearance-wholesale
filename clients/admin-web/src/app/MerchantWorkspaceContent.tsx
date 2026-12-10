@@ -1,8 +1,22 @@
-import type { ReactNode } from "react";
-import { EmptyState, QueryErrorBanner } from "../components/ui";
-import { canSeeSection, type AccessContext } from "../domain/accessControl";
+import { Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import { ShopOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Empty, Select, Space, Tag } from "antd";
+import { MerchantResubmitModal } from "../components/MerchantResubmitModal";
+import { ConsoleLayout } from "../components/console/ConsoleLayout";
+import {
+  canReadWorkspaceResource,
+  canSeeSection,
+  type AccessContext,
+} from "../domain/accessControl";
+import { pickPreferredMerchant } from "../domain/merchantEntry";
 import { isOrderPaidActive } from "../domain/orderModel";
 import type { PagedResourceKey } from "../hooks/useWorkspaceDatasets";
+import {
+  MERCHANT_SELLER_TYPE_META,
+  normalizeMerchantSellerType,
+  useMerchantDashboardSummaryQuery,
+  useMerchantQualificationQuery,
+} from "../queries/merchantQueries";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -19,6 +33,7 @@ import type {
   Workspace,
 } from "../types";
 import type { QueryErrorInfo } from "../utils/useRequestEpoch";
+import { createQuickSearchSeed } from "./AppWorkspaceHelpers";
 import {
   ClearanceLotsPage,
   InquiriesPage,
@@ -30,9 +45,24 @@ import {
   PermissionsPage,
   ShippingPage,
   StoreSettingsPage,
-  SupplierShell,
   SuppliersPage,
+  WorkspaceLoadingFallback,
 } from "./workspaceLazyPages";
+
+const MERCHANT_STATE_NOTICE: Readonly<Record<string, string>> = {
+  APPLIED:
+    "您的商家入驻正在等待平台审核，审核通过后店铺与商品即可公开销售。",
+  SUSPENDED: "当前店铺已暂停营业，请联系平台运营恢复。",
+  REJECTED: "商家入驻申请未通过，请核对资料后重新提交。",
+};
+
+function merchantOptionSuffix(state?: string): string {
+  if (!state || state === "ACTIVE") return "";
+  if (state === "SUSPENDED") return "（已暂停）";
+  if (state === "APPLIED") return "（待审核）";
+  if (state === "REJECTED") return "（已驳回）";
+  return "";
+}
 
 export interface MerchantWorkspaceContentProps {
   workspaceScopeKey: string;
@@ -45,7 +75,7 @@ export interface MerchantWorkspaceContentProps {
   userName: string;
   userRoleLabel: string;
   memberMerchantIds: string[];
-  pendingOrderCount: number;
+  pendingOrderCount?: number;
   dashboardWindow: "7d" | "30d";
   products: Product[];
   merchantProducts: Product[];
@@ -83,7 +113,11 @@ export interface MerchantWorkspaceContentProps {
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
-/** 商家店铺工作台视图装配与模块权限守卫组件 */
+/**
+ * 商家店铺工作台视图装配与模块权限守卫组件（ConsoleLayout 千牛橙 #ff5000 主题）：
+ * - 统一承载多店铺切换器、卖家主体标签、入驻驳回重新提审横幅与轻量 `dashboardSummary` 待办角标；
+ * - 核心商品与设置页走 `merchantQueries` TanStack Query 缓存，存量运营页保持 100% 兼容渲染。
+ */
 export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
   const {
     workspaceScopeKey,
@@ -96,7 +130,6 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     userName,
     userRoleLabel,
     memberMerchantIds,
-    pendingOrderCount,
     dashboardWindow,
     products,
     merchantProducts,
@@ -106,7 +139,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     afterSalesList,
     dashboardSummary,
     shopInfo,
-    searchSeed,
+    searchSeed: externalSearchSeed,
     nextCursors,
     loadingMoreKey,
     workspaceLoadError,
@@ -132,43 +165,98 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     onNotify,
   } = props;
 
-  const onNavigate = (next: PlatformSection) => {
-    if (!canSeeSection("merchant", next, access)) {
-      onNotify("当前角色没有该模块的访问权限", "warning");
-      return;
-    }
-    onSectionChange(next);
-  };
+  const [resubmitOpen, setResubmitOpen] = useState(false);
+  const [quickSearchSeed, setQuickSearchSeed] = useState<SearchSeed | null>(null);
+  const searchSeed = quickSearchSeed ?? externalSearchSeed;
 
-  const sectionPermitted = canSeeSection("merchant", section, access);
+  const effectiveSection: PlatformSection =
+    section === "finance" ? "dashboard" : section;
+
+  const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
+  const summaryQuery = useMerchantDashboardSummaryQuery(
+    liveUser?.id,
+    merchantId,
+    dashboardWindow,
+    canReadDashboard,
+  );
+
+  const resolvedSummary = useMemo(() => {
+    if (
+      summaryQuery.data?.scope === "merchant" &&
+      (!summaryQuery.data.merchantId || summaryQuery.data.merchantId === merchantId)
+    ) {
+      return summaryQuery.data;
+    }
+    if (
+      dashboardSummary?.scope === "merchant" &&
+      dashboardSummary.merchantId === merchantId
+    ) {
+      return dashboardSummary;
+    }
+    return null;
+  }, [dashboardSummary, merchantId, summaryQuery.data]);
+
+  const merchantState = currentMerchant?.state;
+  const merchantOwner = Boolean(currentMerchant?.owner);
+  const isRejected = merchantState === "REJECTED";
+  const qualificationQuery = useMerchantQualificationQuery(
+    liveUser?.id,
+    currentMerchant?.id,
+    isRejected && Boolean(currentMerchant?.id),
+  );
+  const rejectionReason = qualificationQuery.data?.reason ?? "";
+
+  const handleQuickSearchSelect = useCallback(
+    (target: PlatformSection, keyword: string) => {
+      setQuickSearchSeed(createQuickSearchSeed(target, keyword));
+    },
+    [],
+  );
+
+  const onNavigate = useCallback(
+    (next: PlatformSection) => {
+      if (!canSeeSection("merchant", next, access)) {
+        onNotify("当前角色没有该模块的访问权限", "warning");
+        return;
+      }
+      onSectionChange(next);
+    },
+    [access, onNotify, onSectionChange],
+  );
+
+  const sectionPermitted = canSeeSection("merchant", effectiveSection, access);
 
   let page: ReactNode;
   if (!sectionPermitted) {
     page = (
-      <div className="list-page">
-        <div className="table-card">
-          <EmptyState
-            title="暂无该模块访问权限"
-            desc="当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。"
-          />
-        </div>
-      </div>
+      <Card className="border-line shadow-card">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={
+            <div className="space-y-1 py-2">
+              <div className="text-console font-semibold text-ink-primary">
+                暂无该模块访问权限
+              </div>
+              <div className="text-dense text-ink-muted">
+                当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。
+              </div>
+            </div>
+          }
+        />
+      </Card>
     );
-  } else if (section === "dashboard") {
+  } else if (effectiveSection === "dashboard") {
     page = renderDashboardPage ? (
       renderDashboardPage(onNavigate)
     ) : (
       <MerchantDashboardPage
+        liveUserId={liveUser?.id}
+        merchantId={merchantId}
         products={merchantProducts}
         orders={orderList}
         quotes={quoteList}
         afterSales={afterSalesList}
-        summary={
-          dashboardSummary?.scope === "merchant" &&
-          dashboardSummary.merchantId === merchantId
-            ? dashboardSummary
-            : null
-        }
+        summary={resolvedSummary}
         access={access}
         userName={userName}
         merchantName={merchantName}
@@ -181,7 +269,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNavigate={onNavigate}
       />
     );
-  } else if (section === "merchants") {
+  } else if (effectiveSection === "merchants") {
     page = (
       <MerchantsPage
         merchants={enrichedMerchants}
@@ -196,9 +284,10 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "clearance") {
+  } else if (effectiveSection === "clearance") {
     page = (
       <ClearanceLotsPage
+        liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         merchantState={currentMerchant?.state}
         products={merchantProducts}
@@ -207,9 +296,10 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "wholesale" || section === "products") {
+  } else if (effectiveSection === "wholesale" || effectiveSection === "products") {
     page = (
       <OffersPage
+        liveUserId={liveUser?.id}
         products={merchantProducts}
         merchantId={currentMerchant?.id}
         merchantName={merchantName}
@@ -221,7 +311,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "orders") {
+  } else if (effectiveSection === "orders") {
     page = (
       <ShippingPage
         orders={orderList.filter(isOrderPaidActive)}
@@ -232,7 +322,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "quotes") {
+  } else if (effectiveSection === "quotes") {
     page = (
       <InquiriesPage
         quotes={quoteList}
@@ -243,7 +333,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "inventory") {
+  } else if (effectiveSection === "inventory") {
     page = (
       <InventoryPage
         products={merchantProducts}
@@ -256,7 +346,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "suppliers") {
+  } else if (effectiveSection === "suppliers") {
     page = (
       <SuppliersPage
         merchantId={currentMerchant?.id}
@@ -264,7 +354,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "aftersales") {
+  } else if (effectiveSection === "aftersales") {
     page = (
       <MerchantAfterSalesPage
         merchantId={currentMerchant?.id}
@@ -273,7 +363,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         onNotify={onNotify}
       />
     );
-  } else if (section === "permissions") {
+  } else if (effectiveSection === "permissions") {
     page = (
       <PermissionsPage
         access={access}
@@ -300,35 +390,136 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
   }
 
   const multiMerchants = liveUser?.merchants ?? [];
-  return (
-    <SupplierShell
-      section={section === "finance" ? "dashboard" : section}
-      access={access}
-      merchantName={merchantName}
-      merchantState={currentMerchant?.state}
-      merchantOwner={Boolean(currentMerchant?.owner)}
-      sellerType={currentMerchant?.sellerType}
-      merchants={multiMerchants}
-      selectedMerchantId={currentMerchant?.id}
-      onSelectMerchant={onSelectMerchant}
-      onMerchantResubmitted={onMerchantResubmitted}
-      onNotify={onNotify}
-      userName={userName}
-      userRoleLabel={userRoleLabel}
-      pendingOrderCount={pendingOrderCount}
-      products={merchantProducts}
-      orders={orderList}
-      availableWorkspaces={availableWorkspaces}
-      onWorkspaceChange={onWorkspaceChange}
-      onSectionChange={onSectionChange}
-      onLogout={onLogout}
+  const showMerchantSwitcher = multiMerchants.length > 1;
+  const activeMerchantValue =
+    currentMerchant?.id ?? pickPreferredMerchant(multiMerchants)?.id ?? "";
+
+  const sellerBadge = currentMerchant?.sellerType
+    ? MERCHANT_SELLER_TYPE_META[
+        normalizeMerchantSellerType(currentMerchant.sellerType)
+      ]
+    : undefined;
+
+  const stateNotice =
+    merchantState && merchantState !== "ACTIVE"
+      ? (MERCHANT_STATE_NOTICE[merchantState] ?? "当前店铺状态待核实")
+      : "";
+
+  const siderExtra = showMerchantSwitcher ? (
+    <Select
+      value={activeMerchantValue}
+      onChange={onSelectMerchant}
+      aria-label="切换当前经营店铺"
+      className="w-full"
+      suffixIcon={<ShopOutlined />}
+      options={multiMerchants.map((shop) => ({
+        value: shop.id,
+        label: `${shop.name}${merchantOptionSuffix(shop.state)}`,
+      }))}
+    />
+  ) : undefined;
+
+  const headerExtra = sellerBadge ? (
+    <Tag
+      color={sellerBadge.color}
+      variant="filled"
+      className="m-0 font-medium"
+      title="卖家类型"
     >
-      <QueryErrorBanner
-        error={workspaceLoadError}
-        title="店铺工作台数据加载异常"
-        onRetry={onRetryLoad}
-      />
-      <div key={workspaceScopeKey}>{page}</div>
-    </SupplierShell>
+      {sellerBadge.label}
+    </Tag>
+  ) : undefined;
+
+  const bannerNode =
+    stateNotice || workspaceLoadError ? (
+      <Space orientation="vertical" size={8} className="w-full">
+        {stateNotice && (
+          <Alert
+            type={
+              isRejected || merchantState === "SUSPENDED" ? "error" : "warning"
+            }
+            showIcon
+            title={stateNotice}
+            description={
+              isRejected && (rejectionReason || !merchantOwner) ? (
+                <div className="space-y-1 text-dense">
+                  {rejectionReason && <div>审核意见：{rejectionReason}</div>}
+                  {!merchantOwner && (
+                    <div>请联系店铺主账号修改并重新提交资料</div>
+                  )}
+                </div>
+              ) : undefined
+            }
+            action={
+              isRejected && merchantOwner && currentMerchant?.id ? (
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => setResubmitOpen(true)}
+                >
+                  修改并重新提交资料
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+        {workspaceLoadError && (
+          <Alert
+            type="warning"
+            showIcon
+            title="店铺工作台数据加载异常"
+            description={workspaceLoadError.message}
+            action={
+              <Button size="small" onClick={onRetryLoad}>
+                重新加载
+              </Button>
+            }
+          />
+        )}
+      </Space>
+    ) : undefined;
+
+  return (
+    <>
+      <ConsoleLayout
+        surface="merchant"
+        section={effectiveSection}
+        access={access}
+        merchantName={merchantName}
+        userName={merchantName || userName}
+        userRoleLabel={userRoleLabel}
+        dashboardSummary={resolvedSummary}
+        products={merchantProducts}
+        orders={orderList}
+        availableWorkspaces={availableWorkspaces}
+        onWorkspaceChange={onWorkspaceChange}
+        onSectionChange={(next) => {
+          if (next !== "finance") onSectionChange(next);
+        }}
+        onQuickSearchSelect={handleQuickSearchSelect}
+        onLogout={onLogout}
+        siderExtra={siderExtra}
+        headerExtra={headerExtra}
+        banner={bannerNode}
+      >
+        <div key={workspaceScopeKey}>
+          <Suspense fallback={<WorkspaceLoadingFallback />}>{page}</Suspense>
+        </div>
+      </ConsoleLayout>
+
+      {isRejected && merchantOwner && currentMerchant?.id && (
+        <MerchantResubmitModal
+          open={resubmitOpen}
+          merchantId={currentMerchant.id}
+          merchantName={merchantName}
+          onClose={() => setResubmitOpen(false)}
+          onApplied={(updatedUser) => {
+            setResubmitOpen(false);
+            onMerchantResubmitted?.(updatedUser);
+          }}
+          onNotify={onNotify}
+        />
+      )}
+    </>
   );
 }

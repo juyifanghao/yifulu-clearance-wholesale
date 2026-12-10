@@ -1,3 +1,4 @@
+import { formatDateTimeInput } from "../../../domain/dateTime";
 import {
   centsToYuanInput,
   parseOptionalYuanToCents,
@@ -8,12 +9,10 @@ import type {
   DeliveryMethod,
   FulfillmentMode,
 } from "../../../generated/contracts";
+import type { MerchantClearanceLotRecord } from "../../../queries/merchantQueries";
 import type { SupplierItem } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import type { ClearanceLotRecord } from "../api/merchantClearanceApi";
-import { formatDateTimeInput } from "../shared";
 import { STANDARD_OWNERSHIP_DECLARATION } from "./clearanceHelpers";
-import { promotePrimaryGalleryImage } from "./clearanceCreateModel";
 
 export interface ClearanceReviseInitialInputs {
   priceYuan: string;
@@ -41,22 +40,8 @@ export interface ClearanceReviseFormState {
   images: GalleryImageItem[];
 }
 
-export type ClearanceReviseFormAction =
-  | { type: "SET_FIELD"; patch: Partial<ClearanceReviseFormState> }
-  | {
-      type: "SET_FULFILLMENT_MODE";
-      mode: FulfillmentMode;
-      suppliers: SupplierItem[];
-    }
-  | { type: "TOGGLE_DELIVERY"; method: DeliveryMethod }
-  | { type: "APPLY_EXPIRY_PRESET"; days: number }
-  | { type: "SET_EXPIRES_AT"; value: string }
-  | { type: "APPEND_IMAGES"; items: GalleryImageItem[] }
-  | { type: "SET_PRIMARY_IMAGE"; id: string }
-  | { type: "REMOVE_IMAGE"; id: string };
-
 export function deriveReviseInitialInputs(
-  lot: ClearanceLotRecord,
+  lot: MerchantClearanceLotRecord,
 ): ClearanceReviseInitialInputs {
   return {
     priceYuan: centsToYuanInput(lot.unitOrLotPriceCents),
@@ -69,8 +54,8 @@ export function deriveReviseInitialInputs(
 }
 
 export function createInitialClearanceReviseState(
-  lot: ClearanceLotRecord,
-  suppliers: SupplierItem[],
+  lot: MerchantClearanceLotRecord,
+  suppliers: readonly SupplierItem[],
   initial: ClearanceReviseInitialInputs,
 ): ClearanceReviseFormState {
   const parsedExpiry = new Date(lot.expiresAt);
@@ -107,87 +92,9 @@ export function createInitialClearanceReviseState(
   };
 }
 
-export function clearanceReviseFormReducer(
-  state: ClearanceReviseFormState,
-  action: ClearanceReviseFormAction,
-): ClearanceReviseFormState {
-  switch (action.type) {
-    case "SET_FIELD":
-      return { ...state, ...action.patch };
-    case "SET_FULFILLMENT_MODE": {
-      if (action.mode !== "SUPPLIER_DROPSHIP") {
-        return { ...state, fulfillmentMode: action.mode };
-      }
-      const nextSupplierId =
-        state.supplierId ||
-        action.suppliers.find((s) => s.state === "ACTIVE")?.id ||
-        "";
-      return {
-        ...state,
-        fulfillmentMode: action.mode,
-        deliveryMethods: new Set<DeliveryMethod>(["SHIP"]),
-        supplierId: nextSupplierId,
-      };
-    }
-    case "TOGGLE_DELIVERY": {
-      const next = new Set(state.deliveryMethods);
-      if (next.has(action.method)) next.delete(action.method);
-      else next.add(action.method);
-      return { ...state, deliveryMethods: next };
-    }
-    case "APPLY_EXPIRY_PRESET":
-      return {
-        ...state,
-        selectedExpiryDays: action.days,
-        expiresAt: formatDateTimeInput(
-          new Date(Date.now() + action.days * 86400_000),
-        ),
-      };
-    case "SET_EXPIRES_AT":
-      return { ...state, selectedExpiryDays: null, expiresAt: action.value };
-    case "APPEND_IMAGES":
-      return { ...state, images: [...state.images, ...action.items] };
-    case "SET_PRIMARY_IMAGE":
-      return {
-        ...state,
-        images: promotePrimaryGalleryImage(state.images, action.id),
-      };
-    case "REMOVE_IMAGE":
-      return {
-        ...state,
-        images: state.images.filter((item) => item.id !== action.id),
-      };
-  }
-}
-
-export function isClearanceReviseDirty(
-  form: ClearanceReviseFormState,
-  lot: ClearanceLotRecord,
-  canEditFields: boolean,
-  initial: ClearanceReviseInitialInputs,
-): boolean {
-  return (
-    canEditFields &&
-    (form.title !== lot.title ||
-      form.priceYuan !== initial.priceYuan ||
-      form.negotiable !== lot.negotiable ||
-      form.condition !== lot.disclosure.condition ||
-      form.defects !== lot.disclosure.defects ||
-      form.sourceLocation !== lot.disclosure.publicLocation ||
-      form.warrantyTerms !== lot.disclosure.afterSalesTerms ||
-      form.handoverTerms !== lot.disclosure.handoverTerms ||
-      form.fulfillmentMode !== lot.fulfillmentMode ||
-      form.supplierSkuCode !== lot.supplierSkuCode ||
-      form.supplierCostYuan !== initial.costYuan ||
-      form.deliveryFeeYuan !== initial.feeYuan ||
-      form.selectedExpiryDays !== null ||
-      form.images.map((i) => i.id).join(",") !== lot.disclosure.images.join(","))
-  );
-}
-
 export function validateClearanceReviseForm(args: {
   form: ClearanceReviseFormState;
-  lot: ClearanceLotRecord;
+  lot: MerchantClearanceLotRecord;
 }):
   | { ok: true; payload: CommandPayloads["clearance.revise"] }
   | { ok: false; error: string } {

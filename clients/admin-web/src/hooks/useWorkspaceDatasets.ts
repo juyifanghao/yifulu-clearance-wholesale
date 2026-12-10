@@ -77,6 +77,7 @@ export function useWorkspaceDatasets({
     abortInFlightMutations();
     void queryClient.cancelQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
     void queryClient.cancelQueries({ queryKey: queryKeys.platform.all() });
+    void queryClient.cancelQueries({ queryKey: queryKeys.merchant.all() });
     void queryClient.cancelQueries({ queryKey: queryKeys.supplier.all() });
     if (!isWorkspaceEnabled) return;
     if (queryClient.getQueryData(datasetsQueryKey) === undefined) {
@@ -92,9 +93,11 @@ export function useWorkspaceDatasets({
     setLoadingMoreKey(null);
     void queryClient.cancelQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
     void queryClient.cancelQueries({ queryKey: queryKeys.platform.all() });
+    void queryClient.cancelQueries({ queryKey: queryKeys.merchant.all() });
     void queryClient.cancelQueries({ queryKey: queryKeys.supplier.all() });
     queryClient.removeQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
     queryClient.removeQueries({ queryKey: queryKeys.platform.all() });
+    queryClient.removeQueries({ queryKey: queryKeys.merchant.all() });
     queryClient.removeQueries({ queryKey: queryKeys.supplier.all() });
   }, [abortInFlightMutations, queryClient]);
 

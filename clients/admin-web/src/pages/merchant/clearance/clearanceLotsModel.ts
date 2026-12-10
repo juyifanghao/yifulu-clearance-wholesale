@@ -1,5 +1,5 @@
 import type { ClearanceLotEffectiveState } from "../../../domain/clearanceValidity";
-import type { ClearanceLotRecord } from "../api/merchantClearanceApi";
+import type { MerchantClearanceLotRecord as ClearanceLotRecord } from "../../../queries/merchantQueries";
 import { effectiveLotState, type LotTab } from "./clearanceHelpers";
 
 export type ClearanceSaleModeFilter = "ALL" | "PIECE" | "TAKE_ALL";

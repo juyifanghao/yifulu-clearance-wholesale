@@ -1,33 +1,75 @@
-import { useEffect, useReducer, useRef, useState } from "react";
-import { Icon } from "../../../components/ui";
-import type { SupplierItem } from "../../../types";
-import { FulfillmentModeFields } from "../FulfillmentModeFields";
-import { formatMerchantError } from "../merchantApi";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  reviseClearanceLot,
-  type ClearanceLotRecord,
-} from "../api/merchantClearanceApi";
-import { suspendMerchantListing } from "../api/merchantListingApi";
-import { SupplierDrawer } from "../shared";
-import { effectiveLotState, statusLabel } from "./clearanceHelpers";
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Col,
+  Drawer,
+  Form,
+  Input,
+  InputNumber,
+  Row,
+  Space,
+  Statistic,
+  Tag,
+} from "antd";
+import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
+import { CopyId } from "../../../components/primitives";
+import { formatDateTimeInput } from "../../../domain/dateTime";
+import type { DeliveryMethod, FulfillmentMode } from "../../../generated/contracts";
+import {
+  formatMerchantClientError,
+  useReviseClearanceLotMutation,
+  type MerchantClearanceLotRecord,
+} from "../../../queries/merchantQueries";
+import type { SupplierItem } from "../../../types";
+import { formatCategory } from "../../../utils/format";
+import { FulfillmentModeFields } from "../FulfillmentModeFields";
+import {
+  ProductGalleryUploader,
+  type GalleryImageItem,
+} from "../ProductGalleryUploader";
 import {
   createClearanceBlobRegistry,
   uploadClearanceGalleryFiles,
   type ClearanceBlobRegistry,
 } from "./clearanceBlobGuard";
+import { promotePrimaryGalleryImage } from "./clearanceCreateModel";
 import {
-  clearanceReviseFormReducer,
+  CONDITION_OPTIONS,
+  EXPIRY_DAY_PILLS,
+  effectiveLotState,
+  lotVisualProduct,
+  statusLabel,
+} from "./clearanceHelpers";
+import {
   createInitialClearanceReviseState,
   deriveReviseInitialInputs,
-  isClearanceReviseDirty,
   validateClearanceReviseForm,
+  type ClearanceReviseFormState,
 } from "./clearanceReviseModel";
-import {
-  ClearanceReviseFieldsSection,
-  ClearanceReviseSummarySection,
-} from "./ClearanceReviseSections";
+
+interface ClearanceReviseAntdValues {
+  title: string;
+  priceYuan: string;
+  negotiable: boolean;
+  condition: string;
+  defects: string;
+  sourceLocation: string;
+  warrantyTerms: string;
+  handoverTerms: string;
+  fulfillmentMode: FulfillmentMode;
+  supplierId: string;
+  supplierSkuCode: string;
+  supplierCostYuan: string;
+  deliveryMethods: DeliveryMethod[];
+  deliveryFeeYuan: string;
+  expiresAt: string;
+}
 
 export function ClearanceReviseDrawer({
+  liveUserId,
   lot,
   suppliers,
   canEdit,
@@ -37,7 +79,8 @@ export function ClearanceReviseDrawer({
   onRestock,
   onRevised,
 }: {
-  lot: ClearanceLotRecord;
+  liveUserId?: string;
+  lot: MerchantClearanceLotRecord;
   suppliers: SupplierItem[];
   canEdit: boolean;
   canReadInventory: boolean;
@@ -46,20 +89,34 @@ export function ClearanceReviseDrawer({
   onRestock?: (quantity: number, reason: string) => Promise<void>;
   onRevised: (autoSuspended: boolean) => Promise<void>;
 }) {
-  const initialInputs = deriveReviseInitialInputs(lot);
-  const [form, dispatch] = useReducer(
-    clearanceReviseFormReducer,
-    undefined,
+  const initialInputs = useMemo(() => deriveReviseInitialInputs(lot), [lot]);
+  const initialState = useMemo(
     () => createInitialClearanceReviseState(lot, suppliers, initialInputs),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
+
+  const [formInstance] = Form.useForm<ClearanceReviseAntdValues>();
+  const [images, setImages] = useState<GalleryImageItem[]>(
+    () => initialState.images,
+  );
+  const [selectedExpiryDays, setSelectedExpiryDays] = useState<number | null>(
+    null,
+  );
+  const [restockQuantity, setRestockQuantity] = useState<number | null>(1);
+  const [restockReason, setRestockReason] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState("");
 
   const mountedRef = useRef(true);
   const uploadingRef = useRef(false);
-  const busyRef = useRef(false);
   const blobRegistryRef = useRef<ClearanceBlobRegistry | null>(null);
+
+  const reviseMutation = useReviseClearanceLotMutation(
+    liveUserId,
+    lot.merchantId,
+  );
 
   const getBlobRegistry = (): ClearanceBlobRegistry => {
     if (!blobRegistryRef.current) {
@@ -84,12 +141,27 @@ export function ClearanceReviseDrawer({
   const canEditFields = canEdit && !isSoldTakeAll && !hasReserved;
   const notExpired =
     !lot.expiresAt || new Date(lot.expiresAt).getTime() > Date.now();
+  const restockQuota = lot.refundRestockQuota ?? 0;
 
-  const dirty = isClearanceReviseDirty(form, lot, canEditFields, initialInputs);
+  const watchedCondition =
+    Form.useWatch("condition", formInstance) ?? initialState.condition;
+  const watchedFulfillmentMode =
+    Form.useWatch("fulfillmentMode", formInstance) ??
+    initialState.fulfillmentMode;
+  const watchedSupplierId =
+    Form.useWatch("supplierId", formInstance) ?? initialState.supplierId;
+  const watchedSupplierSkuCode =
+    Form.useWatch("supplierSkuCode", formInstance) ??
+    initialState.supplierSkuCode;
+  const watchedSupplierCostYuan =
+    Form.useWatch("supplierCostYuan", formInstance) ??
+    initialState.supplierCostYuan;
+
+  const isBusy = reviseMutation.isPending || uploading || actionBusy;
 
   const addFiles = async (files: File[]) => {
-    if (uploadingRef.current || busyRef.current) return;
-    if (form.images.length + files.length > 8) {
+    if (uploadingRef.current || isBusy) return;
+    if (images.length + files.length > 8) {
       setError("最多保留 8 张实拍图片");
       return;
     }
@@ -102,10 +174,10 @@ export function ClearanceReviseDrawer({
         registry: getBlobRegistry(),
       });
       if (!added || !mountedRef.current) return;
-      dispatch({ type: "APPEND_IMAGES", items: added });
+      setImages((prev) => [...prev, ...added]);
     } catch (cause) {
       if (mountedRef.current) {
-        setError(formatMerchantError(cause, "图片上传失败"));
+        setError(formatMerchantClientError(cause, "图片上传失败"));
       }
     } finally {
       uploadingRef.current = false;
@@ -116,186 +188,538 @@ export function ClearanceReviseDrawer({
   };
 
   const removeImage = (id: string) => {
-    const target = form.images.find((item) => item.id === id);
+    const target = images.find((item) => item.id === id);
     getBlobRegistry().revoke(target?.previewUrl);
-    dispatch({ type: "REMOVE_IMAGE", id });
+    setImages((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const runRestock = onRestock
-    ? async (quantity: number, reason: string) => {
-        if (busyRef.current || uploadingRef.current) return;
-        busyRef.current = true;
-        setBusy(true);
-        try {
-          await onRestock(quantity, reason);
-        } catch (cause) {
-          if (mountedRef.current) {
-            setError(formatMerchantError(cause, "返仓登记失败"));
-          }
-        } finally {
-          busyRef.current = false;
-          if (mountedRef.current) {
-            setBusy(false);
-          }
-        }
+  const runRestock = async () => {
+    if (!onRestock || isBusy) return;
+    const qty = Number(restockQuantity);
+    if (
+      !restockReason.trim() ||
+      !Number.isInteger(qty) ||
+      qty < 1 ||
+      qty > restockQuota
+    ) {
+      return;
+    }
+    setActionBusy(true);
+    setError("");
+    try {
+      await onRestock(qty, restockReason.trim());
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(formatMerchantClientError(cause, "返仓登记失败"));
       }
-    : undefined;
+    } finally {
+      if (mountedRef.current) setActionBusy(false);
+    }
+  };
 
   const handleResubmit = async () => {
-    if (busyRef.current || uploadingRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
+    if (isBusy) return;
+    setActionBusy(true);
+    setError("");
     try {
       await onResubmit();
     } catch (cause) {
       if (mountedRef.current) {
-        setError(formatMerchantError(cause, "重新提审失败"));
+        setError(formatMerchantClientError(cause, "重新提审失败"));
       }
     } finally {
-      busyRef.current = false;
-      if (mountedRef.current) {
-        setBusy(false);
-      }
+      if (mountedRef.current) setActionBusy(false);
     }
   };
 
   const submitRevise = async () => {
-    if (!canEditFields || busyRef.current || uploadingRef.current) return;
-    const validated = validateClearanceReviseForm({ form, lot });
+    if (!canEditFields || isBusy) return;
+    const vals = formInstance.getFieldsValue(true) as Partial<ClearanceReviseAntdValues>;
+    const fm = vals.fulfillmentMode ?? initialState.fulfillmentMode;
+    const rawMethods = vals.deliveryMethods ?? Array.from(initialState.deliveryMethods);
+    const assembled: ClearanceReviseFormState = {
+      title: vals.title ?? initialState.title,
+      priceYuan: String(vals.priceYuan ?? initialState.priceYuan),
+      negotiable: Boolean(vals.negotiable),
+      condition: vals.condition ?? initialState.condition,
+      defects: vals.defects ?? initialState.defects,
+      sourceLocation: vals.sourceLocation ?? initialState.sourceLocation,
+      warrantyTerms: vals.warrantyTerms ?? initialState.warrantyTerms,
+      handoverTerms: vals.handoverTerms ?? initialState.handoverTerms,
+      fulfillmentMode: fm,
+      supplierId: vals.supplierId ?? "",
+      supplierSkuCode: vals.supplierSkuCode ?? "",
+      supplierCostYuan: vals.supplierCostYuan ?? "",
+      deliveryMethods:
+        fm === "SUPPLIER_DROPSHIP"
+          ? new Set(["SHIP"])
+          : new Set(
+              rawMethods.filter(
+                (m): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
+              ),
+            ),
+      deliveryFeeYuan: String(vals.deliveryFeeYuan ?? initialState.deliveryFeeYuan),
+      selectedExpiryDays,
+      expiresAt: vals.expiresAt ?? initialState.expiresAt,
+      images,
+    };
+
+    const validated = validateClearanceReviseForm({ form: assembled, lot });
     if (!validated.ok) {
       setError(validated.error);
       return;
     }
-    busyRef.current = true;
+
     setError("");
-    setBusy(true);
     try {
-      if (isPublished) {
-        await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
-        if (!mountedRef.current) return;
-      }
-      await reviseClearanceLot(validated.payload);
-      if (!mountedRef.current) return;
-      getBlobRegistry().handoffToCache(form.images);
+      const outcome = await reviseMutation.submitAsync({
+        autoSuspendListingId: isPublished ? lot.listingId : undefined,
+        payload: validated.payload,
+      });
+      if (!outcome.executed || !mountedRef.current) return;
+      getBlobRegistry().handoffToCache(images);
       await onRevised(isPublished);
     } catch (cause) {
       if (mountedRef.current) {
-        setError(formatMerchantError(cause, "修订清仓批次失败"));
-      }
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) {
-        setBusy(false);
+        setError(formatMerchantClientError(cause, "修订清仓批次失败"));
       }
     }
   };
 
   return (
-    <SupplierDrawer
-      title="编辑清仓批次"
-      subtitle={`${statusLabel(effectiveLotState(lot))} · ${
+    <Drawer
+      open
+      size="large"
+      title={`编辑清仓批次 · ${statusLabel(effectiveLotState(lot))} · ${
         lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"
       }`}
-      dirty={dirty}
-      busy={busy || uploading}
-      onClose={onClose}
-      className="quote-editor-drawer clearance-drawer"
+      onClose={() => !isBusy && onClose()}
+      footer={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button disabled={isBusy} onClick={onClose}>
+            关闭
+          </Button>
+          {(lot.listingState === "SUSPENDED" ||
+            lot.listingState === "REJECTED") &&
+            canEdit && (
+              <Button
+                disabled={isBusy}
+                loading={actionBusy}
+                onClick={() => void handleResubmit()}
+              >
+                直接重新提审
+              </Button>
+            )}
+          {canEditFields && (
+            <Button
+              type="primary"
+              disabled={uploading || actionBusy}
+              loading={reviseMutation.isPending}
+              onClick={() => void submitRevise()}
+            >
+              {isPublished ? "下架并保存修改" : "保存修订并重新送审"}
+            </Button>
+          )}
+        </div>
+      }
     >
-      <div className="quote-editor-scroll">
-        <ClearanceReviseSummarySection
-          lot={lot}
-          showStock={showStock}
-          canReadInventory={canReadInventory}
-          isPublished={isPublished}
-          canEditFields={canEditFields}
-          hasReserved={hasReserved}
-          isSoldTakeAll={isSoldTakeAll}
-          busy={busy || uploading}
-          onRunRestock={runRestock}
-        />
-
-        <div className="quote-editor-section">
-          <FulfillmentModeFields
-            mode={form.fulfillmentMode}
-            supplierId={form.supplierId}
-            supplierSkuCode={form.supplierSkuCode}
-            supplierCostYuan={form.supplierCostYuan}
-            suppliers={suppliers}
-            disabled={!canEditFields}
-            onModeChange={(nextMode) =>
-              dispatch({
-                type: "SET_FULFILLMENT_MODE",
-                mode: nextMode,
-                suppliers,
-              })
-            }
-            onSupplierIdChange={(supplierId) =>
-              dispatch({ type: "SET_FIELD", patch: { supplierId } })
-            }
-            onSupplierSkuCodeChange={(supplierSkuCode) =>
-              dispatch({ type: "SET_FIELD", patch: { supplierSkuCode } })
-            }
-            onSupplierCostYuanChange={(supplierCostYuan) =>
-              dispatch({ type: "SET_FIELD", patch: { supplierCostYuan } })
-            }
-          />
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas-subtle p-3">
+          <MerchantProductVisual product={lotVisualProduct(lot)} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="truncate text-console font-semibold text-ink-primary">
+              {lot.title}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+              <CopyId id={lot.lotId} />
+              <span>·</span>
+              <span>{formatCategory(lot.category)}</span>
+            </div>
+          </div>
         </div>
 
-        <ClearanceReviseFieldsSection
-          lot={lot}
-          form={form}
-          canEditFields={canEditFields}
-          isPublished={isPublished}
-          notExpired={notExpired}
-          uploading={uploading}
-          onAddFiles={addFiles}
-          onRemoveImage={removeImage}
-          dispatch={dispatch}
-        />
+        <Row gutter={[10, 10]}>
+          <Col span={6}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">当前可售</span>}
+                value={showStock ? Math.max(0, lot.onHand - lot.reserved) : "—"}
+              />
+            </Card>
+          </Col>
+          <Col span={6}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">锁定待发</span>}
+                value={showStock ? lot.reserved : "—"}
+              />
+            </Card>
+          </Col>
+          <Col span={6}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">已售出</span>}
+                value={showStock ? lot.sold : "—"}
+              />
+            </Card>
+          </Col>
+          <Col span={6}>
+            <Card size="small" className="border-line bg-canvas-subtle">
+              <Statistic
+                title={<span className="text-caption text-ink-muted">实物总数</span>}
+                value={showStock ? lot.onHand : "—"}
+              />
+            </Card>
+          </Col>
+        </Row>
 
-        {error && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            {error}
+        {showStock && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-dense text-ink-secondary">
+            <span>退款可返仓额度：{restockQuota}</span>
+            {Boolean(lot.frozenLegacyRestockQuota) && (
+              <span>待运营逐件核实的旧额度：{lot.frozenLegacyRestockQuota}</span>
+            )}
           </div>
         )}
-      </div>
-      <div className="supplier-drawer-footer">
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={busy || uploading}
-          onClick={onClose}
-        >
-          关闭
-        </button>
-        {(lot.listingState === "SUSPENDED" ||
-          lot.listingState === "REJECTED") &&
-          canEdit && (
-            <button
-              type="button"
-              className="supplier-outline-button"
-              disabled={busy || uploading}
-              onClick={() => void handleResubmit()}
-            >
-              直接重新提审
-            </button>
-          )}
-        {canEditFields && (
-          <button
-            type="button"
-            className="supplier-primary-button"
-            disabled={busy || uploading}
-            onClick={() => void submitRevise()}
+
+        {showStock && onRestock && restockQuota > 0 && (
+          <Card
+            size="small"
+            title="退款实物返仓登记"
+            className="border-brand-merchant-border bg-brand-merchant-soft"
           >
-            {busy
-              ? "提交中…"
-              : isPublished
-                ? "下架并保存修改"
-                : "保存修订并重新送审"}
-          </button>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <div className="mb-1 text-caption font-medium text-ink-secondary">
+                  核实返仓数量
+                </div>
+                <InputNumber
+                  min={1}
+                  max={restockQuota}
+                  precision={0}
+                  value={restockQuantity}
+                  onChange={(val) => setRestockQuantity(val)}
+                  className="w-full"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <div className="mb-1 text-caption font-medium text-ink-secondary">
+                  返仓原因
+                </div>
+                <div className="flex gap-2">
+                  <Input
+                    value={restockReason}
+                    onChange={(e) => setRestockReason(e.target.value)}
+                    placeholder="填写仓库验收返仓说明"
+                  />
+                  <Button
+                    type="primary"
+                    loading={actionBusy}
+                    disabled={
+                      isBusy ||
+                      !restockReason.trim() ||
+                      restockQuantity == null ||
+                      !Number.isInteger(restockQuantity) ||
+                      restockQuantity < 1 ||
+                      restockQuantity > restockQuota
+                    }
+                    onClick={() => void runRestock()}
+                  >
+                    确认实物返仓
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Card>
         )}
+
+        {!canReadInventory && (
+          <Alert
+            type="info"
+            showIcon
+            title="当前岗位无库存查看权限，库存数量不予展示。"
+          />
+        )}
+        {isPublished && canEditFields && (
+          <Alert
+            type="info"
+            showIcon
+            title="保存修改将自动下架并重新送审。"
+          />
+        )}
+        {(hasReserved || isSoldTakeAll) && (
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              hasReserved
+                ? "当前存在未发完订单锁定库存，暂不可修改批次内容"
+                : "整批打包批次已售出，不可修改"
+            }
+          />
+        )}
+        {lot.reviewReason && (
+          <Alert
+            type={
+              lot.listingState === "REJECTED" ||
+              lot.listingState === "SUSPENDED"
+                ? "warning"
+                : "info"
+            }
+            showIcon
+            title={`审核说明：${lot.reviewReason}`}
+          />
+        )}
+
+        <Card
+          size="small"
+          title="包含物品明细"
+          className="border-line shadow-2xs"
+        >
+          <div className="space-y-1.5">
+            {lot.assets.map((asset) => (
+              <div
+                key={asset.assetRef}
+                className="flex items-center justify-between rounded border border-line bg-canvas-subtle px-3 py-1.5 text-console"
+              >
+                <span className="font-medium text-ink-primary">
+                  {asset.name}
+                </span>
+                <strong className="text-ink-secondary">
+                  {asset.quantity} {asset.unit}
+                </strong>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Form<ClearanceReviseAntdValues>
+          form={formInstance}
+          layout="vertical"
+          initialValues={{
+            title: initialState.title,
+            priceYuan: initialState.priceYuan,
+            negotiable: initialState.negotiable,
+            condition: initialState.condition,
+            defects: initialState.defects,
+            sourceLocation: initialState.sourceLocation,
+            warrantyTerms: initialState.warrantyTerms,
+            handoverTerms: initialState.handoverTerms,
+            fulfillmentMode: initialState.fulfillmentMode,
+            supplierId: initialState.supplierId,
+            supplierSkuCode: initialState.supplierSkuCode,
+            supplierCostYuan: initialState.supplierCostYuan,
+            deliveryMethods: Array.from(initialState.deliveryMethods),
+            deliveryFeeYuan: initialState.deliveryFeeYuan,
+            expiresAt: initialState.expiresAt,
+          }}
+          onValuesChange={() => setError("")}
+        >
+          <Form.Item name="fulfillmentMode" hidden>
+            <Input />
+          </Form.Item>
+          <Form.Item name="supplierId" hidden>
+            <Input />
+          </Form.Item>
+          <Form.Item name="supplierSkuCode" hidden>
+            <Input />
+          </Form.Item>
+          <Form.Item name="supplierCostYuan" hidden>
+            <Input />
+          </Form.Item>
+          <Form.Item name="condition" hidden>
+            <Input />
+          </Form.Item>
+
+          <div className="mb-4">
+            <FulfillmentModeFields
+              mode={watchedFulfillmentMode}
+              supplierId={watchedSupplierId}
+              supplierSkuCode={watchedSupplierSkuCode}
+              supplierCostYuan={watchedSupplierCostYuan}
+              suppliers={suppliers}
+              disabled={!canEditFields}
+              onModeChange={(nextMode) => {
+                const firstActiveId =
+                  suppliers.find((s) => s.state === "ACTIVE")?.id ?? "";
+                const patch: Partial<ClearanceReviseAntdValues> = {
+                  fulfillmentMode: nextMode,
+                };
+                if (nextMode === "SUPPLIER_DROPSHIP") {
+                  patch.deliveryMethods = ["SHIP"];
+                  if (!watchedSupplierId && firstActiveId) {
+                    patch.supplierId = firstActiveId;
+                  }
+                }
+                formInstance.setFieldsValue(patch);
+              }}
+              onSupplierIdChange={(val) =>
+                formInstance.setFieldsValue({ supplierId: val })
+              }
+              onSupplierSkuCodeChange={(val) =>
+                formInstance.setFieldsValue({ supplierSkuCode: val })
+              }
+              onSupplierCostYuanChange={(val) =>
+                formInstance.setFieldsValue({ supplierCostYuan: val })
+              }
+            />
+          </div>
+
+          <Card
+            size="small"
+            title="价格与披露条款修订"
+            className="border-line shadow-2xs"
+          >
+            <Form.Item name="title" label="批次标题" required>
+              <Input disabled={!canEditFields} aria-label="修订批次标题" />
+            </Form.Item>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Form.Item
+                name="priceYuan"
+                label={
+                  lot.saleMode === "TAKE_ALL"
+                    ? "整批价格（元）"
+                    : "单件价格（元）"
+                }
+                required
+              >
+                <Input
+                  prefix="¥"
+                  disabled={!canEditFields}
+                  inputMode="decimal"
+                  aria-label="修订清仓价格"
+                />
+              </Form.Item>
+
+              <Form.Item name="deliveryFeeYuan" label="单笔运费（元）">
+                <Input
+                  prefix="¥"
+                  disabled={!canEditFields}
+                  inputMode="decimal"
+                />
+              </Form.Item>
+            </div>
+
+            <div className="mb-3">
+              <div className="mb-1.5 text-dense font-medium text-ink-secondary">
+                成色等级
+              </div>
+              <Space size={[6, 6]} wrap>
+                {CONDITION_OPTIONS.map((opt) => (
+                  <Tag
+                    key={opt.code}
+                    color={watchedCondition === opt.code ? "orange" : "default"}
+                    className={[
+                      "m-0 select-none",
+                      canEditFields
+                        ? "cursor-pointer"
+                        : "cursor-not-allowed opacity-60",
+                    ].join(" ")}
+                    onClick={() => {
+                      if (canEditFields) {
+                        formInstance.setFieldsValue({ condition: opt.code });
+                      }
+                    }}
+                  >
+                    {opt.pill}
+                  </Tag>
+                ))}
+              </Space>
+            </div>
+
+            <div className="mb-3">
+              <div className="mb-1.5 text-console font-medium text-ink-primary">
+                截止有效期
+              </div>
+              {canEditFields && (
+                <Space size={[6, 6]} wrap className="mb-2">
+                  {EXPIRY_DAY_PILLS.map((days) => (
+                    <Tag
+                      key={days}
+                      color={selectedExpiryDays === days ? "orange" : "default"}
+                      className="m-0 cursor-pointer select-none"
+                      onClick={() => {
+                        setSelectedExpiryDays(days);
+                        formInstance.setFieldsValue({
+                          expiresAt: formatDateTimeInput(
+                            new Date(Date.now() + days * 86400_000),
+                          ),
+                        });
+                      }}
+                    >
+                      顺延 {days} 天
+                    </Tag>
+                  ))}
+                </Space>
+              )}
+              <Form.Item name="expiresAt" noStyle>
+                <Input
+                  type="datetime-local"
+                  disabled={!canEditFields}
+                  onChange={() => setSelectedExpiryDays(null)}
+                />
+              </Form.Item>
+            </div>
+
+            <Form.Item name="defects" label="成色与瑕疵说明" required>
+              <Input.TextArea rows={2} disabled={!canEditFields} />
+            </Form.Item>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Form.Item name="sourceLocation" label="货源存放地点">
+                <Input disabled={!canEditFields} />
+              </Form.Item>
+              <Form.Item name="handoverTerms" label="交接说明">
+                <Input disabled={!canEditFields} />
+              </Form.Item>
+            </div>
+
+            <Form.Item name="warrantyTerms" label="售后说明">
+              <Input.TextArea rows={2} disabled={!canEditFields} />
+            </Form.Item>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Form.Item name="negotiable" valuePropName="checked">
+                <Checkbox disabled={!canEditFields}>
+                  支持买家在线议价
+                </Checkbox>
+              </Form.Item>
+              <Form.Item name="deliveryMethods" label="交付方式">
+                <Checkbox.Group
+                  disabled={!canEditFields}
+                  options={[
+                    { label: "快递发货", value: "SHIP" as DeliveryMethod },
+                    {
+                      label: "到店自提",
+                      value: "PICKUP" as DeliveryMethod,
+                      disabled:
+                        !canEditFields ||
+                        watchedFulfillmentMode === "SUPPLIER_DROPSHIP",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </div>
+
+            <ProductGalleryUploader
+              images={images}
+              listingId={lot.listingId}
+              isPublished={isPublished}
+              notExpired={notExpired}
+              disabled={!canEditFields}
+              uploading={uploading}
+              onAddFiles={addFiles}
+              onSetPrimary={(id) =>
+                setImages((prev) => promotePrimaryGalleryImage(prev, id))
+              }
+              onRemove={removeImage}
+            />
+          </Card>
+        </Form>
+
+        {error && <Alert type="error" showIcon title={error} />}
       </div>
-    </SupplierDrawer>
+    </Drawer>
   );
 }

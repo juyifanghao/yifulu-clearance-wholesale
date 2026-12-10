@@ -1,57 +1,58 @@
-import { useState, type Dispatch } from "react";
-import { Icon, shortCode } from "../../../components/ui";
-import type {
-  WholesaleCreateFormAction,
-  WholesaleCreateFormState,
-} from "./wholesaleCreateFormReducer";
+import { useState } from "react";
+import { CopyOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Input, Space, Tag } from "antd";
+import { shortCode } from "../../../utils/format";
+import type { BatchSkuRow } from "./offerHelpers";
+import type { WholesaleCreateFormState } from "./wholesaleCreateFormReducer";
 import {
   buildBatchRowTierPreview,
   parsePreviewWholesaleTiers,
+  type TierDraftInput,
 } from "./wholesaleBatchPricing";
 import {
-  addBatchDimension,
   MAX_BATCH_SKU_ROWS,
   MAX_BATCH_SPEC_DIMENSIONS,
+  addBatchDimension,
+  appendEmptyBatchRow,
+  duplicateBatchRow,
+  patchBatchRow,
   removeBatchDimension,
+  removeBatchRowById,
 } from "./wholesaleCreateModel";
 
 export interface WholesaleVariantEditorProps {
-  form: Pick<
-    WholesaleCreateFormState,
-    | "batchSpecKeys"
-    | "batchRows"
-    | "tiers"
-    | "unit"
-    | "fulfillmentMode"
-    | "supplierSkuCode"
-    | "supplierCostYuan"
-  >;
+  batchSpecKeys: string[];
+  batchRows: BatchSkuRow[];
+  tiers: TierDraftInput[];
+  unit: string;
+  fulfillmentMode: WholesaleCreateFormState["fulfillmentMode"];
+  defaultSupplierSkuCode: string;
+  defaultSupplierCostYuan: string;
   baseSkuPrefix: string;
   submitting: boolean;
   succeededBatchCount: number;
   failedBatchCount: number;
-  dispatch: Dispatch<WholesaleCreateFormAction>;
+  onChangeMatrix: (nextKeys: string[], nextRows: BatchSkuRow[]) => void;
+  onChangeRows: (nextRows: BatchSkuRow[]) => void;
   onError: (message: string) => void;
 }
 
 export function WholesaleVariantEditor({
-  form,
+  batchSpecKeys,
+  batchRows,
+  tiers,
+  unit,
+  fulfillmentMode,
+  defaultSupplierSkuCode,
+  defaultSupplierCostYuan,
   baseSkuPrefix,
   submitting,
   succeededBatchCount,
   failedBatchCount,
-  dispatch,
+  onChangeMatrix,
+  onChangeRows,
   onError,
 }: WholesaleVariantEditorProps) {
-  const {
-    batchSpecKeys,
-    batchRows,
-    tiers,
-    unit,
-    fulfillmentMode,
-    supplierSkuCode: defaultSupplierSkuCode,
-    supplierCostYuan: defaultSupplierCostYuan,
-  } = form;
   const defaultBasePriceYuan = tiers[0]?.unitPrice ?? "";
   const previewSharedTiers = parsePreviewWholesaleTiers(tiers);
   const [newSpecDimInput, setNewSpecDimInput] = useState("");
@@ -65,323 +66,337 @@ export function WholesaleVariantEditor({
       return;
     }
     onError("");
-    dispatch({
-      type: "SET_BATCH_MATRIX",
-      batchSpecKeys: result.nextKeys,
-      batchRows: result.nextRows,
-    });
+    onChangeMatrix(result.nextKeys, result.nextRows);
     setNewSpecDimInput("");
   };
 
   const handleRemoveDimension = (dimKey: string) => {
     const result = removeBatchDimension(batchSpecKeys, batchRows, dimKey);
     if (!result.changed) return;
-    dispatch({
-      type: "SET_BATCH_MATRIX",
-      batchSpecKeys: result.nextKeys,
-      batchRows: result.nextRows,
-    });
+    onChangeMatrix(result.nextKeys, result.nextRows);
   };
 
   return (
-    <div className="quote-editor-section">
-      <div className="quote-tier-heading">
-        <b>批量添加规格（{batchRows.length} 个）</b>
-        <small>
+    <Card
+      size="small"
+      title={`批量添加规格矩阵（${batchRows.length} 个）`}
+      extra={
+        <span className="text-caption text-ink-muted">
           {failedBatchCount > 0
-            ? "修正标红行后可单独重试"
-            : "填写独立首档价时，后续阶梯将按默认折扣比例自动换算"}
-        </small>
-      </div>
-
-      <div className="batch-dim-bar">
-        <div className="member-tag-list">
-          {batchSpecKeys.map((dim) => (
-            <span className="member-tag-chip" key={dim}>
-              <b>{dim}</b>
-              {batchSpecKeys.length > 1 && succeededBatchCount === 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleRemoveDimension(dim)}
-                  aria-label={`移除维度${dim}`}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              )}
-            </span>
-          ))}
-        </div>
-        {batchSpecKeys.length < MAX_BATCH_SPEC_DIMENSIONS &&
-          succeededBatchCount === 0 && (
-            <div className="batch-dim-add">
-              <input
-                value={newSpecDimInput}
-                onChange={(e) => setNewSpecDimInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddDimension();
-                  }
+            ? "修正标红失败行后可单独幂等重试"
+            : "填写独立首档价时，后续阶梯按默认折扣比例自动换算"}
+        </span>
+      }
+      className="border-line shadow-2xs"
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-canvas-subtle p-2.5">
+          <Space size={[6, 6]} wrap>
+            {batchSpecKeys.map((dim) => (
+              <Tag
+                key={dim}
+                color="orange"
+                closable={
+                  batchSpecKeys.length > 1 &&
+                  succeededBatchCount === 0 &&
+                  !submitting
+                }
+                onClose={(e) => {
+                  e.preventDefault();
+                  handleRemoveDimension(dim);
                 }}
-                placeholder="新增规格维度（如：层数 / 颜色）"
-                aria-label="新增规格维度名称"
-              />
-              <button
-                type="button"
-                className="supplier-outline-button supplier-btn-xs"
-                onClick={handleAddDimension}
+                className="m-0 font-medium"
               >
-                + 添加维度
-              </button>
-            </div>
-          )}
-      </div>
+                {dim}
+              </Tag>
+            ))}
+          </Space>
 
-      <div className="batch-sku-matrix">
-        {batchRows.map((row, rowIdx) => {
-          const locked =
-            row.status === "SUCCESS" || row.status === "SUBMITTING";
-          const tierPreview = buildBatchRowTierPreview(
-            previewSharedTiers,
-            row.overrideBasePriceYuan,
-          );
-          return (
-            <div
-              className={`batch-sku-row is-${row.status.toLowerCase()}`}
-              key={row.rowId}
-            >
-              <div className="batch-sku-row-head">
-                <span className="batch-sku-index">规格 #{rowIdx + 1}</span>
-                <span className="batch-sku-status">
-                  {row.status === "SUCCESS" && (
-                    <i className="supplier-status-pill tone-green">
-                      <Icon name="check" size={12} /> 已发布{" "}
-                      {row.createdOfferId
-                        ? `#${shortCode(row.createdOfferId, 6)}`
-                        : ""}
-                    </i>
-                  )}
-                  {row.status === "SUBMITTING" && (
-                    <i className="supplier-status-pill tone-blue">提交中…</i>
-                  )}
-                  {row.status === "FAILED" && (
-                    <i className="supplier-status-pill tone-red">
-                      <Icon name="alert" size={12} />{" "}
-                      {row.errorMsg || "提交失败"}
-                    </i>
-                  )}
-                  {row.status === "IDLE" && (
-                    <i className="supplier-status-pill tone-gray">待提交</i>
-                  )}
-                </span>
-                <div className="batch-sku-row-tools">
-                  <button
-                    type="button"
-                    className="link-action-btn"
-                    disabled={submitting || rowLimitReached}
-                    onClick={() =>
-                      dispatch({
-                        type: "COPY_BATCH_ROW",
-                        baseSkuPrefix,
-                        sourceIndex: rowIdx,
-                      })
+          {batchSpecKeys.length < MAX_BATCH_SPEC_DIMENSIONS &&
+            succeededBatchCount === 0 && (
+              <div className="flex items-center gap-1.5">
+                <Input
+                  size="small"
+                  value={newSpecDimInput}
+                  onChange={(e) => setNewSpecDimInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddDimension();
                     }
-                  >
-                    复制本行
-                  </button>
-                  <button
-                    type="button"
-                    className="quote-tier-delete"
-                    disabled={locked || batchRows.length <= 1 || submitting}
-                    onClick={() =>
-                      dispatch({ type: "REMOVE_BATCH_ROW", rowId: row.rowId })
-                    }
-                    aria-label={`删除第${rowIdx + 1}行规格`}
-                  >
-                    <Icon name="close" size={14} />
-                  </button>
-                </div>
+                  }}
+                  placeholder="新增维度（如：层数 / 颜色）"
+                  aria-label="新增规格维度名称"
+                  className="w-48"
+                />
+                <Button size="small" onClick={handleAddDimension}>
+                  + 添加维度
+                </Button>
               </div>
+            )}
+        </div>
 
-              <div className="batch-sku-fields">
-                {batchSpecKeys.map((dimKey) => (
-                  <label className="supplier-form-field" key={dimKey}>
-                    <span>
-                      {dimKey} <em>*</em>
-                    </span>
-                    <input
-                      value={row.specValues[dimKey] ?? ""}
-                      readOnly={locked}
-                      onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_BATCH_ROW",
-                          rowId: row.rowId,
-                          updater: (curr) => ({
-                            specValues: {
-                              ...curr.specValues,
-                              [dimKey]: e.target.value,
-                            },
-                          }),
-                        })
+        <div className="space-y-2.5">
+          {batchRows.map((row, rowIdx) => {
+            const locked =
+              row.status === "SUCCESS" || row.status === "SUBMITTING";
+            const tierPreview = buildBatchRowTierPreview(
+              previewSharedTiers,
+              row.overrideBasePriceYuan,
+            );
+            return (
+              <div
+                key={row.rowId}
+                className={[
+                  "space-y-2.5 rounded-lg border p-3",
+                  row.status === "FAILED"
+                    ? "border-status-danger bg-status-danger-soft"
+                    : row.status === "SUCCESS"
+                      ? "border-status-success bg-status-success-soft"
+                      : "border-line bg-canvas-subtle",
+                ].join(" ")}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <strong className="text-console text-ink-primary">
+                      规格 #{rowIdx + 1}
+                    </strong>
+                    {row.status === "SUCCESS" && (
+                      <Tag color="success" variant="filled" className="m-0">
+                        已发布{" "}
+                        {row.createdOfferId
+                          ? `#${shortCode(row.createdOfferId, 6)}`
+                          : ""}
+                      </Tag>
+                    )}
+                    {row.status === "SUBMITTING" && (
+                      <Tag color="processing" variant="filled" className="m-0">
+                        提交中…
+                      </Tag>
+                    )}
+                    {row.status === "FAILED" && (
+                      <Tag color="error" variant="filled" className="m-0">
+                        {row.errorMsg || "提交失败"}
+                      </Tag>
+                    )}
+                    {row.status === "IDLE" && (
+                      <Tag color="default" variant="filled" className="m-0">
+                        待提交
+                      </Tag>
+                    )}
+                  </div>
+
+                  <Space size={4}>
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<CopyOutlined />}
+                      disabled={submitting || rowLimitReached}
+                      onClick={() =>
+                        onChangeRows(
+                          duplicateBatchRow(
+                            batchRows,
+                            baseSkuPrefix,
+                            batchSpecKeys,
+                            rowIdx,
+                          ),
+                        )
                       }
-                      placeholder={`填写${dimKey}`}
+                    >
+                      复制本行
+                    </Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                      disabled={locked || batchRows.length <= 1 || submitting}
+                      aria-label={`删除第${rowIdx + 1}行规格`}
+                      onClick={() =>
+                        onChangeRows(removeBatchRowById(batchRows, row.rowId))
+                      }
                     />
-                  </label>
-                ))}
-                <label className="supplier-form-field">
-                  <span>
-                    SKU 货号 <em>*</em>
-                  </span>
-                  <input
-                    value={row.skuCode}
-                    readOnly={locked}
-                    onChange={(e) =>
-                      dispatch({
-                        type: "UPDATE_BATCH_ROW",
-                        rowId: row.rowId,
-                        updater: () => ({ skuCode: e.target.value }),
-                      })
-                    }
-                    placeholder="店内唯一货号"
-                  />
-                </label>
-                <label className="supplier-form-field">
-                  <span>独立首档价（选填）</span>
-                  <div className="supplier-prefix-input">
-                    <i>¥</i>
-                    <input
-                      value={row.overrideBasePriceYuan}
-                      readOnly={locked}
-                      inputMode="decimal"
-                      aria-label={`第${rowIdx + 1}行独立首档价`}
+                  </Space>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {batchSpecKeys.map((dimKey) => (
+                    <div key={dimKey}>
+                      <div className="mb-1 text-caption font-medium text-ink-secondary">
+                        {dimKey} <span className="text-status-danger">*</span>
+                      </div>
+                      <Input
+                        value={row.specValues[dimKey] ?? ""}
+                        disabled={locked}
+                        placeholder={`填写${dimKey}`}
+                        onChange={(e) =>
+                          onChangeRows(
+                            patchBatchRow(batchRows, row.rowId, (curr) => ({
+                              specValues: {
+                                ...curr.specValues,
+                                [dimKey]: e.target.value,
+                              },
+                            })),
+                          )
+                        }
+                      />
+                    </div>
+                  ))}
+
+                  <div>
+                    <div className="mb-1 text-caption font-medium text-ink-secondary">
+                      SKU 货号 <span className="text-status-danger">*</span>
+                    </div>
+                    <Input
+                      value={row.skuCode}
+                      disabled={locked}
+                      placeholder="店内唯一货号"
                       onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_BATCH_ROW",
-                          rowId: row.rowId,
-                          updater: () => ({
-                            overrideBasePriceYuan: e.target.value,
-                          }),
-                        })
+                        onChangeRows(
+                          patchBatchRow(batchRows, row.rowId, () => ({
+                            skuCode: e.target.value,
+                          })),
+                        )
                       }
-                      placeholder={`默认 ${defaultBasePriceYuan || "—"}`}
                     />
                   </div>
-                </label>
-                <label className="supplier-form-field">
-                  <span>
-                    初始库存（{unit || "件"}） <em>*</em>
-                  </span>
-                  <input
-                    value={row.stock}
-                    readOnly={locked}
-                    inputMode="numeric"
-                    onChange={(e) =>
-                      dispatch({
-                        type: "UPDATE_BATCH_ROW",
-                        rowId: row.rowId,
-                        updater: () => ({ stock: e.target.value }),
-                      })
-                    }
-                  />
-                </label>
-                {fulfillmentMode === "SUPPLIER_DROPSHIP" && (
-                  <>
-                    <label className="supplier-form-field">
-                      <span>厂家货号（选填）</span>
-                      <input
-                        value={row.supplierSkuCode}
-                        readOnly={locked}
-                        onChange={(e) =>
-                          dispatch({
-                            type: "UPDATE_BATCH_ROW",
-                            rowId: row.rowId,
-                            updater: () => ({
-                              supplierSkuCode: e.target.value,
-                            }),
-                          })
-                        }
-                        placeholder={defaultSupplierSkuCode || "对应厂家SKU"}
-                      />
-                    </label>
-                    <label className="supplier-form-field">
-                      <span>代发结算底价（选填）</span>
-                      <div className="supplier-prefix-input">
-                        <i>¥</i>
-                        <input
+
+                  <div>
+                    <div className="mb-1 text-caption font-medium text-ink-secondary">
+                      独立首档价（选填）
+                    </div>
+                    <Input
+                      prefix="¥"
+                      value={row.overrideBasePriceYuan}
+                      disabled={locked}
+                      inputMode="decimal"
+                      aria-label={`第${rowIdx + 1}行独立首档价`}
+                      placeholder={`默认 ${defaultBasePriceYuan || "—"}`}
+                      onChange={(e) =>
+                        onChangeRows(
+                          patchBatchRow(batchRows, row.rowId, () => ({
+                            overrideBasePriceYuan: e.target.value,
+                          })),
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-caption font-medium text-ink-secondary">
+                      初始库存（{unit || "件"}）{" "}
+                      <span className="text-status-danger">*</span>
+                    </div>
+                    <Input
+                      value={row.stock}
+                      disabled={locked}
+                      inputMode="numeric"
+                      onChange={(e) =>
+                        onChangeRows(
+                          patchBatchRow(batchRows, row.rowId, () => ({
+                            stock: e.target.value,
+                          })),
+                        )
+                      }
+                    />
+                  </div>
+
+                  {fulfillmentMode === "SUPPLIER_DROPSHIP" && (
+                    <>
+                      <div>
+                        <div className="mb-1 text-caption font-medium text-ink-secondary">
+                          厂家货号（选填）
+                        </div>
+                        <Input
+                          value={row.supplierSkuCode}
+                          disabled={locked}
+                          placeholder={defaultSupplierSkuCode || "对应厂家SKU"}
+                          onChange={(e) =>
+                            onChangeRows(
+                              patchBatchRow(batchRows, row.rowId, () => ({
+                                supplierSkuCode: e.target.value,
+                              })),
+                            )
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <div className="mb-1 text-caption font-medium text-ink-secondary">
+                          代发结算底价（选填）
+                        </div>
+                        <Input
+                          prefix="¥"
                           value={row.overrideSupplierCostYuan}
-                          readOnly={locked}
+                          disabled={locked}
                           inputMode="decimal"
                           aria-label={`第${rowIdx + 1}行代发结算底价`}
-                          onChange={(e) =>
-                            dispatch({
-                              type: "UPDATE_BATCH_ROW",
-                              rowId: row.rowId,
-                              updater: () => ({
-                                overrideSupplierCostYuan: e.target.value,
-                              }),
-                            })
-                          }
                           placeholder={
                             defaultSupplierCostYuan.trim()
                               ? `默认 ${defaultSupplierCostYuan.trim()}`
                               : "留空沿用公共底价"
                           }
+                          onChange={(e) =>
+                            onChangeRows(
+                              patchBatchRow(batchRows, row.rowId, () => ({
+                                overrideSupplierCostYuan: e.target.value,
+                              })),
+                            )
+                          }
                         />
                       </div>
-                    </label>
-                  </>
-                )}
-              </div>
-              {tierPreview && (
-                <div
-                  className={
-                    tierPreview.kind === "invalid"
-                      ? "supplier-inline-error batch-tier-preview is-invalid"
-                      : "supplier-readonly-note batch-tier-preview"
-                  }
-                  aria-label={`规格 #${rowIdx + 1} 最终阶梯价预览`}
-                >
-                  {tierPreview.kind === "invalid" ? (
-                    <>
-                      <Icon name="alert" size={14} />
-                      <span>{tierPreview.summary}</span>
                     </>
-                  ) : (
-                    <span>
-                      {tierPreview.isMultiTier
-                        ? "按默认折扣等比换算："
-                        : "独立批发单价："}
-                      <b>{tierPreview.summary}</b>
-                    </span>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
 
-      <div className="batch-matrix-actions">
-        <button
-          type="button"
-          className="quote-add-tier"
-          disabled={submitting || rowLimitReached}
-          onClick={() =>
-            dispatch({ type: "ADD_EMPTY_BATCH_ROW", baseSkuPrefix })
-          }
-        >
-          <Icon name="plus" size={15} />
-          新增空白规格行
-        </button>
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={submitting || rowLimitReached}
-          onClick={() => dispatch({ type: "COPY_BATCH_ROW", baseSkuPrefix })}
-        >
-          复制上一行
-        </button>
+                {tierPreview && (
+                  <Alert
+                    type={tierPreview.kind === "invalid" ? "error" : "info"}
+                    showIcon
+                    aria-label={`规格 #${rowIdx + 1} 最终阶梯价预览`}
+                    title={
+                      tierPreview.kind === "invalid"
+                        ? tierPreview.summary
+                        : `${
+                            tierPreview.isMultiTier
+                              ? "按默认折扣等比换算："
+                              : "独立批发单价："
+                          }${tierPreview.summary}`
+                    }
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <Space size={8} wrap>
+          <Button
+            type="dashed"
+            size="small"
+            icon={<PlusOutlined />}
+            disabled={submitting || rowLimitReached}
+            onClick={() =>
+              onChangeRows(
+                appendEmptyBatchRow(batchRows, baseSkuPrefix, batchSpecKeys),
+              )
+            }
+          >
+            新增空白规格行
+          </Button>
+          <Button
+            size="small"
+            disabled={submitting || rowLimitReached}
+            onClick={() =>
+              onChangeRows(
+                duplicateBatchRow(batchRows, baseSkuPrefix, batchSpecKeys),
+              )
+            }
+          >
+            复制上一行
+          </Button>
+        </Space>
       </div>
-    </div>
+    </Card>
   );
 }

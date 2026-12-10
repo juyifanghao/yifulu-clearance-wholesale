@@ -4,7 +4,7 @@ import {
 } from "../../../domain/money";
 import type { Product, ProductStatus } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import type { MerchantWholesaleDetail } from "../api/merchantWholesaleApi";
+import type { MerchantWholesaleDetail } from "../../../queries/merchantQueries";
 import {
   type EditorTab,
   type PublishMode,
