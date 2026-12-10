@@ -1,27 +1,18 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.app.RuntimeWiring;
-import com.yifulu.market.cases.ActorAuthorization;
-import com.yifulu.market.cases.CaseRuntime;
-import com.yifulu.market.cases.CommandKernel;
-import com.yifulu.market.cases.EventJournal;
-import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.JobProgress;
-import com.yifulu.market.cases.LogisticsQueryCases;
 import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
-import com.yifulu.market.trigger.ApiRouter;
-import com.yifulu.market.trigger.TrustedProxyResolver;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -65,38 +56,8 @@ public class MarketConfiguration {
             "WAYBILL_PROVIDER", "WAYBILL_ENDPOINT", "WAYBILL_API_KEY", "TRUSTED_PROXY_CIDRS");
 
     @Bean(destroyMethod = "close")
-    RuntimeWiring runtime(
-            CaseRuntime caseRuntime,
-            ActorAuthorization actorAuthorization,
-            EventJournal eventJournal,
-            CommandKernel commandKernel,
-            CatalogUnitOfWork uow,
-            BlobPort blobStore,
-            ObjectProvider<WechatPayPort> wechatPayPortProvider,
-            IdentityCases identity,
-            ApiRouter router,
-            TrustedProxyResolver proxyResolver,
-            ReliabilityJobs jobs,
-            ObjectProvider<WechatPaymentCases> wechatProvider,
-            WechatShippingSyncCases wechatShipping,
-            LogisticsQueryCases logistics,
-            DiagnosticLogPort diagnosticLogPort) {
-        return new RuntimeWiring(
-                caseRuntime,
-                actorAuthorization,
-                eventJournal,
-                commandKernel,
-                uow,
-                blobStore,
-                wechatPayPortProvider.getIfAvailable(),
-                identity,
-                router,
-                proxyResolver,
-                jobs,
-                wechatProvider.getIfAvailable(),
-                wechatShipping,
-                logistics,
-                diagnosticLogPort);
+    MarketHealthMonitor marketHealthMonitor(CatalogUnitOfWork uow, BlobPort blobStore) {
+        return new MarketHealthMonitor(uow, blobStore);
     }
 
     /**
@@ -140,40 +101,31 @@ public class MarketConfiguration {
     }
 
     @Bean
-    JobRunner reliabilityJob(RuntimeWiring runtime, @Value("${market.jobs.delay:30000}") long jobDelayMs) {
-        var runner = new JobRunner(runtime, jobDelayMs);
-        runtime.attachSchedulerHeartbeat(runner::healthy);
+    JobRunner reliabilityJob(
+            ReliabilityJobs jobs,
+            ObjectProvider<WechatPaymentCases> wechatProvider,
+            ObjectProvider<WechatShippingSyncCases> wechatShippingProvider,
+            DiagnosticLogPort diagnosticLogPort,
+            MarketHealthMonitor healthMonitor,
+            @Value("${market.jobs.delay:30000}") long jobDelayMs) {
+        var runner = new JobRunner(
+                jobs,
+                wechatProvider.getIfAvailable(),
+                wechatShippingProvider.getIfAvailable(),
+                diagnosticLogPort,
+                jobDelayMs);
+        healthMonitor.attachSchedulerHeartbeat(runner::healthy);
         return runner;
     }
 
     @Bean
-    ApiRouter.HealthProbe healthProbe(RuntimeWiring runtime) {
-        return new ApiRouter.HealthProbe() {
-            @Override
-            public boolean storageHealthy() {
-                return runtime.storageHealthy();
-            }
-
-            @Override
-            public boolean diskHealthy() {
-                return runtime.diskHealthy();
-            }
-
-            @Override
-            public boolean schedulerHealthy() {
-                return runtime.schedulerHealthy();
-            }
-        };
+    HealthIndicator marketStorage(MarketHealthMonitor healthMonitor) {
+        return () -> healthMonitor.storageHealthy() ? Health.up().build() : Health.down().build();
     }
 
     @Bean
-    HealthIndicator marketStorage(RuntimeWiring runtime) {
-        return () -> runtime.storageHealthy() ? Health.up().build() : Health.down().build();
-    }
-
-    @Bean
-    HealthIndicator marketDisk(RuntimeWiring runtime) {
-        return () -> runtime.diskHealthy() ? Health.up().build() : Health.down().build();
+    HealthIndicator marketDisk(MarketHealthMonitor healthMonitor) {
+        return () -> healthMonitor.diskHealthy() ? Health.up().build() : Health.down().build();
     }
 
     @Bean
@@ -183,12 +135,23 @@ public class MarketConfiguration {
 
     public static class JobRunner {
         private static final long MAX_SAFE_DELAY_MS = (Long.MAX_VALUE - 60_000L) / 3L;
-        private final RuntimeWiring runtime;
+        private final ReliabilityJobs jobs;
+        private final WechatPaymentCases wechat;
+        private final WechatShippingSyncCases wechatShipping;
+        private final DiagnosticLogPort log;
         private final long maxStaleMs;
         private final AtomicLong lastHeartbeatMs = new AtomicLong(System.currentTimeMillis());
 
-        JobRunner(RuntimeWiring runtime, long jobDelayMs) {
-            this.runtime = runtime;
+        public JobRunner(
+                ReliabilityJobs jobs,
+                WechatPaymentCases wechat,
+                WechatShippingSyncCases wechatShipping,
+                DiagnosticLogPort log,
+                long jobDelayMs) {
+            this.jobs = Objects.requireNonNull(jobs, "jobs");
+            this.wechat = wechat;
+            this.wechatShipping = wechatShipping;
+            this.log = Objects.requireNonNull(log, "log");
             long clamped = Math.min(Math.max(1_000L, jobDelayMs), MAX_SAFE_DELAY_MS);
             this.maxStaleMs = Math.max(clamped * 3L + 60_000L, 120_000L);
         }
@@ -204,21 +167,21 @@ public class MarketConfiguration {
         @Scheduled(fixedDelayString = "${market.jobs.delay:30000}")
         public void tick() {
             lastHeartbeatMs.set(System.currentTimeMillis());
-            runIsolated("expire", runtime.jobs::expire);
-            runIsolated("dispatch", runtime.jobs::dispatch);
-            if (runtime.wechat != null) {
+            runIsolated("expire", jobs::expire);
+            runIsolated("dispatch", jobs::dispatch);
+            if (wechat != null) {
                 runIsolated("wechat.sweep", () -> {
-                    var result = runtime.wechat.sweep();
+                    var result = wechat.sweep();
                     if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0) {
-                        runtime.log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
+                        log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
                     }
                 });
             }
-            if (runtime.wechatShipping != null) {
+            if (wechatShipping != null) {
                 runIsolated("wechatShipping.sweep", () -> {
-                    var shipRes = runtime.wechatShipping.sweepScheduled();
+                    var shipRes = wechatShipping.sweepScheduled();
                     if (shipRes.get("failed") > 0) {
-                        runtime.log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
+                        log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
                     }
                 });
             }
@@ -228,7 +191,7 @@ public class MarketConfiguration {
             try {
                 JobProgress.run(task, () -> lastHeartbeatMs.set(System.currentTimeMillis()));
             } catch (RuntimeException error) {
-                runtime.log.error("job.scheduled_failed", Map.of("job", jobName), error);
+                log.error("job.scheduled_failed", Map.of("job", jobName), error);
             } finally {
                 lastHeartbeatMs.set(System.currentTimeMillis());
             }

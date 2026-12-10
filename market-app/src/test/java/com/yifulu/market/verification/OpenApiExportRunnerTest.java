@@ -13,9 +13,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.yifulu.market.app.spring.MarketApplication;
+import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.trigger.CommandCatalog;
 import com.yifulu.market.trigger.http.CommandEndpoint;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -146,9 +146,6 @@ class OpenApiExportRunnerTest {
     MockMvc mockMvc;
 
     @Autowired
-    CommandCatalog commandCatalog;
-
-    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     RequestMappingHandlerMapping handlerMapping;
 
@@ -233,10 +230,12 @@ class OpenApiExportRunnerTest {
         pathsNode.fieldNames().forEachRemaining(actualPaths::add);
 
         Set<String> expectedCommandPaths = new LinkedHashSet<>();
-        for (var cmd : commandCatalog.commands()) {
+        for (var cmd : CommandEndpointMetadata.allCommands()) {
+            assertTrue(CommandId.findByHttpName(cmd.name()).isPresent(),
+                    "命令端点必须在 CommandId 注册: " + cmd.name());
             expectedCommandPaths.add("/api/commands/" + cmd.name());
         }
-        assertEquals(80, expectedCommandPaths.size(), "CommandCatalog 必须注册 80 条写命令");
+        assertEquals(80, expectedCommandPaths.size(), "9 个原生命令控制器必须注册 80 条写命令");
         assertEquals(37, DEDICATED_API_PATHS.size(), "专用路由基线必须为 37 条");
 
         Set<String> expectedAllPaths = new LinkedHashSet<>(expectedCommandPaths);
@@ -246,6 +245,8 @@ class OpenApiExportRunnerTest {
 
         Set<String> commandEndpointPaths = resolveCommandEndpointPaths();
         assertEquals(82, commandEndpointPaths.size(), "必须识别全部 82 条 @CommandEndpoint 端点");
+        assertTrue(commandEndpointPaths.containsAll(expectedCommandPaths),
+                "Spring MVC RequestMappingHandlerMapping 必须覆盖全部 80 条 /api/commands/* 端点");
 
         Iterator<Map.Entry<String, JsonNode>> pathIt = pathsNode.fields();
         while (pathIt.hasNext()) {

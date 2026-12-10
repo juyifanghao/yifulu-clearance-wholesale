@@ -40,7 +40,7 @@ public final class TradeResponseMapper {
                 line.quantity(),
                 line.goodsCents(),
                 line.priceBasis(),
-                HttpEnvelope.disclosureSnapshot(codec, scene, line.disclosureSnapshot()),
+                HistoricalSnapshot.encodeDisclosure(codec, scene, line.disclosureSnapshot()),
                 line.quotationId(),
                 line.fulfillmentMode().name());
     }
@@ -189,7 +189,7 @@ public final class TradeResponseMapper {
     private FinanceOrderLineResponseDTO financeLine(String scene, OrderLine line) {
         return new FinanceOrderLineResponseDTO(line.lineId(), line.listingId(), line.stockId(),
                 line.contentVersion(), line.title(), line.quantity(), line.goodsCents(), line.priceBasis(),
-                HttpEnvelope.disclosureSnapshot(codec, scene, line.disclosureSnapshot()), line.quotationId(),
+                HistoricalSnapshot.encodeDisclosure(codec, scene, line.disclosureSnapshot()), line.quotationId(),
                 line.fulfillmentMode().name(), line.supplierId(),
                 line.supplierSkuCode(), line.supplierCostCents());
     }

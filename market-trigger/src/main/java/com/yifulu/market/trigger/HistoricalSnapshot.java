@@ -135,6 +135,14 @@ final class HistoricalSnapshot {
         return project(codec, targetType == null ? null : REVIEWS.get(targetType), raw);
     }
 
+    static String encodeDisclosure(Codec codec, String scene, String raw) {
+        return codec.encode(disclosure(codec, scene, raw));
+    }
+
+    static String encodeReview(Codec codec, String targetType, String raw) {
+        return codec.encode(review(codec, targetType, raw));
+    }
+
     private static Map<String, Object> project(Codec codec, Fields shape, String raw) {
         if (shape == null)
             return Map.of();

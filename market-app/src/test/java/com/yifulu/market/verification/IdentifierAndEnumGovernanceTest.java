@@ -60,7 +60,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class IdentifierAndEnumGovernanceTest {
     private static final Pattern RAW_PERMISSION_LITERAL = Pattern
             .compile("\"((?:platform|merchant)\\.[a-z]+\\.[a-zA-Z]+)\"");
-    private static final Pattern RAW_COMMAND_SPEC = Pattern.compile("CommandSpec\\.of\\(\\s*\"([^\"]+)\"");
     private static final Pattern RAW_KERNEL_WRITE = Pattern
             .compile("\\.(?:write|writeWithIdentity|receiptIdentity)\\s*\\(\\s*[A-Za-z0-9_.]+\\s*,\\s*\"([^\"]+)\"");
     private static final Pattern RAW_EVENT_EMIT = Pattern
@@ -200,12 +199,11 @@ class IdentifierAndEnumGovernanceTest {
 
         Path repoRoot = resolveRepoRoot();
         List<String> rawViolations = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(repoRoot.resolve("market-trigger/src/main/java"))) {
-            for (Path file : walk.filter(p -> p.getFileName().toString().endsWith("CommandRegistry.java")).toList()) {
-                Matcher m = RAW_COMMAND_SPEC.matcher(stripComments(Files.readString(file)));
-                while (m.find()) {
-                    rawViolations.add(repoRoot.relativize(file) + " -> CommandSpec.of(\"" + m.group(1) + "\")");
-                }
+        var controllerCommands = CommandEndpointMetadata.allCommands();
+        assertEquals(80, controllerCommands.size(), "Native command controllers must expose 80 commands");
+        for (var entry : controllerCommands) {
+            if (CommandId.findByHttpName(entry.name()).isEmpty()) {
+                rawViolations.add("Native controller @CommandEndpoint unregistered in CommandId: " + entry.name());
             }
         }
         try (Stream<Path> walk = Files.walk(repoRoot.resolve("market-case/src/main/java"))) {

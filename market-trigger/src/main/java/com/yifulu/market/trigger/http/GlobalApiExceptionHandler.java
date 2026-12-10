@@ -47,7 +47,7 @@ public class GlobalApiExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<HttpData> handleBusinessException(BusinessException ex, HttpServletRequest request)
             throws Exception {
-        if (!SpringHttpAdapter.isApiPath(request.getRequestURI())) {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
         String requestId = RequestContext.resolveOrAssignRequestId(request);
@@ -79,7 +79,7 @@ public class GlobalApiExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<HttpData> handleMessageNotReadable(
             HttpMessageNotReadableException ex, HttpServletRequest request) throws Exception {
-        if (!SpringHttpAdapter.isApiPath(request.getRequestURI())) {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
         BusinessException bizCause = findBusinessExceptionCause(ex);
@@ -109,7 +109,7 @@ public class GlobalApiExceptionHandler {
             HttpMediaTypeNotSupportedException.class
     })
     public ResponseEntity<HttpData> handleBadRequest(Exception ex, HttpServletRequest request) throws Exception {
-        if (!SpringHttpAdapter.isApiPath(request.getRequestURI())) {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
         BusinessException bizCause = findBusinessExceptionCause(ex);
@@ -136,7 +136,7 @@ public class GlobalApiExceptionHandler {
             HttpRequestMethodNotSupportedException.class
     })
     public ResponseEntity<HttpData> handleNotFound(Exception ex, HttpServletRequest request) throws Exception {
-        if (!SpringHttpAdapter.isApiPath(request.getRequestURI())) {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
         String requestId = RequestContext.resolveOrAssignRequestId(request);
@@ -155,7 +155,7 @@ public class GlobalApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<HttpData> handleUnexpected(Exception ex, HttpServletRequest request) throws Exception {
-        if (!SpringHttpAdapter.isApiPath(request.getRequestURI())) {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
         BusinessException bizCause = findBusinessExceptionCause(ex);

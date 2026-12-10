@@ -10,7 +10,6 @@ import com.yifulu.market.cases.ReconciliationCases;
 import com.yifulu.market.cases.TxOutcome;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.ApiRateLimiters;
-import com.yifulu.market.trigger.HttpEnvelope;
 import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.trigger.TrustedProxyResolver;
@@ -63,7 +62,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !SpringHttpAdapter.isApiPath(request.getRequestURI());
+        return !RequestContext.isApiPath(request.getRequestURI());
     }
 
     @Override
@@ -73,7 +72,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         long startNanos = System.nanoTime();
         String method = request.getMethod();
         String path = request.getRequestURI();
-        Map<String, String> headers = SpringHttpAdapter.extractHeaders(request);
+        Map<String, String> headers = RequestContext.extractHeaders(request);
         String requestId = RequestContext.resolveOrAssignRequestId(request);
         String clientIp = proxyResolver.resolveClientIp(request.getRemoteAddr(), headers);
         boolean commandWrite = HttpStatusMapper.isCommandWriteRoute(method, path);
@@ -99,7 +98,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         }
 
         try {
-            SpringHttpAdapter.parseQuery(request.getQueryString());
+            RequestContext.parseQuery(request.getQueryString());
         } catch (IllegalArgumentException ex) {
             logAndReject(response, method, path, requestId, RequestContext.resolveActorId(request), commandWrite,
                     400, TransportErrorCode.INVALID_REQUEST.code(), "http.invalid_request", startNanos);
@@ -273,7 +272,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         HttpData envelope = commandWrite
                 ? ApiCommandErrorResponseDTO.of(requestId, code, TxOutcome.UNKNOWN.name())
                 : ApiErrorResponseDTO.of(requestId, code);
-        byte[] encoded = HttpEnvelope.encodeHttpData(runtime.codec(), envelope);
+        byte[] encoded = StrictRecordJsonHttpMessageConverter.encodeHttpData(runtime.codec(), envelope);
         response.setStatus(status);
         response.setContentType(JSON_UTF8_CONTENT_TYPE);
         response.setHeader("X-Request-Id", requestId);

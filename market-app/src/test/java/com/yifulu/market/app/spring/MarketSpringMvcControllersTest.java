@@ -15,13 +15,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.cases.ActorAuthorization;
+import com.yifulu.market.cases.AuthorizationCases;
+import com.yifulu.market.cases.CaseRuntime;
+import com.yifulu.market.cases.CommandId;
+import com.yifulu.market.cases.CommandKernel;
+import com.yifulu.market.cases.EventJournal;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.SupplierCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.trigger.ApiRouter;
-import com.yifulu.market.trigger.CommandCatalog;
+import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
+import com.yifulu.market.verification.CommandEndpointMetadata;
 import com.yifulu.market.trigger.http.AuthController;
 import com.yifulu.market.trigger.http.CommandEndpoint;
 import com.yifulu.market.trigger.http.CommerceCommandController;
@@ -165,10 +172,31 @@ class MarketSpringMvcControllersTest {
     MockMvc mockMvc;
 
     @Autowired
-    RuntimeWiring runtime;
+    CaseRuntime caseRuntime;
 
     @Autowired
-    CommandCatalog commandCatalog;
+    ActorAuthorization actorAuthorization;
+
+    @Autowired
+    EventJournal eventJournal;
+
+    @Autowired
+    CommandKernel commandKernel;
+
+    @Autowired
+    CatalogUnitOfWork uow;
+
+    @Autowired
+    IdentityCases identityCases;
+
+    @Autowired
+    AuthorizationCases authorizationCases;
+
+    @Autowired
+    SupplierCases supplierCases;
+
+    @Autowired
+    org.springframework.context.ApplicationContext appContext;
 
     @Autowired
     @Qualifier("requestMappingHandlerMapping")
@@ -205,11 +233,17 @@ class MarketSpringMvcControllersTest {
         assertFalse(allApiPatterns.contains("/api/commands/{commandName}"),
                 "Legacy wildcard /api/commands/{commandName} mapping must not exist in Spring MVC");
 
-        Set<String> expectedCommandPatterns = commandCatalog.commands().stream()
+        Set<String> expectedCommandPatterns = CommandEndpointMetadata.allCommands().stream()
+                .peek(spec -> assertTrue(CommandId.findByHttpName(spec.name()).isPresent(),
+                        "Command endpoint must be registered in CommandId: " + spec.name()))
                 .map(spec -> "/api/commands/" + spec.name())
                 .collect(Collectors.toSet());
-        assertEquals(80, expectedCommandPatterns.size(), "CommandCatalog must contain exactly 80 commands");
+        assertEquals(80, expectedCommandPatterns.size(),
+                "Native command controllers must contain exactly 80 commands");
         assertEquals(37, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 37");
+        assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
+        assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
+        assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
         Set<String> expectedAll117 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
         expectedAll117.addAll(expectedCommandPatterns);
@@ -452,14 +486,14 @@ class MarketSpringMvcControllersTest {
                 .andExpect(handler().handlerType(PlatformOpsController.class))
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        var adminSession = runtime.identity.register("mvc_admin_user", "StrongAdminPass!123");
-        runtime.support.uow.transact(tx -> {
+        var adminSession = identityCases.register("mvc_admin_user", "StrongAdminPass!123");
+        uow.transact(tx -> {
             var u = tx.getForUpdate(UserAccount.class, adminSession.userId());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), u.openId(),
                     Set.of("ADMIN"), true), u.version());
             return null;
         });
-        new com.yifulu.market.cases.AuthorizationCases(runtime.support).migrateLegacyRoles();
+        authorizationCases.migrateLegacyRoles();
 
         mockMvc.perform(get("/api/admin/pii-encryption-status")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token()))
@@ -509,7 +543,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(jsonPath("$.data.publishedListings").doesNotExist());
 
         // 管理员触发已退役库存兼容命令 -> 422 NO_LEGACY_STOCK_REVIEW + txOutcome=REJECTED
-        runtime.support.uow.transact(tx -> {
+        uow.transact(tx -> {
             tx.save(new com.yifulu.market.domain.merchant.model.aggregate.Merchant(
                     "mer_legacy_1", 0, buyerUserId, "历史盘点测试商家", "qual-legacy", Set.of("GENERAL"),
                     Map.of(), "ACTIVE", "审批通过", "payee_legacy", false,
@@ -545,7 +579,7 @@ class MarketSpringMvcControllersTest {
     @Test
     void preflightFilterAndGlobalExceptionHandlerEnforce413_401_400_404_And_429() throws Exception {
         // 1. Oversized non-upload body -> 413 REQUEST_TOO_LARGE + Connection: close
-        byte[] oversized = ("{\"login\":\"" + "a".repeat(ApiRouter.DEFAULT_MAX_BODY_BYTES + 100)
+        byte[] oversized = ("{\"login\":\"" + "a".repeat(HttpStatusMapper.DEFAULT_MAX_BODY_BYTES + 100)
                 + "\",\"password\":\"secret\"}").getBytes(StandardCharsets.UTF_8);
         mockMvc.perform(post("/api/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -589,7 +623,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
 
         // 5. Rate limiting (429 RATE_LIMITED) with trusted proxy X-Forwarded-For isolation
-        runtime.identity.register("mvc_rate_limit_victim", "StrongRatePass!123");
+        identityCases.register("mvc_rate_limit_victim", "StrongRatePass!123");
         int lastStatus = 0;
         String lastBody = "";
         for (int i = 0; i < 25; i++) {
@@ -655,45 +689,45 @@ class MarketSpringMvcControllersTest {
         };
 
         var wechatCases = new com.yifulu.market.cases.WechatPaymentCases(
-                runtime.support.kernel(),
-                runtime.support.authorization(),
-                runtime.support.journal(),
-                runtime.support.runtime(),
+                commandKernel,
+                actorAuthorization,
+                eventJournal,
+                caseRuntime,
                 new com.yifulu.market.cases.PaymentCases(
-                        runtime.support.kernel(),
-                        runtime.support.authorization(),
-                        runtime.support.journal(),
-                        runtime.support.runtime(),
+                        commandKernel,
+                        actorAuthorization,
+                        eventJournal,
+                        caseRuntime,
                         stubPort,
                         com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository::new),
                 new com.yifulu.market.cases.AfterSalesCases(
-                        runtime.support.kernel(),
-                        runtime.support.authorization(),
-                        runtime.support.journal(),
-                        runtime.support.runtime(),
+                        commandKernel,
+                        actorAuthorization,
+                        eventJournal,
+                        caseRuntime,
                         com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository::new),
                 stubPort);
         var controller = new WechatLogisticsController(
-                runtime.support.authorization(),
-                runtime.support.runtime(),
-                runtime.identity,
+                actorAuthorization,
+                caseRuntime,
+                identityCases,
                 new com.yifulu.market.cases.FulfillmentCases(
-                        runtime.support.kernel(),
-                        runtime.support.authorization(),
-                        runtime.support.journal(),
-                        runtime.support.runtime(),
+                        commandKernel,
+                        actorAuthorization,
+                        eventJournal,
+                        caseRuntime,
                         com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository::new),
-                new com.yifulu.market.cases.SupplierCases(runtime.support),
-                new com.yifulu.market.trigger.ApiRateLimiters(runtime.support.runtime().clock()),
+                supplierCases,
+                new com.yifulu.market.trigger.ApiRateLimiters(caseRuntime.clock()),
                 java.util.Optional.of(wechatCases),
                 java.util.Optional.empty());
         MockMvc standalone = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
                 .setMessageConverters(
-                        new StrictRecordJsonHttpMessageConverter(runtime.support.runtime().codec()),
+                        new StrictRecordJsonHttpMessageConverter(caseRuntime.codec()),
                         new org.springframework.http.converter.StringHttpMessageConverter(StandardCharsets.UTF_8))
                 .setControllerAdvice(
                         new CommandOutcomeResponseBodyAdvice(),
-                        new com.yifulu.market.trigger.http.GlobalApiExceptionHandler(runtime.support.runtime()))
+                        new com.yifulu.market.trigger.http.GlobalApiExceptionHandler(caseRuntime))
                 .build();
 
         String rawVerbatim = "{  \"id\" : \"evt_raw_sig_1\" ,\n \"resource\" : { \"ciphertext\" : \"abc==\" } }";

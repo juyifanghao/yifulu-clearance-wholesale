@@ -33,7 +33,6 @@ import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.json.CodecErrorCode;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
-import com.yifulu.market.trigger.SpecialContract;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.ErrorCodeRegistry;
@@ -171,7 +170,7 @@ public class ApiInputBoundaryMatrixTest {
     void allRegisteredCommandsAndDedicatedPostRoutesRejectTopLevelMalformedBodiesWithout500OrReceipts() {
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-top-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(80, commandTypes.size(), "Expected all 80 registered commands in CommandCatalog");
+            assertEquals(80, commandTypes.size(), "Expected all 80 registered commands in native command controllers");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
             List<Actor> actors = List.of(MarketTestWorld.ADMIN, MarketTestWorld.SELLER, MarketTestWorld.BUYER);
@@ -222,7 +221,7 @@ public class ApiInputBoundaryMatrixTest {
             assertEquals(initialReceipts, env.f.count(CommandReceipt.class),
                     "Malformed top-level command requests must never persist CommandReceipt");
 
-            // Dedicated POST endpoints (all SpecialContract POST routes + /api/wechat/notify/{mchKey})
+            // Dedicated POST endpoints (all dedicated controller @PostMapping routes)
             List<DedicatedPostTarget> dedicatedTargets = env.dedicatedPostTargets();
             assertTrue(dedicatedTargets.size() >= 11, "Expected all dedicated POST routes");
             int dedicatedChecks = 0;
@@ -724,7 +723,7 @@ public class ApiInputBoundaryMatrixTest {
 
         Map<String, Class<?>> commandTypes() {
             Map<String, Class<?>> types = new LinkedHashMap<>();
-            for (var spec : f.commands.commands()) {
+            for (var spec : CommandEndpointMetadata.allCommands()) {
                 types.put(spec.name(), spec.type());
             }
             return Collections.unmodifiableMap(types);
@@ -762,82 +761,80 @@ public class ApiInputBoundaryMatrixTest {
             String financeBearer = "Bearer " + tokenFor(MarketTestWorld.FINANCE_CHECKER);
 
             var targets = new ArrayList<DedicatedPostTarget>();
-            for (SpecialContract sc : SpecialContract.values()) {
-                if (!"POST".equals(sc.method)) {
-                    continue;
-                }
-                switch (sc) {
-                    case REGISTER, LOGIN -> targets.add(new DedicatedPostTarget(
-                            sc.path, Map.of(), true, false, DedicatedRequests.Credentials.class));
-                    case WECHAT_LOGIN -> targets.add(new DedicatedPostTarget(
-                            sc.path, Map.of(), true, false, DedicatedRequests.WechatCode.class));
-                    case LOGOUT -> targets.add(new DedicatedPostTarget(
-                            sc.path, Map.of("authorization", buyerBearer), false, true, null));
-                    case SHIP -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+            for (String path : CommandEndpointMetadata.allDedicatedPostPaths()) {
+                switch (path) {
+                    case "/api/auth/register", "/api/auth/login" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of(), true, false, DedicatedRequests.Credentials.class));
+                    case "/api/auth/wechat" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of(), true, false, DedicatedRequests.WechatCode.class));
+                    case "/api/auth/logout" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of("authorization", buyerBearer), false, true, null));
+                    case "/api/supplier-api/shipments" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("x-supplier-id", supplierId, "x-supplier-key", supplierApiKey),
                             true,
                             false,
                             ScalarRequests.SupplierApiShip.class));
-                    case ROTATE -> targets.add(new DedicatedPostTarget(
+                    case "/api/suppliers/{supplierId}/api-key" -> targets.add(new DedicatedPostTarget(
                             "/api/suppliers/" + supplierId + "/api-key",
                             Map.of("authorization", sellerBearer),
                             false,
                             true,
                             null));
-                    case LOOKUP -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+                    case "/api/pickup-code/lookup" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("authorization", sellerBearer),
                             true,
                             false,
                             ScalarRequests.PickupLookup.class));
-                    case WAYBILL -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+                    case "/api/waybills/issue" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("authorization", sellerBearer, "idempotency-key", f.key()),
                             true,
                             false,
                             ScalarRequests.WaybillIssue.class));
-                    case PREPAY, QUERY_PAYMENT, CLOSE -> targets.add(new DedicatedPostTarget(
-                            sc.path,
-                            Map.of("authorization", buyerBearer),
-                            true,
-                            false,
-                            DedicatedRequests.PaymentReference.class));
-                    case SIMULATE -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+                    case "/api/wechat/prepay", "/api/wechat/query", "/api/wechat/close" -> targets.add(
+                            new DedicatedPostTarget(
+                                    path,
+                                    Map.of("authorization", buyerBearer),
+                                    true,
+                                    false,
+                                    DedicatedRequests.PaymentReference.class));
+                    case "/api/wechat/simulator/pay" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("authorization", buyerBearer),
                             true,
                             false,
                             DedicatedRequests.SimulatedPayment.class));
-                    case REFUND -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+                    case "/api/wechat/refund" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("authorization", financeBearer),
                             true,
                             false,
                             DedicatedRequests.RefundReference.class));
-                    case ABNORMAL -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+                    case "/api/wechat/refund-abnormal-resolve" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("authorization", financeBearer, "idempotency-key", f.key()),
                             true,
                             false,
                             DedicatedRequests.AbnormalRefundResolution.class));
-                    case JOBS -> targets.add(new DedicatedPostTarget(
-                            sc.path, Map.of("authorization", adminBearer), false, true, null));
-                    case REENCRYPT -> targets.add(new DedicatedPostTarget(
-                            sc.path,
+                    case "/api/admin/run-jobs" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of("authorization", adminBearer), false, true, null));
+                    case "/api/admin/reencrypt-pii" -> targets.add(new DedicatedPostTarget(
+                            path,
                             Map.of("authorization", adminBearer),
                             true,
                             true,
                             DedicatedRequests.ReencryptPiiRequest.class));
-                    default -> throw new IllegalStateException("Unhandled POST SpecialContract: " + sc);
+                    case "/api/wechat/notify/{accountKey}" -> targets.add(new DedicatedPostTarget(
+                            "/api/wechat/notify/mch_matrix",
+                            Map.of(),
+                            true,
+                            false,
+                            null));
+                    default -> throw new IllegalStateException("Unhandled dedicated POST endpoint: " + path);
                 }
             }
-            targets.add(new DedicatedPostTarget(
-                    "/api/wechat/notify/mch_matrix",
-                    Map.of(),
-                    true,
-                    false,
-                    null));
             return targets;
         }
 

@@ -5,8 +5,15 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -211,5 +218,43 @@ public final class RequestContext {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }
         return authorizationHeader.substring(BEARER_PREFIX.length());
+    }
+
+    public static boolean isApiPath(String uri) {
+        return uri != null && (uri.equals("/api") || uri.startsWith("/api/"));
+    }
+
+    public static Map<String, String> extractHeaders(HttpServletRequest servlet) {
+        var headers = new TreeMap<String, String>();
+        var names = servlet.getHeaderNames();
+        if (names == null) {
+            return headers;
+        }
+        while (names.hasMoreElements()) {
+            String name = names.nextElement();
+            String lk = name.toLowerCase(Locale.ROOT);
+            if ("x-forwarded-for".equals(lk)) {
+                headers.put(lk, String.join(", ", Collections.list(servlet.getHeaders(name))));
+            } else {
+                headers.put(lk, servlet.getHeader(name));
+            }
+        }
+        return headers;
+    }
+
+    public static Map<String, String> parseQuery(String raw) {
+        var map = new LinkedHashMap<String, String>();
+        if (raw == null || raw.isEmpty()) {
+            return map;
+        }
+        for (String pair : raw.split("&")) {
+            String[] p = pair.split("=", 2);
+            String k = URLDecoder.decode(p[0], StandardCharsets.UTF_8);
+            if (map.containsKey(k)) {
+                throw new IllegalArgumentException("Duplicate query parameter");
+            }
+            map.put(k, p.length == 2 ? URLDecoder.decode(p[1], StandardCharsets.UTF_8) : "");
+        }
+        return map;
     }
 }

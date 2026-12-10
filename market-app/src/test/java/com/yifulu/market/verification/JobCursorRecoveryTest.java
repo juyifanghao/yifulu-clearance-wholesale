@@ -289,10 +289,9 @@ public class JobCursorRecoveryTest {
             uow.setAccessible(true);
             var f = new MarketTestWorld((CatalogUnitOfWork) uow.get(rt));
             seedShipping(f, 2);
-            var factory = MarketConfiguration.class.getDeclaredMethod("reliabilityJob", RuntimeWiring.class,
-                    long.class);
-            factory.setAccessible(true);
-            var runner = (MarketConfiguration.JobRunner) factory.invoke(new MarketConfiguration(), rt, 30000L);
+            var runner = new MarketConfiguration.JobRunner(
+                    rt.jobs, rt.wechat, rt.wechatShipping, rt.log, 30000L);
+            rt.attachSchedulerHeartbeat(runner::healthy);
             var hook = runner.getClass().getDeclaredMethod("recordHeartbeatForTest", long.class);
             hook.setAccessible(true);
             var pool = Executors.newSingleThreadExecutor();
