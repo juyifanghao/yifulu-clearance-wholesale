@@ -577,7 +577,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
 
         // 蓝票开具 -> 待红冲 -> 红冲待核验（amount_cents = NULL）-> 红冲核验完成 -> 重提并二次开蓝票
         String blueSha1 = FulfillmentTestDbFixtures.fakeSha256("rt_blue_1");
-        InvoiceRequest issued1 = req.issue("BLUE-RT-001", "ev_rt_blue_01", "fin_01", BASE.plusSeconds(10));
+        InvoiceRequest issued1 = req.issue("BLUE-RT-001", "ev_rt_blue_01", blueSha1, "fin_01", BASE.plusSeconds(10));
         invoiceReqRepo.updateWithOptimisticLock(issued1, 0L, Map.of("BLUE-RT-001", blueSha1));
         assertEquals(issued1, invoiceReqRepo.findByOrderId("ord_0010").orElseThrow());
 
@@ -624,9 +624,10 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                 maxTitle, "91330782MA2REQ0001", "req@yifulu.cn",
                 maxBankName, "62284800123456789012345", maxRegAddr, "0579-85580001", BASE.plusSeconds(50));
         invoiceReqRepo.updateWithOptimisticLock(resubmitted, 4L);
-        InvoiceRequest reissued = resubmitted.issue("BLUE-RT-002", "ev_rt_blue_02", "fin_03", BASE.plusSeconds(60));
-        invoiceReqRepo.updateWithOptimisticLock(
-                reissued, 5L, Map.of("BLUE-RT-002", FulfillmentTestDbFixtures.fakeSha256("rt_blue_2")));
+        String blueSha2 = FulfillmentTestDbFixtures.fakeSha256("rt_blue_2");
+        InvoiceRequest reissued = resubmitted.issue(
+                "BLUE-RT-002", "ev_rt_blue_02", blueSha2, "fin_03", BASE.plusSeconds(60));
+        invoiceReqRepo.updateWithOptimisticLock(reissued, 5L, Map.of("BLUE-RT-002", blueSha2));
         InvoiceRequest finalLoaded = invoiceReqRepo.findById("inv_rt_001").orElseThrow();
         assertEquals(reissued, finalLoaded);
         assertEquals(3, finalLoaded.history().size());

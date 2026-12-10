@@ -345,23 +345,49 @@ public interface RelationalEngineQueryMapper {
             @Param("windowStart") LocalDateTime windowStart,
             @Param("windowEnd") LocalDateTime windowEnd);
 
-    /** 目录看板平台维度：直查 clearance_lot 与 wholesale_offer 覆盖索引按场景与状态统计商品数与有效清仓数。 */
+    /** 目录看板平台维度：按单状态覆盖索引 ref 点查统计清仓与批发各态商品数与有效清仓数（杜绝全索引扫描）。 */
     @Select("""
             SELECT 'CLEARANCE' AS scene,
-                   state AS state,
+                   'PENDING_REVIEW' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
+            WHERE state = 'PENDING_REVIEW'
+            UNION ALL
+            SELECT 'CLEARANCE' AS scene,
+                   'PUBLISHED' AS state,
                    COUNT(*) AS total_count,
                    COALESCE(SUM(CASE WHEN expires_at > #{activeAt} THEN 1 ELSE 0 END), 0) AS active_count
             FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
-            WHERE state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
-            GROUP BY state
+            WHERE state = 'PUBLISHED'
+            UNION ALL
+            SELECT 'CLEARANCE' AS scene,
+                   'SUSPENDED' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
+            WHERE state = 'SUSPENDED'
             UNION ALL
             SELECT 'WHOLESALE' AS scene,
-                   state AS state,
+                   'PENDING_REVIEW' AS state,
                    COUNT(*) AS total_count,
                    COUNT(*) AS active_count
             FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
-            WHERE state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
-            GROUP BY state
+            WHERE state = 'PENDING_REVIEW'
+            UNION ALL
+            SELECT 'WHOLESALE' AS scene,
+                   'PUBLISHED' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
+            WHERE state = 'PUBLISHED'
+            UNION ALL
+            SELECT 'WHOLESALE' AS scene,
+                   'SUSPENDED' AS state,
+                   COUNT(*) AS total_count,
+                   COUNT(*) AS active_count
+            FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
+            WHERE state = 'SUSPENDED'
             """)
     List<CatalogSceneStateRow> selectCatalogDashboardPlatform(@Param("activeAt") LocalDateTime activeAt);
 
