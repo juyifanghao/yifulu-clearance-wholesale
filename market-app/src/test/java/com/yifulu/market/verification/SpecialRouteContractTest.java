@@ -13,8 +13,8 @@ import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
 import com.yifulu.market.api.dto.identity.CredentialsRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.api.dto.identity.WechatCodeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
@@ -301,10 +301,8 @@ class SpecialRouteContractTest {
         denied(get(path, outsider), 404);
         denied(get(path, secondOwner), 404);
         var lookup = new PickupLookupRequestDTO(shop, code);
-        var role = f.authorization.create(SELLER, f.key(),
-                new RoleCreateRequestDTO("MERCHANT", shop, "PICKUP_CONTRACT",
-                        "Clerk", Set.of("merchant.pickup.verify")));
-        var binding = new RoleBindingChangeRequestDTO(clerk.actor().userId(), role.id(), "MERCHANT", shop, true);
+        var binding = new RoleBindingChangeRequestDTO(clerk.actor().userId(), Role.FULFILLMENT.code(), "MERCHANT", shop,
+                true);
         f.authorization.bind(SELLER, f.key(), binding);
         var view = fields(post("/api/pickup-code/lookup", clerk, lookup));
         assertEquals(f.json.parse(f.json.encode(f.fulfill.lookupPickupByCode(clerk.actor(), shop, code))), view);
@@ -313,7 +311,8 @@ class SpecialRouteContractTest {
         denied(post("/api/pickup-code/lookup", secondOwner, lookup), 403);
         denied(post("/api/pickup-code/lookup", secondOwner, new PickupLookupRequestDTO(second, code)), 422);
         f.authorization.bind(SELLER, f.key(),
-                new RoleBindingChangeRequestDTO(clerk.actor().userId(), role.id(), "MERCHANT", shop, false));
+                new RoleBindingChangeRequestDTO(clerk.actor().userId(), Role.FULFILLMENT.code(), "MERCHANT", shop,
+                        false));
         denied(post("/api/pickup-code/lookup", clerk, lookup), 403);
         f.identity.logout(owner.token());
         denied(get(path, owner), 401);
@@ -388,12 +387,6 @@ class SpecialRouteContractTest {
         denied(post(path, operator, request), 422);
     }
 
-    private String platformRole(User user, String code, String permission) {
-        var role = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO("PLATFORM", "", code, code,
-                Set.of(permission)));
-        bindPlatform(user, role.id(), true);
-        return role.id();
-    }
     private void bindPlatform(User user, String roleId, boolean active) {
         f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(user.actor().userId(),
                 roleId, "PLATFORM", "", active));
@@ -402,22 +395,22 @@ class SpecialRouteContractTest {
     @Test
     void dashboardFinanceQueuesAndAmountsFollowIndependentGrants() {
         var checker = user("overview_checker");
-        platformRole(checker, "OVERVIEW_VERIFY", "platform.payment.verify");
+        bindPlatform(checker, Role.FINANCE.code(), true);
         var scope = Map.of("scope", "platform", "window", "all");
         var order = f.order(f.offer(1, 1, 3).id(), 1);
         f.paid(order);
-        var finance = platformRole(checker, "OVERVIEW_RECONCILE", "platform.reconciliation.read");
         var withAmounts = fields(call("GET", "/api/dashboard", scope, checker, null));
         assertEquals(BigDecimal.valueOf(order.totalCents()), withAmounts.get("confirmedPaymentCents"));
         assertEquals(withAmounts.get("confirmedPaymentCents"), withAmounts.get("netPaidCents"));
-        bindPlatform(checker, finance, false);
-        var onlyQueues = fields(call("GET", "/api/dashboard", scope, checker, null));
         for (String queue : List.of("pendingPayments", "pendingRefunds", "pendingInvoices",
                 "pendingRedFlushVerifications"))
-            assertEquals(BigDecimal.ZERO, onlyQueues.get(queue));
+            assertEquals(BigDecimal.ZERO, withAmounts.get(queue));
+        bindPlatform(checker, Role.FINANCE.code(), false);
+        bindPlatform(checker, Role.SUPPORT.code(), true);
+        var supportOnly = fields(call("GET", "/api/dashboard", scope, checker, null));
         for (String financial : List.of("confirmedPaymentCents", "refundedCents", "netPaidCents",
-                "reconciliationMismatches"))
-            assertFalse(onlyQueues.containsKey(financial));
+                "reconciliationMismatches", "pendingPayments", "pendingRefunds"))
+            assertFalse(supportOnly.containsKey(financial));
     }
 
     @Test
@@ -426,13 +419,13 @@ class SpecialRouteContractTest {
         f.paid(order);
         var shipment = f.ship(order, 1);
         var reviewer = user("shipment_adjudicator");
-        var role = platformRole(reviewer, "PACKAGE_READER", "platform.aftersales.decide");
+        bindPlatform(reviewer, Role.SUPPORT.code(), true);
         var scope = Map.of("scope", "platform", "view", "shipments");
         var page = fields(call("GET", "/api/query", scope, reviewer, null));
         var path = "/api/resources/shipments/" + shipment.id();
         assertEquals(List.of(fields(get(path, reviewer))), page.get("items"));
         assertFalse(fields(get(path, reviewer)).containsKey("pickupHash"));
-        bindPlatform(reviewer, role, false);
+        bindPlatform(reviewer, Role.SUPPORT.code(), false);
         denied(call("GET", "/api/query", scope, reviewer, null), 403);
         denied(get(path, reviewer), 404);
     }
@@ -442,8 +435,7 @@ class SpecialRouteContractTest {
         f.makeSelfOperated();
         var buyer = user("bank_close_owner");
         var checker = user("bank_close_checker");
-        var verify = platformRole(checker, "CLOSE_BANK", "platform.payment.verify");
-        var reconcile = platformRole(checker, "READ_COST", "platform.reconciliation.read");
+        bindPlatform(checker, Role.FINANCE.code(), true);
         var supplier = f.suppliers.create(SELLER, f.key(),
                 new SupplierCreateRequestDTO(shop, "Close factory", "", "", ""));
         var order = order(buyer, dropshipOffer(supplier.id()).id(), "SHIP");
@@ -461,11 +453,7 @@ class SpecialRouteContractTest {
         var ambiguous = new HashMap<Object, Object>(financeView);
         ambiguous.put("lines", List.of());
         assertThrows(AssertionError.class, () -> PublishedCommandFields.check(request.path(), ambiguous));
-        bindPlatform(checker, reconcile, false);
-        var verificationView = fields(send(request));
-        assertCloseView(verificationView, order, false, false);
-        PublishedCommandFields.check(request.path(), verificationView);
-        bindPlatform(checker, verify, false);
+        bindPlatform(checker, Role.FINANCE.code(), false);
         denied(send(request), 403);
     }
 
@@ -502,7 +490,7 @@ class SpecialRouteContractTest {
     @Test
     void orderAndDispatchFieldsFollowCurrentPlatformGrantsAcrossDetailAndList() {
         var checker = user("order_field_checker");
-        var verify = platformRole(checker, "VERIFY_ORDER", "platform.payment.verify");
+        bindPlatform(checker, Role.FINANCE.code(), true);
         var supplier = f.suppliers.create(SELLER, f.key(),
                 new SupplierCreateRequestDTO(shop, "Factory", "", "", ""));
         var order = f.order(dropshipOffer(supplier.id()).id(), 1);
@@ -510,28 +498,33 @@ class SpecialRouteContractTest {
         var orderRow = platformRow(checker, "orders", order.id());
         var redacted = f.json.encode(orderRow);
         for (String privateValue : List.of(order.delivery().address(), order.delivery().receiver(),
-                order.delivery().phone(), supplier.id(), "REPORT-SKU"))
+                order.delivery().phone()))
             assertFalse(redacted.contains(f.json.encode(privateValue)), privateValue);
-        var orderRead = platformRole(checker, "ORDER_OPERATIONS", "platform.order.read");
-        var operations = platformRow(checker, "orders", order.id());
-        assertEquals(order.delivery().address(), ((Map<?, ?>) operations.get("delivery")).get("address"));
-        var line = (Map<?, ?>) ((List<?>) operations.get("lines")).get(0);
-        assertEquals("REPORT-SKU", line.get("supplierSkuCode"));
-        assertNull(line.get("supplierCostCents"));
-        var finance = platformRole(checker, "DISPATCH_COST", "platform.reconciliation.read");
         var dispatchId = (String) ((Map<?, ?>) ((List<?>) fields(call("GET", "/api/query",
                 Map.of("scope", "platform", "view", "dispatches"), checker, null)).get("items")).get(0)).get("id");
         var full = platformRow(checker, "dispatches", dispatchId);
         assertEquals(BigDecimal.valueOf(1250),
                 ((Map<?, ?>) ((List<?>) full.get("lines")).get(0)).get("supplierCostCents"));
-        bindPlatform(checker, finance, false);
+
+        bindPlatform(checker, Role.FINANCE.code(), false);
+        bindPlatform(checker, Role.SUPPORT.code(), true);
+        var operations = platformRow(checker, "orders", order.id());
+        assertEquals(order.delivery().address(), ((Map<?, ?>) operations.get("delivery")).get("address"));
+        var line = (Map<?, ?>) ((List<?>) operations.get("lines")).get(0);
+        assertEquals("REPORT-SKU", line.get("supplierSkuCode"));
+        assertNull(line.get("supplierCostCents"));
+
         var limited = platformRow(checker, "dispatches", dispatchId);
         assertNull(((Map<?, ?>) ((List<?>) limited.get("lines")).get(0)).get("supplierCostCents"));
         assertEquals(full.get("shippableQty"), limited.get("shippableQty"));
-        bindPlatform(checker, orderRead, false);
-        assertEquals(orderRow, platformRow(checker, "orders", order.id()));
+
+        bindPlatform(checker, Role.SUPPORT.code(), false);
         denied(get("/api/resources/dispatches/" + dispatchId, checker), 404);
-        bindPlatform(checker, verify, false);
+        denied(get("/api/resources/orders/" + order.id(), checker), 404);
+
+        bindPlatform(checker, Role.FINANCE.code(), true);
+        assertEquals(orderRow, platformRow(checker, "orders", order.id()));
+        bindPlatform(checker, Role.FINANCE.code(), false);
         denied(get("/api/resources/orders/" + order.id(), checker), 404);
     }
 
@@ -780,14 +773,14 @@ class SpecialRouteContractTest {
         assertEquals(f.get(PaymentOrder.class, pay.id()).providerTradeNo(), paid.get("providerTradeNo"));
 
         var verifier = user("wechat_payment_only");
-        platformRole(verifier, "CLOSE_WECHAT", "platform.payment.verify");
+        bindPlatform(verifier, Role.FINANCE.code(), true);
         for (var account : List.of(owner, checker, verifier)) {
             var closing = order(owner, item.id(), "SHIP");
             var p = sim.pay().create(owner.actor(), f.key(), new PaymentCreateRequestDTO(closing.id(), "WECHAT"));
             sim.wx().prepare(owner.actor(), p.id());
             sim.pay().cancel(owner.actor(), f.key(), new OrderIdRequestDTO(closing.id()));
             var result = fields(post("/api/wechat/close", account, new PaymentReferenceRequestDTO(p.id())));
-            assertCloseView(result, closing, account == owner, account == checker);
+            assertCloseView(result, closing, account == owner, account != owner);
         }
 
         var after = f.after.open(owner.actor(), f.key(), new AfterSalesOpenRequestDTO(order.id(), "REFUND_ONLY",

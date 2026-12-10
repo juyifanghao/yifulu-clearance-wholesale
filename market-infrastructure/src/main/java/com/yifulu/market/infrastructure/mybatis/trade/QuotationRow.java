@@ -13,7 +13,7 @@ public record QuotationRow(
         String saleMode,
         int quantity,
         long goodsTotalCents,
-        String messageEnc,
+        String message,
         String state,
         LocalDateTime expiresAt,
         String orderId,

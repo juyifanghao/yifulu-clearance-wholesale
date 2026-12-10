@@ -68,7 +68,6 @@ final class ClearanceListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents());
-                    claimClearancePhysicalAssets(tx, lot);
                     tx.save(
                             new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
                             -1);
@@ -143,16 +142,6 @@ final class ClearanceListingFlow {
         validation.productImages(tx, actor, command.disclosure().images());
         ListingLifecycleCases.validateSupplier(
                 tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
-    }
-
-    private void claimClearancePhysicalAssets(Repository tx, ClearanceLot lot) {
-        for (var asset : lot.assets()) {
-            tx.claim(
-                    "physicalAsset",
-                    runtime.security().hash(
-                            lot.merchantId() + ":" + asset.assetRef().strip().toUpperCase(Locale.ROOT)),
-                    lot.id());
-        }
     }
 
     private void validateClearanceRevision(

@@ -368,7 +368,6 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
             f.db.transact(tx -> {
                 var u = tx.get(UserAccount.class, BUYER.userId());
-                tx.claim("wechatOpenId", f.s.security.hash("wx_open_pr04"), u.id());
                 tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), "wx_open_pr04",
                         u.platformRoles(), true), u.version());
                 return null;

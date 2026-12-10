@@ -6,9 +6,9 @@ import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 凭证、审核快照、对账报告、幂等回执、Outbox/Inbox、审计日志与调度租约关系型 MyBatis 装配入口。
+ * 凭证、审核快照、对账报告、幂等回执、站内信、审计日志与调度租约关系型 MyBatis 装配入口。
  *
- * <p>强制经由 {@link MyBatisConfigurationGuard#buildGuardedSessionFactory(DataSource, java.util.Collection)}
+ * <p>强制经由 {@link MyBatisConfigurationGuard#buildSpringSessionFactory(DataSource, java.util.Collection)}
  * 并校验二级缓存关闭、下划线驼峰映射及零黑名单隐式插件约束。
  */
 public final class OperationsMyBatisMappers {
@@ -17,7 +17,6 @@ public final class OperationsMyBatisMappers {
             ReviewRecordMapper.class,
             ReconciliationMapper.class,
             CommandReceiptMapper.class,
-            OutboxEventMapper.class,
             InboxEntryMapper.class,
             AuditLogMapper.class,
             SchedulerLeaseMapper.class);

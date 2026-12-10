@@ -1,11 +1,10 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
@@ -83,61 +82,11 @@ class QueryServiceDecompositionTest {
             insert(tx, new UserAccount(PLATFORM_ADMIN.userId(), 0, "admin_login", "h", "", Set.of(), true));
             insert(tx, new UserAccount(SUPPLIER_USER.userId(), 0, "supplier_login", "h", "", Set.of(), true));
 
-            insert(tx, new RoleDefinition(
-                    "role_merchant_order",
-                    0,
-                    "MERCHANT",
-                    merchantId,
-                    "MERCHANT_ORDER_READER",
-                    "Merchant Order Reader",
-                    Set.of("merchant.order.read", "merchant.staff.manage"),
-                    true));
-            insert(tx, new RoleBinding(
-                    "rb_seller", 0, SELLER.userId(), "MERCHANT", merchantId, "role_merchant_order", true));
-
-            insert(tx, new RoleDefinition(
-                    "role_ops",
-                    0,
-                    "PLATFORM",
-                    "",
-                    "PLATFORM_OPS",
-                    "Platform Ops",
-                    Set.of("platform.order.read", "platform.merchant.review"),
-                    true));
-            insert(tx, new RoleBinding("rb_ops", 0, PLATFORM_OPS.userId(), "PLATFORM", "", "role_ops", true));
-
-            insert(tx, new RoleDefinition(
-                    "role_pay",
-                    0,
-                    "PLATFORM",
-                    "",
-                    "PLATFORM_PAY",
-                    "Platform Pay",
-                    Set.of("platform.payment.verify"),
-                    true));
-            insert(tx, new RoleBinding("rb_pay", 0, PLATFORM_PAY_ONLY.userId(), "PLATFORM", "", "role_pay", true));
-
-            insert(tx, new RoleDefinition(
-                    "role_recon",
-                    0,
-                    "PLATFORM",
-                    "",
-                    "PLATFORM_RECON",
-                    "Platform Recon",
-                    Set.of("platform.payment.verify", "platform.reconciliation.read"),
-                    true));
-            insert(tx, new RoleBinding("rb_recon", 0, PLATFORM_RECON.userId(), "PLATFORM", "", "role_recon", true));
-
-            insert(tx, new RoleDefinition(
-                    "role_admin",
-                    0,
-                    "PLATFORM",
-                    "",
-                    "ADMIN",
-                    "Admin",
-                    Set.of("platform.order.read", "platform.reconciliation.read", "platform.role.manage"),
-                    true));
-            insert(tx, new RoleBinding("rb_admin", 0, PLATFORM_ADMIN.userId(), "PLATFORM", "", "role_admin", true));
+            uow.userRoleStore().grant(SELLER.userId(), RoleScopeType.MERCHANT, merchantId, Role.FULFILLMENT.code());
+            uow.userRoleStore().grant(PLATFORM_OPS.userId(), RoleScopeType.PLATFORM, "", Role.SUPPORT.code());
+            uow.userRoleStore().grant(PLATFORM_PAY_ONLY.userId(), RoleScopeType.PLATFORM, "", Role.REVIEWER.code());
+            uow.userRoleStore().grant(PLATFORM_RECON.userId(), RoleScopeType.PLATFORM, "", Role.FINANCE.code());
+            uow.userRoleStore().grant(PLATFORM_ADMIN.userId(), RoleScopeType.PLATFORM, "", Role.ADMIN.code());
             return null;
         });
     }
@@ -501,15 +450,15 @@ class QueryServiceDecompositionTest {
 
         // PageFacts caching verification: repeated Merchant finds hit underlying repo only once
         var merchantFinds = new AtomicInteger();
-        var listingFinds = new AtomicInteger();
+        var offerFinds = new AtomicInteger();
         uow.readOnly(tx -> {
             var countingSource = new ReadRepository() {
                 @Override
                 public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
                     if (type == Merchant.class) {
                         merchantFinds.incrementAndGet();
-                    } else if (type == Listing.class) {
-                        listingFinds.incrementAndGet();
+                    } else if (type == WholesaleOffer.class) {
+                        offerFinds.incrementAndGet();
                     }
                     return tx.find(type, id);
                 }
@@ -522,12 +471,12 @@ class QueryServiceDecompositionTest {
             var pageFacts = hydrator.newPageFacts(countingSource);
             assertTrue(pageFacts.find(Merchant.class, merchantId).isPresent());
             assertTrue(pageFacts.find(Merchant.class, merchantId).isPresent());
-            assertTrue(pageFacts.find(Listing.class, "off_a").isPresent());
-            assertTrue(pageFacts.find(Listing.class, "off_a").isPresent());
+            assertTrue(pageFacts.find(WholesaleOffer.class, "off_a").isPresent());
+            assertTrue(pageFacts.find(WholesaleOffer.class, "off_a").isPresent());
             return null;
         });
         assertEquals(1, merchantFinds.get(), "PageFacts must cache Merchant lookup inside the batch");
-        assertEquals(2, listingFinds.get(), "PageFacts must not cache non-shared Listing lookups");
+        assertEquals(2, offerFinds.get(), "PageFacts must not cache non-shared WholesaleOffer lookups");
     }
 
     @Test
@@ -559,7 +508,7 @@ class QueryServiceDecompositionTest {
             insert(tx, new Merchant(
                     suspendedMerchantId,
                     0,
-                    SELLER.userId(),
+                    "seller_suspended",
                     "停用批发商",
                     "q2",
                     Set.of("GENERAL"),
@@ -864,12 +813,12 @@ class QueryServiceDecompositionTest {
         countingUow.transact(tx -> {
             insert(tx, new UserAccount("user_disabled", 0, "disabled_staff", "h", "", Set.of(), false));
             insert(tx, new UserAccount("user_deleted", 0, "deleted_999", "h", "", Set.of(), false));
-            insert(tx, new RoleBinding(
-                    "rb_disabled_staff", 0, "user_disabled", "MERCHANT", merchantId, "role_merchant_order", true));
-            insert(tx, new RoleBinding(
-                    "rb_deleted_staff", 0, "user_deleted", "MERCHANT", merchantId, "role_merchant_order", true));
-            insert(tx, new RoleBinding(
-                    "rb_orphan_staff", 0, "user_missing", "MERCHANT", merchantId, "role_merchant_order", true));
+            countingUow.userRoleStore().grant("user_disabled", RoleScopeType.MERCHANT, merchantId,
+                    Role.FULFILLMENT.code());
+            countingUow.userRoleStore().grant("user_deleted", RoleScopeType.MERCHANT, merchantId,
+                    Role.FULFILLMENT.code());
+            countingUow.userRoleStore().grant("user_missing", RoleScopeType.MERCHANT, merchantId,
+                    Role.FULFILLMENT.code());
 
             insert(tx, new Merchant(
                     merchantId,
@@ -949,21 +898,21 @@ class QueryServiceDecompositionTest {
         var roleBindingsPage = resourceQuery.list(
                 SELLER, "roleBindings", "merchant", merchantId, null, null, null, null, true);
         assertEquals(1, userBatchFinds.get(), "roleBindings enrichment must batch-load users in 1 findAll call");
-        var byBindingId = new HashMap<String, Map<String, Object>>();
+        var byOwnerId = new HashMap<String, Map<String, Object>>();
         for (Object item : roleBindingsPage.items()) {
             var row = (Map<String, Object>) item;
-            byBindingId.put((String) row.get("id"), row);
+            byOwnerId.put((String) row.get("ownerId"), row);
         }
-        assertEquals("seller_login", byBindingId.get("rb_seller").get("_ownerLogin"));
-        assertEquals("ACTIVE", byBindingId.get("rb_seller").get("_ownerStatus"));
-        assertEquals("disabled_staff", byBindingId.get("rb_disabled_staff").get("_ownerLogin"));
-        assertEquals("DISABLED", byBindingId.get("rb_disabled_staff").get("_ownerStatus"));
-        assertTrue(byBindingId.get("rb_deleted_staff").containsKey("_ownerLogin"));
-        assertNull(byBindingId.get("rb_deleted_staff").get("_ownerLogin"));
-        assertEquals("DELETED", byBindingId.get("rb_deleted_staff").get("_ownerStatus"));
-        assertTrue(byBindingId.get("rb_orphan_staff").containsKey("_ownerLogin"));
-        assertNull(byBindingId.get("rb_orphan_staff").get("_ownerLogin"));
-        assertNull(byBindingId.get("rb_orphan_staff").get("_ownerStatus"));
+        assertEquals("seller_login", byOwnerId.get(SELLER.userId()).get("_ownerLogin"));
+        assertEquals("ACTIVE", byOwnerId.get(SELLER.userId()).get("_ownerStatus"));
+        assertEquals("disabled_staff", byOwnerId.get("user_disabled").get("_ownerLogin"));
+        assertEquals("DISABLED", byOwnerId.get("user_disabled").get("_ownerStatus"));
+        assertTrue(byOwnerId.get("user_deleted").containsKey("_ownerLogin"));
+        assertNull(byOwnerId.get("user_deleted").get("_ownerLogin"));
+        assertEquals("DELETED", byOwnerId.get("user_deleted").get("_ownerStatus"));
+        assertTrue(byOwnerId.get("user_missing").containsKey("_ownerLogin"));
+        assertNull(byOwnerId.get("user_missing").get("_ownerLogin"));
+        assertNull(byOwnerId.get("user_missing").get("_ownerStatus"));
 
         // 2) ResourceQueryService: platform order list masking vs supplier dispatch list cost redaction
         var platformOrders = resourceQuery.list(PLATFORM_OPS, "orders", "platform", null, null, null);

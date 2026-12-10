@@ -15,7 +15,7 @@ public interface WechatShippingSyncMapper {
             SELECT id, version, buyer_user_id, merchant_id, order_id, shipment_id,
                    payment_id, transaction_id, logistics_type, express_company, tracking_no,
                    state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
-                   updated_at, payer_open_id_enc, reported_split_delivery,
+                   updated_at, payer_open_id, reported_split_delivery,
                    last_upload_all_delivered, final_report_only
             FROM wechat_shipping_sync
             WHERE id = #{id}
@@ -27,7 +27,7 @@ public interface WechatShippingSyncMapper {
             SELECT id, version, buyer_user_id, merchant_id, order_id, shipment_id,
                    payment_id, transaction_id, logistics_type, express_company, tracking_no,
                    state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
-                   updated_at, payer_open_id_enc, reported_split_delivery,
+                   updated_at, payer_open_id, reported_split_delivery,
                    last_upload_all_delivered, final_report_only
             FROM wechat_shipping_sync
             WHERE id = #{id}
@@ -40,7 +40,7 @@ public interface WechatShippingSyncMapper {
             SELECT id, version, buyer_user_id, merchant_id, order_id, shipment_id,
                    payment_id, transaction_id, logistics_type, express_company, tracking_no,
                    state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
-                   updated_at, payer_open_id_enc, reported_split_delivery,
+                   updated_at, payer_open_id, reported_split_delivery,
                    last_upload_all_delivered, final_report_only
             FROM wechat_shipping_sync
             WHERE shipment_id = #{shipmentId}
@@ -52,7 +52,7 @@ public interface WechatShippingSyncMapper {
             SELECT id, version, buyer_user_id, merchant_id, order_id, shipment_id,
                    payment_id, transaction_id, logistics_type, express_company, tracking_no,
                    state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
-                   updated_at, payer_open_id_enc, reported_split_delivery,
+                   updated_at, payer_open_id, reported_split_delivery,
                    last_upload_all_delivered, final_report_only
             FROM wechat_shipping_sync USE INDEX (ix_wx_ship_sync_order)
             WHERE order_id = #{orderId}
@@ -65,7 +65,7 @@ public interface WechatShippingSyncMapper {
             SELECT id, version, buyer_user_id, merchant_id, order_id, shipment_id,
                    payment_id, transaction_id, logistics_type, express_company, tracking_no,
                    state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
-                   updated_at, payer_open_id_enc, reported_split_delivery,
+                   updated_at, payer_open_id, reported_split_delivery,
                    last_upload_all_delivered, final_report_only
             FROM wechat_shipping_sync USE INDEX (ix_wx_ship_sync_poll)
             WHERE state = #{state}
@@ -84,13 +84,13 @@ public interface WechatShippingSyncMapper {
                 id, version, buyer_user_id, merchant_id, order_id, shipment_id,
                 payment_id, transaction_id, logistics_type, express_company, tracking_no,
                 state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
-                updated_at, payer_open_id_enc, reported_split_delivery,
+                updated_at, payer_open_id, reported_split_delivery,
                 last_upload_all_delivered, final_report_only
             ) VALUES (
                 #{id}, #{version}, #{buyerUserId}, #{merchantId}, #{orderId}, #{shipmentId},
                 #{paymentId}, #{transactionId}, #{logisticsType}, #{expressCompany}, #{trackingNo},
                 #{state}, #{attempts}, #{lastError}, #{providerTraceId}, #{nextAttemptAt}, #{syncedAt},
-                #{updatedAt}, #{payerOpenIdEnc}, #{reportedSplitDelivery},
+                #{updatedAt}, #{payerOpenId}, #{reportedSplitDelivery},
                 #{lastUploadAllDelivered}, #{finalReportOnly}
             )
             """)
@@ -113,7 +113,7 @@ public interface WechatShippingSyncMapper {
             @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
             @Param("syncedAt") LocalDateTime syncedAt,
             @Param("updatedAt") LocalDateTime updatedAt,
-            @Param("payerOpenIdEnc") String payerOpenIdEnc,
+            @Param("payerOpenId") String payerOpenId,
             @Param("reportedSplitDelivery") boolean reportedSplitDelivery,
             @Param("lastUploadAllDelivered") Integer lastUploadAllDelivered,
             @Param("finalReportOnly") boolean finalReportOnly);
@@ -134,7 +134,7 @@ public interface WechatShippingSyncMapper {
                 next_attempt_at = #{nextAttemptAt},
                 synced_at = #{syncedAt},
                 updated_at = #{updatedAt},
-                payer_open_id_enc = #{payerOpenIdEnc},
+                payer_open_id = #{payerOpenId},
                 reported_split_delivery = #{reportedSplitDelivery},
                 last_upload_all_delivered = #{lastUploadAllDelivered},
                 final_report_only = #{finalReportOnly}
@@ -155,7 +155,7 @@ public interface WechatShippingSyncMapper {
             @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
             @Param("syncedAt") LocalDateTime syncedAt,
             @Param("updatedAt") LocalDateTime updatedAt,
-            @Param("payerOpenIdEnc") String payerOpenIdEnc,
+            @Param("payerOpenId") String payerOpenId,
             @Param("reportedSplitDelivery") boolean reportedSplitDelivery,
             @Param("lastUploadAllDelivered") Integer lastUploadAllDelivered,
             @Param("finalReportOnly") boolean finalReportOnly,

@@ -933,25 +933,7 @@ class RelationalEngineCutoverMySqlIT {
         }));
         assertEquals(PersistenceErrorCode.INVALID_AGGREGATE_VERSION.code(), invalidVersion.code());
 
-        // 2) 唯一占位防重与主键点删释放
-        uow.transact(tx -> {
-            tx.claim("cutoverProbe", "key-001", "owner-A");
-            tx.claim("cutoverProbe", "key-001", "owner-A");
-            return null;
-        });
-        assertEquals("owner-A", uow.readOnly(tx -> tx.claimOwner("cutoverProbe", "key-001")).orElseThrow());
-        BusinessException claimConflict = assertThrows(BusinessException.class, () -> uow.transact(tx -> {
-            tx.claim("cutoverProbe", "key-001", "owner-B");
-            return null;
-        }));
-        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), claimConflict.code());
-        uow.transact(tx -> {
-            tx.releaseClaim("cutoverProbe", "key-001", "owner-A");
-            return null;
-        });
-        assertTrue(uow.readOnly(tx -> tx.claimOwner("cutoverProbe", "key-001")).isEmpty());
-
-        // 3) queryNewestPage 复合游标分页闭环
+        // 2) queryNewestPage 复合游标分页闭环
         ReadRepository.NewestPage<TradeOrder> page1 = uow.readOnly(tx -> tx.queryNewestPage(
                 TradeOrder.class, new Repository.Query(null, merchantId, null, null, 1)));
         assertEquals(1, page1.entries().size());

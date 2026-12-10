@@ -9,6 +9,7 @@ import com.yifulu.market.cases.CartCases;
 import com.yifulu.market.cases.CaseRuntime;
 import com.yifulu.market.cases.CheckoutCases;
 import com.yifulu.market.cases.CommandKernel;
+import com.yifulu.market.cases.DefaultEventJournal;
 import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.FulfillmentCases;
@@ -31,6 +32,7 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -53,8 +55,12 @@ public class MarketUseCaseConfig {
 
     @Bean
     AuthorizationCases authorizationCases(
-            CommandKernel kernel, ActorAuthorization authorization, EventJournal journal, CaseRuntime runtime) {
-        return new AuthorizationCases(kernel, authorization, journal, runtime);
+            CommandKernel kernel,
+            ActorAuthorization authorization,
+            EventJournal journal,
+            CaseRuntime runtime,
+            UserRoleStore userRoleStore) {
+        return new AuthorizationCases(kernel, authorization, journal, runtime, userRoleStore);
     }
 
     @Bean
@@ -185,7 +191,11 @@ public class MarketUseCaseConfig {
             EventJournal journal,
             CaseRuntime runtime,
             WechatShippingPort wechatShippingPort) {
-        return new WechatShippingSyncCases(kernel, authorization, journal, runtime, wechatShippingPort);
+        var syncCases = new WechatShippingSyncCases(kernel, authorization, journal, runtime, wechatShippingPort);
+        if (journal instanceof DefaultEventJournal defaultJournal) {
+            defaultJournal.attachWechatShipping(syncCases);
+        }
+        return syncCases;
     }
 
     @Bean
@@ -230,8 +240,10 @@ public class MarketUseCaseConfig {
             CatalogUnitOfWork uow,
             AuditLogStore auditLogStore,
             InboxStore inboxStore,
-            ReviewRecordStore reviewRecordStore) {
-        return new QueryFacade(authorization, runtime, uow, auditLogStore, inboxStore, reviewRecordStore);
+            ReviewRecordStore reviewRecordStore,
+            UserRoleStore userRoleStore) {
+        return new QueryFacade(
+                authorization, runtime, uow, auditLogStore, inboxStore, reviewRecordStore, userRoleStore);
     }
 
     @Bean

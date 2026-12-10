@@ -13,8 +13,8 @@ public interface InvoiceRequestMapper {
     /** 按开票申请主键点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -26,8 +26,8 @@ public interface InvoiceRequestMapper {
     /** 按开票申请主键悲观当前读锁定（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -40,8 +40,8 @@ public interface InvoiceRequestMapper {
     /** 按开票申请主键与自营商家联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -54,8 +54,8 @@ public interface InvoiceRequestMapper {
     /** 按开票申请主键与申请买家联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -68,8 +68,8 @@ public interface InvoiceRequestMapper {
     /** 按订单 ID 唯一反查开票申请（命中 uk_invoice_request_order）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -87,7 +87,15 @@ public interface InvoiceRequestMapper {
             """)
     InvoiceDocumentRow selectDocumentByNo(@Param("documentNo") String documentNo);
 
-    /** 按归档文档主键悲观当前读锁定单行（命中 PRIMARY，已存在行零间隙锁）。 */
+    /** 按税务票号点查关联开票申请 ID（命中 uk_invoice_doc_no）。 */
+    @Select("""
+            SELECT invoice_request_id
+            FROM invoice_document
+            WHERE document_no = #{documentNo}
+            """)
+    String selectRequestIdByDocumentNo(@Param("documentNo") String documentNo);
+
+    /** 按归档文档主键悲观当前读锁定单行（命中 PRIMARY）。 */
     @Select("""
             SELECT id, invoice_request_id, document_no, blue_invoice_no, evidence_id,
                    file_sha256, amount_cents, registered_by, registered_at, verified_by, verified_at
@@ -97,7 +105,7 @@ public interface InvoiceRequestMapper {
             """)
     InvoiceDocumentRow selectDocumentByIdForUpdate(@Param("id") long id);
 
-    /** 按税务票号悲观当前读锁定单行（命中 uk_invoice_doc_no，已存在行零间隙锁）。 */
+    /** 按税务票号悲观当前读锁定单行（命中 uk_invoice_doc_no）。 */
     @Select("""
             SELECT id, invoice_request_id, document_no, blue_invoice_no, evidence_id,
                    file_sha256, amount_cents, registered_by, registered_at, verified_by, verified_at
@@ -116,6 +124,14 @@ public interface InvoiceRequestMapper {
             """)
     InvoiceDocumentRow selectDocumentByEvidenceId(@Param("evidenceId") String evidenceId);
 
+    /** 按 PDF 凭证 ID 点查关联开票申请 ID（命中 uk_invoice_doc_evidence）。 */
+    @Select("""
+            SELECT invoice_request_id
+            FROM invoice_document
+            WHERE evidence_id = #{evidenceId}
+            """)
+    String selectRequestIdByDocumentEvidenceId(@Param("evidenceId") String evidenceId);
+
     /** 按 PDF SHA-256 指纹 O(1) 反查归档文档（命中 uk_invoice_doc_sha256）。 */
     @Select("""
             SELECT id, invoice_request_id, document_no, blue_invoice_no, evidence_id,
@@ -125,11 +141,19 @@ public interface InvoiceRequestMapper {
             """)
     InvoiceDocumentRow selectDocumentBySha256(@Param("fileSha256") String fileSha256);
 
+    /** 按 PDF SHA-256 指纹点查关联开票申请 ID（命中 uk_invoice_doc_sha256）。 */
+    @Select("""
+            SELECT invoice_request_id
+            FROM invoice_document
+            WHERE file_sha256 = #{fileSha256}
+            """)
+    String selectRequestIdByDocumentSha256(@Param("fileSha256") String fileSha256);
+
     /** 商家视角指定状态首页查询（命中 ix_invoice_request_merchant_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -147,8 +171,8 @@ public interface InvoiceRequestMapper {
     /** 商家视角指定状态游标翻页（命中 ix_invoice_request_merchant_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -170,8 +194,8 @@ public interface InvoiceRequestMapper {
     /** 商家视角全状态首页查询（命中 ix_invoice_request_merchant_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -186,8 +210,8 @@ public interface InvoiceRequestMapper {
     /** 商家视角全状态游标翻页（命中 ix_invoice_request_merchant_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -206,8 +230,8 @@ public interface InvoiceRequestMapper {
     /** 买家视角指定状态首页查询（命中 ix_invoice_request_owner_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -225,8 +249,8 @@ public interface InvoiceRequestMapper {
     /** 买家视角指定状态游标翻页（命中 ix_invoice_request_owner_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -248,8 +272,8 @@ public interface InvoiceRequestMapper {
     /** 买家视角全状态首页查询（命中 ix_invoice_request_owner_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -264,8 +288,8 @@ public interface InvoiceRequestMapper {
     /** 买家视角全状态游标翻页（命中 ix_invoice_request_owner_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
-                   invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                   bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                   invoice_type, buyer_kind, title, tax_id, email,
+                   bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                    red_flushed_by, red_flushed_at, created_at, updated_at
@@ -321,15 +345,15 @@ public interface InvoiceRequestMapper {
     @Insert("""
             INSERT INTO invoice_request (
                 id, version, owner_id, merchant_id, order_id, amount_cents,
-                invoice_type, buyer_kind, title_enc, tax_id_enc, tax_id_bidx, email_enc,
-                bank_name_enc, bank_account_enc, register_address_enc, register_phone_enc,
+                invoice_type, buyer_kind, title, tax_id, email,
+                bank_name, bank_account_enc, register_address, register_phone,
                 state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                 red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                 red_flushed_by, red_flushed_at, created_at, updated_at
             ) VALUES (
                 #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{amountCents},
-                #{invoiceType}, #{buyerKind}, #{titleEnc}, #{taxIdEnc}, #{taxIdBidx}, #{emailEnc},
-                #{bankNameEnc}, #{bankAccountEnc}, #{registerAddressEnc}, #{registerPhoneEnc},
+                #{invoiceType}, #{buyerKind}, #{title}, #{taxId}, #{email},
+                #{bankName}, #{bankAccountEnc}, #{registerAddress}, #{registerPhone},
                 #{state}, #{invoiceNo}, #{evidenceId}, #{issuedBy}, #{issuedAt}, #{rejectReason},
                 #{redFlushReason}, #{redFlushInvoiceNo}, #{redFlushEvidenceId},
                 #{redFlushedBy}, #{redFlushedAt}, #{createdAt}, #{updatedAt}
@@ -344,14 +368,13 @@ public interface InvoiceRequestMapper {
             @Param("amountCents") long amountCents,
             @Param("invoiceType") String invoiceType,
             @Param("buyerKind") String buyerKind,
-            @Param("titleEnc") String titleEnc,
-            @Param("taxIdEnc") String taxIdEnc,
-            @Param("taxIdBidx") String taxIdBidx,
-            @Param("emailEnc") String emailEnc,
-            @Param("bankNameEnc") String bankNameEnc,
+            @Param("title") String title,
+            @Param("taxId") String taxId,
+            @Param("email") String email,
+            @Param("bankName") String bankName,
             @Param("bankAccountEnc") String bankAccountEnc,
-            @Param("registerAddressEnc") String registerAddressEnc,
-            @Param("registerPhoneEnc") String registerPhoneEnc,
+            @Param("registerAddress") String registerAddress,
+            @Param("registerPhone") String registerPhone,
             @Param("state") String state,
             @Param("invoiceNo") String invoiceNo,
             @Param("evidenceId") String evidenceId,
@@ -395,14 +418,13 @@ public interface InvoiceRequestMapper {
                 amount_cents = #{amountCents},
                 invoice_type = #{invoiceType},
                 buyer_kind = #{buyerKind},
-                title_enc = #{titleEnc},
-                tax_id_enc = #{taxIdEnc},
-                tax_id_bidx = #{taxIdBidx},
-                email_enc = #{emailEnc},
-                bank_name_enc = #{bankNameEnc},
+                title = #{title},
+                tax_id = #{taxId},
+                email = #{email},
+                bank_name = #{bankName},
                 bank_account_enc = #{bankAccountEnc},
-                register_address_enc = #{registerAddressEnc},
-                register_phone_enc = #{registerPhoneEnc},
+                register_address = #{registerAddress},
+                register_phone = #{registerPhone},
                 state = #{state},
                 invoice_no = #{invoiceNo},
                 evidence_id = #{evidenceId},
@@ -425,14 +447,13 @@ public interface InvoiceRequestMapper {
             @Param("amountCents") long amountCents,
             @Param("invoiceType") String invoiceType,
             @Param("buyerKind") String buyerKind,
-            @Param("titleEnc") String titleEnc,
-            @Param("taxIdEnc") String taxIdEnc,
-            @Param("taxIdBidx") String taxIdBidx,
-            @Param("emailEnc") String emailEnc,
-            @Param("bankNameEnc") String bankNameEnc,
+            @Param("title") String title,
+            @Param("taxId") String taxId,
+            @Param("email") String email,
+            @Param("bankName") String bankName,
             @Param("bankAccountEnc") String bankAccountEnc,
-            @Param("registerAddressEnc") String registerAddressEnc,
-            @Param("registerPhoneEnc") String registerPhoneEnc,
+            @Param("registerAddress") String registerAddress,
+            @Param("registerPhone") String registerPhone,
             @Param("state") String state,
             @Param("invoiceNo") String invoiceNo,
             @Param("evidenceId") String evidenceId,

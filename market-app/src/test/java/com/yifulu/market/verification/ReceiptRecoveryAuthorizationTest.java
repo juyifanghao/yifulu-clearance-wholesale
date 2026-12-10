@@ -5,7 +5,6 @@ import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
@@ -19,7 +18,8 @@ import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
@@ -295,13 +295,10 @@ class ReceiptRecoveryAuthorizationTest {
     void committedBindingRemainsReadableWhenTargetIsDisabled() throws Exception {
         var db = new ContendedStore();
         try (var f = new MarketTestWorld(db, Settings.local())) {
-            var role = f.authorization.create(ADMIN, f.key(),
-                    new RoleCreateRequestDTO("PLATFORM", "", "RECEIPT_TEST",
-                            "binding", Set.of("platform.catalog.manage")));
-            var bind = new RoleBindingChangeRequestDTO(OTHER.userId(), role.id(), "PLATFORM", "", true);
+            var bind = new RoleBindingChangeRequestDTO(OTHER.userId(), Role.REVIEWER.code(), "PLATFORM", "", true);
             String key = f.key();
-            Callable<RoleBinding> request = () -> f.authorization.bind(ADMIN, key, bind);
-            var committed = new AtomicReference<RoleBinding>();
+            Callable<UserRoleBinding> request = () -> f.authorization.bind(ADMIN, key, bind);
+            var committed = new AtomicReference<UserRoleBinding>();
             db.verify(request, () -> {
                 var binding = request.call();
                 committed.set(binding);
@@ -321,26 +318,20 @@ class ReceiptRecoveryAuthorizationTest {
     @Test
     void bindingReplayChecksCommittedMerchantEvenWhenActorManagesRequestedMerchant() {
         try (var f = new MarketTestWorld()) {
-            var original = f.merchant.id();
             var other = f.merchantCases.apply(OTHER, f.key(), new MerchantApplyRequestDTO("second merchant",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                     new Commands.MerchantReview(other.id(), true, "fixture", "second-payee"));
-            var role = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO("MERCHANT", original,
-                    "STAFF_MANAGER", "manage staff", Set.of("merchant.staff.manage")));
-            var secondRole = f.authorization.create(OTHER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", other.id(),
-                            "STAFF_MANAGER", "manage staff", Set.of("merchant.staff.manage")));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(OTHER.userId(), role.id(), "MERCHANT", original, true));
-            var bind = new RoleBindingChangeRequestDTO(BUYER.userId(), role.id(), "MERCHANT", original, true);
-            var changed = new RoleBindingChangeRequestDTO(BUYER.userId(), secondRole.id(), "MERCHANT", other.id(),
-                    true);
+            f.authorization.bind(ADMIN, f.key(),
+                    new RoleBindingChangeRequestDTO(OTHER.userId(), Role.ADMIN.code(), "PLATFORM", "", true));
+            var bind = new RoleBindingChangeRequestDTO(BUYER.userId(), Role.SUPPORT.code(), "PLATFORM", "", true);
+            var changed = new RoleBindingChangeRequestDTO(BUYER.userId(), Role.FULFILLMENT.code(), "MERCHANT",
+                    other.id(), true);
             String key = f.key();
             f.authorization.bind(OTHER, key, bind);
             reject("IDEMPOTENCY_CONFLICT", () -> f.authorization.bind(OTHER, key, changed));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(OTHER.userId(), role.id(), "MERCHANT", original, false));
+            f.authorization.bind(ADMIN, f.key(),
+                    new RoleBindingChangeRequestDTO(OTHER.userId(), Role.ADMIN.code(), "PLATFORM", "", false));
             long receipts = f.count(CommandReceipt.class);
             long audit = f.count(AuditEntry.class);
             reject("FORBIDDEN", () -> f.authorization.bind(OTHER, key, changed));
@@ -393,17 +384,13 @@ class ReceiptRecoveryAuthorizationTest {
     }
 
     @Test
-    void missingDispatchClaimReplaysOriginalErpShipmentAfterConflictAndOnRetry() throws Exception {
+    void erpShipmentReplaysOriginalShipmentAfterConflictAndRejectsForeignDispatch() throws Exception {
         var db = new ContendedStore();
         try (var f = new MarketTestWorld(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreateRequestDTO(f.merchant.id(),
                     "fixture supplier", "", "", ""));
             String key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
             var dispatch = paidSupplierDispatch(f, supplier.id());
-            f.db.transact(tx -> {
-                tx.releaseClaim("orderSupplierDispatch", dispatch.orderId() + ":" + supplier.id(), dispatch.id());
-                return null;
-            });
             var line = dispatch.lines().get(0);
             var request = new SupplierApiShipRequestDTO(dispatch.id(), "legacy-package", Map.of(line.lineId(), 1),
                     "fixture", "JD", "JD12345");
@@ -412,7 +399,7 @@ class ReceiptRecoveryAuthorizationTest {
             db.verify(retry, () -> {
                 first.set(retry.call());
                 return first.get();
-            }, () -> assertEquals("", first.get().dispatchId()), null);
+            }, () -> assertEquals(dispatch.id(), first.get().dispatchId()), null);
 
             long receipts = f.count(CommandReceipt.class);
             long audit = f.count(AuditEntry.class);
@@ -424,13 +411,13 @@ class ReceiptRecoveryAuthorizationTest {
             assertEquals(audit, f.count(AuditEntry.class));
             var otherOrder = f.order(line.listingId(), 1);
             f.paid(otherOrder);
-            String otherDispatch = f.db.readOnly(tx -> tx.claimOwner("orderSupplierDispatch",
-                    otherOrder.id() + ":" + supplier.id()).orElseThrow());
+            String otherDispatch = f.db.readOnly(tx -> tx.findDispatchIdByOrderAndSupplier(
+                    otherOrder.id(), supplier.id()).orElseThrow());
             var wrongOrder = new SupplierApiShipRequestDTO(otherDispatch, request.externalShipmentNo(),
                     request.quantities(), request.carrier(), request.carrierCode(), request.trackingNo());
-            reject("NOT_FOUND", () -> f.fulfill.supplierApiShip(supplier.id(), key, wrongOrder));
+            reject("IDEMPOTENCY_CONFLICT", () -> f.fulfill.supplierApiShip(supplier.id(), key, wrongOrder));
             assertEquals(1, f.count(Shipment.class));
-            assertEquals(dispatch, f.get(FulfillmentDispatch.class, dispatch.id()));
+            assertEquals(dispatch.version() + 1, f.get(FulfillmentDispatch.class, dispatch.id()).version());
         }
     }
 

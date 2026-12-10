@@ -20,8 +20,9 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -375,9 +376,11 @@ class StateMachineTimeoutGapsTest {
     }
 
     private static long countEvents(MarketTestWorld f, OutboxEventType type, String aggregateId) {
-        return f.db.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all()).stream()
-                .filter(evt -> type.eventCode().equals(evt.eventType()) && aggregateId.equals(evt.aggregateId()))
-                .count());
+        return ((MemoryUnitOfWork) f.db).allInboxEntries().stream()
+                .filter(evt -> SELLER.userId().equals(evt.ownerId())
+                        && type.eventCode().equals(evt.eventType())
+                        && aggregateId.equals(evt.targetId()))
+                .count();
     }
 
     private static Actor createWechatBuyer(MarketTestWorld f, String suffix) {
@@ -385,7 +388,6 @@ class StateMachineTimeoutGapsTest {
         String openId = "wx_open_" + suffix;
         f.db.transact(tx -> {
             var u = tx.get(UserAccount.class, reg.userId());
-            tx.claim("wechatOpenId", f.s.security.hash(openId), u.id());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), openId, Set.of(), true),
                     u.version());
             return null;

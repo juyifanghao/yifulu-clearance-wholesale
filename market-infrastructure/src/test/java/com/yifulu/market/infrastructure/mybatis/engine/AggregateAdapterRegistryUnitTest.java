@@ -10,13 +10,9 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
@@ -28,7 +24,6 @@ import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -36,7 +31,6 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
-import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -89,12 +83,12 @@ class AggregateAdapterRegistryUnitTest {
     }
 
     @Test
-    void registryCoversAll33AggregatesWithZeroDuplicatesAndDirectLookup() {
+    void registryCoversAll27AggregatesWithZeroDuplicatesAndDirectLookup() {
         AdapterFixture fixture = newFixture();
         AggregateAdapterRegistry registry = fixture.registry();
 
-        assertEquals(33, RelationalAggregateTable.values().length);
-        assertEquals(33, registry.registeredTypes().size());
+        assertEquals(27, RelationalAggregateTable.values().length);
+        assertEquals(27, registry.registeredTypes().size());
 
         Set<Class<? extends Aggregate>> seen = new HashSet<>();
         for (SubdomainAggregateAdapter adapter : fixture.allAdapters()) {
@@ -103,7 +97,7 @@ class AggregateAdapterRegistryUnitTest {
                 assertSame(adapter, registry.adapterFor(type));
             }
         }
-        assertEquals(33, seen.size());
+        assertEquals(27, seen.size());
         for (RelationalAggregateTable table : RelationalAggregateTable.values()) {
             assertTrue(registry.registeredTypes().contains(table.aggregateClass()),
                     "Missing registration for " + table.aggregateClass().getSimpleName());
@@ -117,9 +111,6 @@ class AggregateAdapterRegistryUnitTest {
         assertEquals(
                 Set.of(
                         UserAccount.class,
-                        RoleDefinition.class,
-                        RoleBinding.class,
-                        PermissionRevision.class,
                         Merchant.class,
                         Storefront.class,
                         PickupPoint.class,
@@ -130,7 +121,6 @@ class AggregateAdapterRegistryUnitTest {
                 Set.of(
                         Category.class,
                         InventoryItem.class,
-                        Listing.class,
                         ClearanceLot.class,
                         MixedBatchPolicy.class,
                         WholesaleOffer.class,
@@ -141,7 +131,6 @@ class AggregateAdapterRegistryUnitTest {
                 Set.of(
                         Cart.class,
                         Quotation.class,
-                        CheckoutQuote.class,
                         TradeOrder.class,
                         Appointment.class,
                         PaymentOrder.class,
@@ -163,7 +152,6 @@ class AggregateAdapterRegistryUnitTest {
                 Set.of(
                         Reconciliation.class,
                         CommandReceipt.class,
-                        OutboxEvent.class,
                         SchedulerLease.class),
                 fixture.operationsInfrastructure().supportedTypes());
     }
@@ -172,7 +160,6 @@ class AggregateAdapterRegistryUnitTest {
     void infrastructureRecordsAreCleanlyIsolatedInOperationsInfrastructureAdapter() {
         AdapterFixture fixture = newFixture();
         Set<Class<? extends Aggregate>> infraTypes = Set.of(
-                OutboxEvent.class,
                 CommandReceipt.class,
                 SchedulerLease.class);
 
@@ -208,7 +195,7 @@ class AggregateAdapterRegistryUnitTest {
                         fixture.tradePayment(),
                         fixture.fulfillmentInvoice())));
         assertTrue(missingEx.getMessage().contains("Missing aggregate adapter registrations"));
-        assertTrue(missingEx.getMessage().contains("OutboxEvent"));
+        assertTrue(missingEx.getMessage().contains("SchedulerLease"));
 
         // Duplicate aggregate type registration
         IllegalStateException dupEx = assertThrows(

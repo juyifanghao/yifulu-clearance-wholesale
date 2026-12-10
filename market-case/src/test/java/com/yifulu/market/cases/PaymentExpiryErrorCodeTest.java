@@ -194,8 +194,22 @@ class PaymentExpiryErrorCodeTest {
                             new Class<?>[]{
                                     com.yifulu.market.domain.operations.adapter.repository.AuditLogStore.class},
                             (proxy, method, args) -> null);
+            var userRoleStore = (com.yifulu.market.domain.identity.adapter.repository.UserRoleStore) Proxy
+                    .newProxyInstance(
+                            com.yifulu.market.domain.identity.adapter.repository.UserRoleStore.class.getClassLoader(),
+                            new Class<?>[]{
+                                    com.yifulu.market.domain.identity.adapter.repository.UserRoleStore.class},
+                            (proxy, method, args) -> switch (method.getName()) {
+                                case "findByUser", "findByUserAndScope", "findByScope", "findUserIdsByRole",
+                                        "findUserIdsByRoleForUpdate" ->
+                                    List.of();
+                                case "loadAccessContext" -> Optional.empty();
+                                case "grant", "revoke" -> false;
+                                case "revokeAllByUser" -> 0;
+                                default -> null;
+                            });
             CommandValidation validation = new CommandValidation(
-                    new AccessPolicy(Clock.systemUTC()), settings, evStore);
+                    new AccessPolicy(Clock.systemUTC(), userRoleStore), settings, evStore);
             return (CaseRuntime) Proxy.newProxyInstance(
                     CaseRuntime.class.getClassLoader(),
                     new Class<?>[]{CaseRuntime.class},

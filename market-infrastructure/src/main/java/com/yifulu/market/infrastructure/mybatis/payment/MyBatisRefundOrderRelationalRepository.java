@@ -8,10 +8,10 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
+import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
@@ -21,40 +21,37 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 退款单（{@link RefundOrder}）受控原生 MyBatis 关系型仓储适配器（零 Spring 依赖）。
- *
- * <p>强制落实资金安全铁律：
- * <ul>
- *   <li>{@code UNKNOWN} 状态下绝不允许换 {@code wx_out_refund_no} 或新绑外部退款单号，
- *       任意状态下均严禁篡改已绑定的 {@code wx_out_refund_no}；</li>
- *   <li>{@code uk_refund_provider_claim} / {@code uk_refund_wx_out_refund_no} 冲突映射为
- *       {@code CommonErrorCode.UNIQUE_CLAIM_CONFLICT}；</li>
- *   <li>7 日已成功退款看板命中覆盖索引 {@code ix_refund_order_merchant_state_confirmed} /
- *       {@code ix_refund_order_state_confirmed} 零回表汇总。</li>
- * </ul>
+ * 退款单（{@link RefundOrder}）受控原生 MyBatis 关系型仓储适配器。
  */
 public final class MyBatisRefundOrderRelationalRepository implements RefundOrderRelationalRepository {
     private static final List<String> UNIQUE_CLAIM_HINTS = List.of(
             "uk_refund_provider_claim",
-            "provider_claim_bidx",
+            "provider_claim_key",
             "uk_refund_wx_out_refund_no",
             "wx_out_refund_no");
 
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
+
+    public MyBatisRefundOrderRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
 
     public MyBatisRefundOrderRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisRefundOrderRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     public MyBatisRefundOrderRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -181,15 +178,15 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
     }
 
     @Override
-    public Optional<RefundOrder> findByProviderClaim(String providerClaimBidx) {
-        String normalizedBidx = PaymentSqlErrors.normalizeNullable(providerClaimBidx);
-        if (normalizedBidx == null) {
+    public Optional<RefundOrder> findByProviderClaim(String providerClaimKey) {
+        String normalizedKey = PaymentSqlErrors.normalizeNullable(providerClaimKey);
+        if (normalizedKey == null) {
             return Optional.empty();
         }
         return tx.inSingleRead(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class)
-                    .selectByProviderClaimBidx(normalizedBidx);
-            if (row == null || !normalizedBidx.equals(row.providerClaimBidx())) {
+                    .selectByProviderClaimKey(normalizedKey);
+            if (row == null || !normalizedKey.equals(row.providerClaimKey())) {
                 return Optional.empty();
             }
             return Optional.of(toDomain(row));
@@ -197,15 +194,16 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
     }
 
     @Override
-    public void insert(RefundOrder refund, String wxOutRefundNo, String providerClaimBidx) {
+    public void insert(RefundOrder refund, String wxOutRefundNo, String providerClaimKey) {
         Objects.requireNonNull(refund, "refund");
         String id = PaymentSqlErrors.requireNonBlank(refund.id(), "refundId");
         PaymentSqlErrors.requireInitialVersion(refund.version());
         String normalizedWxOutNo = PaymentSqlErrors.normalizeNullable(wxOutRefundNo);
         String resolvedProviderNo = PaymentSqlErrors.normalizeNullable(refund.providerRefundNo());
-        String resolvedClaimBidx = resolveProviderClaimBidx(refund, resolvedProviderNo, providerClaimBidx);
         try {
             tx.inRepeatableReadTransaction(session -> {
+                String resolvedClaimKey = resolveProviderClaimKey(
+                        session, refund, resolvedProviderNo, providerClaimKey);
                 session.getMapper(RefundOrderMapper.class).insertRefundOrder(
                         id,
                         refund.version(),
@@ -217,7 +215,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
                         refund.amountCents(),
                         refund.state(),
                         resolvedProviderNo,
-                        resolvedClaimBidx,
+                        resolvedClaimKey,
                         normalizedWxOutNo,
                         PaymentSqlErrors.toUtcDateTimeNullable(refund.confirmedAt()),
                         safeText(refund.requestedBy()),
@@ -236,25 +234,36 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
 
     @Override
     public void updateWithOptimisticLock(
-            RefundOrder refund, long expectedVersion, String wxOutRefundNo, String providerClaimBidx) {
+            RefundOrder refund, long expectedVersion, String wxOutRefundNo, String providerClaimKey) {
         Objects.requireNonNull(refund, "refund");
         String id = PaymentSqlErrors.requireNonBlank(refund.id(), "refundId");
         PaymentSqlErrors.requireNextVersion(refund.version(), expectedVersion);
         String normalizedWxOutNo = PaymentSqlErrors.normalizeNullable(wxOutRefundNo);
         String resolvedProviderNo = PaymentSqlErrors.normalizeNullable(refund.providerRefundNo());
-        String resolvedClaimBidx = resolveProviderClaimBidx(refund, resolvedProviderNo, providerClaimBidx);
         try {
             tx.inRepeatableReadTransaction(session -> {
+                String resolvedClaimKey = resolveProviderClaimKey(
+                        session, refund, resolvedProviderNo, providerClaimKey);
                 RefundOrderMapper mapper = session.getMapper(RefundOrderMapper.class);
                 int updated = normalizedWxOutNo == null
-                        ? executePlainOptimisticUpdate(
-                                mapper, refund, id, resolvedProviderNo, resolvedClaimBidx, expectedVersion)
+                        ? mapper.updateRefundOrderOptimistic(
+                                id,
+                                refund.state(),
+                                resolvedProviderNo,
+                                resolvedClaimKey,
+                                PaymentSqlErrors.toUtcDateTimeNullable(refund.confirmedAt()),
+                                PaymentSqlErrors.normalizeNullable(refund.authorizedBy()),
+                                PaymentSqlErrors.toUtcDateTimeNullable(refund.authorizedAt()),
+                                PaymentSqlErrors.toUtcDateTimeNullable(refund.providerRefundedAt()),
+                                safeText(refund.settlementChannel()),
+                                safeText(refund.providerStatus()),
+                                expectedVersion)
                         : executeWxGuardedOptimisticUpdate(
                                 mapper,
                                 refund,
                                 id,
                                 resolvedProviderNo,
-                                resolvedClaimBidx,
+                                resolvedClaimKey,
                                 normalizedWxOutNo,
                                 expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
@@ -331,39 +340,25 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         });
     }
 
-    /** 计算退款外部流水防重盲索引（渠道 + 归一化收款主体 + 规范化外部退款流水号）。 */
-    public String computeProviderClaimBlindIndex(
-            PaymentChannel effectiveChannel, String rawPayeeRef, String rawProviderRefundNo) {
-        Objects.requireNonNull(effectiveChannel, "effectiveChannel");
-        String normalizedPayee = BlindIndexScope.PAYEE_REF.normalize(
-                PaymentSqlErrors.requireNonBlank(rawPayeeRef, "payeeRef"));
+    /** 计算退款外部流水防重 SHA-256 摘要（与 AfterSalesRefundFlow 完全一致）。 */
+    public static String computeProviderClaimKey(
+            String effectiveChannel, String rawPayeeRef, String rawProviderRefundNo) {
+        String channelPart = PaymentSqlErrors.requireNonBlank(effectiveChannel, "effectiveChannel")
+                .toUpperCase(Locale.ROOT);
+        String trimmedPayee = PaymentSqlErrors.requireNonBlank(rawPayeeRef, "payeeRef");
         String trimmedRef = PaymentSqlErrors.requireNonBlank(rawProviderRefundNo, "providerRefundNo");
-        String claimRef = effectiveChannel.isCaseSensitiveTradeNo()
-                ? trimmedRef
-                : trimmedRef.toUpperCase(Locale.ROOT);
-        String canonical = "REFUND:" + effectiveChannel.name() + ":" + normalizedPayee + ":" + claimRef;
-        return cryptoSupport.blindIndex(BlindIndexScope.PROVIDER_CLAIM, canonical);
+        boolean caseSensitive = PaymentChannel.tryParse(channelPart)
+                .map(PaymentChannel::isCaseSensitiveTradeNo)
+                .orElse(false);
+        String claimRef = caseSensitive ? trimmedRef : trimmedRef.toUpperCase(Locale.ROOT);
+        return Crypto.sha256(channelPart + ":" + trimmedPayee + ":" + claimRef);
     }
 
-    private int executePlainOptimisticUpdate(
-            RefundOrderMapper mapper,
-            RefundOrder refund,
-            String id,
-            String providerRefundNo,
-            String providerClaimBidx,
-            long expectedVersion) {
-        return mapper.updateRefundOrderOptimistic(
-                id,
-                refund.state(),
-                providerRefundNo,
-                providerClaimBidx,
-                PaymentSqlErrors.toUtcDateTimeNullable(refund.confirmedAt()),
-                PaymentSqlErrors.normalizeNullable(refund.authorizedBy()),
-                PaymentSqlErrors.toUtcDateTimeNullable(refund.authorizedAt()),
-                PaymentSqlErrors.toUtcDateTimeNullable(refund.providerRefundedAt()),
-                safeText(refund.settlementChannel()),
-                safeText(refund.providerStatus()),
-                expectedVersion);
+    /** 计算退款外部流水防重 SHA-256 摘要（重载：接受 PaymentChannel）。 */
+    public static String computeProviderClaimKey(
+            PaymentChannel effectiveChannel, String rawPayeeRef, String rawProviderRefundNo) {
+        Objects.requireNonNull(effectiveChannel, "effectiveChannel");
+        return computeProviderClaimKey(effectiveChannel.name(), rawPayeeRef, rawProviderRefundNo);
     }
 
     private int executeWxGuardedOptimisticUpdate(
@@ -371,7 +366,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
             RefundOrder refund,
             String id,
             String providerRefundNo,
-            String providerClaimBidx,
+            String providerClaimKey,
             String wxOutRefundNo,
             long expectedVersion) {
         RefundOrderRow existing = mapper.selectByIdForUpdate(id);
@@ -383,7 +378,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
                 id,
                 refund.state(),
                 providerRefundNo,
-                providerClaimBidx,
+                providerClaimKey,
                 wxOutRefundNo,
                 PaymentSqlErrors.toUtcDateTimeNullable(refund.confirmedAt()),
                 PaymentSqlErrors.normalizeNullable(refund.authorizedBy()),
@@ -412,25 +407,30 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         }
     }
 
-    private String resolveProviderClaimBidx(
-            RefundOrder refund, String resolvedProviderNo, String explicitProviderClaimBidx) {
-        String normalizedExplicit = PaymentSqlErrors.normalizeNullable(explicitProviderClaimBidx);
+    private static String resolveProviderClaimKey(
+            SqlSession session, RefundOrder refund, String resolvedProviderNo, String explicitProviderClaimKey) {
+        String normalizedExplicit = PaymentSqlErrors.normalizeNullable(explicitProviderClaimKey);
         if (normalizedExplicit != null) {
             return normalizedExplicit;
         }
         if (resolvedProviderNo == null) {
             return null;
         }
-        String channelPart = refund.settlementChannel().isEmpty() ? "DEFAULT" : refund.settlementChannel();
-        boolean caseSensitive = PaymentChannel.tryParse(channelPart)
+        PaymentOrderRow paymentRow = session.getMapper(PaymentOrderMapper.class).selectById(refund.paymentId());
+        String effectiveChannel = !refund.settlementChannel().isBlank()
+                ? refund.settlementChannel().strip().toUpperCase(Locale.ROOT)
+                : (paymentRow != null ? paymentRow.channel() : "DEFAULT");
+        if (paymentRow != null && paymentRow.payeeRef() != null && !paymentRow.payeeRef().isBlank()) {
+            return computeProviderClaimKey(effectiveChannel, paymentRow.payeeRef(), resolvedProviderNo);
+        }
+        boolean caseSensitive = PaymentChannel.tryParse(effectiveChannel)
                 .map(PaymentChannel::isCaseSensitiveTradeNo)
                 .orElse(false);
         String refPart = caseSensitive ? resolvedProviderNo : resolvedProviderNo.toUpperCase(Locale.ROOT);
-        return cryptoSupport.blindIndex(
-                BlindIndexScope.PROVIDER_CLAIM, "REFUND:" + channelPart + ":" + refPart);
+        return Crypto.sha256(effectiveChannel + "::" + refPart);
     }
 
-    private PaymentKeysetPage<RefundOrder> buildKeysetPage(
+    private static PaymentKeysetPage<RefundOrder> buildKeysetPage(
             List<RefundOrderRow> fetched,
             int pageSize,
             String expectedMerchantId,
@@ -465,7 +465,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         return new PaymentKeysetPage<>(items, nextCursor, hasMore);
     }
 
-    private static RefundOrder toDomain(RefundOrderRow row) {
+    public static RefundOrder toDomain(RefundOrderRow row) {
         return new RefundOrder(
                 row.id(),
                 row.version(),

@@ -8,13 +8,13 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-/** 物流/自提包裹主表（{@code shipment}）与明细表（{@code shipment_line}）受控 MyBatis Mapper。 */
+/** 物流/自提包裹主表（{@code shipment}）与明细表（{@code shipment_line}）受控 MyBatis Mapper（含 P0-4 自提码索引点查）。 */
 public interface ShipmentMapper {
 
     /** 按包裹主键点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment
@@ -25,7 +25,7 @@ public interface ShipmentMapper {
     /** 按包裹主键悲观当前读锁定（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment
@@ -37,7 +37,7 @@ public interface ShipmentMapper {
     /** 按包裹主键与所属商家联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment
@@ -49,7 +49,7 @@ public interface ShipmentMapper {
     /** 按包裹主键与买方用户联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment
@@ -61,7 +61,7 @@ public interface ShipmentMapper {
     /** 按包裹主键与代发供应商联合点查（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment
@@ -70,10 +70,26 @@ public interface ShipmentMapper {
             """)
     ShipmentRow selectByIdAndSupplierId(@Param("id") String id, @Param("supplierId") String supplierId);
 
+    /** P0-4 门店自提核销 O(1) 复合索引点查：命中 ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)。 */
+    @Select("""
+            SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
+                   supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
+                   tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
+            FROM shipment USE INDEX (ix_shipment_merchant_pickup)
+            WHERE merchant_id = #{merchantId}
+              AND state = 'READY'
+              AND pickup_code_hash = #{pickupCodeHash}
+            LIMIT 1
+            """)
+    ShipmentRow selectReadyPickupByCodeHash(
+            @Param("merchantId") String merchantId,
+            @Param("pickupCodeHash") String pickupCodeHash);
+
     /** 按订单 ID 查询关联包裹（命中 ix_shipment_order_id）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_order_id)
@@ -85,7 +101,7 @@ public interface ShipmentMapper {
     /** 按代发派单 ID 查询关联包裹（命中 ix_shipment_dispatch_id）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_dispatch_id)
@@ -97,7 +113,7 @@ public interface ShipmentMapper {
     /** 供应商视角指定状态首页查询（命中 ix_shipment_supplier_state_updated）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
@@ -114,7 +130,7 @@ public interface ShipmentMapper {
     /** 供应商视角指定状态游标翻页（命中 ix_shipment_supplier_state_updated）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
@@ -135,7 +151,7 @@ public interface ShipmentMapper {
     /** 供应商视角全状态首页查询（命中 ix_shipment_supplier_state_updated 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
@@ -149,7 +165,7 @@ public interface ShipmentMapper {
     /** 供应商视角全状态游标翻页（命中 ix_shipment_supplier_state_updated 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
@@ -167,7 +183,7 @@ public interface ShipmentMapper {
     /** 商家视角指定状态首页查询（命中 ix_shipment_merchant_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_merchant_state_created)
@@ -184,7 +200,7 @@ public interface ShipmentMapper {
     /** 商家视角指定状态游标翻页（命中 ix_shipment_merchant_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_merchant_state_created)
@@ -205,7 +221,7 @@ public interface ShipmentMapper {
     /** 商家视角全状态首页查询（命中 ix_shipment_merchant_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_merchant_state_created)
@@ -219,7 +235,7 @@ public interface ShipmentMapper {
     /** 商家视角全状态游标翻页（命中 ix_shipment_merchant_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_merchant_state_created)
@@ -237,7 +253,7 @@ public interface ShipmentMapper {
     /** 买家视角指定状态首页查询（命中 ix_shipment_owner_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_owner_state_created)
@@ -254,7 +270,7 @@ public interface ShipmentMapper {
     /** 买家视角指定状态游标翻页（命中 ix_shipment_owner_state_created）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_owner_state_created)
@@ -275,7 +291,7 @@ public interface ShipmentMapper {
     /** 买家视角全状态首页查询（命中 ix_shipment_owner_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_owner_state_created)
@@ -289,7 +305,7 @@ public interface ShipmentMapper {
     /** 买家视角全状态游标翻页（命中 ix_shipment_owner_state_created 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                   pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                   pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                    supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                    tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             FROM shipment USE INDEX (ix_shipment_owner_state_created)
@@ -353,12 +369,12 @@ public interface ShipmentMapper {
     @Insert("""
             INSERT INTO shipment (
                 id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
-                pickup_location_enc, pickup_expires_at, pickup_hash, state, fulfillment_mode,
+                pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
                 supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
                 tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
             ) VALUES (
                 #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{method}, #{carrier}, #{trackingNo},
-                #{pickupLocationEnc}, #{pickupExpiresAt}, #{pickupHash}, #{state}, #{fulfillmentMode},
+                #{pickupLocation}, #{pickupExpiresAt}, #{pickupCodeEnc}, #{pickupCodeHash}, #{state}, #{fulfillmentMode},
                 #{supplierId}, #{dispatchId}, #{trackingSource}, #{carrierCode}, #{externalShipmentNo},
                 #{trackingCorrectionCount}, #{previousCarrier}, #{previousTrackingNo},
                 COALESCE(#{createdAt}, UTC_TIMESTAMP(3)), UTC_TIMESTAMP(3)
@@ -373,9 +389,10 @@ public interface ShipmentMapper {
             @Param("method") String method,
             @Param("carrier") String carrier,
             @Param("trackingNo") String trackingNo,
-            @Param("pickupLocationEnc") String pickupLocationEnc,
+            @Param("pickupLocation") String pickupLocation,
             @Param("pickupExpiresAt") LocalDateTime pickupExpiresAt,
-            @Param("pickupHash") String pickupHash,
+            @Param("pickupCodeEnc") String pickupCodeEnc,
+            @Param("pickupCodeHash") String pickupCodeHash,
             @Param("state") String state,
             @Param("fulfillmentMode") String fulfillmentMode,
             @Param("supplierId") String supplierId,
@@ -417,9 +434,10 @@ public interface ShipmentMapper {
             SET version = version + 1,
                 carrier = #{carrier},
                 tracking_no = #{trackingNo},
-                pickup_location_enc = #{pickupLocationEnc},
+                pickup_location = #{pickupLocation},
                 pickup_expires_at = #{pickupExpiresAt},
-                pickup_hash = #{pickupHash},
+                pickup_code_enc = #{pickupCodeEnc},
+                pickup_code_hash = #{pickupCodeHash},
                 state = #{state},
                 carrier_code = #{carrierCode},
                 external_shipment_no = #{externalShipmentNo},
@@ -436,9 +454,10 @@ public interface ShipmentMapper {
             @Param("merchantId") String merchantId,
             @Param("carrier") String carrier,
             @Param("trackingNo") String trackingNo,
-            @Param("pickupLocationEnc") String pickupLocationEnc,
+            @Param("pickupLocation") String pickupLocation,
             @Param("pickupExpiresAt") LocalDateTime pickupExpiresAt,
-            @Param("pickupHash") String pickupHash,
+            @Param("pickupCodeEnc") String pickupCodeEnc,
+            @Param("pickupCodeHash") String pickupCodeHash,
             @Param("state") String state,
             @Param("carrierCode") String carrierCode,
             @Param("externalShipmentNo") String externalShipmentNo,

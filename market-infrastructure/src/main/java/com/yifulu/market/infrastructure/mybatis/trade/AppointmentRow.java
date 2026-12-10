@@ -10,7 +10,7 @@ public record AppointmentRow(
         String merchantId,
         String lotId,
         LocalDateTime requestedAt,
-        String messageEnc,
+        String message,
         String state,
-        String replyEnc,
+        String reply,
         LocalDateTime updatedAt) {}

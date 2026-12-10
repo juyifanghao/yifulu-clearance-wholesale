@@ -15,9 +15,9 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -169,11 +169,7 @@ class Phase3FinalP1DefectsTest {
                 tx.save(new UserAccount("seller-ds", 0L, "seller_ds", "h", "", Set.of(), true), -1L);
                 tx.save(new UserAccount("finance-maker", 0L, "fin_m", "h", "", Set.of("FINANCE"), true), -1L);
                 tx.save(new UserAccount("finance-checker", 0L, "fin_c", "h", "", Set.of("FINANCE"), true), -1L);
-                tx.save(new RoleDefinition(
-                        "role_fin", 0L, "PLATFORM", "PLATFORM", "FINANCE", "财务核验",
-                        PermissionCatalog.platformPreset("FINANCE"), true), -1L);
-                tx.save(new RoleBinding(
-                        "rb_fin_c", 0L, "finance-checker", "PLATFORM", "PLATFORM", "role_fin", true), -1L);
+                uow.userRoleStore().grant("finance-checker", RoleScopeType.PLATFORM, "PLATFORM", Role.FINANCE.code());
                 tx.save(new Merchant(
                         "merchant-ds", 0L, "seller-ds", "自营仓", "913301", Set.of("GENERAL"), Map.of(),
                         "ACTIVE", "", "payee-ds", true, SellerType.SELF_OPERATED), -1L);
@@ -192,7 +188,7 @@ class Phase3FinalP1DefectsTest {
                     new RefundConfirmRequestDTO("refund_as-ds-1", "BANK-REF-01", 32000L, FIXED_NOW));
             assertEquals("SUCCEEDED", confirmed.state());
 
-            String dispatchId = uow.readOnly(tx -> tx.claimOwner("orderSupplierDispatch", "ord-ds-1:sup-1"))
+            String dispatchId = uow.readOnly(tx -> tx.findDispatchIdByOrderAndSupplier("ord-ds-1", "sup-1"))
                     .orElseThrow();
             FulfillmentDispatch syncedDispatch = uow.readOnly(tx -> tx.get(FulfillmentDispatch.class, dispatchId));
             assertEquals("CANCELLED", syncedDispatch.state(),

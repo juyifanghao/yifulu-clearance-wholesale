@@ -15,27 +15,21 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * 身份与 RBAC 关系型 MyBatis 仓储公共辅助工具。
+ * 身份与极简 RBAC 关系型 MyBatis 仓储公共辅助工具。
  *
- * <p>集中维护表名/列名 AAD 常量、UTC 毫秒时间转换、受控数据库约束冲突翻译与可重试锁冲突识别，
+ * <p>集中维护 UTC 毫秒时间转换、受控数据库约束冲突翻译与可重试锁冲突识别，
  * 确保底层 {@code SQLIntegrityConstraintViolationException} 与原始数据库诊断永不向外泄漏。
  */
 public final class IdentityMyBatisSupport {
-    static final String TABLE_USER_ACCOUNT = "user_account";
-    static final String COL_LOGIN_ENC = "login_enc";
-    static final String COL_OPEN_ID_ENC = "open_id_enc";
-    static final String TABLE_MERCHANT = "merchant";
-    static final String COL_LEGAL_NAME_ENC = "legal_name_enc";
-
     private static final int MYSQL_ERR_DEADLOCK = 1213;
     private static final int MYSQL_ERR_LOCK_WAIT_TIMEOUT = 1205;
 
     private IdentityMyBatisSupport() {
     }
 
-    /** 返回身份与 RBAC 业务域全部 MyBatis Mapper 接口清单，供启动装配与 EXPLAIN 门禁统一注册。 */
+    /** 返回身份与用户角色业务域全部 MyBatis Mapper 接口清单，供启动装配与 EXPLAIN 门禁统一注册。 */
     public static List<Class<?>> mapperClasses() {
-        return List.of(UserAccountMapper.class, UserSessionMapper.class, RbacMapper.class);
+        return List.of(UserAccountMapper.class, UserSessionMapper.class, UserRoleMapper.class);
     }
 
     /** 将 UTC {@link Instant} 截断至毫秒精度并转为写入 MySQL {@code DATETIME(3)} 的 {@link LocalDateTime}。 */
@@ -97,16 +91,10 @@ public final class IdentityMyBatisSupport {
     private static ErrorCode resolveConstraintErrorCode(SQLException sqlException) {
         String raw = sqlException.getMessage();
         String message = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
-        if (message.contains("uk_user_account_login_bidx")) {
+        if (message.contains("uk_user_account_login")) {
             return IdentityErrorCode.LOGIN_ALREADY_EXISTS;
         }
-        if (message.contains("uk_user_account_open_id_bidx")) {
-            return CommonErrorCode.UNIQUE_CLAIM_CONFLICT;
-        }
-        if (message.contains("uk_role_definition_scope_code")) {
-            return IdentityErrorCode.ROLE_CODE_CONFLICT;
-        }
-        if (message.contains("uk_role_binding_user_scope_role")) {
+        if (message.contains("uk_user_account_open_id")) {
             return CommonErrorCode.UNIQUE_CLAIM_CONFLICT;
         }
         return CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT;

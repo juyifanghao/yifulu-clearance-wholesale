@@ -3,12 +3,14 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.Commands;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -71,10 +73,6 @@ class RoleBindingMemberEnrichmentTest {
                         return delegate.query(type, q);
                     }
 
-                    @Override
-                    public Optional<String> claimOwner(String namespace, String claimKey) {
-                        return delegate.claimOwner(namespace, claimKey);
-                    }
                 }));
             }
         };
@@ -82,62 +80,56 @@ class RoleBindingMemberEnrichmentTest {
         try (var f = new MarketTestWorld(countingDb)) {
             var router = MockMvcApiDriver.of(f);
 
-            // Merchant A staff roles & bindings
-            var roleCatalog = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "M_CATALOG_145", "商品运营专员",
-                    Set.of("merchant.wholesale.edit")));
-            var roleFulfill = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "M_FULFILL_145", "订单履约专员",
-                    Set.of("merchant.order.read", "merchant.order.ship")));
-            var roleStaffMgr = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "M_STAFF_MGR_145", "店铺人事管理",
-                    Set.of("merchant.staff.manage")));
+            // Merchant A owner session token (MERCHANT_STAFF_MANAGE belongs to merchant owner)
+            String merchantAOwnerToken = f.s.security.token();
+            countingDb.transact(tx -> {
+                countingDb.userSessionStore().insert(new Session(
+                        f.s.security.hash(merchantAOwnerToken), 0, SELLER.userId(),
+                        f.time.instant().plusSeconds(86400), false));
+                return null;
+            });
 
-            var merchantAStaffMgr = f.identity.register("t11_merchant_a_mgr", "MgrPass#12345");
-            var mgrBinding = f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    merchantAStaffMgr.userId(), roleStaffMgr.id(), "MERCHANT", f.merchant.id(), true));
-
-            // Multi-role employee (same ownerId bound to 2 roles in Merchant A)
+            // Multi-role employee (same ownerId bound to 2 static roles in Merchant A)
             var staffRevoke = f.identity.register("t11_staff_revoke", "RevokePass#123");
             var revokeBinding1 = f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffRevoke.userId(), roleCatalog.id(), "MERCHANT", f.merchant.id(), true));
+                    staffRevoke.userId(), Role.CATALOG.code(), "MERCHANT", f.merchant.id(), true));
             var revokeBinding2 = f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffRevoke.userId(), roleFulfill.id(), "MERCHANT", f.merchant.id(), true));
+                    staffRevoke.userId(), Role.FULFILLMENT.code(), "MERCHANT", f.merchant.id(), true));
 
             // Disabled employee (bound to Merchant A, then disabled by platform admin)
             var staffDisable = f.identity.register("t11_staff_disable", "DisablePass#12");
             var disableBinding = f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffDisable.userId(), roleFulfill.id(), "MERCHANT", f.merchant.id(), true));
+                    staffDisable.userId(), Role.FULFILLMENT.code(), "MERCHANT", f.merchant.id(), true));
             f.identity.changeStatus(ADMIN, f.key(), new UserStatusChangeRequestDTO(
                     staffDisable.userId(), false, "测试停用账号辨识"));
 
-            // Self-deleted (anonymized) employee with historical disabled binding
+            // Self-deleted (anonymized) employee with residual binding to verify honest null degradation
             var staffDeleted = f.identity.register("t11_staff_deleted", "DeletePass#123");
-            var deletedBinding = f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffDeleted.userId(), roleCatalog.id(), "MERCHANT", f.merchant.id(), true));
-            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    staffDeleted.userId(), roleCatalog.id(), "MERCHANT", f.merchant.id(), false));
             f.identity.deleteAccount(new Actor(staffDeleted.userId()), f.key(),
                     new AccountDeleteRequestDTO("DELETE"));
+            countingDb.userRoleStore().grant(
+                    staffDeleted.userId(), RoleScopeType.MERCHANT, f.merchant.id(), Role.CATALOG.code());
+            String deletedBindingId = AuthorizationCases.bindingId(
+                    f.s.security, staffDeleted.userId(), RoleScopeType.MERCHANT, f.merchant.id(), Role.CATALOG.code());
 
-            // Historical binding whose UserAccount archive is missing (orphan ownerId)
-            var orphanBinding = new RoleBinding("rb_orphan_145", 0, "usr_missing_archive_145",
-                    "MERCHANT", f.merchant.id(), roleCatalog.id(), false);
-            countingDb.transact(tx -> {
-                tx.save(orphanBinding, -1);
-                return null;
-            });
+            // Orphan binding whose UserAccount archive is missing
+            countingDb.userRoleStore().grant(
+                    "usr_missing_archive_145", RoleScopeType.MERCHANT, f.merchant.id(), Role.CATALOG.code());
+            String orphanBindingId = AuthorizationCases.bindingId(
+                    f.s.security, "usr_missing_archive_145", RoleScopeType.MERCHANT, f.merchant.id(),
+                    Role.CATALOG.code());
 
             // WeChat-linked user with secret openId & platformRoles to verify zero PII/cross-scope leak
             var wechatUser = new UserAccount("usr_wx_145", 0, "wx_9a8b7c6d5e4f3a2b1c0d",
                     "$2a$secret_password_hash", "oSecretWechatOpenId145", Set.of("ADMIN"), true);
-            var wechatBinding = new RoleBinding("rb_wx_145", 0, wechatUser.id(),
-                    "MERCHANT", f.merchant.id(), roleCatalog.id(), true);
             countingDb.transact(tx -> {
                 tx.save(wechatUser, -1);
-                tx.save(wechatBinding, -1);
                 return null;
             });
+            countingDb.userRoleStore().grant(
+                    wechatUser.id(), RoleScopeType.MERCHANT, f.merchant.id(), Role.CATALOG.code());
+            String wechatBindingId = AuthorizationCases.bindingId(
+                    f.s.security, wechatUser.id(), RoleScopeType.MERCHANT, f.merchant.id(), Role.CATALOG.code());
 
             // Merchant B (independent tenant) with its own staff binding
             var merchantBOwnerLogin = f.identity.register("merchant_b_owner_145", "OwnerBPass#123");
@@ -146,43 +138,34 @@ class RoleBindingMemberEnrichmentTest {
                     "隔离测试商家B有限公司", f.proof(merchantBOwner, "QUALIFICATION").id(), Set.of("GENERAL")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(), new Commands.MerchantReview(
                     merchantB.id(), true, "准入通过", "payee-b-145", "MERCHANT"));
-            var roleMerchantB = f.authorization.create(merchantBOwner, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", merchantB.id(), "MB_CLERK_145", "商家B员工",
-                    Set.of("merchant.order.read")));
             var merchantBStaff = f.identity.register("merchant_b_secret_staff", "SecretBPass#12");
             var merchantBBinding = f.authorization.bind(merchantBOwner, f.key(), new RoleBindingChangeRequestDTO(
-                    merchantBStaff.userId(), roleMerchantB.id(), "MERCHANT", merchantB.id(), true));
+                    merchantBStaff.userId(), Role.FULFILLMENT.code(), "MERCHANT", merchantB.id(), true));
 
             // Platform scope bindings
             var platformRoleMgr = f.identity.register("t11_platform_role_mgr", "PlatMgrPass#12");
-            var rolePlatMgr = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "P_ROLE_MGR_145", "平台权限管理员",
-                    Set.of("platform.role.manage")));
             var platMgrBinding = f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    platformRoleMgr.userId(), rolePlatMgr.id(), "PLATFORM", "", true));
+                    platformRoleMgr.userId(), Role.ADMIN.code(), "PLATFORM", "", true));
 
             var platformOps = f.identity.register("t11_platform_ops", "PlatOpsPass#12");
-            var rolePlatOps = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "P_OPS_145", "平台商品巡检",
-                    Set.of("platform.catalog.manage")));
             var platOpsBinding = f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    platformOps.userId(), rolePlatOps.id(), "PLATFORM", "", true));
+                    platformOps.userId(), Role.REVIEWER.code(), "PLATFORM", "", true));
 
             var platformDisabled = f.identity.register("t11_platform_disabled", "PlatDisPass#12");
             var platDisabledBinding = f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    platformDisabled.userId(), rolePlatOps.id(), "PLATFORM", "", true));
+                    platformDisabled.userId(), Role.REVIEWER.code(), "PLATFORM", "", true));
             f.identity.changeStatus(ADMIN, f.key(), new UserStatusChangeRequestDTO(
                     platformDisabled.userId(), false, "平台账号停用验证"));
 
             var ordinaryBuyer = f.identity.register("ordinary_buyer_145", "BuyerPass#1234");
 
             // 1) Merchant A enrich=true: resolves real logins, multi-role, disabled, deleted, orphan, zero PII, 1 findAll
-            activeActorId.set(merchantAStaffMgr.userId());
+            activeActorId.set(SELLER.userId());
             readTxCount.set(0);
             userFindAllCount.set(0);
             nonActorUserPointFindCount.set(0);
 
-            var merchantPage = okData(f, router, merchantAStaffMgr.token(), "/api/query",
+            var merchantPage = okData(f, router, merchantAOwnerToken, "/api/query",
                     Map.of("view", "roleBindings", "scope", "merchant", "merchantId", f.merchant.id(),
                             "enrich", "true"));
             @SuppressWarnings("unchecked")
@@ -212,20 +195,20 @@ class RoleBindingMemberEnrichmentTest {
             assertEquals("DISABLED", disRow.get("_ownerStatus"));
 
             // Self-deleted account degrades honestly: _ownerLogin=null, _ownerStatus=DELETED
-            var delRow = findRow(merchantItems, deletedBinding.id());
+            var delRow = findRow(merchantItems, deletedBindingId);
             assertTrue(delRow.containsKey("_ownerLogin"), "deleted user row must include _ownerLogin key");
             assertNull(delRow.get("_ownerLogin"), "deleted user must not leak raw deleted_ tombstone as login");
             assertEquals("DELETED", delRow.get("_ownerStatus"));
 
             // Orphan binding degrades honestly without NPE: both null
-            var orphRow = findRow(merchantItems, orphanBinding.id());
+            var orphRow = findRow(merchantItems, orphanBindingId);
             assertTrue(orphRow.containsKey("_ownerLogin"), "orphan row must include _ownerLogin key");
             assertNull(orphRow.get("_ownerLogin"));
             assertTrue(orphRow.containsKey("_ownerStatus"), "orphan row must include _ownerStatus key");
             assertNull(orphRow.get("_ownerStatus"));
 
             // WeChat user exposes normalized login handle only, NEVER openId/passwordHash/platformRoles
-            var wxRow = findRow(merchantItems, wechatBinding.id());
+            var wxRow = findRow(merchantItems, wechatBindingId);
             assertEquals("wx_9a8b7c6d5e4f3a2b1c0d", wxRow.get("_ownerLogin"));
             assertEquals("ACTIVE", wxRow.get("_ownerStatus"));
             assertNoForbiddenPii(wxRow, "wechat merchant roleBinding");
@@ -242,7 +225,7 @@ class RoleBindingMemberEnrichmentTest {
                     Map.of("view", "roleBindings", "scope", "merchant", "merchantId", f.merchant.id()),
                     Map.of("view", "roleBindings", "scope", "merchant", "merchantId", f.merchant.id(),
                             "enrich", "false"))) {
-                var plainPage = okData(f, router, merchantAStaffMgr.token(), "/api/query", queryParams);
+                var plainPage = okData(f, router, merchantAOwnerToken, "/api/query", queryParams);
                 @SuppressWarnings("unchecked")
                 var plainItems = (List<Map<String, Object>>) plainPage.get("items");
                 assertFalse(plainItems.isEmpty());
@@ -253,7 +236,7 @@ class RoleBindingMemberEnrichmentTest {
             }
 
             // Detail endpoint preserves plain 7-field shape
-            var detailRow = okData(f, router, merchantAStaffMgr.token(),
+            var detailRow = okData(f, router, merchantAOwnerToken,
                     "/api/resources/roleBindings/" + revokeBinding1.id(), Map.of());
             assertEquals(PLAIN_ROLE_BINDING_KEYS, detailRow.keySet(),
                     "roleBindings detail must preserve exact 7-field shape");
@@ -302,12 +285,16 @@ class RoleBindingMemberEnrichmentTest {
             }
 
             // 4) Negative cross-tenant, cross-role, buyer, and unauthenticated security checks
-            assertDenied(f, router, merchantAStaffMgr.token(), "/api/query",
+            assertDenied(f, router, merchantAOwnerToken, "/api/query",
                     Map.of("view", "roleBindings", "scope", "merchant", "merchantId", merchantB.id(),
                             "enrich", "true"),
                     403, "FORBIDDEN");
-            assertDenied(f, router, merchantAStaffMgr.token(), "/api/query",
+            assertDenied(f, router, merchantAOwnerToken, "/api/query",
                     Map.of("view", "roleBindings", "scope", "platform", "enrich", "true"),
+                    403, "FORBIDDEN");
+            assertDenied(f, router, staffRevoke.token(), "/api/query",
+                    Map.of("view", "roleBindings", "scope", "merchant", "merchantId", f.merchant.id(),
+                            "enrich", "true"),
                     403, "FORBIDDEN");
             assertDenied(f, router, platformRoleMgr.token(), "/api/query",
                     Map.of("view", "roleBindings", "scope", "merchant", "merchantId", f.merchant.id(),
@@ -328,13 +315,6 @@ class RoleBindingMemberEnrichmentTest {
                     401, "UNAUTHORIZED");
 
             // 5) Permission revocation immediately denies enriched query on the same live token
-            f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    merchantAStaffMgr.userId(), mgrBinding.roleId(), "MERCHANT", f.merchant.id(), false));
-            assertDenied(f, router, merchantAStaffMgr.token(), "/api/query",
-                    Map.of("view", "roleBindings", "scope", "merchant", "merchantId", f.merchant.id(),
-                            "enrich", "true"),
-                    403, "FORBIDDEN");
-
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
                     platformRoleMgr.userId(), platMgrBinding.roleId(), "PLATFORM", "", false));
             assertDenied(f, router, platformRoleMgr.token(), "/api/query",

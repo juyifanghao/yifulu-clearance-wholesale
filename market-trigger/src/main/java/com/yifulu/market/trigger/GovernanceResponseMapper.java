@@ -10,9 +10,9 @@ import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
 import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
 import com.yifulu.market.api.dto.payment.ReconciliationResponseDTO;
 import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.StaticRoleView;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -26,7 +26,7 @@ final class GovernanceResponseMapper {
     private GovernanceResponseMapper() {
     }
 
-    static RoleBindingResponseDTO from(RoleBinding value) {
+    static RoleBindingResponseDTO from(UserRoleBinding value) {
         if (value == null)
             return null;
         return new RoleBindingResponseDTO(
@@ -39,7 +39,7 @@ final class GovernanceResponseMapper {
                 value.enabled());
     }
 
-    static RoleDefinitionResponseDTO from(RoleDefinition value) {
+    static RoleDefinitionResponseDTO from(StaticRoleView value) {
         if (value == null)
             return null;
         return new RoleDefinitionResponseDTO(

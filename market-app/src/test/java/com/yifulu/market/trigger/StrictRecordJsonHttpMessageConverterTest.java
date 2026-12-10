@@ -4,7 +4,6 @@ import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
 import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
 import com.yifulu.market.api.dto.catalog.TierResponseDTO;
 import com.yifulu.market.api.dto.common.MarketScene;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -175,8 +174,8 @@ public class StrictRecordJsonHttpMessageConverterTest {
                 "{\"stockId\":\"st_1\",\"expectedVersion\":1,\"delta\":\"5\",\"reason\":\"盘点\"}");
 
         // 6. Set 重复元素 -> DUPLICATE_SET_VALUE
-        assertReadError(CodecErrorCode.DUPLICATE_SET_VALUE.code(), RoleCreateRequestDTO.class,
-                "{\"scopeType\":\"PLATFORM\",\"scopeId\":\"\",\"code\":\"OPS\",\"name\":\"运营\",\"permissions\":[\"a\",\"a\"]}");
+        assertReadError(CodecErrorCode.DUPLICATE_SET_VALUE.code(), CategorySaveRequestDTO.class,
+                "{\"code\":\"ELEC\",\"name\":\"电子\",\"parentCode\":\"\",\"scenes\":[\"WHOLESALE\",\"WHOLESALE\"],\"sortOrder\":1,\"enabled\":true}");
 
         // 7. 未知字段 -> UNKNOWN_FIELD_<name>
         assertReadError("UNKNOWN_FIELD_extraFlag", OrderIdRequestDTO.class,

@@ -280,7 +280,6 @@ public final class CheckoutCases {
                     // 6. 原子消费清仓议价单（若有）、落库库存预占单与交易订单，并同步扣减进货车
                     String orderId = runtime.id("ord");
                     if (lockedQuotation != null) {
-                        tx.claim("quotationUse", lockedQuotation.id(), orderId);
                         Quotation consumedQuotation = lockedQuotation.consume(orderId);
                         tx.save(consumedQuotation, lockedQuotation.version());
                     }

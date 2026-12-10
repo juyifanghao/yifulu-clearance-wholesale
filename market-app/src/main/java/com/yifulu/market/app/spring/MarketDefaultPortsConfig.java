@@ -3,6 +3,7 @@ package com.yifulu.market.app.spring;
 import com.yifulu.market.app.MarketRuntimeConfig;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -13,6 +14,7 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineMappers;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserRoleStore;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
@@ -187,6 +189,19 @@ class MarketDefaultPortsConfig {
             return new MyBatisUserSessionStore(template, clock);
         }
         return requireInfraStoreProvider(uowProvider).userSessionStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(UserRoleStore.class)
+    UserRoleStore userRoleStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider,
+            Clock clock) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            return new MyBatisUserRoleStore(template, clock);
+        }
+        return requireInfraStoreProvider(uowProvider).userRoleStore();
     }
 
     private static InfraStoreProvider requireInfraStoreProvider(ObjectProvider<CatalogUnitOfWork> uowProvider) {

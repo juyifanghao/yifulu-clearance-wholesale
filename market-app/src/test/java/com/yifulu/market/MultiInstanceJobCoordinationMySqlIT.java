@@ -35,9 +35,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -322,9 +320,7 @@ class MultiInstanceJobCoordinationMySqlIT {
                     assertEquals(0, stockAfterExpire.reserved());
                     assertEquals(6, stockAfterExpire.sold());
 
-                    // 3. Concurrent Outbox dispatch() + WechatShippingSync sweepScheduled() across 2 MySQL pools
-                    while (instanceA.jobs().dispatch() > 0) {
-                    }
+                    // 3. Direct inbox write on ship + concurrent WechatShippingSync sweepScheduled() across 2 MySQL pools
                     int baseInbox = countInboxEntries(url, user, password);
                     instanceA.fulfillment().ship(
                             SELLER, "k_" + UUID.randomUUID(),
@@ -332,37 +328,10 @@ class MultiInstanceJobCoordinationMySqlIT {
                                     paidOrder.id(),
                                     Map.of(paidOrder.lines().get(0).lineId(), 2),
                                     "顺丰", "SF-MYSQL-001", "", null, "SF"));
-                    instanceA.uow().transact(tx -> {
-                        for (int idx = 0; idx < 19; idx++) {
-                            tx.save(new OutboxEvent(
-                                    String.format("evt_mysql_%03d", idx),
-                                    0,
-                                    merchant.id(),
-                                    OutboxEventType.ORDER_PAID.eventCode(),
-                                    "TradeOrder",
-                                    paidOrder.id() + "_" + idx,
-                                    1,
-                                    SELLER.userId(),
-                                    clock.instant(),
-                                    Map.of("ownerId", BUYER.userId()),
-                                    "NEW",
-                                    0,
-                                    clock.instant()), -1);
-                        }
-                        return null;
-                    });
-                    var dispatchBarrier = new CyclicBarrier(2);
-                    Future<Integer> dispA = executor.submit(() -> {
-                        dispatchBarrier.await(8, TimeUnit.SECONDS);
-                        return instanceA.jobs().dispatch();
-                    });
-                    Future<Integer> dispB = executor.submit(() -> {
-                        dispatchBarrier.await(8, TimeUnit.SECONDS);
-                        return instanceB.jobs().dispatch();
-                    });
-                    assertEquals(20, dispA.get(10, TimeUnit.SECONDS) + dispB.get(10, TimeUnit.SECONDS));
-                    int inboxAfterDispatch = countInboxEntries(url, user, password);
-                    assertEquals(baseInbox + 40, inboxAfterDispatch);
+                    int inboxAfterShip = countInboxEntries(url, user, password);
+                    assertTrue(inboxAfterShip > baseInbox, "Direct inbox write must occur synchronously on ship");
+                    assertEquals(0, instanceA.jobs().dispatch());
+                    assertEquals(0, instanceB.jobs().dispatch());
                     int shippingSyncCount = instanceB.uow().readOnly(
                             tx -> tx.query(WechatShippingSync.class, Repository.Query.all()).size());
                     assertEquals(1, shippingSyncCount);
@@ -396,9 +365,6 @@ class MultiInstanceJobCoordinationMySqlIT {
                         RefundOrder cur = tx.getForUpdate(RefundOrder.class, requestedRefund.id());
                         RefundOrder auth = cur.authorize(FINANCE.userId(), clock.instant());
                         tx.save(auth, cur.version());
-                        tx.claim("wxRefund",
-                                instanceA.support().security().hash(auth.id()).substring(0, 32),
-                                auth.id());
                         return auth;
                     });
                     String outRefundNo = instanceA.support().security().hash(authorizedRefund.id()).substring(0, 32);
@@ -526,8 +492,7 @@ class MultiInstanceJobCoordinationMySqlIT {
             }
         });
         var wechatShipping = new WechatShippingSyncCases(support, shippingPort);
-        var jobs = new ReliabilityJobs(support, support, payments, ignored -> {
-        }, Duration.ofSeconds(20));
+        var jobs = new ReliabilityJobs(support, support, payments, Duration.ofSeconds(20));
         jobs.attachWechatShipping(wechatShipping);
         var wechat = new WechatPaymentCases(support, payments, afterSales, wechatPayPort);
         var coordinator = new JobLeaseCoordinator(support, nodeName);
@@ -601,11 +566,6 @@ class MultiInstanceJobCoordinationMySqlIT {
                     "WECHAT", current.payeeRef(), current.totalCents(), "SUCCEEDED", providerTxNo,
                     clock.instant(), 0, null, null, null, "openid-mysql-buyer");
             tx.save(paid, -1);
-            tx.claim(
-                    "wxPayment",
-                    new SecurityAdapter("test-secret-only-not-a-production-credential-123456")
-                            .hash(paid.id()).substring(0, 32),
-                    paid.id());
             tx.save(current.paid(), current.version());
             StockReservation hold = tx.getForUpdate(StockReservation.class, current.id());
             String stockId = current.lines().get(0).stockId();

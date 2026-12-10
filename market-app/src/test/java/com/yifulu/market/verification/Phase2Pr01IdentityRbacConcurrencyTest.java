@@ -8,8 +8,6 @@ import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
 import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
@@ -32,7 +30,7 @@ import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -141,67 +139,33 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChangeRequestDTO(f.merchant.id(), FINANCE.userId(), Set.of()));
 
-            // 3. Delegated merchant staff manager narrowed -> subset grant re-checked on receipt replay
-            var mgrReg = f.identity.register("pr01_sub_mgr", "SafePass_123456!");
+            // 3. Static RBAC: non-owner merchant staff cannot bind roles; revoked platform admin replay fails closed
+            var admin2Reg = f.identity.register("pr01_sub_mgr", "SafePass_123456!");
             var subTargetReg = f.identity.register("pr01_sub_target", "SafePass_123456!");
-            Actor mgr = new Actor(mgrReg.userId());
-            RoleDefinition fullMgrRole = f.authorization.create(SELLER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "HR_SHIP", "HR + Ship",
-                            Set.of("merchant.staff.manage", "merchant.inventory.read", "merchant.order.read",
-                                    "merchant.order.ship", "merchant.pickup.verify")));
-            RoleDefinition narrowMgrRole = f.authorization.create(SELLER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "HR_ONLY", "HR Only",
-                            Set.of("merchant.staff.manage")));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(mgr.userId(), fullMgrRole.id(), "MERCHANT", f.merchant.id(), true));
-
-            String roleCreateKey = f.key();
-            var roleCreateCmd = new RoleCreateRequestDTO("MERCHANT", f.merchant.id(), "SUB_SHIP",
-                    "ShipRequestDTO subrole",
-                    Set.of("merchant.order.ship"));
-            RoleDefinition subRole = f.authorization.create(mgr, roleCreateKey, roleCreateCmd);
+            Actor admin2 = new Actor(admin2Reg.userId());
+            f.authorization.bind(ADMIN, f.key(),
+                    new RoleBindingChangeRequestDTO(admin2.userId(), Role.ADMIN.code(), "PLATFORM", "", true));
 
             String roleBindKey = f.key();
-            var roleBindCmd = new RoleBindingChangeRequestDTO(subTargetReg.userId(), subRole.id(), "MERCHANT",
-                    f.merchant.id(),
-                    true);
-            f.authorization.bind(mgr, roleBindKey, roleBindCmd);
+            var roleBindCmd = new RoleBindingChangeRequestDTO(subTargetReg.userId(), Role.SUPPORT.code(), "PLATFORM",
+                    "", true);
+            f.authorization.bind(admin2, roleBindKey, roleBindCmd);
 
-            String memberGrantKey = f.key();
-            var memberGrantCmd = new MemberChangeRequestDTO(f.merchant.id(), subTargetReg.userId(),
-                    Set.of("FULFILLMENT"));
-            f.merchantCases.member(mgr, memberGrantKey, memberGrantCmd);
+            // Merchant staff without MERCHANT_STAFF_MANAGE cannot bind or change merchant members
+            f.authorization.bind(SELLER, f.key(),
+                    new RoleBindingChangeRequestDTO(subTargetReg.userId(), Role.FULFILLMENT.code(), "MERCHANT",
+                            f.merchant.id(), true));
+            Actor staffActor = new Actor(subTargetReg.userId());
+            assertBizError("FORBIDDEN", () -> f.authorization.bind(staffActor, f.key(),
+                    new RoleBindingChangeRequestDTO(BUYER.userId(), Role.FULFILLMENT.code(), "MERCHANT",
+                            f.merchant.id(), true)));
+            assertBizError("FORBIDDEN", () -> f.merchantCases.member(staffActor, f.key(),
+                    new MemberChangeRequestDTO(f.merchant.id(), BUYER.userId(), Set.of("FULFILLMENT"))));
 
-            // Narrow mgr to HR_ONLY (retains merchant.staff.manage, loses merchant.order.ship / FULFILLMENT)
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(mgr.userId(), fullMgrRole.id(), "MERCHANT", f.merchant.id(),
-                            false));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(mgr.userId(), narrowMgrRole.id(), "MERCHANT", f.merchant.id(),
-                            true));
-
-            assertBizError("PRIVILEGE_ESCALATION_FORBIDDEN",
-                    () -> f.authorization.create(mgr, roleCreateKey, roleCreateCmd));
-            assertBizError("PRIVILEGE_ESCALATION_FORBIDDEN",
-                    () -> f.authorization.bind(mgr, roleBindKey, roleBindCmd));
-            assertBizError("PRIVILEGE_ESCALATION_FORBIDDEN",
-                    () -> f.merchantCases.member(mgr, memberGrantKey, memberGrantCmd));
-
-            // Also verify role.update replay when role was narrowed by mgr, mgr lost permission, and owner restored role!
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(mgr.userId(), fullMgrRole.id(), "MERCHANT", f.merchant.id(), true));
-            String roleUpdateKey = f.key();
-            var roleUpdateCmd = new RoleUpdateRequestDTO(subRole.id(), "Narrowed subrole",
-                    Set.of("merchant.staff.manage"), true);
-            f.authorization.update(mgr, roleUpdateKey, roleUpdateCmd);
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(mgr.userId(), fullMgrRole.id(), "MERCHANT", f.merchant.id(),
-                            false));
-            f.authorization.update(SELLER, f.key(),
-                    new RoleUpdateRequestDTO(subRole.id(), "Restored ship subrole", Set.of("merchant.order.ship"),
-                            true));
-            assertBizError("PRIVILEGE_ESCALATION_FORBIDDEN",
-                    () -> f.authorization.update(mgr, roleUpdateKey, roleUpdateCmd));
+            // Revoke admin2's platform ADMIN role -> replaying committed role.binding receipt fails closed
+            f.authorization.bind(ADMIN, f.key(),
+                    new RoleBindingChangeRequestDTO(admin2.userId(), Role.ADMIN.code(), "PLATFORM", "", false));
+            assertBizError("FORBIDDEN", () -> f.authorization.bind(admin2, roleBindKey, roleBindCmd));
 
             // 4. Mode-A scene/sellerType disabled -> clearance create, listing review & merchant review replays fail closed
             String createLotKey = f.key();
@@ -384,8 +348,8 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
                             return tx.query(type, query);
                         }
                         @Override
-                        public Optional<String> claimOwner(String namespace, String key) {
-                            return tx.claimOwner(namespace, key);
+                        public Optional<String> findUserIdByOpenId(String openId) {
+                            return tx.findUserIdByOpenId(openId);
                         }
                         @Override
                         public <A extends com.yifulu.market.domain.shared.Aggregate> Optional<A> findForUpdate(
@@ -394,25 +358,19 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
                         }
                         @Override
                         public void save(com.yifulu.market.domain.shared.Aggregate aggregate, long expectedVersion) {
-                            tx.save(aggregate, expectedVersion);
-                        }
-                        @Override
-                        public void claim(String namespace, String key, String ownerId) {
-                            if ("wechatOpenId".equals(namespace) && firstCalled.compareAndSet(false, true)) {
+                            if (aggregate instanceof UserAccount ua
+                                    && "openid_race_001".equals(ua.openId())
+                                    && firstCalled.compareAndSet(false, true)) {
+                                String openIdHash = f.s.security.hash("openid_race_001");
                                 f.db.transact(innerTx -> {
                                     var winner = new UserAccount("usr_wx_winner", 0,
-                                            "wx_" + key.substring(0, 32), "", "openid_race_001", Set.of(), true);
-                                    innerTx.claim("wechatOpenId", key, winner.id());
+                                            "wx_" + openIdHash.substring(0, 32), "", "openid_race_001", Set.of(), true);
                                     innerTx.save(winner, -1);
                                     return null;
                                 });
                                 throw new BusinessException("UNIQUE_CLAIM_CONFLICT");
                             }
-                            tx.claim(namespace, key, ownerId);
-                        }
-                        @Override
-                        public void releaseClaim(String namespace, String key, String ownerId) {
-                            tx.releaseClaim(namespace, key, ownerId);
+                            tx.save(aggregate, expectedVersion);
                         }
                     }));
                 }

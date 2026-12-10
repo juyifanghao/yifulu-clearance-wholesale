@@ -3,14 +3,17 @@ package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
+import com.yifulu.market.domain.identity.model.valobj.UserRole;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
+import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
@@ -32,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -41,9 +45,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Wave 3 W3-06 行为锁定特征测试：
- * 1) AuthorizationCases.bind 锁定 UserAccount -> RoleDefinition 锁序、末位管理员保底、商家子集授权/禁止自授、
- *    重复绑定合并与未存在解绑不升版本号；
+ * Wave 3 W3-06 行为锁定特征测试（收敛至固定角色枚举与 user_role）：
+ * 1) AuthorizationCases.bind 锁定 UserAccount 锁序、末位管理员保底、商家子集授权/禁止自授、
+ *    重复绑定幂等收敛与未存在解绑安全空操作；
  * 2) ReadAccessPolicy.authorizeResource 锁定防枚举 404 NOT_FOUND、无属主快路径、分场景挂牌、代发供应商与商家权限边界。
  */
 class AuthorizationAndReadPolicyComplexityBehaviorTest {
@@ -60,14 +64,25 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
         try (var memory = new MemoryUnitOfWork()) {
             UnitOfWork instrumented = recordingLockUnitOfWork(memory, lockOrder);
             var support = new CaseSupport(instrumented, codec, security, clock, Settings.local());
-            var auth = new AuthorizationCases(support);
-
             Actor admin1 = new Actor("admin-1");
             Actor admin2 = new Actor("admin-2");
             Actor owner = new Actor("owner-1");
             Actor staffMgr = new Actor("staff-mgr");
             Actor targetUser = new Actor("staff-target");
             String merchantId = "mch-a1";
+
+            // 模拟拥有 MERCHANT_STAFF_MANAGE + AFTERSALES 子集权限的非店主员工管理员，覆盖自授与越权授予保护分支
+            ActorAuthorization staffMgrOverride = withMerchantPermissionsOverride(
+                    support,
+                    staffMgr.userId(),
+                    merchantId,
+                    Set.of(
+                            PermissionCatalog.MERCHANT_STAFF_MANAGE,
+                            PermissionCatalog.MERCHANT_ORDER_READ,
+                            PermissionCatalog.MERCHANT_AFTERSALES_READ,
+                            PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+                            PermissionCatalog.MERCHANT_REFUND_REQUEST));
+            var auth = new AuthorizationCases(support, staffMgrOverride, support, support, support.userRoleStore());
 
             memory.transact(tx -> {
                 tx.save(new UserAccount(admin1.userId(), 0, "admin1", "h", "", Set.of(), true), -1);
@@ -77,74 +92,60 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
                 tx.save(new UserAccount(targetUser.userId(), 0, "target", "h", "", Set.of(), true), -1);
                 tx.save(new Merchant(merchantId, 0, owner.userId(), "权限测试商户", "QUAL-A1",
                         Set.of("GENERAL"), Map.of(), "ACTIVE", "", "payee-a1", true, SellerType.SELF_OPERATED), -1);
-                tx.save(new RoleDefinition("role-admin", 0, "PLATFORM", "", PermissionCatalog.ROLE_ADMIN, "平台管理员",
-                        PermissionCatalog.platform(Set.of(PermissionCatalog.ROLE_ADMIN)), true), -1);
-                tx.save(new RoleBinding("rb-admin-1", 0, admin1.userId(), "PLATFORM", "", "role-admin", true), -1);
-                tx.save(new RoleDefinition("role-mch-mgr", 0, "MERCHANT", merchantId, "STAFF_MGR", "员工管理",
-                        Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE, PermissionCatalog.MERCHANT_ORDER_READ), true),
-                        -1);
-                tx.save(new RoleDefinition("role-mch-ship", 0, "MERCHANT", merchantId, "SHIP_ROLE", "发货角色",
-                        Set.of(PermissionCatalog.MERCHANT_ORDER_SHIP), true), -1);
-                tx.save(new RoleDefinition("role-mch-read", 0, "MERCHANT", merchantId, "READ_ROLE", "只读角色",
-                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ), true), -1);
-                tx.save(new RoleBinding("rb-mgr", 0, staffMgr.userId(), "MERCHANT", merchantId, "role-mch-mgr", true),
-                        -1);
-                // 预置两条重复历史绑定，测试合并去重
-                tx.save(new RoleBinding("rb-dup-1", 0, targetUser.userId(), "MERCHANT", merchantId,
-                        "role-mch-read", true), -1);
-                tx.save(new RoleBinding("rb-dup-2", 0, targetUser.userId(), "MERCHANT", merchantId,
-                        "role-mch-read", true), -1);
+                memory.userRoleStore().grant(admin1.userId(), RoleScopeType.PLATFORM, "", Role.ADMIN.code());
+                memory.userRoleStore().grant(
+                        targetUser.userId(), RoleScopeType.MERCHANT, merchantId, Role.AFTERSALES.code());
                 return null;
             });
 
-            // 1) 移除唯一平台管理员：严格先锁 UserAccount 再锁 RoleDefinition，拒绝 LAST_ADMIN_CANNOT_BE_REMOVED
+            // 1) 移除唯一平台管理员：先锁 UserAccount，拒绝 LAST_ADMIN_CANNOT_BE_REMOVED
             lockOrder.clear();
             BusinessException lastAdmin = assertThrows(BusinessException.class, () -> auth.bind(
                     admin1, "key-last-admin",
-                    new RoleBindingChangeRequestDTO(admin1.userId(), "role-admin", "PLATFORM", "", false)));
+                    new RoleBindingChangeRequestDTO(admin1.userId(), Role.ADMIN.code(), "PLATFORM", "", false)));
             assertEquals("LAST_ADMIN_CANNOT_BE_REMOVED", lastAdmin.code());
-            assertEquals(List.of("UserAccount:admin-1", "RoleDefinition:role-admin"), lockOrder);
+            assertEquals(List.of("UserAccount:admin-1"), lockOrder);
 
             // 1b) 新增第二位平台管理员后可安全解绑原管理员
-            RoleBinding admin2Bound = auth.bind(admin1, "key-add-admin2",
-                    new RoleBindingChangeRequestDTO(admin2.userId(), "role-admin", "PLATFORM", "", true));
+            UserRoleBinding admin2Bound = auth.bind(admin1, "key-add-admin2",
+                    new RoleBindingChangeRequestDTO(admin2.userId(), Role.ADMIN.code(), "PLATFORM", "", true));
             assertTrue(admin2Bound.enabled());
-            RoleBinding admin1Unbound = auth.bind(admin2, "key-remove-admin1",
-                    new RoleBindingChangeRequestDTO(admin1.userId(), "role-admin", "PLATFORM", "", false));
+            UserRoleBinding admin1Unbound = auth.bind(admin2, "key-remove-admin1",
+                    new RoleBindingChangeRequestDTO(admin1.userId(), Role.ADMIN.code(), "PLATFORM", "", false));
             assertFalse(admin1Unbound.enabled());
 
             // 2) 非店主员工管理员禁止给自己绑权；且禁止授予超出自身子集的发货角色
             BusinessException selfBind = assertThrows(BusinessException.class, () -> auth.bind(
                     staffMgr, "key-self-bind",
                     new RoleBindingChangeRequestDTO(
-                            staffMgr.userId(), "role-mch-read", "MERCHANT", merchantId, true)));
+                            staffMgr.userId(), Role.AFTERSALES.code(), "MERCHANT", merchantId, true)));
             assertEquals("SELF_ROLE_BINDING_FORBIDDEN", selfBind.code());
 
             BusinessException supersetBind = assertThrows(BusinessException.class, () -> auth.bind(
                     staffMgr, "key-superset",
                     new RoleBindingChangeRequestDTO(
-                            targetUser.userId(), "role-mch-ship", "MERCHANT", merchantId, true)));
+                            targetUser.userId(), Role.FULFILLMENT.code(), "MERCHANT", merchantId, true)));
             assertEquals("PRIVILEGE_ESCALATION_FORBIDDEN", supersetBind.code());
 
-            // 3) 合法绑定合并重复记录：主记录保持启用，重复记录被禁用，且递增权限版本号
-            RoleBinding merged = auth.bind(staffMgr, "key-dedup",
+            // 3) 合法重复绑定幂等收敛：不产生重复记录，保持启用
+            UserRoleBinding merged = auth.bind(staffMgr, "key-dedup",
                     new RoleBindingChangeRequestDTO(
-                            targetUser.userId(), "role-mch-read", "MERCHANT", merchantId, true));
+                            targetUser.userId(), Role.AFTERSALES.code(), "MERCHANT", merchantId, true));
             assertTrue(merged.enabled());
-            assertFalse(memory.readOnly(tx -> tx.get(RoleBinding.class, "rb-dup-2")).enabled());
-            long revAfterDedup = memory.readOnly(tx -> tx.find(PermissionRevision.class, "MERCHANT:" + merchantId))
-                    .map(PermissionRevision::revision).orElse(0L);
-            assertEquals(1L, revAfterDedup);
+            assertEquals(
+                    Set.of(Role.AFTERSALES.code()),
+                    memory.userRoleStore().findByUserAndScope(targetUser.userId(), RoleScopeType.MERCHANT, merchantId)
+                            .stream().map(UserRole::roleCode).collect(Collectors.toSet()));
 
-            // 4) 对不存在的绑定执行 enabled=false：返回 disabled 视图且不写库、不升版本号
-            RoleBinding noopUnbind = auth.bind(owner, "key-noop-unbind",
+            // 4) 对不存在的绑定执行 enabled=false：返回 disabled 视图且不影响既有绑定
+            UserRoleBinding noopUnbind = auth.bind(owner, "key-noop-unbind",
                     new RoleBindingChangeRequestDTO(
-                            targetUser.userId(), "role-mch-ship", "MERCHANT", merchantId, false));
+                            targetUser.userId(), Role.FULFILLMENT.code(), "MERCHANT", merchantId, false));
             assertFalse(noopUnbind.enabled());
-            assertTrue(memory.readOnly(tx -> tx.find(RoleBinding.class, noopUnbind.id())).isEmpty());
-            long revAfterNoop = memory.readOnly(tx -> tx.find(PermissionRevision.class, "MERCHANT:" + merchantId))
-                    .map(PermissionRevision::revision).orElse(0L);
-            assertEquals(1L, revAfterNoop);
+            assertEquals(
+                    Set.of(Role.AFTERSALES.code()),
+                    memory.userRoleStore().findByUserAndScope(targetUser.userId(), RoleScopeType.MERCHANT, merchantId)
+                            .stream().map(UserRole::roleCode).collect(Collectors.toSet()));
         }
     }
 
@@ -161,29 +162,23 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
             Actor outsider = new Actor("outsider-1");
             Actor platClearance = new Actor("plat-clr");
             Actor platWholesale = new Actor("plat-wh");
-            Actor mchWholesale = new Actor("mch-wh");
+            Actor mchAftersales = new Actor("mch-as");
             Actor supplierMember = new Actor("sup-mem");
             String merchantId = "mch-p1";
             String supplierId = "sup-p1";
 
             memory.transact(tx -> {
-                for (Actor a : List.of(outsider, platClearance, platWholesale, mchWholesale, supplierMember)) {
+                for (Actor a : List.of(outsider, platClearance, platWholesale, mchAftersales, supplierMember)) {
                     tx.save(new UserAccount(a.userId(), 0, a.userId(), "h", "", Set.of(), true), -1);
                 }
                 tx.save(new Merchant(merchantId, 0, "owner-p1", "鉴权商户", "QUAL-P1",
                         Set.of("GENERAL"), Map.of(), "ACTIVE", "", "payee-p1", true, SellerType.SELF_OPERATED), -1);
                 tx.save(new Supplier(supplierId, 0, merchantId, "代发供应商", "联系人", "13800001111",
                         "ACTIVE", Set.of(supplierMember.userId()), "", "", "备注"), -1);
-                tx.save(new RoleDefinition("r-p-clr", 0, "PLATFORM", "", "P_CLR", "清仓审",
-                        Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW), true), -1);
-                tx.save(new RoleDefinition("r-p-wh", 0, "PLATFORM", "", "P_WH", "批发审",
-                        Set.of(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW), true), -1);
-                tx.save(new RoleDefinition("r-m-wh", 0, "MERCHANT", merchantId, "M_WH", "商户批发",
-                        Set.of(PermissionCatalog.MERCHANT_WHOLESALE_CREATE), true), -1);
-                tx.save(new RoleBinding("b-p-clr", 0, platClearance.userId(), "PLATFORM", "", "r-p-clr", true), -1);
-                tx.save(new RoleBinding("b-p-wh", 0, platWholesale.userId(), "PLATFORM", "", "r-p-wh", true), -1);
-                tx.save(new RoleBinding("b-m-wh", 0, mchWholesale.userId(), "MERCHANT", merchantId, "r-m-wh", true),
-                        -1);
+                memory.userRoleStore().grant(platClearance.userId(), RoleScopeType.PLATFORM, "", Role.REVIEWER.code());
+                memory.userRoleStore().grant(platWholesale.userId(), RoleScopeType.PLATFORM, "", Role.SUPPORT.code());
+                memory.userRoleStore().grant(
+                        mchAftersales.userId(), RoleScopeType.MERCHANT, merchantId, Role.AFTERSALES.code());
                 return null;
             });
 
@@ -197,18 +192,18 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
                     Map.of("l1", 1), Map.of(), "顺丰", "TRK2", "", null, "", "SHIPPED",
                     FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL", "SF", "", 0, "", "",
                     Map.of(), Set.of());
-            var selfRoleBinding = new RoleBinding("rb-self", 0, outsider.userId(), "MERCHANT", merchantId,
-                    "r-m-wh", true);
+            var selfRoleBinding = new UserRoleBinding("rb-self", 0, outsider.userId(), "MERCHANT", merchantId,
+                    Role.AFTERSALES.code(), true);
             var voucher = new PaymentVoucher("voc-1", 0, "buyer-x", merchantId, "pay-x",
                     List.of("ev-1"), "转账回单", "SUBMITTED", "", "", FIXED_NOW);
 
             memory.readOnly(tx -> {
-                // 分场景挂牌：清仓挂牌放行清仓审核员，拒绝批发审核员与仅具批发权限的商家成员（防枚举 NOT_FOUND）
+                // 分场景挂牌：清仓挂牌放行平台审核员，拒绝客服与无商品权限的商家成员（防枚举 NOT_FOUND）
                 assertDoesNotThrow(() -> policy.authorizeResource(tx, platClearance, clearanceListing, "listings"));
                 assertEquals("NOT_FOUND", assertThrows(BusinessException.class,
                         () -> policy.authorizeResource(tx, platWholesale, clearanceListing, "listings")).code());
                 assertEquals("NOT_FOUND", assertThrows(BusinessException.class,
-                        () -> policy.authorizeResource(tx, mchWholesale, clearanceListing, "listings")).code());
+                        () -> policy.authorizeResource(tx, mchAftersales, clearanceListing, "listings")).code());
 
                 // 代发包裹放行对应供应商成员，非代发包裹拒绝供应商成员
                 assertDoesNotThrow(() -> policy.authorizeResource(tx, supplierMember, dropshipShipment, "shipments"));
@@ -217,14 +212,159 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
 
                 // NO_OWNER_FAST_PATH_KINDS: 即使 roleBindings.ownerId == outsider，无管理权限亦拒 NOT_FOUND
                 assertEquals("NOT_FOUND", assertThrows(BusinessException.class,
-                        () -> policy.authorizeResource(tx, outsider, selfRoleBinding, "roleBindings")).code());
+                        () -> policy.authorizeResource(
+                                tx, outsider, selfRoleBinding.ownerId(), selfRoleBinding.merchantId(),
+                                "roleBindings"))
+                        .code());
 
                 // vouchers 不对商家成员开放（即便具备本商户其他权限）
                 assertEquals("NOT_FOUND", assertThrows(BusinessException.class,
-                        () -> policy.authorizeResource(tx, mchWholesale, voucher, "vouchers")).code());
+                        () -> policy.authorizeResource(tx, mchAftersales, voucher, "vouchers")).code());
                 return null;
             });
         }
+    }
+
+    private static ActorAuthorization withMerchantPermissionsOverride(
+            ActorAuthorization delegate, String actorId, String merchantId, Set<String> permissions) {
+        return new ActorAuthorization() {
+            @Override
+            public UserAccount user(ReadRepository tx, Actor actor) {
+                return delegate.user(tx, actor);
+            }
+
+            @Override
+            public UserAccount lockActiveUser(Repository tx, Actor actor) {
+                return delegate.lockActiveUser(tx, actor);
+            }
+
+            @Override
+            public void role(ReadRepository tx, Actor actor, String role) {
+                delegate.role(tx, actor, role);
+            }
+
+            @Override
+            public Set<String> platformRoles(ReadRepository tx, Actor actor) {
+                return delegate.platformRoles(tx, actor);
+            }
+
+            @Override
+            public Set<String> platformRolesForUser(ReadRepository tx, String userId) {
+                return delegate.platformRolesForUser(tx, userId);
+            }
+
+            @Override
+            public Set<String> platformPermissions(ReadRepository tx, Actor actor) {
+                return delegate.platformPermissions(tx, actor);
+            }
+
+            @Override
+            public boolean hasPlatformPermission(ReadRepository tx, Actor actor, String permission) {
+                return delegate.hasPlatformPermission(tx, actor, permission);
+            }
+
+            @Override
+            public boolean hasPlatformAny(ReadRepository tx, Actor actor, Set<String> required) {
+                return delegate.hasPlatformAny(tx, actor, required);
+            }
+
+            @Override
+            public void platform(ReadRepository tx, Actor actor, String permission) {
+                delegate.platform(tx, actor, permission);
+            }
+
+            @Override
+            public void platformAny(ReadRepository tx, Actor actor, Set<String> required) {
+                delegate.platformAny(tx, actor, required);
+            }
+
+            @Override
+            public void requirePlatformAnyForPublication(Repository tx, Actor actor, Set<String> permissions) {
+                delegate.requirePlatformAnyForPublication(tx, actor, permissions);
+            }
+
+            @Override
+            public Set<String> merchantPermissions(ReadRepository tx, Actor actor, String targetMerchantId) {
+                if (actor.userId().equals(actorId) && merchantId.equals(targetMerchantId)) {
+                    return permissions;
+                }
+                return delegate.merchantPermissions(tx, actor, targetMerchantId);
+            }
+
+            @Override
+            public Set<String> merchantRoles(ReadRepository tx, Actor actor, String targetMerchantId) {
+                return delegate.merchantRoles(tx, actor, targetMerchantId);
+            }
+
+            @Override
+            public Set<String> merchantRolesForUser(ReadRepository tx, String userId, String targetMerchantId) {
+                return delegate.merchantRolesForUser(tx, userId, targetMerchantId);
+            }
+
+            @Override
+            public boolean isMerchantMember(ReadRepository tx, Actor actor, String targetMerchantId) {
+                return delegate.isMerchantMember(tx, actor, targetMerchantId);
+            }
+
+            @Override
+            public boolean hasMerchantPermission(
+                    ReadRepository tx, Actor actor, String targetMerchantId, String permission) {
+                return merchantPermissions(tx, actor, targetMerchantId).contains(permission);
+            }
+
+            @Override
+            public boolean hasMerchantAny(
+                    ReadRepository tx, Actor actor, String targetMerchantId, Set<String> required) {
+                Set<String> held = merchantPermissions(tx, actor, targetMerchantId);
+                return required.stream().anyMatch(held::contains);
+            }
+
+            @Override
+            public Merchant merchant(ReadRepository tx, Actor actor, String targetMerchantId, String permission) {
+                if (!hasMerchantPermission(tx, actor, targetMerchantId, permission)) {
+                    throw new BusinessException(com.yifulu.market.types.CommonErrorCode.FORBIDDEN);
+                }
+                return tx.get(Merchant.class, targetMerchantId);
+            }
+
+            @Override
+            public Merchant merchantAny(ReadRepository tx, Actor actor, String targetMerchantId, Set<String> required) {
+                if (!hasMerchantAny(tx, actor, targetMerchantId, required)) {
+                    throw new BusinessException(com.yifulu.market.types.CommonErrorCode.FORBIDDEN);
+                }
+                return tx.get(Merchant.class, targetMerchantId);
+            }
+
+            @Override
+            public long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
+                return delegate.permissionRevision(tx, scopeType, scopeId);
+            }
+
+            @Override
+            public AccessContext accessContext(ReadRepository tx, Actor actor) {
+                return delegate.accessContext(tx, actor);
+            }
+
+            @Override
+            public Set<String> activeSupplierIds(ReadRepository tx, Actor actor) {
+                return delegate.activeSupplierIds(tx, actor);
+            }
+
+            @Override
+            public boolean isActiveSupplierMember(ReadRepository tx, Actor actor, String supplierId) {
+                return delegate.isActiveSupplierMember(tx, actor, supplierId);
+            }
+
+            @Override
+            public Supplier supplier(ReadRepository tx, Actor actor, String supplierId) {
+                return delegate.supplier(tx, actor, supplierId);
+            }
+
+            @Override
+            public void owner(Actor actor, Aggregate value) {
+                delegate.owner(actor, value);
+            }
+        };
     }
 
     private static UnitOfWork recordingLockUnitOfWork(UnitOfWork delegate, List<String> lockOrder) {

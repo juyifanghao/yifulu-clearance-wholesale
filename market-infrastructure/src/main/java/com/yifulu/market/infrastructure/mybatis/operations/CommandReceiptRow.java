@@ -10,5 +10,5 @@ public record CommandReceiptRow(
         String command,
         String fingerprint,
         String resultType,
-        String resultEnc,
+        String resultJson,
         LocalDateTime createdAt) {}

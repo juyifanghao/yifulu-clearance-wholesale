@@ -6,7 +6,6 @@ import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
@@ -21,6 +20,7 @@ import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -48,14 +48,15 @@ final class ReadTenantFixture {
         var customer = new Actor(buyer.userId());
         f.merchantCases.changeSellerType(REVIEWER, f.key(),
                 new Commands.MerchantSellerTypeChange(merchant, "SELF_OPERATED", "fixture"));
-        var role = f.authorization.create(seller, f.key(), new RoleCreateRequestDTO("MERCHANT", merchant,
-                "VIEW_READER", "View reader", Set.of("merchant.order.read", "merchant.staff.manage",
-                        "merchant.inventory.read", "merchant.quote.read", "merchant.aftersales.read")));
-        readerRole = role.id();
+        readerRole = Role.FULFILLMENT.code();
         var binding = f.authorization.bind(seller, f.key(),
-                new RoleBindingChangeRequestDTO(staff.userId(), role.id(), "MERCHANT", merchant, true));
-        row("roles", role.id(), "scopeId", merchant);
-        row("roleBindings", binding.id(), "roleId", role.id());
+                new RoleBindingChangeRequestDTO(staff.userId(), readerRole, "MERCHANT", merchant, true));
+        f.authorization.bind(seller, f.key(),
+                new RoleBindingChangeRequestDTO(staff.userId(), Role.CATALOG.code(), "MERCHANT", merchant, true));
+        f.authorization.bind(seller, f.key(),
+                new RoleBindingChangeRequestDTO(staff.userId(), Role.AFTERSALES.code(), "MERCHANT", merchant, true));
+        row("roles", readerRole, "code", readerRole);
+        row("roleBindings", binding.id(), "roleId", readerRole);
         row("merchants", merchant, "ownerId", seller.userId());
         row("storefronts", merchant, "merchantId", merchant);
         var point = f.merchantCases.createPickupPoint(seller, f.key(),
@@ -128,18 +129,17 @@ final class ReadTenantFixture {
                 new ReconcileRequestDTO(merchant, label + " statement", List.of()));
         row("reconciliation", recon.id(), "sourceReference", recon.sourceReference());
         f.jobs.dispatch();
-        var tenantRows = new Repository.Query(null, merchant, null, null, 100);
         var audit = f.db.readOnly(tx -> f.s.auditLogStore().listKeyset(null, null, 200).items().stream()
                 .filter(entry -> merchant.equals(entry.merchantId())
                         && entry.targetId().equals(shipment.id())
                         && entry.command().equals("CreateShipment"))
                 .findFirst().orElseThrow());
-        var event = f.db.readOnly(tx -> tx.query(OutboxEvent.class, tenantRows).stream()
-                .filter(entry -> entry.aggregateId().equals(shipment.id()) && entry.eventType().equals("GoodsShipped"))
+        var inbox = f.db.readOnly(tx -> f.s.inboxStore().listByOwnerKeyset(customer.userId(), null, null, 200).items()
+                .stream()
+                .filter(entry -> entry.targetId().equals(shipment.id()) && entry.eventType().equals("GoodsShipped"))
                 .findFirst().orElseThrow());
-        row("inbox", f.s.security.hash(event.id() + ":" + customer.userId()), "targetId", shipment.id());
+        row("inbox", inbox.id(), "targetId", shipment.id());
         row("audit", audit.id(), "targetId", shipment.id());
-        row("outbox", event.id(), "aggregateId", shipment.id());
         row("wechatShipping", WechatShippingSync.idForShipment(shipment.id()), "shipmentId", shipment.id());
     }
 

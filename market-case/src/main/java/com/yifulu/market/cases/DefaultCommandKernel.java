@@ -112,11 +112,64 @@ public final class DefaultCommandKernel implements CommandKernel {
     }
 
     @Override
+    public <T> T write(
+            Actor actor,
+            String command,
+            String key,
+            Object payload,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Consumer<ReadRepository> guard,
+            Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard) {
+        var receipt = receiptIdentity(actor, command, key, payload);
+        return writeWithIdentityInternal(
+                actor,
+                command,
+                receipt,
+                type,
+                idExtractor,
+                merchantIdExtractor,
+                tx -> authorization.user(tx, actor),
+                guard,
+                action,
+                receiptGuard,
+                runtime.security().hash(key));
+    }
+
+    @Override
     public <T extends Aggregate> T writeWithIdentity(
             Actor actor,
             String command,
             ReceiptIdentity receipt,
             Class<T> type,
+            Consumer<ReadRepository> authenticate,
+            Consumer<ReadRepository> guard,
+            Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard,
+            String auditKey) {
+        return writeWithIdentityInternal(
+                actor,
+                command,
+                receipt,
+                type,
+                Aggregate::id,
+                Aggregate::merchantId,
+                authenticate,
+                guard,
+                action,
+                receiptGuard,
+                auditKey);
+    }
+
+    private <T> T writeWithIdentityInternal(
+            Actor actor,
+            String command,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
             Consumer<ReadRepository> authenticate,
             Consumer<ReadRepository> guard,
             Function<Repository, T> action,
@@ -143,7 +196,8 @@ public final class DefaultCommandKernel implements CommandKernel {
                 guard.accept(tx);
                 mayRecover[0] = true;
                 enteredAction[0] = true;
-                return executeAndRecord(tx, actor, command, auditKey, receipt, type, action);
+                return executeAndRecord(
+                        tx, actor, command, auditKey, receipt, type, idExtractor, merchantIdExtractor, action);
             });
             recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
             return value;
@@ -283,7 +337,7 @@ public final class DefaultCommandKernel implements CommandKernel {
         return result;
     }
 
-    <T extends Aggregate> T authorizedReplay(
+    <T> T authorizedReplay(
             ReadRepository tx,
             CommandReceipt prior,
             ReceiptIdentity receipt,

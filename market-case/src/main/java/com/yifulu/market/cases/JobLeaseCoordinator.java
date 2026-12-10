@@ -100,7 +100,6 @@ public final class JobLeaseCoordinator {
         Instant leasedUntil = now.plus(ttl);
         var existingOpt = tx.findForUpdate(SchedulerLease.class, leaseName);
         if (existingOpt.isEmpty()) {
-            tx.claim(LEASE_NAMESPACE, leaseName, holderToken);
             tx.save(SchedulerLease.initial(leaseName, holderToken, leasedUntil, now), -1);
             return true;
         }

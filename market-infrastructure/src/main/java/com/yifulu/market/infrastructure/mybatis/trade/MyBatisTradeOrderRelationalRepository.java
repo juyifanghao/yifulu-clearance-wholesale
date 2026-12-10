@@ -28,7 +28,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import org.apache.ibatis.session.SqlSessionFactory;
 
-/** 交易订单受控原生 MyBatis 仓储适配器（对应 trade_order 与 trade_order_line）。 */
+/** 交易订单受控原生 MyBatis 仓储适配器（对应 trade_order 与 trade_order_line；应用层仅加密 phone_enc + phone_bidx）。 */
 public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRelationalRepository {
     private static final String TABLE_NAME = "trade_order";
 
@@ -98,17 +98,6 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
     }
 
     @Override
-    public Optional<TradeOrder> findBySourceQuoteId(String sourceQuoteId) {
-        if (TradeMyBatisSupport.isBlank(sourceQuoteId)) {
-            return Optional.empty();
-        }
-        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
-            TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
-            return assembleSingle(mapper, mapper.selectBySourceQuoteId(sourceQuoteId));
-        });
-    }
-
-    @Override
     public List<TradeOrder> findByReceiverPhone(String normalizedPhone, int limit) {
         int checkedLimit = TradeMyBatisSupport.validateLimit(limit);
         String phoneBidx = cryptoSupport.blindIndexNullable(BlindIndexScope.PHONE, normalizedPhone);
@@ -124,19 +113,14 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
 
     @Override
     public void insert(TradeOrder order) {
-        insert(order, null, null);
+        insert(order, null);
     }
 
     @Override
-    public void insert(TradeOrder order, String sourceQuoteId) {
-        insert(order, sourceQuoteId, null);
-    }
-
-    @Override
-    public void insert(TradeOrder order, String sourceQuoteId, Instant paidAt) {
+    public void insert(TradeOrder order, Instant paidAt) {
         Objects.requireNonNull(order, "order");
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        TradeOrderRow header = toHeaderRow(order, sourceQuoteId, paidAt, now);
+        TradeOrderRow header = toHeaderRow(order, paidAt, now);
         List<TradeOrderLineRow> lineRows = toLineRows(order);
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
@@ -321,7 +305,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             return Optional.empty();
         }
         List<TradeOrderLineRow> lineRows = mapper.selectLinesByOrderId(header.id());
-        return Optional.of(toDomain(header, lineRows));
+        return Optional.of(toDomain(cryptoSupport, header, lineRows));
     }
 
     private KeysetPage<TradeOrder> assembleKeysetPage(
@@ -352,17 +336,15 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         }
         var orders = new ArrayList<TradeOrder>(headers.size());
         for (TradeOrderRow header : headers) {
-            orders.add(toDomain(header, linesByOrder.getOrDefault(header.id(), List.of())));
+            orders.add(toDomain(cryptoSupport, header, linesByOrder.getOrDefault(header.id(), List.of())));
         }
         return List.copyOf(orders);
     }
 
-    private TradeOrderRow toHeaderRow(
-            TradeOrder order, String sourceQuoteId, Instant paidAt, LocalDateTime now) {
+    private TradeOrderRow toHeaderRow(TradeOrder order, Instant paidAt, LocalDateTime now) {
         Delivery delivery = order.delivery();
-        TradeMyBatisSupport.EncryptedDeliveryPayload encrypted = TradeMyBatisSupport.encryptDeliveryAndPayee(
-                cryptoSupport, TABLE_NAME, order.id(), delivery, order.payeeRef());
-        String phoneBidx = cryptoSupport.blindIndex(BlindIndexScope.PHONE, delivery.phone());
+        FieldCryptoSupport.EncryptedField encryptedPhone = cryptoSupport.encryptWithBlindIndex(
+                TABLE_NAME, order.id(), "phone_enc", BlindIndexScope.PHONE, delivery.phone());
         return new TradeOrderRow(
                 order.id(),
                 order.version(),
@@ -370,22 +352,21 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 order.merchantId(),
                 order.scene(),
                 TradeMyBatisSupport.nonNull(order.sellerType()),
-                TradeMyBatisSupport.isBlank(sourceQuoteId) ? null : sourceQuoteId,
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
                 order.refundBudget().freightHeld(),
                 order.refundBudget().freightPaid(),
                 delivery.method().name(),
-                encrypted.receiverEnc(),
-                encrypted.phoneEnc(),
-                phoneBidx,
-                encrypted.addressEnc(),
+                delivery.receiver(),
+                encryptedPhone.ciphertext(),
+                encryptedPhone.blindIndex(),
+                delivery.address(),
                 delivery.pickupPointId(),
                 delivery.pickupPointName(),
-                encrypted.pickupPointPhoneEnc(),
+                TradeMyBatisSupport.emptyToNull(delivery.pickupPointPhone()),
                 delivery.pickupPointHours(),
-                encrypted.payeeRefEnc(),
+                TradeMyBatisSupport.nonNull(order.payeeRef()),
                 order.state(),
                 order.paymentState(),
                 TradeMyBatisSupport.toUtcDateTime(paidAt),
@@ -427,20 +408,18 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         return rows;
     }
 
-    private TradeOrder toDomain(TradeOrderRow header, List<TradeOrderLineRow> lineRows) {
-        Delivery delivery = TradeMyBatisSupport.decryptDelivery(
-                cryptoSupport,
-                TABLE_NAME,
-                header.id(),
+    public static TradeOrder toDomain(
+            FieldCryptoSupport cryptoSupport, TradeOrderRow header, List<TradeOrderLineRow> lineRows) {
+        String phone = cryptoSupport.decryptField(TABLE_NAME, header.id(), "phone_enc", header.phoneEnc());
+        Delivery delivery = new Delivery(
                 header.deliveryMethod(),
-                header.receiverEnc(),
-                header.phoneEnc(),
-                header.addressEnc(),
+                header.receiver(),
+                phone,
+                header.address(),
                 header.pickupPointId(),
                 header.pickupPointName(),
-                header.pickupPointPhoneEnc(),
+                header.pickupPointPhone(),
                 header.pickupPointHours());
-        String payeeRef = cryptoSupport.decryptField(TABLE_NAME, header.id(), "payee_ref_enc", header.payeeRefEnc());
         var lines = new ArrayList<OrderLine>(lineRows.size());
         var shipped = new TreeMap<String, Integer>();
         var received = new TreeMap<String, Integer>();
@@ -461,7 +440,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 header.freightCents(),
                 header.totalCents(),
                 delivery,
-                payeeRef,
+                header.payeeRef(),
                 header.state(),
                 header.paymentState(),
                 shipped,

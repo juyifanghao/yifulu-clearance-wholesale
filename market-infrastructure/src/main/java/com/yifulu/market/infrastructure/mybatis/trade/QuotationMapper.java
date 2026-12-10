@@ -13,7 +13,7 @@ public interface QuotationMapper {
     /** 按主键 ID 点查议价单（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE id = #{id}
@@ -23,7 +23,7 @@ public interface QuotationMapper {
     /** 按主键与商家 ID 联合点查，显式防止跨商家越权（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE id = #{id}
@@ -36,7 +36,7 @@ public interface QuotationMapper {
     /** 按主键与买家 ID 联合点查，显式防止跨买家越权（命中 PRIMARY）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE id = #{id}
@@ -50,12 +50,12 @@ public interface QuotationMapper {
     @Insert("""
             INSERT INTO quotation (
                 id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                quantity, goods_total_cents, message, state, expires_at, order_id,
                 created_at, updated_at
             ) VALUES (
                 #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.lotId},
                 #{row.lotVersion}, #{row.saleMode}, #{row.quantity}, #{row.goodsTotalCents},
-                #{row.messageEnc}, #{row.state}, #{row.expiresAt}, #{row.orderId},
+                #{row.message}, #{row.state}, #{row.expiresAt}, #{row.orderId},
                 #{row.createdAt}, #{row.updatedAt}
             )
             """)
@@ -66,7 +66,7 @@ public interface QuotationMapper {
             UPDATE quotation
             SET version = version + 1,
                 goods_total_cents = #{goodsTotalCents},
-                message_enc = #{messageEnc},
+                message = #{message},
                 state = #{state},
                 expires_at = #{expiresAt},
                 order_id = #{orderId},
@@ -79,7 +79,7 @@ public interface QuotationMapper {
     int updateOptimistic(
             @Param("id") String id,
             @Param("goodsTotalCents") long goodsTotalCents,
-            @Param("messageEnc") String messageEnc,
+            @Param("message") String message,
             @Param("state") String state,
             @Param("expiresAt") LocalDateTime expiresAt,
             @Param("orderId") String orderId,
@@ -91,7 +91,7 @@ public interface QuotationMapper {
             UPDATE quotation
             SET version = version + 1,
                 goods_total_cents = #{goodsTotalCents},
-                message_enc = #{messageEnc},
+                message = #{message},
                 state = #{state},
                 expires_at = #{expiresAt},
                 order_id = #{orderId},
@@ -104,7 +104,7 @@ public interface QuotationMapper {
     int consumeOptimistic(
             @Param("id") String id,
             @Param("goodsTotalCents") long goodsTotalCents,
-            @Param("messageEnc") String messageEnc,
+            @Param("message") String message,
             @Param("state") String state,
             @Param("expiresAt") LocalDateTime expiresAt,
             @Param("orderId") String orderId,
@@ -114,7 +114,7 @@ public interface QuotationMapper {
     /** 按买家与状态倒序列表查询（命中 ix_quotation_owner_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE owner_id = #{ownerId}
@@ -130,7 +130,7 @@ public interface QuotationMapper {
     /** 按买家倒序列表查询全部状态（命中 ix_quotation_owner_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE owner_id = #{ownerId}
@@ -144,7 +144,7 @@ public interface QuotationMapper {
     /** 按商家与状态倒序列表查询（命中 ix_quotation_merchant_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE merchant_id = #{merchantId}
@@ -160,7 +160,7 @@ public interface QuotationMapper {
     /** 按商家倒序列表查询全部状态（命中 ix_quotation_merchant_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE merchant_id = #{merchantId}
@@ -174,7 +174,7 @@ public interface QuotationMapper {
     /** 按批次与状态查询（命中 ix_quotation_lot_state）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE lot_id = #{lotId}
@@ -190,7 +190,7 @@ public interface QuotationMapper {
     /** 按批次查询全部状态（命中 ix_quotation_lot_state 前缀）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
-                   quantity, goods_total_cents, message_enc, state, expires_at, order_id,
+                   quantity, goods_total_cents, message, state, expires_at, order_id,
                    created_at, updated_at
             FROM quotation
             WHERE lot_id = #{lotId}

@@ -1,14 +1,13 @@
 package com.yifulu.market.domain;
 
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.model.valobj.SupplierScope;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.identity.model.valobj.WorkspaceType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
@@ -285,47 +284,21 @@ class InvoiceAndIdentityEnumTest {
 
     @Test
     void identityAggregatesAndAccessContextValidateScopesAndStates() {
-        var platformRevision = new PermissionRevision("PLATFORM", 0, " PLATFORM ", "ignored", 1, NOW);
-        assertSame(RoleScopeType.PLATFORM, platformRevision.scopeTypeEnum());
-        assertEquals("PLATFORM", platformRevision.scopeType());
-        assertEquals("", platformRevision.scopeId());
-        assertEquals("", platformRevision.merchantId());
-        assertEquals("PLATFORM", PermissionRevision.keyOf(RoleScopeType.PLATFORM, "ignored"));
-        assertEquals("PLATFORM", PermissionRevision.keyOf("PLATFORM", ""));
+        var roleView = Role.FULFILLMENT.toView("mer_1");
+        assertEquals("MERCHANT", roleView.scopeType());
+        assertEquals("mer_1", roleView.scopeId());
+        assertEquals("FULFILLMENT", roleView.code());
+        assertTrue(roleView.enabled());
+        assertSame(Role.ADMIN, Role.parse(RoleScopeType.PLATFORM, "ADMIN"));
+        assertRejects("INVALID_ROLE_CODE", () -> Role.parse(RoleScopeType.PLATFORM, "FULFILLMENT"));
 
-        var merchantRevision = new PermissionRevision("MERCHANT:mer_1", 0, "MERCHANT", " mer_1 ", 2, NOW);
-        assertSame(RoleScopeType.MERCHANT, merchantRevision.scopeTypeEnum());
-        assertEquals("mer_1", merchantRevision.scopeId());
-        assertEquals("mer_1", merchantRevision.merchantId());
-        assertEquals("MERCHANT:mer_1", PermissionRevision.keyOf(RoleScopeType.MERCHANT, "mer_1"));
-        assertEquals("MERCHANT:mer_1", PermissionRevision.keyOf("MERCHANT", "mer_1"));
-        assertRejects("INVALID_ROLE_SCOPE", () -> PermissionRevision.keyOf("SUPPLIER", "sup_1"));
-        assertRejects("INVALID_ROLE_SCOPE", () -> PermissionRevision.keyOf((RoleScopeType) null, ""));
-        assertRejects("INVALID_ROLE_SCOPE", () -> new PermissionRevision("rev_bad", 0, "SUPPLIER", "sup_1", 1, NOW));
-        assertRejects("TIMESTAMP_REQUIRED", () -> new PermissionRevision("PLATFORM", 0, "PLATFORM", "", 1, null));
-
-        var roleDef = new RoleDefinition("role_1", 0, "MERCHANT", "mer_1", "OPS_LEAD", "运营主管",
-                Set.of("merchant.order.read"), true);
-        assertSame(RoleScopeType.MERCHANT, roleDef.scopeTypeEnum());
-        assertSame(AccountLifecycleState.ACTIVE, roleDef.stateEnum());
-        assertEquals("ACTIVE", roleDef.state());
-        assertEquals("mer_1", roleDef.merchantId());
-        var disabledRole = roleDef.update("运营主管", Set.of("merchant.order.read"), false);
-        assertSame(AccountLifecycleState.DISABLED, disabledRole.stateEnum());
-        assertEquals("DISABLED", disabledRole.state());
-        assertRejects("INVALID_ROLE_SCOPE", () -> new RoleDefinition(
-                "role_bad", 0, "BUYER", "", "OPS_LEAD", "运营主管", Set.of(), true));
-
-        var binding = new RoleBinding("bind_1", 0, "usr_1", "PLATFORM", "ignored", "role_admin", true);
+        var binding = new UserRoleBinding("bind_1", 0, "usr_1", "PLATFORM", "ignored", "ADMIN", true);
         assertSame(RoleScopeType.PLATFORM, binding.scopeTypeEnum());
         assertEquals("", binding.scopeId());
         assertEquals("", binding.merchantId());
-        assertSame(AccountLifecycleState.ACTIVE, binding.stateEnum());
-        assertEquals("ACTIVE", binding.state());
-        assertSame(AccountLifecycleState.DISABLED, binding.enable(false).stateEnum());
-        assertEquals("DISABLED", binding.enable(false).state());
-        assertRejects("INVALID_ROLE_SCOPE", () -> new RoleBinding(
-                "bind_bad", 0, "usr_1", "UNKNOWN", "", "role_1", true));
+        assertTrue(binding.enabled());
+        assertRejects("INVALID_ROLE_SCOPE", () -> new UserRoleBinding(
+                "bind_bad", 0, "usr_1", "UNKNOWN", "", "ADMIN", true));
 
         var user = new UserAccount("usr_1", 0, "alice", "hash", "", Set.of(), true);
         assertSame(AccountLifecycleState.ACTIVE, user.stateEnum());

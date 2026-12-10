@@ -10,7 +10,8 @@ import org.apache.ibatis.annotations.Update;
 /**
  * {@code user_account} 表受控原生 MyBatis Mapper。
  *
- * <p>所有点查与分页均显式命中主键、盲索引唯一键或状态排序复合索引，接受 {@code MyBatisExplainGate} 校验。
+ * <p>所有点查与分页均显式命中主键、原生唯一键（{@code uk_user_account_login} / {@code uk_user_account_open_id}）
+ * 或状态排序复合索引，接受 {@code MyBatisExplainGate} 校验。
  */
 public interface UserAccountMapper {
 
@@ -18,48 +19,64 @@ public interface UserAccountMapper {
     @Select("""
             SELECT id,
                    version,
-                   login_enc,
+                   login,
                    password_hash,
-                   open_id_enc,
+                   open_id,
                    enabled
             FROM user_account
             WHERE id = #{id}
             """)
     UserAccountRow selectById(@Param("id") String id);
 
-    /** 按登录名归一化盲索引点查：命中 uk_user_account_login_bidx。 */
+    /** 按规范化登录名点查：命中 uk_user_account_login。 */
     @Select("""
             SELECT id,
                    version,
-                   login_enc,
+                   login,
                    password_hash,
-                   open_id_enc,
+                   open_id,
                    enabled
             FROM user_account
-            WHERE login_bidx = #{loginBidx}
+            WHERE login = #{login}
             """)
-    UserAccountRow selectByLoginBlindIndex(@Param("loginBidx") String loginBidx);
+    UserAccountRow selectByLogin(@Param("login") String login);
 
-    /** 按微信 OpenID 归一化盲索引点查：命中 uk_user_account_open_id_bidx。 */
+    /** 按规范化登录名点查用户主键：覆盖命中 uk_user_account_login。 */
+    @Select("""
+            SELECT id
+            FROM user_account
+            WHERE login = #{login}
+            """)
+    String selectIdByLogin(@Param("login") String login);
+
+    /** 按微信 OpenID 点查：命中 uk_user_account_open_id。 */
     @Select("""
             SELECT id,
                    version,
-                   login_enc,
+                   login,
                    password_hash,
-                   open_id_enc,
+                   open_id,
                    enabled
             FROM user_account
-            WHERE open_id_bidx = #{openIdBidx}
+            WHERE open_id = #{openId}
             """)
-    UserAccountRow selectByOpenIdBlindIndex(@Param("openIdBidx") String openIdBidx);
+    UserAccountRow selectByOpenId(@Param("openId") String openId);
+
+    /** 按微信 OpenID 点查用户主键：覆盖命中 uk_user_account_open_id。 */
+    @Select("""
+            SELECT id
+            FROM user_account
+            WHERE open_id = #{openId}
+            """)
+    String selectIdByOpenId(@Param("openId") String openId);
 
     /** 按启停状态分页查询后台账号列表：强制走 ix_user_account_enabled_updated 避免高占比启用态退化为全表扫描+filesort。 */
     @Select("""
             SELECT id,
                    version,
-                   login_enc,
+                   login,
                    password_hash,
-                   open_id_enc,
+                   open_id,
                    enabled
             FROM user_account FORCE INDEX (ix_user_account_enabled_updated)
             WHERE enabled = #{enabled}
@@ -74,21 +91,19 @@ public interface UserAccountMapper {
     /** 新增用户账号记录。 */
     @Insert("""
             INSERT INTO user_account (
-                id, version, login_enc, login_bidx, password_hash,
-                open_id_enc, open_id_bidx, enabled, created_at, updated_at
+                id, version, login, password_hash,
+                open_id, enabled, created_at, updated_at
             ) VALUES (
-                #{id}, #{version}, #{loginEnc}, #{loginBidx}, #{passwordHash},
-                #{openIdEnc}, #{openIdBidx}, #{enabled}, #{createdAt}, #{updatedAt}
+                #{id}, #{version}, #{login}, #{passwordHash},
+                #{openId}, #{enabled}, #{createdAt}, #{updatedAt}
             )
             """)
     int insert(
             @Param("id") String id,
             @Param("version") long version,
-            @Param("loginEnc") String loginEnc,
-            @Param("loginBidx") String loginBidx,
+            @Param("login") String login,
             @Param("passwordHash") String passwordHash,
-            @Param("openIdEnc") String openIdEnc,
-            @Param("openIdBidx") String openIdBidx,
+            @Param("openId") String openId,
             @Param("enabled") boolean enabled,
             @Param("createdAt") LocalDateTime createdAt,
             @Param("updatedAt") LocalDateTime updatedAt);
@@ -97,11 +112,9 @@ public interface UserAccountMapper {
     @Update("""
             UPDATE user_account
             SET version = version + 1,
-                login_enc = #{loginEnc},
-                login_bidx = #{loginBidx},
+                login = #{login},
                 password_hash = #{passwordHash},
-                open_id_enc = #{openIdEnc},
-                open_id_bidx = #{openIdBidx},
+                open_id = #{openId},
                 enabled = #{enabled},
                 updated_at = #{updatedAt}
             WHERE id = #{id}
@@ -109,11 +122,9 @@ public interface UserAccountMapper {
             """)
     int updateOptimistic(
             @Param("id") String id,
-            @Param("loginEnc") String loginEnc,
-            @Param("loginBidx") String loginBidx,
+            @Param("login") String login,
             @Param("passwordHash") String passwordHash,
-            @Param("openIdEnc") String openIdEnc,
-            @Param("openIdBidx") String openIdBidx,
+            @Param("openId") String openId,
             @Param("enabled") boolean enabled,
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);

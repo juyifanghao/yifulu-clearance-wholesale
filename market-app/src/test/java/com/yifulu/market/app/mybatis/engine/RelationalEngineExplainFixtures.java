@@ -355,32 +355,22 @@ public final class RelationalEngineExplainFixtures {
 
         params.put(WRITE_PREFIX + "lockRowById", Map.of(
                 "table", RelationalAggregateTable.USER_ACCOUNT, "id", userId));
-        params.put(WRITE_PREFIX + "updatePermissionRevisionOptimistic", Map.of(
-                "id", "PLATFORM", "newVersion", 1L, "revision", 2L,
-                "updatedAt", windowEnd, "expectedVersion", 0L));
         params.put(WRITE_PREFIX + "updateSchedulerLeaseOptimistic", Map.of(
                 "id", "lease_explain_probe", "newVersion", 1L, "holderId", "holder-1",
                 "leasedUntil", windowEnd, "updatedAt", windowStart, "expectedVersion", 0L));
-        params.put(WRITE_PREFIX + "syncListingCatalogIndexByTarget", Map.of(
-                "scene", "WHOLESALE", "targetId", listingId, "spuId", "SPU-EXPLAIN",
-                "categoryCode", "GENERAL", "title", "Explain Probe", "minPriceCents", 1000L));
 
         params.put(PII_PREFIX + "countPiiColumnStatus", Map.of(
-                "column", PiiEncryptedColumn.USER_LOGIN, "activePrefixPattern", "v1:k2:%"));
+                "column", PiiEncryptedColumn.ORDER_PHONE, "activePrefixPattern", "v1:k2:%"));
         params.put(PII_PREFIX + "selectStalePiiColumnBatch", Map.of(
-                "column", PiiEncryptedColumn.USER_LOGIN,
+                "column", PiiEncryptedColumn.ORDER_PHONE,
                 "activePrefixPattern", "v1:k2:%",
                 "afterPk", "",
                 "limit", 50));
         params.put(PII_PREFIX + "updatePiiColumnValue", Map.of(
-                "column", PiiEncryptedColumn.USER_LOGIN,
-                "primaryKey", userId,
+                "column", PiiEncryptedColumn.ORDER_PHONE,
+                "primaryKey", orderId,
                 "newValue", "v1:k2:probe",
                 "previousValue", "v1:k1:probe"));
-        params.put(PII_PREFIX + "selectStaleReconciliationMismatchBatch", Map.of(
-                "activePrefixPattern", "v1:k2:%", "afterId", 0L, "limit", 50));
-        params.put(PII_PREFIX + "updateReconciliationMismatchCiphertext", Map.of(
-                "rowId", 1L, "newValue", "v1:k2:probe", "previousValue", "v1:k1:probe"));
 
         return params;
     }

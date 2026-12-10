@@ -8,10 +8,10 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
+import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
@@ -24,34 +24,33 @@ import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 支付单（{@link PaymentOrder}）受控原生 MyBatis 关系型仓储适配器（零 Spring 依赖）。
- *
- * <p>敏感列 {@code payee_ref_enc}、{@code payer_open_id_enc} 严格绑定
- * {@code ("payment_order", paymentId, columnName)} AAD 加解密；同步维护盲索引
- * {@code payee_ref_bidx}、{@code provider_claim_bidx} 与 {@code payer_open_id_bidx}。
+ * 支付单（{@link PaymentOrder}）受控原生 MyBatis 关系型仓储适配器。
  */
 public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrderRelationalRepository {
-    static final String TABLE_NAME = "payment_order";
-    private static final String COL_PAYEE_REF = "payee_ref_enc";
-    private static final String COL_PAYER_OPEN_ID = "payer_open_id_enc";
     private static final List<String> UNIQUE_CLAIM_HINTS = List.of(
             "uk_payment_provider_claim",
-            "provider_claim_bidx",
+            "provider_claim_key",
             "uk_payment_wx_out_trade_no",
             "wx_out_trade_no");
 
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
+
+    public MyBatisPaymentOrderRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
 
     public MyBatisPaymentOrderRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisPaymentOrderRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     public MyBatisPaymentOrderRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -146,11 +145,10 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (trimmedPayee == null || trimmedTradeNo == null) {
             return Optional.empty();
         }
-        String claimBidx = computeProviderClaimBlindIndex(channel, trimmedPayee, trimmedTradeNo);
-        String expectedPayee = BlindIndexScope.PAYEE_REF.normalize(trimmedPayee);
+        String claimKey = computeProviderClaimKey(channel, trimmedPayee, trimmedTradeNo);
         return tx.inSingleRead(session -> {
-            PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByProviderClaimBidx(claimBidx);
-            if (row == null || !matchesProviderClaim(row, channel, expectedPayee, trimmedTradeNo)) {
+            PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByProviderClaimKey(claimKey);
+            if (row == null || !matchesProviderClaim(row, channel, trimmedPayee, trimmedTradeNo)) {
                 return Optional.empty();
             }
             return Optional.of(toDomain(row));
@@ -178,7 +176,10 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         String id = PaymentSqlErrors.requireNonBlank(payment.id(), "paymentId");
         PaymentSqlErrors.requireInitialVersion(payment.version());
         String normalizedWxOutTradeNo = PaymentSqlErrors.normalizeNullable(wxOutTradeNo);
-        EncryptedPaymentFields enc = encryptFields(payment, id);
+        String payeeRef = PaymentSqlErrors.requireNonBlank(payment.payeeRef(), "payeeRef");
+        String tradeNo = PaymentSqlErrors.normalizeNullable(payment.providerTradeNo());
+        String claimKey = tradeNo == null ? null : computeProviderClaimKey(payment.channelEnum(), payeeRef, tradeNo);
+        String openId = PaymentSqlErrors.normalizeNullable(payment.payerOpenId());
         try {
             tx.inRepeatableReadTransaction(session -> {
                 session.getMapper(PaymentOrderMapper.class).insertPaymentOrder(
@@ -188,20 +189,18 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                         PaymentSqlErrors.requireNonBlank(payment.merchantId(), "merchantId"),
                         PaymentSqlErrors.requireNonBlank(payment.orderId(), "orderId"),
                         payment.channel(),
-                        enc.payeeRefEnc(),
-                        enc.payeeRefBidx(),
+                        payeeRef,
                         payment.amountCents(),
                         payment.refundedCents(),
                         payment.state(),
-                        enc.providerTradeNo(),
-                        enc.providerClaimBidx(),
+                        tradeNo,
+                        claimKey,
                         normalizedWxOutTradeNo,
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.paidAt()),
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.voucherDeadlineAt()),
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
-                        enc.payerOpenIdEnc(),
-                        enc.payerOpenIdBidx());
+                        openId);
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -216,14 +215,31 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         String id = PaymentSqlErrors.requireNonBlank(payment.id(), "paymentId");
         PaymentSqlErrors.requireNextVersion(payment.version(), expectedVersion);
         String normalizedWxOutTradeNo = PaymentSqlErrors.normalizeNullable(wxOutTradeNo);
-        EncryptedPaymentFields enc = encryptFields(payment, id);
+        String payeeRef = PaymentSqlErrors.requireNonBlank(payment.payeeRef(), "payeeRef");
+        String tradeNo = PaymentSqlErrors.normalizeNullable(payment.providerTradeNo());
+        String claimKey = tradeNo == null ? null : computeProviderClaimKey(payment.channelEnum(), payeeRef, tradeNo);
+        String openId = PaymentSqlErrors.normalizeNullable(payment.payerOpenId());
         try {
             tx.inRepeatableReadTransaction(session -> {
                 PaymentOrderMapper mapper = session.getMapper(PaymentOrderMapper.class);
                 int updated = normalizedWxOutTradeNo == null
-                        ? executePlainOptimisticUpdate(mapper, payment, id, enc, expectedVersion)
+                        ? mapper.updatePaymentOrderOptimistic(
+                                id,
+                                payment.channel(),
+                                payeeRef,
+                                payment.refundedCents(),
+                                payment.state(),
+                                tradeNo,
+                                claimKey,
+                                PaymentSqlErrors.toUtcDateTimeNullable(payment.paidAt()),
+                                PaymentSqlErrors.toUtcDateTimeNullable(payment.voucherDeadlineAt()),
+                                PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
+                                PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
+                                openId,
+                                expectedVersion)
                         : executeWxBoundOptimisticUpdate(
-                                mapper, payment, id, enc, normalizedWxOutTradeNo, expectedVersion);
+                                mapper, payment, id, payeeRef, tradeNo, claimKey, openId,
+                                normalizedWxOutTradeNo, expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 return null;
             });
@@ -299,49 +315,26 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         });
     }
 
-    /** 计算支付单外部流水防重盲索引（渠道 + 归一化收款主体 + 规范化外部流水号）。 */
-    public String computeProviderClaimBlindIndex(
+    /** 计算支付单外部流水防重 SHA-256 摘要（与 PaymentCases.applyFact 完全一致）。 */
+    public static String computeProviderClaimKey(
             PaymentChannel channel, String rawPayeeRef, String rawProviderTradeNo) {
         Objects.requireNonNull(channel, "channel");
-        String normalizedPayee = BlindIndexScope.PAYEE_REF.normalize(
-                PaymentSqlErrors.requireNonBlank(rawPayeeRef, "payeeRef"));
+        String trimmedPayee = PaymentSqlErrors.requireNonBlank(rawPayeeRef, "payeeRef");
         String trimmedTradeNo = PaymentSqlErrors.requireNonBlank(rawProviderTradeNo, "providerTradeNo");
         String claimTradeNo = channel.isCaseSensitiveTradeNo()
                 ? trimmedTradeNo
                 : trimmedTradeNo.toUpperCase(Locale.ROOT);
-        String canonical = channel.name() + ":" + normalizedPayee + ":" + claimTradeNo;
-        return cryptoSupport.blindIndex(BlindIndexScope.PROVIDER_CLAIM, canonical);
-    }
-
-    private int executePlainOptimisticUpdate(
-            PaymentOrderMapper mapper,
-            PaymentOrder payment,
-            String id,
-            EncryptedPaymentFields enc,
-            long expectedVersion) {
-        return mapper.updatePaymentOrderOptimistic(
-                id,
-                payment.channel(),
-                enc.payeeRefEnc(),
-                enc.payeeRefBidx(),
-                payment.refundedCents(),
-                payment.state(),
-                enc.providerTradeNo(),
-                enc.providerClaimBidx(),
-                PaymentSqlErrors.toUtcDateTimeNullable(payment.paidAt()),
-                PaymentSqlErrors.toUtcDateTimeNullable(payment.voucherDeadlineAt()),
-                PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
-                PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
-                enc.payerOpenIdEnc(),
-                enc.payerOpenIdBidx(),
-                expectedVersion);
+        return Crypto.sha256(channel.name() + ":" + trimmedPayee + ":" + claimTradeNo);
     }
 
     private int executeWxBoundOptimisticUpdate(
             PaymentOrderMapper mapper,
             PaymentOrder payment,
             String id,
-            EncryptedPaymentFields enc,
+            String payeeRef,
+            String tradeNo,
+            String claimKey,
+            String openId,
             String wxOutTradeNo,
             long expectedVersion) {
         PaymentOrderRow existing = mapper.selectByIdForUpdate(id);
@@ -354,59 +347,32 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         return mapper.updatePaymentOrderOptimisticWithWxOutTradeNo(
                 id,
                 payment.channel(),
-                enc.payeeRefEnc(),
-                enc.payeeRefBidx(),
+                payeeRef,
                 payment.refundedCents(),
                 payment.state(),
-                enc.providerTradeNo(),
-                enc.providerClaimBidx(),
+                tradeNo,
+                claimKey,
                 wxOutTradeNo,
                 PaymentSqlErrors.toUtcDateTimeNullable(payment.paidAt()),
                 PaymentSqlErrors.toUtcDateTimeNullable(payment.voucherDeadlineAt()),
                 PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
                 PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
-                enc.payerOpenIdEnc(),
-                enc.payerOpenIdBidx(),
+                openId,
                 expectedVersion);
     }
 
-    private EncryptedPaymentFields encryptFields(PaymentOrder payment, String id) {
-        String rawPayeeRef = PaymentSqlErrors.requireNonBlank(payment.payeeRef(), "payeeRef");
-        FieldCryptoSupport.EncryptedField payeeEnc = cryptoSupport.encryptWithBlindIndex(
-                TABLE_NAME, id, COL_PAYEE_REF, BlindIndexScope.PAYEE_REF, rawPayeeRef);
-        String tradeNo = PaymentSqlErrors.normalizeNullable(payment.providerTradeNo());
-        String claimBidx = tradeNo == null
-                ? null
-                : computeProviderClaimBlindIndex(payment.channelEnum(), rawPayeeRef, tradeNo);
-        String openId = PaymentSqlErrors.normalizeNullable(payment.payerOpenId());
-        String openIdEnc = null;
-        String openIdBidx = null;
-        if (openId != null) {
-            FieldCryptoSupport.EncryptedField encryptedOpenId = cryptoSupport.encryptWithBlindIndex(
-                    TABLE_NAME, id, COL_PAYER_OPEN_ID, BlindIndexScope.OPEN_ID, openId);
-            openIdEnc = encryptedOpenId.ciphertext();
-            openIdBidx = encryptedOpenId.blindIndex();
-        }
-        return new EncryptedPaymentFields(
-                payeeEnc.ciphertext(), payeeEnc.blindIndex(), tradeNo, claimBidx, openIdEnc, openIdBidx);
-    }
-
-    private boolean matchesProviderClaim(
-            PaymentOrderRow row, PaymentChannel expectedChannel, String expectedPayee, String trimmedTradeNo) {
+    private static boolean matchesProviderClaim(
+            PaymentOrderRow row, PaymentChannel expectedChannel, String trimmedPayee, String trimmedTradeNo) {
         if (!expectedChannel.name().equals(row.channel()) || row.providerTradeNo() == null) {
             return false;
         }
         boolean tradeMatched = expectedChannel.isCaseSensitiveTradeNo()
                 ? trimmedTradeNo.equals(row.providerTradeNo())
                 : trimmedTradeNo.equalsIgnoreCase(row.providerTradeNo());
-        if (!tradeMatched) {
-            return false;
-        }
-        String decryptedPayee = cryptoSupport.decryptField(TABLE_NAME, row.id(), COL_PAYEE_REF, row.payeeRefEnc());
-        return expectedPayee.equals(BlindIndexScope.PAYEE_REF.normalize(decryptedPayee));
+        return tradeMatched && trimmedPayee.equals(row.payeeRef());
     }
 
-    private PaymentKeysetPage<PaymentOrder> buildKeysetPage(
+    private static PaymentKeysetPage<PaymentOrder> buildKeysetPage(
             List<PaymentOrderRow> fetched,
             int pageSize,
             String expectedMerchantId,
@@ -441,20 +407,15 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         return new PaymentKeysetPage<>(items, nextCursor, hasMore);
     }
 
-    private PaymentOrder toDomain(PaymentOrderRow row) {
-        String id = row.id();
-        String payeeRef = cryptoSupport.decryptField(TABLE_NAME, id, COL_PAYEE_REF, row.payeeRefEnc());
-        String payerOpenId = row.payerOpenIdEnc() == null
-                ? ""
-                : cryptoSupport.decryptField(TABLE_NAME, id, COL_PAYER_OPEN_ID, row.payerOpenIdEnc());
+    public static PaymentOrder toDomain(PaymentOrderRow row) {
         return new PaymentOrder(
-                id,
+                row.id(),
                 row.version(),
                 row.ownerId(),
                 row.merchantId(),
                 row.orderId(),
                 row.channel(),
-                payeeRef,
+                row.payeeRef(),
                 row.amountCents(),
                 row.state(),
                 row.providerTradeNo(),
@@ -463,14 +424,6 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                 PaymentSqlErrors.fromUtcDateTimeNullable(row.voucherDeadlineAt()),
                 PaymentSqlErrors.fromUtcDateTimeNullable(row.verificationDeadlineAt()),
                 PaymentSqlErrors.fromUtcDateTimeNullable(row.prepayRequestedAt()),
-                payerOpenId);
+                row.payerOpenId() == null ? "" : row.payerOpenId());
     }
-
-    private record EncryptedPaymentFields(
-            String payeeRefEnc,
-            String payeeRefBidx,
-            String providerTradeNo,
-            String providerClaimBidx,
-            String payerOpenIdEnc,
-            String payerOpenIdBidx) {}
 }

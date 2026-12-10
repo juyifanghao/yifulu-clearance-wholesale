@@ -60,8 +60,6 @@ const ALL = Object.freeze([
   "refund.confirm",
   "refund.request",
   "role.binding",
-  "role.create",
-  "role.update",
   "shipment.attributeHistoricalRefund",
   "shipment.correctTracking",
   "shipment.create",

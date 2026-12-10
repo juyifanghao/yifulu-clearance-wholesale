@@ -36,7 +36,7 @@ import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -700,9 +700,9 @@ class WechatCryptoAndGatewayContractTest {
                     f.s.security.hash(p2.id()).substring(0, 32), f.s.security.hash(ref2.id()).substring(0, 32),
                     "WXTX_ABN_01", "WXREF_ABN_01", p2.amountCents(), ref2.amountCents(), "CNY", "ABNORMAL");
             assertEquals("ABNORMAL", wxCases.executeRefund(finChecker, ref2.id()).state());
-            assertTrue(f.db.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).stream()
+            assertTrue(((MemoryUnitOfWork) f.db).allInboxEntries().stream()
                     .anyMatch(
-                            ev -> "WechatRefundAbnormal".equals(ev.eventType()) && ref2.id().equals(ev.aggregateId())));
+                            ev -> "WechatRefundAbnormal".equals(ev.eventType()) && ref2.id().equals(ev.targetId())));
             assertBizError("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
                     () -> f.identity.deleteAccount(abnBuyer, f.key(), new AccountDeleteRequestDTO("DELETE")));
 

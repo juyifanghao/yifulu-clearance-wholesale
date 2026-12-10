@@ -25,7 +25,6 @@ import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisAppointmentRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCartRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCheckoutQuoteRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
@@ -247,7 +246,6 @@ public final class TradeMysqlTestSupport {
             MyBatisCartRelationalRepository cartRepo,
             MyBatisQuotationRelationalRepository quotationRepo,
             MyBatisAppointmentRelationalRepository appointmentRepo,
-            MyBatisCheckoutQuoteRelationalRepository quoteRepo,
             MyBatisTradeOrderRelationalRepository orderRepo,
             Instant baseNow) {
         for (int i = 1; i <= 12; i++) {
@@ -298,18 +296,6 @@ public final class TradeMysqlTestSupport {
                     reply));
         }
 
-        for (int i = 1; i <= 84; i++) {
-            int mIdx = ((i - 1) % 12) + 1;
-            int uIdx = ((i - 1) % 12) + 1;
-            Instant created = baseNow.minus(120 - i, ChronoUnit.MINUTES);
-            Instant expires = i <= 6
-                    ? baseNow.minus(24 + i, ChronoUnit.HOURS)
-                    : baseNow.plus(12 + i, ChronoUnit.HOURS);
-            CheckoutQuote quote = buildSampleQuote(
-                    "cq_seed_" + pad(i), userId(uIdx), merchantId(mIdx), expires, i % 2 == 0);
-            quoteRepo.insert(quote, created);
-        }
-
         TradeOrderState[] states = TradeOrderState.values();
         Instant windowFrom = baseNow.minus(7, ChronoUnit.DAYS);
         Instant windowTo = baseNow;
@@ -357,7 +343,7 @@ public final class TradeMysqlTestSupport {
                     phone,
                     createdAt,
                     expiresAt);
-            orderRepo.insert(order, "src_q_seed_" + pad(i), paidAt);
+            orderRepo.insert(order, paidAt);
 
             if (paidAt != null && !paidAt.isBefore(windowFrom) && paidAt.isBefore(windowTo)) {
                 platformPaidCount++;
@@ -397,9 +383,6 @@ public final class TradeMysqlTestSupport {
                 "cart_item",
                 "quotation",
                 "appointment",
-                "checkout_quote",
-                "checkout_quote_line",
-                "checkout_quote_bound_version",
                 "trade_order",
                 "trade_order_line");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {

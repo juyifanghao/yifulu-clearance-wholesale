@@ -380,10 +380,6 @@ class CodeHygieneArchitectureTest {
         @Override
         public void save(Aggregate aggregate, long expectedVersion) {
         }
-
-        @Override
-        public void claim(String namespace, String key, String ownerId) {
-        }
     }
 
     private static final class ConcreteRepoInheritingFallbackLock extends BaseRepositoryWithFallbackFindForUpdate {

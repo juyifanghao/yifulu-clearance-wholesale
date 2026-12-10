@@ -171,9 +171,6 @@ public final class RelationalEngineSqlProvider {
             sql.append("#{merchantIds[").append(index).append("]}");
         }
         sql.append(")");
-        if (table.scopedMerchantColumn()) {
-            sql.append(" AND scope_type = 'MERCHANT'");
-        }
         appendStatePredicate(sql, table, params.get("state"));
         sql.append(" GROUP BY ").append(merchantCol);
         return sql.toString();
@@ -188,8 +185,7 @@ public final class RelationalEngineSqlProvider {
         sql.append("SELECT ").append(stateExpr).append(" AS state_key, COUNT(*) AS row_count")
                 .append(" FROM ").append(table.tableName());
         if (merchantId != null && table.merchantColumn() != null) {
-            sql.append(" WHERE ");
-            appendMerchantPredicate(sql, table, merchantId);
+            sql.append(" WHERE ").append(table.merchantColumn()).append(" = #{merchantId}");
         } else if (table.hasLeadingStateIndex()
                 && table.stateMode() == RelationalAggregateTable.StateMode.TEXT_COLUMN) {
             sql.append(" WHERE ").append(table.stateColumn()).append(" > ''");
@@ -200,37 +196,53 @@ public final class RelationalEngineSqlProvider {
         return sql.toString();
     }
 
-    /** 公开商品目录关系表直接检索挂牌 ID（listing + merchant + clearance_lot + wholesale_offer）。 */
-    public static String searchCatalogIds(Map<String, Object> params) {
+    /** 公开清仓目录关系表直查（clearance_lot + merchant，命中状态/商家/主键索引）。 */
+    public static String searchClearanceCatalogIds(Map<String, Object> params) {
         var sql = new StringBuilder();
-        sql.append("SELECT l.id FROM listing l")
-                .append(" INNER JOIN merchant m ON m.id = l.merchant_id")
-                .append(" LEFT JOIN clearance_lot cl ON l.scene = 'CLEARANCE' AND cl.id = l.target_id")
-                .append(" LEFT JOIN wholesale_offer wo ON l.scene = 'WHOLESALE' AND wo.id = l.target_id")
-                .append(" WHERE l.state = 'PUBLISHED'")
+        sql.append("SELECT cl.id FROM clearance_lot cl")
+                .append(" INNER JOIN merchant m ON m.id = cl.merchant_id")
+                .append(" WHERE cl.state = 'PUBLISHED'")
                 .append(" AND m.state = 'ACTIVE'")
-                .append(" AND (l.scene <> 'CLEARANCE' OR (cl.expires_at IS NOT NULL AND cl.expires_at > #{activeAt}))")
-                .append(" AND l.id > #{afterId}");
-        if (params.get("scene") != null) {
-            sql.append(" AND l.scene = #{scene}");
-        }
+                .append(" AND cl.expires_at > #{activeAt}")
+                .append(" AND cl.id > #{afterId}");
         if (params.get("category") != null) {
-            sql.append(" AND l.category_code = #{category}");
+            sql.append(" AND cl.category_code = #{category}");
         }
         if (params.get("merchantId") != null) {
-            sql.append(" AND l.merchant_id = #{merchantId}");
-        }
-        if (params.get("spuId") != null) {
-            sql.append(" AND l.spu_id = #{spuId}");
+            sql.append(" AND cl.merchant_id = #{merchantId}");
         }
         if (params.get("saleMode") != null) {
-            sql.append(" AND COALESCE(cl.sale_mode, '') = #{saleMode}");
+            sql.append(" AND cl.sale_mode = #{saleMode}");
         }
         if (params.get("keywordLike") != null) {
-            sql.append(" AND (l.title LIKE #{keywordLike} ESCAPE '!'")
-                    .append(" OR COALESCE(wo.sku_code, '') LIKE #{keywordLike} ESCAPE '!')");
+            sql.append(" AND cl.title LIKE #{keywordLike} ESCAPE '!'");
         }
-        sql.append(" ORDER BY l.id ASC LIMIT #{limit}");
+        sql.append(" ORDER BY cl.id ASC LIMIT #{limit}");
+        return sql.toString();
+    }
+
+    /** 公开批发目录关系表直查（wholesale_offer + merchant，命中状态/商家/SPU/主键索引）。 */
+    public static String searchWholesaleCatalogIds(Map<String, Object> params) {
+        var sql = new StringBuilder();
+        sql.append("SELECT wo.id FROM wholesale_offer wo")
+                .append(" INNER JOIN merchant m ON m.id = wo.merchant_id")
+                .append(" WHERE wo.state = 'PUBLISHED'")
+                .append(" AND m.state = 'ACTIVE'")
+                .append(" AND wo.id > #{afterId}");
+        if (params.get("category") != null) {
+            sql.append(" AND wo.category_code = #{category}");
+        }
+        if (params.get("merchantId") != null) {
+            sql.append(" AND wo.merchant_id = #{merchantId}");
+        }
+        if (params.get("spuId") != null) {
+            sql.append(" AND wo.spu_id = #{spuId}");
+        }
+        if (params.get("keywordLike") != null) {
+            sql.append(" AND (wo.title LIKE #{keywordLike} ESCAPE '!'")
+                    .append(" OR wo.sku_code LIKE #{keywordLike} ESCAPE '!')");
+        }
+        sql.append(" ORDER BY wo.id ASC LIMIT #{limit}");
         return sql.toString();
     }
 
@@ -245,7 +257,6 @@ public final class RelationalEngineSqlProvider {
     /** 统计单张表单个加密列的未加密与陈旧密钥行数（命中 PRIMARY 范围索引）。 */
     public static String countPiiColumnStatus(Map<String, Object> params) {
         PiiEncryptedColumn column = requirePiiColumn(params);
-        String pkPredicate = column.numericPk() ? column.pkColumn() + " > 0" : column.pkColumn() + " > ''";
         return "SELECT"
                 + " COALESCE(SUM(CASE WHEN " + column.encColumn()
                 + " COLLATE utf8mb4_bin NOT LIKE 'v1:%:%' THEN 1 ELSE 0 END), 0)"
@@ -254,7 +265,7 @@ public final class RelationalEngineSqlProvider {
                 + " AND " + column.encColumn() + " COLLATE utf8mb4_bin NOT LIKE #{activePrefixPattern} ESCAPE '!'"
                 + " THEN 1 ELSE 0 END), 0) AS stale_key_count"
                 + " FROM " + column.tableName()
-                + " WHERE " + pkPredicate
+                + " WHERE " + column.pkColumn() + " > ''"
                 + " AND " + column.encColumn() + " IS NOT NULL";
     }
 
@@ -332,23 +343,9 @@ public final class RelationalEngineSqlProvider {
         }
         String merchantId = (String) params.get("merchantId");
         if (merchantId != null && table.merchantColumn() != null) {
-            sql.append(" AND ");
-            appendMerchantPredicate(sql, table, merchantId);
+            sql.append(" AND ").append(table.merchantColumn()).append(" = #{merchantId}");
         }
         appendStatePredicate(sql, table, params.get("state"));
-    }
-
-    private static void appendMerchantPredicate(
-            StringBuilder sql, RelationalAggregateTable table, String merchantId) {
-        if (!table.scopedMerchantColumn()) {
-            sql.append(table.merchantColumn()).append(" = #{merchantId}");
-            return;
-        }
-        if (merchantId.isEmpty()) {
-            sql.append("scope_type = 'PLATFORM' AND scope_id = ''");
-        } else {
-            sql.append("scope_type = 'MERCHANT' AND scope_id = #{merchantId}");
-        }
     }
 
     private static void appendStatePredicate(

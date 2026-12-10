@@ -20,20 +20,14 @@ public interface TradeOrderRelationalRepository {
     /** 按主键 ID 与买家 ID 联合查询，显式阻断跨买家越权访问。 */
     Optional<TradeOrder> findByIdAndOwnerId(String orderId, String ownerId);
 
-    /** 按来源结算快照 ID 点查订单（命中 uk_trade_order_source_quote）。 */
-    Optional<TradeOrder> findBySourceQuoteId(String sourceQuoteId);
-
     /** 经 trade_order.phone_bidx 盲索引精确检索匹配收货手机号的订单列表。 */
     List<TradeOrder> findByReceiverPhone(String normalizedPhone, int limit);
 
-    /** 同事务原子写入订单主表与订单行子表（不绑定来源快照与支付时间）。 */
+    /** 同事务原子写入订单主表与订单行子表（不指定付款确认时间）。 */
     void insert(TradeOrder order);
 
-    /** 同事务原子写入订单主表与订单行子表，并绑定来源结算快照 ID（uk_trade_order_source_quote 防重转单）。 */
-    void insert(TradeOrder order, String sourceQuoteId);
-
-    /** 同事务原子写入订单主表与订单行子表，支持显式指定来源快照 ID 与 UTC 付款确认时间。 */
-    void insert(TradeOrder order, String sourceQuoteId, Instant paidAt);
+    /** 同事务原子写入订单主表与订单行子表，支持显式指定 UTC 付款确认时间。 */
+    void insert(TradeOrder order, Instant paidAt);
 
     /** 基于乐观锁更新订单主表及逐行履约/多池退款预算账本（保留已有 paid_at）。 */
     void updateWithOptimisticLock(TradeOrder order, long expectedVersion);

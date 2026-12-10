@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class StableReceiptTypeTest {
     @AggregateCode("LegacyTradeFact")
-    public record RenamedFact(String id, long version) implements Aggregate {}
+    public record RenamedFact(String id, long version, String ownerId) implements Aggregate {}
 
     @Test
     void auditEventAndReceiptKeepTheirHistoricalIdentityWhenTheClassNameChanges() {
@@ -18,7 +18,7 @@ public class StableReceiptTypeTest {
             var payload = Map.of("quantity", 2);
             var result = support.write(actor, "FrozenCommand", "receipt-1", payload, RenamedFact.class, tx -> {
             }, tx -> {
-                var fact = new RenamedFact("sample", 0);
+                var fact = new RenamedFact("sample", 0, actor.userId());
                 support.emit(tx, actor, "FactCreated", fact);
                 return fact;
             });
@@ -30,9 +30,9 @@ public class StableReceiptTypeTest {
                 assertTrue(fixture.s.auditLogStore().listKeyset(null, null, 200).items().stream()
                         .anyMatch(entry -> entry.command().equals("FrozenCommand")
                                 && entry.targetType().equals("LegacyTradeFact")));
-                assertTrue(tx.query(OutboxEvent.class, Repository.Query.all()).stream()
-                        .anyMatch(event -> event.eventType().equals("FactCreated")
-                                && event.aggregateType().equals("LegacyTradeFact")));
+                assertTrue(fixture.s.inboxStore().listByOwnerKeyset(actor.userId(), null, null, 200).items().stream()
+                        .anyMatch(entry -> entry.eventType().equals("FactCreated")
+                                && entry.targetId().equals("sample")));
                 return null;
             });
             var replay = support.write(actor, "FrozenCommand", "receipt-1", payload, RenamedFact.class, tx -> {

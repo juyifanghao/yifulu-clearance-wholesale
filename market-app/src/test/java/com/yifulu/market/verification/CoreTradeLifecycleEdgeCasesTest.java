@@ -11,8 +11,7 @@ import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
@@ -170,15 +169,14 @@ class CoreTradeLifecycleEdgeCasesTest {
             var order = f.order(x.id(), 1);
             f.paid(order);
 
-            // Least-privilege merchant role: inventory adjust allowed, reprice/ship/orders/cross-merchant denied
-            var invRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "ONLY_STOCK_ADJUST", "仅库存调整", Set.of("merchant.inventory.adjust")));
+            // Scoped merchant role CATALOG: inventory adjust allowed; ship/orders/cross-merchant denied
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    OTHER.userId(), invRole.id(), "MERCHANT", f.merchant.id(), true));
+                    OTHER.userId(), Role.CATALOG.code(), "MERCHANT", f.merchant.id(), true));
             var inv = (InventoryItem) f.query.resource(OTHER, "inventory", x.id());
             f.inventory.stock(OTHER, f.key(), new StockAdjustRequestDTO(x.id(), inv.version(), 2, "授权调库存"));
-            assertBizError("FORBIDDEN", () -> f.listings.reprice(OTHER, f.key(),
-                    new Commands.Reprice(x.id(), x.version(), 1, 1, List.of(new WholesaleOffer.Tier(1, 1200)))));
+            assertBizError("FORBIDDEN", () -> f.fulfill.ship(OTHER, f.key(),
+                    new ShipRequestDTO(order.id(), Map.of(order.lines().get(0).lineId(), 1), "顺丰", "SF-DENY", "",
+                            null)));
             assertBizError("FORBIDDEN", () -> f.query.list(OTHER, "orders", "merchant", f.merchant.id(), null, null));
             assertBizError("NOT_FOUND", () -> f.query.resource(OTHER, "orders", order.id()));
 
@@ -196,13 +194,11 @@ class CoreTradeLifecycleEdgeCasesTest {
             assertBizError("FORBIDDEN", () -> f.query.list(OTHER, "inventory", "merchant", m2Id, null, null));
             assertBizError("NOT_FOUND", () -> f.query.resource(OTHER, "inventory", y.id()));
 
-            // Unbind OTHER from merchant role before testing independent platform scene-isolated role
+            // Unbind OTHER from merchant role before testing independent platform role grant & revocation
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    OTHER.userId(), invRole.id(), "MERCHANT", f.merchant.id(), false));
-            var clearanceRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "CLEARANCE_REVIEW_ONLY", "清仓专项审核", Set.of("platform.clearance.review")));
+                    OTHER.userId(), Role.CATALOG.code(), "MERCHANT", f.merchant.id(), false));
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    OTHER.userId(), clearanceRole.id(), "PLATFORM", "", true));
+                    OTHER.userId(), Role.REVIEWER.code(), "PLATFORM", "", true));
             var img = f.proof(SELLER, "PRODUCT");
             var disc = new Disclosure("USED_EQUIPMENT", "划痕", 2021, "测试城市", List.of(img.id()), "交付条款", "售后条款",
                     "v2.1");
@@ -216,10 +212,9 @@ class CoreTradeLifecycleEdgeCasesTest {
                     List.of(img.id()), 10));
             assertEquals("PUBLISHED", f.listings.reviewListing(OTHER, f.key(),
                     new ListingReviewRequestDTO(lot1.id(), lot1.version(), true, "通过")).state());
-            assertBizError("FORBIDDEN", () -> f.listings.reviewListing(OTHER, f.key(),
-                    new ListingReviewRequestDTO(off1.id(), off1.version(), true, "越权审批发")));
-            f.authorization.update(ADMIN, f.key(), new RoleUpdateRequestDTO(
-                    clearanceRole.id(), "清仓专项审核(停用)", Set.of("platform.clearance.review"), false));
+            assertBizError("FORBIDDEN", () -> f.query.list(OTHER, "reconciliation", "platform", null, null, null));
+            f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
+                    OTHER.userId(), Role.REVIEWER.code(), "PLATFORM", "", false));
             var lot2 = f.listings.clearance(SELLER, f.key(), new Commands.ClearanceCreate(
                     f.merchant.id(), "待审清仓2", "EQUIPMENT", "PIECE",
                     List.of(new ClearanceLot.AssetLine(f.key(), "推车", 2, "件")), 5000, false, disc,
@@ -227,11 +222,9 @@ class CoreTradeLifecycleEdgeCasesTest {
             assertBizError("FORBIDDEN", () -> f.listings.reviewListing(OTHER, f.key(),
                     new ListingReviewRequestDTO(lot2.id(), lot2.version(), true, "停用后审核")));
 
-            // Dynamic merchant member cannot self-approve own merchant listing; last admin cannot self-delete
-            var viewerRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "M_ORDER_VIEWER", "订单查看", Set.of("merchant.order.read")));
+            // Merchant member cannot self-approve own merchant listing; last admin cannot self-delete
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    REVIEWER.userId(), viewerRole.id(), "MERCHANT", f.merchant.id(), true));
+                    REVIEWER.userId(), Role.FULFILLMENT.code(), "MERCHANT", f.merchant.id(), true));
             assertBizError("SELF_APPROVAL_FORBIDDEN", () -> f.listings.reviewListing(REVIEWER, f.key(),
                     new ListingReviewRequestDTO(off1.id(), off1.version(), true, "自审拦截")));
             assertBizError("LAST_ADMIN_CANNOT_BE_REMOVED",
@@ -405,16 +398,6 @@ class CoreTradeLifecycleEdgeCasesTest {
                         public void save(Aggregate aggregate, long expectedVersion) {
                             tx.save(aggregate, expectedVersion);
                         }
-
-                        @Override
-                        public Optional<String> claimOwner(String namespace, String key) {
-                            return tx.claimOwner(namespace, key);
-                        }
-
-                        @Override
-                        public void claim(String namespace, String key, String ownerId) {
-                            tx.claim(namespace, key, ownerId);
-                        }
                     }));
                 }
 
@@ -443,11 +426,6 @@ class CoreTradeLifecycleEdgeCasesTest {
                                 metrics[1]++;
                             }
                             return tx.query(type, q);
-                        }
-
-                        @Override
-                        public Optional<String> claimOwner(String namespace, String key) {
-                            return tx.claimOwner(namespace, key);
                         }
                     }));
                 }

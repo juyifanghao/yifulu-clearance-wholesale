@@ -19,6 +19,7 @@ import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -88,16 +89,17 @@ final class StandaloneRuntimeAssembler {
             MarketRuntimeConfig.verifyPiiPlaintextGate(uow, envelopeCipher, log);
 
             var settings = MarketRuntimeConfig.buildSettings(env, live);
-            var access = new AccessPolicy(clock);
             InfraStoreProvider infraStores = resolveInfraStores(uow);
             AuditLogStore auditLogs = infraStores.auditLogStore();
             InboxStore inboxStore = infraStores.inboxStore();
             EvidenceStore evidenceStore = infraStores.evidenceStore();
             ReviewRecordStore reviewRecords = infraStores.reviewRecordStore();
             UserSessionStore userSessions = infraStores.userSessionStore();
+            UserRoleStore userRoles = infraStores.userRoleStore();
+            var access = new AccessPolicy(clock, userRoles);
             CaseRuntime runtime = new DefaultCaseRuntime(
                     uow, codec, security, clock, settings, access, log,
-                    auditLogs, inboxStore, evidenceStore, reviewRecords, userSessions);
+                    auditLogs, inboxStore, evidenceStore, reviewRecords, userSessions, userRoles);
             ActorAuthorization actorAuth = new DefaultActorAuthorization(access);
             EventJournal journal = new DefaultEventJournal(runtime, reviewRecords);
             CommandKernel kernel = new DefaultCommandKernel(runtime, actorAuth, auditLogs);

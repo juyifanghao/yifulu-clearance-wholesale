@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.operations;
 
 import java.time.LocalDateTime;
 
-/** 资金流水对账报告主表（{@code reconciliation}）只读映射行记录。 */
+/** 资金流水对账报告表（{@code reconciliation}）只读映射行记录。 */
 public record ReconciliationRow(
         String id,
         long version,
@@ -14,8 +14,8 @@ public record ReconciliationRow(
         LocalDateTime periodStart,
         LocalDateTime periodEnd,
         String channel,
-        String payeeRefEnc,
-        String payeeRefBidx,
+        String payeeRef,
         int comparedPayments,
         int comparedRefunds,
+        String mismatchesJson,
         String status) {}

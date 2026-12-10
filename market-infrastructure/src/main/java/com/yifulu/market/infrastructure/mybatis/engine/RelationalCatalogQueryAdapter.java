@@ -7,6 +7,7 @@ import com.yifulu.market.domain.shared.ReadRepository.CompositeCursor;
 import com.yifulu.market.domain.shared.ReadRepository.NewestEntry;
 import com.yifulu.market.domain.shared.ReadRepository.NewestPage;
 import com.yifulu.market.domain.shared.Repository.Query;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -16,13 +17,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeSet;
 import org.apache.ibatis.session.SqlSession;
 
 /**
  * 关系型目录检索与聚合游标分页水合读模型适配器。
  *
- * <p>负责公开商品目录检索、店铺目录及通用游标分页、按订单下推分页与有序批量水合，
- * 完整保持原有索引下推与 UTC 毫秒游标语义。
+ * <p>负责直查 {@code clearance_lot}/{@code wholesale_offer} 公开商品目录检索、店铺目录及通用游标分页、
+ * 按订单下推分页与有序批量水合，完整保持原有索引下推与 UTC 毫秒游标语义。
  */
 final class RelationalCatalogQueryAdapter {
     private final AggregateAdapterRegistry registry;
@@ -37,19 +39,47 @@ final class RelationalCatalogQueryAdapter {
 
     List<String> searchCatalogIds(SqlSession session, CatalogQuery catalogQuery) {
         Objects.requireNonNull(catalogQuery, "catalogQuery");
-        LocalDateTime activeAtUtc = toUtcDateTime(catalogQuery.activeAt());
+        String scene = catalogQuery.scene();
+        boolean wantClearance = (scene == null || MarketScene.CLEARANCE.name().equals(scene))
+                && catalogQuery.spuId() == null;
+        boolean wantWholesale = (scene == null || MarketScene.WHOLESALE.name().equals(scene))
+                && catalogQuery.saleMode() == null;
+        if (!wantClearance && !wantWholesale) {
+            return List.of();
+        }
+        RelationalEngineQueryMapper mapper = session.getMapper(RelationalEngineQueryMapper.class);
         String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
         String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
-        return session.getMapper(RelationalEngineQueryMapper.class).searchCatalogIds(
-                activeAtUtc,
-                catalogQuery.scene(),
-                catalogQuery.category(),
-                catalogQuery.merchantId(),
-                catalogQuery.spuId(),
-                catalogQuery.saleMode(),
-                keywordLike,
-                afterId,
-                catalogQuery.limit());
+        int limit = catalogQuery.limit();
+        List<String> clearanceIds = wantClearance
+                ? mapper.searchClearanceCatalogIds(
+                        toUtcDateTime(catalogQuery.activeAt()),
+                        catalogQuery.category(),
+                        catalogQuery.merchantId(),
+                        catalogQuery.saleMode(),
+                        keywordLike,
+                        afterId,
+                        limit)
+                : List.of();
+        List<String> wholesaleIds = wantWholesale
+                ? mapper.searchWholesaleCatalogIds(
+                        catalogQuery.category(),
+                        catalogQuery.merchantId(),
+                        catalogQuery.spuId(),
+                        keywordLike,
+                        afterId,
+                        limit)
+                : List.of();
+        if (clearanceIds.isEmpty()) {
+            return wholesaleIds;
+        }
+        if (wholesaleIds.isEmpty()) {
+            return clearanceIds;
+        }
+        var merged = new TreeSet<String>();
+        merged.addAll(clearanceIds);
+        merged.addAll(wholesaleIds);
+        return merged.stream().limit(limit).toList();
     }
 
     @SuppressWarnings("unchecked")

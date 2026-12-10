@@ -1,8 +1,6 @@
 package com.yifulu.market;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
 import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.AuthorizationCases;
@@ -10,7 +8,7 @@ import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.Settings;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
@@ -468,23 +466,20 @@ class EvidencePublicationIT {
         }
     }
 
-    private record InvoiceGrant(Actor administrator, RoleDefinition role) {}
+    private record InvoiceGrant(Actor administrator, Role role) {}
 
     private InvoiceGrant grantCustomInvoiceRole() {
         var administrator = new Actor(identity.bootstrap("publication_admin", PASSWORD).id());
         var roles = new AuthorizationCases(support(observer));
-        var role = roles.create(administrator, "create-custom", new RoleCreateRequestDTO("PLATFORM", "",
-                "INVOICE_UPLOADER", "Invoice uploader", Set.of("platform.payment.verify")));
-        roles.bind(administrator, "bind-custom",
-                new RoleBindingChangeRequestDTO(actor.userId(), role.id(), "PLATFORM", "", true));
-        return new InvoiceGrant(administrator, role);
+        roles.bind(administrator, "bind-finance",
+                new RoleBindingChangeRequestDTO(actor.userId(), Role.FINANCE.code(), "PLATFORM", "", true));
+        return new InvoiceGrant(administrator, Role.FINANCE);
     }
 
     private void revokeInvoicePermission(AuthorizationCases editor, InvoiceGrant grant) {
-        var updated = editor.update(grant.administrator(), "edit-custom",
-                new RoleUpdateRequestDTO(grant.role().id(), grant.role().name(), Set.of(), true));
-        assertTrue(updated.enabled());
-        assertTrue(updated.permissions().isEmpty());
+        var revoked = editor.bind(grant.administrator(), "revoke-finance-binding",
+                new RoleBindingChangeRequestDTO(actor.userId(), grant.role().code(), "PLATFORM", "", false));
+        assertFalse(revoked.enabled());
     }
 
     private Actor grantFinance() {

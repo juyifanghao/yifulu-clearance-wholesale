@@ -12,7 +12,6 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
@@ -357,7 +356,8 @@ class AfterSalesAndFulfillmentDecompositionTest {
                     FIXED_NOW.plusSeconds(3600),
                     SellerType.MERCHANT.name());
             String shipmentId = "ship-pickup-1";
-            String pickupHash = security.hash(security.pickupCode(shipmentId));
+            String pickupCode = security.generatePickupCode();
+            String pickupHash = security.hash(pickupCode);
             var readyShipment = new Shipment(
                     shipmentId,
                     0L,
@@ -382,7 +382,10 @@ class AfterSalesAndFulfillmentDecompositionTest {
                     0,
                     "",
                     "",
-                    Map.of());
+                    Map.of(),
+                    Set.of(),
+                    null,
+                    pickupCode);
             var activeSupplier = new Supplier(
                     "sup-active",
                     0L,
@@ -464,17 +467,11 @@ class AfterSalesAndFulfillmentDecompositionTest {
             assertEquals(shipmentId, lookedUp.shipmentId());
             assertTrue(lookedUp.willCompleteOrder());
 
-            var bruteForceOp = new Actor("pickup-brute-force");
-            for (int attempt = 0; attempt < 8; attempt++) {
-                var invalid = assertThrows(
-                        BusinessException.class,
-                        () -> fulfillment.lookupPickupByCode(bruteForceOp, "merchant-1", "00000000"));
-                assertEquals("INVALID_PICKUP_CODE", invalid.code());
-            }
-            var rateLimited = assertThrows(
+            var invalidOp = new Actor("pickup-invalid-code");
+            var invalid = assertThrows(
                     BusinessException.class,
-                    () -> fulfillment.lookupPickupByCode(bruteForceOp, "merchant-1", "00000000"));
-            assertEquals("RATE_LIMITED", rateLimited.code());
+                    () -> fulfillment.lookupPickupByCode(invalidOp, "merchant-1", "00000000"));
+            assertEquals("INVALID_PICKUP_CODE", invalid.code());
 
             var handedOver = fulfillment.pickup(
                     pickupOperator, "idem-pickup-1", new PickupRequestDTO(shipmentId, code));
@@ -665,11 +662,6 @@ class AfterSalesAndFulfillmentDecompositionTest {
         }
 
         @Override
-        public PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
-            throw new UnsupportedOperationException("not needed in stub");
-        }
-
-        @Override
         public AccessContext accessContext(ReadRepository tx, Actor actor) {
             throw new UnsupportedOperationException("not needed in stub");
         }
@@ -736,7 +728,8 @@ class AfterSalesAndFulfillmentDecompositionTest {
             this.security = security;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
+            this.validation = new CommandValidation(
+                    new AccessPolicy(clock, uow.userRoleStore()), settings, uow.evidenceStore());
         }
 
         @Override

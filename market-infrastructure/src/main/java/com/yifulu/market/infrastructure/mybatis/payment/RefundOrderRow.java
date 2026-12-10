@@ -14,7 +14,7 @@ public record RefundOrderRow(
         long amountCents,
         String state,
         String providerRefundNo,
-        String providerClaimBidx,
+        String providerClaimKey,
         String wxOutRefundNo,
         LocalDateTime confirmedAt,
         String requestedBy,

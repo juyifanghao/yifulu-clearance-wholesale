@@ -20,7 +20,6 @@ import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
@@ -277,11 +276,8 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
             Shipment shipment = f.ship(order, 1);
 
             var syncCases = new WechatShippingSyncCases(f.s, null);
-            OutboxEvent shippedEvent = new OutboxEvent("out_1", 0, order.merchantId(),
-                    OutboxEventType.GOODS_SHIPPED.eventCode(), "Shipment", shipment.id(), 0,
-                    SELLER.userId(), f.time.instant(), Map.of(), "NEW", 0, f.time.instant());
             f.db.transact(tx -> {
-                syncCases.enqueueFromOutbox(tx, shippedEvent);
+                syncCases.enqueueForShipment(tx, OutboxEventType.GOODS_SHIPPED.eventCode(), shipment);
                 return null;
             });
 
@@ -292,13 +288,10 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
             assertEquals(shipment.trackingNo(), first.trackingNo());
 
             // 模拟更正单号事件，验证已存在同步单会更新承运商与单号
-            f.fulfill.correctTracking(SELLER, f.key(),
+            Shipment corrected = f.fulfill.correctTracking(SELLER, f.key(),
                     new CorrectTrackingRequestDTO(shipment.id(), "顺丰速运", "SF", "SF9988776655", "修正单号"));
-            OutboxEvent correctedEvent = new OutboxEvent("out_2", 0, order.merchantId(),
-                    OutboxEventType.SHIPMENT_TRACKING_CORRECTED.eventCode(), "Shipment", shipment.id(), 1,
-                    SELLER.userId(), f.time.instant(), Map.of(), "NEW", 0, f.time.instant());
             f.db.transact(tx -> {
-                syncCases.enqueueFromOutbox(tx, correctedEvent);
+                syncCases.enqueueForShipment(tx, OutboxEventType.SHIPMENT_TRACKING_CORRECTED.eventCode(), corrected);
                 return null;
             });
 

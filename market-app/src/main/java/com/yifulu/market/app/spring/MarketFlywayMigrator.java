@@ -45,13 +45,13 @@ public final class MarketFlywayMigrator {
 
     static String resolveDefaultV2Location() {
         if (MarketFlywayMigrator.class.getClassLoader()
-                .getResource("db/migration-v2/V1__identity_and_merchant.sql") != null) {
+                .getResource("db/migration-v2/V1__baseline.sql") != null) {
             return V2_DEFAULT_LOCATION;
         }
-        if (Files.isRegularFile(Path.of("db", "migration-v2", "V1__identity_and_merchant.sql"))) {
+        if (Files.isRegularFile(Path.of("db", "migration-v2", "V1__baseline.sql"))) {
             return "filesystem:db/migration-v2";
         }
-        if (Files.isRegularFile(Path.of("..", "db", "migration-v2", "V1__identity_and_merchant.sql"))) {
+        if (Files.isRegularFile(Path.of("..", "db", "migration-v2", "V1__baseline.sql"))) {
             return "filesystem:../db/migration-v2";
         }
         return V2_DEFAULT_LOCATION;

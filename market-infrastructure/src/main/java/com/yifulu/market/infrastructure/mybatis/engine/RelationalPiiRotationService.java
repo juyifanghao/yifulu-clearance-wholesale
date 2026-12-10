@@ -8,9 +8,9 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * V1–V4 关系表字段级 PII 加密状态统计与在线密钥轮换执行器。
+ * V1 关系表字段级 PII 加密状态统计与在线密钥轮换执行器。
  *
- * <p>依据 {@link FieldCipher} 密文前缀 {@code v1:<activeKeyId>:} 逐表扫描全部敏感加密列：
+ * <p>依据 {@link FieldCipher} 密文前缀 {@code v1:<activeKeyId>:} 逐表扫描收敛后的 5 个强敏感加密列：
  * <ul>
  *   <li>{@link #status()} 返回未加密行数、陈旧密钥行数与当前活跃密钥 ID，支撑启动期
  *       {@code PII_ALLOW_PLAINTEXT_READ=false} 强门禁与 {@code /api/admin/pii-encryption} 巡检；</li>
@@ -73,9 +73,7 @@ final class RelationalPiiRotationService {
                 break;
             }
             int remaining = batchLimit - updatedTotal;
-            updatedTotal += column.numericPk()
-                    ? reencryptReconciliationMismatches(activePrefixPattern, remaining)
-                    : reencryptStringPkColumn(column, activePrefixPattern, remaining);
+            updatedTotal += reencryptStringPkColumn(column, activePrefixPattern, remaining);
         }
         return updatedTotal;
     }
@@ -135,59 +133,7 @@ final class RelationalPiiRotationService {
         return updated;
     }
 
-    private int reencryptReconciliationMismatches(String activePrefixPattern, int remainingLimit) {
-        long cursorId = 0L;
-        int updated = 0;
-        int pageSize = Math.min(Math.max(remainingLimit, 32), MAX_PAGE_SIZE);
-        while (updated < remainingLimit) {
-            long startCursor = cursorId;
-            int budget = remainingLimit - updated;
-            BatchResult<PiiMismatchColumnRow> step = tx.inWriteTransaction(session -> {
-                RelationalEnginePiiMapper mapper = session.getMapper(RelationalEnginePiiMapper.class);
-                List<PiiMismatchColumnRow> batch = mapper.selectStaleReconciliationMismatchBatch(
-                        activePrefixPattern, startCursor, pageSize);
-                if (batch.isEmpty()) {
-                    return new BatchResult<>(batch, 0);
-                }
-                int count = applyMismatchUpdates(mapper, batch, budget);
-                return new BatchResult<>(batch, count);
-            });
-            if (step.rows().isEmpty()) {
-                break;
-            }
-            updated += step.updated();
-            cursorId = step.rows().get(step.rows().size() - 1).rowId();
-            if (step.rows().size() < pageSize) {
-                break;
-            }
-        }
-        return updated;
-    }
-
     private record BatchResult<R>(List<R> rows, int updated) {}
-
-    private int applyMismatchUpdates(
-            RelationalEnginePiiMapper mapper,
-            List<PiiMismatchColumnRow> batch,
-            int limit) {
-        int updated = 0;
-        for (PiiMismatchColumnRow row : batch) {
-            if (updated >= limit) {
-                break;
-            }
-            String aadKey = row.reconciliationId() + ":" + row.seqNo();
-            String plaintext = decryptOrAcceptPlaintext(
-                    "reconciliation_mismatch", aadKey, "detail_enc", row.encryptedValue());
-            String reencrypted = fieldCipher.encrypt(
-                    "reconciliation_mismatch", aadKey, "detail_enc", plaintext);
-            int affected = mapper.updateReconciliationMismatchCiphertext(
-                    row.rowId(), reencrypted, row.encryptedValue());
-            if (affected == 1) {
-                updated++;
-            }
-        }
-        return updated;
-    }
 
     private String decryptOrAcceptPlaintext(
             String tableName, String primaryKey, String columnName, String storedValue) {

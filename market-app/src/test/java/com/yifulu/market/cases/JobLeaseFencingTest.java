@@ -4,11 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
@@ -154,53 +160,52 @@ class JobLeaseFencingTest {
     }
 
     @Test
-    void reliabilityJobsDispatchAbortsRemainingOutboxBatchOnLeaseLossWithoutMarkingFailedOrClobberingLease() {
+    void reliabilityJobsExpireAbortsRemainingOrderBatchOnLeaseLossWithoutClobberingNewHolder() {
         var clock = new MutableClock();
         var logA = new CapturingLogPort();
         try (var db = new MemoryUnitOfWork()) {
             var supportB = new CaseSupport(
                     db, new RecordJsonCodec(), new SecurityAdapter(TEST_PICKUP_SECRET), clock, Settings.local());
-            var coordinatorB = new JobLeaseCoordinator(supportB, "dispatch-B");
+            var coordinatorB = new JobLeaseCoordinator(supportB, "expire-B");
 
-            // 预置 4 条到期可投递 Outbox 事件
+            // 预置 4 笔已超时的待支付订单及对应库存预占
             db.transact(tx -> {
+                tx.save(new InventoryItem("stk_fence_1", 0, "mer_fence", 10, 4, 0, true), -1);
                 for (int i = 1; i <= 4; i++) {
-                    String id = "evt_fence_" + i;
-                    tx.save(new OutboxEvent(
-                            id,
-                            0,
-                            "",
-                            OutboxEventType.ORDER_PAID.eventCode(),
-                            "TradeOrder",
-                            "ord_fence_" + i,
-                            1,
-                            "system",
-                            clock.instant(),
-                            Map.of("ownerId", "buyer_fence"),
-                            "NEW",
-                            0,
-                            clock.instant()), -1);
+                    String orderId = "ord_fence_" + i;
+                    var line = new OrderLine("line_1", "lst_1", "stk_fence_1", 0, "货品", 1, 1000L, "TEST", "{}",
+                            null, FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+                    var delivery = new Delivery("SHIP", "收货人", "13800001111", "杭州市", "", "", "", "");
+                    tx.save(new TradeOrder(orderId, 0, "buyer_fence", "mer_fence", "WHOLESALE", List.of(line),
+                            1000L, 0L, 1000L, delivery, "payee_1", "PENDING_PAYMENT", "UNPAID",
+                            Map.of(), Map.of(), RefundBudget.empty(),
+                            clock.instant().minusSeconds(3600), clock.instant().minusSeconds(60), "MERCHANT"), -1);
+                    tx.save(new StockReservation(orderId, 0, "buyer_fence", "mer_fence",
+                            Map.of("stk_fence_1", 1), clock.instant().minusSeconds(60), "RESERVED"), -1);
                 }
                 return null;
             });
 
-            String holderB = "dispatch-B#winner";
+            String holderB = "expire-B#winner";
             Duration ttl = Duration.ofSeconds(10);
-            var deliveryAttempts = new AtomicInteger();
+            var cancelledCount = new AtomicInteger();
             var takeoverTriggered = new AtomicInteger();
             var versionOwnedByB = new AtomicReference<Long>();
 
-            // 在第 1 条 Outbox 投递事务提交完成后、进入第 2 条处理前，模拟实例 A 停顿超过 TTL 且实例 B 接管租约
+            // 在第 1 笔超时关单事务提交完成后、进入第 2 笔处理前，模拟实例 A 停顿超过 TTL 且实例 B 接管租约
             var hookedDbA = new MemoryUnitOfWork.DelegatingUnitOfWork(db) {
                 @Override
                 public <T> T transact(Function<Repository, T> work) {
                     T result = super.transact(work);
-                    if (deliveryAttempts.get() == 1 && takeoverTriggered.compareAndSet(0, 1)) {
+                    long cancelledNow = db.readOnly(tx -> tx.query(
+                            TradeOrder.class, new Repository.Query(null, null, "CANCELLED", null, 10)).size());
+                    if (cancelledNow == 1 && takeoverTriggered.compareAndSet(0, 1)) {
+                        cancelledCount.set(1);
                         clock.advanceSeconds(15);
-                        assertTrue(coordinatorB.tryAcquire(ReliabilityJobs.LEASE_DISPATCH, holderB, ttl),
-                                "Instance B must take over expired dispatch lease");
+                        assertTrue(coordinatorB.tryAcquire(ReliabilityJobs.LEASE_EXPIRE, holderB, ttl),
+                                "Instance B must take over expired expire lease");
                         SchedulerLease leaseByB = db.readOnly(
-                                tx -> tx.get(SchedulerLease.class, ReliabilityJobs.LEASE_DISPATCH));
+                                tx -> tx.get(SchedulerLease.class, ReliabilityJobs.LEASE_EXPIRE));
                         versionOwnedByB.set(leaseByB.version());
                     }
                     return result;
@@ -213,42 +218,35 @@ class JobLeaseFencingTest {
                     clock,
                     Settings.local(),
                     logA);
+            var payA = new PaymentCases(supportA, null, TransactionalPaymentReservationRepository::new);
+            var jobsA = new ReliabilityJobs(supportA, supportA, payA, ttl);
 
-            var jobsA = new ReliabilityJobs(
-                    supportA,
-                    supportA,
-                    null,
-                    event -> deliveryAttempts.incrementAndGet(),
-                    ttl);
+            int expiredByA = jobsA.expire();
 
-            int deliveredByA = jobsA.dispatch();
+            // 1. 仅第一笔完成超时关单，后续 3 笔立即中止
+            assertEquals(1, expiredByA);
+            assertEquals(1, cancelledCount.get());
 
-            // 1. 仅第一条完成投递，后续 3 条执行次数严格为 0
-            assertEquals(1, deliveredByA);
-            assertEquals(1, deliveryAttempts.get(),
-                    "Only the first event before lease loss may be executed; remaining 3 must execute 0 times");
-
-            // 2. 剩余 3 条仍保持 NEW 状态，未被误标为失败/重试
-            assertEquals("SENT", db.readOnly(tx -> tx.get(OutboxEvent.class, "evt_fence_1").state()));
+            // 2. 剩余 3 笔订单仍保持 PENDING_PAYMENT
+            assertEquals("CANCELLED", db.readOnly(tx -> tx.get(TradeOrder.class, "ord_fence_1").state()));
             for (int i = 2; i <= 4; i++) {
-                String id = "evt_fence_" + i;
-                OutboxEvent untouched = db.readOnly(tx -> tx.get(OutboxEvent.class, id));
-                assertEquals("NEW", untouched.state(), "Untouched event " + id + " must remain NEW");
-                assertEquals(0, untouched.attempts(), "Untouched event " + id + " must have 0 failure attempts");
+                String id = "ord_fence_" + i;
+                assertEquals("PENDING_PAYMENT", db.readOnly(tx -> tx.get(TradeOrder.class, id).state()),
+                        "Untouched order " + id + " must remain PENDING_PAYMENT");
             }
 
             // 3. 实例 B 抢占的新租约完好无损
-            SchedulerLease leaseAfterDispatch = db.readOnly(
-                    tx -> tx.get(SchedulerLease.class, ReliabilityJobs.LEASE_DISPATCH));
-            assertEquals(holderB, leaseAfterDispatch.holderId());
-            assertEquals("LEASED", leaseAfterDispatch.state());
-            assertEquals(versionOwnedByB.get(), leaseAfterDispatch.version());
-            assertTrue(leaseAfterDispatch.isHeldAt(clock.instant()));
+            SchedulerLease leaseAfterExpire = db.readOnly(
+                    tx -> tx.get(SchedulerLease.class, ReliabilityJobs.LEASE_EXPIRE));
+            assertEquals(holderB, leaseAfterExpire.holderId());
+            assertEquals("LEASED", leaseAfterExpire.state());
+            assertEquals(versionOwnedByB.get(), leaseAfterExpire.version());
+            assertTrue(leaseAfterExpire.isHeldAt(clock.instant()));
 
             // 4. 仅记录清晰告警日志，无 ERROR 异常吞咽日志
             assertTrue(logA.entries.stream().anyMatch(
-                    e -> "WARN".equals(e.level()) && "job.dispatch.lease_lost".equals(e.event())),
-                    "Expected WARN log 'job.dispatch.lease_lost'");
+                    e -> "WARN".equals(e.level()) && "job.expire.lease_lost".equals(e.event())),
+                    "Expected WARN log 'job.expire.lease_lost'");
             assertEquals(0L, logA.entries.stream().filter(e -> "ERROR".equals(e.level())).count(),
                     "Lease loss must be logged as WARN, never as delivery ERROR");
         }

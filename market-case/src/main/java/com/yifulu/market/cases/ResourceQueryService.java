@@ -2,6 +2,13 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
+import com.yifulu.market.domain.identity.model.valobj.StaticRoleView;
+import com.yifulu.market.domain.identity.model.valobj.UserRole;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
@@ -10,6 +17,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
@@ -51,6 +59,7 @@ public final class ResourceQueryService {
     private final AuditLogStore auditLogs;
     private final InboxStore inboxEntries;
     private final ReviewRecordStore reviewRecords;
+    private final UserRoleStore userRoles;
     private final ResourceMaskingPolicy maskingPolicy;
     private final ResourceListEnricher listEnricher;
 
@@ -61,7 +70,8 @@ public final class ResourceQueryService {
                 access,
                 Objects.requireNonNull(support, "support").auditLogStore(),
                 support.inboxStore(),
-                support.reviewRecordStore());
+                support.reviewRecordStore(),
+                support.userRoleStore());
     }
 
     public ResourceQueryService(
@@ -70,13 +80,15 @@ public final class ResourceQueryService {
             ReadAccessPolicy access,
             AuditLogStore auditLogs,
             InboxStore inboxEntries,
-            ReviewRecordStore reviewRecords) {
+            ReviewRecordStore reviewRecords,
+            UserRoleStore userRoles) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.access = Objects.requireNonNull(access, "access");
         this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
         this.inboxEntries = Objects.requireNonNull(inboxEntries, "inboxEntries");
         this.reviewRecords = Objects.requireNonNull(reviewRecords, "reviewRecords");
+        this.userRoles = Objects.requireNonNull(userRoles, "userRoles");
         this.maskingPolicy = new ResourceMaskingPolicy(this.authorization);
         this.listEnricher = new ResourceListEnricher(this.authorization, this.runtime, this.maskingPolicy);
     }
@@ -112,6 +124,36 @@ public final class ResourceQueryService {
                         .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
                 access.authorizeResource(tx, actor, record.ownerId(), record.merchantId(), kind);
                 return visible.apply(record);
+            }
+            if (readView == ReadView.ROLES) {
+                Role role = Role.tryParse(id)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                String scopeId = "";
+                if (role.scopeType().isPlatform()) {
+                    access.authorizeResource(tx, actor, "", "", kind);
+                } else {
+                    var ctx = authorization.accessContext(tx, actor);
+                    scopeId = ctx.merchants().entrySet().stream()
+                            .filter(entry -> ctx.admin()
+                                    || entry.getValue().permissions().contains(PermissionCatalog.MERCHANT_STAFF_MANAGE))
+                            .map(Map.Entry::getKey)
+                            .findFirst()
+                            .orElse("");
+                    if (!ctx.admin()) {
+                        BusinessException.require(!scopeId.isBlank(), CommonErrorCode.NOT_FOUND);
+                    } else if (scopeId.isBlank()) {
+                        scopeId = tx.query(Merchant.class, new Repository.Query(null, null, null, null, 200)).stream()
+                                .map(Merchant::id)
+                                .findFirst()
+                                .orElse("platform");
+                    }
+                }
+                return visible.apply(role.toView(scopeId));
+            }
+            if (readView == ReadView.ROLE_BINDINGS) {
+                UserRoleBinding binding = findAuthorizedRoleBindingById(tx, actor, id);
+                access.authorizeResource(tx, actor, binding.ownerId(), binding.merchantId(), kind);
+                return visible.apply(binding);
             }
             Class<? extends Aggregate> type = readView.aggregateType();
             Aggregate target = tx.get(type, id);
@@ -160,6 +202,16 @@ public final class ResourceQueryService {
             }
             if (readView == ReadView.REVIEWS) {
                 return listReviewPage(listScope.merchantId(), state, cursor);
+            }
+            if (readView == ReadView.ROLES) {
+                return listStaticRolesPage(scope, listScope.merchantId(), state, cursor);
+            }
+            if (readView == ReadView.ROLE_BINDINGS) {
+                ReadPage page = listRoleBindingsPage(scope, listScope.merchantId(), state, cursor);
+                if (!enrich || page.items().isEmpty()) {
+                    return page;
+                }
+                return listEnricher.enrich(tx, actor, view, scope, page);
             }
             Class<? extends Aggregate> type = readView.aggregateType();
             String filterOrderId = blank(orderId);
@@ -466,6 +518,92 @@ public final class ResourceQueryService {
         }
         return toReadPage(
                 reviewRecords.listKeyset(merchantId, normalizedDecision, cursorTime, cursorId, DEFAULT_PAGE_LIMIT));
+    }
+
+    private ReadPage listStaticRolesPage(String scope, String merchantId, String state, String cursor) {
+        String normalizedState = blank(state);
+        if (normalizedState != null && !AccountLifecycleState.ACTIVE.name().equals(normalizedState)) {
+            return new ReadPage(List.of(), null);
+        }
+        RoleScopeType scopeType = "platform".equals(scope) ? RoleScopeType.PLATFORM : RoleScopeType.MERCHANT;
+        String scopeId = scopeType.normalizeScopeId(merchantId);
+        String normalizedCursor = blank(cursor);
+        var items = new ArrayList<Object>();
+        for (Role role : Role.forScope(scopeType)) {
+            StaticRoleView view = role.toView(scopeId);
+            if (normalizedCursor == null || view.id().compareTo(normalizedCursor) > 0) {
+                items.add(view);
+            }
+        }
+        return new ReadPage(items, null);
+    }
+
+    private ReadPage listRoleBindingsPage(String scope, String merchantId, String state, String cursor) {
+        String normalizedState = blank(state);
+        if (normalizedState != null && !AccountLifecycleState.ACTIVE.name().equals(normalizedState)) {
+            return new ReadPage(List.of(), null);
+        }
+        RoleScopeType scopeType = "platform".equals(scope) ? RoleScopeType.PLATFORM : RoleScopeType.MERCHANT;
+        String scopeId = scopeType.normalizeScopeId(merchantId);
+        List<UserRole> rows = userRoles.findByScope(scopeType, scopeId);
+        var mapped = new ArrayList<UserRoleBinding>(rows.size());
+        for (UserRole row : rows) {
+            String bindingId = AuthorizationCases.bindingId(
+                    runtime.security(), row.userId(), row.scopeTypeEnum(), row.scopeId(), row.roleCode());
+            mapped.add(row.toBinding(bindingId));
+        }
+        mapped.sort(java.util.Comparator.comparing(UserRoleBinding::id));
+        String normalizedCursor = blank(cursor);
+        var items = new ArrayList<Object>();
+        String nextCursor = null;
+        for (int i = 0; i < mapped.size(); i++) {
+            UserRoleBinding binding = mapped.get(i);
+            if (normalizedCursor != null && binding.id().compareTo(normalizedCursor) <= 0) {
+                continue;
+            }
+            items.add(binding);
+            if (items.size() == DEFAULT_PAGE_LIMIT) {
+                nextCursor = (i + 1 < mapped.size()) ? binding.id() : null;
+                break;
+            }
+        }
+        return new ReadPage(items, nextCursor);
+    }
+
+    private UserRoleBinding findAuthorizedRoleBindingById(ReadRepository tx, Actor actor, String bindingId) {
+        var ctx = authorization.accessContext(tx, actor);
+        if (ctx.admin() || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_ROLE_MANAGE)) {
+            for (UserRole row : userRoles.findByScope(RoleScopeType.PLATFORM, "")) {
+                String candidateId = AuthorizationCases.bindingId(
+                        runtime.security(), row.userId(), row.scopeTypeEnum(), row.scopeId(), row.roleCode());
+                if (candidateId.equals(bindingId)) {
+                    return row.toBinding(candidateId);
+                }
+            }
+            if (ctx.admin()) {
+                for (Merchant merchant : tx.query(Merchant.class, new Repository.Query(null, null, null, null, 200))) {
+                    for (UserRole row : userRoles.findByScope(RoleScopeType.MERCHANT, merchant.id())) {
+                        String candidateId = AuthorizationCases.bindingId(
+                                runtime.security(), row.userId(), row.scopeTypeEnum(), row.scopeId(), row.roleCode());
+                        if (candidateId.equals(bindingId)) {
+                            return row.toBinding(candidateId);
+                        }
+                    }
+                }
+            }
+        }
+        for (var entry : ctx.merchants().entrySet()) {
+            if (ctx.admin() || entry.getValue().permissions().contains(PermissionCatalog.MERCHANT_STAFF_MANAGE)) {
+                for (UserRole row : userRoles.findByScope(RoleScopeType.MERCHANT, entry.getKey())) {
+                    String candidateId = AuthorizationCases.bindingId(
+                            runtime.security(), row.userId(), row.scopeTypeEnum(), row.scopeId(), row.roleCode());
+                    if (candidateId.equals(bindingId)) {
+                        return row.toBinding(candidateId);
+                    }
+                }
+            }
+        }
+        throw new BusinessException(CommonErrorCode.NOT_FOUND);
     }
 
     private static ReadPage toReadPage(OperationsKeysetPage<?> page) {

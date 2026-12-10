@@ -33,7 +33,15 @@ public final class MarketRuntimeConfig {
                     "Unsupported STORE_BACKEND: " + backend + " (only mysql-v2 is supported)");
         }
         wechatPaySimulatorEnabled(env, live);
-        requirePickupSecret(env);
+        String piiKeys = env.get("PII_KEYS");
+        if (!live && (piiKeys == null || piiKeys.isBlank())) {
+            requirePickupSecret(env);
+        }
+    }
+
+    public static String optionalPickupSecret(Map<String, String> env) {
+        String secret = env.get("PICKUP_SECRET");
+        return secret == null ? "" : secret;
     }
 
     public static String requirePickupSecret(Map<String, String> env) {

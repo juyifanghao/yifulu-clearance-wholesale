@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -17,7 +18,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 
-/** 标准用例运行期能力实现：封装事务工作单元、编解码、安全哈希、时钟、配置、前置校验、诊断日志与 A1 基础设施强类型 Store。 */
+/** 标准用例运行期能力实现：封装事务工作单元、编解码、安全哈希、时钟、配置、前置校验、诊断日志与强类型基础设施 Store。 */
 public final class DefaultCaseRuntime implements CaseRuntime {
     private final UnitOfWork uow;
     private final Codec codec;
@@ -30,6 +31,7 @@ public final class DefaultCaseRuntime implements CaseRuntime {
     private final EvidenceStore evidenceStore;
     private final ReviewRecordStore reviewRecordStore;
     private final UserSessionStore userSessionStore;
+    private final UserRoleStore userRoleStore;
     private final CommandValidation validation;
     private final DiagnosticLogPort log;
 
@@ -45,7 +47,14 @@ public final class DefaultCaseRuntime implements CaseRuntime {
             Clock clock,
             Settings settings,
             DiagnosticLogPort log) {
-        this(uow, codec, security, clock, settings, new AccessPolicy(Objects.requireNonNull(clock, "clock")), log);
+        this(
+                uow,
+                codec,
+                security,
+                clock,
+                settings,
+                new AccessPolicy(Objects.requireNonNull(clock, "clock"), resolveProvider(uow).userRoleStore()),
+                log);
     }
 
     public DefaultCaseRuntime(
@@ -68,7 +77,8 @@ public final class DefaultCaseRuntime implements CaseRuntime {
                 resolveProvider(uow).inboxStore(),
                 resolveProvider(uow).evidenceStore(),
                 resolveProvider(uow).reviewRecordStore(),
-                resolveProvider(uow).userSessionStore());
+                resolveProvider(uow).userSessionStore(),
+                resolveProvider(uow).userRoleStore());
     }
 
     public DefaultCaseRuntime(
@@ -83,7 +93,8 @@ public final class DefaultCaseRuntime implements CaseRuntime {
             InboxStore inboxStore,
             EvidenceStore evidenceStore,
             ReviewRecordStore reviewRecordStore,
-            UserSessionStore userSessionStore) {
+            UserSessionStore userSessionStore,
+            UserRoleStore userRoleStore) {
         this.uow = Objects.requireNonNull(uow, "uow");
         this.codec = Objects.requireNonNull(codec, "codec");
         this.security = Objects.requireNonNull(security, "security");
@@ -95,6 +106,7 @@ public final class DefaultCaseRuntime implements CaseRuntime {
         this.evidenceStore = Objects.requireNonNull(evidenceStore, "evidenceStore");
         this.reviewRecordStore = Objects.requireNonNull(reviewRecordStore, "reviewRecordStore");
         this.userSessionStore = Objects.requireNonNull(userSessionStore, "userSessionStore");
+        this.userRoleStore = Objects.requireNonNull(userRoleStore, "userRoleStore");
         this.validation = new CommandValidation(this.access, this.settings, this.evidenceStore);
         this.log = log == null ? DiagnosticLogPort.NOOP : log;
     }
@@ -105,7 +117,7 @@ public final class DefaultCaseRuntime implements CaseRuntime {
             return provider;
         }
         throw new IllegalArgumentException(
-                "UnitOfWork 未实现 InfraStoreProvider，请使用显式注入 5 个 A1 基础设施 Store 的构造器");
+                "UnitOfWork 未实现 InfraStoreProvider，请使用显式注入 6 个基础设施 Store 的构造器");
     }
 
     public AccessPolicy accessPolicy() {
@@ -180,6 +192,11 @@ public final class DefaultCaseRuntime implements CaseRuntime {
     @Override
     public UserSessionStore userSessionStore() {
         return userSessionStore;
+    }
+
+    @Override
+    public UserRoleStore userRoleStore() {
+        return userRoleStore;
     }
 
     @Override

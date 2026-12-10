@@ -6,5 +6,6 @@ public record CategoryRow(
         long version,
         String name,
         String parentCode,
+        String scenesJson,
         int sortOrder,
         boolean enabled) {}

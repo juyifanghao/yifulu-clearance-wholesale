@@ -1,7 +1,6 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
-import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -235,7 +234,7 @@ class DashboardQueryServiceScalabilityTest {
         boolean hasBlue = !blueNo.isEmpty();
         boolean hasRed = !redNo.isEmpty();
         boolean redPhase = state.startsWith("RED_FLUSH");
-        return new InvoiceRequest(id, 0, "buyer-1", "m-1", "ord-active", 10000L, "NORMAL", "ENTERPRISE",
+        return new InvoiceRequest(id, 0, "buyer-1", "m-1", "ord-" + id, 10000L, "NORMAL", "ENTERPRISE",
                 "测试企业", "91330100MA00000000", "a@b.com", "", "", "", "", state,
                 blueNo, hasBlue ? "ev-blue-" + id : "", hasBlue ? "fin-1" : "", hasBlue ? FIXED_NOW : null,
                 "", redPhase ? "退款需红冲" : "", redNo, hasRed ? "ev-red-" + id : "",
@@ -255,7 +254,7 @@ class DashboardQueryServiceScalabilityTest {
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var settings = Settings.local();
-        var validation = new CommandValidation(new AccessPolicy(clock), settings);
+        var validation = new CommandValidation(new AccessPolicy(clock, uow.userRoleStore()), settings);
         return new ReadOnlyCaseRuntime() {
             @Override
             public Instant now() {
@@ -432,11 +431,6 @@ class DashboardQueryServiceScalabilityTest {
         @Override
         public long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
             return 0L;
-        }
-
-        @Override
-        public PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
-            throw new UnsupportedOperationException();
         }
 
         @Override

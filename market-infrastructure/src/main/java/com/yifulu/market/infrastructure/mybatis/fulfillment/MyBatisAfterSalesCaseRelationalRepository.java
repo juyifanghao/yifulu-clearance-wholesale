@@ -1,9 +1,11 @@
 package com.yifulu.market.infrastructure.mybatis.fulfillment;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.yifulu.market.domain.aftersales.adapter.repository.AfterSalesCaseRelationalRepository;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
@@ -21,17 +23,12 @@ import java.util.TreeSet;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 售后工单（{@link AfterSalesCase}）受控 MyBatis 关系型仓储适配器。
- *
- * <p>核心防线：
- * <ul>
- *   <li>主表与 {@code after_sales_line}/{@code after_sales_evidence}/{@code after_sales_timeline}
- *       在单次 {@code REPEATABLE READ} 快照内组装；{@link #findByIdForUpdate(String)} 四表同加 {@code FOR UPDATE}；</li>
- *   <li>{@link #listDueForTimeout(AfterSalesState, Instant, int)} 严格 {@code review_deadline < now} 命中
- *       {@code ix_after_sales_state_deadline}。</li>
- * </ul>
+ * 售后工单（{@link AfterSalesCase}）受控 MyBatis 关系型仓储适配器（凭证与时间线已内聚为 JSON 列）。
  */
 public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSalesCaseRelationalRepository {
+    private static final TypeReference<List<AfterSalesCase.TimelineEntry>> TIMELINE_LIST_TYPE = new TypeReference<>() {
+    };
+
     private final SpringMyBatisTx tx;
 
     public MyBatisAfterSalesCaseRelationalRepository(SqlSessionFactory sessionFactory) {
@@ -155,6 +152,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         validateRefundTargetKeys(afterSalesCase);
         FulfillmentSqlErrors.requireInitialVersion(afterSalesCase.version());
         LocalDateTime createdAtUtc = FulfillmentSqlErrors.toUtcDateTime(afterSalesCase.createdAt());
+        String evidenceIdsJson = MyBatisJson.writeStringList(afterSalesCase.evidenceIds());
+        String timelineJson = MyBatisJson.writeValue(afterSalesCase.timeline());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -169,6 +168,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             afterSalesCase.allocation().freightCents(),
                             afterSalesCase.allocation().total(),
                             afterSalesCase.reason(),
+                            evidenceIdsJson,
+                            timelineJson,
                             afterSalesCase.state(),
                             FulfillmentSqlErrors.emptyIfNull(afterSalesCase.decisionReason()),
                             afterSalesCase.returnCarrier(),
@@ -176,7 +177,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             createdAtUtc,
                             FulfillmentSqlErrors.toNullableUtcDateTime(afterSalesCase.reviewDeadline()),
                             createdAtUtc);
-                    writeChildren(mapper, afterSalesCase, false);
+                    writeLines(mapper, afterSalesCase, false);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, Map.of()));
@@ -187,6 +188,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         Objects.requireNonNull(afterSalesCase, "afterSalesCase");
         validateRefundTargetKeys(afterSalesCase);
         FulfillmentSqlErrors.requireNextVersion(afterSalesCase.version(), expectedVersion);
+        String evidenceIdsJson = MyBatisJson.writeStringList(afterSalesCase.evidenceIds());
+        String timelineJson = MyBatisJson.writeValue(afterSalesCase.timeline());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -194,6 +197,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                     int updated = mapper.updateCaseOptimistic(
                             afterSalesCase.id(),
                             afterSalesCase.merchantId(),
+                            evidenceIdsJson,
+                            timelineJson,
                             afterSalesCase.state(),
                             FulfillmentSqlErrors.emptyIfNull(afterSalesCase.decisionReason()),
                             afterSalesCase.returnCarrier(),
@@ -201,7 +206,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             FulfillmentSqlErrors.toNullableUtcDateTime(afterSalesCase.reviewDeadline()),
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                    writeChildren(mapper, afterSalesCase, true);
+                    writeLines(mapper, afterSalesCase, true);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, Map.of()));
@@ -290,17 +295,10 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
 
     private static AfterSalesCase hydrateSingle(
             AfterSalesCaseMapper mapper, AfterSalesCaseRow row, boolean forUpdate) {
-        String id = row.id();
         List<AfterSalesLineRow> lines = forUpdate
-                ? mapper.selectLinesByCaseIdForUpdate(id)
-                : mapper.selectLinesByCaseId(id);
-        List<AfterSalesEvidenceRow> evidences = forUpdate
-                ? mapper.selectEvidencesByCaseIdForUpdate(id)
-                : mapper.selectEvidencesByCaseId(id);
-        List<AfterSalesTimelineRow> timelines = forUpdate
-                ? mapper.selectTimelineByCaseIdForUpdate(id)
-                : mapper.selectTimelineByCaseId(id);
-        return toDomain(row, lines, evidences, timelines);
+                ? mapper.selectLinesByCaseIdForUpdate(row.id())
+                : mapper.selectLinesByCaseId(row.id());
+        return toDomain(row, lines);
     }
 
     private static List<AfterSalesCase> hydrateBatch(AfterSalesCaseMapper mapper, List<AfterSalesCaseRow> rows) {
@@ -309,15 +307,9 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         }
         List<String> caseIds = rows.stream().map(AfterSalesCaseRow::id).toList();
         Map<String, List<AfterSalesLineRow>> linesByCase = groupLines(mapper.selectLinesByCaseIds(caseIds));
-        Map<String, List<AfterSalesEvidenceRow>> evByCase = groupEvidences(mapper.selectEvidencesByCaseIds(caseIds));
-        Map<String, List<AfterSalesTimelineRow>> tlByCase = groupTimelines(mapper.selectTimelineByCaseIds(caseIds));
         var result = new ArrayList<AfterSalesCase>(rows.size());
         for (AfterSalesCaseRow row : rows) {
-            result.add(toDomain(
-                    row,
-                    linesByCase.getOrDefault(row.id(), List.of()),
-                    evByCase.getOrDefault(row.id(), List.of()),
-                    tlByCase.getOrDefault(row.id(), List.of())));
+            result.add(toDomain(row, linesByCase.getOrDefault(row.id(), List.of())));
         }
         return List.copyOf(result);
     }
@@ -330,36 +322,11 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         return grouped;
     }
 
-    private static Map<String, List<AfterSalesEvidenceRow>> groupEvidences(List<AfterSalesEvidenceRow> rows) {
-        Map<String, List<AfterSalesEvidenceRow>> grouped = new LinkedHashMap<>();
-        for (AfterSalesEvidenceRow row : rows) {
-            grouped.computeIfAbsent(row.caseId(), ignored -> new ArrayList<>()).add(row);
-        }
-        return grouped;
-    }
-
-    private static Map<String, List<AfterSalesTimelineRow>> groupTimelines(List<AfterSalesTimelineRow> rows) {
-        Map<String, List<AfterSalesTimelineRow>> grouped = new LinkedHashMap<>();
-        for (AfterSalesTimelineRow row : rows) {
-            grouped.computeIfAbsent(row.caseId(), ignored -> new ArrayList<>()).add(row);
-        }
-        return grouped;
-    }
-
-    private static void writeChildren(
+    private static void writeLines(
             AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase, boolean clearExisting) {
-        String caseId = afterSalesCase.id();
         if (clearExisting) {
-            mapper.deleteLinesByCaseId(caseId);
-            mapper.deleteEvidencesByCaseId(caseId);
-            mapper.deleteTimelineByCaseId(caseId);
+            mapper.deleteLinesByCaseId(afterSalesCase.id());
         }
-        writeLines(mapper, afterSalesCase);
-        writeEvidences(mapper, afterSalesCase);
-        writeTimelines(mapper, afterSalesCase);
-    }
-
-    private static void writeLines(AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase) {
         RefundBudget.Allocation allocation = afterSalesCase.allocation();
         AfterSalesCase.RefundTarget target = afterSalesCase.refundTarget();
         for (String lineId : new TreeSet<>(allocation.quantities().keySet())) {
@@ -381,34 +348,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         }
     }
 
-    private static void writeEvidences(AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase) {
-        List<String> evidenceIds = afterSalesCase.evidenceIds();
-        for (int seq = 0; seq < evidenceIds.size(); seq++) {
-            mapper.insertEvidence(afterSalesCase.id(), seq, evidenceIds.get(seq));
-        }
-    }
-
-    private static void writeTimelines(AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase) {
-        List<AfterSalesCase.TimelineEntry> entries = afterSalesCase.timeline();
-        for (int seq = 0; seq < entries.size(); seq++) {
-            AfterSalesCase.TimelineEntry entry = entries.get(seq);
-            mapper.insertTimeline(
-                    afterSalesCase.id(),
-                    seq,
-                    FulfillmentSqlErrors.toUtcDateTime(entry.occurredAt()),
-                    entry.actorId(),
-                    entry.actorRole(),
-                    entry.action(),
-                    entry.targetState(),
-                    entry.note());
-        }
-    }
-
-    private static AfterSalesCase toDomain(
-            AfterSalesCaseRow row,
-            List<AfterSalesLineRow> lineRows,
-            List<AfterSalesEvidenceRow> evidenceRows,
-            List<AfterSalesTimelineRow> timelineRows) {
+    public static AfterSalesCase toDomain(AfterSalesCaseRow row, List<AfterSalesLineRow> lineRows) {
         var quantities = new TreeMap<String, Integer>();
         var cents = new TreeMap<String, Long>();
         var unshipped = new TreeMap<String, Integer>();
@@ -425,10 +365,10 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                 ? null
                 : new AfterSalesCase.RefundTarget(unshipped, postReceipt, inTransit, shipmentByLine);
         var allocation = new RefundBudget.Allocation(quantities, cents, row.freightCents());
-        List<String> evidenceIds = evidenceRows.stream().map(AfterSalesEvidenceRow::evidenceId).toList();
-        List<AfterSalesCase.TimelineEntry> timeline = timelineRows.stream()
-                .map(MyBatisAfterSalesCaseRelationalRepository::toTimelineEntry)
-                .toList();
+        List<String> evidenceIds = MyBatisJson.readStringList(row.evidenceIdsJson());
+        List<AfterSalesCase.TimelineEntry> timeline = (row.timelineJson() == null || row.timelineJson().isBlank())
+                ? List.of()
+                : MyBatisJson.readValue(row.timelineJson(), TIMELINE_LIST_TYPE);
         return new AfterSalesCase(
                 row.id(),
                 row.version(),
@@ -470,15 +410,5 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         if (line.settledUnshippedQty() > 0) {
             settledUnshipped.put(line.lineId(), line.settledUnshippedQty());
         }
-    }
-
-    private static AfterSalesCase.TimelineEntry toTimelineEntry(AfterSalesTimelineRow row) {
-        return new AfterSalesCase.TimelineEntry(
-                FulfillmentSqlErrors.fromUtcDateTime(row.occurredAt()),
-                row.actorId(),
-                row.actorRole(),
-                row.action(),
-                row.targetState(),
-                row.note());
     }
 }

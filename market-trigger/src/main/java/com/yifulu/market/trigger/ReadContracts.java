@@ -28,7 +28,6 @@ import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
 import com.yifulu.market.api.dto.operations.AuditEntryResponseDTO;
 import com.yifulu.market.api.dto.operations.InboxEntryResponseDTO;
-import com.yifulu.market.api.dto.operations.OutboxEventResponseDTO;
 import com.yifulu.market.api.dto.operations.ReviewRecordResponseDTO;
 import com.yifulu.market.api.dto.payment.InvoiceDocumentResponseDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileResponseDTO;
@@ -68,8 +67,8 @@ import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.T
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.valobj.StaticRoleView;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -81,7 +80,6 @@ import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -134,9 +132,9 @@ public final class ReadContracts {
             CommandResponseMapper::from);
     static final ResponseShape CATEGORY = model(Category.class, CategoryResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape ROLE_DEFINITION = model(RoleDefinition.class, RoleDefinitionResponseDTO.class,
+    static final ResponseShape ROLE_DEFINITION = model(StaticRoleView.class, RoleDefinitionResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape ROLE_BINDING = model(RoleBinding.class, RoleBindingResponseDTO.class,
+    static final ResponseShape ROLE_BINDING = model(UserRoleBinding.class, RoleBindingResponseDTO.class,
             CommandResponseMapper::from);
     static final ResponseShape LISTING = model(Listing.class, ListingResponseDTO.class,
             CommandResponseMapper::from);
@@ -177,8 +175,6 @@ public final class ReadContracts {
     static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, InboxEntryResponseDTO.class,
             ReadModelMapper::from);
     static final ResponseShape AUDIT_ENTRY = model(AuditEntry.class, AuditEntryResponseDTO.class,
-            ReadModelMapper::from);
-    static final ResponseShape OUTBOX_EVENT = model(OutboxEvent.class, OutboxEventResponseDTO.class,
             ReadModelMapper::from);
     static final ResponseShape ITEM = model(Item.class, CartItemResponseDTO.class, CommandResponseMapper::from);
     static final ResponseShape ASSET_LINE = model(AssetLine.class, AssetLineResponseDTO.class,
@@ -306,7 +302,6 @@ public final class ReadContracts {
             case RECONCILIATION -> RECONCILIATION;
             case INBOX -> INBOX_ENTRY;
             case AUDIT -> AUDIT_ENTRY;
-            case OUTBOX -> OUTBOX_EVENT;
         };
     }
 

@@ -4,7 +4,7 @@ package com.yifulu.market.infrastructure.mybatis.identity;
 public record UserAccountRow(
         String id,
         long version,
-        String loginEnc,
+        String login,
         String passwordHash,
-        String openIdEnc,
+        String openId,
         boolean enabled) {}

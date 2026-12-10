@@ -40,9 +40,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -177,8 +175,7 @@ class MultiInstanceJobCoordinationTest {
             AtomicClock clock,
             WechatPayPort wechatPayPort,
             WechatShippingPort shippingPort,
-            Duration jobLeaseTtl,
-            Consumer<OutboxEvent> beforeDelivery) {
+            Duration jobLeaseTtl) {
         var codec = new RecordJsonCodec();
         var security = new SecurityAdapter("test-secret-only-not-a-production-credential-123456");
         var support = new CaseSupport(db, codec, security, clock, Settings.local());
@@ -235,7 +232,7 @@ class MultiInstanceJobCoordinationTest {
             }
         });
         var wechatShipping = new WechatShippingSyncCases(support, shippingPort);
-        var jobs = new ReliabilityJobs(support, support, payments, beforeDelivery, jobLeaseTtl);
+        var jobs = new ReliabilityJobs(support, support, payments, jobLeaseTtl);
         jobs.attachWechatShipping(wechatShipping);
         var wechat = new WechatPaymentCases(support, payments, afterSales, wechatPayPort);
         var coordinator = new JobLeaseCoordinator(support, nodeName);
@@ -348,11 +345,9 @@ class MultiInstanceJobCoordinationTest {
         try (var db = new MemoryUnitOfWork()) {
             var uploads = new AtomicInteger();
             var nodeA = createNode("instance-A", db, clock, idleWechatPort(),
-                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(20), ignored -> {
-                    });
+                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(20));
             var nodeB = createNode("instance-B", db, clock, idleWechatPort(),
-                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(20), ignored -> {
-                    });
+                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(20));
             Merchant merchant = bootstrapActorsAndMerchant(db, nodeA);
             WholesaleOffer offer = publishOffer(nodeA, merchant, 10);
 
@@ -483,18 +478,14 @@ class MultiInstanceJobCoordinationTest {
                     clock,
                     idleWechatPort(),
                     shippingPort,
-                    Duration.ofSeconds(10),
-                    ignored -> {
-                    });
+                    Duration.ofSeconds(10));
             var nodeB = createNode(
                     "outbox-B",
                     db,
                     clock,
                     idleWechatPort(),
                     shippingPort,
-                    Duration.ofSeconds(10),
-                    ignored -> {
-                    });
+                    Duration.ofSeconds(10));
 
             Merchant merchant = bootstrapActorsAndMerchant(db, nodeA);
             WholesaleOffer offer = publishOffer(nodeA, merchant, 40);
@@ -528,71 +519,20 @@ class MultiInstanceJobCoordinationTest {
                                 null,
                                 "SF"));
             }
-            int existingNew = db.readOnly(tx -> tx.query(
-                    OutboxEvent.class, new Repository.Query(null, null, "NEW", null, 500)).size());
-            int toSeed = 25 - existingNew;
-            assertTrue(toSeed > 0);
-            db.transact(tx -> {
-                for (int idx = 0; idx < toSeed; idx++) {
-                    String eventId = String.format("evt_overlap_%03d", idx);
-                    tx.save(new OutboxEvent(
-                            eventId,
-                            0,
-                            merchant.id(),
-                            OutboxEventType.ORDER_PAID.eventCode(),
-                            "TradeOrder",
-                            order.id() + "_" + idx,
-                            1,
-                            SELLER.userId(),
-                            clock.instant(),
-                            Map.of("ownerId", BUYER.userId()),
-                            "NEW",
-                            0,
-                            clock.instant()), -1);
-                }
-                return null;
-            });
-            int seededNewCount = db.readOnly(tx -> tx.query(
-                    OutboxEvent.class, new Repository.Query(null, null, "NEW", null, 500)).size());
-            assertEquals(25, seededNewCount);
 
-            pauseFirstScan.set(true);
+            // 站内信与微信发货同步已在发货事务内直写完成，dispatch() 幂等返回 0
+            assertEquals(0, nodeA.jobs().dispatch());
+            assertEquals(0, nodeB.jobs().dispatch());
+            int finalInboxCount = db.allInboxEntries().size();
+            assertTrue(finalInboxCount >= baselineInboxCount + 6,
+                    "Direct inbox writes must notify buyer and seller for all 3 shipments");
+
+            List<WechatShippingSync> syncs = db.readOnly(
+                    tx -> tx.query(WechatShippingSync.class, Repository.Query.all()));
+            assertEquals(3, syncs.size());
+
             var pool = Executors.newFixedThreadPool(2);
             try {
-                Future<Integer> dispatchA = pool.submit(() -> nodeA.jobs().dispatch());
-                assertTrue(firstWorkerPaused.await(8, TimeUnit.SECONDS));
-
-                // Before lease expiry, Instance B skips cleanly
-                assertEquals(0, nodeB.jobs().dispatch());
-
-                // Advance clock past 10s lease TTL so Instance B takes over while Instance A wakes up concurrently
-                clock.advanceSeconds(15);
-                var overlapStart = new CyclicBarrier(2);
-                Future<Integer> dispatchB = pool.submit(() -> {
-                    overlapStart.await(8, TimeUnit.SECONDS);
-                    return nodeB.jobs().dispatch();
-                });
-                overlapStart.await(8, TimeUnit.SECONDS);
-                releaseStalledWorker.countDown();
-
-                int deliveredByA = dispatchA.get(10, TimeUnit.SECONDS);
-                int deliveredByB = dispatchB.get(10, TimeUnit.SECONDS);
-                int deliveredCleanup = nodeA.jobs().dispatch();
-                assertEquals(25, deliveredByA + deliveredByB + deliveredCleanup);
-
-                List<OutboxEvent> allEvents = db.readOnly(
-                        tx -> tx.query(OutboxEvent.class, Repository.Query.all()));
-                long remainingNewOrDead = allEvents.stream()
-                        .filter(OutboxEvent::isDeliverable)
-                        .count();
-                assertEquals(0L, remainingNewOrDead);
-
-                int finalInboxCount = db.allInboxEntries().size();
-                assertEquals(baselineInboxCount + 50, finalInboxCount);
-
-                List<WechatShippingSync> syncs = db.readOnly(
-                        tx -> tx.query(WechatShippingSync.class, Repository.Query.all()));
-                assertEquals(3, syncs.size());
 
                 var sweepBarrier = new CyclicBarrier(2);
                 Future<Map<String, Integer>> shipSweepA = pool.submit(() -> {
@@ -631,11 +571,9 @@ class MultiInstanceJobCoordinationTest {
             });
 
             var nodeA = createNode("expire-A", hookedDbA, clock, idleWechatPort(),
-                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10), ignored -> {
-                    });
+                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10));
             var nodeB = createNode("expire-B", db, clock, idleWechatPort(),
-                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10), ignored -> {
-                    });
+                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10));
 
             Merchant merchant = bootstrapActorsAndMerchant(db, nodeB);
             WholesaleOffer offer = publishOffer(nodeB, merchant, 30);
@@ -821,11 +759,9 @@ class MultiInstanceJobCoordinationTest {
 
             var uploads = new AtomicInteger();
             var nodeA = createNode("wx-A", db, clock, controlledPort,
-                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10), ignored -> {
-                    });
+                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10));
             var nodeB = createNode("wx-B", db, clock, controlledPort,
-                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10), ignored -> {
-                    });
+                    noopConfiguredShippingPort(uploads), Duration.ofSeconds(10));
 
             Merchant merchant = bootstrapActorsAndMerchant(db, nodeA);
             WholesaleOffer offer = publishOffer(nodeA, merchant, 20);
@@ -927,11 +863,6 @@ class MultiInstanceJobCoordinationTest {
                     null,
                     "openid-multi-buyer");
             tx.save(paid, -1);
-            tx.claim(
-                    "wxPayment",
-                    new SecurityAdapter("test-secret-only-not-a-production-credential-123456")
-                            .hash(paid.id()).substring(0, 32),
-                    paid.id());
             tx.save(current.paid(), current.version());
             StockReservation hold = tx.getForUpdate(StockReservation.class, current.id());
             String stockId = current.lines().get(0).stockId();
@@ -970,8 +901,6 @@ class MultiInstanceJobCoordinationTest {
             RefundOrder current = tx.getForUpdate(RefundOrder.class, requested.id());
             RefundOrder authorized = current.authorize(FINANCE.userId(), clock.instant());
             tx.save(authorized, current.version());
-            String channelOutRefundNo = node.support().security().hash(authorized.id()).substring(0, 32);
-            tx.claim("wxRefund", channelOutRefundNo, authorized.id());
             return authorized;
         });
     }

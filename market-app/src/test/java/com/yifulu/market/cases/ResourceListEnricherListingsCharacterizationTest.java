@@ -3,10 +3,9 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -105,21 +104,9 @@ class ResourceListEnricherListingsCharacterizationTest {
             tx.save(new UserAccount(STAFF_A_INV.userId(), 0, "staff_a", "h", "", Set.of(), true), -1L);
             tx.save(new UserAccount(BUYER.userId(), 0, "buyer", "h", "", Set.of(), true), -1L);
 
-            tx.save(new RoleDefinition(
-                    "role_admin", 0, "PLATFORM", "", "ADMIN", "Admin",
-                    Set.of(PermissionCatalog.PLATFORM_ORDER_READ), true), -1L);
-            tx.save(new RoleBinding("rb_admin", 0, ADMIN.userId(), "PLATFORM", "", "role_admin", true), -1L);
-
-            tx.save(new RoleDefinition(
-                    "role_clr_rev", 0, "PLATFORM", "", "CLEARANCE_REVIEWER", "Clearance Reviewer",
-                    Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW), true), -1L);
-            tx.save(new RoleBinding("rb_rev", 0, REVIEWER.userId(), "PLATFORM", "", "role_clr_rev", true), -1L);
-
-            tx.save(new RoleDefinition(
-                    "role_mer_a_inv", 0, "MERCHANT", "mer_a", "INV_READER", "Inv Reader",
-                    Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ), true), -1L);
-            tx.save(new RoleBinding("rb_staff_a", 0, STAFF_A_INV.userId(), "MERCHANT", "mer_a", "role_mer_a_inv", true),
-                    -1L);
+            uow.userRoleStore().grant(ADMIN.userId(), RoleScopeType.PLATFORM, "PLATFORM", Role.ADMIN.code());
+            uow.userRoleStore().grant(REVIEWER.userId(), RoleScopeType.PLATFORM, "PLATFORM", Role.REVIEWER.code());
+            uow.userRoleStore().grant(STAFF_A_INV.userId(), RoleScopeType.MERCHANT, "mer_a", Role.CATALOG.code());
 
             tx.save(new Merchant(
                     "mer_a", 0, "u_owner_a", "甲自营公司", "q1", Set.of("GENERAL"), Map.of(),

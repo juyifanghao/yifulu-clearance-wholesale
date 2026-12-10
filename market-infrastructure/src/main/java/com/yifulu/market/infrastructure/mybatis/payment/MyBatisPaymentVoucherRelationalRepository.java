@@ -5,50 +5,42 @@ import com.yifulu.market.domain.payment.adapter.repository.PaymentKeysetPage;
 import com.yifulu.market.domain.payment.adapter.repository.PaymentVoucherRelationalRepository;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 对公银行转账水单（{@link PaymentVoucher}）受控原生 MyBatis 关系型仓储适配器（零 Spring 依赖）。
- *
- * <p>严格遵守：
- * <ul>
- *   <li>主表 {@code payment_voucher} 与附件子表 {@code payment_voucher_evidence} 在单次
- *       {@code REPEATABLE_READ} 快照内完成读取，杜绝跨事务读漂移；</li>
- *   <li>{@link #findByIdForUpdate(String)} 主子表双 {@code FOR UPDATE} 当前读，防止
- *       {@code REPEATABLE_READ} 下主表可见而附件子表缺失；</li>
- *   <li>{@code payer_note_enc} 与 {@code bank_reference_enc} 严格绑定 {@code ("payment_voucher", id, col)} AAD。</li>
- * </ul>
+ * 对公银行转账水单（{@link PaymentVoucher}）受控原生 MyBatis 关系型仓储适配器（附件内聚在 {@code evidence_ids_json}）。
  */
 public final class MyBatisPaymentVoucherRelationalRepository implements PaymentVoucherRelationalRepository {
-    static final String TABLE_NAME = "payment_voucher";
-    private static final String COL_PAYER_NOTE = "payer_note_enc";
-    private static final String COL_BANK_REFERENCE = "bank_reference_enc";
     private static final List<String> NO_UNIQUE_CLAIM_HINTS = List.of();
 
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
+
+    public MyBatisPaymentVoucherRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
 
     public MyBatisPaymentVoucherRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisPaymentVoucherRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     public MyBatisPaymentVoucherRelationalRepository(
             SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -58,13 +50,11 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
             return Optional.empty();
         }
         return tx.inReadSnapshot(session -> {
-            PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-            PaymentVoucherRow row = mapper.selectById(normalizedId);
+            PaymentVoucherRow row = session.getMapper(PaymentVoucherMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
             }
-            List<String> evidenceIds = mapper.selectEvidenceIdsByVoucherId(row.id());
-            return Optional.of(toDomain(row, evidenceIds));
+            return Optional.of(toDomain(row));
         });
     }
 
@@ -75,14 +65,11 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
             return Optional.empty();
         }
         return tx.inReadSnapshot(session -> {
-            PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-            PaymentVoucherRow row = mapper.selectByIdForUpdate(normalizedId);
+            PaymentVoucherRow row = session.getMapper(PaymentVoucherMapper.class).selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
             }
-            // 主表与附件子表同为 FOR UPDATE 当前读，防止 REPEATABLE_READ 读视图滞后漏读新提交附件
-            List<String> evidenceIds = mapper.selectEvidenceIdsByVoucherIdForUpdate(row.id());
-            return Optional.of(toDomain(row, evidenceIds));
+            return Optional.of(toDomain(row));
         });
     }
 
@@ -94,15 +81,14 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
             return Optional.empty();
         }
         return tx.inReadSnapshot(session -> {
-            PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-            PaymentVoucherRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
+            PaymentVoucherRow row = session.getMapper(PaymentVoucherMapper.class)
+                    .selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             if (row == null
                     || !normalizedId.equals(row.id())
                     || !normalizedMerchant.equals(row.merchantId())) {
                 return Optional.empty();
             }
-            List<String> evidenceIds = mapper.selectEvidenceIdsByVoucherId(row.id());
-            return Optional.of(toDomain(row, evidenceIds));
+            return Optional.of(toDomain(row));
         });
     }
 
@@ -114,15 +100,14 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
             return Optional.empty();
         }
         return tx.inReadSnapshot(session -> {
-            PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-            PaymentVoucherRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
+            PaymentVoucherRow row = session.getMapper(PaymentVoucherMapper.class)
+                    .selectByIdAndOwnerId(normalizedId, normalizedOwner);
             if (row == null
                     || !normalizedId.equals(row.id())
                     || !normalizedOwner.equals(row.ownerId())) {
                 return Optional.empty();
             }
-            List<String> evidenceIds = mapper.selectEvidenceIdsByVoucherId(row.id());
-            return Optional.of(toDomain(row, evidenceIds));
+            return Optional.of(toDomain(row));
         });
     }
 
@@ -133,15 +118,15 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
             return List.of();
         }
         return tx.inReadSnapshot(session -> {
-            PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-            List<PaymentVoucherRow> rows = mapper.selectByPaymentId(normalizedPaymentId);
-            var matched = new ArrayList<PaymentVoucherRow>(rows.size());
+            List<PaymentVoucherRow> rows = session.getMapper(PaymentVoucherMapper.class)
+                    .selectByPaymentId(normalizedPaymentId);
+            var result = new ArrayList<PaymentVoucher>(rows.size());
             for (PaymentVoucherRow row : rows) {
                 if (normalizedPaymentId.equals(row.paymentId())) {
-                    matched.add(row);
+                    result.add(toDomain(row));
                 }
             }
-            return assembleBatch(mapper, matched);
+            return List.copyOf(result);
         });
     }
 
@@ -161,7 +146,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
                             PaymentSqlErrors.toUtcDateTime(cursor.timestamp()),
                             cursor.id(),
                             pageSize + 1);
-            return buildKeysetPage(mapper, fetched, pageSize, normalizedMerchant, state.name());
+            return buildKeysetPage(fetched, pageSize, normalizedMerchant, state.name());
         });
     }
 
@@ -171,23 +156,16 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (trimmedRef == null) {
             return List.of();
         }
-        String expectedRef = BlindIndexScope.BANK_REFERENCE.normalize(trimmedRef);
-        String refBidx = cryptoSupport.blindIndex(BlindIndexScope.BANK_REFERENCE, trimmedRef);
         return tx.inReadSnapshot(session -> {
-            PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-            List<PaymentVoucherRow> candidates = mapper.selectByBankReferenceBidx(refBidx);
-            var verified = new ArrayList<PaymentVoucherRow>(candidates.size());
-            for (PaymentVoucherRow row : candidates) {
-                if (row.bankReferenceEnc() == null) {
-                    continue;
-                }
-                String decryptedRef = cryptoSupport.decryptField(
-                        TABLE_NAME, row.id(), COL_BANK_REFERENCE, row.bankReferenceEnc());
-                if (expectedRef.equals(BlindIndexScope.BANK_REFERENCE.normalize(decryptedRef))) {
-                    verified.add(row);
+            List<PaymentVoucherRow> rows = session.getMapper(PaymentVoucherMapper.class)
+                    .selectByBankReference(trimmedRef);
+            var result = new ArrayList<PaymentVoucher>(rows.size());
+            for (PaymentVoucherRow row : rows) {
+                if (trimmedRef.equals(row.bankReference())) {
+                    result.add(toDomain(row));
                 }
             }
-            return assembleBatch(mapper, verified);
+            return List.copyOf(result);
         });
     }
 
@@ -196,23 +174,21 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         Objects.requireNonNull(voucher, "voucher");
         String id = PaymentSqlErrors.requireNonBlank(voucher.id(), "voucherId");
         PaymentSqlErrors.requireInitialVersion(voucher.version());
-        EncryptedVoucherFields enc = encryptFields(voucher, id);
+        String evidenceIdsJson = MyBatisJson.writeStringList(voucher.evidenceIds());
         try {
             tx.inRepeatableReadTransaction(session -> {
-                PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-                mapper.insertVoucher(
+                session.getMapper(PaymentVoucherMapper.class).insertVoucher(
                         id,
                         voucher.version(),
                         PaymentSqlErrors.requireNonBlank(voucher.ownerId(), "ownerId"),
                         PaymentSqlErrors.requireNonBlank(voucher.merchantId(), "merchantId"),
                         PaymentSqlErrors.requireNonBlank(voucher.paymentId(), "paymentId"),
-                        enc.payerNoteEnc(),
+                        evidenceIdsJson,
+                        voucher.payerNote(),
                         voucher.state(),
                         PaymentSqlErrors.normalizeNullable(voucher.reviewedBy()),
-                        enc.bankReferenceEnc(),
-                        enc.bankReferenceBidx(),
+                        PaymentSqlErrors.normalizeNullable(voucher.bankReference()),
                         PaymentSqlErrors.toUtcDateTime(voucher.submittedAt()));
-                writeEvidences(mapper, id, voucher.evidenceIds(), false);
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -226,20 +202,18 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         Objects.requireNonNull(voucher, "voucher");
         String id = PaymentSqlErrors.requireNonBlank(voucher.id(), "voucherId");
         PaymentSqlErrors.requireNextVersion(voucher.version(), expectedVersion);
-        EncryptedVoucherFields enc = encryptFields(voucher, id);
+        String evidenceIdsJson = MyBatisJson.writeStringList(voucher.evidenceIds());
         try {
             tx.inRepeatableReadTransaction(session -> {
-                PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
-                int updated = mapper.updateVoucherOptimistic(
+                int updated = session.getMapper(PaymentVoucherMapper.class).updateVoucherOptimistic(
                         id,
-                        enc.payerNoteEnc(),
+                        evidenceIdsJson,
+                        voucher.payerNote(),
                         voucher.state(),
                         PaymentSqlErrors.normalizeNullable(voucher.reviewedBy()),
-                        enc.bankReferenceEnc(),
-                        enc.bankReferenceBidx(),
+                        PaymentSqlErrors.normalizeNullable(voucher.bankReference()),
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                writeEvidences(mapper, id, voucher.evidenceIds(), true);
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -248,31 +222,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         }
     }
 
-    private EncryptedVoucherFields encryptFields(PaymentVoucher voucher, String id) {
-        String payerNoteEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_PAYER_NOTE, voucher.payerNote());
-        String rawBankRef = PaymentSqlErrors.normalizeNullable(voucher.bankReference());
-        if (rawBankRef == null) {
-            return new EncryptedVoucherFields(payerNoteEnc, null, null);
-        }
-        FieldCryptoSupport.EncryptedField encryptedRef = cryptoSupport.encryptWithBlindIndex(
-                TABLE_NAME, id, COL_BANK_REFERENCE, BlindIndexScope.BANK_REFERENCE, rawBankRef);
-        return new EncryptedVoucherFields(
-                payerNoteEnc, encryptedRef.ciphertext(), encryptedRef.blindIndex());
-    }
-
-    private static void writeEvidences(
-            PaymentVoucherMapper mapper, String voucherId, List<String> evidenceIds, boolean clearExisting) {
-        if (clearExisting) {
-            mapper.deleteEvidencesByVoucherId(voucherId);
-        }
-        for (int index = 0; index < evidenceIds.size(); index++) {
-            String evidenceId = PaymentSqlErrors.requireNonBlank(evidenceIds.get(index), "evidenceId");
-            mapper.insertEvidence(voucherId, index + 1, evidenceId);
-        }
-    }
-
-    private PaymentKeysetPage<PaymentVoucher> buildKeysetPage(
-            PaymentVoucherMapper mapper,
+    private static PaymentKeysetPage<PaymentVoucher> buildKeysetPage(
             List<PaymentVoucherRow> fetched,
             int pageSize,
             String expectedMerchantId,
@@ -288,7 +238,10 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         }
         boolean hasMore = matched.size() > pageSize;
         List<PaymentVoucherRow> pageRows = hasMore ? matched.subList(0, pageSize) : matched;
-        List<PaymentVoucher> items = assembleBatch(mapper, pageRows);
+        var items = new ArrayList<PaymentVoucher>(pageRows.size());
+        for (PaymentVoucherRow row : pageRows) {
+            items.add(toDomain(row));
+        }
         PaymentVoucherRow last = pageRows.get(pageRows.size() - 1);
         PaymentKeysetCursor nextCursor = hasMore
                 ? new PaymentKeysetCursor(PaymentSqlErrors.fromUtcDateTime(last.submittedAt()), last.id())
@@ -296,50 +249,19 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         return new PaymentKeysetPage<>(items, nextCursor, hasMore);
     }
 
-    private List<PaymentVoucher> assembleBatch(PaymentVoucherMapper mapper, List<PaymentVoucherRow> rows) {
-        if (rows.isEmpty()) {
-            return List.of();
-        }
-        Map<String, List<String>> evidencesByVoucher = loadEvidencesBatch(mapper, rows);
-        var items = new ArrayList<PaymentVoucher>(rows.size());
-        for (PaymentVoucherRow row : rows) {
-            items.add(toDomain(row, evidencesByVoucher.getOrDefault(row.id(), List.of())));
-        }
-        return List.copyOf(items);
-    }
-
-    private static Map<String, List<String>> loadEvidencesBatch(
-            PaymentVoucherMapper mapper, List<PaymentVoucherRow> rows) {
-        List<String> voucherIds = rows.stream().map(PaymentVoucherRow::id).toList();
-        List<PaymentVoucherEvidenceRow> evidenceRows = mapper.selectEvidencesByVoucherIds(voucherIds);
-        var grouped = new LinkedHashMap<String, List<String>>(voucherIds.size());
-        for (PaymentVoucherEvidenceRow evidenceRow : evidenceRows) {
-            grouped.computeIfAbsent(evidenceRow.voucherId(), ignored -> new ArrayList<>())
-                    .add(evidenceRow.evidenceId());
-        }
-        return grouped;
-    }
-
-    private PaymentVoucher toDomain(PaymentVoucherRow row, List<String> evidenceIds) {
-        String id = row.id();
-        String payerNote = cryptoSupport.decryptField(TABLE_NAME, id, COL_PAYER_NOTE, row.payerNoteEnc());
-        String bankReference = row.bankReferenceEnc() == null
-                ? null
-                : cryptoSupport.decryptField(TABLE_NAME, id, COL_BANK_REFERENCE, row.bankReferenceEnc());
+    public static PaymentVoucher toDomain(PaymentVoucherRow row) {
+        List<String> evidenceIds = MyBatisJson.readStringList(row.evidenceIdsJson());
         return new PaymentVoucher(
-                id,
+                row.id(),
                 row.version(),
                 row.ownerId(),
                 row.merchantId(),
                 row.paymentId(),
                 evidenceIds,
-                payerNote,
+                row.payerNote(),
                 row.state(),
                 row.reviewedBy(),
-                bankReference,
+                row.bankReference(),
                 PaymentSqlErrors.fromUtcDateTime(row.submittedAt()));
     }
-
-    private record EncryptedVoucherFields(
-            String payerNoteEnc, String bankReferenceEnc, String bankReferenceBidx) {}
 }

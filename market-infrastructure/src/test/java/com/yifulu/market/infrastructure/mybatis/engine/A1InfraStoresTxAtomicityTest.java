@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
@@ -16,6 +18,7 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
@@ -78,9 +81,10 @@ class A1InfraStoresTxAtomicityTest {
                 "aud_atomic_1", 0L, "u_1", "m_1", "SessionLogin", "UserAccount", "u_1", "rk_atomic_1", NOW);
         Session session = new Session("tok_hash_atomic_1", 0L, "u_1", NOW.plusSeconds(3600), false);
 
-        // 1) 同事务内业务表 unique_claim + audit_log + user_session 依次写入后抛异常 -> 必须同连接原子回滚
+        // 1) 同事务内聚合表 scheduler_lease + audit_log + user_session 依次写入后抛异常 -> 必须同连接原子回滚
+        SchedulerLease leaseRollback = new SchedulerLease("job_atomic_rb", 0L, "holder_1", NOW.plusSeconds(60), NOW);
         IllegalStateException boom = assertThrows(IllegalStateException.class, () -> uow.transact(tx -> {
-            tx.claim("merchantPayee", "k_atomic_rollback", "mer_1");
+            tx.save(leaseRollback, -1L);
             auditStore.append(audit);
             sessionStore.insert(session);
             throw new IllegalStateException("SIMULATED_TX_FAILURE");
@@ -92,13 +96,14 @@ class A1InfraStoresTxAtomicityTest {
         assertEquals(0, rollbackConn.commits);
         assertEquals(1, rollbackConn.rollbacks);
         assertEquals(3, db.executedOnConnection.get(rollbackConn).size());
-        assertTrue(db.committedUniqueClaims.isEmpty(), "业务表 unique_claim 必须随异常原子回滚");
+        assertTrue(db.committedSchedulerLeases.isEmpty(), "业务表 scheduler_lease 必须随异常原子回滚");
         assertTrue(db.committedAuditLogs.isEmpty(), "audit_log 必须随异常原子回滚");
         assertTrue(db.committedUserSessions.isEmpty(), "user_session 必须随异常原子回滚");
 
         // 2) 同组合不抛异常 -> 单连接原子提交，三张表同时持久可见
+        SchedulerLease leaseCommit = new SchedulerLease("job_atomic_ok", 0L, "holder_1", NOW.plusSeconds(60), NOW);
         uow.transact(tx -> {
-            tx.claim("merchantPayee", "k_atomic_commit", "mer_1");
+            tx.save(leaseCommit, -1L);
             auditStore.append(audit);
             sessionStore.insert(session);
             return null;
@@ -107,21 +112,22 @@ class A1InfraStoresTxAtomicityTest {
         FakeConnection commitConn = db.openedConnections.get(1);
         assertEquals(1, commitConn.commits);
         assertEquals(0, commitConn.rollbacks);
-        assertEquals(1, db.committedUniqueClaims.size());
+        assertEquals(1, db.committedSchedulerLeases.size());
         assertEquals(1, db.committedAuditLogs.size());
         assertEquals(1, db.committedUserSessions.size());
         assertEquals(audit, auditStore.findById("aud_atomic_1").orElseThrow());
         assertEquals(session, sessionStore.findById("tok_hash_atomic_1").orElseThrow());
 
-        // 3) 直接无乐观锁 revokeById 与业务写入同事务回滚/提交验证
+        // 3) 直接无乐观锁 revokeById 与聚合写入同事务回滚/提交验证
+        SchedulerLease leaseRevokeRb = new SchedulerLease("job_revoke_rb", 0L, "holder_2", NOW.plusSeconds(60), NOW);
         assertThrows(IllegalStateException.class, () -> uow.transact(tx -> {
-            tx.claim("merchantPayee", "k_revoke_rollback", "mer_2");
+            tx.save(leaseRevokeRb, -1L);
             assertTrue(sessionStore.revokeById("tok_hash_atomic_1"));
             throw new IllegalStateException("SIMULATED_REVOKE_FAILURE");
         }));
         assertFalse(sessionStore.findById("tok_hash_atomic_1").orElseThrow().revoked(),
                 "异常回滚后 user_session.revoked 必须恢复为 false");
-        assertFalse(db.committedUniqueClaims.containsKey("merchantPayee:k_revoke_rollback"));
+        assertFalse(db.committedSchedulerLeases.containsKey("job_revoke_rb"));
 
         uow.transact(tx -> {
             assertTrue(sessionStore.revokeById("tok_hash_atomic_1"));
@@ -152,6 +158,9 @@ class A1InfraStoresTxAtomicityTest {
             assertThrows(IllegalStateException.class, () -> uow.userSessionStore().revokeById("tok_ro"));
             assertThrows(IllegalStateException.class, () -> uow.userSessionStore().revokeAllByUserId("u_1"));
             assertThrows(IllegalStateException.class, () -> uow.userSessionStore().deleteExpiredBefore(NOW, 10));
+            UserRoleStore roleStore = uow.userRoleStore();
+            assertThrows(IllegalStateException.class,
+                    () -> roleStore.grant("u_1", RoleScopeType.PLATFORM, "PLATFORM", "ADMIN"));
             return null;
         });
         assertTrue(db.committedAuditLogs.isEmpty());
@@ -184,55 +193,43 @@ class A1InfraStoresTxAtomicityTest {
     }
 
     @Test
-    void reviewRecordDaoPreservesAadEncryptionKeyRotationAndTamperDetection() {
+    void reviewRecordDaoStoresTransparentSnapshotJsonAndFieldCipherPreservesAadRotation() {
         var db = new TransactionalFakeJdbcDb();
         FieldCipher cipherK1 = FieldCipher.fromKeyringSpec("k1:" + AES_KEY_1_HEX, "k1");
         BlindIndexHasher hasher = BlindIndexHasher.create(HexFormat.of().parseHex(HMAC_KEY_HEX), cipherK1);
         var uowK1 = new MyBatisRelationalUnitOfWork(
                 db.dataSource(), new FieldCryptoSupport(cipherK1, hasher), cipherK1, true, FIXED_CLOCK, null);
-        ReviewRecordStore daoK1 = new ReviewRecordDao(uowK1.sqlSessionTemplate(),
-                new FieldCryptoSupport(cipherK1, hasher));
+        ReviewRecordStore dao = new ReviewRecordDao(uowK1.sqlSessionTemplate());
 
-        String sensitiveSnapshot = "{\"legalName\":\"宁波慈溪清仓供应链有限公司\",\"taxId\":\"91330282MA2TEST001\"}";
+        String snapshot = "{\"legalName\":\"宁波慈溪清仓供应链有限公司\",\"taxId\":\"91330282MA2TEST001\"}";
         ReviewRecord rev1 = new ReviewRecord(
-                "rev_aad_1", 0L, "u_rev", "m_1", "MERCHANT", "m_1", 1L, "APPROVED", "核验通过", sensitiveSnapshot, NOW);
-        ReviewRecord rev2 = new ReviewRecord(
-                "rev_aad_2", 0L, "u_rev", "m_1", "MERCHANT", "m_1", 2L, "REJECTED", "资料不全", "{\"note\":\"other\"}",
-                NOW.plusSeconds(5));
-
+                "rev_plain_1", 0L, "u_rev", "m_1", "MERCHANT", "m_1", 1L, "APPROVED", "核验通过", snapshot, NOW);
         uowK1.transact(tx -> {
-            daoK1.append(rev1);
-            daoK1.append(rev2);
+            dao.append(rev1);
             return null;
         });
 
-        String rawCipher1 = (String) db.committedReviewRecords.get("rev_aad_1").get("snapshot_enc");
-        assertTrue(rawCipher1.startsWith("v1:k1:"), "密文必须带 v1:k1 前缀");
-        assertFalse(rawCipher1.contains("宁波慈溪"), "落库密文绝不可包含明文 PII");
-        assertEquals(rev1, daoK1.findById("rev_aad_1").orElseThrow());
+        assertEquals(snapshot, db.committedReviewRecords.get("rev_plain_1").get("snapshot_json"));
+        assertEquals(rev1, dao.findById("rev_plain_1").orElseThrow());
 
-        // 密钥轮换：k1,k2 双密钥环（主密钥 k2）既能解密旧 k1 密文，又能用新 k2 加密写入
+        // 收敛后的 5 列强敏感密文继续严格保持 AES-256-GCM AAD 绑定、密钥轮换与跨行防搬运
+        FieldCryptoSupport cryptoK1 = new FieldCryptoSupport(cipherK1, hasher);
+        String rawCipher1 = cryptoK1.encryptField("shipment", "shp_1", "pickup_code_enc", "88776655");
+        assertTrue(rawCipher1.startsWith("v1:k1:"));
+        assertFalse(rawCipher1.contains("88776655"));
+        assertEquals("88776655", cryptoK1.decryptField("shipment", "shp_1", "pickup_code_enc", rawCipher1));
+
         FieldCipher cipherK1K2 = FieldCipher.fromKeyringSpec(
                 "k1:" + AES_KEY_1_HEX + ",k2:" + AES_KEY_2_HEX, "k2");
-        ReviewRecordStore daoK2 = new ReviewRecordDao(
-                uowK1.sqlSessionTemplate(), new FieldCryptoSupport(cipherK1K2, hasher));
-        assertEquals(rev1, daoK2.findById("rev_aad_1").orElseThrow());
+        FieldCryptoSupport cryptoK2 = new FieldCryptoSupport(cipherK1K2, hasher);
+        assertEquals("88776655", cryptoK2.decryptField("shipment", "shp_1", "pickup_code_enc", rawCipher1));
+        String rawCipher2 = cryptoK2.encryptField("shipment", "shp_2", "pickup_code_enc", "88776655");
+        assertTrue(rawCipher2.startsWith("v1:k2:"));
+        assertNotEquals(rawCipher1, rawCipher2);
 
-        ReviewRecord rev3 = new ReviewRecord(
-                "rev_aad_3", 0L, "u_rev", "m_1", "MERCHANT", "m_1", 3L, "APPROVED", "轮换后写入", sensitiveSnapshot,
-                NOW.plusSeconds(10));
-        uowK1.transact(tx -> {
-            daoK2.append(rev3);
-            return null;
-        });
-        String rawCipher3 = (String) db.committedReviewRecords.get("rev_aad_3").get("snapshot_enc");
-        assertTrue(rawCipher3.startsWith("v1:k2:"));
-        assertNotEquals(rawCipher1, rawCipher3);
-        assertEquals(rev3, daoK2.findById("rev_aad_3").orElseThrow());
-
-        // 跨行密文搬运攻击：把 rev_aad_1 的 snapshot_enc 搬运到 rev_aad_2 -> 必须触发 AAD 解密失败
-        db.committedReviewRecords.get("rev_aad_2").put("snapshot_enc", rawCipher1);
-        FieldCryptoException tamper = assertThrows(FieldCryptoException.class, () -> daoK2.findById("rev_aad_2"));
+        FieldCryptoException tamper = assertThrows(
+                FieldCryptoException.class,
+                () -> cryptoK2.decryptField("shipment", "shp_2", "pickup_code_enc", rawCipher1));
         assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, tamper.errorCode());
     }
 
@@ -275,7 +272,7 @@ class A1InfraStoresTxAtomicityTest {
     private static final class TransactionalFakeJdbcDb {
         final List<FakeConnection> openedConnections = new ArrayList<>();
         final Map<FakeConnection, List<String>> executedOnConnection = new LinkedHashMap<>();
-        final Map<String, Map<String, Object>> committedUniqueClaims = new LinkedHashMap<>();
+        final Map<String, Map<String, Object>> committedSchedulerLeases = new LinkedHashMap<>();
         final Map<String, Map<String, Object>> committedAuditLogs = new LinkedHashMap<>();
         final Map<String, Map<String, Object>> committedInboxEntries = new LinkedHashMap<>();
         final Map<String, Map<String, Object>> committedEvidences = new LinkedHashMap<>();
@@ -318,7 +315,7 @@ class A1InfraStoresTxAtomicityTest {
         int commits;
         int rollbacks;
         boolean closed;
-        Map<String, Map<String, Object>> txUniqueClaims;
+        Map<String, Map<String, Object>> txSchedulerLeases;
         Map<String, Map<String, Object>> txAuditLogs;
         Map<String, Map<String, Object>> txInboxEntries;
         Map<String, Map<String, Object>> txEvidences;
@@ -330,7 +327,7 @@ class A1InfraStoresTxAtomicityTest {
         }
 
         private void beginSnapshot() {
-            txUniqueClaims = deepCopy(db.committedUniqueClaims);
+            txSchedulerLeases = deepCopy(db.committedSchedulerLeases);
             txAuditLogs = deepCopy(db.committedAuditLogs);
             txInboxEntries = deepCopy(db.committedInboxEntries);
             txEvidences = deepCopy(db.committedEvidences);
@@ -339,8 +336,8 @@ class A1InfraStoresTxAtomicityTest {
         }
 
         private void commitSnapshot() {
-            if (txUniqueClaims != null) {
-                replaceAll(db.committedUniqueClaims, txUniqueClaims);
+            if (txSchedulerLeases != null) {
+                replaceAll(db.committedSchedulerLeases, txSchedulerLeases);
                 replaceAll(db.committedAuditLogs, txAuditLogs);
                 replaceAll(db.committedInboxEntries, txInboxEntries);
                 replaceAll(db.committedEvidences, txEvidences);
@@ -351,7 +348,7 @@ class A1InfraStoresTxAtomicityTest {
         }
 
         private void discardSnapshot() {
-            txUniqueClaims = null;
+            txSchedulerLeases = null;
             txAuditLogs = null;
             txInboxEntries = null;
             txEvidences = null;
@@ -359,8 +356,8 @@ class A1InfraStoresTxAtomicityTest {
             txUserSessions = null;
         }
 
-        private Map<String, Map<String, Object>> uniqueClaims() {
-            return autoCommit ? db.committedUniqueClaims : txUniqueClaims;
+        private Map<String, Map<String, Object>> schedulerLeases() {
+            return autoCommit ? db.committedSchedulerLeases : txSchedulerLeases;
         }
 
         private Map<String, Map<String, Object>> auditLogs() {
@@ -516,17 +513,18 @@ class A1InfraStoresTxAtomicityTest {
         }
 
         private int executeUpdate(String upperSql, Map<Integer, Object> p) throws SQLException {
-            if (upperSql.startsWith("INSERT INTO UNIQUE_CLAIM")) {
-                String key = p.get(1) + ":" + p.get(2);
-                if (uniqueClaims().containsKey(key)) {
-                    throw new SQLException("Duplicate entry for key 'unique_claim.PRIMARY'", "23000", 1062);
+            if (upperSql.startsWith("INSERT INTO SCHEDULER_LEASE")) {
+                String id = (String) p.get(1);
+                if (schedulerLeases().containsKey(id)) {
+                    throw new SQLException("Duplicate entry for key 'scheduler_lease.PRIMARY'", "23000", 1062);
                 }
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("claim_namespace", p.get(1));
-                row.put("claim_key", p.get(2));
-                row.put("owner_id", p.get(3));
-                row.put("created_at", toLocalDateTime(p.get(4)));
-                uniqueClaims().put(key, row);
+                row.put("id", id);
+                row.put("version", p.get(2));
+                row.put("holder_id", p.get(3));
+                row.put("leased_until", toLocalDateTime(p.get(4)));
+                row.put("updated_at", toLocalDateTime(p.get(5)));
+                schedulerLeases().put(id, row);
                 return 1;
             }
             if (upperSql.startsWith("INSERT INTO AUDIT_LOG")) {
@@ -603,7 +601,7 @@ class A1InfraStoresTxAtomicityTest {
                 row.put("target_version", p.get(7));
                 row.put("decision", p.get(8));
                 row.put("reason", p.get(9));
-                row.put("snapshot_enc", p.get(10));
+                row.put("snapshot_json", p.get(10));
                 row.put("reviewed_at", toLocalDateTime(p.get(11)));
                 reviewRecords().put(id, row);
                 return 1;

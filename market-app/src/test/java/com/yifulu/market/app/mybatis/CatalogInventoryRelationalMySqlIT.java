@@ -7,14 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.app.mybatis.catalog.CatalogInventoryMysqlFixture;
 import com.yifulu.market.app.mybatis.catalog.CatalogInventoryMysqlFixture.SeedAnchor;
-import com.yifulu.market.domain.catalog.adapter.repository.ListingCatalogEntry;
-import com.yifulu.market.domain.catalog.adapter.repository.ListingCatalogIndex;
-import com.yifulu.market.domain.catalog.adapter.repository.PublishedCatalogFilter;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
-import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
@@ -66,7 +61,7 @@ import org.junit.jupiter.api.Test;
  * </ol>
  */
 class CatalogInventoryRelationalMySqlIT {
-    private static final int EXPECTED_EXPLAINABLE_STATEMENTS = 46;
+    private static final int EXPECTED_EXPLAINABLE_STATEMENTS = 26;
 
     @Test
     void fullCatalogInventoryRelationalLifecycleConcurrencyAndExplainGateOnRealMysql() throws Exception {
@@ -80,7 +75,6 @@ class CatalogInventoryRelationalMySqlIT {
             verifyCategoryRoundTrip(sessionFactory);
             verifyClearanceLotRoundTripAndTenantIsolation(sessionFactory, anchor);
             verifyMixedPolicyAndWholesaleOfferRoundTrip(sessionFactory, anchor);
-            verifyListingRoundTripAndQueries(sessionFactory, anchor);
             verifyInventoryLowStockLegacyBanAndDbCheckConstraints(sessionFactory, fixture, anchor);
 
             // 2) 场景 A：TAKE_ALL 整批清仓 8 线程 CyclicBarrier 并发抢占防超卖与防一物二卖
@@ -241,58 +235,6 @@ class CatalogInventoryRelationalMySqlIT {
                     assertThrows(BusinessException.class,
                             () -> catalog.wholesaleOffers().updateWithOptimisticLock(repriced, 0L))
                             .errorCode().orElse(null));
-            session.commit();
-        }
-    }
-
-    private void verifyListingRoundTripAndQueries(
-            SqlSessionFactory sessionFactory,
-            SeedAnchor anchor) {
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            var invRepo = new MyBatisInventoryRelationalRepository(session).items();
-            var listingRepo = new MyBatisCatalogRelationalRepository(session).listings();
-
-            // 为正常活跃商家与已暂停商家分别写入已发布挂牌，验证公开目录隔离。
-            invRepo.insert(new InventoryItem("inv_pub_active", 0L, anchor.merchantId(), 50, 0, 0, true));
-            invRepo.insert(new InventoryItem("inv_pub_susp", 0L, anchor.suspendedMerchantId(), 50, 0, 0, true));
-
-            var activePending = new Listing(
-                    "lst_rt_active", 0L, anchor.merchantId(), "WHOLESALE", "offer_rt_active",
-                    1L, "PENDING_REVIEW", "", null, "inv_pub_active");
-            listingRepo.insert(activePending, new ListingCatalogIndex("SPU_UNIQUE_99", anchor.categoryCode(),
-                    "活跃商家在售批发", 4200L));
-
-            Listing activePublished = activePending.review(true, "审核通过", 1L, anchor.baseInstant().plusSeconds(60));
-            Listing persistedPublished = listingRepo.updateWithOptimisticLock(activePublished, 0L);
-            assertEquals(1L, persistedPublished.version());
-            assertEquals("PUBLISHED", listingRepo.findById("lst_rt_active").orElseThrow().state());
-
-            var suspendedPublished = new Listing(
-                    "lst_rt_susp", 0L, anchor.suspendedMerchantId(), "WHOLESALE", "offer_rt_susp",
-                    1L, "PUBLISHED", "历史通过", anchor.baseInstant().plusSeconds(120), "inv_pub_susp");
-            listingRepo.insert(suspendedPublished, new ListingCatalogIndex("SPU_UNIQUE_99", anchor.categoryCode(),
-                    "暂停商家不可见商品", 3800L));
-
-            // 公开目录检索：仅返回 state='PUBLISHED' 且商家 ACTIVE 的商品，且支持 spu_id 过滤。
-            List<ListingCatalogEntry> publicEntries = listingRepo.listPublishedCatalog(
-                    new PublishedCatalogFilter(MarketScene.WHOLESALE, anchor.categoryCode(), "SPU_UNIQUE_99", 20, 0));
-            assertEquals(1, publicEntries.size());
-            assertEquals("lst_rt_active", publicEntries.get(0).listing().id());
-            assertEquals("SPU_UNIQUE_99", publicEntries.get(0).spuId());
-
-            // 商家维度分页与平台审核分场景/全场景过滤
-            List<ListingCatalogEntry> merchantPublished = listingRepo.listByMerchantAndState(
-                    anchor.merchantId(), ListingState.PUBLISHED, MarketScene.WHOLESALE, 20, 0);
-            assertTrue(merchantPublished.stream().anyMatch(e -> e.listing().id().equals("lst_rt_active")));
-
-            List<ListingCatalogEntry> clearancePending = listingRepo.listForPlatformReview(
-                    ListingState.PENDING_REVIEW, MarketScene.CLEARANCE, 20, 0);
-            assertFalse(clearancePending.isEmpty());
-            assertTrue(clearancePending.stream().allMatch(e -> e.listing().sceneEnum() == MarketScene.CLEARANCE));
-
-            List<ListingCatalogEntry> allScenePending = listingRepo.listForPlatformReview(
-                    ListingState.PENDING_REVIEW, null, 20, 0);
-            assertTrue(allScenePending.size() >= clearancePending.size());
             session.commit();
         }
     }

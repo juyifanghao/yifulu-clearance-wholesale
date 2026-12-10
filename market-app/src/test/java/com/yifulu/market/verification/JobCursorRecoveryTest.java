@@ -24,44 +24,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.yifulu.market.verification.MarketTestWorld.*;
 
 public class JobCursorRecoveryTest {
-    static OutboxEvent event(MarketTestWorld f, String id, Instant due) {
-        return new OutboxEvent(id, 0, "", "OrderPaid", "TradeOrder", "order-1", 1, "seller", f.time.instant(),
-                Map.of("ownerId", "buyer"), "NEW", due.isAfter(f.time.instant()) ? 7 : 0, due);
-    }
     static void outbox() {
         try (var f = new MarketTestWorld()) {
-            while (f.jobs.dispatch() > 0) {
-            }
-            f.db.transact(tx -> {
-                for (int i = 0; i < 500; i++)
-                    tx.save(event(f, String.format("evt_1%04d", i), f.time.instant().plusSeconds(128)), -1);
-                tx.save(event(f, "evt_2tail", f.time.instant()), -1);
-                return null;
-            });
+            long before = f.count(InboxEntry.class);
+            var offer = f.offer(1, 1, 5);
+            var order = f.order(offer.id(), 1);
+            f.paid(order);
+            yes(f.count(InboxEntry.class) > before);
             eq(new ReliabilityJobs(f.s, f.pay).dispatch(), 0);
-            eq(new ReliabilityJobs(f.s, f.pay).dispatch(), 1);
-            eq(f.get(OutboxEvent.class, "evt_2tail").state(), "SENT");
-        }
-        try (var f = new MarketTestWorld()) {
-            f.db.transact(tx -> {
-                tx.save(event(f, "evt_dead", f.time.instant()), -1);
-                return null;
-            });
-            var failing = new ReliabilityJobs(f.s, f.pay, e -> {
-                if (e.id().equals("evt_dead"))
-                    throw new IllegalStateException("synthetic transient delivery failure");
-            });
-            for (int i = 0; i < 8; i++) {
-                f.time.add(300);
-                failing.dispatch();
-                failing.dispatch();
-                failing.dispatch();
-            }
-            eq(f.get(OutboxEvent.class, "evt_dead").state(), "DEAD");
-            f.time.add(900);
-            new ReliabilityJobs(f.s, f.pay).dispatch();
-            eq(f.get(OutboxEvent.class, "evt_dead").state(), "SENT");
-            System.out.println("OUTBOX transient fault removed after 8 attempts; healthy dispatch state=SENT");
+            eq(f.jobs.dispatch(), 0);
         }
     }
     static void abnormal() {
@@ -101,9 +72,12 @@ public class JobCursorRecoveryTest {
             var sh = f.ship(order, 1);
             String id = WechatShippingSync.idForShipment(sh.id());
             f.db.transact(tx -> {
-                tx.save(new WechatShippingSync(id, 0, BUYER.userId(), f.merchant.id(), order.id(), sh.id(), p.id(),
-                        p.providerTradeNo(), 1, "SF", sh.trackingNo(), "PENDING", 0, "", "", f.time.instant(), null,
-                        f.time.instant(), "synthetic-open-id"), -1);
+                var existing = tx.find(WechatShippingSync.class, id).orElse(null);
+                long nextVersion = existing == null ? 0 : existing.version() + 1;
+                long expectedVersion = existing == null ? -1 : existing.version();
+                tx.save(new WechatShippingSync(id, nextVersion, BUYER.userId(), f.merchant.id(), order.id(), sh.id(),
+                        p.id(), p.providerTradeNo(), 1, "SF", sh.trackingNo(), "PENDING", 0, "", "", f.time.instant(),
+                        null, f.time.instant(), "synthetic-open-id"), expectedVersion);
                 return null;
             });
         }

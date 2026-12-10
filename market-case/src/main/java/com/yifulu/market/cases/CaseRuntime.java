@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -34,6 +35,10 @@ public interface CaseRuntime extends ReadOnlyCaseRuntime {
 
     default UserSessionStore userSessionStore() {
         return requireStoreProvider().userSessionStore();
+    }
+
+    default UserRoleStore userRoleStore() {
+        return requireStoreProvider().userRoleStore();
     }
 
     private InfraStoreProvider requireStoreProvider() {

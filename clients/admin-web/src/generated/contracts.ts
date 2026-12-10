@@ -1363,22 +1363,6 @@ export interface OrderIdRequestDTO {
   orderId: string;
 }
 
-export interface OutboxEventResponseDTO {
-  actorId: string;
-  aggregateId: string;
-  aggregateType: string;
-  aggregateVersion: number;
-  attempts: number;
-  eventType: string;
-  id: string;
-  merchantId: string;
-  nextAttemptAt: string;
-  occurredAt: string;
-  payload: Record<string, string>;
-  state: string;
-  version: number;
-}
-
 export interface PageResponseDTOCatalogItemResponseDTO {
   items?: Array<CatalogItemResponseDTO>;
   nextCursor?: string;
@@ -1708,14 +1692,6 @@ export interface RoleChangeRequestDTO {
   userId: string;
 }
 
-export interface RoleCreateRequestDTO {
-  code: string;
-  name: string;
-  permissions: Array<string>;
-  scopeId: string;
-  scopeType: string;
-}
-
 export interface RoleDefinitionResponseDTO {
   code: string;
   enabled: boolean;
@@ -1725,13 +1701,6 @@ export interface RoleDefinitionResponseDTO {
   scopeId: string;
   scopeType: string;
   version: number;
-}
-
-export interface RoleUpdateRequestDTO {
-  enabled: boolean;
-  name: string;
-  permissions: Array<string>;
-  roleId: string;
 }
 
 export interface SelectionRequestDTO {
@@ -2211,8 +2180,6 @@ export const COMMAND_NAMES = [
   "refund.confirm",
   "refund.request",
   "role.binding",
-  "role.create",
-  "role.update",
   "shipment.attributeHistoricalRefund",
   "shipment.correctTracking",
   "shipment.create",
@@ -2293,8 +2260,6 @@ export interface CommandPayloads {
   "refund.confirm": RefundConfirmRequestDTO;
   "refund.request": AfterSalesIdRequestDTO;
   "role.binding": RoleBindingChangeRequestDTO;
-  "role.create": RoleCreateRequestDTO;
-  "role.update": RoleUpdateRequestDTO;
   "shipment.attributeHistoricalRefund": AttributeHistoricalRefundRequestDTO;
   "shipment.correctTracking": CorrectTrackingRequestDTO;
   "shipment.create": ShipRequestDTO;

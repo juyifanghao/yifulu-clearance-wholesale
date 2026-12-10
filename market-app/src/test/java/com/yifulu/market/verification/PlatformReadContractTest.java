@@ -1,8 +1,8 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
 import com.yifulu.market.cases.ReadView;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.MarketTestWorld.*;
@@ -15,10 +15,6 @@ class PlatformReadContractTest {
             "createdAt", "sourceReference", "mismatches", "comparedRows", "periodStart", "periodEnd", "channel",
             "payeeRef",
             "comparedPayments", "comparedRefunds", "status");
-    private static final Set<String> OUTBOX_FIELDS = Set.of("id", "version", "merchantId", "eventType", "aggregateType",
-            "aggregateId", "aggregateVersion", "actorId", "occurredAt", "payload", "state", "attempts",
-            "nextAttemptAt");
-
     @Test
     void auditAndReconciliationRecheckTheCurrentRoleForListAndDetail() {
         try (var fixture = new MarketTestWorld()) {
@@ -27,11 +23,8 @@ class PlatformReadContractTest {
             var other = fixture.identity.register("ledger_buyer", "LedgerBuyer#12345");
             fixture.reconciliation.reconcile(FINANCE, fixture.key(), new ReconcileRequestDTO(fixture.merchant.id(),
                     "read-contract", List.of()));
-            var role = fixture.authorization.create(ADMIN, fixture.key(), new RoleCreateRequestDTO("PLATFORM", "",
-                    "STATEMENT_AUDITOR", "Statement auditor",
-                    Set.of("platform.audit.read", "platform.reconciliation.read")));
             fixture.authorization.bind(ADMIN, fixture.key(), new RoleBindingChangeRequestDTO(reviewer.userId(),
-                    role.id(), "PLATFORM", "", true));
+                    Role.ADMIN.code(), "PLATFORM", "", true));
             var ids = new LinkedHashMap<String, String>();
             for (var view : Map.of("audit", AUDIT_FIELDS, "reconciliation", RECONCILIATION_FIELDS).entrySet()) {
                 Map<?, ?> row = firstRow(fixture, router, reviewer.token(), view.getKey(), view.getValue());
@@ -42,7 +35,7 @@ class PlatformReadContractTest {
                 denied(fixture, router, detail(other.token(), view.getKey(), id), 404, "NOT_FOUND");
             }
             fixture.authorization.bind(ADMIN, fixture.key(), new RoleBindingChangeRequestDTO(reviewer.userId(),
-                    role.id(), "PLATFORM", "", false));
+                    Role.ADMIN.code(), "PLATFORM", "", false));
             for (var view : ids.entrySet()) {
                 denied(fixture, router, page(reviewer.token(), view.getKey()), 403, "FORBIDDEN");
                 denied(fixture, router, detail(reviewer.token(), view.getKey(), view.getValue()), 404, "NOT_FOUND");
@@ -51,21 +44,17 @@ class PlatformReadContractTest {
     }
 
     @Test
-    void outboxListAndDetailExposeOnlyTheAuthorizedEventShape() {
+    void retiredOutboxReadViewReturnsNotFoundForAllUsers() {
         try (var fixture = new MarketTestWorld()) {
             var router = router(fixture);
             fixture.identity.bootstrap("outbox_admin", "OutboxAdmin#12345");
             var admin = fixture.identity.login("outbox_admin", "OutboxAdmin#12345");
             var buyer = fixture.identity.register("outbox_customer", "OutboxBuyer#12345");
-            var row = firstRow(fixture, router, admin.token(), "outbox", OUTBOX_FIELDS);
-            String id = (String) row.get("id");
-            assertEquals(row, ok(fixture, router, detail(admin.token(), "outbox", id)));
-            assertEquals(Set.of("ownerId"), assertInstanceOf(Map.class, row.get("payload")).keySet());
-            denied(fixture, router, page(buyer.token(), "outbox"), 403, "FORBIDDEN");
-            denied(fixture, router, detail(buyer.token(), "outbox", id), 404, "NOT_FOUND");
+            denied(fixture, router, page(admin.token(), "outbox"), 404, "NOT_FOUND");
+            denied(fixture, router, detail(admin.token(), "outbox", "evt_1"), 404, "NOT_FOUND");
+            denied(fixture, router, page(buyer.token(), "outbox"), 404, "NOT_FOUND");
             fixture.identity.logout(admin.token());
             denied(fixture, router, page(admin.token(), "outbox"), 401, "UNAUTHORIZED");
-            denied(fixture, router, detail(admin.token(), "outbox", id), 401, "UNAUTHORIZED");
         }
     }
 

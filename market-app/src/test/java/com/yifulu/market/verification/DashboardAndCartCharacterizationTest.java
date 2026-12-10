@@ -5,7 +5,7 @@ import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
 import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
@@ -131,42 +131,22 @@ class DashboardAndCartCharacterizationTest {
             String shop = f.merchant.id();
 
             List<PermissionCase> cases = List.of(
-                    permCase("platform_order_read", "platform", "platform.order.read",
-                            "ordersCreated pendingPaymentOrders", "ordersCreated"),
-                    permCase("platform_payment_verify", "platform", "platform.payment.verify",
-                            "closingOrders paymentExceptions pendingPayments pendingInvoices pendingRedFlushVerifications pendingBankVouchers pendingRefunds",
-                            ""),
-                    permCase("platform_reconciliation_read", "platform", "platform.reconciliation.read",
+                    permCase("platform_support", "platform", Role.SUPPORT.code(),
+                            "ordersCreated pendingPaymentOrders disputedAfterSales", "ordersCreated"),
+                    permCase("platform_finance", "platform", Role.FINANCE.code(),
                             "ordersCreated pendingPaymentOrders closingOrders paymentExceptions paidOrders paidGmvCents paidByDay confirmedPaymentCents netPaidCents refundedCents pendingPayments pendingInvoices pendingRedFlushVerifications pendingBankVouchers pendingRefunds reconciliationMismatches",
                             "ordersCreated paidOrders paidGmvCents refundedCents netPaidCents confirmedPaymentCents"),
-                    permCase("platform_merchant_review", "platform", "platform.merchant.review",
-                            "pendingMerchantReviews activeMerchants suspendedMerchants", ""),
-                    permCase("platform_clearance_review", "platform", "platform.clearance.review",
-                            "pendingListingReviews suspendedListings pendingClearanceReviews publishedClearanceListings",
+                    permCase("platform_reviewer", "platform", Role.REVIEWER.code(),
+                            "pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews suspendedListings pendingClearanceReviews publishedClearanceListings pendingWholesaleReviews publishedWholesaleListings",
                             ""),
-                    permCase("platform_wholesale_review", "platform", "platform.wholesale.review",
-                            "pendingListingReviews suspendedListings pendingWholesaleReviews publishedWholesaleListings",
-                            ""),
-                    permCase("platform_catalog_manage", "platform", "platform.catalog.manage",
-                            "pendingListingReviews suspendedListings pendingClearanceReviews publishedClearanceListings pendingWholesaleReviews publishedWholesaleListings",
-                            ""),
-                    permCase("platform_aftersales_decide", "platform", "platform.aftersales.decide",
-                            "disputedAfterSales", ""),
-                    permCase("platform_role_manage_no_metrics", "platform", "platform.role.manage", "", ""),
-                    permCase("merchant_order_read", "merchant", "merchant.order.read",
-                            "ordersCreated pendingPaymentOrders ordersByState pendingShipments paidOrders paidGmvCents paidByDay netPaidCents refundedCents",
+                    permCase("merchant_catalog", "merchant", Role.CATALOG.code(),
+                            "publishedListings pendingListings lowStockItems pendingQuotes pendingAppointments", ""),
+                    permCase("merchant_fulfillment", "merchant", Role.FULFILLMENT.code(),
+                            "ordersCreated pendingPaymentOrders ordersByState pendingShipments paidOrders paidGmvCents paidByDay netPaidCents refundedCents publishedListings pendingListings lowStockItems",
                             "ordersCreated paidOrders paidGmvCents netPaidCents refundedCents"),
-                    permCase("merchant_order_ship", "merchant", "merchant.order.ship", "pendingShipments", ""),
-                    permCase("merchant_inventory_adjust", "merchant", "merchant.inventory.adjust", "lowStockItems", ""),
-                    permCase("merchant_inventory_read", "merchant", "merchant.inventory.read",
-                            "publishedListings pendingListings lowStockItems", ""),
-                    permCase("merchant_clearance_create", "merchant", "merchant.clearance.create",
-                            "publishedListings pendingListings", ""),
-                    permCase("merchant_quote_read", "merchant", "merchant.quote.read",
-                            "pendingQuotes pendingAppointments", ""),
-                    permCase("merchant_aftersales_read", "merchant", "merchant.aftersales.read",
-                            "pendingAfterSales", ""),
-                    permCase("merchant_shop_edit_no_metrics", "merchant", "merchant.shop.edit", "", ""));
+                    permCase("merchant_aftersales", "merchant", Role.AFTERSALES.code(),
+                            "ordersCreated pendingPaymentOrders ordersByState pendingShipments paidOrders paidGmvCents paidByDay netPaidCents refundedCents pendingAfterSales",
+                            "ordersCreated paidOrders paidGmvCents netPaidCents refundedCents"));
 
             for (PermissionCase tc : cases) {
                 var login = f.identity.register("dash_" + tc.label(), PASSWORD);
@@ -175,16 +155,10 @@ class DashboardAndCartCharacterizationTest {
                 Actor grantor = isPlatform ? ADMIN : SELLER;
                 String scopeType = isPlatform ? "PLATFORM" : "MERCHANT";
                 String scopeId = isPlatform ? "" : shop;
-                var role = f.authorization.create(
-                        grantor,
-                        f.key(),
-                        new RoleCreateRequestDTO(
-                                scopeType, scopeId, "R_" + tc.label().toUpperCase(), tc.label(),
-                                Set.of(tc.permission())));
                 f.authorization.bind(
                         grantor,
                         f.key(),
-                        new RoleBindingChangeRequestDTO(actor.userId(), role.id(), scopeType, scopeId, true));
+                        new RoleBindingChangeRequestDTO(actor.userId(), tc.permission(), scopeType, scopeId, true));
 
                 Map<String, Object> serviceResult = f.query.dashboard(
                         actor, tc.scope(), isPlatform ? null : shop, "all");
@@ -494,18 +468,12 @@ class DashboardAndCartCharacterizationTest {
     void projectedTradePathPreservesStateMappingsAndPhysicalAbsenceOfUnauthorizedKeys() {
         try (var f = new MarketTestWorld()) {
             Actor orderOnly = new Actor(f.identity.register("proj_order_only", PASSWORD).userId());
-            var orderRole = f.authorization.create(ADMIN, f.key(),
-                    new RoleCreateRequestDTO("PLATFORM", "", "PROJ_ORD", "proj ord",
-                            Set.of("platform.order.read")));
             f.authorization.bind(ADMIN, f.key(),
-                    new RoleBindingChangeRequestDTO(orderOnly.userId(), orderRole.id(), "PLATFORM", "", true));
+                    new RoleBindingChangeRequestDTO(orderOnly.userId(), Role.SUPPORT.code(), "PLATFORM", "", true));
 
-            Actor verifyOnly = new Actor(f.identity.register("proj_verify_only", PASSWORD).userId());
-            var verifyRole = f.authorization.create(ADMIN, f.key(),
-                    new RoleCreateRequestDTO("PLATFORM", "", "PROJ_VER", "proj ver",
-                            Set.of("platform.payment.verify")));
+            Actor financeOnly = new Actor(f.identity.register("proj_verify_only", PASSWORD).userId());
             f.authorization.bind(ADMIN, f.key(),
-                    new RoleBindingChangeRequestDTO(verifyOnly.userId(), verifyRole.id(), "PLATFORM", "", true));
+                    new RoleBindingChangeRequestDTO(financeOnly.userId(), Role.FINANCE.code(), "PLATFORM", "", true));
 
             var summary = new ReadRepository.TradeDashboardSummary(
                     7L, Map.of("PENDING_PAYMENT", 2L, "CLOSING", 3L, "PAYMENT_EXCEPTION", 4L, "ACTIVE", 5L),
@@ -518,16 +486,20 @@ class DashboardAndCartCharacterizationTest {
             assertEquals(2L, ordDash.get("pendingPaymentOrders"));
             for (String omitted : keys(
                     "closingOrders paymentExceptions paidOrders paidGmvCents paidByDay confirmedPaymentCents netPaidCents refundedCents pendingPayments ordersByState")) {
-                assertFalse(ordDash.containsKey(omitted), "projected order-only must omit " + omitted);
+                assertFalse(ordDash.containsKey(omitted), "projected support must omit " + omitted);
             }
 
-            Map<String, Object> verDash = service.dashboard(verifyOnly, "platform", null, "7d");
-            assertEquals(3L, verDash.get("closingOrders"));
-            assertEquals(4L, verDash.get("paymentExceptions"));
-            assertEquals(4L, verDash.get("pendingPayments"));
-            for (String omitted : keys(
-                    "ordersCreated pendingPaymentOrders paidOrders paidGmvCents paidByDay confirmedPaymentCents netPaidCents refundedCents")) {
-                assertFalse(verDash.containsKey(omitted), "projected verify-only must omit " + omitted);
+            Map<String, Object> finDash = service.dashboard(financeOnly, "platform", null, "7d");
+            assertEquals(3L, finDash.get("closingOrders"));
+            assertEquals(4L, finDash.get("paymentExceptions"));
+            assertEquals(4L, finDash.get("pendingPayments"));
+            assertEquals(11L, finDash.get("paidOrders"));
+            assertEquals(99000L, finDash.get("paidGmvCents"));
+            assertEquals(120000L, finDash.get("confirmedPaymentCents"));
+            assertEquals(1000L, finDash.get("refundedCents"));
+            assertEquals(98000L, finDash.get("netPaidCents"));
+            for (String omitted : keys("disputedAfterSales pendingMerchantReviews pendingListingReviews")) {
+                assertFalse(finDash.containsKey(omitted), "projected finance must omit " + omitted);
             }
         }
     }

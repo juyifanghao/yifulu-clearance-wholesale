@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
@@ -110,7 +111,7 @@ public final class CaseSupport extends DefaultActorAuthorization
         if (runtime instanceof DefaultCaseRuntime defaultRuntime) {
             return defaultRuntime.accessPolicy();
         }
-        return new AccessPolicy(runtime.clock());
+        return new AccessPolicy(runtime.clock(), runtime.userRoleStore());
     }
 
     public CaseRuntime runtime() {
@@ -200,6 +201,11 @@ public final class CaseSupport extends DefaultActorAuthorization
     }
 
     @Override
+    public UserRoleStore userRoleStore() {
+        return runtime.userRoleStore();
+    }
+
+    @Override
     public <T> T readOnly(Function<ReadRepository, T> work) {
         return runtime.readOnly(work);
     }
@@ -214,6 +220,15 @@ public final class CaseSupport extends DefaultActorAuthorization
             Consumer<ReadRepository> guard, Function<Repository, T> action,
             BiConsumer<ReadRepository, T> receiptGuard) {
         return kernel.write(actor, command, key, payload, type, guard, action, receiptGuard);
+    }
+
+    @Override
+    public <T> T write(Actor actor, String command, String key, Object payload, Class<T> type,
+            Function<T, String> idExtractor, Function<T, String> merchantIdExtractor,
+            Consumer<ReadRepository> guard, Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard) {
+        return kernel.write(actor, command, key, payload, type, idExtractor, merchantIdExtractor,
+                guard, action, receiptGuard);
     }
 
     @Override
@@ -254,9 +269,20 @@ public final class CaseSupport extends DefaultActorAuthorization
     }
 
     @Override
+    public void emit(Repository tx, Actor actor, String eventType, String ownerId, String merchantId,
+            String targetType, String targetId) {
+        journal.emit(tx, actor, eventType, ownerId, merchantId, targetType, targetId);
+    }
+
+    @Override
     public void recordReview(Repository tx, Actor reviewer, String merchantId, String targetType, String targetId,
             long targetVersion, String decision, String reason, Object snapshot) {
         journal.recordReview(tx, reviewer, merchantId, targetType, targetId, targetVersion, decision, reason, snapshot);
+    }
+
+    @Override
+    public void attachWechatShipping(WechatShippingSyncCases service) {
+        journal.attachWechatShipping(service);
     }
 
     public boolean categoryAllowed(ReadRepository tx, String code, String scene) {

@@ -19,35 +19,33 @@ import org.apache.ibatis.session.SqlSessionFactory;
 /**
  * 写命令幂等回执（{@link CommandReceipt}）原生受控 MyBatis 关系型仓储适配器（零 Spring 依赖）。
  *
- * <p>核心防线：
- * <ul>
- *   <li>{@code result_enc} 严格绑定 {@code ("command_receipt", id, "result_enc")} AAD 加解密；</li>
- *   <li>{@link #insertIfAbsent(CommandReceipt)} 基于主键唯一约束并发抢占，仅捕获主键冲突返回 {@code false}，
- *       绝不向外泄漏原始 {@code SQLIntegrityConstraintViolationException}；</li>
- *   <li>{@link #findByIdAndOwnerId(String, String)} 在 SQL 与 Java 层双重执行严格大小写隔离校验；</li>
- *   <li>从数据库行还原既有 {@link CommandReceipt} 时复用与 {@code RecordJsonCodec} 一致的公开规范构造器反序列化路径，
- *       保持 {@code CodeHygieneArchitectureTest} 对业务层新建回执的 GUARD-05 守卫不被削弱。</li>
- * </ul>
+ * <p>V1 透明基线明文存储 {@code result_json}，保留主键并发防重、严格大小写隔离校验与公开构造器还原守卫。
  */
 public final class MyBatisCommandReceiptRelationalRepository implements CommandReceiptRelationalRepository {
-    static final String TABLE_NAME = "command_receipt";
-    static final String COL_RESULT = "result_enc";
     private static final Constructor<CommandReceipt> RECEIPT_CONSTRUCTOR = resolveReceiptConstructor();
 
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
 
+    public MyBatisCommandReceiptRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisCommandReceiptRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
+    }
+
+    /** 兼容既有双参构造签名（不再对 {@code result_json} 做列级加密）。 */
     public MyBatisCommandReceiptRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
     }
 
+    /** 兼容既有双参构造签名（不再对 {@code result_json} 做列级加密）。 */
     public MyBatisCommandReceiptRelationalRepository(
             SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -92,16 +90,15 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         String fingerprint = OperationsSqlErrors.requireNonBlank(receipt.fingerprint(), "fingerprint");
         String resultType = OperationsSqlErrors.requireNonBlank(receipt.resultType(), "resultType");
         String resultJson = Objects.requireNonNull(receipt.resultJson(), "resultJson");
-        String resultEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_RESULT, resultJson);
         if (tx.isInActiveWriteTransaction()) {
             return insertIfAbsentInSession(
                     tx.requireActiveWriteSession(),
-                    id, receipt, ownerId, command, fingerprint, resultType, resultEnc);
+                    id, receipt, ownerId, command, fingerprint, resultType, resultJson);
         }
         try {
             return Boolean.TRUE.equals(tx.writeTxTemplate().execute(status -> {
                 boolean inserted = insertIfAbsentInSession(
-                        tx.sqlSession(), id, receipt, ownerId, command, fingerprint, resultType, resultEnc);
+                        tx.sqlSession(), id, receipt, ownerId, command, fingerprint, resultType, resultJson);
                 if (!inserted) {
                     status.setRollbackOnly();
                 }
@@ -120,11 +117,10 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         String ownerId = OperationsSqlErrors.requireNonBlank(receipt.ownerId(), "ownerId");
         String resultType = OperationsSqlErrors.requireNonBlank(receipt.resultType(), "resultType");
         String resultJson = Objects.requireNonNull(receipt.resultJson(), "resultJson");
-        String resultEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_RESULT, resultJson);
         try {
             tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(CommandReceiptMapper.class)
-                        .updateOptimistic(id, ownerId, resultType, resultEnc, expectedVersion);
+                        .updateOptimistic(id, ownerId, resultType, resultJson, expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 return null;
             });
@@ -176,7 +172,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
             String command,
             String fingerprint,
             String resultType,
-            String resultEnc) {
+            String resultJson) {
         try {
             session.getMapper(CommandReceiptMapper.class).insertReceipt(
                     id,
@@ -185,7 +181,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
                     command,
                     fingerprint,
                     resultType,
-                    resultEnc,
+                    resultJson,
                     OperationsSqlErrors.toUtcDateTime(receipt.createdAt()));
             return true;
         } catch (RuntimeException ex) {
@@ -202,7 +198,8 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         }
         boolean hasMore = fetched.size() > pageSize;
         List<CommandReceiptRow> pageRows = hasMore ? fetched.subList(0, pageSize) : fetched;
-        List<CommandReceipt> items = pageRows.stream().map(this::toDomain).toList();
+        List<CommandReceipt> items = pageRows.stream().map(MyBatisCommandReceiptRelationalRepository::toDomain)
+                .toList();
         CommandReceipt last = items.get(items.size() - 1);
         return new OperationsKeysetPage<>(
                 items,
@@ -211,8 +208,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
                 hasMore);
     }
 
-    private CommandReceipt toDomain(CommandReceiptRow row) {
-        String resultJson = cryptoSupport.decryptField(TABLE_NAME, row.id(), COL_RESULT, row.resultEnc());
+    public static CommandReceipt toDomain(CommandReceiptRow row) {
         return rehydrateReceipt(
                 row.id(),
                 row.version(),
@@ -220,7 +216,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
                 row.command(),
                 row.fingerprint(),
                 row.resultType(),
-                resultJson,
+                row.resultJson(),
                 OperationsSqlErrors.fromUtcDateTime(row.createdAt()));
     }
 

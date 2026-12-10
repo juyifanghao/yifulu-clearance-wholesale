@@ -91,6 +91,14 @@ public final class PermissionCatalog {
     private PermissionCatalog() {
     }
 
+    public static Set<String> platformAll() {
+        return PLATFORM_ALL;
+    }
+
+    public static Set<String> merchantAll() {
+        return MERCHANT_ALL;
+    }
+
     public static Set<String> platformPreset(String code) {
         if (ROLE_ADMIN.equals(code)) {
             return PLATFORM_ALL;

@@ -13,21 +13,20 @@ import java.util.Optional;
 import org.mybatis.spring.SqlSessionTemplate;
 
 /**
- * 不可变审核快照记录表（{@code review_record}）极薄加密 DAO（直连 Spring {@link SqlSessionTemplate}）。
+ * 不可变审核快照记录表（{@code review_record}）极薄 DAO（直连 Spring {@link SqlSessionTemplate}）。
  *
- * <p>严格保留 {@code snapshot_enc} 的 {@code ("review_record", id, "snapshot_enc")} AES-256-GCM AAD
- * 加解密与 {@code PiiEncryptedColumn.REVIEW_SNAPSHOT} 在线密钥轮换能力；零版本校验、零行锁。
+ * <p>V1 透明基线明文存储 {@code snapshot_json}；零版本校验、零行锁。
  */
 public final class ReviewRecordDao implements ReviewRecordStore {
-    static final String TABLE_NAME = "review_record";
-    static final String COL_SNAPSHOT = "snapshot_enc";
-
     private final SqlSessionTemplate sqlSession;
-    private final FieldCryptoSupport cryptoSupport;
 
-    public ReviewRecordDao(SqlSessionTemplate sqlSession, FieldCryptoSupport cryptoSupport) {
+    public ReviewRecordDao(SqlSessionTemplate sqlSession) {
         this.sqlSession = Objects.requireNonNull(sqlSession, "sqlSession");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+    }
+
+    /** 兼容既有双参构造签名（不再对 {@code snapshot_json} 做列级加密）。 */
+    public ReviewRecordDao(SqlSessionTemplate sqlSession, FieldCryptoSupport cryptoSupport) {
+        this(sqlSession);
     }
 
     @Override
@@ -40,7 +39,6 @@ public final class ReviewRecordDao implements ReviewRecordStore {
         String targetId = OperationsSqlErrors.requireNonBlank(reviewRecord.targetId(), "targetId");
         String decision = OperationsSqlErrors.requireNonBlank(reviewRecord.decision(), "decision");
         String snapshotJson = Objects.requireNonNull(reviewRecord.snapshotJson(), "snapshotJson");
-        String snapshotEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_SNAPSHOT, snapshotJson);
         try {
             sqlSession.getMapper(ReviewRecordMapper.class).insertReviewRecord(
                     id,
@@ -52,7 +50,7 @@ public final class ReviewRecordDao implements ReviewRecordStore {
                     reviewRecord.targetVersion(),
                     decision,
                     OperationsSqlErrors.safeEmpty(reviewRecord.reason()),
-                    snapshotEnc,
+                    snapshotJson,
                     OperationsSqlErrors.toUtcDateTime(reviewRecord.reviewedAt()));
         } catch (RuntimeException ex) {
             throw OperationsSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, List.of());
@@ -102,7 +100,7 @@ public final class ReviewRecordDao implements ReviewRecordStore {
         }
         boolean hasMore = fetched.size() > pageSize;
         List<ReviewRecord> items = (hasMore ? fetched.subList(0, pageSize) : fetched).stream()
-                .map(this::toDomain)
+                .map(ReviewRecordDao::toDomain)
                 .toList();
         ReviewRecord last = items.get(items.size() - 1);
         return new OperationsKeysetPage<>(
@@ -112,8 +110,7 @@ public final class ReviewRecordDao implements ReviewRecordStore {
                 hasMore);
     }
 
-    private ReviewRecord toDomain(ReviewRecordRow row) {
-        String snapshotJson = cryptoSupport.decryptField(TABLE_NAME, row.id(), COL_SNAPSHOT, row.snapshotEnc());
+    public static ReviewRecord toDomain(ReviewRecordRow row) {
         return new ReviewRecord(
                 row.id(),
                 row.version(),
@@ -124,7 +121,7 @@ public final class ReviewRecordDao implements ReviewRecordStore {
                 row.targetVersion(),
                 row.decision(),
                 row.reason(),
-                snapshotJson,
+                row.snapshotJson(),
                 OperationsSqlErrors.fromUtcDateTime(row.reviewedAt()));
     }
 }

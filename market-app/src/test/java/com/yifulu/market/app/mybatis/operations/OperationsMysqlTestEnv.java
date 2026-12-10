@@ -141,25 +141,22 @@ public final class OperationsMysqlTestEnv {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO user_account (
-                            id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at
-                        ) VALUES (?, 0, ?, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
+                            id, version, login, password_hash, enabled, created_at, updated_at
+                        ) VALUES (?, 0, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
                         """)) {
             for (int idx = 1; idx <= count; idx++) {
                 String uid = String.format(Locale.ROOT, "u_ops_%03d", idx);
-                var enc = crypto.encryptWithBlindIndex(
-                        "user_account", uid, "login_enc", BlindIndexScope.LOGIN, "ops_user_" + idx + "@yifulu.cn");
                 ps.setString(1, uid);
-                ps.setString(2, enc.ciphertext());
-                ps.setString(3, enc.blindIndex());
+                ps.setString(2, "ops_user_" + idx + "@yifulu.cn");
+                ps.setObject(3, utcNow);
                 ps.setObject(4, utcNow);
-                ps.setObject(5, utcNow);
                 ps.addBatch();
             }
             ps.executeBatch();
         }
     }
 
-    /** 对本切片覆盖的 9 张表执行 {@code ANALYZE TABLE} 更新统计信息。 */
+    /** 对本切片覆盖的 8 张表执行 {@code ANALYZE TABLE} 更新统计信息。 */
     public static void analyzeOperationsTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
                 "evidence",
@@ -167,7 +164,6 @@ public final class OperationsMysqlTestEnv {
                 "reconciliation",
                 "reconciliation_mismatch",
                 "command_receipt",
-                "outbox_event",
                 "inbox_entry",
                 "audit_log",
                 "scheduler_lease");

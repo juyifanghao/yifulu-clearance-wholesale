@@ -22,7 +22,7 @@ public record WechatShippingSyncRow(
         LocalDateTime nextAttemptAt,
         LocalDateTime syncedAt,
         LocalDateTime updatedAt,
-        String payerOpenIdEnc,
+        String payerOpenId,
         boolean reportedSplitDelivery,
         Integer lastUploadAllDelivered,
         boolean finalReportOnly) {}

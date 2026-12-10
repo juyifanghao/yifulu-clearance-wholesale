@@ -9,9 +9,9 @@ public record PaymentVoucherRow(
         String ownerId,
         String merchantId,
         String paymentId,
-        String payerNoteEnc,
+        String evidenceIdsJson,
+        String payerNote,
         String state,
         String reviewedBy,
-        String bankReferenceEnc,
-        String bankReferenceBidx,
+        String bankReference,
         LocalDateTime submittedAt) {}

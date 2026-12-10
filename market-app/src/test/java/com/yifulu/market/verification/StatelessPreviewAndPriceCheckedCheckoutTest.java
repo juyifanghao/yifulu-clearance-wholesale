@@ -25,7 +25,7 @@ import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -85,7 +85,6 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
 
             long quotesBefore = f.count(CheckoutQuote.class);
             long receiptsBefore = f.count(CommandReceipt.class);
-            long outboxBefore = f.count(OutboxEvent.class);
             long inboxBefore = mem.allInboxEntries().size();
             long auditBefore = mem.allAuditEntries().size();
             long ordersBefore = f.count(TradeOrder.class);
@@ -139,8 +138,6 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             assertEquals(0L, f.count(CheckoutQuote.class), "checkout.preview must persist 0 CheckoutQuote records");
             assertEquals(receiptsBefore, f.count(CommandReceipt.class),
                     "checkout.preview must persist 0 CommandReceipt records");
-            assertEquals(outboxBefore, f.count(OutboxEvent.class),
-                    "checkout.preview must emit 0 OutboxEvent records");
             assertEquals(inboxBefore, mem.allInboxEntries().size(),
                     "checkout.preview must trigger 0 merchant or buyer inbox notifications");
             assertEquals(auditBefore, mem.allAuditEntries().size(),
@@ -182,7 +179,7 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
             assertEquals(ListingState.PUBLISHED.name(), publishedUp.state());
 
             long receiptsBefore = f.count(CommandReceipt.class);
-            long outboxBefore = f.count(OutboxEvent.class);
+            long inboxBefore = f.count(InboxEntry.class);
             InventoryItem stockBefore = f.get(InventoryItem.class, offer.stockId());
             assertEquals(20, stockBefore.onHand());
             assertEquals(0, stockBefore.reserved());
@@ -210,8 +207,8 @@ class StatelessPreviewAndPriceCheckedCheckoutTest {
                     "PRICE_CHANGED must deduct 0 stock and keep InventoryItem unchanged");
             assertEquals(receiptsBefore, f.count(CommandReceipt.class),
                     "Rejected PRICE_CHANGED must persist 0 CommandReceipt");
-            assertEquals(outboxBefore, f.count(OutboxEvent.class),
-                    "Rejected PRICE_CHANGED must emit 0 OutboxEvent");
+            assertEquals(inboxBefore, f.count(InboxEntry.class),
+                    "Rejected PRICE_CHANGED must emit 0 InboxEntry");
 
             // Step 4: Seller reprices downward (1200 -> 900) and publishes (new total = 3000) -> stale higher expectedTotalCents=3900 also rejected
             WholesaleOffer repricedDown = f.listings.reprice(SELLER, f.key(), new Commands.Reprice(

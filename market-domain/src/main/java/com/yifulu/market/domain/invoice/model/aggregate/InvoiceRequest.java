@@ -168,6 +168,11 @@ public record InvoiceRequest(
     }
 
     public InvoiceRequest issue(String number, String fileId, String financeUserId, Instant now) {
+        return issue(number, fileId, null, financeUserId, now);
+    }
+
+    public InvoiceRequest issue(
+            String number, String fileId, String fileSha256, String financeUserId, Instant now) {
         require(stateEnum().isRequested(), InvoiceErrorCode.INVOICE_NOT_REQUESTED);
         Checks.text(number, "INVOICE_NO", 80);
         Checks.text(fileId, "INVOICE_EVIDENCE", 80);
@@ -179,8 +184,8 @@ public record InvoiceRequest(
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 InvoiceRequestState.ISSUED.name(), number.strip(), fileId.strip(), financeUserId, now, "",
                 redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
-                recordDocument(new TaxInvoiceDocument(number.strip(), number.strip(), fileId.strip(), amountCents,
-                        financeUserId, now, null, null)),
+                recordDocument(new TaxInvoiceDocument(number.strip(), number.strip(), fileId.strip(), fileSha256,
+                        amountCents, financeUserId, now, null, null)),
                 tracksDocumentsFromCreation);
     }
 
@@ -241,6 +246,11 @@ public record InvoiceRequest(
 
     public InvoiceRequest markRedFlushed(String redNo, String redFileId, Long actualRedAmountCents,
             String financeUserId, Instant now) {
+        return markRedFlushed(redNo, redFileId, null, actualRedAmountCents, financeUserId, now);
+    }
+
+    public InvoiceRequest markRedFlushed(String redNo, String redFileId, String redFileSha256,
+            Long actualRedAmountCents, String financeUserId, Instant now) {
         boolean confirming = requiresRedAmountVerification();
         require(stateEnum().isRedFlushRequired() || confirming, InvoiceErrorCode.INVOICE_NOT_RED_FLUSH_REQUIRED);
         Checks.text(redNo, "RED_FLUSH_INVOICE_NO", 80);
@@ -249,12 +259,21 @@ public record InvoiceRequest(
         if (!normalizedFile.isEmpty()) {
             Checks.text(normalizedFile, "RED_FLUSH_EVIDENCE", 80);
         }
+        String effectiveSha256 = redFileSha256;
         if (confirming) {
             require(redFlushInvoiceNo.equals(redNo.strip())
                     && (normalizedFile.isEmpty() || redFlushEvidenceId.equals(normalizedFile)),
                     InvoiceErrorCode.RED_FLUSH_DOCUMENT_MISMATCH);
             require(actualRedAmountCents != null, InvoiceErrorCode.RED_FLUSH_AMOUNT_VERIFICATION_REQUIRED);
             normalizedFile = redFlushEvidenceId;
+            if (effectiveSha256 == null || effectiveSha256.isBlank()) {
+                effectiveSha256 = history.stream()
+                        .filter(doc -> doc.number().equals(redNo.strip()) && doc.blueInvoiceNo().equals(invoiceNo))
+                        .map(TaxInvoiceDocument::fileSha256)
+                        .filter(v -> v != null && !v.isBlank())
+                        .findFirst()
+                        .orElse(null);
+            }
         }
         require(actualRedAmountCents == null || actualRedAmountCents == amountCents,
                 InvoiceErrorCode.RED_FLUSH_AMOUNT_MISMATCH);
@@ -263,8 +282,8 @@ public record InvoiceRequest(
         InvoiceRequestState nextState = actualRedAmountCents == null
                 ? InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION
                 : InvoiceRequestState.RED_FLUSHED;
-        var document = new TaxInvoiceDocument(redNo.strip(), invoiceNo, normalizedFile, actualRedAmountCents,
-                registeredBy, registeredAt, actualRedAmountCents == null ? null : financeUserId,
+        var document = new TaxInvoiceDocument(redNo.strip(), invoiceNo, normalizedFile, effectiveSha256,
+                actualRedAmountCents, registeredBy, registeredAt, actualRedAmountCents == null ? null : financeUserId,
                 actualRedAmountCents == null ? null : now);
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,

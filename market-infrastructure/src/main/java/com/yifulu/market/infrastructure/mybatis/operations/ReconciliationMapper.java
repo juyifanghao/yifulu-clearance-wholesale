@@ -6,10 +6,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-/**
- * 资金流水对账报告主表（{@code reconciliation}）与差异明细子表（{@code reconciliation_mismatch}）
- * 原生受控 MyBatis Mapper。
- */
+/** 资金流水对账报告表（{@code reconciliation}）原生受控 MyBatis Mapper。 */
 public interface ReconciliationMapper {
 
     /** 按主键点查对账报告主记录（命中 PRIMARY）。 */
@@ -24,10 +21,10 @@ public interface ReconciliationMapper {
                    period_start,
                    period_end,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    compared_payments,
                    compared_refunds,
+                   mismatches_json,
                    status
             FROM reconciliation
             WHERE id = #{id}
@@ -46,10 +43,10 @@ public interface ReconciliationMapper {
                    period_start,
                    period_end,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    compared_payments,
                    compared_refunds,
+                   mismatches_json,
                    status
             FROM reconciliation
             WHERE id = #{id}
@@ -71,10 +68,10 @@ public interface ReconciliationMapper {
                    period_start,
                    period_end,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    compared_payments,
                    compared_refunds,
+                   mismatches_json,
                    status
             FROM reconciliation
             WHERE status = #{status}
@@ -97,10 +94,10 @@ public interface ReconciliationMapper {
                    period_start,
                    period_end,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    compared_payments,
                    compared_refunds,
+                   mismatches_json,
                    status
             FROM reconciliation
             WHERE status = #{status}
@@ -127,10 +124,10 @@ public interface ReconciliationMapper {
                    period_start,
                    period_end,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    compared_payments,
                    compared_refunds,
+                   mismatches_json,
                    status
             FROM reconciliation
             WHERE merchant_id = #{merchantId}
@@ -153,10 +150,10 @@ public interface ReconciliationMapper {
                    period_start,
                    period_end,
                    channel,
-                   payee_ref_enc,
-                   payee_ref_bidx,
+                   payee_ref,
                    compared_payments,
                    compared_refunds,
+                   mismatches_json,
                    status
             FROM reconciliation
             WHERE merchant_id = #{merchantId}
@@ -171,36 +168,7 @@ public interface ReconciliationMapper {
             @Param("cursorId") String cursorId,
             @Param("limit") int limit);
 
-    /** 无锁快照读取单份对账报告的差异明细（按 seq_no 升序还原，命中 uk_reconciliation_mismatch_seq）。 */
-    @Select("""
-            SELECT reconciliation_id,
-                   seq_no,
-                   detail_enc
-            FROM reconciliation_mismatch
-            WHERE reconciliation_id = #{reconciliationId}
-            ORDER BY seq_no ASC
-            """)
-    List<ReconciliationMismatchRow> selectMismatchesByReconciliationId(
-            @Param("reconciliationId") String reconciliationId);
-
-    /** 批量加载多份对账报告的差异明细以消除 N+1（命中 uk_reconciliation_mismatch_seq）。 */
-    @Select("""
-            <script>
-            SELECT reconciliation_id,
-                   seq_no,
-                   detail_enc
-            FROM reconciliation_mismatch
-            WHERE reconciliation_id IN
-            <foreach collection="reconciliationIds" item="rid" open="(" separator="," close=")">
-                #{rid}
-            </foreach>
-            ORDER BY reconciliation_id ASC, seq_no ASC
-            </script>
-            """)
-    List<ReconciliationMismatchRow> selectMismatchesByReconciliationIds(
-            @Param("reconciliationIds") List<String> reconciliationIds);
-
-    /** 写入对账报告主表记录。 */
+    /** 写入对账报告记录（差异明细以 mismatches_json 单表原子落库）。 */
     @Insert("""
             INSERT INTO reconciliation (
                 id,
@@ -213,10 +181,10 @@ public interface ReconciliationMapper {
                 period_start,
                 period_end,
                 channel,
-                payee_ref_enc,
-                payee_ref_bidx,
+                payee_ref,
                 compared_payments,
                 compared_refunds,
+                mismatches_json,
                 status
             ) VALUES (
                 #{id},
@@ -229,10 +197,10 @@ public interface ReconciliationMapper {
                 #{periodStart},
                 #{periodEnd},
                 #{channel},
-                #{payeeRefEnc},
-                #{payeeRefBidx},
+                #{payeeRef},
                 #{comparedPayments},
                 #{comparedRefunds},
+                #{mismatchesJson},
                 #{status}
             )
             """)
@@ -247,26 +215,9 @@ public interface ReconciliationMapper {
             @Param("periodStart") LocalDateTime periodStart,
             @Param("periodEnd") LocalDateTime periodEnd,
             @Param("channel") String channel,
-            @Param("payeeRefEnc") String payeeRefEnc,
-            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("payeeRef") String payeeRef,
             @Param("comparedPayments") int comparedPayments,
             @Param("comparedRefunds") int comparedRefunds,
+            @Param("mismatchesJson") String mismatchesJson,
             @Param("status") String status);
-
-    /** 写入单条对账差异明细记录。 */
-    @Insert("""
-            INSERT INTO reconciliation_mismatch (
-                reconciliation_id,
-                seq_no,
-                detail_enc
-            ) VALUES (
-                #{reconciliationId},
-                #{seqNo},
-                #{detailEnc}
-            )
-            """)
-    int insertMismatch(
-            @Param("reconciliationId") String reconciliationId,
-            @Param("seqNo") int seqNo,
-            @Param("detailEnc") String detailEnc);
 }

@@ -13,5 +13,5 @@ public record ReviewRecordRow(
         long targetVersion,
         String decision,
         String reason,
-        String snapshotEnc,
+        String snapshotJson,
         LocalDateTime reviewedAt) {}

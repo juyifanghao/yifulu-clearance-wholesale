@@ -202,18 +202,6 @@ function useRbacTypedCommand<N extends CommandName, TData = unknown>(
   });
 }
 
-export const useCreateRoleMutation = (
-  userId: string | null | undefined,
-  scopeOptions: { isPlatform: boolean; merchantId?: string },
-  options?: PlatformMutationCallbacks<unknown, CommandPayloads["role.create"]>,
-) => useRbacTypedCommand(userId, "role.create", scopeOptions, options);
-
-export const useUpdateRoleMutation = (
-  userId: string | null | undefined,
-  scopeOptions: { isPlatform: boolean; merchantId?: string },
-  options?: PlatformMutationCallbacks<unknown, CommandPayloads["role.update"]>,
-) => useRbacTypedCommand(userId, "role.update", scopeOptions, options);
-
 export const useRoleBindingMutation = (
   userId: string | null | undefined,
   scopeOptions: { isPlatform: boolean; merchantId?: string },

@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.CategoryMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.ClearanceLotMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapper;
-import com.yifulu.market.infrastructure.mybatis.catalog.mapper.ListingMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.MixedBatchPolicyMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.StockReservationMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper;
@@ -66,8 +65,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, result.migrationsExecuted, "Flyway V1-V5 必须完整执行 5 个迁移脚本");
-                assertEquals("5", result.targetSchemaVersion, "目标数据库版本必须为 5");
+                assertEquals(1, result.migrationsExecuted, "Flyway V1 透明基线必须完整执行");
+                assertEquals("1", result.targetSchemaVersion, "目标数据库版本必须为 1");
                 return new CatalogInventoryMysqlFixture(admin, dbName, pool);
             } catch (RuntimeException ex) {
                 pool.close();
@@ -98,7 +97,6 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
             seedCategories(conn, now);
             seedMixedPoliciesAndInventory(conn, now);
             seedClearanceLotsAndWholesaleOffers(conn, now);
-            seedListings(conn, now);
             seedReservations(conn, now);
             conn.commit();
         }
@@ -128,7 +126,6 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
     public static Map<String, Object> buildExplainSampleParameters(SeedAnchor anchor) {
         Map<String, Object> params = new LinkedHashMap<>();
         putCategoryParams(params, anchor);
-        putListingParams(params, anchor);
         putClearanceLotParams(params, anchor);
         putMixedPolicyParams(params, anchor);
         putWholesaleOfferParams(params, anchor);
@@ -153,25 +150,24 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
     private void seedUsersMerchantsSuppliers(Connection conn, LocalDateTime now) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 """
-                        INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at)
-                        VALUES (?, 0, ?, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
+                        INSERT INTO user_account (id, version, login, password_hash, enabled, created_at, updated_at)
+                        VALUES (?, 0, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
                         """)) {
             for (int i = 1; i <= 30; i++) {
                 String uid = String.format(Locale.ROOT, "u_%03d", i);
                 ps.setString(1, uid);
-                ps.setString(2, "enc:login:" + uid);
-                ps.setString(3, String.format(Locale.ROOT, "%064x", i));
+                ps.setString(2, "user_" + uid);
+                ps.setObject(3, now);
                 ps.setObject(4, now);
-                ps.setObject(5, now);
                 ps.addBatch();
             }
             ps.executeBatch();
         }
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO merchant (
-                    id, version, owner_id, legal_name_enc, qualification_ref_enc, state,
+                    id, version, owner_id, legal_name, qualification_ref, categories_json, state,
                     reason, seller_type, created_at, updated_at
-                ) VALUES (?, 0, ?, ?, ?, ?, '', ?, ?, ?)
+                ) VALUES (?, 0, ?, ?, ?, '["CAT_001"]', ?, '', ?, ?, ?)
                 """)) {
             for (int i = 1; i <= 25; i++) {
                 String mid = String.format(Locale.ROOT, "m_%03d", i);
@@ -180,8 +176,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
                 String sellerType = i == 1 ? "SELF_OPERATED" : (i % 2 == 0 ? "FACTORY" : "MERCHANT");
                 ps.setString(1, mid);
                 ps.setString(2, ownerId);
-                ps.setString(3, "enc:legal:" + mid);
-                ps.setString(4, "enc:qual:" + mid);
+                ps.setString(3, "主体-" + mid);
+                ps.setString(4, "QUAL-" + mid);
                 ps.setString(5, state);
                 ps.setString(6, sellerType);
                 ps.setObject(7, now);
@@ -211,12 +207,9 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
     private void seedCategories(Connection conn, LocalDateTime now) throws SQLException {
         // 混合启用(10%)与停用(90%)类目，确保 ix_category_enabled_sort(enabled, sort_order, code) 具备真实选择性。
         try (PreparedStatement catPs = conn.prepareStatement("""
-                INSERT INTO category (code, version, name, parent_code, sort_order, enabled, updated_at)
-                VALUES (?, 0, ?, '', ?, ?, ?)
-                """);
-                PreparedStatement scenePs = conn.prepareStatement("""
-                        INSERT INTO category_scene (category_code, scene) VALUES (?, ?)
-                        """)) {
+                INSERT INTO category (code, version, name, parent_code, scenes_json, sort_order, enabled, updated_at)
+                VALUES (?, 0, ?, '', '["CLEARANCE","WHOLESALE"]', ?, ?, ?)
+                """)) {
             for (int i = 1; i <= 120; i++) {
                 String code = String.format(Locale.ROOT, "CAT_%03d", i);
                 int enabled = i <= 12 ? 1 : 0;
@@ -226,16 +219,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
                 catPs.setInt(4, enabled);
                 catPs.setObject(5, now);
                 catPs.addBatch();
-
-                scenePs.setString(1, code);
-                scenePs.setString(2, "CLEARANCE");
-                scenePs.addBatch();
-                scenePs.setString(1, code);
-                scenePs.setString(2, "WHOLESALE");
-                scenePs.addBatch();
             }
             catPs.executeBatch();
-            scenePs.executeBatch();
         }
     }
 
@@ -295,167 +280,101 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
 
     private void seedClearanceLotsAndWholesaleOffers(Connection conn, LocalDateTime now) throws SQLException {
         LocalDateTime expires = now.plusDays(30);
+        String[] states = {"PUBLISHED", "PENDING_REVIEW", "REJECTED", "SUSPENDED"};
         try (PreparedStatement lotPs = conn.prepareStatement("""
                 INSERT INTO clearance_lot (
-                    id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+                    id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
                     negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
                     disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-                    disclosure_policy_version, disclosure_ownership_declaration, supports_ship,
+                    disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                     supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
-                    supplier_id, supplier_sku_code, supplier_cost_cents, created_at, updated_at
+                    supplier_id, supplier_sku_code, supplier_cost_cents, state, review_reason, published_at,
+                    created_at, updated_at
                 ) VALUES (
-                    ?, 0, ?, ?, ?, 'PIECE', 18000, 1, 'USED_EQUIPMENT', '轻微划痕', 2024,
+                    ?, 0, ?, ?, ?, ?, 'PIECE', 18000, 1, 'USED_EQUIPMENT', '轻微划痕', 2024,
                     '浙江宁波北仑仓', '付款后48小时内发货', '清仓商品不退不换', 'v2026.1',
-                    '商家承诺权属清晰', 1, 1, 1500, ?, 'COMPANY_WAREHOUSE', NULL, '', NULL, ?, ?
+                    '商家承诺权属清晰', '["oss://public/lot/1.jpg"]', 1, 1, 1500, ?, 'COMPANY_WAREHOUSE', NULL, '', NULL,
+                    ?, '', ?, ?, ?
                 )
                 """);
                 PreparedStatement assetPs = conn.prepareStatement(
                         """
-                                INSERT INTO clearance_lot_asset (lot_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit)
-                                VALUES (?, 1, ?, ?, ?, 10, '台')
-                                """);
-                PreparedStatement imgPs = conn.prepareStatement("""
-                        INSERT INTO clearance_lot_image (lot_id, seq_no, image_ref) VALUES (?, 1, ?)
-                        """)) {
+                                INSERT INTO clearance_lot_asset (lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit)
+                                VALUES (?, ?, 1, ?, ?, ?, 10, '台')
+                                """)) {
             for (int i = 1; i <= 150; i++) {
                 String lotId = String.format(Locale.ROOT, "lot_%03d", i);
                 String mid = String.format(Locale.ROOT, "m_%03d", ((i - 1) % 25) + 1);
                 String cat = String.format(Locale.ROOT, "CAT_%03d", ((i - 1) % 12) + 1);
+                String state = states[(i - 1) % states.length];
+                LocalDateTime pubTs = "PUBLISHED".equals(state) ? now.minusMinutes(i) : null;
                 lotPs.setString(1, lotId);
                 lotPs.setString(2, mid);
-                lotPs.setString(3, "种子清仓批次-" + i);
-                lotPs.setString(4, cat);
-                lotPs.setObject(5, expires);
-                lotPs.setObject(6, now);
-                lotPs.setObject(7, now);
+                lotPs.setString(3, String.format(Locale.ROOT, "inv_lot_%03d", i));
+                lotPs.setString(4, "种子清仓批次-" + i);
+                lotPs.setString(5, cat);
+                lotPs.setObject(6, expires);
+                lotPs.setString(7, state);
+                lotPs.setObject(8, pubTs);
+                lotPs.setObject(9, now);
+                lotPs.setObject(10, now);
                 lotPs.addBatch();
 
                 String assetRef = "AST-" + i;
                 assetPs.setString(1, lotId);
-                assetPs.setString(2, assetRef);
+                assetPs.setString(2, mid);
                 assetPs.setString(3, assetRef);
-                assetPs.setString(4, "清仓设备-" + i);
+                assetPs.setString(4, assetRef);
+                assetPs.setString(5, "清仓设备-" + i);
                 assetPs.addBatch();
-
-                imgPs.setString(1, lotId);
-                imgPs.setString(2, "oss://public/lot/" + lotId + "/1.jpg");
-                imgPs.addBatch();
             }
             lotPs.executeBatch();
             assetPs.executeBatch();
-            imgPs.executeBatch();
         }
         seedWholesaleOffers(conn, now);
     }
 
     private void seedWholesaleOffers(Connection conn, LocalDateTime now) throws SQLException {
+        String[] states = {"PUBLISHED", "PENDING_REVIEW", "REJECTED", "SUSPENDED"};
         try (PreparedStatement offerPs = conn.prepareStatement("""
                 INSERT INTO wholesale_offer (
-                    id, version, merchant_id, spu_id, sku_code, title, category_code, unit,
-                    min_order_qty, purchase_step, mixed_group_id, supports_ship, supports_pickup,
+                    id, version, merchant_id, stock_id, spu_id, sku_code, sku_code_norm, title, category_code, unit,
+                    min_order_qty, purchase_step, min_price_cents, tiers_json, images_json, specs_json,
+                    mixed_group_id, supports_ship, supports_pickup,
                     delivery_fee_cents, description, fulfillment_mode, supplier_id,
-                    supplier_sku_code, supplier_cost_cents, created_at, updated_at
+                    supplier_sku_code, supplier_cost_cents, state, review_reason, published_at,
+                    created_at, updated_at
                 ) VALUES (
-                    ?, 0, ?, ?, ?, ?, ?, '箱', 5, 5, ?, 1, 0, 800, '标准批发规格',
-                    'COMPANY_WAREHOUSE', NULL, '', NULL, ?, ?
+                    ?, 0, ?, ?, ?, ?, ?, ?, ?, '箱', 5, 5, 3900,
+                    '[{"threshold":1,"unitPriceCents":4500},{"threshold":20,"unitPriceCents":3900}]',
+                    '["oss://public/offer/1.jpg"]', '{"材质":"304不锈钢"}',
+                    ?, 1, 0, 800, '标准批发规格', 'COMPANY_WAREHOUSE', NULL, '', NULL, ?, '', ?, ?, ?
                 )
-                """);
-                PreparedStatement tierPs = conn.prepareStatement("""
-                        INSERT INTO wholesale_offer_tier (offer_id, threshold, unit_price_cents) VALUES (?, ?, ?)
-                        """);
-                PreparedStatement imgPs = conn.prepareStatement("""
-                        INSERT INTO wholesale_offer_image (offer_id, seq_no, image_ref) VALUES (?, 1, ?)
-                        """);
-                PreparedStatement specPs = conn.prepareStatement("""
-                        INSERT INTO wholesale_offer_spec (offer_id, spec_key, spec_value) VALUES (?, '材质', '304不锈钢')
-                        """)) {
+                """)) {
             for (int i = 1; i <= 150; i++) {
                 String offerId = String.format(Locale.ROOT, "offer_%03d", i);
                 String mid = String.format(Locale.ROOT, "m_%03d", ((i - 1) % 25) + 1);
                 String spuId = String.format(Locale.ROOT, "SPU_%03d", ((i - 1) % 30) + 1);
                 String cat = String.format(Locale.ROOT, "CAT_%03d", ((i - 1) % 12) + 1);
                 String mpId = i <= 60 ? String.format(Locale.ROOT, "mp_%03d", i) : null;
-                offerPs.setString(1, offerId);
-                offerPs.setString(2, mid);
-                offerPs.setString(3, spuId);
-                offerPs.setString(4, "SKU-" + i);
-                offerPs.setString(5, "种子批发商品-" + i);
-                offerPs.setString(6, cat);
-                offerPs.setString(7, mpId);
-                offerPs.setObject(8, now);
-                offerPs.setObject(9, now);
-                offerPs.addBatch();
-
-                tierPs.setString(1, offerId);
-                tierPs.setInt(2, 1);
-                tierPs.setLong(3, 4500L);
-                tierPs.addBatch();
-                tierPs.setString(1, offerId);
-                tierPs.setInt(2, 20);
-                tierPs.setLong(3, 3900L);
-                tierPs.addBatch();
-
-                imgPs.setString(1, offerId);
-                imgPs.setString(2, "oss://public/offer/" + offerId + "/1.jpg");
-                imgPs.addBatch();
-
-                specPs.setString(1, offerId);
-                specPs.addBatch();
-            }
-            offerPs.executeBatch();
-            tierPs.executeBatch();
-            imgPs.executeBatch();
-            specPs.executeBatch();
-        }
-    }
-
-    private void seedListings(Connection conn, LocalDateTime now) throws SQLException {
-        String[] states = {"PUBLISHED", "PENDING_REVIEW", "REJECTED", "SUSPENDED"};
-        try (PreparedStatement ps = conn.prepareStatement("""
-                INSERT INTO listing (
-                    id, version, merchant_id, scene, target_id, stock_id, spu_id,
-                    category_code, title, min_price_cents, content_version, state,
-                    review_reason, published_at, created_at, updated_at
-                ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '', ?, ?, ?)
-                """)) {
-            for (int i = 1; i <= 150; i++) {
-                String mid = String.format(Locale.ROOT, "m_%03d", ((i - 1) % 25) + 1);
-                String cat = String.format(Locale.ROOT, "CAT_%03d", ((i - 1) % 12) + 1);
                 String state = states[(i - 1) % states.length];
                 LocalDateTime pubTs = "PUBLISHED".equals(state) ? now.minusMinutes(i) : null;
-                LocalDateTime updTs = now.minusMinutes(i);
-
-                ps.setString(1, String.format(Locale.ROOT, "lst_lot_%03d", i));
-                ps.setString(2, mid);
-                ps.setString(3, "CLEARANCE");
-                ps.setString(4, String.format(Locale.ROOT, "lot_%03d", i));
-                ps.setString(5, String.format(Locale.ROOT, "inv_lot_%03d", i));
-                ps.setString(6, "");
-                ps.setString(7, cat);
-                ps.setString(8, "种子清仓挂牌-" + i);
-                ps.setLong(9, 18_000L + i * 100L);
-                ps.setString(10, state);
-                ps.setObject(11, pubTs);
-                ps.setObject(12, updTs);
-                ps.setObject(13, updTs);
-                ps.addBatch();
-
-                ps.setString(1, String.format(Locale.ROOT, "lst_ws_%03d", i));
-                ps.setString(2, mid);
-                ps.setString(3, "WHOLESALE");
-                ps.setString(4, String.format(Locale.ROOT, "offer_%03d", i));
-                ps.setString(5, String.format(Locale.ROOT, "inv_ws_%03d", i));
-                ps.setString(6, String.format(Locale.ROOT, "SPU_%03d", ((i - 1) % 30) + 1));
-                ps.setString(7, cat);
-                ps.setString(8, "种子批发挂牌-" + i);
-                ps.setLong(9, 3_900L + i * 50L);
-                ps.setString(10, state);
-                ps.setObject(11, pubTs);
-                ps.setObject(12, updTs);
-                ps.setObject(13, updTs);
-                ps.addBatch();
+                offerPs.setString(1, offerId);
+                offerPs.setString(2, mid);
+                offerPs.setString(3, String.format(Locale.ROOT, "inv_ws_%03d", i));
+                offerPs.setString(4, spuId);
+                offerPs.setString(5, "SKU-" + i);
+                offerPs.setString(6, "SKU-" + i);
+                offerPs.setString(7, "种子批发商品-" + i);
+                offerPs.setString(8, cat);
+                offerPs.setString(9, mpId);
+                offerPs.setString(10, state);
+                offerPs.setObject(11, pubTs);
+                offerPs.setObject(12, now);
+                offerPs.setObject(13, now);
+                offerPs.addBatch();
             }
-            ps.executeBatch();
+            offerPs.executeBatch();
         }
     }
 
@@ -509,11 +428,11 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
     private void analyzeCatalogInventoryTables() throws SQLException {
         List<String> tables = List.of(
                 "user_account", "merchant", "supplier",
-                "category", "category_scene",
-                "inventory_item", "listing",
-                "clearance_lot", "clearance_lot_asset", "clearance_lot_image",
+                "category",
+                "inventory_item",
+                "clearance_lot", "clearance_lot_asset",
                 "mixed_batch_policy",
-                "wholesale_offer", "wholesale_offer_tier", "wholesale_offer_image", "wholesale_offer_spec",
+                "wholesale_offer",
                 "stock_reservation", "stock_reservation_line");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {
@@ -526,74 +445,14 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         String prefix = CategoryMapper.class.getName() + ".";
         params.put(prefix + "selectByCode", Map.of("code", anchor.categoryCode()));
         params.put(prefix + "selectEnabled", Map.of());
-        params.put(prefix + "selectScenesByCategoryCode", Map.of("categoryCode", anchor.categoryCode()));
-        params.put(prefix + "selectScenesByCategoryCodes", Map.of("categoryCodes", List.of("CAT_001", "CAT_002")));
         params.put(prefix + "updateCategoryOptimistic", Map.of(
                 "code", anchor.categoryCode(),
                 "name", "更新名称",
                 "parentCode", "",
+                "scenesJson", "[\"CLEARANCE\",\"WHOLESALE\"]",
                 "sortOrder", 10,
                 "enabled", 1,
                 "expectedVersion", 0L));
-        params.put(prefix + "deleteScenesByCategoryCode", Map.of("categoryCode", anchor.categoryCode()));
-    }
-
-    private static void putListingParams(Map<String, Object> params, SeedAnchor anchor) {
-        String prefix = ListingMapper.class.getName() + ".";
-        params.put(prefix + "selectById", Map.of("id", anchor.listingId()));
-        params.put(prefix + "selectByIdForUpdate", Map.of("id", anchor.listingId()));
-        var projectionParams = new LinkedHashMap<String, Object>();
-        projectionParams.put("id", anchor.listingId());
-        projectionParams.put("stockId", anchor.inventoryLotId());
-        projectionParams.put("spuId", "SPU_001");
-        projectionParams.put("categoryCode", anchor.categoryCode());
-        projectionParams.put("title", "更新标题");
-        projectionParams.put("minPriceCents", 3900L);
-        projectionParams.put("contentVersion", 1L);
-        projectionParams.put("state", "PUBLISHED");
-        projectionParams.put("reviewReason", "ok");
-        projectionParams.put("publishedAt", anchor.now());
-        projectionParams.put("version", 1L);
-        params.put(prefix + "updateListingProjectionById", projectionParams);
-        params.put(prefix + "updateListingStateOptimistic", Map.of(
-                "id", anchor.listingId(),
-                "contentVersion", 1L,
-                "state", "PUBLISHED",
-                "reviewReason", "ok",
-                "publishedAt", anchor.now(),
-                "expectedVersion", 0L));
-        params.put(prefix + "updateListingFullOptimistic", Map.of(
-                "id", anchor.listingId(),
-                "spuId", "SPU_001",
-                "categoryCode", anchor.categoryCode(),
-                "title", "更新标题",
-                "minPriceCents", 3900L,
-                "contentVersion", 1L,
-                "state", "PUBLISHED",
-                "reviewReason", "ok",
-                "publishedAt", anchor.now(),
-                "expectedVersion", 0L));
-        params.put(prefix + "selectByMerchantAndState", Map.of(
-                "merchantId", anchor.merchantId(),
-                "state", "PUBLISHED",
-                "scene", "WHOLESALE",
-                "limit", 20,
-                "offset", 0));
-        params.put(prefix + "selectForPlatformReviewByState", Map.of(
-                "state", "PENDING_REVIEW",
-                "limit", 20,
-                "offset", 0));
-        params.put(prefix + "selectForPlatformReviewByStateAndScene", Map.of(
-                "state", "PENDING_REVIEW",
-                "scene", "CLEARANCE",
-                "limit", 20,
-                "offset", 0));
-        params.put(prefix + "selectPublishedCatalog", Map.of(
-                "scene", "WHOLESALE",
-                "categoryCode", anchor.categoryCode(),
-                "spuId", "SPU_001",
-                "limit", 20,
-                "offset", 0));
     }
 
     private static void putClearanceLotParams(Map<String, Object> params, SeedAnchor anchor) {
@@ -602,9 +461,9 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         params.put(prefix + "selectByIdAndMerchantId",
                 Map.of("id", anchor.lotId(), "merchantId", anchor.merchantId()));
         params.put(prefix + "selectAssetsByLotId", Map.of("lotId", anchor.lotId()));
-        params.put(prefix + "selectImagesByLotId", Map.of("lotId", anchor.lotId()));
         var updateParams = new LinkedHashMap<String, Object>();
         updateParams.put("id", anchor.lotId());
+        updateParams.put("stockId", anchor.inventoryLotId());
         updateParams.put("title", "更新清仓");
         updateParams.put("categoryCode", anchor.categoryCode());
         updateParams.put("saleMode", "PIECE");
@@ -618,6 +477,7 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("disclosureAfterSalesTerms", "不退不换");
         updateParams.put("disclosurePolicyVersion", "v2026.1");
         updateParams.put("disclosureOwnershipDeclaration", "权属清晰");
+        updateParams.put("imagesJson", "[\"oss://public/lot/1.jpg\"]");
         updateParams.put("supportsShip", 1);
         updateParams.put("supportsPickup", 1);
         updateParams.put("deliveryFeeCents", 1500L);
@@ -626,10 +486,12 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("supplierId", null);
         updateParams.put("supplierSkuCode", "");
         updateParams.put("supplierCostCents", null);
+        updateParams.put("state", "PUBLISHED");
+        updateParams.put("reviewReason", "ok");
+        updateParams.put("publishedAt", anchor.now());
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateLotOptimistic", updateParams);
         params.put(prefix + "deleteAssetsByLotId", Map.of("lotId", anchor.lotId()));
-        params.put(prefix + "deleteImagesByLotId", Map.of("lotId", anchor.lotId()));
     }
 
     private static void putMixedPolicyParams(Map<String, Object> params, SeedAnchor anchor) {
@@ -652,18 +514,21 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         params.put(prefix + "selectById", Map.of("id", anchor.offerId()));
         params.put(prefix + "selectByIdAndMerchantId",
                 Map.of("id", anchor.offerId(), "merchantId", anchor.merchantId()));
-        params.put(prefix + "selectTiersByOfferId", Map.of("offerId", anchor.offerId()));
-        params.put(prefix + "selectImagesByOfferId", Map.of("offerId", anchor.offerId()));
-        params.put(prefix + "selectSpecsByOfferId", Map.of("offerId", anchor.offerId()));
         var updateParams = new LinkedHashMap<String, Object>();
         updateParams.put("id", anchor.offerId());
+        updateParams.put("stockId", anchor.inventoryWholesaleId());
         updateParams.put("spuId", "SPU_001");
         updateParams.put("skuCode", "SKU-1");
+        updateParams.put("skuCodeNorm", "SKU-1");
         updateParams.put("title", "更新批发");
         updateParams.put("categoryCode", anchor.categoryCode());
         updateParams.put("unit", "箱");
         updateParams.put("minOrderQty", 5);
         updateParams.put("purchaseStep", 5);
+        updateParams.put("minPriceCents", 3900L);
+        updateParams.put("tiersJson", "[{\"threshold\":1,\"unitPriceCents\":4500}]");
+        updateParams.put("imagesJson", "[\"oss://public/offer/1.jpg\"]");
+        updateParams.put("specsJson", "{\"材质\":\"304不锈钢\"}");
         updateParams.put("mixedGroupId", anchor.mixedPolicyId());
         updateParams.put("supportsShip", 1);
         updateParams.put("supportsPickup", 0);
@@ -673,11 +538,11 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("supplierId", null);
         updateParams.put("supplierSkuCode", "");
         updateParams.put("supplierCostCents", null);
+        updateParams.put("state", "PUBLISHED");
+        updateParams.put("reviewReason", "ok");
+        updateParams.put("publishedAt", anchor.now());
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateOfferOptimistic", updateParams);
-        params.put(prefix + "deleteTiersByOfferId", Map.of("offerId", anchor.offerId()));
-        params.put(prefix + "deleteImagesByOfferId", Map.of("offerId", anchor.offerId()));
-        params.put(prefix + "deleteSpecsByOfferId", Map.of("offerId", anchor.offerId()));
     }
 
     private static void putInventoryItemParams(Map<String, Object> params, SeedAnchor anchor) {

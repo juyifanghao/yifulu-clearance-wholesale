@@ -21,17 +21,11 @@ import java.util.TreeMap;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 供应商代发派单（{@link FulfillmentDispatch}）受控 MyBatis 关系型仓储适配器。
- *
- * <p>主表与 {@code fulfillment_dispatch_line} 在单次 {@code REPEATABLE READ} 快照下一致组装；
- * {@link #findByIdForUpdate(String)} 对主表与明细子表同时加 {@code FOR UPDATE} 锁；
- * {@code receiver_enc}/{@code phone_enc}/{@code address_enc} 严格绑定主键 AAD 加密。
+ * 供应商代发派单（{@link FulfillmentDispatch}）受控 MyBatis 关系型仓储适配器（应用层仅加密 {@code phone_enc}）。
  */
 public final class MyBatisFulfillmentDispatchRelationalRepository implements FulfillmentDispatchRelationalRepository {
     static final String TABLE_NAME = "fulfillment_dispatch";
-    private static final String COL_RECEIVER = "receiver_enc";
     private static final String COL_PHONE = "phone_enc";
-    private static final String COL_ADDRESS = "address_enc";
     private static final Map<String, ErrorCode> UNIQUE_ERRORS = Map.of(
             "uk_dispatch_order_supplier", CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
 
@@ -60,7 +54,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             FulfillmentDispatchRow row = mapper.selectById(normalizedId);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByDispatchId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByDispatchId(row.id())));
         });
     }
 
@@ -77,7 +71,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                 return Optional.empty();
             }
             List<FulfillmentDispatchLineRow> lines = mapper.selectLinesByDispatchIdForUpdate(row.id());
-            return Optional.of(toDomain(row, lines));
+            return Optional.of(toDomain(cryptoSupport, row, lines));
         });
     }
 
@@ -93,7 +87,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             FulfillmentDispatchRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByDispatchId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByDispatchId(row.id())));
         });
     }
 
@@ -109,7 +103,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             FulfillmentDispatchRow row = mapper.selectByIdAndSupplierId(normalizedId, normalizedSupplier);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByDispatchId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByDispatchId(row.id())));
         });
     }
 
@@ -125,7 +119,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             FulfillmentDispatchRow row = mapper.selectByOrderIdAndSupplierId(normalizedOrder, normalizedSupplier);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByDispatchId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByDispatchId(row.id())));
         });
     }
 
@@ -133,7 +127,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
     public void insert(FulfillmentDispatch dispatch) {
         Objects.requireNonNull(dispatch, "dispatch");
         FulfillmentSqlErrors.requireInitialVersion(dispatch.version());
-        EncryptedAddressFields enc = encryptAddress(dispatch);
+        String phoneEnc = cryptoSupport.encryptField(TABLE_NAME, dispatch.id(), COL_PHONE, dispatch.phone());
         LocalDateTime createdAtUtc = FulfillmentSqlErrors.toUtcDateTime(dispatch.createdAt());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
@@ -146,9 +140,9 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                             dispatch.orderId(),
                             dispatch.supplierId(),
                             dispatch.scene(),
-                            enc.receiverEnc(),
-                            enc.phoneEnc(),
-                            enc.addressEnc(),
+                            dispatch.receiver(),
+                            phoneEnc,
+                            dispatch.address(),
                             dispatch.state(),
                             createdAtUtc,
                             createdAtUtc);
@@ -162,7 +156,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
     public void updateWithOptimisticLock(FulfillmentDispatch dispatch, long expectedVersion) {
         Objects.requireNonNull(dispatch, "dispatch");
         FulfillmentSqlErrors.requireNextVersion(dispatch.version(), expectedVersion);
-        EncryptedAddressFields enc = encryptAddress(dispatch);
+        String phoneEnc = cryptoSupport.encryptField(TABLE_NAME, dispatch.id(), COL_PHONE, dispatch.phone());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -170,9 +164,9 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                     int updated = mapper.updateDispatchOptimistic(
                             dispatch.id(),
                             dispatch.merchantId(),
-                            enc.receiverEnc(),
-                            enc.phoneEnc(),
-                            enc.addressEnc(),
+                            dispatch.receiver(),
+                            phoneEnc,
+                            dispatch.address(),
                             dispatch.state(),
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
@@ -304,7 +298,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         }
         var result = new ArrayList<FulfillmentDispatch>(rows.size());
         for (FulfillmentDispatchRow row : rows) {
-            result.add(toDomain(row, linesByDispatch.getOrDefault(row.id(), List.of())));
+            result.add(toDomain(cryptoSupport, row, linesByDispatch.getOrDefault(row.id(), List.of())));
         }
         return List.copyOf(result);
     }
@@ -330,16 +324,10 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         }
     }
 
-    private EncryptedAddressFields encryptAddress(FulfillmentDispatch dispatch) {
-        String id = dispatch.id();
-        return new EncryptedAddressFields(
-                cryptoSupport.encryptField(TABLE_NAME, id, COL_RECEIVER, dispatch.receiver()),
-                cryptoSupport.encryptField(TABLE_NAME, id, COL_PHONE, dispatch.phone()),
-                cryptoSupport.encryptField(TABLE_NAME, id, COL_ADDRESS, dispatch.address()));
-    }
-
-    private FulfillmentDispatch toDomain(FulfillmentDispatchRow row, List<FulfillmentDispatchLineRow> lineRows) {
-        String id = row.id();
+    public static FulfillmentDispatch toDomain(
+            FieldCryptoSupport cryptoSupport,
+            FulfillmentDispatchRow row,
+            List<FulfillmentDispatchLineRow> lineRows) {
         var lines = new ArrayList<FulfillmentDispatch.DispatchLine>(lineRows.size());
         var shipped = new TreeMap<String, Integer>();
         var refunded = new TreeMap<String, Integer>();
@@ -358,22 +346,21 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                 refunded.put(lineRow.lineId(), lineRow.refundedQty());
             }
         }
+        String phone = cryptoSupport.decryptField(TABLE_NAME, row.id(), COL_PHONE, row.phoneEnc());
         return new FulfillmentDispatch(
-                id,
+                row.id(),
                 row.version(),
                 row.merchantId(),
                 row.orderId(),
                 row.supplierId(),
                 row.scene(),
                 lines,
-                cryptoSupport.decryptField(TABLE_NAME, id, COL_RECEIVER, row.receiverEnc()),
-                cryptoSupport.decryptField(TABLE_NAME, id, COL_PHONE, row.phoneEnc()),
-                cryptoSupport.decryptField(TABLE_NAME, id, COL_ADDRESS, row.addressEnc()),
+                row.receiver(),
+                phone,
+                row.address(),
                 shipped,
                 row.state(),
                 FulfillmentSqlErrors.fromUtcDateTime(row.createdAt()),
                 refunded);
     }
-
-    private record EncryptedAddressFields(String receiverEnc, String phoneEnc, String addressEnc) {}
 }

@@ -244,7 +244,7 @@ public final class WechatPaymentCases {
     }
     public PaymentOrder applyPayment(WechatPayPort.PaymentFact fact) {
         return runtime.uow().transact(tx -> {
-            String id = tx.claimOwner("wxPayment", fact.outTradeNo())
+            String id = tx.findPaymentOrderIdByWxOutTradeNo(fact.outTradeNo())
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             PaymentOrder paymentPeek = tx.get(PaymentOrder.class, id);
             validate(tx, paymentPeek, fact);
@@ -428,7 +428,6 @@ public final class WechatPaymentCases {
             if (refundOrder.isRequested()) {
                 RefundOrder authorized = refundOrder.authorize(refundApprover.userId(), runtime.now());
                 tx.save(authorized, refundOrder.version());
-                tx.claim("wxRefund", channelOutNo(authorized.id()), authorized.id());
                 auditLogs
                         .append(new AuditEntry(runtime.id("audit"), 0, refundApprover.userId(), authorized.merchantId(),
                                 AuditAction.WECHAT_REFUND_AUTHORIZED.code(), Aggregate.typeCode(RefundOrder.class),
@@ -533,7 +532,6 @@ public final class WechatPaymentCases {
                     return null;
                 }
                 String channelOutRefundNo = channelOutNo(current.id());
-                tx.claim("wxRefund", channelOutRefundNo, current.id());
                 var request = new WechatPayPort.RefundRequest(paymentOrder.merchantId(), paymentOrder.payeeRef(),
                         channelOutNo(paymentOrder.id()), channelOutRefundNo,
                         paymentOrder.amountCents(), current.amountCents(), paymentOrder.providerTradeNo());
@@ -571,7 +569,7 @@ public final class WechatPaymentCases {
     }
     private RefundOrder applyRefund(WechatPayPort.RefundFact refundFact) {
         return runtime.uow().transact(tx -> {
-            String id = tx.claimOwner("wxRefund", refundFact.outRefundNo())
+            String id = tx.findRefundOrderIdByWxOutRefundNo(refundFact.outRefundNo())
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             RefundOrder refundPeek = tx.get(RefundOrder.class, id);
             tx.getForUpdate(TradeOrder.class, refundPeek.orderId());

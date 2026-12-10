@@ -19,9 +19,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -38,9 +38,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -58,9 +58,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -78,9 +78,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -98,9 +98,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -111,6 +111,16 @@ public interface FulfillmentDispatchMapper {
     FulfillmentDispatchRow selectByOrderIdAndSupplierId(
             @Param("orderId") String orderId, @Param("supplierId") String supplierId);
 
+    /** 按订单与供应商唯一键点查派单主键（覆盖命中 uk_dispatch_order_supplier）。 */
+    @Select("""
+            SELECT id
+            FROM fulfillment_dispatch
+            WHERE order_id = #{orderId}
+              AND supplier_id = #{supplierId}
+            """)
+    String selectIdByOrderIdAndSupplierId(
+            @Param("orderId") String orderId, @Param("supplierId") String supplierId);
+
     /** 供应商视角指定状态首页查询（命中 ix_dispatch_supplier_state_updated）。 */
     @Select("""
             SELECT id,
@@ -119,9 +129,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -144,9 +154,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -173,9 +183,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -196,9 +206,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -222,9 +232,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -247,9 +257,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -276,9 +286,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -299,9 +309,9 @@ public interface FulfillmentDispatchMapper {
                    order_id,
                    supplier_id,
                    scene,
-                   receiver_enc,
+                   receiver,
                    phone_enc,
-                   address_enc,
+                   address,
                    state,
                    created_at,
                    updated_at
@@ -383,9 +393,9 @@ public interface FulfillmentDispatchMapper {
                 order_id,
                 supplier_id,
                 scene,
-                receiver_enc,
+                receiver,
                 phone_enc,
-                address_enc,
+                address,
                 state,
                 created_at,
                 updated_at
@@ -396,9 +406,9 @@ public interface FulfillmentDispatchMapper {
                 #{orderId},
                 #{supplierId},
                 #{scene},
-                #{receiverEnc},
+                #{receiver},
                 #{phoneEnc},
-                #{addressEnc},
+                #{address},
                 #{state},
                 #{createdAt},
                 #{updatedAt}
@@ -411,9 +421,9 @@ public interface FulfillmentDispatchMapper {
             @Param("orderId") String orderId,
             @Param("supplierId") String supplierId,
             @Param("scene") String scene,
-            @Param("receiverEnc") String receiverEnc,
+            @Param("receiver") String receiver,
             @Param("phoneEnc") String phoneEnc,
-            @Param("addressEnc") String addressEnc,
+            @Param("address") String address,
             @Param("state") String state,
             @Param("createdAt") LocalDateTime createdAt,
             @Param("updatedAt") LocalDateTime updatedAt);
@@ -457,9 +467,9 @@ public interface FulfillmentDispatchMapper {
     @Update("""
             UPDATE fulfillment_dispatch
             SET version = version + 1,
-                receiver_enc = #{receiverEnc},
+                receiver = #{receiver},
                 phone_enc = #{phoneEnc},
-                address_enc = #{addressEnc},
+                address = #{address},
                 state = #{state},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
@@ -469,9 +479,9 @@ public interface FulfillmentDispatchMapper {
     int updateDispatchOptimistic(
             @Param("id") String id,
             @Param("merchantId") String merchantId,
-            @Param("receiverEnc") String receiverEnc,
+            @Param("receiver") String receiver,
             @Param("phoneEnc") String phoneEnc,
-            @Param("addressEnc") String addressEnc,
+            @Param("address") String address,
             @Param("state") String state,
             @Param("expectedVersion") long expectedVersion);
 

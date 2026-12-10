@@ -13,7 +13,6 @@ import com.yifulu.market.domain.operations.adapter.repository.CommandReceiptRela
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
-import com.yifulu.market.domain.operations.adapter.repository.OutboxEventRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.ReconciliationRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.adapter.repository.SchedulerLeaseRelationalRepository;
@@ -21,12 +20,10 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
-import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
@@ -38,7 +35,6 @@ import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisOutboxEventRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReconciliationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisSchedulerLeaseRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.OperationsMyBatisMappers;
@@ -100,8 +96,8 @@ class OperationsReconciliationRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, migrateResult.migrationsExecuted);
-                assertEquals("5", migrateResult.targetSchemaVersion);
+                assertEquals(1, migrateResult.migrationsExecuted);
+                assertEquals("1", migrateResult.targetSchemaVersion);
 
                 FieldCryptoSupport crypto = OperationsMysqlTestEnv.createCryptoSupport();
                 SqlSessionFactory sessionFactory = OperationsMyBatisMappers.buildGuardedSessionFactory(rawPool);
@@ -114,7 +110,6 @@ class OperationsReconciliationRelationalMySqlIT {
                         sessionFactory, crypto);
                 CommandReceiptRelationalRepository receiptRepo = new MyBatisCommandReceiptRelationalRepository(
                         sessionFactory, crypto);
-                OutboxEventRelationalRepository outboxRepo = new MyBatisOutboxEventRelationalRepository(sessionFactory);
                 InboxStore inboxStore = new MyBatisInboxStore(sqlSession);
                 AuditLogStore auditStore = new MyBatisAuditLogStore(sqlSession);
                 SchedulerLeaseRelationalRepository leaseRepo = new MyBatisSchedulerLeaseRelationalRepository(
@@ -122,12 +117,11 @@ class OperationsReconciliationRelationalMySqlIT {
 
                 OperationsMysqlTestEnv.seedUsers(rawPool, crypto, 30);
 
-                // 2) 全部 8 大运维表全字段往返、密文 AAD 防篡改与跨主体/大小写隔离
+                // 2) 全部运维表全字段往返与跨主体/大小写隔离
                 verifyEvidenceRoundTripAndUniqueKey(evidenceStore);
                 verifyReviewRecordRoundTripChineseCipherAndAadTamper(rawPool, reviewStore);
                 verifyReconciliationRoundTripMismatchesIsolationAndRowAadTamper(rawPool, crypto, reconciliationRepo);
                 verifyCommandReceiptRoundTripIsolationOptimisticCleanupAndAadTamper(rawPool, receiptRepo);
-                verifyOutboxRoundTripPayloadJsonForUpdateGuardAndOptimisticLock(sessionFactory, outboxRepo);
                 verifyInboxAndAuditRoundTripAndKeysetPagination(inboxStore, auditStore);
 
                 // 3) 8 线程并发分布式调度租约抢占（未初始化 + 已过期两轮精确 1 胜 7 败、零死锁）
@@ -142,11 +136,11 @@ class OperationsReconciliationRelationalMySqlIT {
                 // 6) 高基数种子 + ANALYZE TABLE + 全量 MyBatisExplainGate 零全表/全索引扫描门禁
                 OperationsExplainFixture.seedHighCardinalityData(
                         evidenceStore, reviewStore, reconciliationRepo, receiptRepo,
-                        outboxRepo, inboxStore, auditStore, leaseRepo);
+                        inboxStore, auditStore, leaseRepo);
                 OperationsMysqlTestEnv.analyzeOperationsTables(rawPool);
                 MyBatisExplainGate.ExplainReport explainReport = OperationsExplainFixture
                         .verifyFullExplainGate(sessionFactory, rawPool);
-                assertTrue(explainReport.statements().size() >= 33,
+                assertTrue(explainReport.statements().size() >= 28,
                         "EXPLAIN 门禁必须覆盖 operations/ 全部非 INSERT 语句，实际覆盖: "
                                 + explainReport.statements().size());
             } finally {
@@ -418,71 +412,6 @@ class OperationsReconciliationRelationalMySqlIT {
         assertTrue(receiptRepo.findById("rcpt_002").isPresent());
     }
 
-    private static void verifyOutboxRoundTripPayloadJsonForUpdateGuardAndOptimisticLock(
-            SqlSessionFactory sessionFactory,
-            OutboxEventRelationalRepository outboxRepo) {
-        Map<String, String> payload = new LinkedHashMap<>();
-        payload.put("ownerId", "u_ops_001");
-        payload.put("merchantId", "m_ob_01");
-        payload.put("summary", "清仓订单支付完成：\"引号\"与换行\n校验");
-
-        OutboxEvent due1 = new OutboxEvent(
-                "ob_001", 0L, "m_ob_01", "OrderPaid", "TradeOrder", "ord_100", 1L,
-                "u_ops_001", BASE_TIME, payload, OutboxEventState.NEW.name(), 0, BASE_TIME.plusSeconds(5));
-        OutboxEvent due2 = new OutboxEvent(
-                "ob_002", 0L, "m_ob_01", "GoodsShipped", "TradeOrder", "ord_100", 2L,
-                "u_ops_001", BASE_TIME.plusSeconds(1), Map.of("orderId", "ord_100"),
-                OutboxEventState.NEW.name(), 0, BASE_TIME.plusSeconds(5));
-        OutboxEvent futureNew = new OutboxEvent(
-                "ob_003", 0L, "m_ob_01", "OrderPaid", "TradeOrder", "ord_101", 1L,
-                "u_ops_001", BASE_TIME.plusSeconds(2), Map.of("orderId", "ord_101"),
-                OutboxEventState.NEW.name(), 0, BASE_TIME.plusSeconds(300));
-        OutboxEvent deadEvent = new OutboxEvent(
-                "ob_004", 0L, "m_ob_01", "OrderPaid", "TradeOrder", "ord_102", 1L,
-                "u_ops_001", BASE_TIME.plusSeconds(2), Map.of("orderId", "ord_102"),
-                OutboxEventState.DEAD.name(), 8, BASE_TIME.plusSeconds(1));
-
-        outboxRepo.insert(due1);
-        outboxRepo.insert(due2);
-        outboxRepo.insert(futureNew);
-        outboxRepo.insert(deadEvent);
-
-        OutboxEvent loaded = outboxRepo.findById("ob_001").orElseThrow();
-        assertEquals(due1, loaded);
-        assertEquals(payload, loaded.payload(), "outbox_event.payload_json 必须精确无损往返");
-        assertTrue(outboxRepo.findById("OB_001").isEmpty());
-        assertEquals(List.of("ob_001", "ob_002"),
-                outboxRepo.listByAggregate("TradeOrder", "ord_100").stream().map(OutboxEvent::id).toList());
-        assertEquals(List.of("ob_001", "ob_002"),
-                outboxRepo.listDueForDispatch(BASE_TIME.plusSeconds(10), 10).stream().map(OutboxEvent::id).toList());
-
-        // 无活跃写事务调用 findByIdForUpdate 必须立即 fail-fast 抛 IllegalStateException
-        assertThrows(IllegalStateException.class, () -> outboxRepo.findByIdForUpdate("ob_001"));
-        assertThrows(IllegalStateException.class, () -> outboxRepo.findByIdForUpdate(""));
-
-        // 活跃写事务内调用 findByIdForUpdate 正常加行锁并完成乐观锁流转
-        OutboxEvent locked = SpringMyBatisTx.of(sessionFactory).executeInWriteTransaction(() -> {
-            OutboxEvent current = outboxRepo.findByIdForUpdate("ob_001").orElseThrow();
-            OutboxEvent sent = current.sent();
-            outboxRepo.updateWithOptimisticLock(sent, current.version());
-            return outboxRepo.findById("ob_001").orElseThrow();
-        });
-        assertEquals(OutboxEventState.SENT.name(), locked.state());
-        assertEquals(1L, locked.version());
-
-        // 过期版本更新抛 VERSION_CONFLICT
-        BusinessException conflict = assertThrows(
-                BusinessException.class, () -> outboxRepo.updateWithOptimisticLock(due1.sent(), 0L));
-        assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), conflict.code());
-
-        // 失败退避流转
-        OutboxEvent retried = due2.failed(BASE_TIME.plusSeconds(10));
-        outboxRepo.updateWithOptimisticLock(retried, 0L);
-        OutboxEvent loadedRetried = outboxRepo.findById("ob_002").orElseThrow();
-        assertEquals(1, loadedRetried.attempts());
-        assertEquals(OutboxEventState.NEW.name(), loadedRetried.state());
-    }
-
     private static void verifyInboxAndAuditRoundTripAndKeysetPagination(
             InboxStore inboxStore,
             AuditLogStore auditStore) {
@@ -608,7 +537,6 @@ class OperationsReconciliationRelationalMySqlIT {
             FieldCryptoSupport crypto) {
         SqlSessionFactory affectedFactory = OperationsMyBatisMappers.buildGuardedSessionFactory(affectedRowsPool);
         SchedulerLeaseRelationalRepository leaseRepo = new MyBatisSchedulerLeaseRelationalRepository(affectedFactory);
-        OutboxEventRelationalRepository outboxRepo = new MyBatisOutboxEventRelationalRepository(affectedFactory);
         CommandReceiptRelationalRepository receiptRepo = new MyBatisCommandReceiptRelationalRepository(affectedFactory,
                 crypto);
 
@@ -623,19 +551,7 @@ class OperationsReconciliationRelationalMySqlIT {
                 "useAffectedRows=true 下同时间幂等释放仍应因 version 递增返回 true");
         assertEquals(3L, leaseRepo.findById("lease_affected_rows").orElseThrow().version());
 
-        // 2) OutboxEvent：同字段值仅递增 version 的乐观锁更新不误报 VERSION_CONFLICT
-        OutboxEvent ev = new OutboxEvent(
-                "ob_aff_001", 0L, "m_aff", "OrderPaid", "TradeOrder", "ord_aff", 1L,
-                "u_ops_001", now, Map.of("k", "v"), OutboxEventState.NEW.name(), 0, now);
-        outboxRepo.insert(ev);
-        OutboxEvent sameFieldsNextVer = new OutboxEvent(
-                ev.id(), 1L, ev.merchantId(), ev.eventType(), ev.aggregateType(), ev.aggregateId(),
-                ev.aggregateVersion(), ev.actorId(), ev.occurredAt(), ev.payload(),
-                ev.state(), ev.attempts(), ev.nextAttemptAt());
-        outboxRepo.updateWithOptimisticLock(sameFieldsNextVer, 0L);
-        assertEquals(1L, outboxRepo.findById("ob_aff_001").orElseThrow().version());
-
-        // 3) CommandReceipt：同 resultType/resultJson 仅递增 version 的乐观锁更新不误报 VERSION_CONFLICT
+        // 2) CommandReceipt：同 resultType/resultJson 仅递增 version 的乐观锁更新不误报 VERSION_CONFLICT
         CommandReceipt rcpt = new CommandReceipt(
                 "rcpt_aff_001", 0L, "u_ops_001", "IssueWaybill", "d".repeat(64),
                 "WaybillPending", "{\"same\":true}", now);

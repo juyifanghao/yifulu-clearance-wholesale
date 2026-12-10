@@ -17,8 +17,8 @@ public interface StorefrontMapper {
                    shop_name,
                    logo_ref,
                    intro,
-                   service_phone_enc,
-                   pickup_address_enc,
+                   service_phone,
+                   pickup_address,
                    updated_at
             FROM storefront
             WHERE merchant_id = #{merchantId}
@@ -34,8 +34,8 @@ public interface StorefrontMapper {
                 shop_name,
                 logo_ref,
                 intro,
-                service_phone_enc,
-                pickup_address_enc,
+                service_phone,
+                pickup_address,
                 updated_at
             ) VALUES (
                 #{merchantId},
@@ -44,8 +44,8 @@ public interface StorefrontMapper {
                 #{shopName},
                 #{logoRef},
                 #{intro},
-                #{servicePhoneEnc},
-                #{pickupAddressEnc},
+                #{servicePhone},
+                #{pickupAddress},
                 #{updatedAt}
             )
             """)
@@ -56,8 +56,8 @@ public interface StorefrontMapper {
             @Param("shopName") String shopName,
             @Param("logoRef") String logoRef,
             @Param("intro") String intro,
-            @Param("servicePhoneEnc") String servicePhoneEnc,
-            @Param("pickupAddressEnc") String pickupAddressEnc,
+            @Param("servicePhone") String servicePhone,
+            @Param("pickupAddress") String pickupAddress,
             @Param("updatedAt") LocalDateTime updatedAt);
 
     /** 基于显式预期版本执行店铺资料乐观锁更新（命中 PRIMARY）。 */
@@ -67,8 +67,8 @@ public interface StorefrontMapper {
                 shop_name = #{shopName},
                 logo_ref = #{logoRef},
                 intro = #{intro},
-                service_phone_enc = #{servicePhoneEnc},
-                pickup_address_enc = #{pickupAddressEnc},
+                service_phone = #{servicePhone},
+                pickup_address = #{pickupAddress},
                 updated_at = #{updatedAt}
             WHERE merchant_id = #{merchantId}
               AND version = #{expectedVersion}
@@ -78,8 +78,8 @@ public interface StorefrontMapper {
             @Param("shopName") String shopName,
             @Param("logoRef") String logoRef,
             @Param("intro") String intro,
-            @Param("servicePhoneEnc") String servicePhoneEnc,
-            @Param("pickupAddressEnc") String pickupAddressEnc,
+            @Param("servicePhone") String servicePhone,
+            @Param("pickupAddress") String pickupAddress,
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);
 }

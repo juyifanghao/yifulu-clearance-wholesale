@@ -25,8 +25,7 @@ import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
 import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
@@ -111,11 +110,6 @@ class CommandActorMatrixTest {
             var low = f.identity.register("matrix_reader", "ContractPass#1234");
             reader = new Actor(low.userId());
             tokens.put(reader, low.token());
-            var role = f.authorization.create(SELLER, f.key(),
-                    new RoleCreateRequestDTO("MERCHANT", shop, "READ_ONLY", "Read inventory",
-                            Set.of("merchant.inventory.read")));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(low.userId(), role.id(), "MERCHANT", shop, true));
             var second = f.merchantCases.apply(OTHER, f.key(), new MerchantApplyRequestDTO("Second merchant",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(),
@@ -557,9 +551,7 @@ class CommandActorMatrixTest {
             var operator = new Actor(account.userId());
             s.tokens.put(operator, account.token());
             s.delegatedAdmin = operator;
-            s.adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
-                    .map(com.yifulu.market.domain.identity.model.aggregate.RoleDefinition.class::cast)
-                    .filter(role -> role.code().equals("ADMIN")).findFirst().orElseThrow().id();
+            s.adminRole = Role.ADMIN.code();
             f.authorization.bind(ADMIN, f.key(),
                     new RoleBindingChangeRequestDTO(operator.userId(), s.adminRole, "PLATFORM", "", true));
             var member = f.identity.register("matrix_target", "ContractPass#1234");
@@ -570,16 +562,10 @@ class CommandActorMatrixTest {
             for (var scope : List.of("PLATFORM", "MERCHANT")) {
                 var admin = scope.equals("PLATFORM") ? operator : SELLER;
                 String target = scope.equals("PLATFORM") ? "" : s.shop;
-                var perms = Set.of(scope.equals("PLATFORM") ? "platform.audit.read" : "merchant.order.read");
-                var role = s.write(admin, "role.create",
-                        new RoleCreateRequestDTO(scope, target, "LOCAL_AUDIT", "Local audit", perms),
-                        Map.of("scopeType", scope, "scopeId", target, "permissions", List.copyOf(perms)), "FORBIDDEN");
-                String id = (String) role.get("id");
-                s.write(admin, "role.update", new RoleUpdateRequestDTO(id, "Updated role", perms, true),
-                        Map.of("name", "Updated role", "permissions", List.copyOf(perms)), "FORBIDDEN");
+                String roleCode = scope.equals("PLATFORM") ? Role.SUPPORT.code() : Role.FULFILLMENT.code();
                 s.write(admin, "role.binding",
-                        new RoleBindingChangeRequestDTO(member.userId(), id, scope, target, true),
-                        Map.of("roleId", id, "ownerId", member.userId(), "scopeId", target), "FORBIDDEN");
+                        new RoleBindingChangeRequestDTO(member.userId(), roleCode, scope, target, true),
+                        Map.of("roleId", roleCode, "ownerId", member.userId(), "scopeId", target), "FORBIDDEN");
             }
             s.write(SELLER, "merchant.member", new MemberChangeRequestDTO(s.shop, member.userId(), Set.of("CATALOG")),
                     Map.of("id", s.shop, "ownerId", SELLER.userId()), "FORBIDDEN");
@@ -713,7 +699,19 @@ class CommandActorMatrixTest {
                     "local-tracking",
                     "FAILED", 3, "LOCAL_FAILURE", "", now, null, now, "private-fixture-openid");
             f.db.transact(tx -> {
-                tx.save(failed, -1);
+                var existing = tx.find(com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync.class,
+                        failed.id()).orElse(null);
+                if (existing == null) {
+                    tx.save(failed, -1);
+                } else {
+                    var replaced = new com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync(
+                            failed.id(), existing.version() + 1, failed.buyerUserId(), failed.merchantId(),
+                            failed.orderId(), failed.shipmentId(), failed.paymentId(), failed.transactionId(),
+                            failed.logisticsType(), failed.expressCompany(), failed.trackingNo(), failed.state(),
+                            failed.attempts(), failed.lastError(), failed.providerTraceId(), failed.nextAttemptAt(),
+                            failed.syncedAt(), failed.updatedAt(), failed.payerOpenId());
+                    tx.save(replaced, existing.version());
+                }
                 return null;
             });
             var port = new com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort() {

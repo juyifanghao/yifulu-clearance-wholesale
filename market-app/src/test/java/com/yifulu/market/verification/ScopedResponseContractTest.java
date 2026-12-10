@@ -1,7 +1,6 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
@@ -12,8 +11,9 @@ import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileDeleteRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
 import com.yifulu.market.cases.Commands;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.*;
@@ -39,21 +39,24 @@ class ScopedResponseContractTest {
             f.suppliers.create(owner, f.key(),
                     new SupplierCreateRequestDTO(otherShop.id(), "Second supplier", "", "", ""));
             String merchant = f.merchant.id();
-            var role = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO("MERCHANT", merchant,
-                    "SUPPLIER_MANAGER", "Supplier manager", Set.of("merchant.staff.manage")));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(staff.userId(), role.id(), "MERCHANT", merchant, true));
+            String sellerToken = f.s.security.token();
+            f.db.transact(tx -> {
+                f.s.userSessionStore().insert(new Session(
+                        f.s.security.hash(sellerToken), 0, SELLER.userId(),
+                        f.time.instant().plusSeconds(86400), false));
+                return null;
+            });
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChangeRequestDTO(merchant, reader.userId(), Set.of("FULFILLMENT")));
             var router = MockMvcApiDriver.of(f);
             var requests = new ArrayList<ApiCall>();
-            var create = command(f, staff.token(), "supplier.create",
+            var create = command(f, sellerToken, "supplier.create",
                     new SupplierCreateRequestDTO(merchant, "Factory", "Office", "12345", "note"));
             requests.add(create);
             var profile = success(f, router, create);
             String id = (String) profile.get("id");
             String path = "/api/suppliers/" + id + "/api-key";
-            var rotate = new ApiCall("POST", path, Map.of(), Map.of("authorization", "Bearer " + staff.token()), "");
+            var rotate = new ApiCall("POST", path, Map.of(), Map.of("authorization", "Bearer " + sellerToken), "");
             var key = success(f, router, rotate);
             assertEquals(Set.of("supplierId", "apiKey", "apiKeyPrefix"), key.keySet());
             assertEquals(id, key.get("supplierId"));
@@ -61,12 +64,12 @@ class ScopedResponseContractTest {
             assertEquals(f.s.security.hash((String) key.get("apiKey")),
                     f.db.readOnly(tx -> tx.get(Supplier.class, id)).apiKeyHash());
 
-            requests.add(command(f, staff.token(), "supplier.update",
+            requests.add(command(f, sellerToken, "supplier.update",
                     new SupplierUpdateRequestDTO(id, "Updated", "Sales", "23456", "revised")));
-            requests.add(command(f, staff.token(), "supplier.setMembers",
+            requests.add(command(f, sellerToken, "supplier.setMembers",
                     new SupplierMembersSetRequestDTO(id, Set.of(BUYER.userId()))));
-            requests.add(command(f, staff.token(), "supplier.revokeApiKey", new SupplierIdRequestDTO(id)));
-            requests.add(command(f, staff.token(), "supplier.setState",
+            requests.add(command(f, sellerToken, "supplier.revokeApiKey", new SupplierIdRequestDTO(id)));
+            requests.add(command(f, sellerToken, "supplier.setState",
                     new SupplierStateChangeRequestDTO(id, "DISABLED", "paused")));
             var receipts = new ArrayList<Map<?, ?>>();
             receipts.add(profile);
@@ -87,7 +90,7 @@ class ScopedResponseContractTest {
             var detail = new ApiCall("GET", "/api/resources/suppliers/" + id, Map.of(), rotate.headers(), "");
             var list = new ApiCall("GET", "/api/query",
                     Map.of("view", "suppliers", "scope", "merchant", "merchantId", merchant), rotate.headers(), "");
-            for (var allowed : List.of(staff.token(), reader.token())) {
+            for (var allowed : List.of(sellerToken, reader.token())) {
                 assertEquals(receipts.get(4), success(f, router, as(detail, allowed)));
                 assertEquals(List.of(receipts.get(4)), success(f, router, as(list, allowed)).get("items"));
             }
@@ -102,17 +105,16 @@ class ScopedResponseContractTest {
                 denied(f, router, as(req, reader.token()), 403, "FORBIDDEN");
                 denied(f, router, as(req, other.token()), 403, "FORBIDDEN");
             }
-            for (var outsider : List.of(reader.token(), other.token()))
+            for (var outsider : List.of(reader.token(), other.token(), staff.token()))
                 denied(f, router, as(rotate, outsider), 403, "FORBIDDEN");
             assertEquals(count, f.count(CommandReceipt.class));
-            f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(staff.userId(), role.id(), "MERCHANT", merchant, false));
+            f.merchantCases.member(SELLER, f.key(),
+                    new MemberChangeRequestDTO(merchant, reader.userId(), Set.of()));
             long afterUnbind = f.count(CommandReceipt.class);
             for (var req : requests)
-                denied(f, router, req, 403, "FORBIDDEN");
-            denied(f, router, rotate, 403, "FORBIDDEN");
-            denied(f, router, list, 403, "FORBIDDEN");
-            denied(f, router, detail, 404, "NOT_FOUND");
+                denied(f, router, as(req, reader.token()), 403, "FORBIDDEN");
+            denied(f, router, as(list, reader.token()), 403, "FORBIDDEN");
+            denied(f, router, as(detail, reader.token()), 404, "NOT_FOUND");
             assertEquals(afterUnbind, f.count(CommandReceipt.class));
             assertEquals(frozen, f.db.readOnly(tx -> tx.get(Supplier.class, id)));
             assertEquals(2, f.count(Supplier.class));
@@ -124,9 +126,7 @@ class ScopedResponseContractTest {
         try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("profile_holder", "ContractPass#1234");
             var admin = f.identity.register("profile_admin", "ContractPass#1234");
-            String adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
-                    .map(RoleDefinition.class::cast).filter(role -> role.code().equals("ADMIN")).findFirst()
-                    .orElseThrow().id();
+            String adminRole = Role.ADMIN.code();
             f.authorization.bind(ADMIN, f.key(),
                     new RoleBindingChangeRequestDTO(admin.userId(), adminRole, "PLATFORM", "", true));
             var router = MockMvcApiDriver.of(f);
@@ -225,14 +225,9 @@ class ScopedResponseContractTest {
                 denied(f, router, merchantPage(staff.token(), v.view(), firstId), 403, "FORBIDDEN");
                 denied(f, router, resource(staff.token(), v.view(), v.own()), 404, "NOT_FOUND");
             }
-            var editOnly = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO("MERCHANT", firstId,
-                    "WHOLESALE_EDIT_ONLY", "Edit listing", Set.of("merchant.wholesale.edit")));
             f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChangeRequestDTO(staff.userId(), editOnly.id(), "MERCHANT", firstId, true));
-            var listing = onlyRow(success(f, router, merchantPage(staff.token(), "listings", firstId)));
-            assertEquals(first.skuCode(), ((Map<?, ?>) listing.get("_detail")).get("skuCode"));
-            assertTrue(listing.containsKey("_inventory"));
-            assertNull(listing.get("_inventory"));
+                    new RoleBindingChangeRequestDTO(staff.userId(), Role.AFTERSALES.code(), "MERCHANT", firstId, true));
+            denied(f, router, merchantPage(staff.token(), "listings", firstId), 403, "FORBIDDEN");
             denied(f, router, resource(staff.token(), "inventory", first.id()), 404, "NOT_FOUND");
         }
     }

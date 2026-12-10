@@ -14,29 +14,28 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
  * 商家公开店铺展示资料（{@link Storefront}）受控 MyBatis 关系型仓储适配器。
- *
- * <p>客服电话（{@code service_phone_enc}）与默认自提地址（{@code pickup_address_enc}）
- * 严格按 {@code ("storefront", merchantId, columnName)} 绑定 AAD 加解密。
  */
 public final class MyBatisStorefrontRelationalRepository implements StorefrontRelationalRepository {
-    static final String TABLE_NAME = "storefront";
-    private static final String COL_SERVICE_PHONE = "service_phone_enc";
-    private static final String COL_PICKUP_ADDRESS = "pickup_address_enc";
-
     private final SpringMyBatisTx tx;
-    private final FieldCryptoSupport cryptoSupport;
+
+    public MyBatisStorefrontRelationalRepository(SqlSessionFactory sessionFactory) {
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
 
     public MyBatisStorefrontRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisStorefrontRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     public MyBatisStorefrontRelationalRepository(
             SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this(tx);
     }
 
     @Override
@@ -53,22 +52,21 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
     @Override
     public void upsertWithOptimisticLock(Storefront storefront, long expectedVersion) {
         Objects.requireNonNull(storefront, "storefront");
-        String merchantId = storefront.merchantId();
-        String servicePhoneEnc = encryptOptional(merchantId, COL_SERVICE_PHONE, storefront.servicePhone());
-        String pickupAddressEnc = encryptOptional(merchantId, COL_PICKUP_ADDRESS, storefront.pickupAddress());
+        String servicePhone = nullableText(storefront.servicePhone());
+        String pickupAddress = nullableText(storefront.pickupAddress());
         LocalDateTime updatedAtUtc = MerchantSqlErrors.toUtcDateTime(storefront.updatedAt());
 
         if (expectedVersion < 0L) {
-            insertInitial(storefront, servicePhoneEnc, pickupAddressEnc, updatedAtUtc);
+            insertInitial(storefront, servicePhone, pickupAddress, updatedAtUtc);
         } else {
-            updateExisting(storefront, expectedVersion, servicePhoneEnc, pickupAddressEnc, updatedAtUtc);
+            updateExisting(storefront, expectedVersion, servicePhone, pickupAddress, updatedAtUtc);
         }
     }
 
     private void insertInitial(
             Storefront storefront,
-            String servicePhoneEnc,
-            String pickupAddressEnc,
+            String servicePhone,
+            String pickupAddress,
             LocalDateTime updatedAtUtc) {
         MerchantSqlErrors.requireInitialVersion(storefront.version());
         try {
@@ -80,8 +78,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                         storefront.shopName(),
                         storefront.logoRef(),
                         storefront.intro(),
-                        servicePhoneEnc,
-                        pickupAddressEnc,
+                        servicePhone,
+                        pickupAddress,
                         updatedAtUtc);
                 return null;
             });
@@ -93,8 +91,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
     private void updateExisting(
             Storefront storefront,
             long expectedVersion,
-            String servicePhoneEnc,
-            String pickupAddressEnc,
+            String servicePhone,
+            String pickupAddress,
             LocalDateTime updatedAtUtc) {
         MerchantSqlErrors.requireNextVersion(storefront.version(), expectedVersion);
         try {
@@ -104,8 +102,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                         storefront.shopName(),
                         storefront.logoRef(),
                         storefront.intro(),
-                        servicePhoneEnc,
-                        pickupAddressEnc,
+                        servicePhone,
+                        pickupAddress,
                         updatedAtUtc,
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
@@ -116,21 +114,15 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
         }
     }
 
-    private String encryptOptional(String merchantId, String columnName, String plaintext) {
-        if (plaintext == null || plaintext.isBlank()) {
+    private static String nullableText(String value) {
+        if (value == null || value.isBlank()) {
             return null;
         }
-        return cryptoSupport.encryptField(TABLE_NAME, merchantId, columnName, plaintext);
+        return value;
     }
 
-    private Storefront toDomain(StorefrontRow row) {
+    public static Storefront toDomain(StorefrontRow row) {
         String merchantId = row.merchantId();
-        String servicePhone = row.servicePhoneEnc() == null
-                ? ""
-                : cryptoSupport.decryptField(TABLE_NAME, merchantId, COL_SERVICE_PHONE, row.servicePhoneEnc());
-        String pickupAddress = row.pickupAddressEnc() == null
-                ? ""
-                : cryptoSupport.decryptField(TABLE_NAME, merchantId, COL_PICKUP_ADDRESS, row.pickupAddressEnc());
         return new Storefront(
                 merchantId,
                 row.version(),
@@ -139,8 +131,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                 row.shopName(),
                 row.logoRef(),
                 row.intro(),
-                servicePhone,
-                pickupAddress,
+                row.servicePhone() == null ? "" : row.servicePhone(),
+                row.pickupAddress() == null ? "" : row.pickupAddress(),
                 MerchantSqlErrors.fromUtcDateTime(row.updatedAt()));
     }
 }

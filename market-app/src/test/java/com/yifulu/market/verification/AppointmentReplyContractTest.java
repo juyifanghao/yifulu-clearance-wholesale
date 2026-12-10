@@ -4,8 +4,8 @@ import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
-import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
@@ -65,11 +65,11 @@ class AppointmentReplyContractTest {
             assertEquals(f.s.security.hash(f.json.encode(command)), receipt.fingerprint());
             long receipts = f.count(CommandReceipt.class);
             long audits = f.count(AuditEntry.class);
-            long events = f.count(OutboxEvent.class);
-            boolean replyEvent = f.db.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all()).stream()
+            long events = f.count(InboxEntry.class);
+            boolean replyEvent = ((MemoryUnitOfWork) f.db).allInboxEntries().stream()
                     .anyMatch(e -> e.eventType().equals("ViewingAppointmentReplied")
-                            && e.aggregateType().equals("Appointment") && e.aggregateId().equals(old.id())
-                            && e.aggregateVersion() == 1 && e.actorId().equals(SELLER.userId())));
+                            && e.targetId().equals(old.id())
+                            && e.ownerId().equals(BUYER.userId()));
             assertTrue(replyEvent);
             reject("APPOINTMENT_ALREADY_REPLIED", () -> f.appointments.appointmentReply(SELLER, f.key(),
                     new AppointmentReplyRequestDTO(old.id(), "", !accept)));
@@ -78,7 +78,7 @@ class AppointmentReplyContractTest {
             assertEquals(result, f.appointments.appointmentReply(SELLER, key, command));
             assertEquals(receipts, f.count(CommandReceipt.class));
             assertEquals(audits, f.count(AuditEntry.class));
-            assertEquals(events, f.count(OutboxEvent.class));
+            assertEquals(events, f.count(InboxEntry.class));
             if (accept) {
                 f.appointments.cancelAppointment(BUYER, f.key(), new AppointmentIdRequestDTO(old.id()));
                 assertEquals(result, f.appointments.appointmentReply(SELLER, key, command));

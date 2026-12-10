@@ -9,9 +9,9 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
@@ -59,7 +59,6 @@ import java.util.Set;
  * </ul>
  */
 public final class CommandReceiptQueryService {
-    private static final String CHECKOUT_QUOTE_CLAIM_SCOPE = "checkoutQuote";
 
     public record CommandReceiptView(
             String status,
@@ -148,7 +147,11 @@ public final class CommandReceiptQueryService {
             verifyCommittedAuthority(tx, actor, entry, committed);
 
             String resultId = extractResultId(committed);
-            String state = committed instanceof Aggregate agg ? agg.state() : "";
+            String state = committed instanceof Aggregate agg
+                    ? agg.state()
+                    : (committed instanceof UserRoleBinding binding
+                            ? AccountLifecycleState.fromEnabled(binding.enabled()).name()
+                            : "");
             return buildResponse(
                     ReceiptStatus.COMMITTED,
                     command,
@@ -221,6 +224,10 @@ public final class CommandReceiptQueryService {
             verifyEvidenceAuthority(tx, actor, committed);
             return;
         }
+        if (entry.authMode() == AuthMode.ROLE_SCOPE) {
+            verifyRoleScopeAuthority(tx, actor, committed);
+            return;
+        }
         if (!(committed instanceof Aggregate aggregate)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
@@ -246,6 +253,9 @@ public final class CommandReceiptQueryService {
         }
         if (committed instanceof Evidence evidence) {
             return evidence.id();
+        }
+        if (committed instanceof UserRoleBinding binding) {
+            return binding.id();
         }
         throw new BusinessException(CommonErrorCode.FORBIDDEN);
     }
@@ -305,11 +315,14 @@ public final class CommandReceiptQueryService {
         require(merchantOk || supplierOk, CommonErrorCode.FORBIDDEN);
     }
 
-    private void verifyRoleScopeAuthority(ReadRepository tx, Actor actor, Aggregate committed) {
-        if (committed.merchantId().isBlank()) {
+    private void verifyRoleScopeAuthority(ReadRepository tx, Actor actor, Object committed) {
+        String merchantId = committed instanceof UserRoleBinding binding
+                ? binding.merchantId()
+                : (committed instanceof Aggregate aggregate ? aggregate.merchantId() : "");
+        if (merchantId.isBlank()) {
             authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
         } else {
-            authorization.merchant(tx, actor, committed.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
+            authorization.merchant(tx, actor, merchantId, PermissionCatalog.MERCHANT_STAFF_MANAGE);
         }
     }
 
@@ -371,18 +384,7 @@ public final class CommandReceiptQueryService {
         if (!CommandId.ORDER_PLACE.requireHttpName().equals(command) || quoteId == null) {
             return null;
         }
-        var quoteOpt = tx.find(CheckoutQuote.class, quoteId);
-        if (quoteOpt.isEmpty() || !quoteOpt.get().ownerId().equals(actor.userId())) {
-            return QuoteStatus.UNKNOWN;
-        }
-        CheckoutQuote quote = quoteOpt.get();
-        if (tx.claimOwner(CHECKOUT_QUOTE_CLAIM_SCOPE, quote.id()).isPresent()) {
-            return QuoteStatus.CLAIMED;
-        }
-        if (!serverNow.isBefore(quote.expiresAt())) {
-            return QuoteStatus.EXPIRED_UNCLAIMED;
-        }
-        return QuoteStatus.ACTIVE;
+        return QuoteStatus.UNKNOWN;
     }
 
     private static CommandReceiptView buildResponse(
@@ -658,8 +660,6 @@ public final class CommandReceiptQueryService {
         registerAdmin(map, CommandId.PLATFORM_ROLES, UserAccount.class);
         registerAdmin(map, CommandId.PLATFORM_USER_STATUS, UserAccount.class);
         registerSelf(map, CommandId.IDENTITY_DELETE_ACCOUNT, UserAccount.class);
-        registerMode(map, CommandId.ROLE_CREATE, RoleDefinition.class, AuthMode.ROLE_SCOPE, Set.of());
-        registerMode(map, CommandId.ROLE_UPDATE, RoleDefinition.class, AuthMode.ROLE_SCOPE, Set.of());
-        registerMode(map, CommandId.ROLE_BINDING, RoleBinding.class, AuthMode.ROLE_SCOPE, Set.of());
+        registerMode(map, CommandId.ROLE_BINDING, UserRoleBinding.class, AuthMode.ROLE_SCOPE, Set.of());
     }
 }

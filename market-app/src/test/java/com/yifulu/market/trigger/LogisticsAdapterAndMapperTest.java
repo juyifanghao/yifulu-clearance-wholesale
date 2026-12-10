@@ -13,9 +13,9 @@ import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
-import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
-import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.Role;
+import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -337,12 +337,11 @@ class LogisticsAdapterAndMapperTest {
         assertEquals("fin_1", refundDto.requestedBy());
 
         // Governance / Identity / Merchant / Operations
-        var roleBinding = new RoleBinding("rb_1", 1, "user_1", "MERCHANT", "mer_1", "role_1", true);
+        var roleBinding = new UserRoleBinding("rb_1", 1, "user_1", "MERCHANT", "mer_1", "FULFILLMENT", true);
         assertEquals("mer_1", CommandResponseMapper.from(roleBinding).scopeId());
 
-        var roleDef = new RoleDefinition("role_1", 1, "MERCHANT", "mer_1", "OPS_MGR", "运营专员",
-                Set.of("merchant.order.read"), true);
-        assertEquals("OPS_MGR", CommandResponseMapper.from(roleDef).code());
+        var roleDef = Role.FULFILLMENT.toView("mer_1");
+        assertEquals("FULFILLMENT", CommandResponseMapper.from(roleDef).code());
 
         var user = new UserAccount("user_1", 1, "alice", "secret-hash", "wx-openid", Set.of("BUYER"), true);
         var userDto = CommandResponseMapper.from(user);

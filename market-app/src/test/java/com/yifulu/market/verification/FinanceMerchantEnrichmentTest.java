@@ -5,7 +5,7 @@ import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
-import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
@@ -79,11 +79,6 @@ class FinanceMerchantEnrichmentTest {
                     public <A extends Aggregate> List<A> query(Class<A> type, Repository.Query q) {
                         return delegate.query(type, q);
                     }
-
-                    @Override
-                    public Optional<String> claimOwner(String namespace, String claimKey) {
-                        return delegate.claimOwner(namespace, claimKey);
-                    }
                 }));
             }
         };
@@ -126,11 +121,8 @@ class FinanceMerchantEnrichmentTest {
 
             // Pure finance role: ONLY payment.verify + reconciliation.read (NO platform.merchant.review)
             var financeOnly = f.identity.register("demo_finance_only_136", "FinancePass#1234");
-            var financeRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
-                    "PLATFORM", "", "PURE_FINANCE_136", "Pure finance verifier",
-                    Set.of("platform.payment.verify", "platform.reconciliation.read")));
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    financeOnly.userId(), financeRole.id(), "PLATFORM", "", true));
+                    financeOnly.userId(), Role.FINANCE.code(), "PLATFORM", "", true));
 
             var ordinaryBuyer = f.identity.register("ordinary_buyer_136", "BuyerPass#1234");
 
@@ -215,7 +207,7 @@ class FinanceMerchantEnrichmentTest {
 
             // Revoking finance role immediately denies enriched finance query on the same live token
             f.authorization.bind(ADMIN, f.key(), new RoleBindingChangeRequestDTO(
-                    financeOnly.userId(), financeRole.id(), "PLATFORM", "", false));
+                    financeOnly.userId(), Role.FINANCE.code(), "PLATFORM", "", false));
             assertDenied(f, router, financeOnly.token(), "/api/query",
                     Map.of("view", "refunds", "scope", "platform", "enrich", "true"), 403, "FORBIDDEN");
 
@@ -238,11 +230,8 @@ class FinanceMerchantEnrichmentTest {
 
             // Merchant scope with enrich=true resolves own merchant display name and denies cross-merchant
             var merchantFinanceStaff = f.identity.register("merchant_fin_staff_136", "StaffPass#1234");
-            var merchantRefundRole = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO(
-                    "MERCHANT", f.merchant.id(), "M_REFUND_READER_136", "Merchant refund reader",
-                    Set.of("merchant.aftersales.read")));
             f.authorization.bind(SELLER, f.key(), new RoleBindingChangeRequestDTO(
-                    merchantFinanceStaff.userId(), merchantRefundRole.id(), "MERCHANT", f.merchant.id(), true));
+                    merchantFinanceStaff.userId(), Role.AFTERSALES.code(), "MERCHANT", f.merchant.id(), true));
             var staffRefundPage = okData(f, router, merchantFinanceStaff.token(), "/api/query",
                     Map.of("view", "refunds", "scope", "merchant", "merchantId", f.merchant.id(), "enrich", "true"));
             @SuppressWarnings("unchecked")

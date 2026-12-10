@@ -25,17 +25,13 @@ import org.apache.ibatis.session.SqlSessionFactory;
 /**
  * 物流/自提包裹（{@link Shipment}）受控 MyBatis 关系型仓储适配器。
  *
- * <p>核心防线：
- * <ul>
- *   <li>主表与 {@code shipment_line} 在单次 {@code REPEATABLE READ} 快照内组装，列表采用批量 {@code IN} 消除 N+1；</li>
- *   <li>{@link #findByIdForUpdate(String)} 同时对 {@code shipment} 与 {@code shipment_line} 执行 {@code FOR UPDATE}；</li>
- *   <li>{@code pickup_location_enc} 绑定 {@code ("shipment", id, "pickup_location_enc")} AAD 加密；</li>
- *   <li>通过 {@code ix_shipment_supplier_state_updated} 索引直查根治供应商视角全库扫包裹。</li>
- * </ul>
+ * <p>P0-4 根治：自提取件码加密存入 {@code pickup_code_enc}（绑定 AAD），SHA-256 摘要存入
+ * {@code pickup_code_hash}，门店核销通过 {@link #findReadyPickupByCodeHash(String, String)}
+ * O(1) 命中 {@code ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)}。
  */
 public final class MyBatisShipmentRelationalRepository implements ShipmentRelationalRepository {
     static final String TABLE_NAME = "shipment";
-    private static final String COL_PICKUP_LOCATION = "pickup_location_enc";
+    private static final String COL_PICKUP_CODE = "pickup_code_enc";
 
     private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
@@ -60,7 +56,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             ShipmentRow row = mapper.selectById(normalizedId);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByShipmentId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByShipmentId(row.id())));
         });
     }
 
@@ -77,7 +73,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                 return Optional.empty();
             }
             List<ShipmentLineRow> lines = mapper.selectLinesByShipmentIdForUpdate(row.id());
-            return Optional.of(toDomain(row, lines));
+            return Optional.of(toDomain(cryptoSupport, row, lines));
         });
     }
 
@@ -93,7 +89,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             ShipmentRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByShipmentId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByShipmentId(row.id())));
         });
     }
 
@@ -109,7 +105,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             ShipmentRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByShipmentId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByShipmentId(row.id())));
         });
     }
 
@@ -125,7 +121,23 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             ShipmentRow row = mapper.selectByIdAndSupplierId(normalizedId, normalizedSupplier);
             return row == null
                     ? Optional.empty()
-                    : Optional.of(toDomain(row, mapper.selectLinesByShipmentId(row.id())));
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByShipmentId(row.id())));
+        });
+    }
+
+    /** P0-4 门店核销 O(1) 复合索引点查：命中 ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)。 */
+    public Optional<Shipment> findReadyPickupByCodeHash(String merchantId, String pickupCodeHash) {
+        if (merchantId == null || merchantId.isBlank() || pickupCodeHash == null || pickupCodeHash.isBlank()) {
+            return Optional.empty();
+        }
+        String normalizedMerchant = merchantId.strip();
+        String normalizedHash = pickupCodeHash.strip();
+        return tx.inReadSnapshot(session -> {
+            ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
+            ShipmentRow row = mapper.selectReadyPickupByCodeHash(normalizedMerchant, normalizedHash);
+            return row == null
+                    ? Optional.empty()
+                    : Optional.of(toDomain(cryptoSupport, row, mapper.selectLinesByShipmentId(row.id())));
         });
     }
 
@@ -200,7 +212,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         Objects.requireNonNull(shipment, "shipment");
         rejectLegacyRefundCasesBeforeDispatch(shipment);
         FulfillmentSqlErrors.requireInitialVersion(shipment.version());
-        String pickupLocationEnc = encryptPickupLocation(shipment.id(), shipment.pickupLocation());
+        String pickupCodeEnc = encryptPickupCode(shipment.id(), shipment.pickupCode());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -214,8 +226,9 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                             shipment.method().name(),
                             FulfillmentSqlErrors.emptyIfNull(shipment.carrier()),
                             FulfillmentSqlErrors.emptyIfNull(shipment.trackingNo()),
-                            pickupLocationEnc,
+                            shipment.pickupLocation(),
                             FulfillmentSqlErrors.toNullableUtcDateTime(shipment.pickupExpiresAt()),
+                            pickupCodeEnc,
                             FulfillmentSqlErrors.emptyIfNull(shipment.pickupHash()),
                             shipment.state(),
                             shipment.fulfillmentMode().name(),
@@ -239,7 +252,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         Objects.requireNonNull(shipment, "shipment");
         rejectLegacyRefundCasesBeforeDispatch(shipment);
         FulfillmentSqlErrors.requireNextVersion(shipment.version(), expectedVersion);
-        String pickupLocationEnc = encryptPickupLocation(shipment.id(), shipment.pickupLocation());
+        String pickupCodeEnc = encryptPickupCode(shipment.id(), shipment.pickupCode());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -249,8 +262,9 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                             shipment.merchantId(),
                             FulfillmentSqlErrors.emptyIfNull(shipment.carrier()),
                             FulfillmentSqlErrors.emptyIfNull(shipment.trackingNo()),
-                            pickupLocationEnc,
+                            shipment.pickupLocation(),
                             FulfillmentSqlErrors.toNullableUtcDateTime(shipment.pickupExpiresAt()),
+                            pickupCodeEnc,
                             FulfillmentSqlErrors.emptyIfNull(shipment.pickupHash()),
                             shipment.state(),
                             shipment.carrierCode(),
@@ -380,7 +394,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         }
         var result = new ArrayList<Shipment>(rows.size());
         for (ShipmentRow row : rows) {
-            result.add(toDomain(row, linesByShipment.getOrDefault(row.id(), List.of())));
+            result.add(toDomain(cryptoSupport, row, linesByShipment.getOrDefault(row.id(), List.of())));
         }
         return List.copyOf(result);
     }
@@ -397,14 +411,15 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         }
     }
 
-    private String encryptPickupLocation(String shipmentId, String pickupLocation) {
-        if (pickupLocation == null) {
+    private String encryptPickupCode(String shipmentId, String pickupCode) {
+        if (pickupCode == null || pickupCode.isBlank()) {
             return null;
         }
-        return cryptoSupport.encryptField(TABLE_NAME, shipmentId, COL_PICKUP_LOCATION, pickupLocation);
+        return cryptoSupport.encryptField(TABLE_NAME, shipmentId, COL_PICKUP_CODE, pickupCode.strip());
     }
 
-    private Shipment toDomain(ShipmentRow row, List<ShipmentLineRow> lineRows) {
+    public static Shipment toDomain(
+            FieldCryptoSupport cryptoSupport, ShipmentRow row, List<ShipmentLineRow> lineRows) {
         var quantities = new TreeMap<String, Integer>();
         var received = new TreeMap<String, Integer>();
         var inTransitRefunded = new TreeMap<String, Integer>();
@@ -417,8 +432,9 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                 inTransitRefunded.put(line.lineId(), line.inTransitRefundedQty());
             }
         }
-        String pickupLocation = cryptoSupport.decryptNullableField(
-                TABLE_NAME, row.id(), COL_PICKUP_LOCATION, row.pickupLocationEnc());
+        String pickupCode = row.pickupCodeEnc() == null
+                ? ""
+                : cryptoSupport.decryptField(TABLE_NAME, row.id(), COL_PICKUP_CODE, row.pickupCodeEnc());
         return new Shipment(
                 row.id(),
                 row.version(),
@@ -430,9 +446,9 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                 received,
                 row.carrier(),
                 row.trackingNo(),
-                pickupLocation,
+                row.pickupLocation(),
                 FulfillmentSqlErrors.fromNullableUtcDateTime(row.pickupExpiresAt()),
-                row.pickupHash(),
+                row.pickupCodeHash(),
                 row.state(),
                 FulfillmentMode.parse(row.fulfillmentMode()),
                 row.supplierId(),
@@ -445,6 +461,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                 row.previousTrackingNo(),
                 inTransitRefunded,
                 Set.of(),
-                FulfillmentSqlErrors.fromNullableUtcDateTime(row.createdAt()));
+                FulfillmentSqlErrors.fromNullableUtcDateTime(row.createdAt()),
+                pickupCode);
     }
 }

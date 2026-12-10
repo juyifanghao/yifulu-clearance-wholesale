@@ -10,13 +10,11 @@ import com.yifulu.market.api.dto.fulfillment.WaybillResultResponseDTO;
 import com.yifulu.market.api.dto.identity.LoginResultResponseDTO;
 import com.yifulu.market.api.dto.operations.AuditEntryResponseDTO;
 import com.yifulu.market.api.dto.operations.InboxEntryResponseDTO;
-import com.yifulu.market.api.dto.operations.OutboxEventResponseDTO;
 import com.yifulu.market.api.dto.operations.ReviewRecordResponseDTO;
 import com.yifulu.market.api.dto.payment.InvoiceDocumentResponseDTO;
 import com.yifulu.market.api.dto.payment.InvoiceResponseDTO;
 import com.yifulu.market.api.dto.payment.PrepayResponseDTO;
 import com.yifulu.market.types.Codec;
-import java.util.Map;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.cases.SupplierDispatchView;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch.DispatchLine;
@@ -26,7 +24,6 @@ import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResu
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort.Prepay;
 
@@ -139,23 +136,6 @@ public final class ReadModelMapper {
                 value.eventType(),
                 value.targetId(),
                 value.occurredAt());
-    }
-
-    public static OutboxEventResponseDTO from(OutboxEvent value) {
-        return new OutboxEventResponseDTO(
-                value.id(),
-                value.version(),
-                value.merchantId(),
-                value.eventType(),
-                value.aggregateType(),
-                value.aggregateId(),
-                value.aggregateVersion(),
-                value.actorId(),
-                value.occurredAt(),
-                value.payload().containsKey("ownerId") ? Map.of("ownerId", value.payload().get("ownerId")) : Map.of(),
-                value.state(),
-                value.attempts(),
-                value.nextAttemptAt());
     }
 
     public static LoginResultResponseDTO from(LoginResult value) {

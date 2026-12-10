@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -18,13 +19,12 @@ import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.MixedBatchPolicyRow;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentLineRow;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.StorefrontRow;
-import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMapper;
-import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMismatchRow;
 import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherEvidenceRow;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherMapper;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow;
 import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow;
 import java.lang.reflect.Proxy;
@@ -101,12 +101,11 @@ class RelationalBatchHydratorUnitTest {
         FieldCryptoSupport crypto = newCryptoSupport();
         RelationalBatchHydrator hydrator = newHydrator(crypto);
 
-        // 1. 混批策略：库内存小写 mbp_mixedcase，请求含混合大小写 mbp_MixedCase 与小写 mbp_mixedcase
+        // 1. 混批策略与明文店铺、以及仍加密的 Shipment.pickup_code_enc 聚合
         String canonicalStorefrontId = "mer_canonical";
-        String encryptedPhone = crypto.encryptField(
-                "storefront", canonicalStorefrontId, "service_phone_enc", "13800138000");
-        String encryptedAddress = crypto.encryptField(
-                "storefront", canonicalStorefrontId, "pickup_address_enc", "义乌国际商贸城一区");
+        String canonicalShipmentId = "shp_canonical";
+        String encryptedPickupCode = crypto.encryptField(
+                "shipment", canonicalShipmentId, "pickup_code_enc", "12345678");
 
         RelationalEngineBatchMapper batchMapper = proxyMapper(RelationalEngineBatchMapper.class, (method, args) -> {
             if ("selectMixedBatchPoliciesByIds".equals(method.getName())) {
@@ -120,13 +119,48 @@ class RelationalBatchHydratorUnitTest {
                         "义乌直批店",
                         "logo_1",
                         "主营日用百货",
-                        encryptedPhone,
-                        encryptedAddress,
+                        "13800138000",
+                        "义乌国际商贸城一区",
+                        FIXED_TIME));
+            }
+            if ("selectShipmentsByIds".equals(method.getName())) {
+                return List.of(new ShipmentRow(
+                        canonicalShipmentId,
+                        1L,
+                        "usr_buyer",
+                        "mer_1",
+                        "ord_1",
+                        "PICKUP",
+                        "",
+                        "",
+                        "义乌门店一区",
+                        FIXED_TIME.plusDays(3),
+                        encryptedPickupCode,
+                        "a".repeat(64),
+                        "READY",
+                        "COMPANY_WAREHOUSE",
+                        "",
+                        "",
+                        "OPS_MANUAL",
+                        "",
+                        "",
+                        0,
+                        "",
+                        "",
+                        FIXED_TIME,
                         FIXED_TIME));
             }
             throw new UnsupportedOperationException(method.getName());
         });
-        SqlSession session = proxySession(Map.of(RelationalEngineBatchMapper.class, batchMapper), new AtomicInteger());
+        ShipmentMapper shipmentMapper = proxyMapper(ShipmentMapper.class, (method, args) -> {
+            if ("selectLinesByShipmentIds".equals(method.getName())) {
+                return List.of(new ShipmentLineRow(canonicalShipmentId, "line_1", 2, 0, 0));
+            }
+            throw new UnsupportedOperationException(method.getName());
+        });
+        SqlSession session = proxySession(
+                Map.of(RelationalEngineBatchMapper.class, batchMapper, ShipmentMapper.class, shipmentMapper),
+                new AtomicInteger());
 
         Map<String, MixedBatchPolicy> policies = hydrator.findAllByIds(
                 session, MixedBatchPolicy.class, List.of("mbp_MixedCase", "mbp_mixedcase"));
@@ -135,7 +169,7 @@ class RelationalBatchHydratorUnitTest {
         assertEquals("mbp_mixedcase", policies.get("mbp_MixedCase").id());
         assertEquals("mbp_mixedcase", policies.get("mbp_mixedcase").id());
 
-        // 2. 加密聚合 Storefront：请求主键大小写不同，AAD 必须严格绑定库内规范主键 mer_canonical 解密成功并按请求键返回
+        // 2. 透明明文聚合 Storefront：请求主键大小写不同，按请求键返回并保持库内规范主键
         Map<String, Storefront> storefronts = hydrator.findAllByIds(
                 session, Storefront.class, List.of("MER_Canonical"));
         assertEquals(List.of("MER_Canonical"), List.copyOf(storefronts.keySet()));
@@ -144,6 +178,15 @@ class RelationalBatchHydratorUnitTest {
         assertEquals(canonicalStorefrontId, storefront.id());
         assertEquals("13800138000", storefront.servicePhone());
         assertEquals("义乌国际商贸城一区", storefront.pickupAddress());
+
+        // 3. 强敏感加密聚合 Shipment（pickup_code_enc）：请求主键大小写不同，AAD 必须严格绑定库内规范主键 shp_canonical 解密成功
+        Map<String, Shipment> shipments = hydrator.findAllByIds(
+                session, Shipment.class, List.of("SHP_Canonical"));
+        assertEquals(List.of("SHP_Canonical"), List.copyOf(shipments.keySet()));
+        Shipment shipment = shipments.get("SHP_Canonical");
+        assertNotNull(shipment);
+        assertEquals(canonicalShipmentId, shipment.id());
+        assertEquals("12345678", shipment.pickupCode());
     }
 
     @Test
@@ -190,12 +233,10 @@ class RelationalBatchHydratorUnitTest {
                 "mer_1",
                 "ord_1",
                 "WECHAT",
-                crypto.encryptField("payment_order", payId, "payee_ref_enc", "wx_mch_1"),
-                "bidx_payee",
+                "wx_mch_1",
                 10_000L,
                 0L,
                 "PENDING",
-                null,
                 null,
                 null,
                 null,
@@ -232,9 +273,9 @@ class RelationalBatchHydratorUnitTest {
                 "usr_buyer",
                 "mer_1",
                 payId,
-                crypto.encryptField("payment_voucher", vouId, "payer_note_enc", "公户转账备注"),
+                "[\"ev_1\"]",
+                "公户转账备注",
                 "SUBMITTED",
-                null,
                 null,
                 null,
                 FIXED_TIME);
@@ -249,10 +290,10 @@ class RelationalBatchHydratorUnitTest {
                 FIXED_TIME.minusDays(1),
                 FIXED_TIME,
                 "WECHAT",
-                crypto.encryptField("reconciliation", recId, "payee_ref_enc", "wx_mch_1"),
-                "bidx_rec_payee",
+                "wx_mch_1",
                 8,
                 2,
+                "[]",
                 "MATCHED");
 
         RelationalEngineBatchMapper batchMapper = proxyMapper(RelationalEngineBatchMapper.class,
@@ -263,24 +304,9 @@ class RelationalBatchHydratorUnitTest {
                     case "selectReconciliationsByIds" -> List.of(reconciliationRow);
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
-        PaymentVoucherMapper voucherMapper = proxyMapper(PaymentVoucherMapper.class, (method, args) -> {
-            if ("selectEvidencesByVoucherIds".equals(method.getName())) {
-                return List.of(new PaymentVoucherEvidenceRow(vouId, 0, "ev_1"));
-            }
-            throw new UnsupportedOperationException(method.getName());
-        });
-        ReconciliationMapper reconciliationMapper = proxyMapper(ReconciliationMapper.class, (method, args) -> {
-            if ("selectMismatchesByReconciliationIds".equals(method.getName())) {
-                return List.<ReconciliationMismatchRow>of();
-            }
-            throw new UnsupportedOperationException(method.getName());
-        });
 
         SqlSession session = proxySession(
-                Map.of(
-                        RelationalEngineBatchMapper.class, batchMapper,
-                        PaymentVoucherMapper.class, voucherMapper,
-                        ReconciliationMapper.class, reconciliationMapper),
+                Map.of(RelationalEngineBatchMapper.class, batchMapper),
                 new AtomicInteger());
 
         Map<String, PaymentOrder> payments = hydrator.findAllByIds(

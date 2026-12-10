@@ -8,8 +8,8 @@ public record PickupPointEntityRow(
         long version,
         String merchantId,
         String name,
-        String addressEnc,
-        String contactPhoneEnc,
+        String address,
+        String contactPhone,
         String businessHours,
         boolean enabled,
         LocalDateTime updatedAt) {}

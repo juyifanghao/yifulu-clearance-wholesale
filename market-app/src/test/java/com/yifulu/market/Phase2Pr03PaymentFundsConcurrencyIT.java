@@ -115,7 +115,6 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                     rt.support.uow.transact(tx -> {
                         var u = tx.getForUpdate(UserAccount.class, buyerAuth.userId());
                         String openId = "wx_open_pr03_" + suffix;
-                        tx.claim("wechatOpenId", rt.support.security.hash(openId), u.id());
                         tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), openId,
                                 u.platformRoles(), true), u.version());
                         return null;
