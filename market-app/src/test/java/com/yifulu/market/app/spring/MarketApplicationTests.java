@@ -11,6 +11,11 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
+import com.yifulu.market.trigger.job.OrderExpirationJob;
+import com.yifulu.market.trigger.job.RetentionCleanupJob;
+import com.yifulu.market.trigger.job.SchedulerHeartbeat;
+import com.yifulu.market.trigger.job.WechatReconcileJob;
+import com.yifulu.market.trigger.job.WechatShippingSyncJob;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -125,7 +130,19 @@ class MarketApplicationTests {
     DiagnosticLogPort diagnosticLogPort;
 
     @Autowired
-    MarketConfiguration.JobRunner jobRunner;
+    SchedulerHeartbeat schedulerHeartbeat;
+
+    @Autowired
+    OrderExpirationJob orderExpirationJob;
+
+    @Autowired
+    WechatReconcileJob wechatReconcileJob;
+
+    @Autowired
+    WechatShippingSyncJob wechatShippingSyncJob;
+
+    @Autowired
+    RetentionCleanupJob retentionCleanupJob;
 
     @Autowired
     ApiRequestPreflightFilter preflightFilter;
@@ -173,7 +190,7 @@ class MarketApplicationTests {
         assertTrue(envRes.statusCode() == 404 || envRes.statusCode() == 403);
 
         // 模拟后台任务心跳超时：/api/health 与 Actuator readiness/liveness 均必须返回 503 DOWN
-        jobRunner.recordHeartbeatForTest(0L);
+        schedulerHeartbeat.recordHeartbeatForTest(0L);
         try {
             var degradedApi = client.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),
@@ -188,7 +205,7 @@ class MarketApplicationTests {
             assertEquals(503, degradedActuator.statusCode());
             assertTrue(degradedActuator.body().contains("\"status\":\"DOWN\""));
         } finally {
-            jobRunner.tick();
+            orderExpirationJob.run();
         }
 
         var redirectRes = client.send(
@@ -226,13 +243,13 @@ class MarketApplicationTests {
             return null;
         });
 
-        jobRunner.tick();
+        wechatShippingSyncJob.run();
 
         assertEquals(1, SHIPPING_UPLOADS.get());
         var synced = uow.readOnly(tx -> tx.get(WechatShippingSync.class, "wxship_sh_sp_1"));
         assertEquals("SYNCED", synced.state());
         assertEquals("spring-rid-1", synced.providerTraceId());
-        assertTrue(jobRunner.healthy());
+        assertTrue(schedulerHeartbeat.healthy());
 
         // 验证旧单机装配壳与旧路由 Bean 已彻底退出 Spring 容器
         assertFalse(appContext.containsBean("apiRouter"));
@@ -241,9 +258,8 @@ class MarketApplicationTests {
         assertTrue(appContext.getBeansOfType(MarketHealthMonitor.class).size() == 1);
 
         // 校验超大延迟不溢出，且含 ${...} 的高熵密钥不被 Spring 占位符解析器破坏或报错
-        var maxDelayRunner = new MarketConfiguration.JobRunner(
-                reliabilityJobs, null, wechatShippingSyncCases, diagnosticLogPort, Long.MAX_VALUE);
-        assertTrue(maxDelayRunner.healthy());
+        var maxDelayHeartbeat = new SchedulerHeartbeat(diagnosticLogPort, Long.MAX_VALUE);
+        assertTrue(maxDelayHeartbeat.healthy());
 
         var mockEnv = new org.springframework.mock.env.MockEnvironment()
                 .withProperty("DB_PASSWORD", "s3cr3t${UNSET_PLACEHOLDER}${PORT}!")

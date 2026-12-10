@@ -427,6 +427,35 @@ public interface RefundOrderMapper {
             @Param("fromInclusive") LocalDateTime fromInclusive,
             @Param("toExclusive") LocalDateTime toExclusive);
 
+    /** P1-5：仅按退款状态联合支付渠道索引直查待补偿退款单主键（限定 WECHAT 渠道；驱动表 r 覆盖命中 ix_refund_order_state_id_payment）。 */
+    @Select("""
+            SELECT r.id
+            FROM refund_order r USE INDEX (ix_refund_order_state_id_payment)
+            STRAIGHT_JOIN payment_order p ON p.id = r.payment_id
+            WHERE r.state = #{state}
+              AND r.id > #{afterId}
+              AND p.channel = #{channel}
+            ORDER BY r.id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectIdsByPaymentChannelAndState(
+            @Param("channel") String channel,
+            @Param("state") String state,
+            @Param("afterId") String afterId,
+            @Param("limit") int limit);
+
+    /** P1-5：单条原生 SQL JOIN COUNT(*) 统计指定渠道与状态的退款单数量（彻底消除 countAbnormal() N+1）。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM refund_order r USE INDEX (ix_refund_order_state_id_payment)
+            STRAIGHT_JOIN payment_order p ON p.id = r.payment_id
+            WHERE r.state = #{state}
+              AND p.channel = #{channel}
+            """)
+    int countByPaymentChannelAndState(
+            @Param("channel") String channel,
+            @Param("state") String state);
+
     /** 写入新退款单记录。 */
     @Insert("""
             INSERT INTO refund_order (

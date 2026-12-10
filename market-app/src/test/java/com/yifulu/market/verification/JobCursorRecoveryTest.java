@@ -6,13 +6,14 @@ import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
 import com.yifulu.market.app.RuntimeWiring;
-import com.yifulu.market.app.spring.MarketConfiguration;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.model.aggregate.*;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.trigger.job.SchedulerHeartbeat;
+import com.yifulu.market.trigger.job.WechatShippingSyncJob;
 
 import java.time.Instant;
 import java.nio.file.Path;
@@ -229,7 +230,7 @@ public class JobCursorRecoveryTest {
                     throw new com.yifulu.market.types.BusinessException("WECHAT_HTTP_404");
                 }
             };
-            eq(new WechatPaymentCases(f.s, f.pay, f.after, port).sweep().get("checked"), 0);
+            // P1-5：微信补偿 SQL 严格按 channel='WECHAT' 索引直查，首轮直接忽略 20 笔 BANK 订单并立即处理 WECHAT 订单
             eq(new WechatPaymentCases(f.s, f.pay, f.after, port).sweep().get("checked"), 1);
             eq(calls.get(), 1);
             eq(f.get(PaymentOrder.class, "pay_" + order.id()).state(), "PENDING");
@@ -267,17 +268,15 @@ public class JobCursorRecoveryTest {
             uow.setAccessible(true);
             var f = new MarketTestWorld((CatalogUnitOfWork) uow.get(rt));
             seedShipping(f, 2);
-            var runner = new MarketConfiguration.JobRunner(
-                    rt.jobs, rt.wechat, rt.wechatShipping, rt.log, 30000L);
-            rt.attachSchedulerHeartbeat(runner::healthy);
-            var hook = runner.getClass().getDeclaredMethod("recordHeartbeatForTest", long.class);
-            hook.setAccessible(true);
+            var heartbeat = new SchedulerHeartbeat(rt.log, 30000L);
+            var shippingJob = new WechatShippingSyncJob(rt.wechatShipping, heartbeat, rt.log);
+            rt.attachSchedulerHeartbeat(heartbeat::healthy);
             var pool = Executors.newSingleThreadExecutor();
             try {
                 eq(health(rt), 200);
-                var tick = pool.submit(runner::tick);
+                var tick = pool.submit(shippingJob::run);
                 yes(entered.await(8, TimeUnit.SECONDS));
-                hook.invoke(runner, System.currentTimeMillis() - 151000L);
+                heartbeat.recordHeartbeatForTest(System.currentTimeMillis() - 151000L);
                 eq(health(rt), 503);
                 release.countDown();
                 yes(second.await(8, TimeUnit.SECONDS));

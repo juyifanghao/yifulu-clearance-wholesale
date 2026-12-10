@@ -78,6 +78,20 @@ public interface WechatShippingSyncMapper {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit);
 
+    /** P1-5：仅查已到期的微信发货同步任务主键（覆盖命中 ix_wx_ship_sync_poll，零回表、零聚合水合）。 */
+    @Select("""
+            SELECT id
+            FROM wechat_shipping_sync USE INDEX (ix_wx_ship_sync_poll)
+            WHERE state = #{state}
+              AND next_attempt_at <= #{now}
+            ORDER BY next_attempt_at ASC, id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectDueIds(
+            @Param("state") String state,
+            @Param("now") LocalDateTime now,
+            @Param("limit") int limit);
+
     /** 写入微信发货同步记录。 */
     @Insert("""
             INSERT INTO wechat_shipping_sync (

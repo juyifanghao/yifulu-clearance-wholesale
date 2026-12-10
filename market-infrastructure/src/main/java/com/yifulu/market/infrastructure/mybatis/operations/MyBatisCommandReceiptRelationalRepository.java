@@ -154,7 +154,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
     @Override
     public int deleteCreatedBefore(Instant cutoff, int limit) {
         Objects.requireNonNull(cutoff, "cutoff");
-        int maxRows = OperationsSqlErrors.requirePageLimit(limit);
+        int maxRows = OperationsSqlErrors.requireDeleteBatchLimit(limit);
         try {
             return tx.inWriteTransaction(session -> session
                     .getMapper(CommandReceiptMapper.class)

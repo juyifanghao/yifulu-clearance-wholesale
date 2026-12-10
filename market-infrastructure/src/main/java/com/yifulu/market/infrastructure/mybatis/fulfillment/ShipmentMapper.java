@@ -86,6 +86,36 @@ public interface ShipmentMapper {
             @Param("merchantId") String merchantId,
             @Param("pickupCodeHash") String pickupCodeHash);
 
+    /** P1-5：仅查达到自动确认收货截止线的快递包裹主键（覆盖命中 ix_shipment_state_method_created，零回表）。 */
+    @Select("""
+            SELECT id
+            FROM shipment USE INDEX (ix_shipment_state_method_created)
+            WHERE state = #{state}
+              AND method = 'SHIP'
+              AND created_at <= #{shippedBefore}
+            ORDER BY created_at ASC, id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectDueExpressAutoConfirmIds(
+            @Param("state") String state,
+            @Param("shippedBefore") LocalDateTime shippedBefore,
+            @Param("limit") int limit);
+
+    /** P1-5：仅查已超过提货截止时间的待核销自提单主键（覆盖命中 ix_shipment_state_method_pickup_expires，零回表）。 */
+    @Select("""
+            SELECT id
+            FROM shipment USE INDEX (ix_shipment_state_method_pickup_expires)
+            WHERE state = 'READY'
+              AND method = 'PICKUP'
+              AND pickup_expires_at IS NOT NULL
+              AND pickup_expires_at <= #{now}
+            ORDER BY pickup_expires_at ASC, id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectDueReadyPickupIds(
+            @Param("now") LocalDateTime now,
+            @Param("limit") int limit);
+
     /** 按订单 ID 查询关联包裹（命中 ix_shipment_order_id）。 */
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,

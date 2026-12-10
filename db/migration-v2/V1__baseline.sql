@@ -554,6 +554,7 @@ CREATE TABLE payment_order (
     KEY ix_payment_order_owner_updated (owner_id, updated_at DESC, id ASC),
     KEY ix_payment_order_state_paid_cover (state, paid_at, order_id, merchant_id, amount_cents),
     KEY ix_payment_order_merchant_state_paid_cover (merchant_id, state, paid_at, order_id, amount_cents),
+    KEY ix_payment_order_channel_state_id (channel, state, id),
     CONSTRAINT fk_payment_order_trade FOREIGN KEY (order_id) REFERENCES trade_order (id),
     CONSTRAINT fk_payment_order_merchant FOREIGN KEY (merchant_id) REFERENCES merchant (id),
     CONSTRAINT ck_payment_amounts CHECK (amount_cents > 0 AND refunded_cents >= 0 AND refunded_cents <= amount_cents)
@@ -617,6 +618,7 @@ CREATE TABLE refund_order (
     KEY ix_refund_order_owner_updated (owner_id, updated_at DESC, id ASC),
     KEY ix_refund_order_state_eff_cover (state, confirmed_at, provider_refunded_at, order_id, merchant_id, amount_cents),
     KEY ix_refund_order_merchant_state_eff_cover (merchant_id, state, confirmed_at, provider_refunded_at, order_id, amount_cents),
+    KEY ix_refund_order_state_id_payment (state, id, payment_id),
     CONSTRAINT fk_refund_order_trade FOREIGN KEY (order_id) REFERENCES trade_order (id),
     CONSTRAINT fk_refund_order_payment FOREIGN KEY (payment_id) REFERENCES payment_order (id),
     CONSTRAINT ck_refund_amount CHECK (amount_cents > 0)
@@ -707,6 +709,8 @@ CREATE TABLE shipment (
     KEY ix_shipment_owner_updated (owner_id, updated_at DESC, id ASC),
     KEY ix_shipment_supplier_mode_updated (supplier_id, fulfillment_mode, updated_at DESC, id ASC),
     KEY ix_shipment_supplier_mode_state_updated (supplier_id, fulfillment_mode, state, updated_at DESC, id ASC),
+    KEY ix_shipment_state_method_created (state, method, created_at),
+    KEY ix_shipment_state_method_pickup_expires (state, method, pickup_expires_at),
     CONSTRAINT fk_shipment_order FOREIGN KEY (order_id) REFERENCES trade_order (id),
     CONSTRAINT ck_shipment_correction CHECK (tracking_correction_count >= 0 AND tracking_correction_count <= 1)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='物流与自提包裹主表（对应聚合 Shipment）';

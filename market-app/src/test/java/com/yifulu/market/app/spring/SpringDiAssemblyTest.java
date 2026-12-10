@@ -38,6 +38,7 @@ import com.yifulu.market.cases.operations.PlatformMaintenanceCases;
 import com.yifulu.market.cases.operations.QueryFacade;
 import com.yifulu.market.cases.operations.ReliabilityJobs;
 import com.yifulu.market.cases.operations.ResourceQueryService;
+import com.yifulu.market.cases.operations.RetentionCleanupCases;
 import com.yifulu.market.cases.payment.PaymentCases;
 import com.yifulu.market.cases.payment.ReconciliationCases;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
@@ -69,6 +70,11 @@ import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.HealthProbe;
+import com.yifulu.market.trigger.job.OrderExpirationJob;
+import com.yifulu.market.trigger.job.RetentionCleanupJob;
+import com.yifulu.market.trigger.job.SchedulerHeartbeat;
+import com.yifulu.market.trigger.job.WechatReconcileJob;
+import com.yifulu.market.trigger.job.WechatShippingSyncJob;
 import com.yifulu.market.types.Codec;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -189,12 +195,17 @@ class SpringDiAssemblyTest {
                     WechatPaymentCases.class,
                     QueryFacade.class,
                     ReliabilityJobs.class,
+                    RetentionCleanupCases.class,
                     RetryOnDeadlockAdvisor.class,
                     IdempotentCommandAdvisor.class,
                     ApiRateLimiters.class,
                     MarketHealthMonitor.class,
                     HealthProbe.class,
-                    MarketConfiguration.JobRunner.class)) {
+                    SchedulerHeartbeat.class,
+                    OrderExpirationJob.class,
+                    WechatReconcileJob.class,
+                    WechatShippingSyncJob.class,
+                    RetentionCleanupJob.class)) {
                 assertNotNull(ctx.getBean(beanType), "Missing Spring bean: " + beanType.getSimpleName());
             }
 

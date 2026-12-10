@@ -12,9 +12,11 @@ import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.shared.Repository;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -24,7 +26,6 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
-import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,11 +33,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** 可信调度器入口，不接受客户端操作者伪造。站内信与微信发货同步入队均在主业务事务内直写完成，本调度器负责超时关单与履约/售后自动推进。 */
+/** 可信调度器入口，不接受客户端操作者伪造。站内信与微信发货同步入队均在主业务事务内直写完成，本调度器基于复合索引直查到期主键执行超时关单与履约/售后自动推进。 */
 @Service
 public class ReliabilityJobs {
     public static final String LEASE_DISPATCH = "job:dispatch";
     public static final String LEASE_EXPIRE = "job:expire";
+    private static final int DUE_BATCH_SIZE = 200;
+    private static final int MAX_BATCH_ROUNDS = 50;
 
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
@@ -108,22 +111,29 @@ public class ReliabilityJobs {
     }
 
     private void expireOrdersInState(TradeOrderState targetState, AtomicInteger changed) {
-        String cursor = null;
-        do {
-            final String after = cursor;
-            var page = runtime.uow().readOnly(tx -> tx.query(TradeOrder.class,
-                    new Repository.Query(null, null, targetState.name(), after, 100)));
+        Set<String> seen = new HashSet<>();
+        for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
+            var ids = runtime.uow().readOnly(
+                    tx -> tx.findDueTradeOrderIds(targetState.name(), runtime.now(), DUE_BATCH_SIZE));
             JobProgress.advanced();
-            var ids = page.stream().filter(tradeOrder -> runtime.now().isAfter(tradeOrder.expiresAt()))
-                    .map(TradeOrder::id).toList();
+            if (ids.isEmpty()) {
+                break;
+            }
+            int progressed = 0;
             for (String id : ids) {
+                if (!seen.add(id)) {
+                    continue;
+                }
                 JobProgress.advanced();
                 if (tryExpireOrder(id, targetState)) {
                     changed.incrementAndGet();
+                    progressed++;
                 }
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+            if (ids.size() < DUE_BATCH_SIZE || progressed == 0) {
+                break;
+            }
+        }
     }
 
     private boolean tryExpireOrder(String orderId, TradeOrderState targetState) {
@@ -173,25 +183,29 @@ public class ReliabilityJobs {
     }
     private int expireAfterSales(AfterSalesState targetState) {
         int transitioned = 0;
-        String afterId = null;
-        do {
-            final String after = afterId;
-            var page = runtime.uow().readOnly(
-                    tx -> tx.query(AfterSalesCase.class,
-                            new Repository.Query(null, null, targetState.name(), after, 100)));
+        Set<String> seen = new HashSet<>();
+        for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
+            var ids = runtime.uow().readOnly(
+                    tx -> tx.findDueAfterSalesCaseIds(targetState.name(), runtime.now(), DUE_BATCH_SIZE));
             JobProgress.advanced();
-            var ids = page.stream()
-                    .filter(afterSalesCase -> afterSalesCase.windowExpired(runtime.now()))
-                    .map(AfterSalesCase::id)
-                    .toList();
+            if (ids.isEmpty()) {
+                break;
+            }
+            int progressed = 0;
             for (String id : ids) {
+                if (!seen.add(id)) {
+                    continue;
+                }
                 JobProgress.advanced();
                 if (tryExpireAfterSales(id, targetState)) {
                     transitioned++;
+                    progressed++;
                 }
             }
-            afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (afterId != null);
+            if (ids.size() < DUE_BATCH_SIZE || progressed == 0) {
+                break;
+            }
+        }
         return transitioned;
     }
 
@@ -247,28 +261,30 @@ public class ReliabilityJobs {
 
     private int autoConfirmExpressShipments(ShipmentState targetState) {
         int confirmed = 0;
-        String afterId = null;
-        do {
-            final String after = afterId;
-            var page = runtime.uow().readOnly(
-                    tx -> tx.query(Shipment.class,
-                            new Repository.Query(null, null, targetState.name(), after, 100)));
+        Set<String> seen = new HashSet<>();
+        for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
+            Instant shippedBefore = runtime.now().minus(expressAutoConfirmAfter);
+            var ids = runtime.uow().readOnly(
+                    tx -> tx.findDueExpressAutoConfirmShipmentIds(targetState.name(), shippedBefore, DUE_BATCH_SIZE));
             JobProgress.advanced();
-            Instant now = runtime.now();
-            var ids = page.stream()
-                    .filter(shipment -> shipment.method() == DeliveryMethod.SHIP
-                            && (shipment.shippedAt() == null
-                                    || shipment.autoConfirmReceiptDue(now, null, expressAutoConfirmAfter)))
-                    .map(Shipment::id)
-                    .toList();
+            if (ids.isEmpty()) {
+                break;
+            }
+            int progressed = 0;
             for (String id : ids) {
+                if (!seen.add(id)) {
+                    continue;
+                }
                 JobProgress.advanced();
                 if (tryAutoConfirmExpressShipment(id, targetState)) {
                     confirmed++;
+                    progressed++;
                 }
             }
-            afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (afterId != null);
+            if (ids.size() < DUE_BATCH_SIZE || progressed == 0) {
+                break;
+            }
+        }
         return confirmed;
     }
 
@@ -307,26 +323,29 @@ public class ReliabilityJobs {
 
     private int expireReadyPickups() {
         int expiredCount = 0;
-        String afterId = null;
-        do {
-            final String after = afterId;
-            var page = runtime.uow().readOnly(
-                    tx -> tx.query(Shipment.class,
-                            new Repository.Query(null, null, ShipmentState.READY.name(), after, 100)));
+        Set<String> seen = new HashSet<>();
+        for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
+            var ids = runtime.uow().readOnly(
+                    tx -> tx.findDueReadyPickupShipmentIds(runtime.now(), DUE_BATCH_SIZE));
             JobProgress.advanced();
-            Instant now = runtime.now();
-            var ids = page.stream()
-                    .filter(shipment -> shipment.pickupExpired(now))
-                    .map(Shipment::id)
-                    .toList();
+            if (ids.isEmpty()) {
+                break;
+            }
+            int progressed = 0;
             for (String id : ids) {
+                if (!seen.add(id)) {
+                    continue;
+                }
                 JobProgress.advanced();
                 if (tryExpireReadyPickup(id)) {
                     expiredCount++;
+                    progressed++;
                 }
             }
-            afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (afterId != null);
+            if (ids.size() < DUE_BATCH_SIZE || progressed == 0) {
+                break;
+            }
+        }
         return expiredCount;
     }
 
