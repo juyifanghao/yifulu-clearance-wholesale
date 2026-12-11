@@ -1,3 +1,8 @@
+import {
+  SERVER_ERROR_FALLBACK_MESSAGE,
+  resolveErrorMessage,
+} from "../domain/errorCatalog";
+
 export type QueryErrorKind = "unauthorized" | "forbidden" | "network";
 
 export interface QueryErrorInfo {
@@ -22,15 +27,27 @@ const FORBIDDEN_CODES = new Set([
   "ROLE_DISABLED",
 ]);
 
+const RAW_SERVER_EXCEPTION_RE =
+  /\b(?:java\.[a-z0-9_.$]+|javax\.[a-z0-9_.$]+|jakarta\.[a-z0-9_.$]+|org\.springframework\.[a-z0-9_.$]+|[A-Za-z0-9_]+Exception)\b/;
+const GENERIC_HTTP_STATUS_FALLBACK_RE =
+  /^请求(?:失败|未能完成)（(?:状态\s*)?\d{3}）$/;
+
 function normalizeNetworkMessage(raw: string, fallback: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
+  if (trimmed === SERVER_ERROR_FALLBACK_MESSAGE) return fallback;
   if (
     /^(?:failed to fetch|load failed|networkerror|fetch error)/i.test(trimmed)
   ) {
     return fallback;
   }
-  if (/^[A-Z][A-Z0-9_]{2,}$/.test(trimmed)) {
+  if (/^[A-Z0-9_]{3,}$/.test(trimmed)) {
+    return fallback;
+  }
+  if (GENERIC_HTTP_STATUS_FALLBACK_RE.test(trimmed)) {
+    return fallback;
+  }
+  if (RAW_SERVER_EXCEPTION_RE.test(trimmed)) {
     return fallback;
   }
   return trimmed;
@@ -93,11 +110,26 @@ export function classifyQueryError(
       };
     }
 
+    const mappedCatalogMessage =
+      (code !== undefined ? resolveErrorMessage(code, "platform") : undefined) ??
+      resolveErrorMessage(rawMessage, "platform");
+
+    if (status !== undefined && status >= 500) {
+      return {
+        kind: "network",
+        status,
+        ...(code !== undefined ? { code } : {}),
+        message: mappedCatalogMessage ?? fallbackMessage,
+      };
+    }
+
     return {
       kind: "network",
       ...(status !== undefined ? { status } : {}),
       ...(code !== undefined ? { code } : {}),
-      message: normalizeNetworkMessage(rawMessage, fallbackMessage),
+      message:
+        mappedCatalogMessage ??
+        normalizeNetworkMessage(rawMessage, fallbackMessage),
     };
   }
 
@@ -119,7 +151,9 @@ export function classifyQueryError(
     }
     return {
       kind: "network",
-      message: normalizeNetworkMessage(trimmed, fallbackMessage),
+      message:
+        resolveErrorMessage(trimmed, "platform") ??
+        normalizeNetworkMessage(trimmed, fallbackMessage),
     };
   }
 
