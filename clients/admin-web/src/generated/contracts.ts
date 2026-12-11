@@ -665,6 +665,40 @@ export interface EnrichedAFTER_SALESStaff {
   version?: number;
 }
 
+export interface EnrichedAPPOINTMENTSBuyer {
+  _actionable?: boolean;
+  _effectiveState?: string;
+  _expired?: boolean;
+  _invalidReason?: string | null;
+  _lotTitle?: string;
+  id?: string;
+  lotId?: string;
+  merchantId?: string;
+  message?: string;
+  ownerId?: string;
+  reply?: string | null;
+  requestedAt?: string;
+  state?: string;
+  version?: number;
+}
+
+export interface EnrichedAPPOINTMENTSStaff {
+  _actionable?: boolean;
+  _effectiveState?: string;
+  _expired?: boolean;
+  _invalidReason?: string | null;
+  _lotTitle?: string;
+  id?: string;
+  lotId?: string;
+  merchantId?: string;
+  message?: string;
+  ownerId?: string;
+  reply?: string | null;
+  requestedAt?: string;
+  state?: string;
+  version?: number;
+}
+
 export interface EnrichedINVOICESStaff {
   _merchantName?: string;
   _sellerType?: string | null;
@@ -704,10 +738,12 @@ export interface EnrichedLISTINGSBuyer {
   _detail?: WholesaleOfferResponseDTO | ClearanceLotResponseDTO | null;
   _effectiveState?: string;
   _expired?: boolean;
+  _hasReserved?: boolean;
   _inventory?: InventoryItemResponseDTO | null;
   _merchantActive?: boolean;
   _merchantName?: string;
   _sellerType?: string | null;
+  _soldTakeAll?: boolean;
   contentVersion?: number;
   id?: string;
   merchantId?: string;
@@ -724,10 +760,12 @@ export interface EnrichedLISTINGSStaff {
   _detail?: WholesaleOfferResponseDTO | ClearanceLotResponseDTO | null;
   _effectiveState?: string;
   _expired?: boolean;
+  _hasReserved?: boolean;
   _inventory?: InventoryItemResponseDTO | null;
   _merchantActive?: boolean;
   _merchantName?: string;
   _sellerType?: string | null;
+  _soldTakeAll?: boolean;
   contentVersion?: number;
   id?: string;
   merchantId?: string;

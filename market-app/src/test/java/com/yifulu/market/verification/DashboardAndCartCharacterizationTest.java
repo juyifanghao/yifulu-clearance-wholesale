@@ -588,6 +588,9 @@ class DashboardAndCartCharacterizationTest {
                     public Optional<Long> countActionablePendingQuotes(String m, Instant a) {
                         return tx.countActionablePendingQuotes(m, a);
                     }
+                    public Optional<Long> countActionablePendingAppointments(String m, Instant a) {
+                        return tx.countActionablePendingAppointments(m, a);
+                    }
                 }));
             }
         };

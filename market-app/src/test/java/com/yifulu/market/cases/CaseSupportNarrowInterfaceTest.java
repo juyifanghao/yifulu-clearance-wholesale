@@ -527,7 +527,7 @@ class CaseSupportNarrowInterfaceTest {
 
         @Override
         public AccessContext accessContext(ReadRepository tx, Actor actor) {
-            throw new UnsupportedOperationException("not needed in stub");
+            return new AccessContext(actor.userId(), actor.userId(), false, Set.of(), Set.of(), 0L, Map.of());
         }
 
         @Override

@@ -23,11 +23,18 @@ public record Quotation(String id, long version, String ownerId, String merchant
         return QuotationState.parse(state);
     }
     public Quotation issue(long amount, Instant expiry, Instant now) {
+        return issue(amount, expiry, now, null);
+    }
+
+    public Quotation issue(long amount, Instant expiry, Instant now, Instant lotExpiresAt) {
         require(stateEnum().isIssuable(), QuotationErrorCode.INVALID_QUOTE_STATE);
         Checks.amount(amount);
         require(amount > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
         require(amount >= quantity, QuotationErrorCode.QUOTE_BELOW_MIN_UNIT_PRICE);
-        require(expiry != null && expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(7 * 86400)),
+        require(expiry != null
+                && expiry.isAfter(now)
+                && !expiry.isAfter(now.plusSeconds(7 * 86400))
+                && (lotExpiresAt == null || !expiry.isAfter(lotExpiresAt)),
                 QuotationErrorCode.INVALID_QUOTE_EXPIRY);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity, amount,
                 message, QuotationState.ISSUED.name(), expiry, null);
@@ -56,6 +63,11 @@ public record Quotation(String id, long version, String ownerId, String merchant
 
     public QuotationValidity validity(boolean lotExists, long currentLotVersion, Instant lotExpiresAt,
             boolean listingPublished, Instant now) {
+        return validity(lotExists, currentLotVersion, lotExpiresAt, listingPublished, quantity, now);
+    }
+
+    public QuotationValidity validity(boolean lotExists, long currentLotVersion, Instant lotExpiresAt,
+            boolean listingPublished, int availableStock, Instant now) {
         Checks.notNull(now, "NOW");
         if (stateEnum().isTerminal()) {
             return new QuotationValidity(state, false, null, false);
@@ -71,6 +83,9 @@ public record Quotation(String id, long version, String ownerId, String merchant
         }
         if (currentLotVersion != lotVersion) {
             return new QuotationValidity("INVALIDATED", false, "LOT_REVISED", false);
+        }
+        if (availableStock < quantity) {
+            return new QuotationValidity("INVALIDATED", false, "OUT_OF_STOCK", false);
         }
         return new QuotationValidity(state, false, null, true);
     }

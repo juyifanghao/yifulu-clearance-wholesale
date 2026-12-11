@@ -152,6 +152,20 @@ public class AccessPolicy {
         return !userRoles.findByUserAndScope(actor.userId(), RoleScopeType.MERCHANT, id).isEmpty();
     }
 
+    public boolean isMerchantMemberUser(ReadRepository tx, String userId, String id) {
+        if (userId == null || userId.isBlank() || id == null || id.isBlank()) {
+            return false;
+        }
+        var merchant = tx.find(Merchant.class, id).orElse(null);
+        if (merchant == null) {
+            return false;
+        }
+        if (merchant.ownerId().equals(userId)) {
+            return true;
+        }
+        return !userRoles.findByUserAndScope(userId, RoleScopeType.MERCHANT, id).isEmpty();
+    }
+
     public long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
         return 0L;
     }

@@ -21,6 +21,7 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -42,13 +43,16 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -169,6 +173,12 @@ public class ResourceQueryService {
                 access.authorizeResource(tx, actor, binding.ownerId(), binding.merchantId(), kind);
                 return visible.apply(binding);
             }
+            if (readView == ReadView.LISTINGS) {
+                Listing target = findListingProjection(tx, id)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                access.authorizeResource(tx, actor, target, kind);
+                return visible.apply(target);
+            }
             Class<? extends Aggregate> type = readView.aggregateType();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
@@ -188,22 +198,33 @@ public class ResourceQueryService {
     }
 
     public ReadPage list(Actor actor, String view, String scope, String merchantId, String cursor, String state) {
-        return list(actor, view, scope, merchantId, null, cursor, state, null, false);
+        return list(actor, view, scope, merchantId, null, cursor, state, null, null, false);
     }
 
     public ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
             String state) {
-        return list(actor, view, scope, merchantId, supplierId, cursor, state, null, false);
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, null, null, false);
     }
 
     public ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
             String state, String orderId, boolean enrich) {
-        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich,
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, null, enrich);
+    }
+
+    public ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
+            String state, String orderId, String scene, boolean enrich) {
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, enrich,
                 SupplierDispatchView::dispatch);
     }
 
     ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
             String state, String orderId, boolean enrich, Function<SupplierDispatchView, ?> dispatchView) {
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, null, enrich, dispatchView);
+    }
+
+    ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
+            String state, String orderId, String scene, boolean enrich,
+            Function<SupplierDispatchView, ?> dispatchView) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             ReadView readView = ReadView.of(view);
@@ -227,6 +248,13 @@ public class ResourceQueryService {
                 }
                 return listEnricher.enrich(tx, actor, view, scope, page);
             }
+            if (readView == ReadView.LISTINGS) {
+                ReadPage page = listListingsPage(tx, actor, scope, listScope.merchantId(), state, cursor, scene);
+                if (!enrich || page.items().isEmpty()) {
+                    return page;
+                }
+                return listEnricher.enrich(tx, actor, view, scope, page);
+            }
             Class<? extends Aggregate> type = readView.aggregateType();
             String filterOrderId = blank(orderId);
             boolean newestFirst = NEWEST_FIRST_VIEWS.contains(view);
@@ -238,30 +266,11 @@ public class ResourceQueryService {
                 }
             }
 
-            boolean filterReviewerScene = view.equals("listings")
-                    && "platform".equals(scope)
-                    && !authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
-            boolean clearanceAllowed = filterReviewerScene
-                    && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW);
-            boolean wholesaleAllowed = filterReviewerScene
-                    && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW);
-
-            Predicate<Aggregate> predicate = row -> {
-                if (filterReviewerScene) {
-                    var listing = (Listing) row;
-                    boolean allowed = listing.sceneEnum() == MarketScene.CLEARANCE
-                            ? clearanceAllowed
-                            : wholesaleAllowed;
-                    if (!allowed) {
-                        return false;
-                    }
-                }
-                return filterOrderId == null || orderIdMatches(row, filterOrderId);
-            };
+            Predicate<Aggregate> predicate = row -> filterOrderId == null || orderIdMatches(row, filterOrderId);
 
             var rowMasker = maskingPolicy.listRowMasker(tx, actor, view, scope);
             ReadPage page = queryListPage(tx, type, listScope, filterOrderId, state, cursor, newestFirst,
-                    filterReviewerScene, predicate, rowMasker);
+                    false, predicate, rowMasker);
             if (view.equals("dispatches")) {
                 return listEnricher.projectDispatchPage(tx, page, dispatchView);
             }
@@ -270,6 +279,72 @@ public class ResourceQueryService {
             }
             return listEnricher.enrich(tx, actor, view, scope, page);
         });
+    }
+
+    private static Optional<Listing> findListingProjection(ReadRepository tx, String id) {
+        var lot = tx.find(ClearanceLot.class, id);
+        if (lot.isPresent()) {
+            return Optional.of(lot.get().toListing());
+        }
+        return tx.find(WholesaleOffer.class, id).map(WholesaleOffer::toListing);
+    }
+
+    private ReadPage listListingsPage(
+            ReadRepository tx,
+            Actor actor,
+            String scope,
+            String merchantId,
+            String state,
+            String cursor,
+            String scene) {
+        String normalizedScene = blank(scene);
+        MarketScene requestedScene = normalizedScene == null ? null : MarketScene.parse(normalizedScene.strip());
+        boolean filterReviewerScene = "platform".equals(scope)
+                && !authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
+        boolean clearanceAllowed = !filterReviewerScene
+                || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW);
+        boolean wholesaleAllowed = !filterReviewerScene
+                || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW);
+        boolean includeClearance = clearanceAllowed
+                && (requestedScene == null || requestedScene == MarketScene.CLEARANCE);
+        boolean includeWholesale = wholesaleAllowed
+                && (requestedScene == null || requestedScene == MarketScene.WHOLESALE);
+        if (!includeClearance && !includeWholesale) {
+            return new ReadPage(List.of(), null);
+        }
+        var pageQuery = new Repository.Query(null, merchantId, blank(state), blank(cursor), DEFAULT_PAGE_LIMIT);
+        if (includeClearance && !includeWholesale) {
+            return mapNewestPage(tx.queryNewestPage(ClearanceLot.class, pageQuery), ClearanceLot::toListing);
+        }
+        if (includeWholesale && !includeClearance) {
+            return mapNewestPage(tx.queryNewestPage(WholesaleOffer.class, pageQuery), WholesaleOffer::toListing);
+        }
+        var lotPage = tx.queryNewestPage(ClearanceLot.class, pageQuery);
+        var offerPage = tx.queryNewestPage(WholesaleOffer.class, pageQuery);
+        var merged = new ArrayList<ReadRepository.NewestEntry<Listing>>(
+                lotPage.entries().size() + offerPage.entries().size());
+        for (var entry : lotPage.entries()) {
+            merged.add(new ReadRepository.NewestEntry<>(
+                    entry.item().toListing(), entry.updatedAtMs(), entry.cursor()));
+        }
+        for (var entry : offerPage.entries()) {
+            merged.add(new ReadRepository.NewestEntry<>(
+                    entry.item().toListing(), entry.updatedAtMs(), entry.cursor()));
+        }
+        merged.sort(
+                Comparator.<ReadRepository.NewestEntry<Listing>>comparingLong(ReadRepository.NewestEntry::updatedAtMs)
+                        .reversed()
+                        .thenComparing(entry -> entry.item().id()));
+        boolean hasMore = merged.size() > DEFAULT_PAGE_LIMIT
+                || lotPage.nextCursor() != null
+                || offerPage.nextCursor() != null;
+        int size = Math.min(merged.size(), DEFAULT_PAGE_LIMIT);
+        var items = new ArrayList<Object>(size);
+        for (int index = 0; index < size; index++) {
+            items.add(merged.get(index).item());
+        }
+        String nextCursor = hasMore && size > 0 ? merged.get(size - 1).cursor() : null;
+        return new ReadPage(items, nextCursor);
     }
 
     private static ReadPage queryListPage(

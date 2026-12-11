@@ -19,6 +19,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
@@ -43,6 +44,8 @@ public final class ResourceListEnricher {
     private static final Set<String> STAFF_SCOPES = Set.of("platform", "merchant", "supplier");
     private static final Set<String> MERCHANT_INVENTORY_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
+    private static final Set<String> MERCHANT_CLEARANCE_LOCK_FLAG_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT);
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
@@ -76,6 +79,7 @@ public final class ResourceListEnricher {
             case "listings" -> enrichListings(tx, actor, page, "platform".equals(scope));
             case "merchants" -> enrichMerchants(tx, page);
             case "quotes" -> enrichQuotes(tx, scope, page);
+            case "appointments" -> enrichAppointments(tx, page);
             case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
             case "payments", "vouchers", "refunds", "reconciliation", "invoices" ->
                 staffScope ? enrichFinanceMerchants(tx, page) : page;
@@ -111,6 +115,7 @@ public final class ResourceListEnricher {
         var merchantIds = new LinkedHashSet<String>();
         boolean isAdmin = authorization.platformRoles(tx, actor).contains("ADMIN");
         var invPermByMerchant = new HashMap<String, Boolean>();
+        var clearanceLockPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : items) {
             var listing = (Listing) raw;
@@ -125,7 +130,13 @@ public final class ResourceListEnricher {
                     listing.merchantId(),
                     merchantId -> isAdmin
                             || authorization.hasMerchantAny(tx, actor, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
-            if (canReadInv) {
+            boolean canReadClearanceLockFlags = listing.sceneEnum() == MarketScene.CLEARANCE
+                    && (canReadInv
+                            || clearanceLockPermByMerchant.computeIfAbsent(
+                                    listing.merchantId(),
+                                    merchantId -> authorization.hasMerchantAny(
+                                            tx, actor, merchantId, MERCHANT_CLEARANCE_LOCK_FLAG_PERMISSIONS)));
+            if (canReadInv || canReadClearanceLockFlags) {
                 allowedStockIds.add(listing.stockId());
             }
         }
@@ -150,22 +161,33 @@ public final class ResourceListEnricher {
                 ? batch.offers().get(listing.targetId())
                 : batch.lots().get(listing.targetId());
         boolean canReadInv = Boolean.TRUE.equals(batch.invPermByMerchant().get(listing.merchantId()));
+        var stock = batch.inventories().get(listing.stockId());
         var merchant = batch.merchants().get(listing.merchantId());
         var storefront = batch.storefronts().get(listing.merchantId());
         String merchantName = resolveMerchantDisplayName(merchant, storefront);
         boolean expired = listing.sceneEnum() == MarketScene.CLEARANCE
                 && detail instanceof ClearanceLot lot
                 && lot.isExpired(now);
+        boolean hasReserved = listing.sceneEnum() == MarketScene.CLEARANCE
+                && stock != null
+                && stock.reserved() > 0;
+        boolean soldTakeAll = listing.sceneEnum() == MarketScene.CLEARANCE
+                && detail instanceof ClearanceLot lot
+                && lot.isTakeAll()
+                && stock != null
+                && stock.sold() > 0;
         String effectiveState = listing.stateEnum() == ListingState.PUBLISHED && expired
                 ? "EXPIRED"
                 : listing.state();
         row.put("_detail", detail);
-        row.put("_inventory", canReadInv ? batch.inventories().get(listing.stockId()) : null);
+        row.put("_inventory", canReadInv ? stock : null);
         row.put("_merchantName", merchantName);
         row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
         row.put("_merchantActive", merchant != null && merchant.stateEnum() == MerchantState.ACTIVE);
         row.put("_expired", expired);
         row.put("_effectiveState", effectiveState);
+        row.put("_hasReserved", hasReserved);
+        row.put("_soldTakeAll", soldTakeAll);
         return row;
     }
 
@@ -267,17 +289,27 @@ public final class ResourceListEnricher {
             lotIds.add(quotation.lotId());
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
+        var stockIds = new LinkedHashSet<String>();
+        for (var lot : lots.values()) {
+            stockIds.add(lot.stockId());
+        }
+        var inventories = stockIds.isEmpty()
+                ? Map.<String, InventoryItem>of()
+                : tx.findAll(InventoryItem.class, stockIds);
         Instant now = runtime.now();
         boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
         var enriched = new ArrayList<Object>(quotes.size());
         for (var quotation : quotes) {
             var row = recordToMap(quotation);
             var lot = lots.get(quotation.lotId());
+            var stock = lot != null ? inventories.get(lot.stockId()) : null;
+            int availableStock = stock != null ? stock.available() : 0;
             var validity = quotation.validity(
                     lot != null,
                     lot != null ? lot.version() : -1L,
                     lot != null ? lot.expiresAt() : null,
                     lot != null && lot.isPublished(),
+                    availableStock,
                     now);
             String unit = lot != null && !lot.assets().isEmpty()
                     ? (lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL ? "批" : lot.assets().get(0).unit())
@@ -285,6 +317,45 @@ public final class ResourceListEnricher {
             row.put("_lotTitle", lot != null ? lot.title() : "");
             row.put("_lotUnit", unit);
             row.put("_lot", lot == null ? null : (buyerScope ? recordToMap(lot.publicDisclosureMap()) : lot));
+            row.put("_effectiveState", validity.effectiveState());
+            row.put("_expired", validity.expired());
+            row.put("_invalidReason", validity.invalidReason());
+            row.put("_actionable", validity.actionable());
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    public ReadPage enrichAppointments(ReadRepository tx, ReadPage page) {
+        var appointments = new ArrayList<Appointment>(page.items().size());
+        var lotIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            var appointment = (Appointment) raw;
+            appointments.add(appointment);
+            lotIds.add(appointment.lotId());
+        }
+        var lots = tx.findAll(ClearanceLot.class, lotIds);
+        var stockIds = new LinkedHashSet<String>();
+        for (var lot : lots.values()) {
+            stockIds.add(lot.stockId());
+        }
+        var inventories = stockIds.isEmpty()
+                ? Map.<String, InventoryItem>of()
+                : tx.findAll(InventoryItem.class, stockIds);
+        Instant now = runtime.now();
+        var enriched = new ArrayList<Object>(appointments.size());
+        for (var appointment : appointments) {
+            var row = recordToMap(appointment);
+            var lot = lots.get(appointment.lotId());
+            var stock = lot != null ? inventories.get(lot.stockId()) : null;
+            int availableStock = stock != null ? stock.available() : 0;
+            var validity = appointment.validity(
+                    lot != null,
+                    lot != null ? lot.expiresAt() : null,
+                    lot != null && lot.isPublished(),
+                    availableStock,
+                    now);
+            row.put("_lotTitle", lot != null ? lot.title() : "");
             row.put("_effectiveState", validity.effectiveState());
             row.put("_expired", validity.expired());
             row.put("_invalidReason", validity.invalidReason());

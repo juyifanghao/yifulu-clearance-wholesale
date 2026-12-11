@@ -168,7 +168,13 @@ public class QueryFacade {
 
     public ReadPage listForResponse(Actor actor, String view, String scope, String merchantId, String supplierId,
             String cursor, String state, String orderId, boolean enrich) {
-        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich, v -> v);
+        return listForResponse(actor, view, scope, merchantId, supplierId, cursor, state, orderId, null, enrich);
+    }
+
+    public ReadPage listForResponse(Actor actor, String view, String scope, String merchantId, String supplierId,
+            String cursor, String state, String orderId, String scene, boolean enrich) {
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, enrich,
+                v -> v);
     }
 
     public ReadPage list(
@@ -202,7 +208,21 @@ public class QueryFacade {
             String state,
             String orderId,
             boolean enrich) {
-        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich);
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, null, enrich);
+    }
+
+    public ReadPage list(
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId,
+            String supplierId,
+            String cursor,
+            String state,
+            String orderId,
+            String scene,
+            boolean enrich) {
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, enrich);
     }
 
     public SupplierReconciliationQueryService.ReconciliationReport supplierReconciliation(

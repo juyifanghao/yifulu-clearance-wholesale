@@ -228,6 +228,11 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    public Optional<Long> countActionablePendingAppointments(String merchantId, Instant activeAt) {
+        return dashboardQueries.countActionablePendingAppointments(session, merchantId, activeAt);
+    }
+
+    @Override
     public List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");

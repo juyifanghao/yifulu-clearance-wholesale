@@ -148,7 +148,7 @@ public class QuotationCases {
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     requireQuotationStock(tx, lot, quote.quantity());
-                    var next = quote.issue(command.goodsCents(), command.expiresAt(), runtime.now());
+                    var next = quote.issue(command.goodsCents(), command.expiresAt(), runtime.now(), lot.expiresAt());
                     tx.save(next, quote.version());
                     eventJournal.emit(tx, merchantOperator, OutboxEventType.CLEARANCE_QUOTE_ISSUED, next);
                     return next;

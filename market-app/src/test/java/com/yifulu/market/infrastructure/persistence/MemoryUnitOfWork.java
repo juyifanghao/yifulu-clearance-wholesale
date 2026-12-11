@@ -26,11 +26,13 @@ import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
@@ -1336,9 +1338,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             }
             Long lowStockItems = merchantId == null
                     ? null
-                    : allOf(InventoryItem.class).stream()
-                            .filter(item -> merchantId.equals(item.merchantId()) && item.available() <= 5)
-                            .count();
+                    : countMerchantLowStockItems(merchantId, activeAt);
             return Optional.of(new CatalogDashboardSummary(
                     pendingClearance,
                     publishedClearance,
@@ -1347,6 +1347,31 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     publishedWholesale,
                     suspendedWholesale,
                     lowStockItems));
+        }
+
+        private long countMerchantLowStockItems(String merchantId, Instant activeAt) {
+            long lowWholesale = allOf(WholesaleOffer.class).stream()
+                    .filter(offer -> merchantId.equals(offer.merchantId()) && offer.isPublished())
+                    .filter(offer -> {
+                        InventoryItem stock = find(InventoryItem.class, offer.stockId()).orElse(null);
+                        if (stock == null) {
+                            return false;
+                        }
+                        int available = stock.available();
+                        return available <= 5 || available <= offer.minOrderQty();
+                    })
+                    .count();
+            long lowClearance = allOf(ClearanceLot.class).stream()
+                    .filter(lot -> merchantId.equals(lot.merchantId())
+                            && lot.isPublished()
+                            && !lot.isTakeAll()
+                            && !lot.isExpired(activeAt))
+                    .filter(lot -> {
+                        InventoryItem stock = find(InventoryItem.class, lot.stockId()).orElse(null);
+                        return stock != null && stock.available() <= 5;
+                    })
+                    .count();
+            return Math.addExact(lowWholesale, lowClearance);
         }
 
         @Override
@@ -1360,11 +1385,42 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             && QuotationState.REQUESTED.name().equals(q.state()))
                     .filter(quote -> {
                         ClearanceLot lot = find(ClearanceLot.class, quote.lotId()).orElse(null);
+                        InventoryItem stock = lot != null
+                                ? find(InventoryItem.class, lot.stockId()).orElse(null)
+                                : null;
+                        int availableStock = stock != null ? stock.available() : 0;
                         return quote.validity(
                                 lot != null,
                                 lot != null ? lot.version() : -1L,
                                 lot != null ? lot.expiresAt() : null,
                                 lot != null && lot.isPublished(),
+                                availableStock,
+                                activeAt).actionable();
+                    })
+                    .count();
+            return Optional.of(count);
+        }
+
+        @Override
+        public Optional<Long> countActionablePendingAppointments(String merchantId, Instant activeAt) {
+            Objects.requireNonNull(activeAt, "activeAt");
+            if (merchantId == null || merchantId.isBlank()) {
+                return Optional.empty();
+            }
+            long count = allOf(Appointment.class).stream()
+                    .filter(a -> merchantId.equals(a.merchantId())
+                            && AppointmentState.REQUESTED.name().equals(a.state()))
+                    .filter(appointment -> {
+                        ClearanceLot lot = find(ClearanceLot.class, appointment.lotId()).orElse(null);
+                        InventoryItem stock = lot != null
+                                ? find(InventoryItem.class, lot.stockId()).orElse(null)
+                                : null;
+                        int availableStock = stock != null ? stock.available() : 0;
+                        return appointment.validity(
+                                lot != null,
+                                lot != null ? lot.expiresAt() : null,
+                                lot != null && lot.isPublished(),
+                                availableStock,
                                 activeAt).actionable();
                     })
                     .count();

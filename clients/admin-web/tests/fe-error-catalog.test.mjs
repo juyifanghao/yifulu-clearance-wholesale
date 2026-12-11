@@ -8,8 +8,8 @@ const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
 const source = new URL("../src/domain/errorCatalog.ts", import.meta.url);
 const { module: catalog } = await runnerImport(fileURLToPath(source), { configFile: false });
 
-const { BASE_ERROR_MESSAGES: base, SURFACE_ERROR_OVERRIDES: overrides, resolveErrorMessage,
-  buildSurfaceErrorDictionary, classifyErrorCode, resolveHttpErrorMessage, formatSurfaceError } = catalog;
+const { BASE_ERROR_MESSAGES: base, SURFACE_ERROR_OVERRIDES: overrides, SERVER_ERROR_FALLBACK_MESSAGE,
+  resolveErrorMessage, buildSurfaceErrorDictionary, classifyErrorCode, resolveHttpErrorMessage, formatSurfaceError } = catalog;
 
 test("original surface translations for divergent copy and critical business failures", () => {
   for (const [surface, code, expected] of [
@@ -54,7 +54,7 @@ test("original surface translations for divergent copy and critical business fai
     ["platform", "SELLER_TYPE_UNCHANGED", "所选卖家类型与当前类型一致，无需重复变更"],
     ["platform", "SUPPLIER_DISABLED", "该代发供应商已停用，无法执行当前操作"],
     ["platform", "TRACKING_CORRECTION_LIMIT_REACHED", "该包裹已更正过一次物流单号，不可再次修改"],
-    ["platform", "UNIQUE_CLAIM_CONFLICT", "当前账号已提交过商家入驻申请，不可重复申请"],
+    ["platform", "UNIQUE_CLAIM_CONFLICT", "记录或凭证号已存在，请核对后勿重复提交"],
     ["platform", "UNSUPPORTED_FILE_TYPE", "不支持的文件格式，请上传符合要求的文件"],
     ["platform", "WAYBILL_OUTCOME_UNKNOWN", "本次面单可能已签发，请联系物流运营核对原申请。"],
     ["platform", "WECHAT_PAY_NOT_CONFIGURED", "当前环境或商家未配置微信支付/模拟退款通道"],
@@ -205,10 +205,12 @@ test("surface formatting handles thrown errors, plain errors and missing message
   assert.equal(formatSurfaceError({ status: 429 }, "merchant", "fallback"), resolveErrorMessage("RATE_LIMITED", "merchant"));
 });
 
-test("HTTP formatting preserves raw fallbacks, enum suppression and merchant throttling", () => {
+test("HTTP formatting preserves raw fallbacks, enum suppression across all surfaces and merchant throttling", () => {
   const http = (surface, params) => resolveHttpErrorMessage({ surface, status: 400, ...params });
   assert.equal(http("platform", { code: "NEW_BACKEND_ENUM", rawMessage: "detail" }), "detail");
-  assert.equal(http("platform", { code: "NEW_BACKEND_ENUM" }), "NEW_BACKEND_ENUM");
+  assert.equal(http("platform", { code: "NEW_BACKEND_ENUM" }), "请求失败（400）");
+  assert.equal(http("merchant", { code: "NEW_BACKEND_ENUM", rawMessage: " NEW_BACKEND_ENUM " }), "请求失败（400）");
+  assert.equal(http("platform", { code: "FOO_BAR_BAZ", rejectRawUpperCode: false }), "FOO_BAR_BAZ");
   assert.equal(http("platform", { rawMessage: "  " }), "请求失败（400）");
   assert.equal(http("buyer", { code: "NEW_BACKEND_ENUM", rawMessage: "A" }), "请求未能完成（状态 400）");
   assert.equal(http("buyer", { code: "NEW_BACKEND_ENUM", rawMessage: "detail" }), "detail");
@@ -250,5 +252,177 @@ test("the merchant dictionary exposes only catalog keys", async t => {
 test("invalid JSON on a successful HTTP response is a server error", () => {
   assert.equal(classifyErrorCode("INVALID_RESPONSE", 200), "SERVER");
 });
+
+test("Wave 1B: UNIQUE_CLAIM_CONFLICT uses generic duplicate copy by default without false onboarding copy on finance/platform", () => {
+  assert.equal(base.UNIQUE_CLAIM_CONFLICT, "记录或凭证号已存在，请核对后勿重复提交");
+  assert.equal(resolveErrorMessage("UNIQUE_CLAIM_CONFLICT", "platform"), "记录或凭证号已存在，请核对后勿重复提交");
+  assert.ok(!resolveErrorMessage("UNIQUE_CLAIM_CONFLICT", "platform").includes("商家入驻"));
+  assert.equal(resolveErrorMessage("UNIQUE_CLAIM_CONFLICT", "merchant"), "店内规格货号已被占用，请更换货号后重试");
+  assert.equal(resolveErrorMessage("UNIQUE_CLAIM_CONFLICT", "buyer"), "您已提交过相关申请，请勿重复提交");
+});
+
+test("Wave 1B: all 26+ newly added validation error codes map to natural Chinese across all surfaces", () => {
+  const requiredWave1BCodes = [
+    // #513 清仓专属
+    "INVALID_LOCATION",
+    "INVALID_DEFECTS",
+    "INVALID_HANDOVER_TERMS",
+    "INVALID_AFTERSALES_TERMS",
+    "INVALID_ASSET_NAME",
+    "INVALID_ASSET_REF",
+    "INVALID_OWNERSHIP_DECLARATION",
+    // #498 商品与报价/库存
+    "INVALID_TITLE",
+    "INVALID_DESCRIPTION",
+    "INVALID_SPU",
+    "INVALID_SKU",
+    "INVALID_SPEC_NAME",
+    "INVALID_SPEC_VALUE",
+    "INVALID_SUPPLIER_SKU_CODE",
+    "INVALID_UNIT",
+    "INVALID_MIXED_UNIT",
+    "INVALID_ADJUSTMENT_REASON",
+    // #476 发票与财务
+    "INVALID_INVOICE_NO",
+    "INVALID_RED_FLUSH_INVOICE_NO",
+    "INVALID_REJECT_REASON",
+    // #456 售后与退款
+    "INVALID_DECISION_REASON",
+    "INVALID_INSPECTION",
+    "INVALID_REFUND_REFERENCE",
+    "INVALID_REASON",
+    "INVALID_CARRIER",
+    // #440 清仓看货预约
+    "INVALID_REPLY",
+  ];
+  assert.equal(requiredWave1BCodes.length, 26);
+
+  for (const code of requiredWave1BCodes) {
+    assert.ok(Object.hasOwn(base, code), `Missing base error code: ${code}`);
+    assert.equal(classifyErrorCode(code, 422), "VALIDATION", code);
+    for (const surface of ["platform", "merchant", "buyer"]) {
+      const msg = resolveErrorMessage(code, surface);
+      assert.ok(msg && /[\u4e00-\u9fff]/.test(msg), `${surface}/${code} must be Chinese`);
+      assert.doesNotMatch(msg, /[A-Z0-9]+_[A-Z0-9_]+/, `${surface}/${code} must not leak raw enum code`);
+      assert.equal(
+        resolveHttpErrorMessage({ surface, status: 422, code, rawMessage: code }),
+        msg,
+      );
+      assert.equal(
+        formatSurfaceError({ code, status: 422, message: code }, surface, "操作失败"),
+        msg,
+      );
+    }
+  }
+});
+
+test("Wave 1B: all surfaces suppress unmapped raw uppercase enum codes by default", async t => {
+  if (!("sessionStorage" in globalThis)) {
+    globalThis.sessionStorage = { getItem: () => null };
+    t.after(() => { delete globalThis.sessionStorage; });
+  }
+  const httpClientUrl = new URL("../services/httpClient.ts", source);
+  const { module: { formatClientError } } = await runnerImport(fileURLToPath(httpClientUrl), { configFile: false });
+
+  for (const surface of ["platform", "merchant", "buyer"]) {
+    const expectedHttpFallback = surface === "buyer" ? "请求未能完成（状态 422）" : "请求失败（422）";
+    assert.equal(
+      resolveHttpErrorMessage({ surface, status: 422, code: "FOO_BAR_BAZ" }),
+      expectedHttpFallback,
+    );
+    assert.equal(
+      resolveHttpErrorMessage({ surface, status: 422, code: "FOO_BAR_BAZ", rawMessage: " FOO_BAR_BAZ " }),
+      expectedHttpFallback,
+    );
+    assert.equal(
+      formatSurfaceError(new Error(" FOO_BAR_BAZ "), surface, "提交未成功，请重试"),
+      "提交未成功，请重试",
+    );
+    assert.equal(
+      formatSurfaceError({ code: "FOO_BAR_BAZ", status: 422, message: expectedHttpFallback }, surface, "提交未成功，请重试"),
+      "提交未成功，请重试",
+    );
+  }
+
+  for (const clientSurface of ["platform", "merchant", "supplier", "buyer"]) {
+    const formatted = formatClientError(
+      { code: "UNMAPPED_RAW_CODE_99", status: 422, message: "UNMAPPED_RAW_CODE_99" },
+      clientSurface,
+      "自定义中文兜底",
+    );
+    assert.equal(formatted, "自定义中文兜底");
+  }
+});
+
+test("Wave 1B: HTTP 5xx forces friendly Chinese fallback even when server message contains SQLException stack details", async () => {
+  const queryErrorUrl = new URL("../utils/queryError.ts", source);
+  const { module: { classifyQueryError } } = await runnerImport(fileURLToPath(queryErrorUrl), { configFile: false });
+  const sqlLeak = "DB connection refused at java.sql.SQLException: Connection refused";
+
+  for (const surface of ["platform", "merchant", "buyer"]) {
+    for (const status of [500, 502, 503, 504]) {
+      const httpMsg = resolveHttpErrorMessage({
+        surface,
+        status,
+        code: "INTERNAL_ERROR",
+        rawMessage: sqlLeak,
+      });
+      assert.equal(httpMsg, SERVER_ERROR_FALLBACK_MESSAGE);
+      assert.ok(!httpMsg.includes("SQLException") && !httpMsg.includes("INTERNAL_ERROR"));
+
+      const surfaceMsg = formatSurfaceError(
+        { code: "INTERNAL_ERROR", status, message: sqlLeak },
+        surface,
+        "服务繁忙，请稍后重试",
+      );
+      assert.equal(surfaceMsg, "服务繁忙，请稍后重试");
+    }
+
+    // Known curated 503 business codes still resolve to their specific friendly Chinese guidance
+    assert.equal(
+      resolveHttpErrorMessage({
+        surface,
+        status: 503,
+        code: "WECHAT_PAY_NOT_CONFIGURED",
+        rawMessage: sqlLeak,
+      }),
+      resolveErrorMessage("WECHAT_PAY_NOT_CONFIGURED", surface),
+    );
+  }
+
+  const classified500 = classifyQueryError(
+    { status: 500, code: "INTERNAL_ERROR", message: sqlLeak },
+    "清仓议价单加载失败，请稍后重试",
+  );
+  assert.deepEqual(classified500, {
+    kind: "network",
+    status: 500,
+    code: "INTERNAL_ERROR",
+    message: "清仓议价单加载失败，请稍后重试",
+  });
+
+  const classified502Default = classifyQueryError({
+    statusCode: 502,
+    message: "upstream connect error or disconnect/reset before headers",
+  });
+  assert.deepEqual(classified502Default, {
+    kind: "network",
+    status: 502,
+    message: "网络连接异常或服务暂时不可用，请稍后重试",
+  });
+
+  const classifiedStringLeak = classifyQueryError(sqlLeak, "预约看货记录加载失败，请稍后重试");
+  assert.deepEqual(classifiedStringLeak, {
+    kind: "network",
+    message: "预约看货记录加载失败，请稍后重试",
+  });
+
+  const classified503Known = classifyQueryError(
+    { status: 503, code: "LOGISTICS_TRACKING_NOT_CONFIGURED", message: "LOGISTICS_TRACKING_NOT_CONFIGURED" },
+    "物流状态读取失败",
+  );
+  assert.equal(classified503Known.message, base.LOGISTICS_TRACKING_NOT_CONFIGURED);
+});
+
 
 

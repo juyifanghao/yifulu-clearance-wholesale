@@ -314,7 +314,11 @@ public class MerchantOnboardingCases {
                     if (command.logoRef() != null
                             && !command.logoRef().isBlank()
                             && (existing.isEmpty() || !command.logoRef().equals(existing.get().logoRef()))) {
-                        runtime.validation().productImages(tx, actor, List.of(command.logoRef()));
+                        Set<String> existingLogos = existing
+                                .map(sf -> sf.logoRef().isBlank() ? Set.<String>of() : Set.of(sf.logoRef()))
+                                .orElse(Set.of());
+                        runtime.validation().productImages(
+                                tx, actor, merchant.id(), List.of(command.logoRef()), existingLogos);
                     }
                     Storefront next = existing.isPresent()
                             ? existing.get().update(

@@ -35,8 +35,10 @@ class AppointmentReplyContractTest {
     @ValueSource(booleans = {true, false})
     void historicalRequestedRowKeepsItsReplyAndReceiptContract(boolean accept) {
         try (var f = new MarketTestWorld()) {
+            var lot = f.lot("PIECE", 5);
+            var requestedAt = f.clock.instant().plusSeconds(3600).toString();
             var fields = Map.of("id", "apt-history", "version", 0, "ownerId", BUYER.userId(),
-                    "merchantId", f.merchant.id(), "lotId", "lot-history", "requestedAt", "2026-04-01T09:00:00Z",
+                    "merchantId", f.merchant.id(), "lotId", lot.id(), "requestedAt", requestedAt,
                     "message", "original request", "state", "REQUESTED", "reply", "");
             var old = f.json.convertSnapshot(fields, Appointment.class);
             f.db.transact(tx -> {
@@ -84,6 +86,30 @@ class AppointmentReplyContractTest {
                 assertEquals(result, f.appointments.appointmentReply(SELLER, key, command));
                 assertEquals("CANCELLED", f.get(Appointment.class, old.id()).state());
             }
+        }
+    }
+
+    @Test
+    void staleHistoricalRequestedRowCanBeDeclinedButNotAccepted() {
+        try (var f = new MarketTestWorld()) {
+            var lot = f.lot("PIECE", 5);
+            var fields = Map.of("id", "apt-stale", "version", 0, "ownerId", BUYER.userId(),
+                    "merchantId", f.merchant.id(), "lotId", lot.id(), "requestedAt", "2026-04-01T09:00:00Z",
+                    "message", "expired request", "state", "REQUESTED", "reply", "");
+            var old = f.json.convertSnapshot(fields, Appointment.class);
+            f.db.transact(tx -> {
+                tx.save(old, -1);
+                return null;
+            });
+
+            reject("INVALID_REPLY", () -> f.appointments.appointmentReply(SELLER, f.key(),
+                    new AppointmentReplyRequestDTO(old.id(), " ", true)));
+            reject("INVALID_APPOINTMENT_TIME", () -> f.appointments.appointmentReply(SELLER, f.key(),
+                    new AppointmentReplyRequestDTO(old.id(), "同意过往预约", true)));
+            var declined = f.appointments.appointmentReply(SELLER, f.key(),
+                    new AppointmentReplyRequestDTO(old.id(), "预约时间已过，无法接待", false));
+            assertEquals("DECLINED", declined.state());
+            assertEquals(1L, declined.version());
         }
     }
 }
