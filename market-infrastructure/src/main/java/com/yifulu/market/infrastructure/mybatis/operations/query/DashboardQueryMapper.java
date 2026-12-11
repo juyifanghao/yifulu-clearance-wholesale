@@ -303,16 +303,33 @@ public interface DashboardQueryMapper {
             @Param("merchantId") String merchantId,
             @Param("activeAt") LocalDateTime activeAt);
 
-    /** 目录看板商家维度：统计低库存项数量（available = on_hand - reserved <= 5，命中 ix_inventory_merchant_avail）。 */
+    /** 目录看板商家维度：按 #330/#483 统一口径统计在售低库存项数量（仅 PUBLISHED、排除 TAKE_ALL 与已过期清仓，批发按 max(5, min_order_qty)）。 */
     @Select("""
-            SELECT COUNT(*)
-            FROM inventory_item
-            WHERE merchant_id = #{merchantId}
-              AND (on_hand - reserved) <= 5
+            SELECT (
+                SELECT COUNT(*)
+                FROM wholesale_offer wo FORCE INDEX (ix_wholesale_offer_merchant_state)
+                INNER JOIN inventory_item inv
+                        ON inv.id = wo.stock_id
+                WHERE wo.merchant_id = #{merchantId}
+                  AND wo.state = 'PUBLISHED'
+                  AND ((inv.on_hand - inv.reserved) <= 5 OR (inv.on_hand - inv.reserved) <= wo.min_order_qty)
+            ) + (
+                SELECT COUNT(*)
+                FROM clearance_lot cl FORCE INDEX (ix_clearance_lot_merchant_state)
+                INNER JOIN inventory_item inv
+                        ON inv.id = cl.stock_id
+                WHERE cl.merchant_id = #{merchantId}
+                  AND cl.state = 'PUBLISHED'
+                  AND cl.sale_mode <> 'TAKE_ALL'
+                  AND cl.expires_at > #{activeAt}
+                  AND (inv.on_hand - inv.reserved) <= 5
+            )
             """)
-    long countMerchantLowStockItems(@Param("merchantId") String merchantId);
+    long countMerchantLowStockItems(
+            @Param("merchantId") String merchantId,
+            @Param("activeAt") LocalDateTime activeAt);
 
-    /** 商家经营看板：统计当前仍可响应的待处理清仓议价单数（命中 ix_quotation_merchant_state_lot 与主键）。 */
+    /** 商家经营看板：统计当前仍可响应的待处理清仓议价单数（命中 ix_quotation_merchant_state_lot 与主键，含实时库存 >= 议价数量校验）。 */
     @Select("""
             SELECT COUNT(*)
             FROM quotation q FORCE INDEX (ix_quotation_merchant_state_lot)
@@ -321,11 +338,33 @@ public interface DashboardQueryMapper {
                    AND cl.version = q.lot_version
                    AND cl.state = 'PUBLISHED'
                    AND cl.expires_at > #{activeAt}
+            INNER JOIN inventory_item inv
+                    ON inv.id = cl.stock_id
+                   AND (inv.on_hand - inv.reserved) >= q.quantity
             WHERE q.merchant_id = #{merchantId}
               AND q.state = 'REQUESTED'
               AND (q.expires_at IS NULL OR q.expires_at > #{activeAt})
             """)
     long countActionablePendingQuotes(
+            @Param("merchantId") String merchantId,
+            @Param("activeAt") LocalDateTime activeAt);
+
+    /** 商家经营看板：统计当前仍可接待的待处理清仓看货预约单数（命中 ix_appointment_merchant_state 与主键，排除已过期/批次不可售/无库存预约）。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM appointment a FORCE INDEX (ix_appointment_merchant_state)
+            INNER JOIN clearance_lot cl
+                    ON cl.id = a.lot_id
+                   AND cl.state = 'PUBLISHED'
+                   AND cl.expires_at > #{activeAt}
+            INNER JOIN inventory_item inv
+                    ON inv.id = cl.stock_id
+                   AND (inv.on_hand - inv.reserved) > 0
+            WHERE a.merchant_id = #{merchantId}
+              AND a.state = 'REQUESTED'
+              AND a.requested_at > #{activeAt}
+            """)
+    long countActionablePendingAppointments(
             @Param("merchantId") String merchantId,
             @Param("activeAt") LocalDateTime activeAt);
 }

@@ -2,12 +2,14 @@ package com.yifulu.market.cases.operations;
 
 import com.yifulu.market.cases.catalog.ListingLifecycleCases;
 import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.identity.ReadAccessPolicy;
 import com.yifulu.market.cases.invoice.InvoiceDocumentBindings;
 import com.yifulu.market.cases.shared.CaseRuntime;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.CommandExecutionOutcome;
 import com.yifulu.market.cases.shared.CommandId;
 import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.DefaultCommandKernel;
 import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -247,7 +249,7 @@ public class EvidenceCases {
                     Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
         if (purpose.isInvoice())
             authorization.requirePlatformAnyForPublication(tx, actor,
-                    Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ));
+                    Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
     }
 
     private enum PublicationOutcome {
@@ -301,11 +303,28 @@ public class EvidenceCases {
                             && authorization.hasPlatformPermission(tx, actor,
                                     PermissionCatalog.PLATFORM_PAYMENT_VERIFY))
                     || (purpose.isAfterSales()
-                            && authorization.hasPlatformPermission(tx, actor,
-                                    PermissionCatalog.PLATFORM_AFTERSALES_DECIDE))
+                            && authorization.hasPlatformAny(tx, actor,
+                                    ReadAccessPolicy.PLATFORM_AFTERSALES_READ_PERMISSIONS))
                     || (purpose.isInvoice() && authorization.hasPlatformAny(tx, actor,
                             Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY,
                                     PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
+            if (!allowed && purpose.isProduct()) {
+                var ctx = authorization.accessContext(tx, actor);
+                for (var entry : ctx.merchants().entrySet()) {
+                    String merchantId = entry.getKey();
+                    boolean hasProductAccess = entry.getValue().owner()
+                            || authorization.hasMerchantAny(tx, actor, merchantId,
+                                    ReadAccessPolicy.MERCHANT_PRODUCT_EVIDENCE_READ_PERMISSIONS);
+                    if (!hasProductAccess) {
+                        continue;
+                    }
+                    if (authorization.isMerchantMemberUser(tx, evidence.ownerId(), merchantId)
+                            || CommandValidation.isProductEvidenceBoundToMerchant(tx, merchantId, id)) {
+                        allowed = true;
+                        break;
+                    }
+                }
+            }
             if (!allowed && purpose.isAfterSales()) {
                 String cursor = null;
                 while (true) {
@@ -314,8 +333,7 @@ public class EvidenceCases {
                     for (var after : page) {
                         if (after.evidenceIds().contains(id)
                                 && authorization.hasMerchantAny(tx, actor, after.merchantId(),
-                                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ,
-                                                PermissionCatalog.MERCHANT_AFTERSALES_REVIEW)))
+                                        ReadAccessPolicy.MERCHANT_AFTERSALES_READ_PERMISSIONS))
                             allowed = true;
                     }
                     if (allowed || page.size() < 100)
@@ -411,10 +429,12 @@ public class EvidenceCases {
                             Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
                                     PermissionCatalog.MERCHANT_PICKUP_VERIFY,
                                     PermissionCatalog.MERCHANT_AFTERSALES_READ,
-                                    PermissionCatalog.MERCHANT_AFTERSALES_REVIEW))
+                                    PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+                                    PermissionCatalog.MERCHANT_REFUND_REQUEST))
                     || authorization.hasPlatformAny(tx, actor,
                             Set.of(PermissionCatalog.PLATFORM_ORDER_READ,
-                                    PermissionCatalog.PLATFORM_AFTERSALES_DECIDE)),
+                                    PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+                                    PermissionCatalog.PLATFORM_PAYMENT_VERIFY)),
                     CommonErrorCode.NOT_FOUND);
             boolean linked = false;
             for (var line : order.lines()) {

@@ -7,8 +7,11 @@ import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -132,11 +135,11 @@ class DashboardQueryServiceScalabilityTest {
             assertFalse(queryLog.contains("AfterSalesCase:null"),
                     "Merchant pendingAfterSales must use countByState without payload scan");
             assertFalse(queryLog.contains("Appointment:REQUESTED"),
-                    "Merchant pendingAppointments must use countByState without payload scan");
+                    "Merchant pendingAppointments must use countActionablePendingAppointments projection");
             assertTrue(projectionLog.contains("summarizeTradeDashboard:m-1"));
             assertTrue(projectionLog.contains("countActionablePendingQuotes:m-1"));
+            assertTrue(projectionLog.contains("countActionablePendingAppointments:m-1"));
             assertTrue(countLog.contains("AfterSalesCase:m-1"));
-            assertTrue(countLog.contains("Appointment:m-1"));
         }
     }
 
@@ -266,6 +269,13 @@ class DashboardQueryServiceScalabilityTest {
             tx.save(new Merchant("m-3", 0, "owner-3", "商家C", "LIC-3", Set.of("hardware"),
                     Map.of("owner-3", Set.of("OWNER")), "SUSPENDED", "", "payee-3", false, SellerType.MERCHANT), -1);
 
+            tx.save(new InventoryItem("lot-1", 0, "m-1", 5, 0, 0, false), -1);
+            tx.save(new ClearanceLot("lot-1", 0, "m-1", "可看货清仓批", "hardware", "PIECE",
+                    List.of(new ClearanceLot.AssetLine("AST-DASH-1", "配件箱", 5, "箱")), 10000L, true,
+                    new Disclosure("USED_EQUIPMENT", "无明显瑕疵", 2024, "杭州", List.of("ev-lot-1"),
+                            "现场点交", "现状交接", "v1"),
+                    Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400 * 7),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PUBLISHED", "ok", FIXED_NOW, "lot-1"), -1);
             tx.save(new Appointment("apt-1", 0, "buyer-1", "m-1", "lot-1", FIXED_NOW.plusSeconds(86400),
                     "看货", "REQUESTED", ""), -1);
             tx.save(new Appointment("apt-2", 0, "buyer-1", "m-1", "lot-1", FIXED_NOW.plusSeconds(86400),
@@ -398,6 +408,12 @@ class DashboardQueryServiceScalabilityTest {
                     public Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
                         projectionLog.add("countActionablePendingQuotes:" + merchantId);
                         return tx.countActionablePendingQuotes(merchantId, activeAt);
+                    }
+
+                    @Override
+                    public Optional<Long> countActionablePendingAppointments(String merchantId, Instant activeAt) {
+                        projectionLog.add("countActionablePendingAppointments:" + merchantId);
+                        return tx.countActionablePendingAppointments(merchantId, activeAt);
                     }
                 }));
             }

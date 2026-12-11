@@ -96,7 +96,10 @@ public final class RelationalEngineExplainFixtures {
                                     + " VALUES (?, 0, ?, ?, 'Seed Lot', 'GENERAL', 'PIECE', 1000, 1, 'NEW', 'none', 'loc', 'hand', 'after', 'v1', 'own', '[]', 1, 0, 0, ?, 'COMPANY_WAREHOUSE', ?, ?)");
                     PreparedStatement insertQuote = conn.prepareStatement(
                             "INSERT INTO quotation (id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode, quantity, goods_total_cents, message, state, expires_at)"
-                                    + " VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 1, 1000, 'Seed msg', ?, ?)")) {
+                                    + " VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 1, 1000, 'Seed msg', ?, ?)");
+                    PreparedStatement insertAppointment = conn.prepareStatement(
+                            "INSERT INTO appointment (id, version, owner_id, merchant_id, lot_id, requested_at, message, state, reply)"
+                                    + " VALUES (?, 0, ?, ?, ?, ?, 'Seed apt', ?, '')")) {
                 String[] orderStates = {"PENDING_PAYMENT", "ACTIVE", "COMPLETED", "CANCELLED", "CLOSED"};
                 String[] listingStates = {"PENDING_REVIEW", "PUBLISHED", "REJECTED", "SUSPENDED"};
                 for (int index = 0; index < 80; index++) {
@@ -192,6 +195,14 @@ public final class RelationalEngineExplainFixtures {
                     insertQuote.setString(5, index % 2 == 0 ? "REQUESTED" : "ISSUED");
                     insertQuote.setObject(6, windowStart.plusDays(7));
                     insertQuote.addBatch();
+
+                    insertAppointment.setString(1, "apt_exp_" + index);
+                    insertAppointment.setString(2, otherUser);
+                    insertAppointment.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertAppointment.setString(4, lotId);
+                    insertAppointment.setObject(5, index % 3 == 0 ? oldTime : windowStart.plusDays(5));
+                    insertAppointment.setString(6, index % 2 == 0 ? "REQUESTED" : "ACCEPTED");
+                    insertAppointment.addBatch();
                 }
                 insertUser.executeBatch();
                 insertMerchant.executeBatch();
@@ -205,13 +216,15 @@ public final class RelationalEngineExplainFixtures {
                 insertShipment.executeBatch();
                 insertLot.executeBatch();
                 insertQuote.executeBatch();
+                insertAppointment.executeBatch();
                 conn.commit();
             }
             try (Statement stmt = conn.createStatement()) {
                 for (String tbl : List.of(
                         "user_account", "merchant", "inventory_item", "wholesale_offer",
                         "trade_order", "trade_order_line", "payment_order", "refund_order",
-                        "supplier", "fulfillment_dispatch", "shipment", "clearance_lot", "quotation")) {
+                        "supplier", "fulfillment_dispatch", "shipment", "clearance_lot", "quotation",
+                        "appointment")) {
                     stmt.execute("ANALYZE TABLE `" + tbl + "`");
                 }
             }
@@ -319,8 +332,11 @@ public final class RelationalEngineExplainFixtures {
         params.put(DASHBOARD_QUERY_PREFIX + "selectCatalogDashboardPlatform", Map.of("activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "selectCatalogDashboardByMerchant", Map.of(
                 "merchantId", merchantId, "activeAt", windowStart));
-        params.put(DASHBOARD_QUERY_PREFIX + "countMerchantLowStockItems", merchantOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "countMerchantLowStockItems", Map.of(
+                "merchantId", merchantId, "activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "countActionablePendingQuotes", Map.of(
+                "merchantId", merchantId, "activeAt", windowStart));
+        params.put(DASHBOARD_QUERY_PREFIX + "countActionablePendingAppointments", Map.of(
                 "merchantId", merchantId, "activeAt", windowStart));
 
         params.put(RECON_QUERY_PREFIX + "selectSucceededPaymentIdsInWindow", Map.of(

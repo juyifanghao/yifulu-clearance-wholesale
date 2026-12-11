@@ -8,6 +8,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
+import java.util.regex.Pattern;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 买家发票抬头档案，仅归属买家本人；开票申请时会固化抬头快照而不受后续抬头修改影响。 */
@@ -27,6 +28,8 @@ public record InvoiceProfile(
         String registerPhone,
         String state,
         Instant updatedAt) implements Aggregate {
+    private static final Pattern STRICT_EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s.]+(?:\\.[^@\\s.]+)+$");
+
     public InvoiceProfile {
         Checks.text(id, "ID", 80);
         Checks.text(ownerId, "OWNER", 80);
@@ -70,7 +73,7 @@ public record InvoiceProfile(
             require(taxId.matches("^[0-9A-Za-z]{15,20}$"), InvoiceErrorCode.INVALID_TAX_ID);
         }
         if (!email.isEmpty()) {
-            require(email.length() <= 120 && email.contains("@") && email.contains(".") && !email.contains(" "),
+            require(email.length() <= 120 && STRICT_EMAIL.matcher(email).matches(),
                     InvoiceErrorCode.INVALID_INVOICE_EMAIL);
         }
         require(bankName.length() <= 120, InvoiceErrorCode.INVALID_BANK_NAME);

@@ -57,8 +57,11 @@ class ReadAccessMatrixTest {
                 matrix.get("orders").platformList());
         assertEquals(Set.of("platform.payment.verify", "platform.reconciliation.read"),
                 matrix.get("payments").platformList());
-        assertEquals(Set.of("platform.aftersales.decide"), matrix.get("aftersales").platformList());
+        assertEquals(Set.of("platform.aftersales.decide", "platform.payment.verify"),
+                matrix.get("aftersales").platformList());
         assertEquals(Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request"),
                 matrix.get("aftersales").merchant());
+        assertEquals(Set.of("merchant.quote.read", "merchant.quote.reply", "merchant.clearance.edit"),
+                matrix.get("appointments").merchant());
     }
 }
