@@ -1,13 +1,4 @@
-import {
-  isOrderAfterSalesBlocked,
-  isOrderAwaitingShipment,
-  isOrderCompleted,
-  isOrderPaidActive,
-  isOrderPartiallyShipped,
-  isOrderShippedOrInTransit,
-  isOrderToShip,
-  resolveOrderStatusCode,
-} from "../../../domain/orderModel";
+import { isOrderPaidActive } from "../../../domain/orderModel";
 import type {
   MerchantShipment,
   PickupCodeLookupPreview,
@@ -136,28 +127,34 @@ export function computeShippingCounts(
   mergedOrders: ReadonlyArray<Order>,
   readyPickupOrOrderIds: number | Set<string>,
 ): ShippingCounts {
-  const pickupWaitCount =
-    typeof readyPickupOrOrderIds === "number"
-      ? readyPickupOrOrderIds
-      : mergedOrders.filter((order) => readyPickupOrOrderIds.has(order.id))
-          .length;
-  return {
-    WAIT: mergedOrders.filter(
-      (order) => isOrderToShip(order) && !isOrderAfterSalesBlocked(order),
-    ).length,
-    PARTIAL: mergedOrders.filter(
-      (order) =>
-        isOrderPartiallyShipped(order) && !isOrderAfterSalesBlocked(order),
-    ).length,
-    PICKUP_WAIT: pickupWaitCount,
-    SHIPPED: mergedOrders.filter(isOrderShippedOrInTransit).length,
-    AFTER_SALES: mergedOrders.filter(
-      (order) =>
-        resolveOrderStatusCode(order) === "AFTER_SALES" ||
-        (isOrderAwaitingShipment(order) && isOrderAfterSalesBlocked(order)),
-    ).length,
-    DONE: mergedOrders.filter(isOrderCompleted).length,
+  const readyPickupOrderIds =
+    typeof readyPickupOrOrderIds === "number" ? null : readyPickupOrOrderIds;
+  const counts: ShippingCounts = {
+    WAIT: 0,
+    PARTIAL: 0,
+    PICKUP_WAIT:
+      typeof readyPickupOrOrderIds === "number" ? readyPickupOrOrderIds : 0,
+    SHIPPED: 0,
+    AFTER_SALES: 0,
+    DONE: 0,
   };
+
+  for (const order of mergedOrders) {
+    const hasReadyPickup = Boolean(readyPickupOrderIds?.has(order.id));
+    if (hasReadyPickup) {
+      counts.PICKUP_WAIT += 1;
+    }
+    const tab = tabForOrder(order);
+    if (tab === "SHIPPED") {
+      if (!hasReadyPickup) {
+        counts.SHIPPED += 1;
+      }
+    } else if (tab !== "PICKUP_WAIT") {
+      counts[tab] += 1;
+    }
+  }
+
+  return counts;
 }
 
 export function filterShippingOrders(
@@ -168,8 +165,13 @@ export function filterShippingOrders(
   return mergedOrders.filter((order) => {
     if (filters.tab === "PICKUP_WAIT") {
       if (!readyPickupOrderIds.has(order.id)) return false;
-    } else if (tabForOrder(order) !== filters.tab) {
-      return false;
+    } else {
+      if (filters.tab === "SHIPPED" && readyPickupOrderIds.has(order.id)) {
+        return false;
+      }
+      if (tabForOrder(order) !== filters.tab) {
+        return false;
+      }
     }
     if (
       filters.query &&

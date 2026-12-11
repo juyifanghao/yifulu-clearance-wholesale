@@ -2,7 +2,11 @@ import { BarcodeOutlined } from "@ant-design/icons";
 import { Alert, Button, Form, Input, InputNumber, Space, Tag } from "antd";
 import { WaybillPreviewCard } from "../../../components/console/WaybillPreviewCard";
 import type { HealthStatus, Order, OrderLineItem } from "../../../types";
-import { CARRIER_PILLS, type OrderShipFormState } from "./orderDrawerModel";
+import {
+  CARRIER_PILLS,
+  sanitizeSplitQuantity,
+  type OrderShipFormState,
+} from "./orderDrawerModel";
 import { availableToShip } from "./shippingHelpers";
 
 export function OrderShipForm({
@@ -60,6 +64,7 @@ export function OrderShipForm({
           <Form.Item label="快递物流公司" required className="mb-0">
             <Input
               value={shipForm.carrier}
+              maxLength={80}
               onChange={(event) => onPatchForm({ carrier: event.target.value })}
               placeholder="输入快递或快运公司名称"
               aria-label="快递物流公司"
@@ -69,6 +74,7 @@ export function OrderShipForm({
           <Form.Item label="物流运单号" required className="mb-0">
             <Input
               value={shipForm.trackingNo}
+              maxLength={100}
               onChange={(event) =>
                 onPatchForm({ trackingNo: event.target.value })
               }
@@ -109,6 +115,7 @@ export function OrderShipForm({
           <Form.Item label="自提门店地点" required className="mb-0">
             <Input
               value={shipForm.pickupLocation}
+              maxLength={500}
               onChange={(event) =>
                 onPatchForm({ pickupLocation: event.target.value })
               }
@@ -139,7 +146,11 @@ export function OrderShipForm({
             className="h-auto p-0"
             onClick={onToggleSplitShipping}
           >
-            {shipForm.splitShipping ? "收起分批设置" : "拆单分批发货"}
+            {shipForm.splitShipping
+              ? "收起分批设置"
+              : order.delivery === "自提"
+                ? "拆单分批备货"
+                : "拆单分批发货"}
           </Button>
         </div>
 
@@ -165,10 +176,14 @@ export function OrderShipForm({
                       min={0}
                       max={max}
                       precision={0}
-                      value={shipForm.quantities[line.id] ?? 0}
+                      value={
+                        Number.isFinite(shipForm.quantities[line.id])
+                          ? shipForm.quantities[line.id]
+                          : 0
+                      }
                       aria-label={`${line.title}本次发货数量`}
                       onChange={(val) =>
-                        onQuantityChange(line.id, Number(val ?? 0))
+                        onQuantityChange(line.id, sanitizeSplitQuantity(val, max))
                       }
                     />
                     <span className="text-caption text-ink-muted">件</span>

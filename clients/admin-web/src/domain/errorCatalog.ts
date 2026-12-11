@@ -238,7 +238,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_TIERS: "阶梯价格档位配置无效，请检查起订量与单价",
   INVALID_TIME_RANGE: "查询时间范围无效，请确认起止时间顺序正确",
   INVALID_TITLE: "请填写有效的商品或批次标题（1-160 个字符）",
-  INVALID_TRACKING: "请填写有效的退货运单号",
+  INVALID_TRACKING: "请填写有效的物流运单号（1-100 个字符）",
   INVALID_TRACKING_SOURCE: "物流单号来源类型无效",
   INVALID_TRADE_NO: "请填写有效的渠道交易流水号（1-160 位字符）",
   INVALID_UNIT: "请填写有效的计量单位（1-30 个字符）",

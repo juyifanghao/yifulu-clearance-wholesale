@@ -216,20 +216,30 @@ export function OrderDrawerFooter({
           <Button onClick={onClose}>关闭</Button>
           {isOrderAwaitingShipment(order) &&
             (order.delivery === "自提" ? (
-              <Button
-                type="primary"
-                loading={busy}
-                disabled={shipDisabled}
-                onClick={onConfirmShipment}
-              >
-                {busy
-                  ? "通知中…"
-                  : afterSalesBlocked
-                    ? "售后冻结禁发"
-                    : canShip
-                      ? "备妥通知自提"
-                      : "无发货权限"}
-              </Button>
+              <>
+                <Button
+                  disabled={shipDisabled || busy}
+                  onClick={() => onModeChange("ship")}
+                >
+                  分批 / 改效期备货
+                </Button>
+                <Button
+                  type="primary"
+                  loading={busy}
+                  disabled={shipDisabled}
+                  onClick={onConfirmShipment}
+                >
+                  {busy
+                    ? "通知中…"
+                    : afterSalesBlocked
+                      ? "售后冻结禁发"
+                      : canShip
+                        ? isOrderPartiallyShipped(order)
+                          ? "继续备货"
+                          : "备妥通知自提"
+                        : "无发货权限"}
+                </Button>
+              </>
             ) : (
               <Button
                 type="primary"
@@ -257,7 +267,13 @@ export function OrderDrawerFooter({
             disabled={shipDisabled}
             onClick={onConfirmShipment}
           >
-            {busy ? "提交中…" : afterSalesBlocked ? "售后冻结禁发" : "确认发货"}
+            {busy
+              ? "提交中…"
+              : afterSalesBlocked
+                ? "售后冻结禁发"
+                : order.delivery === "自提"
+                  ? "确认备妥自提"
+                  : "确认发货"}
           </Button>
         </Space>
       )}

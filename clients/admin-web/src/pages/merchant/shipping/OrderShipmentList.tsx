@@ -22,6 +22,28 @@ import {
   type TrackingCorrectionState,
 } from "./orderDrawerModel";
 
+export const SHIPMENT_STATE_META: Record<
+  MerchantShipment["state"],
+  { color: string; label: string }
+> = {
+  READY: { color: "warning", label: "待自提" },
+  SHIPPED: { color: "processing", label: "运输中" },
+  PARTIALLY_RECEIVED: { color: "cyan", label: "部分签收" },
+  RECEIVED: { color: "success", label: "已交接" },
+  CANCELLED: { color: "default", label: "已取消 / 已过期" },
+  REFUNDED: { color: "default", label: "已退款" },
+};
+
+export function resolveShipmentStateMeta(state: string): {
+  color: string;
+  label: string;
+} {
+  if (Object.prototype.hasOwnProperty.call(SHIPMENT_STATE_META, state)) {
+    return SHIPMENT_STATE_META[state as MerchantShipment["state"]];
+  }
+  return { color: "default", label: state || "未知状态" };
+}
+
 export function OrderShipmentList({
   orderShipments,
   wechatSyncByShipment,
@@ -83,6 +105,8 @@ export function OrderShipmentList({
           canShip;
         const tracking = trackingMap[shipment.id];
         const wxSync = wechatSyncByShipment?.get(shipment.id);
+        const stateMeta = resolveShipmentStateMeta(shipment.state);
+        const verifyError = pickupVerify.errors[shipment.id];
 
         return (
           <Card
@@ -126,21 +150,8 @@ export function OrderShipmentList({
                       更正单号
                     </Button>
                   )}
-                  <Tag
-                    color={
-                      shipment.state === "RECEIVED"
-                        ? "success"
-                        : isReadyPickup
-                          ? "warning"
-                          : "processing"
-                    }
-                    className="m-0"
-                  >
-                    {shipment.state === "READY"
-                      ? "待自提"
-                      : shipment.state === "RECEIVED"
-                        ? "已交接"
-                        : "运输中"}
+                  <Tag color={stateMeta.color} className="m-0">
+                    {stateMeta.label}
                   </Tag>
                 </Space>
               </div>
@@ -251,6 +262,7 @@ export function OrderShipmentList({
                           </div>
                           <Input
                             value={extension.reason}
+                            maxLength={500}
                             onChange={(e) =>
                               onExtensionChange({ reason: e.target.value })
                             }
@@ -262,7 +274,13 @@ export function OrderShipmentList({
                       <Space size={6}>
                         <Button
                           size="small"
-                          onClick={() => onExtensionChange({ shipmentId: "" })}
+                          onClick={() =>
+                            onExtensionChange({
+                              shipmentId: "",
+                              expiresAt: "",
+                              reason: "",
+                            })
+                          }
                         >
                           取消
                         </Button>
@@ -317,8 +335,8 @@ export function OrderShipmentList({
                       核查并转至核销台
                     </Button>
                   </div>
-                  {pickupVerify.error && (
-                    <Alert type="error" showIcon title={pickupVerify.error} />
+                  {verifyError && (
+                    <Alert type="error" showIcon title={verifyError} />
                   )}
                 </div>
               )}
@@ -374,6 +392,7 @@ export function OrderShipmentList({
             <Form.Item label="快递公司" required className="mb-0">
               <Input
                 value={correction.carrier}
+                maxLength={80}
                 onChange={(e) =>
                   onCorrectionChange({ carrier: e.target.value })
                 }
@@ -383,6 +402,7 @@ export function OrderShipmentList({
             <Form.Item label="新物流单号" required className="mb-0">
               <Input
                 value={correction.trackingNo}
+                maxLength={100}
                 onChange={(e) =>
                   onCorrectionChange({ trackingNo: e.target.value })
                 }
@@ -392,6 +412,7 @@ export function OrderShipmentList({
             <Form.Item label="更正原因" required className="mb-0">
               <Input
                 value={correction.reason}
+                maxLength={500}
                 onChange={(e) => onCorrectionChange({ reason: e.target.value })}
                 placeholder="例如：重打面单更换运单号"
                 aria-label="更正原因"

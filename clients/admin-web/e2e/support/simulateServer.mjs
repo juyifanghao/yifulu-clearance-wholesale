@@ -96,6 +96,14 @@ const MIME_BY_EXT = {
   ".woff2": "font/woff2",
 };
 
+const VALID_DISCLOSURE_CONDITIONS = new Set([
+  "NEW_OVERSTOCK",
+  "DISPLAY_SAMPLE",
+  "USED_EQUIPMENT",
+  "MIXED_ASSETS",
+  "OTHER",
+]);
+
 function resolveBuiltSpaDir() {
   const candidates = [
     path.join(REPO_ROOT, "market-app/src/main/resources/static/console"),
@@ -800,6 +808,18 @@ export async function startSimulatedContractServer() {
         return;
       }
       if (cmd === "clearance.create") {
+        const condition =
+          typeof body.disclosure?.condition === "string"
+            ? body.disclosure.condition.trim()
+            : "";
+        if (!VALID_DISCLOSURE_CONDITIONS.has(condition)) {
+          sendJson(res, 422, {
+            txOutcome: "REJECTED",
+            code: "INVALID_CONDITION",
+            message: "清仓资产成色枚举无效",
+          });
+          return;
+        }
         const id = nextId("lot");
         const stockId = nextId("stk");
         const qty = body.saleMode === "TAKE_ALL" ? 1 : (body.assets?.[0]?.quantity ?? 1);

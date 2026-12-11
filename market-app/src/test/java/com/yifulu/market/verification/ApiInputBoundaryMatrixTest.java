@@ -233,7 +233,7 @@ public class ApiInputBoundaryMatrixTest {
                             assertEquals(expectedCode, code, commandName + " body=<" + rawBody + ">");
                             assertTrue(ErrorCodeRegistry.find(code).isPresent(), code);
                             String txOutcome = (String) envelope.get("txOutcome");
-                            assertTrue("UNKNOWN".equals(txOutcome) || "REJECTED".equals(txOutcome),
+                            assertEquals("REJECTED", txOutcome,
                                     () -> commandName + " unexpected txOutcome=" + txOutcome);
                             assertFalse(envelope.containsKey("data"), commandName);
                         }

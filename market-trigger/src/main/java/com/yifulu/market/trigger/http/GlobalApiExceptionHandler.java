@@ -12,8 +12,10 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCodeRegistry;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.Objects;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -28,6 +30,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
@@ -56,6 +59,14 @@ public class GlobalApiExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<HttpData> handleBusinessException(BusinessException ex, HttpServletRequest request)
             throws Exception {
+        TxOutcome outcome = isPreControllerJsonDeserializationFailure(ex)
+                ? TxOutcome.REJECTED
+                : resolveTxOutcome(request);
+        return handleBusinessExceptionWithOutcome(ex, request, outcome);
+    }
+
+    private ResponseEntity<HttpData> handleBusinessExceptionWithOutcome(
+            BusinessException ex, HttpServletRequest request, TxOutcome txOutcome) throws Exception {
         if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
@@ -82,7 +93,16 @@ public class GlobalApiExceptionHandler {
             runtime.log().info("http.request", fields);
         }
         RequestContext.markAccessLogHandled(request);
-        return buildErrorResponse(request, requestId, status, ex.code(), resolveTxOutcome(request));
+        return buildErrorResponse(request, requestId, status, ex.code(), txOutcome);
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public ResponseEntity<HttpData> handleAsyncRequestNotUsable(
+            AsyncRequestNotUsableException ex, HttpServletRequest request) throws Exception {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
+            throw ex;
+        }
+        return handleClientAbort(ex, request);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -91,9 +111,12 @@ public class GlobalApiExceptionHandler {
         if (!RequestContext.isApiPath(request.getRequestURI())) {
             throw ex;
         }
+        if (isClientAbortException(ex)) {
+            return handleClientAbort(ex, request);
+        }
         BusinessException bizCause = findBusinessExceptionCause(ex);
         if (bizCause != null) {
-            return handleBusinessException(bizCause, request);
+            return handleBusinessExceptionWithOutcome(bizCause, request, TxOutcome.REJECTED);
         }
         String requestId = RequestContext.resolveOrAssignRequestId(request);
         String code = "INVALID_JSON";
@@ -107,7 +130,7 @@ public class GlobalApiExceptionHandler {
                 code,
                 RequestContext.getStartNanos(request)));
         RequestContext.markAccessLogHandled(request);
-        return buildErrorResponse(request, requestId, status, code, TxOutcome.UNKNOWN);
+        return buildErrorResponse(request, requestId, status, code, TxOutcome.REJECTED);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -189,6 +212,9 @@ public class GlobalApiExceptionHandler {
         if (bizCause != null) {
             return handleBusinessException(bizCause, request);
         }
+        if (isClientAbortException(ex)) {
+            return handleClientAbort(ex, request);
+        }
         String requestId = RequestContext.resolveOrAssignRequestId(request);
         String code = TransportErrorCode.INVALID_REQUEST.code();
         runtime.log().warn("http.invalid_request", ApiRequestPreflightFilter.requestFields(
@@ -234,6 +260,9 @@ public class GlobalApiExceptionHandler {
         BusinessException bizCause = findBusinessExceptionCause(ex);
         if (bizCause != null) {
             return handleBusinessException(bizCause, request);
+        }
+        if (isClientAbortException(ex)) {
+            return handleClientAbort(ex, request);
         }
         String requestId = RequestContext.resolveOrAssignRequestId(request);
         String code = TransportErrorCode.INTERNAL_ERROR.code();
@@ -289,6 +318,62 @@ public class GlobalApiExceptionHandler {
             }
         }
         return CommonErrorCode.INVALID_ARGUMENT.code();
+    }
+
+    private ResponseEntity<HttpData> handleClientAbort(Exception ex, HttpServletRequest request) {
+        String requestId = RequestContext.resolveOrAssignRequestId(request);
+        var fields = ApiRequestPreflightFilter.requestFields(
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                RequestContext.resolveActorId(request),
+                499,
+                "CLIENT_ABORTED",
+                RequestContext.getStartNanos(request));
+        fields.put("exceptionClass", ex.getClass().getSimpleName());
+        runtime.log().info("http.client_aborted", fields);
+        RequestContext.markAccessLogHandled(request);
+        return null;
+    }
+
+    static boolean isClientAbortException(Throwable ex) {
+        Throwable cur = ex;
+        for (int depth = 0; cur != null && depth < 16; cur = cur.getCause(), depth++) {
+            if (cur instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+            String className = cur.getClass().getName();
+            if ("org.apache.catalina.connector.ClientAbortException".equals(className)
+                    || "ClientAbortException".equals(cur.getClass().getSimpleName())) {
+                return true;
+            }
+            if (cur instanceof IOException) {
+                String message = cur.getMessage();
+                if (message != null) {
+                    String lower = message.toLowerCase(Locale.ROOT);
+                    if (lower.contains("broken pipe")
+                            || lower.contains("connection reset")
+                            || lower.contains("an established connection was aborted")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPreControllerJsonDeserializationFailure(Throwable ex) {
+        String converterClass = StrictRecordJsonHttpMessageConverter.class.getName();
+        Throwable cur = ex;
+        for (int depth = 0; cur != null && depth < 8; cur = cur.getCause(), depth++) {
+            for (StackTraceElement frame : cur.getStackTrace()) {
+                if (converterClass.equals(frame.getClassName())
+                        && ("readInternal".equals(frame.getMethodName()) || "read".equals(frame.getMethodName()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static BusinessException findBusinessExceptionCause(Throwable ex) {
