@@ -95,6 +95,97 @@ function decorateShipment(s) {
   });
 }
 
+function sumQtyMap(map) {
+  if (!map || typeof map !== "object") return 0;
+  return Object.keys(map).reduce(
+    (sum, k) => sum + Math.max(0, Number(map[k] || 0)),
+    0,
+  );
+}
+
+function calcOrderFulfillmentQuantities(o) {
+  const rb = (o && o.refundBudget) || {};
+  const shippedQty = sumQtyMap(o && o.shipped);
+  const receivedQty = sumQtyMap(o && o.received);
+  const inTransitRefundedQty = sumQtyMap(rb.inTransitRefundedQty);
+  const unshippedRefundedQty = sumQtyMap(rb.unshippedRefundedQty);
+  const hasLines = Boolean(o && Array.isArray(o.lines) && o.lines.length > 0);
+  const orderedQty = hasLines
+    ? o.lines.reduce(
+        (sum, line) => sum + Math.max(0, Number((line && line.quantity) || 0)),
+        0,
+      )
+    : 0;
+  const inTransitUnreceivedQty = Math.max(
+    0,
+    shippedQty - receivedQty - inTransitRefundedQty,
+  );
+  const unshippedQty = hasLines
+    ? Math.max(0, orderedQty - shippedQty - unshippedRefundedQty)
+    : 0;
+  return {
+    hasLines,
+    orderedQty,
+    shippedQty,
+    receivedQty,
+    inTransitRefundedQty,
+    unshippedRefundedQty,
+    inTransitUnreceivedQty,
+    unshippedQty,
+  };
+}
+
+function attachShipmentLineItems(order, shipments) {
+  const lines = (order && Array.isArray(order.lines) && order.lines) || [];
+  const lineById = {};
+  for (const line of lines) {
+    if (line && line.lineId) lineById[line.lineId] = line;
+  }
+  return (shipments || []).map((s) => {
+    if (!s) return s;
+    const qtyMap = s.quantities || {};
+    const seen = {};
+    const parcelItems = [];
+    for (const line of lines) {
+      if (!line || !line.lineId) continue;
+      const qty = Number(qtyMap[line.lineId] || 0);
+      if (qty > 0) {
+        seen[line.lineId] = true;
+        parcelItems.push({
+          lineId: line.lineId,
+          title: line.title || "采购商品",
+          quantity: qty,
+        });
+      }
+    }
+    for (const lineId of Object.keys(qtyMap)) {
+      if (seen[lineId]) continue;
+      const qty = Number(qtyMap[lineId] || 0);
+      if (qty > 0) {
+        const matched = lineById[lineId];
+        parcelItems.push({
+          lineId,
+          title: (matched && matched.title) || "商品 " + ui.shortId(lineId),
+          quantity: qty,
+        });
+      }
+    }
+    const parcelTotalQty = parcelItems.reduce((sum, it) => sum + it.quantity, 0);
+    const isPickup = Boolean(s.isPickup || s.method === "PICKUP");
+    const isDropship = Boolean(s.isDropship || s.fulfillmentMode === "SUPPLIER_DROPSHIP");
+    const fulfillmentSourceText = isPickup
+      ? ""
+      : isDropship
+        ? "厂家直发"
+        : "中心仓";
+    return Object.assign({}, s, {
+      parcelItems,
+      parcelTotalQty,
+      fulfillmentSourceText,
+    });
+  });
+}
+
 function buildProgressSteps(o, orderShipments) {
   if (
     o.state === "CANCELLED" ||
@@ -108,11 +199,17 @@ function buildProgressSteps(o, orderShipments) {
   const paid = o.paymentState === "PAID";
   const completed = o.state === "COMPLETED";
   const shippedMap = o.shipped || {};
-  const hasShippedQty = Object.keys(shippedMap).some(
-    (k) => Number(shippedMap[k] || 0) > 0,
-  );
-  const hasShipmentRecord = Array.isArray(orderShipments) && orderShipments.length > 0;
-  const fulfilled = hasShippedQty || hasShipmentRecord || completed;
+  const hasShippedKeys = Object.keys(shippedMap).length > 0;
+  const { inTransitUnreceivedQty } = calcOrderFulfillmentQuantities(o);
+  const hasUnreceivedShipmentFallback =
+    !hasShippedKeys &&
+    Array.isArray(orderShipments) &&
+    orderShipments.some((s) => s && s.state !== "RECEIVED");
+  const awaitingReceipt = completed
+    ? true
+    : hasShippedKeys
+      ? inTransitUnreceivedQty > 0
+      : hasUnreceivedShipmentFallback;
 
   return [
     {
@@ -125,7 +222,7 @@ function buildProgressSteps(o, orderShipments) {
     },
     {
       label: isPickup ? "门店备货" : "商家发货",
-      status: fulfilled
+      status: awaitingReceipt
         ? "done"
         : paid
           ? "current"
@@ -135,7 +232,7 @@ function buildProgressSteps(o, orderShipments) {
       label: "已完成",
       status: completed
         ? "done"
-        : fulfilled
+        : awaitingReceipt
           ? "current"
           : "",
     },
@@ -150,12 +247,43 @@ function decorateOrderDetail(o, orderShipments) {
     : d.method === "SHIP"
       ? "快递物流"
       : "";
+  const fulfillment = calcOrderFulfillmentQuantities(o);
+  const showLineProgress =
+    o.state === "ACTIVE" &&
+    o.paymentState === "PAID" &&
+    fulfillment.shippedQty > 0;
   const lines = (o.lines || []).map((x) => {
     const evidenceId = ui.snapshotImageId(x);
+    const lineShipped = Math.max(0, Number((o.shipped && o.shipped[x.lineId]) || 0));
+    const lineReceived = Math.max(0, Number((o.received && o.received[x.lineId]) || 0));
+    const lineUnshippedRefunded = Math.max(
+      0,
+      Number(
+        (o.refundBudget &&
+          o.refundBudget.unshippedRefundedQty &&
+          o.refundBudget.unshippedRefundedQty[x.lineId]) ||
+          0,
+      ),
+    );
+    const lineRemainingToShip = Math.max(
+      0,
+      Number(x.quantity || 0) - lineShipped - lineUnshippedRefunded,
+    );
+    const progressText = showLineProgress
+      ? (isPickup
+          ? `已备 ${lineShipped} / 已提 ${lineReceived}`
+          : `已发 ${lineShipped} / 已收 ${lineReceived}`) +
+        (lineRemainingToShip > 0
+          ? isPickup
+            ? `（待备 ${lineRemainingToShip}）`
+            : `（待发 ${lineRemainingToShip}）`
+          : "")
+      : "";
     return Object.assign({}, x, {
       goodsText: money(x.goodsCents),
       evidenceId,
       thumb: ui.snapshotThumb(x, o.id),
+      progressText,
     });
   });
   const goodsCents =
@@ -164,6 +292,11 @@ function decorateOrderDetail(o, orderShipments) {
       : o.totalCents;
   const freightCents = o.freightCents || 0;
   const refundedCents = calcOrderRefundedCents(o);
+  const heldRefundCents = calcOrderHeldRefundCents(o);
+  const hasAfterSalesHold =
+    o.paymentState === "PAID" &&
+    o.state !== "PAYMENT_EXCEPTION" &&
+    heldRefundCents > 0;
   const netInvoiceableCents = Math.max(0, Number(o.totalCents || 0) - refundedCents);
   const displayState =
     o.state === "ACTIVE" ? ui.orderStateText(o) : state(o.state);
@@ -179,6 +312,9 @@ function decorateOrderDetail(o, orderShipments) {
     totalText: money(o.totalCents),
     refundedCents,
     refundedText: refundedCents > 0 ? money(refundedCents) : "",
+    heldRefundCents,
+    heldRefundText: heldRefundCents > 0 ? money(heldRefundCents) : "",
+    hasAfterSalesHold,
     netInvoiceableCents,
     netInvoiceableText: money(netInvoiceableCents),
     createdText: ui.timeText(o.createdAt),
@@ -308,6 +444,8 @@ function buildSnapshotView(line) {
 module.exports = {
   calcOrderRefundedCents,
   calcOrderHeldRefundCents,
+  calcOrderFulfillmentQuantities,
+  attachShipmentLineItems,
   decoratePayment,
   isPickupShipmentExpired,
   isOrderPaymentExpired,

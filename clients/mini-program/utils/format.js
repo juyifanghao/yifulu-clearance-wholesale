@@ -96,23 +96,48 @@ function state(x) {
   return labels[x] || x;
 }
 
+function sumOrderQtyMap(map) {
+  if (!map || typeof map !== "object") return 0;
+  return Object.keys(map).reduce(
+    (sum, k) => sum + Math.max(0, Number(map[k] || 0)),
+    0,
+  );
+}
+
 function orderStateText(order) {
   if (!order) return "";
   if (order.state !== "ACTIVE") return state(order.state);
-  const shippedMap = order.shipped || {};
-  const receivedMap = order.received || {};
-  const shippedQty = Object.keys(shippedMap).reduce(
-    (sum, k) => sum + Number(shippedMap[k] || 0),
+  const rb = order.refundBudget || {};
+  const shippedQty = sumOrderQtyMap(order.shipped);
+  const receivedQty = sumOrderQtyMap(order.received);
+  const inTransitRefundedQty = sumOrderQtyMap(rb.inTransitRefundedQty);
+  const unshippedRefundedQty = sumOrderQtyMap(rb.unshippedRefundedQty);
+  const hasLines = Array.isArray(order.lines) && order.lines.length > 0;
+  const orderedQty = hasLines
+    ? order.lines.reduce(
+        (sum, line) => sum + Math.max(0, Number((line && line.quantity) || 0)),
+        0,
+      )
+    : 0;
+  const inTransitUnreceivedQty = Math.max(
     0,
+    shippedQty - receivedQty - inTransitRefundedQty,
   );
-  const receivedQty = Object.keys(receivedMap).reduce(
-    (sum, k) => sum + Number(receivedMap[k] || 0),
-    0,
-  );
+  const unshippedQty = hasLines
+    ? Math.max(0, orderedQty - shippedQty - unshippedRefundedQty)
+    : 0;
   const isPickup = order.delivery && order.delivery.method === "PICKUP";
+  if (inTransitUnreceivedQty > 0) {
+    if (unshippedQty > 0) {
+      return isPickup ? "部分备妥 · 待自提" : "部分发货 · 待收货";
+    }
+    return isPickup ? "待自提" : "待收货";
+  }
   if (shippedQty === 0) return isPickup ? "待备货" : "待发货";
-  if (receivedQty < shippedQty) return isPickup ? "待自提" : "待收货";
-  return isPickup ? "待自提" : "待收货";
+  if (unshippedQty > 0 || !hasLines) {
+    return isPickup ? "部分已提 · 待备余货" : "部分已签收 · 待发余货";
+  }
+  return "售后核实中";
 }
 
 const enums = {

@@ -51,6 +51,9 @@ export function BuyerOrdersTab({
   pickupCodes,
   quoteNowMs,
   ordersError,
+  shipmentsError = null,
+  paymentsError = null,
+  vouchersError = null,
   onReload,
   onBackToMarket,
   onOpenShop,
@@ -80,6 +83,9 @@ export function BuyerOrdersTab({
   pickupCodes: Record<string, string>;
   quoteNowMs: number;
   ordersError: QueryErrorInfo | null;
+  shipmentsError?: QueryErrorInfo | null;
+  paymentsError?: QueryErrorInfo | null;
+  vouchersError?: QueryErrorInfo | null;
   onReload: () => Promise<void>;
   onBackToMarket: () => void;
   onOpenShop: (merchantId: string) => void;
@@ -114,6 +120,21 @@ export function BuyerOrdersTab({
     };
   }, []);
 
+  const shipmentsByOrderId = useMemo(() => {
+    type ShipmentWithHistory = BuyerShipment & {
+      trackingCorrectionCount?: number;
+      previousCarrier?: string;
+      previousTrackingNo?: string;
+    };
+    const map = new Map<string, ShipmentWithHistory[]>();
+    for (const shipment of shipments as ShipmentWithHistory[]) {
+      const list = map.get(shipment.orderId);
+      if (list) list.push(shipment);
+      else map.set(shipment.orderId, [shipment]);
+    }
+    return map;
+  }, [shipments]);
+
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     const sorted = [...orders].sort((a, b) =>
@@ -130,13 +151,28 @@ export function BuyerOrdersTab({
         const shopName = shopsById[o.merchantId]?.shopName ?? "";
         const lineTitles = o.lines.map((l) => l.title).join(" ");
         const docShort = shortDocNo(o.id).toLowerCase();
+        const trackingTokens = (shipmentsByOrderId.get(o.id) ?? [])
+          .flatMap((s) => [
+            s.trackingNo ?? "",
+            s.previousTrackingNo ?? "",
+            s.carrier ?? "",
+            s.previousCarrier ?? "",
+          ])
+          .join(" ");
         const hay =
-          `${o.id} ${docShort} ${shopName} ${lineTitles}`.toLowerCase();
+          `${o.id} ${docShort} #${docShort} ${shopName} ${lineTitles} ${trackingTokens}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [orders, orderBucket, orderSearch, paymentByOrderId, shopsById]);
+  }, [
+    orders,
+    orderBucket,
+    orderSearch,
+    paymentByOrderId,
+    shopsById,
+    shipmentsByOrderId,
+  ]);
 
   const runOrderAction = (
     lockKey: string,
@@ -270,9 +306,10 @@ export function BuyerOrdersTab({
           <input
             type="text"
             value={orderSearch}
+            maxLength={100}
             onChange={(e) => setOrderSearch(e.target.value)}
-            className="h-9 w-56 rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-dense text-ink-storefront outline-none focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15"
-            placeholder="搜商品名称 / 订单号 / 店铺…"
+            className="h-9 w-64 rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-dense text-ink-storefront outline-none focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15 sm:w-72"
+            placeholder="搜商品名称 / 订单号 / 运单号 / 店铺…"
             aria-label="搜索采购订单"
           />
           {orderSearch && (
@@ -292,6 +329,27 @@ export function BuyerOrdersTab({
         <QueryErrorBanner
           error={ordersError}
           title="采购订单加载失败"
+          onRetry={() => void onReload()}
+        />
+      )}
+      {shipmentsError && (
+        <QueryErrorBanner
+          error={shipmentsError}
+          title="物流与履约信息加载失败"
+          onRetry={() => void onReload()}
+        />
+      )}
+      {paymentsError && (
+        <QueryErrorBanner
+          error={paymentsError}
+          title="支付记录加载失败"
+          onRetry={() => void onReload()}
+        />
+      )}
+      {vouchersError && (
+        <QueryErrorBanner
+          error={vouchersError}
+          title="对公转账水单加载失败"
           onRetry={() => void onReload()}
         />
       )}
@@ -343,12 +401,15 @@ export function BuyerOrdersTab({
               orderPayment={paymentByOrderId.get(order.id)}
               latestVoucher={latestVoucherByOrderId.get(order.id)}
               shop={shopsById[order.merchantId]}
-              orderShipments={shipments.filter((s) => s.orderId === order.id)}
+              orderShipments={shipmentsByOrderId.get(order.id) ?? []}
+              shipmentsError={shipmentsError}
               existingInv={invoicesByOrder.get(order.id)}
               highlighted={highlightOrderId === order.id}
               pickupCodes={pickupCodes}
               quoteNowMs={quoteNowMs}
               actionBusyId={actionBusyId}
+              onReload={() => void onReload()}
+              onNotify={onNotify}
               onOpenShop={onOpenShop}
               onOpenProductById={onOpenProductById}
               onCopyText={onCopyText}

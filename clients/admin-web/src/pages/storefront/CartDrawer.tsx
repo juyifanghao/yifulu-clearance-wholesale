@@ -92,22 +92,22 @@ export function CartDrawer({
   return (
     <StorefrontDrawer open={open} onClose={onClose} ariaLabel="进货单">
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <ShoppingCart size={19} className="text-brand-storefront" />
-          <Dialog.Title className="m-0 text-base font-bold text-ink-storefront">
+        <div className="flex min-w-0 items-center gap-2">
+          <ShoppingCart size={19} className="shrink-0 text-brand-storefront" />
+          <Dialog.Title className="m-0 truncate text-base font-bold text-ink-storefront">
             进货单
           </Dialog.Title>
           {cart && cart.items.length > 0 && (
-            <span className="rounded-full bg-brand-storefront-soft px-2 py-0.5 text-caption font-bold text-brand-storefront">
+            <span className="shrink-0 rounded-full bg-brand-storefront-soft px-2 py-0.5 text-caption font-bold text-brand-storefront">
               {cart.items.length} 款
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {invalidLines.length > 0 && (
             <button
               type="button"
-              className={SF_BTN_GHOST_SM}
+              className={`${SF_BTN_GHOST_SM} whitespace-nowrap`}
               disabled={batchBusy}
               onClick={() => void handleClearInvalidLines()}
             >

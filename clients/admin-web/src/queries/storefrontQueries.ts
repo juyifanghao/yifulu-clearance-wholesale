@@ -54,6 +54,9 @@ export interface BuyerCenterQuerySnapshot {
   listingMeta: Record<string, CachedListingSnapshot>;
   errors: {
     orders: QueryErrorInfo | null;
+    shipments: QueryErrorInfo | null;
+    payments: QueryErrorInfo | null;
+    vouchers: QueryErrorInfo | null;
     quotes: QueryErrorInfo | null;
     appointments: QueryErrorInfo | null;
     afterSales: QueryErrorInfo | null;
@@ -581,6 +584,27 @@ export function useStorefrontBuyerCenterQuery(
                 : classifyQueryError(
                     ordRes.reason,
                     "采购订单加载失败，请稍后重试",
+                  ),
+            shipments:
+              shipRes.status === "fulfilled"
+                ? null
+                : classifyQueryError(
+                    shipRes.reason,
+                    "物流与履约信息加载失败，请稍后重试",
+                  ),
+            payments:
+              payRes.status === "fulfilled"
+                ? null
+                : classifyQueryError(
+                    payRes.reason,
+                    "支付记录加载失败，请稍后重试",
+                  ),
+            vouchers:
+              vouRes.status === "fulfilled"
+                ? null
+                : classifyQueryError(
+                    vouRes.reason,
+                    "对公转账水单加载失败，请稍后重试",
                   ),
             quotes:
               quoRes.status === "fulfilled"
