@@ -1,6 +1,27 @@
 import { isRecord } from "../../services/apiBoundary";
 import type { BuyerOrder, SavedBuyerAddress } from "./storefrontTypes";
 
+export const MAX_SAVED_ADDRESSES = 12;
+export const MAX_SAVED_ADDRESSES_MESSAGE =
+  "最多保存 12 条常用收货地址，请先删除不再使用的地址";
+
+export interface PersistUserAddressEntry {
+  id?: string;
+  receiver: string;
+  phone: string;
+  address: string;
+  makeDefault?: boolean;
+}
+
+export type PersistUserAddressResult =
+  | { ok: true; list: SavedBuyerAddress[] }
+  | {
+      ok: false;
+      reason: "NO_USER" | "INVALID" | "LIMIT_REACHED";
+      error: string;
+      list: SavedBuyerAddress[];
+    };
+
 export function addressStorageKeyOf(userId: string): string {
   return `yifulu.buyer.addresses.${userId}`;
 }
@@ -32,7 +53,7 @@ export function readUserAddressBook(
           typeof x.phone === "string" &&
           typeof x.address === "string",
       )
-      .slice(0, 12);
+      .slice(0, MAX_SAVED_ADDRESSES);
   } catch {
     return [];
   }
@@ -45,7 +66,7 @@ export function writeUserAddressBook(
   if (!userId) return list;
   const trimmed = list
     .filter((x) => x.source !== "history")
-    .slice(0, 12);
+    .slice(0, MAX_SAVED_ADDRESSES);
   if (trimmed.length > 0 && !trimmed.some((item) => item.isDefault)) {
     trimmed[0] = { ...trimmed[0], isDefault: true };
   }
@@ -57,32 +78,56 @@ export function writeUserAddressBook(
   return trimmed;
 }
 
-export function persistUserAddress(
+export function tryPersistUserAddress(
   userId: string | undefined,
-  entry: {
-    id?: string;
-    receiver: string;
-    phone: string;
-    address: string;
-    makeDefault?: boolean;
-  },
+  entry: PersistUserAddressEntry,
   existingList: SavedBuyerAddress[],
-): SavedBuyerAddress[] {
-  if (!userId) return existingList;
+): PersistUserAddressResult {
+  const savedOnly = existingList.filter((item) => item.source !== "history");
+  if (!userId) {
+    return {
+      ok: false,
+      reason: "NO_USER",
+      error: "请先登录后再保存常用收货地址",
+      list: savedOnly,
+    };
+  }
   const clean = {
     receiver: entry.receiver.trim(),
     phone: entry.phone.trim(),
     address: entry.address.trim(),
   };
-  if (!clean.receiver || !clean.phone || !clean.address) return existingList;
+  if (!clean.receiver || !clean.phone || !clean.address) {
+    return {
+      ok: false,
+      reason: "INVALID",
+      error: "请填写完整的收货人、联系电话与收货地址",
+      list: savedOnly,
+    };
+  }
   const fp = addressFingerprint(clean);
-  const savedOnly = existingList.filter((item) => item.source !== "history");
-  const makeDefault = entry.makeDefault ?? true;
+  const isEditingExisting = Boolean(
+    entry.id &&
+      !entry.id.startsWith("hist_") &&
+      savedOnly.some((item) => item.id === entry.id),
+  );
   const deduped = savedOnly.filter(
     (item) => item.id !== entry.id && addressFingerprint(item) !== fp,
   );
+  if (!isEditingExisting && deduped.length >= MAX_SAVED_ADDRESSES) {
+    return {
+      ok: false,
+      reason: "LIMIT_REACHED",
+      error: MAX_SAVED_ADDRESSES_MESSAGE,
+      list: savedOnly,
+    };
+  }
+  const makeDefault = entry.makeDefault ?? true;
   const target: SavedBuyerAddress = {
-    id: entry.id && !entry.id.startsWith("hist_") ? entry.id : `addr_${Date.now()}`,
+    id:
+      entry.id && !entry.id.startsWith("hist_")
+        ? entry.id
+        : `addr_${Date.now()}`,
     receiver: clean.receiver,
     phone: clean.phone,
     address: clean.address,
@@ -92,7 +137,16 @@ export function persistUserAddress(
   const next: SavedBuyerAddress[] = makeDefault
     ? [target, ...deduped.map((item) => ({ ...item, isDefault: false }))]
     : [...deduped, target];
-  return writeUserAddressBook(userId, next);
+  return { ok: true, list: writeUserAddressBook(userId, next) };
+}
+
+export function persistUserAddress(
+  userId: string | undefined,
+  entry: PersistUserAddressEntry,
+  existingList: SavedBuyerAddress[],
+): SavedBuyerAddress[] {
+  const result = tryPersistUserAddress(userId, entry, existingList);
+  return result.ok ? result.list : existingList;
 }
 
 export function deleteUserAddress(

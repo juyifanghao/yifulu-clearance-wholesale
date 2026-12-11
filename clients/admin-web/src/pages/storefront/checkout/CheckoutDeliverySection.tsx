@@ -306,27 +306,27 @@ export function CheckoutDeliverySection({
                   <button
                     key={item.id}
                     type="button"
-                    className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
+                    className={`flex w-full min-w-0 flex-col items-start gap-1 overflow-hidden rounded-xl border p-3 text-left transition-colors ${
                       active
                         ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
                         : "border-line bg-surface hover:border-brand-storefront-border"
                     }`}
                     onClick={() => onSelectSavedAddress(item)}
                   >
-                    <div className="flex w-full flex-wrap items-center gap-2">
-                      <b className="text-console font-bold text-ink-storefront">
+                    <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+                      <b className="max-w-full truncate text-console font-bold text-ink-storefront">
                         {item.receiver}
                       </b>
-                      <span className="text-dense text-ink-muted tabular-nums">
+                      <span className="max-w-full truncate text-dense text-ink-muted tabular-nums">
                         {item.phone}
                       </span>
                       {item.isDefault && (
-                        <em className="rounded bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
+                        <em className="shrink-0 rounded bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
                           默认
                         </em>
                       )}
                     </div>
-                    <p className="line-clamp-2 text-dense text-ink-secondary">
+                    <p className="line-clamp-2 w-full break-all text-dense text-ink-secondary">
                       {item.address}
                     </p>
                   </button>

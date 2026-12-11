@@ -70,7 +70,11 @@ const INITIAL_DELETE_ACCOUNT_STATE: DeleteAccountState = {
   error: "",
 };
 
-const PHONE_PATTERN = /^[0-9+\-\s]{7,20}$/;
+export const ADDRESS_RECEIVER_MAX_LENGTH = 80;
+export const ADDRESS_PHONE_MAX_LENGTH = 40;
+export const ADDRESS_DETAIL_MAX_LENGTH = 500;
+
+const PHONE_CHAR_PATTERN = /^[0-9+\-\s()]{7,40}$/;
 
 /**
  * 构造地址簿面板的初始结构化状态（收敛原 12 个分散 useState）。
@@ -100,11 +104,30 @@ export function validateAddressDraft(draft: {
   if (!cleanReceiver) {
     return { ok: false, error: "请填写收货人姓名" };
   }
-  if (!PHONE_PATTERN.test(cleanPhone)) {
+  if (cleanReceiver.length > ADDRESS_RECEIVER_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `收货人姓名不能超过 ${ADDRESS_RECEIVER_MAX_LENGTH} 个字符`,
+    };
+  }
+  if (cleanPhone.length > ADDRESS_PHONE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `联系电话不能超过 ${ADDRESS_PHONE_MAX_LENGTH} 个字符`,
+    };
+  }
+  const phoneDigits = cleanPhone.replace(/\D/g, "");
+  if (!PHONE_CHAR_PATTERN.test(cleanPhone) || phoneDigits.length < 7) {
     return { ok: false, error: "请填写有效的收货人联系电话" };
   }
   if (cleanAddress.length < 5) {
     return { ok: false, error: "请填写完整的省市区及详细门牌地址" };
+  }
+  if (cleanAddress.length > ADDRESS_DETAIL_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `详细收货地址不能超过 ${ADDRESS_DETAIL_MAX_LENGTH} 个字符`,
+    };
   }
   return {
     ok: true,
@@ -205,13 +228,17 @@ export function addressBookReducer(
     case "SET_EDITOR_FIELD":
       return {
         ...state,
-        editor: { ...state.editor, [action.field]: action.value },
+        editor: {
+          ...state.editor,
+          [action.field]: action.value,
+          formError: "",
+        },
       };
 
     case "SET_MAKE_DEFAULT":
       return {
         ...state,
-        editor: { ...state.editor, makeDefault: action.value },
+        editor: { ...state.editor, makeDefault: action.value, formError: "" },
       };
 
     case "SET_FORM_ERROR":
@@ -248,6 +275,7 @@ export function addressBookReducer(
         deleteAccount: {
           ...state.deleteAccount,
           confirmText: action.value,
+          error: "",
         },
       };
 

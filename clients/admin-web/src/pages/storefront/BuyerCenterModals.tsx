@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatBuyerInvoiceReason } from "../../domain/invoicePresentation";
 import {
   SF_ALERT_ERROR,
@@ -19,6 +19,11 @@ import type {
   InvoiceProfileItem,
   InvoiceRequestItem,
 } from "./storefrontTypes";
+import {
+  INVOICE_FIELD_MAX_LENGTH,
+  applyInvoiceDraftPatch,
+  buildSanitizedInvoiceProfilePayload,
+} from "./buyer-center/BuyerInvoiceProfileForm";
 
 export { TrackingDetailModal } from "./TrackingDetailModal";
 
@@ -47,16 +52,24 @@ const INITIAL_INVOICE_DRAFT: InvoiceProfileDraft = {
 };
 
 function draftFromExistingInvoice(inv: InvoiceRequestItem): InvoiceProfileDraft {
+  const invoiceType = inv.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL";
+  const buyerKind =
+    invoiceType === "SPECIAL"
+      ? "ENTERPRISE"
+      : inv.buyerKind === "PERSONAL"
+        ? "PERSONAL"
+        : "ENTERPRISE";
+  const needsTaxId = invoiceType === "SPECIAL" || buyerKind === "ENTERPRISE";
   return {
-    invoiceType: inv.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL",
-    buyerKind: inv.buyerKind === "PERSONAL" ? "PERSONAL" : "ENTERPRISE",
+    invoiceType,
+    buyerKind,
     title: inv.title || "",
-    taxId: inv.taxId || "",
+    taxId: needsTaxId ? inv.taxId || "" : "",
     email: inv.email || "",
-    bankName: inv.bankName || "",
-    bankAccount: inv.bankAccount || "",
-    registerAddress: inv.registerAddress || "",
-    registerPhone: inv.registerPhone || "",
+    bankName: invoiceType === "SPECIAL" ? inv.bankName || "" : "",
+    bankAccount: invoiceType === "SPECIAL" ? inv.bankAccount || "" : "",
+    registerAddress: invoiceType === "SPECIAL" ? inv.registerAddress || "" : "",
+    registerPhone: invoiceType === "SPECIAL" ? inv.registerPhone || "" : "",
   };
 }
 
@@ -76,22 +89,43 @@ export function InvoiceRequestModal({
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const [selectedProfileId, setSelectedProfileId] = useState("NEW");
+  const [localCreatedProfiles, setLocalCreatedProfiles] = useState<
+    InvoiceProfileItem[]
+  >([]);
   const [draft, setDraft] = useState<InvoiceProfileDraft>(
     INITIAL_INVOICE_DRAFT,
   );
   const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const lastInitializedKeyRef = useRef("");
+
+  const availableProfiles = useMemo(() => {
+    const seen = new Set(profiles.map((p) => p.id));
+    return [
+      ...profiles,
+      ...localCreatedProfiles.filter((p) => !seen.has(p.id)),
+    ];
+  }, [profiles, localCreatedProfiles]);
+
   const patchDraft = <K extends keyof InvoiceProfileDraft>(
     field: K,
     value: InvoiceProfileDraft[K],
   ) => {
-    setDraft((prev) => ({ ...prev, [field]: value }));
+    setModalError("");
+    setDraft((prev) => applyInvoiceDraftPatch(prev, field, value));
   };
 
   useEffect(() => {
-    if (!order) return;
+    if (!order) {
+      lastInitializedKeyRef.current = "";
+      return;
+    }
+    const nextKey = `${order.id}:${existingInvoice?.id ?? ""}`;
+    if (lastInitializedKeyRef.current === nextKey) return;
+    lastInitializedKeyRef.current = nextKey;
     setModalError("");
+    setLocalCreatedProfiles([]);
     const matchedProfile = existingInvoice
       ? profiles.find(
           (p) =>
@@ -117,34 +151,35 @@ export function InvoiceRequestModal({
   const isRedFlushedResubmit = existingInvoice?.state === "RED_FLUSHED";
   const isRejectedResubmit = existingInvoice?.state === "REJECTED";
 
+  const handleDialogClose = () => {
+    if (submitting) return;
+    onClose();
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
     setModalError("");
     try {
-      if (selectedProfileId !== "NEW") {
-        await storefrontApi.requestInvoice({
-          orderId: order.id,
-          profileId: selectedProfileId,
-        });
-      } else {
-        const savedProfile = await storefrontApi.saveInvoiceProfile({
-          invoiceType: draft.invoiceType,
-          buyerKind:
-            draft.invoiceType === "SPECIAL" ? "ENTERPRISE" : draft.buyerKind,
-          title: draft.title.trim(),
-          taxId: draft.taxId.trim(),
-          email: draft.email.trim(),
-          bankName: draft.bankName.trim(),
-          bankAccount: draft.bankAccount.trim(),
-          registerAddress: draft.registerAddress.trim(),
-          registerPhone: draft.registerPhone.trim(),
-        });
-        await storefrontApi.requestInvoice({
-          orderId: order.id,
-          profileId: savedProfile.id,
-        });
+      let targetProfileId = selectedProfileId;
+      if (targetProfileId === "NEW") {
+        const savedProfile = await storefrontApi.saveInvoiceProfile(
+          buildSanitizedInvoiceProfilePayload(draft),
+        );
+        targetProfileId = savedProfile.id;
+        setLocalCreatedProfiles((prev) =>
+          prev.some((p) => p.id === savedProfile.id)
+            ? prev
+            : [savedProfile, ...prev],
+        );
+        setSelectedProfileId(savedProfile.id);
+        void onSubmitted().catch(() => undefined);
       }
+      await storefrontApi.requestInvoice({
+        orderId: order.id,
+        profileId: targetProfileId,
+      });
       onNotify(
         isRedFlushedResubmit
           ? "已重新提交开票申请，开具后可下载新票"
@@ -173,7 +208,7 @@ export function InvoiceRequestModal({
   return (
     <StorefrontDialog
       open
-      onClose={onClose}
+      onClose={handleDialogClose}
       ariaLabel={modalTitle}
       title={modalTitle}
       closeLabel="关闭开票窗口"
@@ -221,17 +256,21 @@ export function InvoiceRequestModal({
           </p>
         )}
 
-        {profiles.length > 0 && (
+        {availableProfiles.length > 0 && (
           <label className="block space-y-1">
             <span className="text-dense font-medium text-ink-secondary">
               选择开票抬头
             </span>
             <select
               value={selectedProfileId}
-              onChange={(e) => setSelectedProfileId(e.target.value)}
+              disabled={submitting}
+              onChange={(e) => {
+                setModalError("");
+                setSelectedProfileId(e.target.value);
+              }}
               className={SF_SELECT}
             >
-              {profiles.map((p) => (
+              {availableProfiles.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}（{p.invoiceType === "SPECIAL" ? "专票" : "普票"}）
                 </option>
@@ -290,6 +329,7 @@ export function InvoiceRequestModal({
               </span>
               <input
                 type="text"
+                maxLength={INVOICE_FIELD_MAX_LENGTH.title}
                 value={draft.title}
                 onChange={(e) => patchDraft("title", e.target.value)}
                 className={SF_INPUT}
@@ -306,6 +346,7 @@ export function InvoiceRequestModal({
                 </span>
                 <input
                   type="text"
+                  maxLength={INVOICE_FIELD_MAX_LENGTH.taxId}
                   value={draft.taxId}
                   onChange={(e) => patchDraft("taxId", e.target.value)}
                   className={SF_INPUT}
@@ -321,6 +362,7 @@ export function InvoiceRequestModal({
               </span>
               <input
                 type="email"
+                maxLength={INVOICE_FIELD_MAX_LENGTH.email}
                 value={draft.email}
                 onChange={(e) => patchDraft("email", e.target.value)}
                 className={SF_INPUT}
@@ -336,6 +378,7 @@ export function InvoiceRequestModal({
                   </span>
                   <input
                     type="text"
+                    maxLength={INVOICE_FIELD_MAX_LENGTH.bankName}
                     value={draft.bankName}
                     onChange={(e) => patchDraft("bankName", e.target.value)}
                     className={SF_INPUT}
@@ -348,6 +391,7 @@ export function InvoiceRequestModal({
                   </span>
                   <input
                     type="text"
+                    maxLength={INVOICE_FIELD_MAX_LENGTH.bankAccount}
                     value={draft.bankAccount}
                     onChange={(e) => patchDraft("bankAccount", e.target.value)}
                     className={SF_INPUT}
@@ -360,6 +404,7 @@ export function InvoiceRequestModal({
                   </span>
                   <input
                     type="text"
+                    maxLength={INVOICE_FIELD_MAX_LENGTH.registerAddress}
                     value={draft.registerAddress}
                     onChange={(e) =>
                       patchDraft("registerAddress", e.target.value)
@@ -374,6 +419,7 @@ export function InvoiceRequestModal({
                   </span>
                   <input
                     type="text"
+                    maxLength={INVOICE_FIELD_MAX_LENGTH.registerPhone}
                     value={draft.registerPhone}
                     onChange={(e) =>
                       patchDraft("registerPhone", e.target.value)
@@ -394,7 +440,7 @@ export function InvoiceRequestModal({
             type="button"
             className={SF_BTN_GHOST}
             disabled={submitting}
-            onClick={onClose}
+            onClick={handleDialogClose}
           >
             取消
           </button>

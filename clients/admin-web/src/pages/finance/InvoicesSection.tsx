@@ -209,7 +209,7 @@ export function InvoicesSection({
         return (
           <div className="space-y-0.5">
             <div className="font-medium text-ink-primary">
-              {inv.invoiceNo || "待开票"}
+              {inv.invoiceNo || (inv.state === "REJECTED" ? "未开票" : "待开票")}
             </div>
             {docSummary.financeRedFlushSummary && (
               <div className="text-dense text-ink-muted">

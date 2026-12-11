@@ -96,10 +96,12 @@ Page({
             buyerKind: isEnterprise ? "ENTERPRISE" : "PERSONAL",
             title: res.title || "",
             taxId: res.taxNumber || "",
-            bankName: res.bankName || "",
-            bankAccount: res.bankAccount || "",
-            registerAddress: res.companyAddress || "",
-            registerPhone: res.telephone || "",
+            bankName: invoiceType === "SPECIAL" ? res.bankName || "" : "",
+            bankAccount: invoiceType === "SPECIAL" ? res.bankAccount || "" : "",
+            registerAddress:
+              invoiceType === "SPECIAL" ? res.companyAddress || "" : "",
+            registerPhone:
+              invoiceType === "SPECIAL" ? res.telephone || "" : "",
           }),
           error: "",
           errorRef: "",
@@ -141,31 +143,50 @@ Page({
   },
   pickInvoiceType(e) {
     const invoiceType = e.currentTarget.dataset.value || "NORMAL";
+    const isSpecial = invoiceType === "SPECIAL";
     const form = Object.assign({}, this.data.form, {
       invoiceType,
-      buyerKind:
-        invoiceType === "SPECIAL" ? "ENTERPRISE" : this.data.form.buyerKind,
+      buyerKind: isSpecial ? "ENTERPRISE" : this.data.form.buyerKind,
+      bankName: isSpecial ? this.data.form.bankName : "",
+      bankAccount: isSpecial ? this.data.form.bankAccount : "",
+      registerAddress: isSpecial ? this.data.form.registerAddress : "",
+      registerPhone: isSpecial ? this.data.form.registerPhone : "",
     });
-    this.setData({ form });
+    this.setData({ form, error: "", errorRef: "" });
   },
   pickBuyerKind(e) {
     const buyerKind = e.currentTarget.dataset.value || "ENTERPRISE";
     if (this.data.form.invoiceType === "SPECIAL" && buyerKind !== "ENTERPRISE") {
       return;
     }
-    const form = Object.assign({}, this.data.form, { buyerKind });
-    this.setData({ form });
+    const isSpecial = this.data.form.invoiceType === "SPECIAL";
+    const form = Object.assign({}, this.data.form, {
+      buyerKind,
+      bankName: isSpecial ? this.data.form.bankName : "",
+      bankAccount: isSpecial ? this.data.form.bankAccount : "",
+      registerAddress: isSpecial ? this.data.form.registerAddress : "",
+      registerPhone: isSpecial ? this.data.form.registerPhone : "",
+    });
+    this.setData({ form, error: "", errorRef: "" });
   },
   onField(e) {
     const field = e.currentTarget.dataset.field;
     const form = Object.assign({}, this.data.form, {
       [field]: e.detail.value,
     });
-    this.setData({ form });
+    this.setData({ form, error: "", errorRef: "" });
   },
   saveProfile() {
     const f = this.data.form;
-    const hint = validateInvoiceHeader(f);
+    const isSpecial = f.invoiceType === "SPECIAL";
+    const sanitizedForm = Object.assign({}, f, {
+      buyerKind: isSpecial ? "ENTERPRISE" : f.buyerKind,
+      bankName: isSpecial ? f.bankName : "",
+      bankAccount: isSpecial ? f.bankAccount : "",
+      registerAddress: isSpecial ? f.registerAddress : "",
+      registerPhone: isSpecial ? f.registerPhone : "",
+    });
+    const hint = validateInvoiceHeader(sanitizedForm);
     if (hint) {
       this.setData({ error: hint, errorRef: "" });
       return Promise.resolve();
@@ -176,15 +197,15 @@ Page({
         "invoice.profileSave",
         {
           profileId: editingId,
-          invoiceType: f.invoiceType,
-          buyerKind: f.buyerKind,
-          title: String(f.title || "").trim(),
-          taxId: String(f.taxId || "").trim(),
-          email: String(f.email || "").trim(),
-          bankName: String(f.bankName || "").trim(),
-          bankAccount: String(f.bankAccount || "").trim(),
-          registerAddress: String(f.registerAddress || "").trim(),
-          registerPhone: String(f.registerPhone || "").trim(),
+          invoiceType: sanitizedForm.invoiceType,
+          buyerKind: sanitizedForm.buyerKind,
+          title: String(sanitizedForm.title || "").trim(),
+          taxId: String(sanitizedForm.taxId || "").trim(),
+          email: String(sanitizedForm.email || "").trim(),
+          bankName: String(sanitizedForm.bankName || "").trim(),
+          bankAccount: String(sanitizedForm.bankAccount || "").trim(),
+          registerAddress: String(sanitizedForm.registerAddress || "").trim(),
+          registerPhone: String(sanitizedForm.registerPhone || "").trim(),
         },
         "invp.save." + (editingId || "new"),
       );
