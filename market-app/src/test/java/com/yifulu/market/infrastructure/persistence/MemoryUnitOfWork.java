@@ -5,6 +5,7 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
@@ -16,6 +17,7 @@ import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.model.valobj.UserRole;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -32,12 +34,16 @@ import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
+import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
@@ -47,6 +53,7 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -57,6 +64,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 /** 真实事务快照的单进程测试实现（含 5 张 A1 基础设施表同事务原子提交/回滚的内存 Store）。不是生产数据库，也不冒充 MySQL 测试。 */
@@ -717,6 +725,8 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     }
 
     protected static final class Tx implements Repository, CatalogReadRepository {
+        private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
+
         final Map<String, Aggregate> data;
         final Map<String, String> claims;
         final Map<String, Long> updatedAt;
@@ -1180,6 +1190,189 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             && "READY".equals(s.state())
                             && normHash.equals(s.pickupHash()))
                     .findFirst();
+        }
+
+        @Override
+        public Optional<TradeDashboardSummary> summarizeTradeDashboard(
+                String merchantId,
+                Instant windowStart,
+                Instant windowEnd,
+                boolean includeOrders,
+                boolean includePendingShipments,
+                boolean includeFinance) {
+            Objects.requireNonNull(windowStart, "windowStart");
+            Objects.requireNonNull(windowEnd, "windowEnd");
+            List<TradeOrder> scopedOrders = allOf(TradeOrder.class).stream()
+                    .filter(o -> merchantId == null || merchantId.equals(o.merchantId()))
+                    .toList();
+
+            long ordersCreated = 0L;
+            var ordersByState = new TreeMap<String, Long>();
+            if (includeOrders) {
+                for (TradeOrder order : scopedOrders) {
+                    if (inWindow(order.createdAt(), windowStart, windowEnd)) {
+                        ordersCreated++;
+                    }
+                    ordersByState.merge(order.state(), 1L, Long::sum);
+                }
+            }
+
+            long pendingShipments = 0L;
+            if (includePendingShipments) {
+                pendingShipments = scopedOrders.stream()
+                        .filter(order -> order.stateEnum().isActive()
+                                && order.refundBudget().held() == 0L
+                                && order.lines().stream()
+                                        .anyMatch(line -> line.fulfillmentMode() == FulfillmentMode.COMPANY_WAREHOUSE
+                                                && order.shippableQuantity(line.lineId()) > 0))
+                        .count();
+            }
+
+            long paidOrders = 0L;
+            long paidGmvCents = 0L;
+            long confirmedPaymentCents = 0L;
+            var paidByDay = new TreeMap<String, DailyPaidTotal>();
+            long refundedCents = 0L;
+            long netPaidCents = 0L;
+            if (includeFinance) {
+                var acceptedPaidOrders = new HashMap<String, TradeOrder>();
+                for (TradeOrder order : scopedOrders) {
+                    if (order.isPaid()) {
+                        acceptedPaidOrders.put(order.id(), order);
+                    }
+                }
+                for (PaymentOrder payment : allOf(PaymentOrder.class)) {
+                    if (merchantId != null && !merchantId.equals(payment.merchantId())) {
+                        continue;
+                    }
+                    if (!PaymentOrderState.SUCCEEDED.name().equals(payment.state())) {
+                        continue;
+                    }
+                    if (!inWindow(payment.paidAt(), windowStart, windowEnd)) {
+                        continue;
+                    }
+                    confirmedPaymentCents = Math.addExact(confirmedPaymentCents, payment.amountCents());
+                    TradeOrder order = acceptedPaidOrders.get(payment.orderId());
+                    if (order == null || !order.merchantId().equals(payment.merchantId())) {
+                        continue;
+                    }
+                    paidOrders++;
+                    paidGmvCents = Math.addExact(paidGmvCents, payment.amountCents());
+                    String day = payment.paidAt().atZone(REPORT_ZONE).toLocalDate().toString();
+                    paidByDay.merge(
+                            day,
+                            new DailyPaidTotal(1L, payment.amountCents()),
+                            (first, second) -> new DailyPaidTotal(
+                                    Math.addExact(first.paidOrders(), second.paidOrders()),
+                                    Math.addExact(first.paidGmvCents(), second.paidGmvCents())));
+                }
+                long acceptedRefundedCents = 0L;
+                for (RefundOrder refund : allOf(RefundOrder.class)) {
+                    if (merchantId != null && !merchantId.equals(refund.merchantId())) {
+                        continue;
+                    }
+                    if (!refund.isSucceeded()) {
+                        continue;
+                    }
+                    Instant effectiveTime = refund.providerRefundedAt() != null
+                            ? refund.providerRefundedAt()
+                            : refund.confirmedAt();
+                    if (!inWindow(effectiveTime, windowStart, windowEnd)) {
+                        continue;
+                    }
+                    refundedCents = Math.addExact(refundedCents, refund.amountCents());
+                    TradeOrder order = acceptedPaidOrders.get(refund.orderId());
+                    if (order != null && order.merchantId().equals(refund.merchantId())) {
+                        acceptedRefundedCents = Math.addExact(acceptedRefundedCents, refund.amountCents());
+                    }
+                }
+                netPaidCents = Math.subtractExact(paidGmvCents, acceptedRefundedCents);
+            }
+
+            return Optional.of(new TradeDashboardSummary(
+                    ordersCreated,
+                    Map.copyOf(ordersByState),
+                    pendingShipments,
+                    paidOrders,
+                    paidGmvCents,
+                    confirmedPaymentCents,
+                    Map.copyOf(paidByDay),
+                    refundedCents,
+                    netPaidCents));
+        }
+
+        @Override
+        public Optional<CatalogDashboardSummary> summarizeCatalogDashboard(String merchantId, Instant activeAt) {
+            Objects.requireNonNull(activeAt, "activeAt");
+            long pendingClearance = 0L;
+            long publishedClearance = 0L;
+            long suspendedClearance = 0L;
+            for (ClearanceLot lot : allOf(ClearanceLot.class)) {
+                if (merchantId != null && !merchantId.equals(lot.merchantId())) {
+                    continue;
+                }
+                if (lot.reviewState() == ListingState.PENDING_REVIEW) {
+                    pendingClearance++;
+                } else if (lot.reviewState() == ListingState.PUBLISHED && !lot.isExpired(activeAt)) {
+                    publishedClearance++;
+                } else if (lot.reviewState() == ListingState.SUSPENDED) {
+                    suspendedClearance++;
+                }
+            }
+            long pendingWholesale = 0L;
+            long publishedWholesale = 0L;
+            long suspendedWholesale = 0L;
+            for (WholesaleOffer offer : allOf(WholesaleOffer.class)) {
+                if (merchantId != null && !merchantId.equals(offer.merchantId())) {
+                    continue;
+                }
+                if (offer.reviewState() == ListingState.PENDING_REVIEW) {
+                    pendingWholesale++;
+                } else if (offer.reviewState() == ListingState.PUBLISHED) {
+                    publishedWholesale++;
+                } else if (offer.reviewState() == ListingState.SUSPENDED) {
+                    suspendedWholesale++;
+                }
+            }
+            Long lowStockItems = merchantId == null
+                    ? null
+                    : allOf(InventoryItem.class).stream()
+                            .filter(item -> merchantId.equals(item.merchantId()) && item.available() <= 5)
+                            .count();
+            return Optional.of(new CatalogDashboardSummary(
+                    pendingClearance,
+                    publishedClearance,
+                    suspendedClearance,
+                    pendingWholesale,
+                    publishedWholesale,
+                    suspendedWholesale,
+                    lowStockItems));
+        }
+
+        @Override
+        public Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
+            Objects.requireNonNull(activeAt, "activeAt");
+            if (merchantId == null || merchantId.isBlank()) {
+                return Optional.empty();
+            }
+            long count = allOf(Quotation.class).stream()
+                    .filter(q -> merchantId.equals(q.merchantId())
+                            && QuotationState.REQUESTED.name().equals(q.state()))
+                    .filter(quote -> {
+                        ClearanceLot lot = find(ClearanceLot.class, quote.lotId()).orElse(null);
+                        return quote.validity(
+                                lot != null,
+                                lot != null ? lot.version() : -1L,
+                                lot != null ? lot.expiresAt() : null,
+                                lot != null && lot.isPublished(),
+                                activeAt).actionable();
+                    })
+                    .count();
+            return Optional.of(count);
+        }
+
+        private static boolean inWindow(Instant fact, Instant start, Instant end) {
+            return fact != null && !fact.isBefore(start) && !fact.isAfter(end);
         }
 
         @Override

@@ -379,6 +379,36 @@ class ArchitectureTest {
             .should().haveSimpleName("RecordJsonCodec")
             .orShould().haveSimpleName("AggregateEnvelopeCipher");
 
+    /** Phase D-3：永久禁止在生产代码重新引入已物理拆散的 {@code infrastructure.mybatis.engine} 巨石包。 */
+    @ArchTest
+    static final ArchRule retired_mybatis_engine_package_is_permanently_removed = noClasses()
+            .should()
+            .resideInAPackage("..infrastructure.mybatis.engine..");
+
+    /** Phase D-3：永久禁止在生产代码重新引入已物理删除的冗余胶水类 {@code RelationalBatchConverters} 与 {@code RelationalEngineWriteMapper}。 */
+    @ArchTest
+    static final ArchRule retired_mybatis_glue_classes_are_permanently_removed = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market..")
+            .should().haveSimpleName("RelationalBatchConverters")
+            .orShould().haveSimpleName("RelationalEngineWriteMapper");
+
+    /** Phase D-3：永久禁止 {@code DashboardQueryService} 声明任何 {@code *Fallback*} 内存全扫兜底方法。 */
+    @ArchTest
+    static final ArchRule dashboard_query_service_declares_no_fallback_methods = methods()
+            .that()
+            .areDeclaredIn(com.yifulu.market.cases.operations.DashboardQueryService.class)
+            .should(new ArchCondition<JavaMethod>("not declare any *Fallback* method") {
+                @Override
+                public void check(JavaMethod method, ConditionEvents events) {
+                    if (method.getName().toLowerCase(java.util.Locale.ROOT).contains("fallback")) {
+                        events.add(SimpleConditionEvent.violated(
+                                method,
+                                "DashboardQueryService must not declare fallback method: " + method.getName()));
+                    }
+                }
+            });
+
     private static final Set<String> ALLOWED_BINARY_MEDIA_CONTROLLER_METHODS = Set.of(
             "com.yifulu.market.trigger.http.PublicCatalogController#shopLogo",
             "com.yifulu.market.trigger.http.PublicCatalogController#publicMedia",

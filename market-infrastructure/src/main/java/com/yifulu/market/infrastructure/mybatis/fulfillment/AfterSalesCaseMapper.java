@@ -346,10 +346,35 @@ public interface AfterSalesCaseMapper {
             @Param("reviewDeadline") LocalDateTime reviewDeadline,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 清理售后商品行明细（命中 PRIMARY）。 */
+    /** 按复合主键增量更新单条售后商品行（命中 PRIMARY (case_id, line_id)）。 */
+    @Update("""
+            UPDATE after_sales_line
+            SET quantity = #{quantity},
+                amount_cents = #{amountCents},
+                unshipped_qty = #{unshippedQty},
+                post_receipt_qty = #{postReceiptQty},
+                in_transit_qty = #{inTransitQty},
+                target_shipment_id = #{targetShipmentId},
+                settled_unshipped_qty = #{settledUnshippedQty}
+            WHERE case_id = #{caseId}
+              AND line_id = #{lineId}
+            """)
+    int updateLine(
+            @Param("caseId") String caseId,
+            @Param("lineId") String lineId,
+            @Param("quantity") int quantity,
+            @Param("amountCents") long amountCents,
+            @Param("unshippedQty") int unshippedQty,
+            @Param("postReceiptQty") int postReceiptQty,
+            @Param("inTransitQty") int inTransitQty,
+            @Param("targetShipmentId") String targetShipmentId,
+            @Param("settledUnshippedQty") int settledUnshippedQty);
+
+    /** 按复合主键删除单条被移除的售后商品行（命中 PRIMARY (case_id, line_id)）。 */
     @Delete("""
             DELETE FROM after_sales_line
             WHERE case_id = #{caseId}
+              AND line_id = #{lineId}
             """)
-    int deleteLinesByCaseId(@Param("caseId") String caseId);
+    int deleteLine(@Param("caseId") String caseId, @Param("lineId") String lineId);
 }

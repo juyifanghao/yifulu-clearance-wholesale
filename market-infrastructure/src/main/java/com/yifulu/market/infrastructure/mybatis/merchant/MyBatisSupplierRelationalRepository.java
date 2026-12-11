@@ -115,7 +115,7 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
                         normalizeApiKeyHash(supplier.apiKeyHash()),
                         supplier.apiKeyPrefix(),
                         nullableText(supplier.note()));
-                writeMembers(mapper, supplier.id(), supplier.memberUserIds(), false);
+                insertMembers(mapper, supplier.id(), supplier.memberUserIds());
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -143,7 +143,7 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
                         nullableText(supplier.note()),
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                writeMembers(mapper, supplier.id(), supplier.memberUserIds(), true);
+                syncMembersDiff(mapper, supplier.id(), supplier.memberUserIds());
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -189,13 +189,24 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         return apiKeyHash.strip().toLowerCase(Locale.ROOT);
     }
 
-    private static void writeMembers(
-            SupplierMapper mapper, String supplierId, Set<String> memberUserIds, boolean clearExisting) {
-        if (clearExisting) {
-            mapper.deleteMembersBySupplierId(supplierId);
-        }
+    private static void insertMembers(SupplierMapper mapper, String supplierId, Set<String> memberUserIds) {
         for (String userId : new TreeSet<>(memberUserIds)) {
             mapper.insertMember(supplierId, userId);
+        }
+    }
+
+    private static void syncMembersDiff(SupplierMapper mapper, String supplierId, Set<String> memberUserIds) {
+        Set<String> existing = new TreeSet<>(mapper.selectMemberUserIdsBySupplierId(supplierId));
+        Set<String> desired = new TreeSet<>(memberUserIds);
+        for (String userId : existing) {
+            if (!desired.contains(userId)) {
+                mapper.deleteMember(supplierId, userId);
+            }
+        }
+        for (String userId : desired) {
+            if (!existing.contains(userId)) {
+                mapper.insertMember(supplierId, userId);
+            }
         }
     }
 

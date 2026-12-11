@@ -61,7 +61,7 @@ import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
-import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;

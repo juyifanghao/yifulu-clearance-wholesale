@@ -177,7 +177,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             createdAtUtc,
                             FulfillmentSqlErrors.toNullableUtcDateTime(afterSalesCase.reviewDeadline()),
                             createdAtUtc);
-                    writeLines(mapper, afterSalesCase, false);
+                    insertLines(mapper, afterSalesCase);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, Map.of()));
@@ -206,7 +206,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             FulfillmentSqlErrors.toNullableUtcDateTime(afterSalesCase.reviewDeadline()),
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                    writeLines(mapper, afterSalesCase, true);
+                    syncLinesDiff(mapper, afterSalesCase);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, Map.of()));
@@ -322,20 +322,76 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         return grouped;
     }
 
-    private static void writeLines(
-            AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase, boolean clearExisting) {
-        if (clearExisting) {
-            mapper.deleteLinesByCaseId(afterSalesCase.id());
+    private static void insertLines(AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase) {
+        for (AfterSalesLineRow row : toLineRows(afterSalesCase)) {
+            mapper.insertLine(
+                    row.caseId(),
+                    row.lineId(),
+                    row.quantity(),
+                    row.amountCents(),
+                    row.unshippedQty(),
+                    row.postReceiptQty(),
+                    row.inTransitQty(),
+                    row.targetShipmentId(),
+                    row.settledUnshippedQty());
         }
+    }
+
+    private static void syncLinesDiff(AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase) {
+        List<AfterSalesLineRow> existingRows = mapper.selectLinesByCaseId(afterSalesCase.id());
+        Map<String, AfterSalesLineRow> existingByLine = new LinkedHashMap<>(existingRows.size());
+        for (AfterSalesLineRow row : existingRows) {
+            existingByLine.put(row.lineId(), row);
+        }
+        List<AfterSalesLineRow> desiredRows = toLineRows(afterSalesCase);
+        Map<String, AfterSalesLineRow> desiredByLine = new LinkedHashMap<>(desiredRows.size());
+        for (AfterSalesLineRow row : desiredRows) {
+            desiredByLine.put(row.lineId(), row);
+        }
+        for (AfterSalesLineRow existing : existingRows) {
+            if (!desiredByLine.containsKey(existing.lineId())) {
+                mapper.deleteLine(afterSalesCase.id(), existing.lineId());
+            }
+        }
+        for (AfterSalesLineRow desired : desiredRows) {
+            AfterSalesLineRow existing = existingByLine.get(desired.lineId());
+            if (existing == null) {
+                mapper.insertLine(
+                        desired.caseId(),
+                        desired.lineId(),
+                        desired.quantity(),
+                        desired.amountCents(),
+                        desired.unshippedQty(),
+                        desired.postReceiptQty(),
+                        desired.inTransitQty(),
+                        desired.targetShipmentId(),
+                        desired.settledUnshippedQty());
+            } else if (!existing.equals(desired)) {
+                mapper.updateLine(
+                        desired.caseId(),
+                        desired.lineId(),
+                        desired.quantity(),
+                        desired.amountCents(),
+                        desired.unshippedQty(),
+                        desired.postReceiptQty(),
+                        desired.inTransitQty(),
+                        desired.targetShipmentId(),
+                        desired.settledUnshippedQty());
+            }
+        }
+    }
+
+    private static List<AfterSalesLineRow> toLineRows(AfterSalesCase afterSalesCase) {
         RefundBudget.Allocation allocation = afterSalesCase.allocation();
         AfterSalesCase.RefundTarget target = afterSalesCase.refundTarget();
+        var rows = new ArrayList<AfterSalesLineRow>(allocation.quantities().size());
         for (String lineId : new TreeSet<>(allocation.quantities().keySet())) {
             int unshippedQty = target == null ? 0 : target.unshipped().getOrDefault(lineId, 0);
             int postReceiptQty = target == null ? 0 : target.postReceipt().getOrDefault(lineId, 0);
             int inTransitQty = target == null ? 0 : target.inTransit().getOrDefault(lineId, 0);
             String targetShipmentId = target == null ? "" : target.shipmentByLine().getOrDefault(lineId, "");
             int settledUnshippedQty = afterSalesCase.settledUnshippedByLine().getOrDefault(lineId, 0);
-            mapper.insertLine(
+            rows.add(new AfterSalesLineRow(
                     afterSalesCase.id(),
                     lineId,
                     allocation.quantities().get(lineId),
@@ -344,8 +400,9 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                     postReceiptQty,
                     inTransitQty,
                     targetShipmentId,
-                    settledUnshippedQty);
+                    settledUnshippedQty));
         }
+        return rows;
     }
 
     public static AfterSalesCase toDomain(AfterSalesCaseRow row, List<AfterSalesLineRow> lineRows) {

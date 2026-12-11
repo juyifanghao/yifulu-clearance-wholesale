@@ -189,22 +189,28 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertNotNull(dupOwnerEx.getCause());
         assertFalse(dupOwnerEx.getCause().getMessage().contains(owner), "异常原因不得泄露业务键值");
 
-        // 乐观锁更新与子表原子替换
-        Cart updated = initial
-                .change("lst_rt_1", refs.merchant1(), 12, 4L, true)
-                .change("lst_rt_2", refs.merchant2(), 0, 1L, null);
-        // 两次领域 change 推进 version，先按当前数据库版本 0 更新一次
-        Cart singleStep = new Cart(initial.id(), 1, owner, updated.items());
-        cartRepo.updateWithOptimisticLock(singleStep, 0L);
+        // 乐观锁更新与子表真实 Diff 增量更新（保留未变行、更新改量行、删除移除行、插入新增行）
+        Cart mixedDiff = new Cart(initial.id(), 1, owner, List.of(
+                new Cart.Item("lst_rt_1", refs.merchant1(), 12, 4L, true),
+                new Cart.Item("lst_rt_3", refs.merchant2(), 5, 2L, true)));
+        cartRepo.updateWithOptimisticLock(mixedDiff, 0L);
         Cart reloaded = cartRepo.findById("cart_rt_01").orElseThrow();
         assertEquals(1L, reloaded.version());
-        assertEquals(1, reloaded.items().size());
-        assertEquals(12, reloaded.items().get(0).quantity());
+        assertEquals(mixedDiff.items(), reloaded.items());
+
+        // 仅删尾行而保留首行未变，回读 100% 一致
+        Cart keepFirstOnly = new Cart(initial.id(), 2, owner, List.of(
+                new Cart.Item("lst_rt_1", refs.merchant1(), 12, 4L, true)));
+        cartRepo.updateWithOptimisticLock(keepFirstOnly, 1L);
+        Cart reloaded2 = cartRepo.findById("cart_rt_01").orElseThrow();
+        assertEquals(2L, reloaded2.version());
+        assertEquals(1, reloaded2.items().size());
+        assertEquals(12, reloaded2.items().get(0).quantity());
 
         // 过期版本更新抛 VERSION_CONFLICT
         BusinessException versionConflict = assertThrows(
                 BusinessException.class,
-                () -> cartRepo.updateWithOptimisticLock(singleStep, 0L));
+                () -> cartRepo.updateWithOptimisticLock(keepFirstOnly, 1L));
         assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), versionConflict.code());
     }
 

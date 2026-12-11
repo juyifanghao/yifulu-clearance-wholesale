@@ -687,7 +687,8 @@ class MerchantSupplierRelationalMySqlIT {
                 Map.entry("apiKeyPrefix", "supk_"),
                 Map.entry("note", "备注"),
                 Map.entry("expectedVersion", 4L)));
-        sampleParams.put(supplierPrefix + "deleteMembersBySupplierId", Map.of("supplierId", "sup_m1_001"));
+        sampleParams.put(supplierPrefix + "deleteMember",
+                Map.of("supplierId", "sup_m1_001", "userId", "u_011"));
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, dataSource, sampleParams);

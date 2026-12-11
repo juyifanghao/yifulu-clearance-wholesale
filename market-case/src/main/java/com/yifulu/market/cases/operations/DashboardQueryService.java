@@ -7,11 +7,7 @@ import static com.yifulu.market.types.BusinessException.require;
 
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
-import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
-import com.yifulu.market.domain.catalog.model.valobj.ListingState;
-import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
-import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -27,21 +23,15 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
-import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
-import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -56,11 +46,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 平台和商家经营看板的只读聚合。 */
+/** 平台和商家经营看板的只读聚合（纯 CQRS 读投影路径，严禁静默回退全表内存扫描）。 */
 @Service
 @Transactional(readOnly = true)
 public class DashboardQueryService {
-    private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Set<String> DASHBOARD_SCOPES = Set.of("platform", "merchant");
     private static final Set<String> MERCHANT_CATALOG_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_INVENTORY_READ,
@@ -158,16 +147,16 @@ public class DashboardQueryService {
         if (!access.hasAnyAccess()) {
             return;
         }
-        var projectedTrade = context.tx().summarizeTradeDashboard(
+        var summary = context.tx().summarizeTradeDashboard(
                 context.merchantId(),
                 context.windowStart(),
                 context.now(),
                 access.needsOrderSummary(context.platform()),
                 access.needsMerchantPendingShipments(context.platform()),
-                access.finance());
-        long exceptionalOrders = projectedTrade.isPresent()
-                ? applyProjectedTradeMetrics(context, access, projectedTrade.get())
-                : applyFallbackTradeMetrics(context, access);
+                access.finance())
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.summarizeTradeDashboard projection is unavailable"));
+        long exceptionalOrders = applyProjectedTradeMetrics(context, access, summary);
         populatePlatformFinanceQueues(context, access, exceptionalOrders);
     }
 
@@ -210,72 +199,6 @@ public class DashboardQueryService {
             applyProjectedFinancialMetrics(context, summary);
         }
         return exceptionalOrders;
-    }
-
-    private static long applyFallbackTradeMetrics(DashboardContext context, TradePermissions access) {
-        boolean needAllOrders = access.needsOrderMetrics();
-        boolean needMerchantPendingShipments = access.needsMerchantPendingShipments(context.platform());
-        List<TradeOrder> orders = loadFallbackOrders(context, needAllOrders, needMerchantPendingShipments);
-        Map<String, Long> orderStateCounts = !needAllOrders && context.platform() && access.verify()
-                ? context.tx().countByState(TradeOrder.class, null)
-                : Map.of();
-        var result = context.result();
-        if (needAllOrders) {
-            result.put("ordersCreated",
-                    orders.stream().filter(order -> inWindow(order.createdAt(), context.windowStart(), context.now()))
-                            .count());
-            result.put("pendingPaymentOrders",
-                    orders.stream().filter(order -> order.stateEnum() == TradeOrderState.PENDING_PAYMENT).count());
-            if (!context.platform()) {
-                var orderStates = new TreeMap<String, Long>();
-                orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
-                result.put("ordersByState", orderStates);
-            }
-            context.definitions().put("ordersCreated", "窗口内创建的订单笔数");
-        }
-        long exceptionalOrders = 0L;
-        if (access.needsPlatformExceptionMetrics(context.platform())) {
-            long closingOrders = needAllOrders
-                    ? orders.stream().filter(order -> order.stateEnum() == TradeOrderState.CLOSING).count()
-                    : stateCount(orderStateCounts, TradeOrderState.CLOSING);
-            exceptionalOrders = needAllOrders
-                    ? orders.stream().filter(order -> order.stateEnum().isPaymentException()).count()
-                    : stateCount(orderStateCounts, TradeOrderState.PAYMENT_EXCEPTION);
-            result.put("closingOrders", closingOrders);
-            result.put("paymentExceptions", exceptionalOrders);
-        }
-        if (needMerchantPendingShipments) {
-            result.put("pendingShipments", countPendingShipments(orders));
-        }
-        if (access.finance()) {
-            var succeededRefunds = scanAll(
-                    context.tx(), RefundOrder.class, context.merchantId(), RefundOrderState.SUCCEEDED.name());
-            applyFallbackFinancialMetrics(context, orders, succeededRefunds);
-        }
-        return exceptionalOrders;
-    }
-
-    private static List<TradeOrder> loadFallbackOrders(
-            DashboardContext context,
-            boolean needAllOrders,
-            boolean needMerchantPendingShipments) {
-        if (needAllOrders) {
-            return scanAll(context.tx(), TradeOrder.class, context.merchantId(), null);
-        }
-        if (needMerchantPendingShipments) {
-            return scanAll(context.tx(), TradeOrder.class, context.merchantId(), TradeOrderState.ACTIVE.name());
-        }
-        return List.of();
-    }
-
-    private static long countPendingShipments(List<TradeOrder> orders) {
-        return orders.stream()
-                .filter(order -> order.stateEnum().isActive()
-                        && order.refundBudget().held() == 0
-                        && order.lines().stream()
-                                .anyMatch(line -> line.fulfillmentMode() == FulfillmentMode.COMPANY_WAREHOUSE
-                                        && order.shippableQuantity(line.lineId()) > 0))
-                .count();
     }
 
     private static void populatePlatformFinanceQueues(
@@ -365,31 +288,10 @@ public class DashboardQueryService {
         if (!clearance && !wholesale) {
             return;
         }
-        var projected = context.tx().summarizeCatalogDashboard(null, context.now());
-        if (projected.isPresent()) {
-            applyProjectedPlatformCatalogMetrics(context, projected.get(), clearance, wholesale);
-            return;
-        }
-        var lots = clearance ? scanAll(context.tx(), ClearanceLot.class, null, null) : List.<ClearanceLot>of();
-        var offers = wholesale ? scanAll(context.tx(), WholesaleOffer.class, null, null) : List.<WholesaleOffer>of();
-        long pendingClearance = lots.stream().filter(l -> l.reviewState() == ListingState.PENDING_REVIEW).count();
-        long suspendedClearance = lots.stream().filter(l -> l.reviewState() == ListingState.SUSPENDED).count();
-        long publishedClearance = lots.stream()
-                .filter(l -> l.isPublished() && !l.isExpired(context.now())).count();
-        long pendingWholesale = offers.stream().filter(o -> o.reviewState() == ListingState.PENDING_REVIEW).count();
-        long suspendedWholesale = offers.stream().filter(o -> o.reviewState() == ListingState.SUSPENDED).count();
-        long publishedWholesale = offers.stream().filter(WholesaleOffer::isPublished).count();
-        var result = context.result();
-        result.put("pendingListingReviews", Math.addExact(pendingClearance, pendingWholesale));
-        result.put("suspendedListings", Math.addExact(suspendedClearance, suspendedWholesale));
-        if (clearance) {
-            result.put("pendingClearanceReviews", pendingClearance);
-            result.put("publishedClearanceListings", publishedClearance);
-        }
-        if (wholesale) {
-            result.put("pendingWholesaleReviews", pendingWholesale);
-            result.put("publishedWholesaleListings", publishedWholesale);
-        }
+        var summary = context.tx().summarizeCatalogDashboard(null, context.now())
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.summarizeCatalogDashboard projection is unavailable"));
+        applyProjectedPlatformCatalogMetrics(context, summary, clearance, wholesale);
     }
 
     private static void applyProjectedPlatformCatalogMetrics(
@@ -431,7 +333,9 @@ public class DashboardQueryService {
         if (!catalogAccess && !inventoryAccess) {
             return;
         }
-        var summary = context.tx().summarizeCatalogDashboard(context.merchantId(), context.now()).orElse(null);
+        var summary = context.tx().summarizeCatalogDashboard(context.merchantId(), context.now())
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.summarizeCatalogDashboard projection is unavailable"));
         if (catalogAccess) {
             populateMerchantCatalogMetrics(context, summary);
         }
@@ -444,36 +348,21 @@ public class DashboardQueryService {
             DashboardContext context,
             ReadRepository.CatalogDashboardSummary summary) {
         var result = context.result();
-        if (summary != null) {
-            result.put(
-                    "publishedListings",
-                    Math.addExact(summary.publishedClearance(), summary.publishedWholesale()));
-            result.put(
-                    "pendingListings",
-                    Math.addExact(summary.pendingClearance(), summary.pendingWholesale()));
-            return;
-        }
-        var lots = scanAll(context.tx(), ClearanceLot.class, context.merchantId(), null);
-        var offers = scanAll(context.tx(), WholesaleOffer.class, context.merchantId(), null);
-        long published = lots.stream().filter(l -> l.isPublished() && !l.isExpired(context.now())).count()
-                + offers.stream().filter(WholesaleOffer::isPublished).count();
-        long pending = lots.stream().filter(l -> l.reviewState() == ListingState.PENDING_REVIEW).count()
-                + offers.stream().filter(o -> o.reviewState() == ListingState.PENDING_REVIEW).count();
-        result.put("publishedListings", published);
-        result.put("pendingListings", pending);
+        result.put(
+                "publishedListings",
+                Math.addExact(summary.publishedClearance(), summary.publishedWholesale()));
+        result.put(
+                "pendingListings",
+                Math.addExact(summary.pendingClearance(), summary.pendingWholesale()));
     }
 
     private static void populateMerchantInventoryMetrics(
             DashboardContext context,
             ReadRepository.CatalogDashboardSummary summary) {
-        if (summary != null && summary.lowStockItems() != null) {
-            context.result().put("lowStockItems", summary.lowStockItems());
-            return;
+        if (summary.lowStockItems() == null) {
+            throw new IllegalStateException("CatalogDashboardSummary.lowStockItems projection is unavailable");
         }
-        long lowStockItems = scanAll(context.tx(), InventoryItem.class, context.merchantId(), null).stream()
-                .filter(item -> item.available() <= 5)
-                .count();
-        context.result().put("lowStockItems", lowStockItems);
+        context.result().put("lowStockItems", summary.lowStockItems());
     }
 
     private static void populateMerchantQuoteAndAppointmentMetrics(DashboardContext context) {
@@ -482,11 +371,8 @@ public class DashboardQueryService {
         }
         var tx = context.tx();
         long pendingQuotes = tx.countActionablePendingQuotes(context.merchantId(), context.now())
-                .orElseGet(() -> {
-                    var requestedQuotes = scanAll(
-                            tx, Quotation.class, context.merchantId(), QuotationState.REQUESTED.name());
-                    return actionablePendingQuoteCount(tx, requestedQuotes, context.now());
-                });
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.countActionablePendingQuotes projection is unavailable"));
         var result = context.result();
         result.put("pendingQuotes", pendingQuotes);
         result.put(
@@ -671,23 +557,6 @@ public class DashboardQueryService {
         return counts.getOrDefault(state.name(), 0L);
     }
 
-    private static long actionablePendingQuoteCount(ReadRepository tx, List<Quotation> quotes, Instant now) {
-        if (quotes.isEmpty()) {
-            return 0L;
-        }
-        var lotIds = quotes.stream().map(Quotation::lotId).distinct().toList();
-        var lots = tx.findAll(ClearanceLot.class, lotIds);
-        return quotes.stream().filter(quote -> {
-            var lot = lots.get(quote.lotId());
-            return quote.validity(
-                    lot != null,
-                    lot != null ? lot.version() : -1L,
-                    lot != null ? lot.expiresAt() : null,
-                    lot != null && lot.isPublished(),
-                    now).actionable();
-        }).count();
-    }
-
     private static void applyProjectedFinancialMetrics(
             DashboardContext context,
             ReadRepository.TradeDashboardSummary summary) {
@@ -707,60 +576,6 @@ public class DashboardQueryService {
                         summary.confirmedPaymentCents(),
                         summary.netPaidCents(),
                         summary.refundedCents()));
-    }
-
-    private static void applyFallbackFinancialMetrics(
-            DashboardContext context,
-            List<TradeOrder> orders,
-            List<RefundOrder> refunds) {
-        var accepted = new HashMap<String, TradeOrder>();
-        for (var order : orders) {
-            if (order.isPaid()) {
-                accepted.put(order.id(), order);
-            }
-        }
-        long paidCount = 0;
-        long paidAmount = 0;
-        long confirmedAmount = 0;
-        var daily = new TreeMap<String, Map<String, Long>>();
-        for (var payment : scanAll(
-                context.tx(), PaymentOrder.class, context.merchantId(), PaymentOrderState.SUCCEEDED.name())) {
-            if (!inWindow(payment.paidAt(), context.windowStart(), context.now())) {
-                continue;
-            }
-            confirmedAmount = Math.addExact(confirmedAmount, payment.amountCents());
-            var order = accepted.get(payment.orderId());
-            if (order == null || !order.merchantId().equals(payment.merchantId())) {
-                continue;
-            }
-            paidCount++;
-            paidAmount = Math.addExact(paidAmount, payment.amountCents());
-            String day = payment.paidAt().atZone(REPORT_ZONE).toLocalDate().toString();
-            var totals = daily.computeIfAbsent(day, ignored -> new TreeMap<>());
-            totals.merge("paidOrders", 1L, Math::addExact);
-            totals.merge("paidGmvCents", payment.amountCents(), Math::addExact);
-        }
-        long refundedAmount = 0;
-        long netPaid = paidAmount;
-        for (var refund : refunds) {
-            if (!refund.isSucceeded()) {
-                continue;
-            }
-            Instant effectiveTime = refund.providerRefundedAt() != null
-                    ? refund.providerRefundedAt()
-                    : refund.confirmedAt();
-            if (!inWindow(effectiveTime, context.windowStart(), context.now())) {
-                continue;
-            }
-            refundedAmount = Math.addExact(refundedAmount, refund.amountCents());
-            var order = accepted.get(refund.orderId());
-            if (order != null && order.merchantId().equals(refund.merchantId())) {
-                netPaid = Math.subtractExact(netPaid, refund.amountCents());
-            }
-        }
-        putFinancialMetrics(
-                context,
-                new FinancialTotals(paidCount, paidAmount, daily, confirmedAmount, netPaid, refundedAmount));
     }
 
     private static void putFinancialMetrics(DashboardContext context, FinancialTotals totals) {

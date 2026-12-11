@@ -9,6 +9,7 @@ import com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapp
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.MixedBatchPolicyMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.StockReservationMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotAssetRow;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
@@ -491,7 +492,9 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("publishedAt", anchor.now());
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateLotOptimistic", updateParams);
-        params.put(prefix + "deleteAssetsByLotId", Map.of("lotId", anchor.lotId()));
+        params.put(prefix + "updateAsset", Map.of("item", new ClearanceLotAssetRow(
+                anchor.lotId(), anchor.merchantId(), 1, "AST-1", "AST-1", "更新清仓设备", 12, "台")));
+        params.put(prefix + "deleteAsset", Map.of("lotId", anchor.lotId(), "seqNo", 1));
     }
 
     private static void putMixedPolicyParams(Map<String, Object> params, SeedAnchor anchor) {

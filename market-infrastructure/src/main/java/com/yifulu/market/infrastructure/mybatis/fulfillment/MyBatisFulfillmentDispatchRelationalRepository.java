@@ -146,7 +146,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                             dispatch.state(),
                             createdAtUtc,
                             createdAtUtc);
-                    writeLines(mapper, dispatch, false);
+                    insertLines(mapper, dispatch);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, UNIQUE_ERRORS));
@@ -170,7 +170,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                             dispatch.state(),
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                    writeLines(mapper, dispatch, true);
+                    syncLinesDiff(mapper, dispatch);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(
@@ -303,15 +303,71 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         return List.copyOf(result);
     }
 
-    private static void writeLines(
-            FulfillmentDispatchMapper mapper, FulfillmentDispatch dispatch, boolean clearExisting) {
-        if (clearExisting) {
-            mapper.deleteLinesByDispatchId(dispatch.id());
+    private static void insertLines(FulfillmentDispatchMapper mapper, FulfillmentDispatch dispatch) {
+        for (FulfillmentDispatchLineRow row : toLineRows(dispatch)) {
+            mapper.insertDispatchLine(
+                    row.dispatchId(),
+                    row.lineId(),
+                    row.listingId(),
+                    row.title(),
+                    row.supplierSkuCode(),
+                    row.quantity(),
+                    row.supplierCostCents(),
+                    row.shippedQty(),
+                    row.refundedQty());
         }
+    }
+
+    private static void syncLinesDiff(FulfillmentDispatchMapper mapper, FulfillmentDispatch dispatch) {
+        List<FulfillmentDispatchLineRow> existingRows = mapper.selectLinesByDispatchId(dispatch.id());
+        Map<String, FulfillmentDispatchLineRow> existingByLine = new LinkedHashMap<>(existingRows.size());
+        for (FulfillmentDispatchLineRow row : existingRows) {
+            existingByLine.put(row.lineId(), row);
+        }
+        List<FulfillmentDispatchLineRow> desiredRows = toLineRows(dispatch);
+        Map<String, FulfillmentDispatchLineRow> desiredByLine = new LinkedHashMap<>(desiredRows.size());
+        for (FulfillmentDispatchLineRow row : desiredRows) {
+            desiredByLine.put(row.lineId(), row);
+        }
+        for (FulfillmentDispatchLineRow existing : existingRows) {
+            if (!desiredByLine.containsKey(existing.lineId())) {
+                mapper.deleteDispatchLine(dispatch.id(), existing.lineId());
+            }
+        }
+        for (FulfillmentDispatchLineRow desired : desiredRows) {
+            FulfillmentDispatchLineRow existing = existingByLine.get(desired.lineId());
+            if (existing == null) {
+                mapper.insertDispatchLine(
+                        desired.dispatchId(),
+                        desired.lineId(),
+                        desired.listingId(),
+                        desired.title(),
+                        desired.supplierSkuCode(),
+                        desired.quantity(),
+                        desired.supplierCostCents(),
+                        desired.shippedQty(),
+                        desired.refundedQty());
+            } else if (!existing.equals(desired)) {
+                mapper.updateDispatchLine(
+                        desired.dispatchId(),
+                        desired.lineId(),
+                        desired.listingId(),
+                        desired.title(),
+                        desired.supplierSkuCode(),
+                        desired.quantity(),
+                        desired.supplierCostCents(),
+                        desired.shippedQty(),
+                        desired.refundedQty());
+            }
+        }
+    }
+
+    private static List<FulfillmentDispatchLineRow> toLineRows(FulfillmentDispatch dispatch) {
+        var rows = new ArrayList<FulfillmentDispatchLineRow>(dispatch.lines().size());
         for (FulfillmentDispatch.DispatchLine line : dispatch.lines()) {
             int shippedQty = dispatch.shipped().getOrDefault(line.lineId(), 0);
             int refundedQty = dispatch.refunded().getOrDefault(line.lineId(), 0);
-            mapper.insertDispatchLine(
+            rows.add(new FulfillmentDispatchLineRow(
                     dispatch.id(),
                     line.lineId(),
                     line.listingId(),
@@ -320,8 +376,9 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
                     line.quantity(),
                     line.supplierCostCents(),
                     shippedQty,
-                    refundedQty);
+                    refundedQty));
         }
+        return rows;
     }
 
     public static FulfillmentDispatch toDomain(

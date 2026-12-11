@@ -13,7 +13,7 @@ import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineMappers;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserRoleStore;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
@@ -75,7 +75,7 @@ class MarketDefaultPortsConfig {
     @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(SqlSessionFactory.class)
     SqlSessionFactory sqlSessionFactory(DataSource dataSource) {
-        return RelationalEngineMappers.buildSpringSessionFactory(dataSource);
+        return MyBatisMapperRegistry.buildSpringSessionFactory(dataSource);
     }
 
     @Bean
@@ -108,7 +108,7 @@ class MarketDefaultPortsConfig {
             PlatformTransactionManager txManager = transactionManagerProvider.getIfAvailable(
                     () -> new DataSourceTransactionManager(managedDataSource));
             SqlSessionFactory sessionFactory = sessionFactoryProvider.getIfAvailable(
-                    () -> RelationalEngineMappers.buildSpringSessionFactory(managedDataSource));
+                    () -> MyBatisMapperRegistry.buildSpringSessionFactory(managedDataSource));
             SqlSessionTemplate sessionTemplate = sessionTemplateProvider.getIfAvailable(
                     () -> new SqlSessionTemplate(sessionFactory));
             RelationalEngineFactory.CryptoComponents crypto = cryptoProvider.getIfAvailable(

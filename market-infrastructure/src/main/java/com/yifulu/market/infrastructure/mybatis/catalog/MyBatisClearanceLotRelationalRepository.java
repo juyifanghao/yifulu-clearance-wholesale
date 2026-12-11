@@ -13,10 +13,14 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.ibatis.session.SqlSession;
 
 /** 清仓批次及物理资产子表关系型 MyBatis 仓储实现（图片已内聚为 {@code images_json}，审核发布状态已合并至主表）。 */
@@ -126,8 +130,7 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
             if (updated == 0) {
                 throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
             }
-            mapper.deleteAssetsByLotId(lot.id());
-            mapper.insertAssets(toAssetRows(lot.id(), lot.merchantId(), lot.assets()));
+            syncAssetsDiff(lot.id(), lot.merchantId(), lot.assets());
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -206,6 +209,64 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 lot.reviewReason(),
                 UtcDateTimeCodec.truncateToMillis(lot.publishedAt()),
                 lot.stockId());
+    }
+
+    private void syncAssetsDiff(String lotId, String merchantId, List<ClearanceLot.AssetLine> assets) {
+        List<ClearanceLotAssetRow> existingRows = mapper.selectAssetsByLotId(lotId);
+        Map<Integer, ClearanceLotAssetRow> existingBySeq = new LinkedHashMap<>(existingRows.size());
+        for (ClearanceLotAssetRow row : existingRows) {
+            existingBySeq.put(row.seqNo(), row);
+        }
+        List<ClearanceLotAssetRow> desiredRows = toAssetRows(lotId, merchantId, assets);
+        Map<Integer, ClearanceLotAssetRow> desiredBySeq = new LinkedHashMap<>(desiredRows.size());
+        for (ClearanceLotAssetRow row : desiredRows) {
+            desiredBySeq.put(row.seqNo(), row);
+        }
+
+        var toDeleteSeqs = new ArrayList<Integer>();
+        for (ClearanceLotAssetRow existing : existingRows) {
+            if (!desiredBySeq.containsKey(existing.seqNo())) {
+                toDeleteSeqs.add(existing.seqNo());
+            }
+        }
+
+        var changedSeqs = new ArrayList<Integer>();
+        var toInsert = new ArrayList<ClearanceLotAssetRow>();
+        Set<String> wantedChangedOrNewRefs = new HashSet<>();
+        for (ClearanceLotAssetRow desired : desiredRows) {
+            ClearanceLotAssetRow existing = existingBySeq.get(desired.seqNo());
+            if (existing == null) {
+                toInsert.add(desired);
+                wantedChangedOrNewRefs.add(desired.assetRefNorm());
+            } else if (!existing.equals(desired)) {
+                changedSeqs.add(desired.seqNo());
+                wantedChangedOrNewRefs.add(desired.assetRefNorm());
+            }
+        }
+
+        var toUpdate = new ArrayList<ClearanceLotAssetRow>();
+        for (Integer seqNo : changedSeqs) {
+            ClearanceLotAssetRow existing = existingBySeq.get(seqNo);
+            ClearanceLotAssetRow desired = desiredBySeq.get(seqNo);
+            // 若旧行的归一化资产编号被另一条变更/新增行占用（如删头前移或顺序互换），先删旧行再插入避免唯一索引冲突
+            if (!existing.assetRefNorm().equals(desired.assetRefNorm())
+                    && wantedChangedOrNewRefs.contains(existing.assetRefNorm())) {
+                toDeleteSeqs.add(seqNo);
+                toInsert.add(desired);
+            } else {
+                toUpdate.add(desired);
+            }
+        }
+
+        for (Integer seqNo : toDeleteSeqs) {
+            mapper.deleteAsset(lotId, seqNo);
+        }
+        for (ClearanceLotAssetRow row : toUpdate) {
+            mapper.updateAsset(row);
+        }
+        if (!toInsert.isEmpty()) {
+            mapper.insertAssets(toInsert);
+        }
     }
 
     private static List<ClearanceLotAssetRow> toAssetRows(

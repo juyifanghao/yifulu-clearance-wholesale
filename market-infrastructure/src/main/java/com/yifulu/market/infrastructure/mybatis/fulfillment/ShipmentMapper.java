@@ -496,10 +496,27 @@ public interface ShipmentMapper {
             @Param("previousTrackingNo") String previousTrackingNo,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 清理指定包裹的全部明细行（命中 PRIMARY）。 */
+    /** 按复合主键增量更新单条包裹商品明细行（命中 PRIMARY (shipment_id, line_id)）。 */
+    @Update("""
+            UPDATE shipment_line
+            SET quantity = #{quantity},
+                received_qty = #{receivedQty},
+                in_transit_refunded_qty = #{inTransitRefundedQty}
+            WHERE shipment_id = #{shipmentId}
+              AND line_id = #{lineId}
+            """)
+    int updateShipmentLine(
+            @Param("shipmentId") String shipmentId,
+            @Param("lineId") String lineId,
+            @Param("quantity") int quantity,
+            @Param("receivedQty") int receivedQty,
+            @Param("inTransitRefundedQty") int inTransitRefundedQty);
+
+    /** 按复合主键删除单条被移除的包裹商品明细行（命中 PRIMARY (shipment_id, line_id)）。 */
     @Delete("""
             DELETE FROM shipment_line
             WHERE shipment_id = #{shipmentId}
+              AND line_id = #{lineId}
             """)
-    int deleteLinesByShipmentId(@Param("shipmentId") String shipmentId);
+    int deleteShipmentLine(@Param("shipmentId") String shipmentId, @Param("lineId") String lineId);
 }

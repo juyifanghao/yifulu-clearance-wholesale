@@ -485,10 +485,35 @@ public interface FulfillmentDispatchMapper {
             @Param("state") String state,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 清理指定派单的全部明细行（命中 PRIMARY）。 */
+    /** 按复合主键增量更新单条代发派单明细行（命中 PRIMARY (dispatch_id, line_id)）。 */
+    @Update("""
+            UPDATE fulfillment_dispatch_line
+            SET listing_id = #{listingId},
+                title = #{title},
+                supplier_sku_code = #{supplierSkuCode},
+                quantity = #{quantity},
+                supplier_cost_cents = #{supplierCostCents},
+                shipped_qty = #{shippedQty},
+                refunded_qty = #{refundedQty}
+            WHERE dispatch_id = #{dispatchId}
+              AND line_id = #{lineId}
+            """)
+    int updateDispatchLine(
+            @Param("dispatchId") String dispatchId,
+            @Param("lineId") String lineId,
+            @Param("listingId") String listingId,
+            @Param("title") String title,
+            @Param("supplierSkuCode") String supplierSkuCode,
+            @Param("quantity") int quantity,
+            @Param("supplierCostCents") Long supplierCostCents,
+            @Param("shippedQty") int shippedQty,
+            @Param("refundedQty") int refundedQty);
+
+    /** 按复合主键删除单条被移除的代发派单明细行（命中 PRIMARY (dispatch_id, line_id)）。 */
     @Delete("""
             DELETE FROM fulfillment_dispatch_line
             WHERE dispatch_id = #{dispatchId}
+              AND line_id = #{lineId}
             """)
-    int deleteLinesByDispatchId(@Param("dispatchId") String dispatchId);
+    int deleteDispatchLine(@Param("dispatchId") String dispatchId, @Param("lineId") String lineId);
 }

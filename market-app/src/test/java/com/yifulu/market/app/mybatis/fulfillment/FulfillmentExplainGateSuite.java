@@ -179,7 +179,7 @@ public final class FulfillmentExplainGateSuite {
         registerInvoiceRequestParams(params, cursorTime, seedTaxId, seedDocSha);
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, dataSource, params);
-        assertEquals(105, report.statements().size(), "全部 105 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(108, report.statements().size(), "全部 108 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         assertCoreIndexes(report);
     }
@@ -216,7 +216,11 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "updateDispatchOptimistic", Map.of(
                 "id", "disp_exp_001", "merchantId", "mer_001", "receiver", "收货人", "phoneEnc", "e",
                 "address", "义乌商贸城", "state", FulfillmentDispatchState.SHIPPED.name(), "expectedVersion", 0L));
-        params.put(p + "deleteLinesByDispatchId", Map.of("dispatchId", "disp_exp_001"));
+        params.put(p + "updateDispatchLine", Map.of(
+                "dispatchId", "disp_exp_001", "lineId", "ln_1", "listingId", "lst_exp_1",
+                "title", "基数商品1", "supplierSkuCode", "SKU-1", "quantity", 5,
+                "supplierCostCents", 600L, "shippedQty", 2, "refundedQty", 0));
+        params.put(p + "deleteDispatchLine", Map.of("dispatchId", "disp_exp_001", "lineId", "ln_1"));
     }
 
     private static void registerShipmentParams(
@@ -281,7 +285,10 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("previousCarrier", ""),
                 Map.entry("previousTrackingNo", ""),
                 Map.entry("expectedVersion", 0L)));
-        params.put(p + "deleteLinesByShipmentId", Map.of("shipmentId", "ship_exp_001"));
+        params.put(p + "updateShipmentLine", Map.of(
+                "shipmentId", "ship_exp_001", "lineId", "ln_1",
+                "quantity", 5, "receivedQty", 2, "inTransitRefundedQty", 0));
+        params.put(p + "deleteShipmentLine", Map.of("shipmentId", "ship_exp_001", "lineId", "ln_1"));
     }
 
     private static void registerWechatSyncParams(Map<String, Object> params, LocalDateTime dueTime) {
@@ -353,7 +360,11 @@ public final class FulfillmentExplainGateSuite {
                 "state", AfterSalesState.APPROVED.name(),
                 "decisionReason", "ok", "returnCarrier", "SF", "returnTracking", "SF1",
                 "reviewDeadline", dueTime, "expectedVersion", 0L));
-        params.put(p + "deleteLinesByCaseId", Map.of("caseId", "as_exp_001"));
+        params.put(p + "updateLine", Map.of(
+                "caseId", "as_exp_001", "lineId", "ln_1", "quantity", 1, "amountCents", 1000L,
+                "unshippedQty", 1, "postReceiptQty", 0, "inTransitQty", 0,
+                "targetShipmentId", "", "settledUnshippedQty", 1));
+        params.put(p + "deleteLine", Map.of("caseId", "as_exp_001", "lineId", "ln_1"));
     }
 
     private static void registerInvoiceProfileParams(

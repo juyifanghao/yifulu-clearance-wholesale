@@ -582,6 +582,12 @@ class DashboardAndCartCharacterizationTest {
                             String m, Instant s, Instant e, boolean io, boolean ip, boolean ifi) {
                         return Optional.of(summary);
                     }
+                    public Optional<CatalogDashboardSummary> summarizeCatalogDashboard(String m, Instant a) {
+                        return tx.summarizeCatalogDashboard(m, a);
+                    }
+                    public Optional<Long> countActionablePendingQuotes(String m, Instant a) {
+                        return tx.countActionablePendingQuotes(m, a);
+                    }
                 }));
             }
         };
