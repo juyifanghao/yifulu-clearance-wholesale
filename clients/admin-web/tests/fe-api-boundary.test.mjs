@@ -36,9 +36,20 @@ test("preserves HTTP errors and invokes session callbacks only on 401 and 403 AC
     onUnauthorized: () => { expired++; },
     onAccountDisabled: () => { disabled++; },
   };
-  for (const status of [401, 403, 409, 500]) {
+  for (const status of [401, 403, 409]) {
     const response = Response.json({ code: "NEW_CODE", message: "server detail" }, { status });
     await assert.rejects(unwrapJsonResponse(response, buyer), { code: "NEW_CODE", status, message: "server detail" });
+  }
+  for (const surface of ["buyer", "merchant", "platform"]) {
+    const response500 = Response.json(
+      { code: "INTERNAL_ERROR", message: "DB connection refused at java.sql.SQLException" },
+      { status: 500 },
+    );
+    await assert.rejects(unwrapJsonResponse(response500, { ...buyer, surface }), {
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "服务暂时不可用，请稍后重试",
+    });
   }
   assert.equal(expired, 1);
   assert.equal(disabled, 0);
@@ -53,7 +64,7 @@ test("preserves HTTP errors and invokes session callbacks only on 401 and 403 AC
   assert.equal(disabled, 1);
   for (const body of ["<html>Bad gateway</html>", ""]) {
     await assert.rejects(unwrapJsonResponse(new Response(body, { status: 502 }), buyer), {
-      code: "", status: 502, message: "请求未能完成（状态 502）",
+      code: "", status: 502, message: "服务暂时不可用，请稍后重试",
     });
   }
 });
