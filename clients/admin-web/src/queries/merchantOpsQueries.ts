@@ -9,6 +9,7 @@ import {
   dispatchQuantity,
   resolveCarrierCode,
 } from "../constants/trackingSources";
+import { summarizeAfterSalesLines } from "../domain/afterSalesTimeline";
 import {
   formatShanghaiDate,
   formatShanghaiDateTime,
@@ -537,18 +538,17 @@ function mapEnrichedAfterSales(
   const freightCents = Number(raw?.allocation?.freightCents ?? 0);
   const totalRefundCents = goodsSum + freightCents;
   const orderLines = Array.isArray(order?.lines) ? order.lines : [];
-  const orderLinesSummary =
-    orderLines
-      .map((line) => {
-        const lineId = String(
-          line?.lineId ?? (isRecord(line) ? line.id : undefined) ?? "",
-        );
-        const requestedQty = quantities[lineId];
-        return requestedQty
-          ? `${String(line?.title ?? "商品")} × ${requestedQty}`
-          : `${String(line?.title ?? "商品")} × ${Number(line?.quantity ?? 1)}`;
-      })
-      .join("、") || "订单商品";
+  const orderLinesSummary = summarizeAfterSalesLines(
+    orderLines.map((line) => ({
+      lineId: String(
+        line?.lineId ?? (isRecord(line) ? line.id : undefined) ?? "",
+      ),
+      title: String(line?.title ?? "商品"),
+      quantity: Number(line?.quantity ?? 1),
+    })),
+    raw?.allocation?.quantities,
+    "订单商品",
+  );
   const ownerIdStr = String(raw?.ownerId ?? "");
   const fallbackBuyer = ownerIdStr
     ? `采购商 #${shortCode(ownerIdStr, 6)}`

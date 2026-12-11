@@ -17,6 +17,11 @@ import type {
   PlatformRefundItem,
   ToastMessage,
 } from "../../../types";
+import { shortId } from "../../../utils/format";
+import {
+  MAX_REFUND_REFERENCE_LENGTH,
+  validateRefundReference,
+} from "./refundActionRules";
 
 export interface RefundModalTarget {
   refund: PlatformRefundItem;
@@ -105,8 +110,13 @@ export function RefundConfirmAndCancelModals({
       executeRefundMutation.submit({ kind: "wechat", refundId: refund.id });
       return;
     }
-    if (!refundExternalRef.trim()) {
-      setModalError("请填写银行或渠道退款回执单号");
+    const checkedExternalRef = validateRefundReference(
+      refundExternalRef,
+      "请填写银行或渠道退款回执单号",
+      "退款回执流水号最多 160 个字符，请精简后重试",
+    );
+    if (!checkedExternalRef.ok) {
+      setModalError(checkedExternalRef.error);
       return;
     }
     let isoRefundedAt: string | null = null;
@@ -151,6 +161,10 @@ export function RefundConfirmAndCancelModals({
     const trimmedReason = cancelReasonInput.trim();
     if (!trimmedReason) {
       setModalError("请填写取消零出金退款单的核实原因");
+      return;
+    }
+    if (trimmedReason.length > 1000) {
+      setModalError("取消核实说明最多 1000 个字符，请精简后重试");
       return;
     }
     setModalError("");
@@ -310,8 +324,22 @@ export function RefundConfirmAndCancelModals({
                     <em className="not-italic text-status-danger">*</em>
                   </span>
                   <Input
+                    maxLength={MAX_REFUND_REFERENCE_LENGTH}
+                    showCount
                     value={refundExternalRef}
-                    onChange={(e) => setRefundExternalRef(e.target.value)}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text") ?? "";
+                      if (pasted.trim().length > MAX_REFUND_REFERENCE_LENGTH) {
+                        e.preventDefault();
+                        setModalError(
+                          "退款回执流水号最多 160 个字符，请精简后重试",
+                        );
+                      }
+                    }}
+                    onChange={(e) => {
+                      setRefundExternalRef(e.target.value);
+                      if (modalError) setModalError("");
+                    }}
                     placeholder="例如：REF_FACT_20261124_01"
                     aria-label="退款回执流水号"
                   />
@@ -363,7 +391,8 @@ export function RefundConfirmAndCancelModals({
             </div>
             {cancelModal && (
               <div className="text-dense font-normal text-ink-muted">
-                退款单：{cancelModal.id} · 订单：{cancelModal.orderId}
+                退款单：{shortId(cancelModal.id)} · 订单：
+                {shortId(cancelModal.orderId)}
               </div>
             )}
           </div>
@@ -406,8 +435,12 @@ export function RefundConfirmAndCancelModals({
               </span>
               <Input.TextArea
                 rows={2}
+                maxLength={1000}
                 value={cancelReasonInput}
-                onChange={(e) => setCancelReasonInput(e.target.value)}
+                onChange={(e) => {
+                  setCancelReasonInput(e.target.value);
+                  if (modalError) setModalError("");
+                }}
                 placeholder="填写核实零出金及买卖双方协商取消原因"
                 aria-label="取消核实说明"
               />

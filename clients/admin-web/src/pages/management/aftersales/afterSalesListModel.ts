@@ -1,4 +1,6 @@
+import { normalizeAfterSalesSearchQuery } from "../../../domain/afterSalesTimeline";
 import type { AfterSalesItem } from "../../../types";
+import { shortCode } from "../../../utils/format";
 
 export function summarizeAfterSalesItems(items: AfterSalesItem[]) {
   return {
@@ -6,7 +8,11 @@ export function summarizeAfterSalesItems(items: AfterSalesItem[]) {
     disputed: items.filter((item) => item.status === "平台介入").length,
     inProgress: items.filter((item) => item.status === "处理中").length,
     resolved: items.filter((item) => item.status === "已处理").length,
-    totalAmount: items.reduce((sum, item) => sum + (item.amount ?? 0), 0),
+    totalAmount: items.reduce(
+      (sum, item) =>
+        item.rawState === "CLOSED" ? sum : sum + (item.amount ?? 0),
+      0,
+    ),
   };
 }
 
@@ -16,7 +22,7 @@ export function filterAfterSalesItems(
   typeFilter: string,
   query: string,
 ): AfterSalesItem[] {
-  const trimmed = query.trim().toLowerCase();
+  const trimmed = normalizeAfterSalesSearchQuery(query);
   return items.filter((item) => {
     if (tab !== "全部" && item.status !== tab) return false;
     if (
@@ -29,7 +35,7 @@ export function filterAfterSalesItems(
     }
     if (trimmed) {
       const hay =
-        `${item.id}${item.order}${item.buyer}${item.item}${item.reason}`.toLowerCase();
+        `${item.id} ${shortCode(item.id)} ${item.order} ${shortCode(item.order)} ${item.buyer} ${item.item} ${item.reason}`.toLowerCase();
       if (!hay.includes(trimmed)) return false;
     }
     return true;

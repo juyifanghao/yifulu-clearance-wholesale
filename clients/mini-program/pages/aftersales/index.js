@@ -134,33 +134,47 @@ Page({
   stepRowQty(e) {
     const id = e.currentTarget.dataset.id;
     const delta = Number(e.currentTarget.dataset.delta || 0);
+    const nextRows = this.data.rows.map((r) => {
+      if (r.id !== id) return r;
+      const cap = r.currentMax !== undefined ? r.currentMax : r.maximum;
+      const next = Math.max(0, Math.min(cap, Number(r.quantity || 0) + delta));
+      return Object.assign({}, r, {
+        quantity: next,
+        canMinus: next > 0,
+        canPlus: next < cap,
+      });
+    });
+    const nextCanRefundFreight = afterSalesView.computeCanRefundFreight(
+      this.data.order,
+      nextRows,
+    );
     this.setData({
-      rows: this.data.rows.map((r) => {
-        if (r.id !== id) return r;
-        const cap = r.currentMax !== undefined ? r.currentMax : r.maximum;
-        const next = Math.max(0, Math.min(cap, Number(r.quantity || 0) + delta));
-        return Object.assign({}, r, {
-          quantity: next,
-          canMinus: next > 0,
-          canPlus: next < cap,
-        });
-      }),
+      rows: nextRows,
+      canRefundFreight: nextCanRefundFreight,
+      includeFreight: nextCanRefundFreight ? this.data.includeFreight : false,
     });
   },
   qty(e) {
     const id = e.currentTarget.dataset.id;
     const raw = Math.max(0, Math.floor(Number(e.detail.value) || 0));
+    const nextRows = this.data.rows.map((x) => {
+      if (x.id !== id) return x;
+      const cap = x.currentMax !== undefined ? x.currentMax : x.maximum;
+      const clamped = cap !== undefined ? Math.min(cap, raw) : raw;
+      return Object.assign({}, x, {
+        quantity: clamped,
+        canMinus: clamped > 0,
+        canPlus: cap !== undefined ? clamped < cap : true,
+      });
+    });
+    const nextCanRefundFreight = afterSalesView.computeCanRefundFreight(
+      this.data.order,
+      nextRows,
+    );
     this.setData({
-      rows: this.data.rows.map((x) => {
-        if (x.id !== id) return x;
-        const cap = x.currentMax !== undefined ? x.currentMax : x.maximum;
-        const clamped = cap !== undefined ? Math.min(cap, raw) : raw;
-        return Object.assign({}, x, {
-          quantity: clamped,
-          canMinus: clamped > 0,
-          canPlus: cap !== undefined ? clamped < cap : true,
-        });
-      }),
+      rows: nextRows,
+      canRefundFreight: nextCanRefundFreight,
+      includeFreight: nextCanRefundFreight ? this.data.includeFreight : false,
     });
   },
   pickType(e) {
@@ -176,15 +190,22 @@ Page({
       this.data.refundTargets,
       this.data.refundTargetIndex,
     );
+    const nextRows = afterSalesView.decorateRowsForTarget(
+      this.data.rows,
+      next,
+      next === "RETURN_REFUND" ? "" : targetValue,
+      this.data.pools,
+      this.data.shipmentsById,
+    );
+    const nextCanRefundFreight = afterSalesView.computeCanRefundFreight(
+      this.data.order,
+      nextRows,
+    );
     this.setData({
       type: next,
-      rows: afterSalesView.decorateRowsForTarget(
-        this.data.rows,
-        next,
-        next === "RETURN_REFUND" ? "" : targetValue,
-        this.data.pools,
-        this.data.shipmentsById,
-      ),
+      rows: nextRows,
+      canRefundFreight: nextCanRefundFreight,
+      includeFreight: nextCanRefundFreight ? this.data.includeFreight : false,
       error: "",
       errorRef: "",
     });
@@ -194,7 +215,9 @@ Page({
     if (next) this.pickType({ currentTarget: { dataset: { type: next } } });
   },
   freight(e) {
-    this.setData({ includeFreight: Boolean(e.detail.value) });
+    this.setData({
+      includeFreight: Boolean(this.data.canRefundFreight && e.detail.value),
+    });
   },
   pickRefundTarget(e) {
     const idx = Number(e.detail.value);
@@ -202,15 +225,22 @@ Page({
       this.data.refundTargets,
       idx,
     );
+    const nextRows = afterSalesView.decorateRowsForTarget(
+      this.data.rows,
+      this.data.type,
+      targetValue,
+      this.data.pools,
+      this.data.shipmentsById,
+    );
+    const nextCanRefundFreight = afterSalesView.computeCanRefundFreight(
+      this.data.order,
+      nextRows,
+    );
     this.setData({
       refundTargetIndex: idx,
-      rows: afterSalesView.decorateRowsForTarget(
-        this.data.rows,
-        this.data.type,
-        targetValue,
-        this.data.pools,
-        this.data.shipmentsById,
-      ),
+      rows: nextRows,
+      canRefundFreight: nextCanRefundFreight,
+      includeFreight: nextCanRefundFreight ? this.data.includeFreight : false,
       error: "",
       errorRef: "",
     });
@@ -306,14 +336,19 @@ Page({
     );
   },
   dispute() {
-    if (!String(this.data.reason || "").trim()) {
+    const trimmedReason = String(this.data.reason || "").trim();
+    if (!trimmedReason) {
       this.setData({ error: "请填写争议说明", errorRef: "" });
+      return Promise.resolve();
+    }
+    if (trimmedReason.length > 1000) {
+      this.setData({ error: "争议说明最多 1000 个字符", errorRef: "" });
       return Promise.resolve();
     }
     return this.runAndReload(async () => {
       await api.command("aftersales.dispute", {
         afterSalesId: this.data.id,
-        reason: String(this.data.reason).trim(),
+        reason: trimmedReason,
       });
       this.setData({ reason: "" });
     });
@@ -334,19 +369,29 @@ Page({
     });
   },
   sendBack() {
-    if (!String(this.data.carrier || "").trim()) {
+    const carrier = String(this.data.carrier || "").trim();
+    const trackingNo = String(this.data.trackingNo || "").trim();
+    if (!carrier) {
       this.setData({ error: "请填写快递公司", errorRef: "" });
       return Promise.resolve();
     }
-    if (!String(this.data.trackingNo || "").trim()) {
+    if (carrier.length > 80) {
+      this.setData({ error: "快递公司名称最多 80 个字符", errorRef: "" });
+      return Promise.resolve();
+    }
+    if (!trackingNo) {
       this.setData({ error: "请填写退货运单号", errorRef: "" });
+      return Promise.resolve();
+    }
+    if (trackingNo.length > 100) {
+      this.setData({ error: "退货运单号最多 100 个字符", errorRef: "" });
       return Promise.resolve();
     }
     return this.runAndReload(async () => {
       await api.command("aftersales.return", {
         afterSalesId: this.data.id,
-        carrier: String(this.data.carrier).trim(),
-        trackingNo: String(this.data.trackingNo).trim(),
+        carrier,
+        trackingNo,
       });
     });
   },

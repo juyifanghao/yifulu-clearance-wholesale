@@ -5,7 +5,10 @@ import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
 import { CopyId } from "../../../components/primitives";
 import { AFTERSALES_RAW_LABEL } from "../../../constants/domainLabels";
 import { hasAnyPermission, type AccessContext } from "../../../domain/accessControl";
-import { resolveAfterSalesTimelineLabel } from "../../../domain/afterSalesTimeline";
+import {
+  formatAfterSalesTimelineNote,
+  resolveAfterSalesTimelineLabel,
+} from "../../../domain/afterSalesTimeline";
 import {
   useRequestAfterSalesRefundMutation,
   useReviewAfterSalesMutation,
@@ -107,8 +110,13 @@ export function AfterSalesDetailDrawer({
   const submitPlatformArbitration = (event: FormEvent) => {
     event.preventDefault();
     if (!activeCase) return;
-    if (!decisionReason.trim()) {
+    const trimmedReason = decisionReason.trim();
+    if (!trimmedReason) {
       setCaseError("请填写平台裁决意见");
+      return;
+    }
+    if (trimmedReason.length > 1000) {
+      setCaseError("平台裁决意见最多 1000 个字符，请精简后再提交");
       return;
     }
     setCaseError("");
@@ -119,7 +127,7 @@ export function AfterSalesDetailDrawer({
         decisionApprove && decidingReturnedGoods
           ? returnDisposition
           : undefined,
-      reason: decisionReason.trim(),
+      reason: trimmedReason,
     });
   };
 
@@ -213,7 +221,7 @@ export function AfterSalesDetailDrawer({
             </div>
           )}
 
-          {isPlatform && activeCase.rawState === "DISPUTED" && (
+          {isPlatform && activeCase.rawState === "DISPUTED" && canDecide && (
             <AfterSalesArbitrationForm
               isSelfArbitration={isSelfArbitration(activeCase)}
               canDecide={canDecide}
@@ -225,10 +233,22 @@ export function AfterSalesDetailDrawer({
               onSelectApprove={(approve) => {
                 setDecisionApprove(approve);
                 setDecisionReason("");
+                if (caseError) setCaseError("");
               }}
               onReturnDispositionChange={setReturnDisposition}
-              onReasonChange={setDecisionReason}
+              onReasonChange={(next) => {
+                setDecisionReason(next);
+                if (caseError) setCaseError("");
+              }}
               onSubmit={submitPlatformArbitration}
+            />
+          )}
+
+          {isPlatform && activeCase.rawState === "DISPUTED" && !canDecide && (
+            <Alert
+              type="info"
+              showIcon
+              title="该工单处于平台争议仲裁中，需由具备「售后争议平台裁决」权限的客服处理。"
             />
           )}
 
@@ -315,7 +335,10 @@ export function AfterSalesDetailDrawer({
                         </div>
                         {entry.note && (
                           <div className="text-console text-ink-secondary">
-                            {entry.note}
+                            {formatAfterSalesTimelineNote(
+                              entry.note,
+                              entry.action,
+                            )}
                           </div>
                         )}
                         <div className="text-caption text-ink-muted">

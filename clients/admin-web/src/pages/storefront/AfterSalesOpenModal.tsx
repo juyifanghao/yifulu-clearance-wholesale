@@ -2,6 +2,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -56,6 +57,7 @@ export function AfterSalesOpenModal({
   );
   const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const uploadedEvidenceRef = useRef<WeakMap<File, string>>(new WeakMap());
 
   const {
     pools,
@@ -94,8 +96,21 @@ export function AfterSalesOpenModal({
   useEffect(() => {
     if (!order) return;
     setModalError("");
+    uploadedEvidenceRef.current = new WeakMap();
     dispatchDraft({ type: "RESET_ORDER", order });
   }, [order]);
+
+  useEffect(() => {
+    if (!submitting) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [submitting]);
 
   const poolSummary = useMemo(
     () => summarizeOrderAfterSalesPools(pools),
@@ -178,8 +193,13 @@ export function AfterSalesOpenModal({
     });
   };
 
+  const safeClose = () => {
+    if (!submitting) onClose();
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     if (poolsLoading) {
       setModalError("正在核对各来源池可退上限，请稍候");
       return;
@@ -188,8 +208,13 @@ export function AfterSalesOpenModal({
       setModalError(poolsError || "尚未获取到最新可退上限，请先重新核对");
       return;
     }
-    if (!draft.afReason.trim()) {
+    const trimmedReason = draft.afReason.trim();
+    if (!trimmedReason) {
       setModalError("请简要填写申请退款或售后的具体原因");
+      return;
+    }
+    if (trimmedReason.length > 1000) {
+      setModalError("售后原因说明最多 1000 个字符，请精简后再提交");
       return;
     }
     if (draft.afFiles.length === 0) {
@@ -212,12 +237,18 @@ export function AfterSalesOpenModal({
     setSubmitting(true);
     setModalError("");
     try {
-      const uploaded = await Promise.all(
-        draft.afFiles.slice(0, 8).map((file) =>
-          storefrontApi.uploadBuyerEvidence(file, "AFTERSALES"),
-        ),
+      const evidenceIds = await Promise.all(
+        draft.afFiles.slice(0, 8).map(async (file) => {
+          const cachedId = uploadedEvidenceRef.current.get(file);
+          if (cachedId) return cachedId;
+          const uploaded = await storefrontApi.uploadBuyerEvidence(
+            file,
+            "AFTERSALES",
+          );
+          uploadedEvidenceRef.current.set(file, uploaded.id);
+          return uploaded.id;
+        }),
       );
-      const evidenceIds = uploaded.map((u) => u.id);
       await storefrontApi.openAfterSales({
         orderId: order.id,
         type: draft.afType,
@@ -229,7 +260,7 @@ export function AfterSalesOpenModal({
           : {}),
         quantities: validated.quantities,
         includeFreight: Boolean(canIncludeFreight && draft.afIncludeFreight),
-        reason: draft.afReason.trim(),
+        reason: trimmedReason,
         evidenceIds,
       });
       onNotify("售后申请已提交，等待卖家处理", "success");
@@ -246,7 +277,7 @@ export function AfterSalesOpenModal({
   return (
     <StorefrontDialog
       open
-      onClose={onClose}
+      onClose={safeClose}
       ariaLabel="申请售后服务"
       title={`申请售后服务（订单 ${shortDocNo(order.id)}）`}
       closeLabel="关闭售后窗口"
@@ -254,6 +285,7 @@ export function AfterSalesOpenModal({
       disableDismiss={submitting}
     >
       <form
+        noValidate
         className="space-y-4 overflow-y-auto p-5"
         onSubmit={(e) => void handleSubmit(e)}
       >
@@ -277,9 +309,10 @@ export function AfterSalesOpenModal({
           onSwitchType={switchAfType}
           onSwitchTarget={switchRefundTarget}
           onReloadPools={reloadPools}
-          onLineQtyChange={(lineId, value) =>
-            dispatchDraft({ type: "SET_LINE_QTY", lineId, value })
-          }
+          onLineQtyChange={(lineId, value) => {
+            if (modalError) setModalError("");
+            dispatchDraft({ type: "SET_LINE_QTY", lineId, value });
+          }}
           onIncludeFreightChange={(value) =>
             dispatchDraft({ type: "SET_INCLUDE_FREIGHT", value })
           }
@@ -291,12 +324,14 @@ export function AfterSalesOpenModal({
           </span>
           <textarea
             rows={2}
+            maxLength={1000}
             value={draft.afReason}
-            onChange={(e) =>
-              dispatchDraft({ type: "SET_REASON", value: e.target.value })
-            }
+            onChange={(e) => {
+              if (modalError) setModalError("");
+              dispatchDraft({ type: "SET_REASON", value: e.target.value });
+            }}
             className={SF_TEXTAREA}
-            placeholder="请说明商品问题或退款协商情况，便于卖家快速处理"
+            placeholder="请说明商品问题或退款协商情况，便于卖家快速处理（最多 1000 字）"
             required
           />
         </label>
@@ -322,7 +357,7 @@ export function AfterSalesOpenModal({
             type="button"
             className={SF_BTN_GHOST}
             disabled={submitting}
-            onClick={onClose}
+            onClick={safeClose}
           >
             取消
           </button>

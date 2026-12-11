@@ -97,6 +97,7 @@ export function AfterSalesActionForms({
           >
             <Input.TextArea
               rows={3}
+              maxLength={1000}
               value={reviewNote}
               onChange={(e) => {
                 onClearError();
@@ -170,7 +171,10 @@ export function AfterSalesActionForms({
                 key={preset}
                 color={inspectNote === preset ? "orange" : "default"}
                 className="m-0 cursor-pointer select-none"
-                onClick={() => onInspectNoteChange(preset)}
+                onClick={() => {
+                  onClearError();
+                  onInspectNoteChange(preset);
+                }}
               >
                 {preset}
               </Tag>
@@ -180,8 +184,12 @@ export function AfterSalesActionForms({
           <Form.Item label="实物验收记录" required className="mb-0">
             <Input.TextArea
               rows={2}
+              maxLength={1000}
               value={inspectNote}
-              onChange={(e) => onInspectNoteChange(e.target.value)}
+              onChange={(e) => {
+                onClearError();
+                onInspectNoteChange(e.target.value);
+              }}
               placeholder="记录退回商品数量、外观与包装完好情况"
               aria-label="退货验货记录"
             />

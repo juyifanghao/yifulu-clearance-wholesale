@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { Image as ImageIcon } from "lucide-react";
 import { QueryErrorBanner } from "../../../components/ui/LayoutPrimitives";
+import { formatAfterSalesTimelineNote } from "../../../domain/afterSalesTimeline";
+import { api } from "../../../services/api";
 import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
   SF_ALERT_ERROR,
@@ -8,6 +11,7 @@ import {
   SF_BTN_PRIMARY_SM,
   SF_INPUT,
   SF_STATE_BOX,
+  StorefrontDialog,
 } from "../StorefrontPrimitives";
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
@@ -19,9 +23,98 @@ import {
   formatDateTime,
   shortDocNo,
 } from "../storefrontFormat";
+import { buildBuyerHash } from "../storefrontRouting";
 import type { BuyerAfterSales, ShopDetail } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { allocationYuan, storefrontToneBadgeClass } from "./buyerCenterModels";
+
+interface ReturnDraft {
+  carrier: string;
+  tracking: string;
+}
+
+const DEFAULT_RETURN_DRAFT: ReturnDraft = {
+  carrier: "顺丰速运",
+  tracking: "",
+};
+
+function BuyerAfterSalesEvidenceStrip({
+  evidenceIds,
+  onPreview,
+}: {
+  evidenceIds: readonly string[];
+  onPreview: (url: string, label: string) => void;
+}) {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (evidenceIds.length === 0) return;
+    let cancelled = false;
+    for (const evId of evidenceIds) {
+      if (!evId) continue;
+      const cached = api.getCachedEvidenceUrl(evId);
+      if (cached) {
+        setUrls((prev) => (prev[evId] ? prev : { ...prev, [evId]: cached }));
+        continue;
+      }
+      void api
+        .fetchEvidenceObjectUrl(evId)
+        .then((url) => {
+          if (cancelled) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          api.cacheEvidenceUrl(evId, url);
+          setUrls((prev) => ({ ...prev, [evId]: url }));
+        })
+        .catch(() => {
+          // 静默降级为占位标签，不阻断售后卡片展示
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [evidenceIds]);
+
+  if (evidenceIds.length === 0) return null;
+
+  return (
+    <div className="space-y-1.5 pt-1">
+      <div className="text-caption font-semibold text-ink-muted">
+        已上传举证照片（{evidenceIds.length} 张）
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {evidenceIds.map((evId, idx) => {
+          const src = urls[evId];
+          const label = `售后举证图 ${idx + 1}`;
+          return (
+            <button
+              key={evId}
+              type="button"
+              disabled={!src}
+              onClick={() => src && onPreview(src, label)}
+              className="group relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle transition-colors hover:border-brand-storefront disabled:cursor-default"
+              aria-label={`查看${label}`}
+            >
+              {src ? (
+                <img
+                  src={src}
+                  alt={label}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="flex flex-col items-center gap-0.5 text-2xs text-ink-muted">
+                  <ImageIcon size={14} />
+                  <span>图 {idx + 1}</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function BuyerAfterSalesTab({
   actionGateRef,
@@ -29,6 +122,7 @@ export function BuyerAfterSalesTab({
   shopsById,
   afterSalesError,
   onReload,
+  onOpenOrder,
   onNotify,
 }: {
   actionGateRef: MutableRefObject<KeyedActionGate>;
@@ -36,14 +130,27 @@ export function BuyerAfterSalesTab({
   shopsById: Record<string, ShopDetail>;
   afterSalesError: QueryErrorInfo | null;
   onReload: () => Promise<void>;
+  onOpenOrder?: (orderId: string) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const [returnTargetId, setReturnTargetId] = useState("");
-  const [returnCarrier, setReturnCarrier] = useState("顺丰速运");
-  const [returnTracking, setReturnTracking] = useState("");
-  const [returnFormError, setReturnFormError] = useState("");
+  const [returnDrafts, setReturnDrafts] = useState<Record<string, ReturnDraft>>(
+    {},
+  );
+  const [returnFormErrors, setReturnFormErrors] = useState<
+    Record<string, string>
+  >({});
   const [disputeTargetId, setDisputeTargetId] = useState("");
-  const [disputeReason, setDisputeReason] = useState("");
+  const [disputeDrafts, setDisputeDrafts] = useState<Record<string, string>>(
+    {},
+  );
+  const [disputeFormErrors, setDisputeFormErrors] = useState<
+    Record<string, string>
+  >({});
+  const [previewEvidence, setPreviewEvidence] = useState<{
+    url: string;
+    label: string;
+  } | null>(null);
   const [actionBusyId, setActionBusyId] = useState("");
   const tabMountedRef = useRef(true);
 
@@ -53,6 +160,36 @@ export function BuyerAfterSalesTab({
       tabMountedRef.current = false;
     };
   }, []);
+
+  const getReturnDraft = (afId: string): ReturnDraft =>
+    returnDrafts[afId] ?? DEFAULT_RETURN_DRAFT;
+
+  const updateReturnDraft = (afId: string, patch: Partial<ReturnDraft>) => {
+    setReturnDrafts((prev) => ({
+      ...prev,
+      [afId]: { ...(prev[afId] ?? DEFAULT_RETURN_DRAFT), ...patch },
+    }));
+    setReturnFormErrors((prev) =>
+      prev[afId] ? { ...prev, [afId]: "" } : prev,
+    );
+  };
+
+  const updateDisputeDraft = (afId: string, value: string) => {
+    setDisputeDrafts((prev) => ({ ...prev, [afId]: value }));
+    setDisputeFormErrors((prev) =>
+      prev[afId] ? { ...prev, [afId]: "" } : prev,
+    );
+  };
+
+  const jumpToOrder = (orderId: string) => {
+    if (onOpenOrder) {
+      onOpenOrder(orderId);
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.location.hash = buildBuyerHash("orders");
+    }
+  };
 
   const runLocked = (
     lockKey: string,
@@ -80,26 +217,63 @@ export function BuyerAfterSalesTab({
 
   const handleReturnAfterSales = (afId: string) =>
     runLocked(`aftersales:${afId}`, afId, async (epoch) => {
-      setReturnFormError("");
+      const draft = getReturnDraft(afId);
+      const carrier = draft.carrier.trim();
+      const tracking = draft.tracking.trim();
+      if (!carrier) {
+        setReturnFormErrors((prev) => ({
+          ...prev,
+          [afId]: "请填写退货快递公司",
+        }));
+        return;
+      }
+      if (carrier.length > 80) {
+        setReturnFormErrors((prev) => ({
+          ...prev,
+          [afId]: "快递公司名称最多 80 个字符",
+        }));
+        return;
+      }
+      if (!tracking) {
+        setReturnFormErrors((prev) => ({
+          ...prev,
+          [afId]: "请填写退货运单号",
+        }));
+        return;
+      }
+      if (tracking.length > 100) {
+        setReturnFormErrors((prev) => ({
+          ...prev,
+          [afId]: "退货运单号最多 100 个字符",
+        }));
+        return;
+      }
+
+      setReturnFormErrors((prev) => ({ ...prev, [afId]: "" }));
       try {
-        await storefrontApi.returnAfterSales(
-          afId,
-          returnCarrier.trim(),
-          returnTracking.trim(),
-        );
+        await storefrontApi.returnAfterSales(afId, carrier, tracking);
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("退货物流单号已提交", "success");
         if (tabMountedRef.current) {
           setReturnTargetId("");
-          setReturnTracking("");
-          setReturnFormError("");
+          setReturnDrafts((prev) => {
+            const next = { ...prev };
+            delete next[afId];
+            return next;
+          });
+          setReturnFormErrors((prev) => {
+            const next = { ...prev };
+            delete next[afId];
+            return next;
+          });
         }
         await onReload();
       } catch (cause) {
         if (!actionGateRef.current.isCurrent(epoch)) return;
         const message = translateStorefrontError(cause);
-        if (tabMountedRef.current) setReturnFormError(message);
-        onNotify(message, "warning");
+        if (tabMountedRef.current) {
+          setReturnFormErrors((prev) => ({ ...prev, [afId]: message }));
+        }
         const code = (cause as { code?: string })?.code;
         if (
           code === "RETURN_SHIPMENT_WINDOW_EXPIRED" ||
@@ -112,18 +286,46 @@ export function BuyerAfterSalesTab({
 
   const handleDisputeAfterSales = (afId: string) =>
     runLocked(`aftersales:${afId}`, afId, async (epoch) => {
+      const reason = (disputeDrafts[afId] ?? "").trim();
+      if (!reason) {
+        setDisputeFormErrors((prev) => ({
+          ...prev,
+          [afId]: "请填写补充申诉说明",
+        }));
+        return;
+      }
+      if (reason.length > 1000) {
+        setDisputeFormErrors((prev) => ({
+          ...prev,
+          [afId]: "补充申诉说明最多 1000 个字符",
+        }));
+        return;
+      }
+
+      setDisputeFormErrors((prev) => ({ ...prev, [afId]: "" }));
       try {
-        await storefrontApi.disputeAfterSales(afId, disputeReason.trim());
+        await storefrontApi.disputeAfterSales(afId, reason);
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("已提交平台客服仲裁", "success");
         if (tabMountedRef.current) {
           setDisputeTargetId("");
-          setDisputeReason("");
+          setDisputeDrafts((prev) => {
+            const next = { ...prev };
+            delete next[afId];
+            return next;
+          });
+          setDisputeFormErrors((prev) => {
+            const next = { ...prev };
+            delete next[afId];
+            return next;
+          });
         }
         await onReload();
       } catch (cause) {
-        if (actionGateRef.current.isCurrent(epoch)) {
-          onNotify(translateStorefrontError(cause), "warning");
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        const message = translateStorefrontError(cause);
+        if (tabMountedRef.current) {
+          setDisputeFormErrors((prev) => ({ ...prev, [afId]: message }));
         }
       }
     });
@@ -164,6 +366,10 @@ export function BuyerAfterSalesTab({
               af.state,
               af.timeline,
             );
+            const returnDraft = getReturnDraft(af.id);
+            const returnError = returnFormErrors[af.id] ?? "";
+            const disputeDraft = disputeDrafts[af.id] ?? "";
+            const disputeError = disputeFormErrors[af.id] ?? "";
 
             return (
               <article
@@ -176,8 +382,14 @@ export function BuyerAfterSalesTab({
                       {shop?.shopName ?? "交易店铺"}
                     </b>
                     <span className="font-mono text-caption text-ink-muted">
-                      售后单 {shortDocNo(af.id)} · 关联订单{" "}
-                      {shortDocNo(af.orderId)}
+                      售后单 {shortDocNo(af.id)} ·{" "}
+                      <button
+                        type="button"
+                        onClick={() => jumpToOrder(af.orderId)}
+                        className="font-mono text-caption font-semibold text-brand-storefront underline-offset-2 hover:underline"
+                      >
+                        关联订单 {shortDocNo(af.orderId)} ›
+                      </button>
                     </span>
                   </div>
                   <span className={storefrontToneBadgeClass(st.tone)}>
@@ -211,11 +423,28 @@ export function BuyerAfterSalesTab({
                         {formatDateTime(returnDeadlineIso)}
                       </p>
                     )}
+                    {af.state === "REJECTED" && af.reviewDeadline && (
+                      <p>
+                        <b className="text-ink-storefront">
+                          平台介入申诉截止：
+                        </b>
+                        {formatDateTime(af.reviewDeadline)}
+                        （驳回后 7 天内可申请平台客服介入）
+                      </p>
+                    )}
                     {af.decisionReason && (
                       <p className="rounded-lg border border-brand-storefront-border bg-brand-storefront-soft px-3 py-1.5 text-dense">
                         <b className="text-ink-storefront">审核说明：</b>
                         {af.decisionReason}
                       </p>
+                    )}
+                    {af.evidenceIds && af.evidenceIds.length > 0 && (
+                      <BuyerAfterSalesEvidenceStrip
+                        evidenceIds={af.evidenceIds}
+                        onPreview={(url, label) =>
+                          setPreviewEvidence({ url, label })
+                        }
+                      />
                     )}
                   </div>
 
@@ -240,7 +469,9 @@ export function BuyerAfterSalesTab({
                         className={SF_BTN_PRIMARY_SM}
                         onClick={() => {
                           setReturnTargetId(af.id);
-                          setReturnFormError("");
+                          setReturnFormErrors((prev) =>
+                            prev[af.id] ? { ...prev, [af.id]: "" } : prev,
+                          );
                         }}
                       >
                         填写退货运单号
@@ -250,7 +481,12 @@ export function BuyerAfterSalesTab({
                       <button
                         type="button"
                         className={SF_BTN_OUTLINE_SM}
-                        onClick={() => setDisputeTargetId(af.id)}
+                        onClick={() => {
+                          setDisputeTargetId(af.id);
+                          setDisputeFormErrors((prev) =>
+                            prev[af.id] ? { ...prev, [af.id]: "" } : prev,
+                          );
+                        }}
                       >
                         申请平台客服介入
                       </button>
@@ -267,6 +503,10 @@ export function BuyerAfterSalesTab({
                       {timeline.map((item, idx) => {
                         const { actorLabel, actionLabel } =
                           afterSalesTimelineLabel(item.actorRole, item.action);
+                        const formattedNote = formatAfterSalesTimelineNote(
+                          item.note,
+                          item.action,
+                        );
                         return (
                           <li
                             key={`${item.occurredAt}-${idx}`}
@@ -278,7 +518,7 @@ export function BuyerAfterSalesTab({
                             <b className="font-semibold text-ink-storefront">
                               {actionLabel}
                             </b>
-                            {item.note && <span>{item.note}</span>}
+                            {formattedNote && <span>{formattedNote}</span>}
                             <time className="ml-auto text-caption text-ink-muted tabular-nums">
                               {formatDateTime(item.occurredAt)}
                             </time>
@@ -297,12 +537,12 @@ export function BuyerAfterSalesTab({
                       void handleReturnAfterSales(af.id);
                     }}
                   >
-                    {returnFormError && (
+                    {returnError && (
                       <div
                         className={`${SF_ALERT_ERROR} flex flex-wrap items-center justify-between gap-2`}
                         role="alert"
                       >
-                        <span>{returnFormError}</span>
+                        <span>{returnError}</span>
                         <button
                           type="button"
                           className={SF_BTN_GHOST_SM}
@@ -319,11 +559,13 @@ export function BuyerAfterSalesTab({
                         </span>
                         <input
                           type="text"
-                          value={returnCarrier}
-                          onChange={(e) => {
-                            setReturnCarrier(e.target.value);
-                            if (returnFormError) setReturnFormError("");
-                          }}
+                          maxLength={80}
+                          value={returnDraft.carrier}
+                          onChange={(e) =>
+                            updateReturnDraft(af.id, {
+                              carrier: e.target.value,
+                            })
+                          }
                           className={SF_INPUT}
                           required
                         />
@@ -334,11 +576,13 @@ export function BuyerAfterSalesTab({
                         </span>
                         <input
                           type="text"
-                          value={returnTracking}
-                          onChange={(e) => {
-                            setReturnTracking(e.target.value);
-                            if (returnFormError) setReturnFormError("");
-                          }}
+                          maxLength={100}
+                          value={returnDraft.tracking}
+                          onChange={(e) =>
+                            updateReturnDraft(af.id, {
+                              tracking: e.target.value,
+                            })
+                          }
                           className={SF_INPUT}
                           placeholder="请输入快递单号"
                           required
@@ -351,7 +595,10 @@ export function BuyerAfterSalesTab({
                         className={SF_BTN_GHOST_SM}
                         onClick={() => {
                           setReturnTargetId("");
-                          setReturnFormError("");
+                          setReturnFormErrors((prev) => ({
+                            ...prev,
+                            [af.id]: "",
+                          }));
                         }}
                       >
                         取消
@@ -375,16 +622,24 @@ export function BuyerAfterSalesTab({
                       void handleDisputeAfterSales(af.id);
                     }}
                   >
+                    {disputeError && (
+                      <div className={SF_ALERT_ERROR} role="alert">
+                        {disputeError}
+                      </div>
+                    )}
                     <label className="block space-y-1">
                       <span className="text-dense font-medium text-ink-secondary">
                         补充申诉说明 *
                       </span>
                       <input
                         type="text"
-                        value={disputeReason}
-                        onChange={(e) => setDisputeReason(e.target.value)}
+                        maxLength={1000}
+                        value={disputeDraft}
+                        onChange={(e) =>
+                          updateDisputeDraft(af.id, e.target.value)
+                        }
                         className={SF_INPUT}
-                        placeholder="请说明需要平台客服核实的情况"
+                        placeholder="请说明需要平台客服核实的情况（最多 1000 字）"
                         required
                       />
                     </label>
@@ -392,7 +647,13 @@ export function BuyerAfterSalesTab({
                       <button
                         type="button"
                         className={SF_BTN_GHOST_SM}
-                        onClick={() => setDisputeTargetId("")}
+                        onClick={() => {
+                          setDisputeTargetId("");
+                          setDisputeFormErrors((prev) => ({
+                            ...prev,
+                            [af.id]: "",
+                          }));
+                        }}
                       >
                         取消
                       </button>
@@ -411,6 +672,24 @@ export function BuyerAfterSalesTab({
           })}
         </div>
       )}
+
+      <StorefrontDialog
+        open={Boolean(previewEvidence)}
+        onClose={() => setPreviewEvidence(null)}
+        ariaLabel={previewEvidence?.label ?? "举证图片预览"}
+        title={previewEvidence?.label ?? "举证图片预览"}
+        maxWidthClass="max-w-2xl"
+      >
+        {previewEvidence && (
+          <div className="flex items-center justify-center bg-canvas-subtle p-4">
+            <img
+              src={previewEvidence.url}
+              alt={previewEvidence.label}
+              className="max-h-[70vh] max-w-full rounded-lg object-contain"
+            />
+          </div>
+        )}
+      </StorefrontDialog>
     </section>
   );
 }

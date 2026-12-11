@@ -47,7 +47,7 @@
 
     <block wx:if="{{item.state === 'REJECTED'}}">
       <view class="label">申请平台介入</view>
-      <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="补充争议说明，平台客服将尽快处理"/>
+      <textarea data-field="reason" maxlength="1000" value="{{reason}}" bindinput="input" placeholder="补充争议说明，平台客服将尽快处理"/>
       <button class="primary" bindtap="dispute" loading="{{busy}}" disabled="{{busy}}">提交平台介入</button>
     </block>
 
@@ -56,8 +56,8 @@
       <view class="pill-wrap">
         <text wx:for="{{carrierPills}}" wx:key="*this" class="quick-pill {{carrier === item ? 'active' : ''}}" data-carrier="{{item}}" bindtap="pickCarrier">{{item}}</text>
       </view>
-      <input data-field="carrier" value="{{carrier}}" bindinput="input" placeholder="选择或输入快递公司"/>
-      <input data-field="trackingNo" value="{{trackingNo}}" bindinput="input" placeholder="请输入退货运单号"/>
+      <input data-field="carrier" maxlength="80" value="{{carrier}}" bindinput="input" placeholder="选择或输入快递公司"/>
+      <input data-field="trackingNo" maxlength="100" value="{{trackingNo}}" bindinput="input" placeholder="请输入退货运单号"/>
       <button class="primary" bindtap="sendBack" loading="{{busy}}" disabled="{{busy}}">提交退货物流</button>
     </block>
 
@@ -128,7 +128,7 @@
     <view class="pill-wrap">
       <text wx:for="{{reasonPills}}" wx:key="*this" class="quick-pill {{reason === item ? 'active' : ''}}" data-reason="{{item}}" bindtap="pickReason">{{item}}</text>
     </view>
-    <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="选择常见原因，或补充具体情况"/>
+    <textarea data-field="reason" maxlength="1000" value="{{reason}}" bindinput="input" placeholder="选择常见原因，或补充具体情况"/>
 
     <view class="label">问题照片 *</view>
     <view class="evidence-grid">

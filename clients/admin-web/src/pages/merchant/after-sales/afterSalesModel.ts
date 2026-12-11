@@ -1,3 +1,7 @@
+import {
+  formatAfterSalesTimelineNote,
+  normalizeAfterSalesSearchQuery,
+} from "../../../domain/afterSalesTimeline";
 import type {
   MerchantAfterSalesDetail,
   MerchantStorefrontView,
@@ -11,6 +15,7 @@ export type AfterSalesTab =
   | "RETURN"
   | "APPROVED"
   | "REFUND"
+  | "DISPUTE"
   | "DONE";
 
 /** 售后单状态展示元数据 */
@@ -35,8 +40,8 @@ export const STATE_META: Record<string, AfterSalesStateMeta> = {
   RETURN_REQUIRED: { label: "待买家退货", tone: "blue", tab: "RETURN" },
   RETURN_IN_TRANSIT: { label: "退货待验货", tone: "orange", tab: "RETURN" },
   APPROVED: { label: "待发起退款", tone: "blue", tab: "APPROVED" },
-  DISPUTED: { label: "平台仲裁中", tone: "red", tab: "PENDING" },
-  REJECTED: { label: "商家已驳回", tone: "gray", tab: "DONE" },
+  DISPUTED: { label: "平台仲裁中", tone: "red", tab: "DISPUTE" },
+  REJECTED: { label: "商家已驳回", tone: "orange", tab: "DISPUTE" },
   REFUNDING: { label: "退款处理中", tone: "blue", tab: "REFUND" },
   REFUNDED: { label: "已退款完结", tone: "green", tab: "DONE" },
   CLOSED: { label: "已关闭", tone: "gray", tab: "DONE" },
@@ -84,18 +89,32 @@ export function getApprovePresets(
     : APPROVE_PRESETS_REFUND;
 }
 
-/** 格式化时间线备注（退款单编号转为短码展示） */
-export function formatTimelineNote(note: string): string {
-  if (!note) return "";
-  if (note.startsWith("refund_")) {
-    return `关联退款单 #${shortCode(note, 8)}`;
+/** 解析单条工单所属页签：7 天申诉窗内的 REJECTED 归入「申诉 / 仲裁」而非「已完结」，DISPUTED 归入「申诉 / 仲裁」而非「待初审」。 */
+export function resolveAfterSalesCaseTab(
+  item: Pick<MerchantAfterSalesDetail, "state" | "reviewDeadline">,
+  nowMs = Date.now(),
+): Exclude<AfterSalesTab, "ALL"> {
+  if (item.state === "REJECTED") {
+    if (item.reviewDeadline) {
+      const deadlineMs = Date.parse(item.reviewDeadline);
+      if (Number.isFinite(deadlineMs) && deadlineMs <= nowMs) {
+        return "DONE";
+      }
+    }
+    return "DISPUTE";
   }
-  return note;
+  return resolveAfterSalesStateMeta(item.state).tab;
+}
+
+/** 格式化时间线备注（复用共享脱敏与短码规则） */
+export function formatTimelineNote(note: string, action?: string): string {
+  return formatAfterSalesTimelineNote(note, action);
 }
 
 /** 统计各页签对应的售后工单数量 */
 export function computeAfterSalesCounts(
   cases: ReadonlyArray<MerchantAfterSalesDetail>,
+  nowMs = Date.now(),
 ): AfterSalesTabCounts {
   const result: AfterSalesTabCounts = {
     ALL: cases.length,
@@ -103,27 +122,29 @@ export function computeAfterSalesCounts(
     RETURN: 0,
     APPROVED: 0,
     REFUND: 0,
+    DISPUTE: 0,
     DONE: 0,
   };
   for (const c of cases) {
-    const meta = resolveAfterSalesStateMeta(c.state);
-    result[meta.tab] += 1;
+    const bucket = resolveAfterSalesCaseTab(c, nowMs);
+    result[bucket] += 1;
   }
   return result;
 }
 
-/** 按页签和关键词筛选售后工单列表 */
+/** 按页签和关键词筛选售后工单列表（自动剥离短码前导 `#`） */
 export function filterAfterSalesCases(
   cases: ReadonlyArray<MerchantAfterSalesDetail>,
   tab: AfterSalesTab,
   query: string,
+  nowMs = Date.now(),
 ): MerchantAfterSalesDetail[] {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = normalizeAfterSalesSearchQuery(query);
   return cases.filter((item) => {
-    const meta = resolveAfterSalesStateMeta(item.state);
-    if (tab !== "ALL" && meta.tab !== tab) return false;
-    if (query) {
-      const hay = `${item.id}${item.orderId}${item.buyerDisplay ?? ""}${item.orderLinesSummary}${item.reason}`;
+    const bucket = resolveAfterSalesCaseTab(item, nowMs);
+    if (tab !== "ALL" && bucket !== tab) return false;
+    if (normalizedQuery) {
+      const hay = `${item.id} ${shortCode(item.id)} ${item.orderId} ${shortCode(item.orderId)} ${item.buyerDisplay ?? ""} ${item.orderLinesSummary} ${item.reason}`;
       if (!hay.toLowerCase().includes(normalizedQuery)) return false;
     }
     return true;
@@ -175,11 +196,15 @@ export function resolveReviewSubmission(params: {
   if (!params.canReview) {
     return { ok: false, error: "当前岗位无售后审核权限" };
   }
-  if (!params.approve && !params.reviewNote.trim()) {
+  const trimmedReview = params.reviewNote.trim();
+  if (!params.approve && !trimmedReview) {
     return { ok: false, error: "驳回售后申请必须选择或填写明确的驳回原因" };
   }
+  if (trimmedReview.length > 1000) {
+    return { ok: false, error: "处理说明或驳回原因最多 1000 个字符" };
+  }
   const effectiveReason =
-    params.reviewNote.trim() ||
+    trimmedReview ||
     (params.type === "RETURN_REFUND"
       ? "同意退货，请包装完好寄回并填写单号"
       : "核实属实，同意处理");
@@ -218,6 +243,9 @@ export function resolveInspectSubmission(params: {
   const trimmedNote = params.inspectNote.trim();
   if (!trimmedNote) {
     return { ok: false, error: "请填写退货实物验收记录" };
+  }
+  if (trimmedNote.length > 1000) {
+    return { ok: false, error: "退货实物验收记录最多 1000 个字符" };
   }
   const alsoRequestRefund = params.decision === "acceptAndRefund";
   const successMessage =
