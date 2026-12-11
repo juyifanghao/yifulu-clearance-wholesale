@@ -133,9 +133,9 @@ export function CatalogGrid({
 
   return (
     <div className="pb-10">
-      {/* 1688 风格：从暖橙头部平滑向下渐变过渡到浅灰白底的首屏画布 */}
+      {/* 1688 风格：由外层共同容器铺设无缝多色标暖橙渐变，首屏直接浮于其上零接缝 */}
       {!summary.heroCollapsed && (
-        <div className="bg-[linear-gradient(180deg,#ff7526_0%,#ff9d5c_58px,#ffd9bd_150px,#fff4ec_260px,#f7f8fa_390px)] pt-3.5 pb-4">
+        <div className="pb-4">
           <CatalogHeroSection
             user={user}
             capabilities={capabilities}

@@ -69,7 +69,7 @@ export function CatalogFilterBar({
     <section
       id="catalog-feed-anchor"
       aria-label="精选货源筛选导航"
-      className="sticky top-[var(--sf-header-height,124px)] z-30 border-y border-line/80 bg-white/95 backdrop-blur-sm"
+      className="sticky top-[var(--sf-header-height,60px)] z-30 border-y border-line/80 bg-white/95 backdrop-blur-sm"
     >
       <div className={SF_CONTAINER}>
         {/* ⑤ 单行轻量吸顶文字栏：精选货源 | 频道 Tab + 垂类文本 Tab | 右侧自提勾选与轻量排序 */}

@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Camera,
+  ChevronDown,
   Clock,
+  FileCheck2,
   FileText,
+  Footprints,
   Handshake,
-  Home,
+  LogOut,
   Search,
   ShoppingCart,
+  Star,
   Store,
   Trash2,
   User,
@@ -28,8 +32,10 @@ import {
   searchHistoryStorageKey,
   type StorefrontCapabilities,
 } from "./app/storefrontCatalogRules";
+import type { StorefrontSellerFilter } from "./app/storefrontFilterReducer";
 import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
 import { ImageSearchHelperModal } from "./ImageSearchHelperModal";
+import { StorefrontCompactStickyBar } from "./StorefrontCompactStickyBar";
 import { SF_CONTAINER } from "./StorefrontPrimitives";
 import type {
   BuyerCenterTab,
@@ -44,34 +50,9 @@ export {
   searchHistoryStorageKey,
 };
 
-const WHOLESALE_HOT_KEYWORDS = [
-  "包装耗材",
-  "置物货架",
-  "工作服",
-  "打包胶带",
-  "门店纸杯",
-  "五金工具",
-];
-const CLEARANCE_HOT_KEYWORDS = [
-  "不锈钢操作台",
-  "撤场设备",
-  "仓储货架",
-  "冷柜展示架",
-  "工作服尾货",
-];
-const COMBINED_HOT_KEYWORDS = [
-  "包装耗材",
-  "不锈钢操作台",
-  "置物货架",
-  "工作服",
-  "打包胶带",
-  "门店纸杯",
-  "五金工具",
-];
-
 function brandSubtitleFor(capabilities: StorefrontCapabilities): string {
   if (capabilities.wholesaleEnabled && capabilities.clearanceEnabled) {
-    return "源头批发 & 企业清仓";
+    return "源头批发 · 企业清仓";
   }
   if (capabilities.wholesaleEnabled) return "源头工厂批发市场";
   if (capabilities.clearanceEnabled) return "企业撤场清仓专场";
@@ -91,30 +72,34 @@ function searchPlaceholderFor(capabilities: StorefrontCapabilities): string {
   return "搜索商品标题、类目、商家名称或 SKU 编码...";
 }
 
-function hotKeywordsFor(capabilities: StorefrontCapabilities): string[] {
-  if (capabilities.wholesaleEnabled && capabilities.clearanceEnabled) {
-    return COMBINED_HOT_KEYWORDS;
-  }
-  if (capabilities.wholesaleEnabled) return WHOLESALE_HOT_KEYWORDS;
-  if (capabilities.clearanceEnabled) return CLEARANCE_HOT_KEYWORDS;
-  return COMBINED_HOT_KEYWORDS;
-}
+const COMPACT_HEADER_SCROLL_THRESHOLD = 140;
+
+type TopDropdownKey = "wholesale" | "clearance" | "merchant" | "account";
 
 export function StorefrontHeader({
   user,
   userId,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   pageView,
+  heroSeamless,
   scene,
+  pickupOnly = false,
   keyword,
   cartCount,
+  favoriteCount = 0,
+  footprintCount = 0,
   onSceneChange,
+  onTogglePickupOnly,
+  onSelectCategory,
+  onSellerFilterChange,
   onKeywordChange,
   onClearKeyword,
   onSearchSubmit,
   onHotKeyword,
   onGoHome,
   onOpenCart,
+  onOpenFavorites,
+  onOpenFootprints,
   onOpenBuyerCenter,
   onOpenAuth,
   onOpenShopApply,
@@ -125,16 +110,25 @@ export function StorefrontHeader({
   userId?: string | null;
   capabilities?: StorefrontCapabilities;
   pageView: StorefrontPageView;
+  heroSeamless?: boolean;
   scene: StorefrontScene;
+  pickupOnly?: boolean;
   keyword: string;
   cartCount: number;
+  favoriteCount?: number;
+  footprintCount?: number;
   onSceneChange: (scene: StorefrontScene) => void;
+  onTogglePickupOnly?: (val: boolean) => void;
+  onSelectCategory?: (code: string) => void;
+  onSellerFilterChange?: (seller: StorefrontSellerFilter) => void;
   onKeywordChange: (val: string) => void;
   onClearKeyword: () => void;
   onSearchSubmit: () => void;
   onHotKeyword: (kw: string) => void;
   onGoHome: () => void;
   onOpenCart: () => void;
+  onOpenFavorites?: () => void;
+  onOpenFootprints?: () => void;
   onOpenBuyerCenter: (tab: BuyerCenterTab) => void;
   onOpenAuth: (mode: "login" | "register") => void;
   onOpenShopApply: () => void;
@@ -147,35 +141,69 @@ export function StorefrontHeader({
   const { hasMerchantCenter, ownerRejectedMerchant } = resolveMerchantEntry(user);
   const hasSupplierCenter = hasSupplierWorkspace(user);
   const hasPlatformCenter = hasPlatformWorkspace(user);
-  const headerRef = useRef<HTMLElement | null>(null);
+  const compactHeaderRef = useRef<HTMLDivElement | null>(null);
   const searchAreaRef = useRef<HTMLDivElement | null>(null);
+  const topNavRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const historyScopeId = userId ?? user?.id ?? null;
   const [searchHistory, setSearchHistory] = useState<string[]>(() =>
     loadSearchHistory(historyScopeId),
   );
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState<TopDropdownKey | null>(null);
   const [imageSearchOpen, setImageSearchOpen] = useState(false);
+  const [compactVisible, setCompactVisible] = useState(false);
 
-  useStorefrontHeaderHeight(headerRef);
+  const isHeroSeamless = heroSeamless ?? pageView === "market";
+
+  useStorefrontHeaderHeight(compactHeaderRef);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncCompactVisibility = () => {
+      setCompactVisible(window.scrollY > COMPACT_HEADER_SCROLL_THRESHOLD);
+    };
+    syncCompactVisibility();
+    window.addEventListener("scroll", syncCompactVisibility, { passive: true });
+    return () => window.removeEventListener("scroll", syncCompactVisibility);
+  }, []);
 
   useEffect(() => {
     setSearchHistory(loadSearchHistory(historyScopeId));
   }, [historyScopeId]);
 
   useEffect(() => {
-    if (!historyOpen) return;
+    if (!historyOpen && !openDropdown) return;
     const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
+        historyOpen &&
         searchAreaRef.current &&
-        !searchAreaRef.current.contains(event.target as Node)
+        !searchAreaRef.current.contains(target)
       ) {
+        setHistoryOpen(false);
+      }
+      if (
+        openDropdown &&
+        topNavRef.current &&
+        !topNavRef.current.contains(target)
+      ) {
+        setOpenDropdown(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenDropdown(null);
         setHistoryOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [historyOpen]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [historyOpen, openDropdown]);
 
   const commitKeywordHistory = (kw: string) => {
     const trimmed = kw.trim();
@@ -201,323 +229,579 @@ export function StorefrontHeader({
     sceneTabs.push(["WHOLESALE", "源头批发"]);
   }
   if (capabilities.clearanceEnabled) {
-    sceneTabs.push(["CLEARANCE", "清仓抢漏"]);
+    sceneTabs.push(["CLEARANCE", "清仓捡漏"]);
   }
 
-  const hotKeywords = hotKeywordsFor(capabilities);
+  const searchPlaceholder = searchPlaceholderFor(capabilities);
+
+  const toggleDropdown = (key: TopDropdownKey) => {
+    setOpenDropdown((prev) => (prev === key ? null : key));
+  };
+
+  const merchantMenuLabel =
+    hasMerchantCenter && !ownerRejectedMerchant
+      ? "商家工作台"
+      : ownerRejectedMerchant
+        ? "重新申请开店"
+        : "免费入驻";
 
   return (
     <>
       <header
-        ref={headerRef}
-        className="sticky top-0 z-40 bg-gradient-to-b from-[#ff4b00] via-[#ff5e12] to-[#ff7526] text-white shadow-[0_6px_22px_rgba(204,54,0,0.22)]"
+        data-testid="storefront-hero-header"
+        className={`relative z-30 text-white ${
+          isHeroSeamless
+            ? "bg-transparent"
+            : "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_100%)]"
+        }`}
       >
-        {/* 顶部轻量功能通栏（与主搜索区融合为统一暖橙渐变） */}
-        <div className="border-b border-white/15 bg-black/5 text-caption">
+        {/* ① 1688 级顶部导航栏：Logo 提上首行左侧 + 14px 下拉菜单 + 右侧双层图标矩阵（gap 24px，零竖线） + 纯白登录按钮 */}
+        <div ref={topNavRef} className="pt-3 pb-2">
           <div
-            className={`${SF_CONTAINER} flex min-h-8 flex-wrap items-center justify-between gap-2 py-1`}
+            className={`${SF_CONTAINER} flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5`}
           >
-            <div className="flex flex-wrap items-center gap-2 text-white/90">
-              <span>欢迎来到易富路</span>
-              {user ? (
-                <>
-                  <span className="inline-flex items-center gap-1 font-semibold text-white">
-                    <User size={12} />
-                    {user.login}
-                  </span>
-                  <button
-                    type="button"
-                    className="rounded px-1.5 py-0.5 text-white/80 transition-colors hover:bg-white/15 hover:text-white"
-                    onClick={onLogout}
-                  >
-                    [退出]
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="rounded px-1.5 py-0.5 font-semibold text-white underline-offset-2 transition-colors hover:bg-white/15 hover:underline"
-                    onClick={() => onOpenAuth("login")}
-                  >
-                    请登录
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded px-1.5 py-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white"
-                    onClick={() => onOpenAuth("register")}
-                  >
-                    免费注册
-                  </button>
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1 text-white/90">
+            {/* 左侧：品牌 Logo + 14px 轻量化下拉导航 */}
+            <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
               <button
                 type="button"
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors hover:bg-white/15 hover:text-white ${
-                  pageView === "market" ? "bg-white/15 font-semibold text-white" : ""
-                }`}
+                className="flex shrink-0 items-center gap-2 text-left transition-opacity hover:opacity-95"
                 onClick={onGoHome}
               >
-                <Home size={12} />
-                商城首页
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-white text-[19px] font-black text-[#FF5500] shadow-[0_3px_10px_rgba(180,45,0,0.18)]">
+                  易
+                </span>
+                <span className="flex flex-col leading-none">
+                  <strong className="text-[20px] leading-tight font-extrabold tracking-tight text-white">
+                    易富路
+                  </strong>
+                  <small className="mt-0.5 text-[10px] leading-none font-medium text-white/85">
+                    {brandSubtitleFor(capabilities)}
+                  </small>
+                </span>
               </button>
-              <span className="text-white/30" aria-hidden="true">
-                |
-              </span>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors hover:bg-white/15 hover:text-white"
-                onClick={() => onOpenBuyerCenter("orders")}
+
+              <nav
+                aria-label="顶部频道导航"
+                className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[14px] font-medium text-white/95"
               >
-                <FileText size={12} />
-                我的订单
-              </button>
-              {capabilities.clearanceEnabled && (
-                <>
-                  <span className="text-white/30" aria-hidden="true">
-                    |
-                  </span>
+                {capabilities.wholesaleEnabled && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={openDropdown === "wholesale"}
+                      className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
+                      onClick={() => toggleDropdown("wholesale")}
+                    >
+                      <span>源头厂货</span>
+                      <ChevronDown
+                        size={14}
+                        className={`transition-transform duration-150 ${
+                          openDropdown === "wholesale" ? "rotate-180" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {openDropdown === "wholesale" && (
+                      <div
+                        role="menu"
+                        aria-label="源头厂货菜单"
+                        className="absolute top-[calc(100%+6px)] left-0 z-50 w-40 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onTogglePickupOnly?.(false);
+                            onSceneChange("WHOLESALE");
+                          }}
+                        >
+                          全部源头批发
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onSceneChange("WHOLESALE");
+                            onSellerFilterChange?.("FACTORY");
+                          }}
+                        >
+                          源头工厂直供
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onSelectCategory?.("PACKAGING");
+                          }}
+                        >
+                          爆款包装耗材
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {capabilities.clearanceEnabled && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={openDropdown === "clearance"}
+                      className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
+                      onClick={() => toggleDropdown("clearance")}
+                    >
+                      <span>企业清仓</span>
+                      <ChevronDown
+                        size={14}
+                        className={`transition-transform duration-150 ${
+                          openDropdown === "clearance" ? "rotate-180" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {openDropdown === "clearance" && (
+                      <div
+                        role="menu"
+                        aria-label="企业清仓菜单"
+                        className="absolute top-[calc(100%+6px)] left-0 z-50 w-40 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onTogglePickupOnly?.(false);
+                            onSceneChange("CLEARANCE");
+                          }}
+                        >
+                          全部企业清仓
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onSceneChange("CLEARANCE");
+                            onSelectCategory?.("EQUIPMENT");
+                          }}
+                        >
+                          商用撤场设备
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onOpenBuyerCenter("quotes");
+                          }}
+                        >
+                          议价与预约看货
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="relative">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors hover:bg-white/15 hover:text-white"
+                    aria-expanded={openDropdown === "merchant"}
+                    className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
+                    onClick={() => toggleDropdown("merchant")}
+                  >
+                    <span>{merchantMenuLabel}</span>
+                    <ChevronDown
+                      size={14}
+                      className={`transition-transform duration-150 ${
+                        openDropdown === "merchant" ? "rotate-180" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {openDropdown === "merchant" && (
+                    <div
+                      role="menu"
+                      aria-label="入驻与工作台菜单"
+                      className="absolute top-[calc(100%+6px)] left-0 z-50 w-44 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+                    >
+                      {hasMerchantCenter && !ownerRejectedMerchant ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onSwitchWorkspace("merchant");
+                          }}
+                        >
+                          <Store size={14} aria-hidden="true" />
+                          进入商家工作台
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onOpenShopApply();
+                          }}
+                        >
+                          <Store size={14} aria-hidden="true" />
+                          {ownerRejectedMerchant
+                            ? "重新提交开店申请"
+                            : "工厂/批发商免费入驻"}
+                        </button>
+                      )}
+                      {hasSupplierCenter && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onSwitchWorkspace("supplier");
+                          }}
+                        >
+                          代发工作台
+                        </button>
+                      )}
+                      {hasPlatformCenter && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onSwitchWorkspace("platform");
+                          }}
+                        >
+                          平台后台
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </nav>
+            </div>
+
+            {/* 右侧：上 20px 线性图标 + 下 12px 文字纵向双层矩阵（gap 24px，零竖线） + 纯白圆角登录按钮 */}
+            <div className="flex items-center gap-6">
+              <div className="flex items-center gap-6">
+                <button
+                  type="button"
+                  className="group relative flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
+                  onClick={() => onOpenFavorites?.()}
+                >
+                  <Star size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="text-[12px] leading-none font-medium">
+                    收藏
+                  </span>
+                  {favoriteCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] leading-none font-bold text-[#FF5500] shadow-xs">
+                      {favoriteCount > 99 ? "99+" : favoriteCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="group relative flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
+                  onClick={() => onOpenFootprints?.()}
+                >
+                  <Footprints size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="text-[12px] leading-none font-medium">
+                    足迹
+                  </span>
+                  {footprintCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white/95 px-1 text-[10px] leading-none font-bold text-[#FF5500] shadow-xs">
+                      {footprintCount > 99 ? "99+" : footprintCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="group relative flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
+                  onClick={onOpenCart}
+                >
+                  <ShoppingCart
+                    size={20}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[12px] leading-none font-medium">
+                    进货单
+                  </span>
+                  {cartCount > 0 && (
+                    <span
+                      aria-label={`进货单共 ${cartCount} 件`}
+                      className="absolute -top-1.5 -right-2.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-white px-1 text-[10px] leading-none font-extrabold text-[#FF5500] shadow-xs"
+                    >
+                      {cartCount > 99 ? "99+" : cartCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="group flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
+                  onClick={() => onOpenBuyerCenter("orders")}
+                >
+                  <FileText size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="text-[12px] leading-none font-medium">
+                    我的订单
+                  </span>
+                </button>
+
+                {capabilities.clearanceEnabled ? (
+                  <button
+                    type="button"
+                    className="group flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
                     onClick={() => onOpenBuyerCenter("quotes")}
                   >
-                    <Handshake size={12} />
-                    议价与看货
+                    <Handshake
+                      size={20}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span className="text-[12px] leading-none font-medium">
+                      议价看货
+                    </span>
                   </button>
-                </>
-              )}
-              <span className="text-white/30" aria-hidden="true">
-                |
-              </span>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors hover:bg-white/15 hover:text-white"
-                onClick={() => onOpenBuyerCenter("invoices")}
-              >
-                我的发票
-              </button>
-              <span className="text-white/30" aria-hidden="true">
-                |
-              </span>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors hover:bg-white/15 hover:text-white"
-                onClick={onOpenCart}
-              >
-                <ShoppingCart size={12} />
-                进货单
-                {cartCount > 0 && (
-                  <span className="rounded-full bg-white px-1.5 text-[10px] leading-4 font-bold text-[#ff5000]">
-                    {cartCount > 99 ? "99+" : cartCount}
-                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="group flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
+                    onClick={() => onOpenBuyerCenter("invoices")}
+                  >
+                    <FileCheck2
+                      size={20}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span className="text-[12px] leading-none font-medium">
+                      我的发票
+                    </span>
+                  </button>
                 )}
-              </button>
+              </div>
 
-              {hasMerchantCenter && !ownerRejectedMerchant ? (
-                <>
-                  <span className="text-white/30" aria-hidden="true">
-                    |
-                  </span>
+              {user ? (
+                <div className="relative">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 rounded-full border border-white/35 bg-white/18 px-2.5 py-0.5 font-semibold text-white transition-colors hover:bg-white/28"
-                    onClick={() => onSwitchWorkspace("merchant")}
+                    aria-expanded={openDropdown === "account"}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-[#FF5500] shadow-[0_2px_10px_rgba(180,45,0,0.14)] transition-colors hover:bg-[#FFF8F4]"
+                    onClick={() => toggleDropdown("account")}
                   >
-                    <Store size={12} />
-                    商家工作台
+                    <User size={14} aria-hidden="true" />
+                    <span className="max-w-[96px] truncate">{user.login}</span>
+                    <ChevronDown size={13} aria-hidden="true" />
                   </button>
-                </>
-              ) : ownerRejectedMerchant ? (
-                <>
-                  <span className="text-white/30" aria-hidden="true">
-                    |
-                  </span>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-400/25 px-2.5 py-0.5 font-semibold text-white transition-colors hover:bg-amber-400/35"
-                    onClick={onOpenShopApply}
-                  >
-                    <Store size={12} />
-                    重新申请开店
-                  </button>
-                </>
+                  {openDropdown === "account" && (
+                    <div
+                      role="menu"
+                      aria-label="会员账号菜单"
+                      className="absolute top-[calc(100%+6px)] right-0 z-50 w-44 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                        onClick={() => {
+                          setOpenDropdown(null);
+                          onOpenBuyerCenter("orders");
+                        }}
+                      >
+                        <FileText size={14} aria-hidden="true" />
+                        买家中心
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                        onClick={() => {
+                          setOpenDropdown(null);
+                          onOpenBuyerCenter("invoices");
+                        }}
+                      >
+                        <FileCheck2 size={14} aria-hidden="true" />
+                        我的发票
+                      </button>
+                      <div className="my-1 border-t border-slate-100" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium text-slate-600 transition-colors hover:bg-red-50 hover:text-red-600"
+                        onClick={() => {
+                          setOpenDropdown(null);
+                          onLogout();
+                        }}
+                      >
+                        <LogOut size={14} aria-hidden="true" />
+                        退出登录
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : (
-                <>
-                  <span className="text-white/30" aria-hidden="true">
-                    |
-                  </span>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold text-white transition-colors hover:bg-white/15"
-                    onClick={onOpenShopApply}
-                  >
-                    <Store size={12} />
-                    免费开店
-                  </button>
-                </>
-              )}
-
-              {hasSupplierCenter && (
-                <>
-                  <span className="text-white/30" aria-hidden="true">
-                    |
-                  </span>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 font-semibold text-white transition-colors hover:bg-white/25"
-                    onClick={() => onSwitchWorkspace("supplier")}
-                  >
-                    代发工作台
-                  </button>
-                </>
-              )}
-
-              {hasPlatformCenter && (
-                <>
-                  <span className="text-white/30" aria-hidden="true">
-                    |
-                  </span>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 font-semibold text-white transition-colors hover:bg-white/25"
-                    onClick={() => onSwitchWorkspace("platform")}
-                  >
-                    平台后台
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-white px-5 text-[14px] font-semibold text-[#FF5500] shadow-[0_2px_10px_rgba(180,45,0,0.14)] transition-colors hover:bg-[#FFF8F4]"
+                  onClick={() => onOpenAuth("login")}
+                >
+                  登录
+                </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* 主搜索区（全幅暖橙渐变 + 轻量白字下划线频道 Tab + 以图找货 + 进货单角标） */}
-        <div className="pt-2.5 pb-3.5">
-          <div
-            className={`${SF_CONTAINER} flex flex-wrap items-center justify-between gap-4`}
-          >
-            {/* 品牌 Logo */}
-            <button
-              type="button"
-              className="flex shrink-0 items-center gap-2.5 text-left transition-opacity hover:opacity-95"
-              onClick={onGoHome}
-            >
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[22px] font-black text-[#ff5000] shadow-[0_4px_14px_rgba(180,45,0,0.20)]">
-                易
-              </span>
-              <span className="flex flex-col">
-                <strong className="text-[22px] leading-tight font-extrabold tracking-tight text-white">
-                  易富路
-                </strong>
-                <small className="text-caption font-medium text-white/85">
-                  {brandSubtitleFor(capabilities)}
-                </small>
-              </span>
-            </button>
-
-            {/* 搜索主区 */}
-            <div ref={searchAreaRef} className="relative min-w-0 flex-1 max-w-[760px]">
-              {/* 轻量白字下划线频道 Tab（不抢搜索按钮焦点） */}
-              <div className="mb-1.5 flex items-center gap-5 pl-2">
+        {/* ② 居中大搜索区：17px 居中频道 Tab（3px 圆角白底线）+ 46px 12px圆角搜索框 + 独立纯白「以图找货」块 + 18px 纯净暖橙留白 */}
+        <div className="pt-1.5 pb-[18px]">
+          <div className={`${SF_CONTAINER}`}>
+            <div ref={searchAreaRef} className="relative mx-auto max-w-[790px]">
+              {/* 上方频道 Tab 居中放大至 17px、font-weight: 600 */}
+              <div
+                aria-label="搜索频道切换"
+                className="mb-3 flex flex-wrap items-center justify-center gap-7"
+              >
                 {sceneTabs.map(([code, label]) => {
-                  const active = scene === code;
+                  const active = !pickupOnly && scene === code;
                   return (
                     <button
                       key={code}
                       type="button"
-                      className={`relative pb-1 text-console transition-colors ${
+                      aria-pressed={active}
+                      className={`relative pb-1.5 text-[17px] leading-tight font-semibold transition-colors ${
                         active
-                          ? "font-bold text-white"
-                          : "font-medium text-white/80 hover:text-white"
+                          ? "text-white"
+                          : "text-white/80 hover:text-white"
                       }`}
-                      onClick={() => onSceneChange(code)}
+                      onClick={() => {
+                        onTogglePickupOnly?.(false);
+                        onSceneChange(code);
+                      }}
                     >
                       {label}
                       {active && (
                         <span
                           aria-hidden="true"
-                          className="absolute right-0 bottom-0 left-0 h-[2.5px] rounded-full bg-white"
+                          className="absolute right-2 bottom-0 left-2 h-[3px] rounded-full bg-white"
                         />
                       )}
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  aria-pressed={pickupOnly}
+                  className={`relative pb-1.5 text-[17px] leading-tight font-semibold transition-colors ${
+                    pickupOnly
+                      ? "text-white"
+                      : "text-white/80 hover:text-white"
+                  }`}
+                  onClick={() => {
+                    onSceneChange("ALL");
+                    onTogglePickupOnly?.(true);
+                  }}
+                >
+                  同城自提
+                  {pickupOnly && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-2 bottom-0 left-2 h-[3px] rounded-full bg-white"
+                    />
+                  )}
+                </button>
               </div>
 
-              {/* 白色圆角搜索框 + 橙色搜索主按钮 + 紧贴「以图找货」 */}
-              <form
-                className="flex h-11 items-center gap-1.5 rounded-full bg-white pr-1.5 pl-4 shadow-[0_6px_22px_rgba(168,42,0,0.18)] ring-1 ring-white/40 transition-shadow focus-within:ring-2 focus-within:ring-white"
-                onSubmit={handleSubmit}
-              >
-                <Search
-                  size={16}
-                  className="shrink-0 text-ink-placeholder"
-                  aria-hidden="true"
-                />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  maxLength={SEARCH_KEYWORD_MAX_LENGTH}
-                  value={keyword}
-                  onFocus={() => setHistoryOpen(true)}
-                  onChange={(e) => onKeywordChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      setHistoryOpen(false);
-                      if (keyword) {
-                        onClearKeyword();
-                      }
-                    }
-                  }}
-                  placeholder={searchPlaceholderFor(capabilities)}
-                  aria-label="搜索商品关键词"
-                  className="h-full min-w-0 flex-1 bg-transparent text-console text-ink-storefront outline-none placeholder:text-ink-placeholder [&::-webkit-search-cancel-button]:hidden"
-                />
-                {keyword.length > 0 && (
-                  <button
-                    type="button"
-                    aria-label="清空搜索关键词"
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-placeholder transition-colors hover:bg-canvas-muted hover:text-ink-storefront"
-                    onClick={() => {
-                      onClearKeyword();
-                      searchInputRef.current?.focus();
-                    }}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-
-                <button
-                  type="submit"
-                  className="inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full bg-gradient-to-r from-[#ff6a00] to-[#ff4b00] px-5 text-console font-bold text-white shadow-xs transition-opacity hover:opacity-95"
+              {/* 46px 12px圆角矩形搜索框 + 右侧相隔 10px 独立纯白「以图找货」块 */}
+              <div className="flex items-center gap-[10px]">
+                <form
+                  className="flex h-[46px] min-w-0 flex-1 items-center gap-2 rounded-[12px] bg-white pr-1.5 pl-4 shadow-[0_6px_20px_rgba(168,42,0,0.16)] ring-1 ring-white/50 transition-shadow focus-within:ring-2 focus-within:ring-white"
+                  onSubmit={handleSubmit}
                 >
-                  <Search size={14} aria-hidden="true" />
-                  搜索
-                </button>
+                  <Search
+                    size={18}
+                    className="shrink-0 text-[#94A3B8]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    maxLength={SEARCH_KEYWORD_MAX_LENGTH}
+                    value={keyword}
+                    onFocus={() => setHistoryOpen(true)}
+                    onChange={(e) => onKeywordChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setHistoryOpen(false);
+                        if (keyword) {
+                          onClearKeyword();
+                        }
+                      }
+                    }}
+                    placeholder={searchPlaceholder}
+                    aria-label="搜索商品关键词"
+                    className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-[#1F2937] outline-none placeholder:text-[#94A3B8] [&::-webkit-search-cancel-button]:hidden"
+                  />
+                  {keyword.length > 0 && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索关键词"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#94A3B8] transition-colors hover:bg-slate-100 hover:text-[#1F2937]"
+                      onClick={() => {
+                        onClearKeyword();
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="inline-flex h-[36px] shrink-0 items-center gap-1.5 rounded-[9px] bg-gradient-to-r from-[#FF6A00] to-[#FF4B00] px-5 text-[14px] font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+                  >
+                    <Search size={15} aria-hidden="true" />
+                    搜索
+                  </button>
+                </form>
 
                 <button
                   type="button"
                   aria-label="以图找货"
-                  className="inline-flex h-8.5 shrink-0 items-center gap-1 rounded-full border border-[#ffd2b8] bg-[#fff4ec] px-3.5 text-dense font-semibold text-[#ff5000] transition-colors hover:border-[#ff8c4d] hover:bg-[#ffe8d9]"
+                  className="inline-flex h-[46px] shrink-0 items-center gap-1.5 rounded-[12px] bg-white px-4 text-[14px] font-semibold text-[#1F2937] shadow-[0_6px_20px_rgba(168,42,0,0.16)] transition-colors hover:bg-[#FFF8F4] hover:text-[#FF5500]"
                   onClick={() => {
                     setHistoryOpen(false);
                     setImageSearchOpen(true);
                   }}
                 >
-                  <Camera size={14} aria-hidden="true" />
+                  <Camera
+                    size={17}
+                    className="text-[#475569] transition-colors"
+                    aria-hidden="true"
+                  />
                   <span className="hidden sm:inline">以图找货</span>
                 </button>
-              </form>
+              </div>
 
               {/* 最近搜索历史弹层 */}
               {historyOpen && searchHistory.length > 0 && (
                 <div
                   role="region"
                   aria-label="最近搜索历史"
-                  className="absolute top-[74px] right-0 left-0 z-50 rounded-2xl border border-line bg-surface p-3 text-ink-storefront shadow-xl"
+                  className="absolute top-[86px] right-0 left-0 z-50 rounded-2xl border border-line bg-surface p-3 text-ink-storefront shadow-xl"
                 >
                   <div className="mb-2 flex items-center justify-between text-caption text-ink-muted">
                     <span className="inline-flex items-center gap-1 font-medium">
@@ -566,42 +850,44 @@ export function StorefrontHeader({
                   </div>
                 </div>
               )}
-
-              {/* 热搜词 */}
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-2 text-caption text-white/85">
-                {hotKeywords.map((kw) => (
-                  <button
-                    key={kw}
-                    type="button"
-                    className="transition-colors hover:text-white hover:underline"
-                    onClick={() => handlePickKeyword(kw)}
-                  >
-                    {kw}
-                  </button>
-                ))}
-              </div>
             </div>
-
-            {/* 进货单白色胶囊按钮 + 实时件数角标 */}
-            <button
-              type="button"
-              className="relative inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-white px-5 text-console font-bold text-[#ff5000] shadow-[0_6px_18px_rgba(168,42,0,0.16)] transition-all hover:bg-[#fff8f4] hover:shadow-[0_8px_22px_rgba(168,42,0,0.22)]"
-              onClick={onOpenCart}
-            >
-              <ShoppingCart size={18} strokeWidth={2.2} />
-              <span>进货单</span>
-              {cartCount > 0 && (
-                <span
-                  aria-label={`进货单共 ${cartCount} 件`}
-                  className="absolute -top-1.5 -right-1 inline-flex h-5.5 min-w-5.5 items-center justify-center rounded-full border-2 border-[#ff5e12] bg-[#ff3b00] px-1.5 text-[11px] leading-none font-extrabold text-white shadow-xs"
-                >
-                  {cartCount > 99 ? "99+" : cartCount}
-                </span>
-              )}
-            </button>
           </div>
         </div>
       </header>
+
+      <StorefrontCompactStickyBar
+        ref={compactHeaderRef}
+        visible={compactVisible}
+        capabilities={capabilities}
+        scene={scene}
+        sceneTabs={sceneTabs}
+        keyword={keyword}
+        placeholder={searchPlaceholder}
+        cartCount={cartCount}
+        searchHistory={searchHistory}
+        onSceneChange={(next) => {
+          onTogglePickupOnly?.(false);
+          onSceneChange(next);
+        }}
+        onKeywordChange={onKeywordChange}
+        onClearKeyword={onClearKeyword}
+        onSearchSubmit={handleSubmit}
+        onPickKeyword={handlePickKeyword}
+        onRemoveHistoryItem={(term) =>
+          setSearchHistory(removeSearchHistoryTerm(term, historyScopeId))
+        }
+        onClearHistory={() => {
+          clearSearchHistoryAll(historyScopeId);
+          setSearchHistory([]);
+        }}
+        onOpenImageSearch={() => {
+          setHistoryOpen(false);
+          setImageSearchOpen(true);
+        }}
+        onGoHome={onGoHome}
+        onOpenCart={onOpenCart}
+        onOpenBuyerCenter={onOpenBuyerCenter}
+      />
 
       <ImageSearchHelperModal
         open={imageSearchOpen}

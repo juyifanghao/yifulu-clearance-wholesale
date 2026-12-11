@@ -236,32 +236,51 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     const productGrid = await screen.findByTestId("storefront-product-grid");
     expect(productGrid.className).toContain("xl:grid-cols-6");
 
-    // ① 顶栏以图找货与进货单实时角标
+    // ① 顶栏：Logo 与 14px 下拉菜单居左，右侧无竖线双层图标矩阵 + 独立白底「以图找货」块 + 实时角标
+    const heroHeader = screen.getByTestId("storefront-hero-header");
+    expect(within(heroHeader).queryByText("|")).toBeNull();
+    expect(within(heroHeader).queryByText("商城首页")).toBeNull();
+    const topChannelNav = within(heroHeader).getByLabelText("顶部频道导航");
+    expect(within(topChannelNav).getByRole("button", { name: "源头厂货" })).toBeTruthy();
+    expect(within(topChannelNav).getByRole("button", { name: "企业清仓" })).toBeTruthy();
+    expect(within(topChannelNav).getByRole("button", { name: "免费入驻" })).toBeTruthy();
+    expect(within(heroHeader).getByRole("button", { name: "同城自提" })).toBeTruthy();
     const imageSearchBtn = screen.getByRole("button", { name: "以图找货" });
-    expect(imageSearchBtn).toBeTruthy();
+    expect(imageSearchBtn.className).toContain("h-[46px]");
+    expect(imageSearchBtn.className).toContain("bg-white");
     expect(await screen.findByLabelText("进货单共 3 件")).toBeTruthy();
 
-    // ② 左侧双列分类导航不包含个位数 SKU 统计，也不重复「全部货源」
+    // ② 左侧双列 8 行紧凑分类导航（无多余「全部分类」标题行、无个位数 SKU 统计、16 项、36px 行高、14px 字号）
     const categoryAside = screen.getByLabelText("全部分类导航");
+    expect(categoryAside.className).toContain("lg:h-[332px]");
+    expect(within(categoryAside).queryByText("全部分类")).toBeNull();
     expect(within(categoryAside).queryByText(/^\d+款$/)).toBeNull();
     expect(within(categoryAside).queryByText("全部货源")).toBeNull();
+    const categoryButtons = within(categoryAside).getAllByRole("button");
+    expect(categoryButtons).toHaveLength(16);
+    expect(categoryButtons[0].className).toContain("h-[36px]");
+    expect(categoryButtons[0].className).toContain("text-[14px]");
     expect(within(categoryAside).getByText("日用百货")).toBeTruthy();
+    expect(within(categoryAside).getByText("清洁收纳")).toBeTruthy();
     expect(within(categoryAside).getByText("仓储货架")).toBeTruthy();
     expect(within(categoryAside).getByText("数码办公")).toBeTruthy();
 
-    // ③ 中部黄金首屏：主 KV + 4 场景方卡 + 下层 3 列高密度榜单
-    expect(screen.getByText("源头厂货 & 企业撤场清仓")).toBeTruthy();
+    // ③ 100% 全宽置顶主横幅（含 5 张场景方卡）+ 下层 332px 5 列等高榜单
+    const fullBanner = screen.getByTestId("hero-fullwidth-banner");
+    expect(within(fullBanner).getByText("源头厂货 & 企业撤场清仓")).toBeTruthy();
+    expect(within(fullBanner).getByText("爆款耗材")).toBeTruthy();
     expect(screen.getByText("源头直采热榜")).toBeTruthy();
     expect(screen.getByText("企业撤场清仓")).toBeTruthy();
     expect(screen.getByText("爆款快消耗材")).toBeTruthy();
 
-    // ④ 右侧买家工作台 4 宫格高频入口
+    // ④ 右侧买家工作台（332px 等高 + 唯一实心橙主按钮 + 底部 4 个 #F8FAFC 小胶囊）
     const workbench = screen.getByLabelText("买家快捷工作台");
+    expect(workbench.className).toContain("lg:h-[332px]");
     expect(within(workbench).getByText("收藏")).toBeTruthy();
     expect(within(workbench).getByText("足迹")).toBeTruthy();
     expect(within(workbench).getByText("自提点")).toBeTruthy();
     expect(within(workbench).getByText("专票")).toBeTruthy();
-    expect(within(workbench).getByText("工厂/批发商免费入驻")).toBeTruthy();
+    expect(within(workbench).getByRole("button", { name: "进入买家中心" })).toBeTruthy();
 
     // ⑤ 中部精简单行筛选栏保留 role="tab" 语义，移除旧版「卖家类型」重型面板
     const filterSection = screen.getByLabelText("精选货源筛选导航");
@@ -317,5 +336,134 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     expect(
       screen.getByRole("button", { name: "取消收藏 五金工具套装 46件套" }),
     ).toBeTruthy();
+  });
+
+  it("dissolves hero header into unified parent gradient and toggles the 60px white compact sticky bar past 140px scroll", async () => {
+    const qc = createAppQueryClient();
+    unregisterClient = registerAppQueryClient(qc);
+    mockStorefrontApis(2);
+
+    Object.defineProperty(window, "scrollY", {
+      writable: true,
+      configurable: true,
+      value: 0,
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StorefrontApp
+          user={buyerUser}
+          onUserChange={() => undefined}
+          onSwitchWorkspace={() => undefined}
+          onLogout={async () => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("storefront-product-grid");
+
+    // 1. 外层父容器铺设多色标平滑渐变，红框 header 透明、非 sticky、无边框无阴影
+    const pageShell = screen.getByTestId("storefront-page-shell");
+    expect(pageShell.getAttribute("data-hero-seamless")).toBe("true");
+    expect(pageShell.className).toContain(
+      "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_150px,#FF883D_310px,#FFDCC2_480px,#F8FAFC_640px)]",
+    );
+
+    const heroHeader = screen.getByTestId("storefront-hero-header");
+    expect(heroHeader.className).toContain("bg-transparent");
+    expect(heroHeader.className).not.toContain("sticky");
+    expect(heroHeader.className).not.toContain("shadow-");
+    expect(heroHeader.className).not.toContain("border-b");
+
+    // 2. 60px 紧凑吸顶栏常驻 DOM，未滚动过 140px 时隐藏（-translate-y-full + opacity-0）
+    const stickyBar = screen.getByTestId("storefront-compact-sticky-bar");
+    expect(stickyBar.getAttribute("data-visible")).toBe("false");
+    expect(stickyBar.className).toContain("h-[60px]");
+    expect(stickyBar.className).toContain("-translate-y-full");
+    expect(stickyBar.className).toContain("opacity-0");
+
+    // 3. 向下滚动超过 140px 后，紧凑吸顶栏丝滑滑入（translate-y-0 + opacity-100 + 白底毛玻璃）
+    Object.defineProperty(window, "scrollY", {
+      writable: true,
+      configurable: true,
+      value: 200,
+    });
+    fireEvent.scroll(window);
+
+    await waitFor(() => {
+      expect(stickyBar.getAttribute("data-visible")).toBe("true");
+    });
+    expect(stickyBar.className).toContain("translate-y-0");
+    expect(stickyBar.className).toContain("opacity-100");
+    expect(stickyBar.className).toContain("bg-white/95");
+    expect(stickyBar.className).toContain("backdrop-blur-[12px]");
+
+    // 4. 紧凑吸顶栏专属内容：反相紧凑 Logo、2px #FF5500 搜索框、频道切换头、以图找货、三项 B2B 快捷动作
+    expect(within(stickyBar).getByText("易富路")).toBeTruthy();
+    expect(within(stickyBar).getByText("议价看货")).toBeTruthy();
+    expect(within(stickyBar).getByText("我的订单")).toBeTruthy();
+    expect(within(stickyBar).getByTestId("compact-cart-count").textContent).toBe(
+      "2",
+    );
+
+    // 5. 吸顶栏内轻量频道切换「全部货源 ▾」可切至「清仓捡漏」，触发列表筛选并收起首屏渐变
+    fireEvent.click(
+      within(stickyBar).getByRole("button", { name: "切换搜索频道" }),
+    );
+    fireEvent.click(within(stickyBar).getByRole("option", { name: "清仓捡漏" }));
+
+    await waitFor(() => {
+      expect(pageShell.getAttribute("data-hero-seamless")).toBe("false");
+      expect(screen.getByText(/频道：企业清仓/)).toBeTruthy();
+    });
+
+    // 6. 滚回顶部后，紧凑吸顶栏自动收起
+    Object.defineProperty(window, "scrollY", {
+      writable: true,
+      configurable: true,
+      value: 40,
+    });
+    fireEvent.scroll(window);
+
+    await waitFor(() => {
+      expect(stickyBar.getAttribute("data-visible")).toBe("false");
+    });
+  });
+
+  it("renders guest buyer workbench with 3-col warm-apricot value props, sole orange login CTA, and zero meaningless zeros", async () => {
+    const qc = createAppQueryClient();
+    unregisterClient = registerAppQueryClient(qc);
+    mockStorefrontApis(0);
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StorefrontApp
+          user={null}
+          onUserChange={() => undefined}
+          onSwitchWorkspace={() => undefined}
+          onLogout={async () => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("storefront-product-grid");
+
+    // 顶栏右侧呈现纯白「登录」按钮
+    const heroHeader = screen.getByTestId("storefront-hero-header");
+    expect(within(heroHeader).getByRole("button", { name: "登录" })).toBeTruthy();
+
+    // 未登录右侧采购工作台：无四个 0、无商家入驻双橙按钮、三列价值点 + 唯一主按钮「立即登录」
+    const workbench = screen.getByLabelText("买家快捷工作台");
+    expect(within(workbench).getByText("欢迎来到易富路采购工作台")).toBeTruthy();
+    expect(within(workbench).queryByText("0")).toBeNull();
+    expect(within(workbench).queryByText("工厂/批发商免费入驻")).toBeNull();
+    const valueProps = within(workbench).getByTestId("workbench-value-props");
+    expect(valueProps.className).toContain("bg-[#FFF7F2]");
+    expect(within(valueProps).getByText("阶梯批价")).toBeTruthy();
+    expect(within(valueProps).getByText("议价看货")).toBeTruthy();
+    expect(within(valueProps).getByText("免邮自提")).toBeTruthy();
+    expect(within(workbench).getByRole("button", { name: "立即登录" })).toBeTruthy();
   });
 });

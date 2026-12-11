@@ -23,7 +23,7 @@ export async function runBuyerStorefrontCheckout({ browser, entryPrefix, fixture
     assertZeroVendorAntdLoaded(guards, "G01:#market-boot");
 
     // 2. 买家通过前台弹窗真实登录
-    const loginTrigger = page.getByRole("button", { name: /请登录|会员登录/ }).first();
+    const loginTrigger = page.getByRole("button", { name: /^(?:请登录|会员登录|立即登录|登录)$/ }).first();
     await loginTrigger.click();
     const authDialog = page.getByRole("dialog", { name: "会员登录与注册" });
     await authDialog.waitFor({ timeout: 10_000 });

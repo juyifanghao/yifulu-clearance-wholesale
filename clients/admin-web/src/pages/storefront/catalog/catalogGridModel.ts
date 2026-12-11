@@ -25,37 +25,45 @@ export interface HeroCategoryShortcut {
   categoryCode: string;
   iconKey:
     | "GENERAL"
+    | "CLEANING"
     | "HARDWARE"
+    | "SAFETY"
     | "APPAREL"
+    | "WORKWEAR"
     | "OFFICE"
+    | "STORE_SUPPLY"
     | "PACKAGING"
+    | "CRATE"
     | "EQUIPMENT"
     | "KITCHEN"
     | "DISPLAY"
-    | "SAFETY"
     | "RACK"
-    | "STORE_SUPPLY"
+    | "SECURITY"
     | "DIGITAL_OFFICE";
 }
 
-/** 首页左侧双列紧凑 12 宫格分类导航（不展示个位数 SKU 统计，避免暴露早期货盘深度） */
+/** 首页左侧双列 8 行紧凑分类导航（16 项、36px 行高、零 SKU 计数，锁定 330px 与右侧榜单严丝合缝等高） */
 export const HERO_CATEGORY_SHORTCUTS: readonly HeroCategoryShortcut[] = [
   { id: "general", label: "日用百货", categoryCode: "GENERAL", iconKey: "GENERAL" },
+  { id: "cleaning", label: "清洁收纳", categoryCode: "GENERAL", iconKey: "CLEANING" },
   { id: "hardware", label: "五金工具", categoryCode: "HARDWARE", iconKey: "HARDWARE" },
+  { id: "safety", label: "劳保安防", categoryCode: "APPAREL", iconKey: "SAFETY" },
   { id: "apparel", label: "服装鞋帽", categoryCode: "APPAREL", iconKey: "APPAREL" },
+  { id: "workwear", label: "工装定制", categoryCode: "APPAREL", iconKey: "WORKWEAR" },
   { id: "office", label: "办公文具", categoryCode: "OFFICE", iconKey: "OFFICE" },
+  { id: "store_supply", label: "门店耗材", categoryCode: "PACKAGING", iconKey: "STORE_SUPPLY" },
   { id: "packaging", label: "包装耗材", categoryCode: "PACKAGING", iconKey: "PACKAGING" },
+  { id: "crate", label: "周转箱袋", categoryCode: "PACKAGING", iconKey: "CRATE" },
   { id: "equipment", label: "商用设备", categoryCode: "EQUIPMENT", iconKey: "EQUIPMENT" },
   { id: "kitchen", label: "餐饮厨具", categoryCode: "EQUIPMENT", iconKey: "KITCHEN" },
   { id: "display", label: "展示陈列", categoryCode: "DISPLAY", iconKey: "DISPLAY" },
-  { id: "safety", label: "安防劳保", categoryCode: "APPAREL", iconKey: "SAFETY" },
   { id: "rack", label: "仓储货架", categoryCode: "DISPLAY", iconKey: "RACK" },
-  { id: "store_supply", label: "门店耗材", categoryCode: "PACKAGING", iconKey: "STORE_SUPPLY" },
+  { id: "security", label: "安防监控", categoryCode: "HARDWARE", iconKey: "SECURITY" },
   { id: "digital_office", label: "数码办公", categoryCode: "OFFICE", iconKey: "DIGITAL_OFFICE" },
 ];
 
 export interface HeroSceneCardData {
-  id: "factory" | "equipment" | "clearance" | "pickup";
+  id: "factory" | "equipment" | "clearance" | "pickup" | "consumable";
   label: string;
   item: CatalogItem | null;
 }
@@ -132,6 +140,22 @@ function collectUpTo(
   return result;
 }
 
+export function isCatalogHeroCollapsed(params: {
+  scene: StorefrontScene;
+  selectedCategory: string;
+  sellerFilter: StorefrontSellerFilter;
+  appliedKeyword: string;
+  pickupOnly: boolean;
+}): boolean {
+  return (
+    params.scene !== "ALL" ||
+    params.selectedCategory !== "ALL" ||
+    params.sellerFilter !== "ALL" ||
+    Boolean(params.appliedKeyword) ||
+    params.pickupOnly
+  );
+}
+
 export function buildCatalogSummary({
   allItems,
   categories,
@@ -169,12 +193,13 @@ export function buildCatalogSummary({
 
   const multiSkuKeys = buildMultiSkuSpuSet(allItems);
 
-  const hasAnyFilter =
-    scene !== "ALL" ||
-    selectedCategory !== "ALL" ||
-    sellerFilter !== "ALL" ||
-    Boolean(appliedKeyword) ||
-    pickupOnly;
+  const hasAnyFilter = isCatalogHeroCollapsed({
+    scene,
+    selectedCategory,
+    sellerFilter,
+    appliedKeyword,
+    pickupOnly,
+  });
   const heroCollapsed = hasAnyFilter;
 
   const sceneCounts = computeSceneCounts(allItems, {
@@ -239,6 +264,18 @@ export function buildCatalogSummary({
     pickUnique(availableFirst, sceneCardUsed, (it) => supportsPickup(it)) ??
     pickUnique(availableFirst, sceneCardUsed);
 
+  const consumableCardItem =
+    pickUnique(
+      wholesalePool,
+      sceneCardUsed,
+      (it) =>
+        it.category === "PACKAGING" ||
+        it.category === "OFFICE" ||
+        it.category === "GENERAL",
+    ) ??
+    pickUnique(wholesalePool, sceneCardUsed) ??
+    pickUnique(availableFirst, sceneCardUsed);
+
   const heroSceneCards: HeroSceneCardData[] = [
     { id: "factory", label: "源头厂货", item: factoryCardItem },
     { id: "equipment", label: "撤场设备", item: equipmentCardItem },
@@ -248,6 +285,7 @@ export function buildCatalogSummary({
       item: clearanceCardItem,
     },
     { id: "pickup", label: "同城自提", item: pickupCardItem },
+    { id: "consumable", label: "爆款耗材", item: consumableCardItem },
   ];
 
   const hotWholesaleItems = collectUpTo(

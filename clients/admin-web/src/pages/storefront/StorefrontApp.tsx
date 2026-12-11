@@ -11,6 +11,7 @@ import {
   type BuyerQuickListMode,
 } from "./BuyerQuickListModal";
 import { StorefrontHeader } from "./StorefrontHeader";
+import { isCatalogHeroCollapsed } from "./catalog/catalogGridModel";
 import {
   clearFootprintIds,
   loadFavoriteIds,
@@ -413,18 +414,52 @@ export function StorefrontApp({
       .filter((it): it is CatalogItem => Boolean(it));
   }, [data.allItems, footprintIds]);
 
+  const heroSeamless =
+    nav.route.pageView === "market" &&
+    !isCatalogHeroCollapsed({
+      scene: filters.scene,
+      selectedCategory: filters.selectedCategory,
+      sellerFilter: filters.sellerFilter,
+      appliedKeyword: filters.appliedKeyword,
+      pickupOnly: filters.pickupOnly,
+    });
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fa] font-sans text-ink-storefront">
+    <div
+      data-testid="storefront-page-shell"
+      data-hero-seamless={heroSeamless ? "true" : "false"}
+      className={`flex min-h-screen flex-col bg-[#F8FAFC] font-sans text-ink-storefront ${
+        heroSeamless
+          ? "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_150px,#FF883D_310px,#FFDCC2_480px,#F8FAFC_640px)]"
+          : ""
+      }`}
+    >
       <StorefrontHeader
         user={user}
         userId={user?.id ?? null}
         capabilities={data.capabilities}
         pageView={nav.route.pageView}
+        heroSeamless={heroSeamless}
         scene={filters.scene}
+        pickupOnly={filters.pickupOnly}
         keyword={filters.keywordInput}
         cartCount={data.cartItemCount}
+        favoriteCount={favoriteIds.length}
+        footprintCount={footprintItems.length}
         onSceneChange={(next) => {
           dispatchFilter({ type: "SET_SCENE", scene: next });
+          if (nav.route.pageView !== "market") nav.navigateToMarketHome();
+        }}
+        onTogglePickupOnly={(val) => {
+          dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val });
+          if (val && nav.route.pageView !== "market") nav.navigateToMarketHome();
+        }}
+        onSelectCategory={(code) => {
+          dispatchFilter({ type: "SET_CATEGORY", category: code });
+          if (nav.route.pageView !== "market") nav.navigateToMarketHome();
+        }}
+        onSellerFilterChange={(seller) => {
+          dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: seller });
           if (nav.route.pageView !== "market") nav.navigateToMarketHome();
         }}
         onKeywordChange={(next) =>
@@ -441,6 +476,8 @@ export function StorefrontApp({
         }}
         onGoHome={handleGoHome}
         onOpenCart={openCartAndRefresh}
+        onOpenFavorites={() => setQuickListMode("favorites")}
+        onOpenFootprints={() => setQuickListMode("footprints")}
         onOpenBuyerCenter={(tab) => nav.handleOpenBuyerCenter(tab)}
         onOpenAuth={(mode) => {
           pendingAfterLoginRef.current = null;
