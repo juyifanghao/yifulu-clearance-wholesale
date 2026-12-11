@@ -82,28 +82,106 @@ export const ORDER_STATUS_TO_PLATFORM_TAB: Record<OrderStatusCode, PlatformOrder
   SHIPPING_EXCEPTION: "EXCEPTION",
 };
 
-type StatusInput = Pick<Order, "statusCode" | "status" | "state" | "paymentState" | "lines">;
+type StatusInput = Pick<
+  Order,
+  "statusCode" | "status" | "state" | "paymentState" | "refundHeldCents" | "lines"
+>;
 
-export function deriveOrderStatusCode({ state, paymentState, totalQuantity, shippedQuantity }: {
+export function computeRefundHeldCents(
+  refundBudget?: Partial<RefundBudgetResponseDTO> | null,
+): number {
+  if (!refundBudget) return 0;
+  const rawFreight = Number(refundBudget.freightHeld ?? 0);
+  let total = Number.isFinite(rawFreight) && rawFreight > 0 ? rawFreight : 0;
+  const heldCents = refundBudget.heldCents;
+  if (heldCents && typeof heldCents === "object") {
+    for (const value of Object.values(heldCents)) {
+      const amount = Number(value ?? 0);
+      if (Number.isFinite(amount) && amount > 0) {
+        total += amount;
+      }
+    }
+  }
+  return Math.max(0, Math.trunc(total));
+}
+
+export function isOrderAfterSalesBlocked(order: StatusInput): boolean {
+  if ((order.refundHeldCents ?? 0) > 0) return true;
+  if (order.statusCode === "AFTER_SALES") return true;
+  const lines = order.lines;
+  if (Array.isArray(lines) && lines.length > 0) {
+    const remainingBeforeFreeze = lines.reduce(
+      (sum, line) =>
+        sum +
+        Math.max(
+          0,
+          line.quantity - (line.unshippedRefundedQty ?? 0) - line.shipped,
+        ),
+      0,
+    );
+    const frozenUnshipped = lines.reduce(
+      (sum, line) => sum + Math.max(0, line.frozenUnshippedQty ?? 0),
+      0,
+    );
+    if (remainingBeforeFreeze > 0 && frozenUnshipped >= remainingBeforeFreeze) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function deriveOrderStatusCode({
+  state,
+  paymentState,
+  totalQuantity,
+  shippedQuantity,
+  refundHeldCents = 0,
+  fullyFrozenUnshipped = false,
+}: {
   state?: string;
   paymentState?: string;
   totalQuantity: number;
   shippedQuantity: number;
+  refundHeldCents?: number;
+  fullyFrozenUnshipped?: boolean;
 }): OrderStatusCode {
   if (state === "PAYMENT_EXCEPTION" || paymentState === "CAPTURED_EXCEPTION") return "PAYMENT_EXCEPTION";
-  if (state === "CANCELLED" || (state === "CLOSED" && paymentState !== "PAID")) return "CLOSED";
+  if (state === "CANCELLED" || state === "CLOSED") return "CLOSED";
   if (state === "CLOSING") return "CLOSING";
-  if (state === "COMPLETED" || state === "CLOSED") return "COMPLETED";
+  if (state === "COMPLETED") return "COMPLETED";
   if (paymentState !== "PAID") return "PENDING_PAYMENT";
+  const hasUnshipped =
+    shippedQuantity < totalQuantity ||
+    (totalQuantity === 0 && shippedQuantity === 0);
+  if (
+    hasUnshipped &&
+    (refundHeldCents > 0 || (shippedQuantity === 0 && fullyFrozenUnshipped))
+  ) {
+    return "AFTER_SALES";
+  }
   if (shippedQuantity === 0) return "TO_SHIP";
   if (shippedQuantity >= totalQuantity) return "SHIPPED";
   return "PARTIALLY_SHIPPED";
 }
 
-function statusFromLines(state?: string, paymentState?: string, lines: OrderLineItem[] = []) {
+function statusFromLines(
+  state?: string,
+  paymentState?: string,
+  lines: OrderLineItem[] = [],
+  refundHeldCents = 0,
+) {
   const totalQuantity = lines.reduce((sum, line) => sum + line.quantity - (line.unshippedRefundedQty ?? 0), 0);
   const shippedQuantity = lines.reduce((sum, line) => sum + line.shipped, 0);
-  return deriveOrderStatusCode({ state, paymentState, totalQuantity, shippedQuantity });
+  const frozenUnshipped = lines.reduce((sum, line) => sum + Math.max(0, line.frozenUnshippedQty ?? 0), 0);
+  const fullyFrozenUnshipped = totalQuantity > 0 && frozenUnshipped >= totalQuantity;
+  return deriveOrderStatusCode({
+    state,
+    paymentState,
+    totalQuantity,
+    shippedQuantity,
+    refundHeldCents,
+    fullyFrozenUnshipped,
+  });
 }
 
 const codeByLabel = new Map<string, OrderStatusCode>([
@@ -117,21 +195,31 @@ const codeByLabel = new Map<string, OrderStatusCode>([
 export function resolveOrderStatusCode(order: StatusInput): OrderStatusCode {
   if (order.statusCode) return order.statusCode;
   const { state, paymentState, lines } = order;
+  const refundHeldCents = order.refundHeldCents ?? 0;
   if (
     state === "PAYMENT_EXCEPTION" ||
     paymentState === "CAPTURED_EXCEPTION" ||
     state === "CLOSING" ||
     state === "CANCELLED" ||
+    state === "CLOSED" ||
     state === "COMPLETED" ||
-    (state === "CLOSED" && paymentState) ||
     (paymentState && paymentState !== "PAID")
   ) {
-    return deriveOrderStatusCode({ state, paymentState, totalQuantity: 0, shippedQuantity: 0 });
+    return deriveOrderStatusCode({
+      state,
+      paymentState,
+      totalQuantity: 0,
+      shippedQuantity: 0,
+      refundHeldCents,
+    });
   }
   const legacy = codeByLabel.get(order.status);
   if (legacy === "IN_TRANSIT" || legacy === "PENDING_RECEIPT" || legacy === "AFTER_SALES") return legacy;
   if (paymentState === "PAID" && Array.isArray(lines) && lines.length > 0) {
-    return statusFromLines(state, paymentState, lines);
+    return statusFromLines(state, paymentState, lines, refundHeldCents);
+  }
+  if (paymentState === "PAID" && refundHeldCents > 0) {
+    return "AFTER_SALES";
   }
   // Unrecognized legacy data must not make an order eligible for shipment.
   return legacy ?? "PENDING_PAYMENT";
@@ -155,6 +243,23 @@ export const isOrderToShip = (order: StatusInput) => resolveOrderStatusCode(orde
 export const isOrderPartiallyShipped = (order: StatusInput) => resolveOrderStatusCode(order) === "PARTIALLY_SHIPPED";
 export const isOrderPaidActive = (order: StatusInput) => PAID_ACTIVE_STATUS_CODES.has(resolveOrderStatusCode(order));
 export const isOrderAwaitingShipment = (order: StatusInput) => isOrderToShip(order) || isOrderPartiallyShipped(order);
+export const isOrderMerchantPendingShipment = (order: StatusInput): boolean => {
+  if (!isOrderAwaitingShipment(order) || isOrderAfterSalesBlocked(order)) {
+    return false;
+  }
+  if (!Array.isArray(order.lines) || order.lines.length === 0) {
+    return true;
+  }
+  return order.lines.some(
+    (line) =>
+      line.fulfillmentMode !== "SUPPLIER_DROPSHIP" &&
+      line.quantity -
+        (line.unshippedRefundedQty ?? 0) -
+        line.shipped -
+        (line.frozenUnshippedQty ?? 0) >
+        0,
+  );
+};
 export const isOrderShippedOrInTransit = (order: StatusInput) => ["SHIPPED", "IN_TRANSIT"].includes(resolveOrderStatusCode(order));
 export const isOrderInFulfillment = (order: StatusInput) =>
   ["TO_SHIP", "PARTIALLY_SHIPPED", "SHIPPED", "IN_TRANSIT", "PENDING_RECEIPT"].includes(resolveOrderStatusCode(order));
@@ -288,7 +393,8 @@ export function mapTradeOrder(raw: RawTradeOrder, { merchantName, existingOrder,
   });
 
   const paymentState = String(raw?.paymentState ?? "");
-  const statusCode = statusFromLines(state, paymentState, orderLines);
+  const refundHeldCents = computeRefundHeldCents(raw?.refundBudget);
+  const statusCode = statusFromLines(state, paymentState, orderLines, refundHeldCents);
 
   const receiver = String(raw?.delivery?.receiver ?? "");
   const phone = String(raw?.delivery?.phone ?? "");
@@ -325,6 +431,7 @@ export function mapTradeOrder(raw: RawTradeOrder, { merchantName, existingOrder,
     delivery: isPickup ? "自提" : "物流",
     state,
     paymentState,
+    refundHeldCents,
     version: Number(raw?.version ?? 0),
     imageUrl: cachedThumb || existingOrder?.imageUrl,
     evidenceId: firstEvidenceId || undefined,

@@ -54,7 +54,7 @@ function DualHostRouterDispatcher() {
   const section: PlatformSection = sectionFromHash(routeHash) ?? "dashboard";
 
   const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(false);
-  const { healthChecking, allowedSellerTypes } =
+  const { healthChecking, allowedSellerTypes, enabledScenes } =
     useRuntimeHealth(setPcStorefrontEnabled);
   const { toastMessages, notify } = useConsoleToasts();
   const {
@@ -282,6 +282,7 @@ function DualHostRouterDispatcher() {
         sessionChecking={sessionChecking}
         pcStorefrontEnabled={pcStorefrontEnabled}
         allowedSellerTypes={allowedSellerTypes}
+        enabledScenes={enabledScenes}
         availableWorkspaces={availableWorkspaces}
         toastMessages={toastMessages}
         onGoStorefront={() => changeWorkspace("buyer")}

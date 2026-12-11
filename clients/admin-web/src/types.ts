@@ -219,6 +219,7 @@ export interface Order {
   delivery: "物流" | "自提";
   state?: string;
   paymentState?: string;
+  refundHeldCents?: number;
   version?: number;
   imageUrl?: string;
   evidenceId?: string;

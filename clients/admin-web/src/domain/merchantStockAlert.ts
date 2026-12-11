@@ -1,4 +1,5 @@
 import { canReadWorkspaceResource, type AccessContext } from "./accessControl";
+import { isProductLowStock } from "./managementConsole";
 import type { DashboardSummary, LiveUser, Merchant, Order, Product, Workspace } from "../types";
 
 export const LIVE_LOW_STOCK_THRESHOLD = 5;
@@ -46,6 +47,7 @@ export interface MerchantStockAlertInput {
   hasMoreProducts?: boolean;
   canLoadMoreProducts?: boolean;
   maxVisibleItems?: number;
+  nowMs?: number;
 }
 
 function normalizeSummaryCount(value: number | null | undefined): number | null {
@@ -62,6 +64,7 @@ export function resolveMerchantStockAlertState({
   hasMoreProducts = false,
   canLoadMoreProducts,
   maxVisibleItems = MAX_DASHBOARD_STOCK_ALERTS,
+  nowMs = Date.now(),
 }: MerchantStockAlertInput): MerchantStockAlertState {
   if (!canInventory) {
     return {
@@ -82,7 +85,7 @@ export function resolveMerchantStockAlertState({
   const summaryCount = normalizeSummaryCount(summaryLowStockItems);
 
   const matched = products
-    .filter((product) => !product.stockRestricted && product.stock <= threshold)
+    .filter((product) => isProductLowStock(product, threshold, nowMs))
     .sort((left, right) => left.stock - right.stock);
   const items = matched.slice(0, maxVisibleItems);
   const loadedLowStockCount = matched.length;
@@ -160,11 +163,13 @@ export function reconcileMerchantLowStockSummary({
   previousProduct,
   updatedProduct,
   lowStockThreshold = LIVE_LOW_STOCK_THRESHOLD,
+  nowMs = Date.now(),
 }: {
   summary: DashboardSummary | null;
   previousProduct: Product | undefined;
   updatedProduct: Product;
   lowStockThreshold?: number;
+  nowMs?: number;
 }): DashboardSummary | null {
   if (
     !summary ||
@@ -179,8 +184,8 @@ export function reconcileMerchantLowStockSummary({
   ) {
     return summary;
   }
-  const wasLow = previousProduct.stock <= lowStockThreshold ? 1 : 0;
-  const isLow = updatedProduct.stock <= lowStockThreshold ? 1 : 0;
+  const wasLow = isProductLowStock(previousProduct, lowStockThreshold, nowMs) ? 1 : 0;
+  const isLow = isProductLowStock(updatedProduct, lowStockThreshold, nowMs) ? 1 : 0;
   const delta = isLow - wasLow;
   if (delta === 0) return summary;
   return {
@@ -193,10 +198,12 @@ export function reconcileMerchantLowStockOnCreate({
   summary,
   createdProduct,
   lowStockThreshold = LIVE_LOW_STOCK_THRESHOLD,
+  nowMs = Date.now(),
 }: {
   summary: DashboardSummary | null;
   createdProduct: Product;
   lowStockThreshold?: number;
+  nowMs?: number;
 }): DashboardSummary | null {
   if (
     !summary ||
@@ -204,8 +211,7 @@ export function reconcileMerchantLowStockOnCreate({
     summary.merchantId !== createdProduct.merchantId ||
     typeof summary.lowStockItems !== "number" ||
     !Number.isFinite(summary.lowStockItems) ||
-    createdProduct.stockRestricted ||
-    createdProduct.stock > lowStockThreshold
+    !isProductLowStock(createdProduct, lowStockThreshold, nowMs)
   ) {
     return summary;
   }

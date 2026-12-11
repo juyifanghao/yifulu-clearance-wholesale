@@ -57,9 +57,13 @@ export function useRuntimeHealth(
   const allowedSellerTypes = Array.isArray(healthQuery.data?.allowedSellerTypes)
     ? healthQuery.data.allowedSellerTypes
     : undefined;
+  const enabledScenes = Array.isArray(healthQuery.data?.enabledScenes)
+    ? healthQuery.data.enabledScenes
+    : undefined;
 
   return {
     healthChecking: healthQuery.isPending,
     allowedSellerTypes,
+    enabledScenes,
   };
 }

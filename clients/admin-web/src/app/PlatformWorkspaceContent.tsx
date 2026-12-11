@@ -5,19 +5,23 @@ import {
   canReadWorkspaceResource,
   canSeeSection,
   getAccessEpochKey,
+  hasPermission,
   type AccessContext,
 } from "../domain/accessControl";
+import { isSectionEnabledByScenes } from "../domain/navigation";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import { usePlatformProductsQuery } from "../queries/platform/platformCatalogQueries";
 import {
   platformQueryKeys,
   usePlatformDashboardSummaryQuery,
 } from "../queries/platform/platformDashboardQueries";
+import { useGovernanceRolesQuery } from "../queries/platform/platformGovernanceQueries";
 import { usePlatformMerchantsQuery } from "../queries/platform/platformMerchantsQueries";
 import { usePlatformOrdersQuery } from "../queries/platform/platformOrdersQueries";
 import { flattenInfinitePages } from "../queries/supplierQueries";
 import type {
   LiveUser,
+  MarketScene,
   PlatformSection,
   SearchSeed,
   ToastMessage,
@@ -41,10 +45,18 @@ import {
   WorkspaceLoadingFallback,
 } from "./workspaceLazyPages";
 
+const BUILTIN_PLATFORM_ROLE_CODES = new Set([
+  "ADMIN",
+  "REVIEWER",
+  "FINANCE",
+  "SUPPORT",
+]);
+
 export interface PlatformWorkspaceContentProps {
   workspaceScopeKey: string;
   section: PlatformSection;
   access: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   liveUser: LiveUser | null;
   availableWorkspaces: Workspace[];
   onWorkspaceChange: (next: Workspace) => void;
@@ -62,6 +74,7 @@ export function PlatformWorkspaceContent({
   workspaceScopeKey,
   section,
   access,
+  enabledScenes,
   liveUser,
   availableWorkspaces,
   onWorkspaceChange,
@@ -74,6 +87,26 @@ export function PlatformWorkspaceContent({
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
   const [quickSearchActivated, setQuickSearchActivated] = useState(false);
 
+  const canManageRoles = hasPermission(access, "platform.role.manage");
+  const hasCustomPlatformRole = Boolean(
+    liveUser?.platformRoles?.some(
+      (code) => !BUILTIN_PLATFORM_ROLE_CODES.has(code),
+    ),
+  );
+  const rolesQuery = useGovernanceRolesQuery(liveUser?.id, {
+    isPlatform: true,
+    enabled: Boolean(canManageRoles && hasCustomPlatformRole),
+  });
+  const roleNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const role of rolesQuery.data?.roles ?? []) {
+      if (role.code && role.name) {
+        map.set(role.code, role.name);
+      }
+    }
+    return map;
+  }, [rolesQuery.data?.roles]);
+
   const currentMerchant = liveUser?.merchants[0];
   const identity = useMemo(
     () =>
@@ -82,8 +115,9 @@ export function PlatformWorkspaceContent({
         liveUser,
         currentMerchant,
         shopInfo: null,
+        roleNameByCode,
       }),
-    [liveUser, currentMerchant],
+    [liveUser, currentMerchant, roleNameByCode],
   );
 
   const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
@@ -146,16 +180,26 @@ export function PlatformWorkspaceContent({
 
   const onNavigate = useCallback(
     (next: PlatformSection) => {
+      if (!isSectionEnabledByScenes("platform", next, enabledScenes)) {
+        onNotify("当前系统运行模式未开启该板块", "warning");
+        return;
+      }
       if (!canSeeSection("platform", next, access)) {
         onNotify("当前角色没有该模块的访问权限", "warning");
         return;
       }
       onSectionChange(next);
     },
-    [access, onNotify, onSectionChange],
+    [access, enabledScenes, onNotify, onSectionChange],
   );
 
-  const sectionPermitted = canSeeSection("platform", section, access);
+  const sectionEnabledByScene = isSectionEnabledByScenes(
+    "platform",
+    section,
+    enabledScenes,
+  );
+  const sectionPermitted =
+    sectionEnabledByScene && canSeeSection("platform", section, access);
 
   let page: ReactNode;
   if (!sectionPermitted) {
@@ -166,10 +210,12 @@ export function PlatformWorkspaceContent({
           description={
             <div className="space-y-1 py-2">
               <div className="text-console font-semibold text-ink-primary">
-                暂无该模块访问权限
+                {sectionEnabledByScene ? "暂无该模块访问权限" : "当前模式未开启该业务板块"}
               </div>
               <div className="text-dense text-ink-muted">
-                当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。
+                {sectionEnabledByScene
+                  ? "当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。"
+                  : "当前部署环境已关闭该场景入口，请从左侧菜单选择其他已启用模块。"}
               </div>
             </div>
           }
@@ -181,6 +227,7 @@ export function PlatformWorkspaceContent({
       <PlatformDashboard
         liveUserId={liveUser?.id}
         access={access}
+        enabledScenes={enabledScenes}
         windowValue={dashboardWindow}
         onWindowChange={setDashboardWindow}
         onNavigate={onNavigate}
@@ -302,6 +349,7 @@ export function PlatformWorkspaceContent({
       surface="platform"
       section={section}
       access={access}
+      enabledScenes={enabledScenes}
       merchantName={identity.merchantName}
       userName={identity.userName}
       userRoleLabel={identity.userRoleLabel}

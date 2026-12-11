@@ -9,6 +9,7 @@ import {
   buildInventoryTabItems,
   formatInventorySaleRule,
   getInventoryAdjustDisableReason,
+  isClearanceProductExpired,
   isProductLowStock,
   resolveProductWarningLine,
   type InventoryKpiSummary,
@@ -155,6 +156,22 @@ export function InventoryTableSection({
             <div>
               <strong className="text-ink-muted">—</strong>
               <div className="text-caption text-ink-muted">整批固定</div>
+            </div>
+          );
+        }
+        if (product.status !== "PUBLISHED") {
+          return (
+            <div>
+              <strong className="text-ink-muted">—</strong>
+              <div className="text-caption text-ink-muted">非在售不预警</div>
+            </div>
+          );
+        }
+        if (isClearanceProductExpired(product)) {
+          return (
+            <div>
+              <strong className="text-ink-muted">—</strong>
+              <div className="text-caption text-ink-muted">已过期不预警</div>
             </div>
           );
         }

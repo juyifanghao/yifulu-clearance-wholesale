@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import { useQueries } from "@tanstack/react-query";
 import { ShopOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Empty, Select, Space, Tag } from "antd";
 import { MerchantResubmitModal } from "../components/MerchantResubmitModal";
@@ -6,22 +7,29 @@ import { ConsoleLayout } from "../components/console/ConsoleLayout";
 import {
   canReadWorkspaceResource,
   canSeeSection,
+  hasPermission,
   type AccessContext,
 } from "../domain/accessControl";
 import { pickPreferredMerchant } from "../domain/merchantEntry";
+import { isSectionEnabledByScenes } from "../domain/navigation";
+import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import {
   MERCHANT_SELLER_TYPE_META,
   flattenInfinitePages,
-  flattenMerchantWholesalePages,
+  isForbiddenQueryError,
+  merchantQueryKeys,
   normalizeMerchantSellerType,
   useMerchantDashboardSummaryQuery,
   useMerchantOrdersQuery,
   useMerchantQualificationQuery,
   useMerchantStorefrontQuery,
-  useMerchantWholesaleCatalogQuery,
 } from "../queries/merchantQueries";
+import { usePlatformInventoryQuery } from "../queries/platform/platformCatalogQueries";
+import { useGovernanceRolesQuery } from "../queries/platform/platformGovernanceQueries";
+import { fetchShopSafe } from "../queries/platform/platformMerchantsQueries";
 import type {
   LiveUser,
+  MarketScene,
   PlatformSection,
   SearchSeed,
   ShopInfo,
@@ -62,10 +70,17 @@ function merchantOptionSuffix(state?: string): string {
   return "";
 }
 
+const BUILTIN_MERCHANT_ROLE_CODES = new Set([
+  "CATALOG",
+  "FULFILLMENT",
+  "AFTERSALES",
+]);
+
 export interface MerchantWorkspaceContentProps {
   workspaceScopeKey: string;
   section: PlatformSection;
   access: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   liveUser: LiveUser | null;
   currentMerchant: LiveUser["merchants"][number] | undefined;
   availableWorkspaces: Workspace[];
@@ -86,6 +101,7 @@ export function MerchantWorkspaceContent({
   workspaceScopeKey,
   section,
   access,
+  enabledScenes,
   liveUser,
   currentMerchant,
   availableWorkspaces,
@@ -96,6 +112,7 @@ export function MerchantWorkspaceContent({
   onLogout,
   onNotify,
 }: MerchantWorkspaceContentProps) {
+  const queryClient = useAppQueryClient();
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [resubmitOpen, setResubmitOpen] = useState(false);
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
@@ -137,6 +154,29 @@ export function MerchantWorkspaceContent({
     };
   }, [merchantId, savedShopOverride, storefrontQuery.data]);
 
+  const canManageStaff = hasPermission(access, "merchant.staff.manage");
+  const hasCustomMerchantRole =
+    !merchantOwner &&
+    Boolean(
+      currentMerchant?.roles?.some(
+        (code) => !BUILTIN_MERCHANT_ROLE_CODES.has(code),
+      ),
+    );
+  const rolesQuery = useGovernanceRolesQuery(liveUser?.id, {
+    isPlatform: false,
+    merchantId: currentMerchant?.id,
+    enabled: Boolean(currentMerchant?.id && canManageStaff && hasCustomMerchantRole),
+  });
+  const roleNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const role of rolesQuery.data?.roles ?? []) {
+      if (role.code && role.name) {
+        map.set(role.code, role.name);
+      }
+    }
+    return map;
+  }, [rolesQuery.data?.roles]);
+
   const identity = useMemo(
     () =>
       resolveWorkspaceIdentity({
@@ -144,8 +184,9 @@ export function MerchantWorkspaceContent({
         liveUser,
         currentMerchant,
         shopInfo: effectiveShopInfo,
+        roleNameByCode,
       }),
-    [liveUser, currentMerchant, effectiveShopInfo],
+    [liveUser, currentMerchant, effectiveShopInfo, roleNameByCode],
   );
 
   const effectiveSection: PlatformSection =
@@ -170,6 +211,14 @@ export function MerchantWorkspaceContent({
       ? summaryQuery.data
       : null;
 
+  const handleRefreshDashboard = useCallback(async () => {
+    if (!canReadDashboard) return;
+    const result = await summaryQuery.refetch();
+    if (result.isError && !isForbiddenQueryError(result.error)) {
+      throw result.error ?? new Error("工作台看板摘要刷新失败");
+    }
+  }, [canReadDashboard, summaryQuery]);
+
   const qualificationQuery = useMerchantQualificationQuery(
     liveUser?.id,
     currentMerchant?.id,
@@ -177,18 +226,16 @@ export function MerchantWorkspaceContent({
   );
   const rejectionReason = qualificationQuery.data?.reason ?? "";
 
-  // 仅在用户聚焦顶栏快捷搜索框时按需拉取单页商品与订单数据
-  const quickSearchProductsQuery = useMerchantWholesaleCatalogQuery(
-    liveUser?.id,
-    currentMerchant?.id,
-    {
-      canReadInventory,
-      fallbackMerchantName: identity.merchantName,
-      enabled: Boolean(
-        quickSearchActivated && currentMerchant?.id && canReadProducts,
-      ),
-    },
-  );
+  // 仅在用户聚焦顶栏快捷搜索框时按需拉取单页全板块商品（含批发与清仓）与订单数据
+  const quickSearchProductsQuery = usePlatformInventoryQuery(liveUser?.id, {
+    scope: "merchant",
+    merchantId: currentMerchant?.id,
+    fallbackMerchantName: identity.merchantName,
+    canReadInventory,
+    enabled: Boolean(
+      quickSearchActivated && currentMerchant?.id && canReadProducts,
+    ),
+  });
   const quickSearchOrdersQuery = useMerchantOrdersQuery(
     liveUser?.id,
     currentMerchant?.id,
@@ -199,8 +246,7 @@ export function MerchantWorkspaceContent({
   );
 
   const quickSearchProducts = useMemo(
-    () =>
-      flattenMerchantWholesalePages(quickSearchProductsQuery.data?.pages).items,
+    () => flattenInfinitePages(quickSearchProductsQuery.data?.pages),
     [quickSearchProductsQuery.data?.pages],
   );
   const quickSearchOrders = useMemo(
@@ -217,16 +263,26 @@ export function MerchantWorkspaceContent({
 
   const onNavigate = useCallback(
     (next: PlatformSection) => {
+      if (!isSectionEnabledByScenes("merchant", next, enabledScenes)) {
+        onNotify("当前系统运行模式未开启该板块", "warning");
+        return;
+      }
       if (!canSeeSection("merchant", next, access)) {
         onNotify("当前角色没有该模块的访问权限", "warning");
         return;
       }
       onSectionChange(next);
     },
-    [access, onNotify, onSectionChange],
+    [access, enabledScenes, onNotify, onSectionChange],
   );
 
-  const sectionPermitted = canSeeSection("merchant", effectiveSection, access);
+  const sectionEnabledByScene = isSectionEnabledByScenes(
+    "merchant",
+    effectiveSection,
+    enabledScenes,
+  );
+  const sectionPermitted =
+    sectionEnabledByScene && canSeeSection("merchant", effectiveSection, access);
 
   let page: ReactNode;
   if (!sectionPermitted) {
@@ -237,10 +293,12 @@ export function MerchantWorkspaceContent({
           description={
             <div className="space-y-1 py-2">
               <div className="text-console font-semibold text-ink-primary">
-                暂无该模块访问权限
+                {sectionEnabledByScene ? "暂无该模块访问权限" : "当前模式未开启该业务板块"}
               </div>
               <div className="text-dense text-ink-muted">
-                当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。
+                {sectionEnabledByScene
+                  ? "当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。"
+                  : "当前部署环境已关闭该场景入口，请从左侧菜单选择其他已启用模块。"}
               </div>
             </div>
           }
@@ -253,11 +311,23 @@ export function MerchantWorkspaceContent({
         liveUserId={liveUser?.id}
         merchantId={merchantId}
         summary={resolvedSummary}
+        summaryError={summaryQuery.error}
+        summaryTransitioning={
+          summaryQuery.isPlaceholderData && summaryQuery.isFetching
+        }
         access={access}
+        enabledScenes={enabledScenes}
         userName={identity.userName}
         merchantName={identity.merchantName}
+        loading={
+          canReadDashboard &&
+          summaryQuery.isPending &&
+          !summaryQuery.isPlaceholderData
+        }
         windowValue={dashboardWindow}
         onWindowChange={setDashboardWindow}
+        onRefresh={handleRefreshDashboard}
+        onNotify={onNotify}
         onNavigate={onNavigate}
       />
     );
@@ -369,10 +439,50 @@ export function MerchantWorkspaceContent({
     );
   }
 
-  const multiMerchants = liveUser?.merchants ?? [];
+  const multiMerchants = useMemo(
+    () => liveUser?.merchants ?? [],
+    [liveUser?.merchants],
+  );
   const showMerchantSwitcher = multiMerchants.length > 1;
   const activeMerchantValue =
     currentMerchant?.id ?? pickPreferredMerchant(multiMerchants)?.id ?? "";
+
+  const siblingShops = useMemo(
+    () =>
+      showMerchantSwitcher
+        ? multiMerchants.filter((shop) => shop.id !== currentMerchant?.id)
+        : [],
+    [showMerchantSwitcher, multiMerchants, currentMerchant?.id],
+  );
+  const siblingShopQueries = useQueries(
+    {
+      queries: siblingShops.map((shop) => ({
+        queryKey: merchantQueryKeys.storefront(liveUser?.id, shop.id, shop.state),
+        staleTime: 60_000,
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          fetchShopSafe(shop.id, "merchant", signal),
+      })),
+    },
+    queryClient,
+  );
+  const shopNameByMerchantId = useMemo(() => {
+    const map = new Map<string, string>();
+    if (currentMerchant?.id && effectiveShopInfo?.shopName) {
+      map.set(currentMerchant.id, effectiveShopInfo.shopName);
+    }
+    siblingShops.forEach((shop, idx) => {
+      const resolved = siblingShopQueries[idx]?.data?.shopName?.trim();
+      if (resolved) {
+        map.set(shop.id, resolved);
+      }
+    });
+    return map;
+  }, [
+    currentMerchant?.id,
+    effectiveShopInfo?.shopName,
+    siblingShops,
+    siblingShopQueries,
+  ]);
 
   const sellerBadge = currentMerchant?.sellerType
     ? MERCHANT_SELLER_TYPE_META[
@@ -394,7 +504,7 @@ export function MerchantWorkspaceContent({
       suffixIcon={<ShopOutlined />}
       options={multiMerchants.map((shop) => ({
         value: shop.id,
-        label: `${shop.name}${merchantOptionSuffix(shop.state)}`,
+        label: `${shopNameByMerchantId.get(shop.id) || shop.name}${merchantOptionSuffix(shop.state)}`,
       }))}
     />
   ) : undefined;
@@ -449,6 +559,7 @@ export function MerchantWorkspaceContent({
         surface="merchant"
         section={effectiveSection}
         access={access}
+        enabledScenes={enabledScenes}
         merchantName={identity.merchantName}
         userName={identity.merchantName || identity.userName}
         userRoleLabel={identity.userRoleLabel}
@@ -468,6 +579,20 @@ export function MerchantWorkspaceContent({
         banner={bannerNode}
       >
         <div key={workspaceScopeKey}>
+          {searchSeed &&
+            searchSeed.keyword &&
+            (searchSeed.section === "products" ||
+              searchSeed.section === "clearance") &&
+            searchSeed.section === effectiveSection && (
+              <Alert
+                type="info"
+                showIcon
+                closable
+                onClose={() => setSearchSeed(null)}
+                className="mb-3"
+                title={`已携带顶栏快捷搜索关键词：「${searchSeed.keyword}」`}
+              />
+            )}
           <Suspense fallback={<WorkspaceLoadingFallback />}>{page}</Suspense>
         </div>
       </ConsoleLayout>

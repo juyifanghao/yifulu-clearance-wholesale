@@ -7,23 +7,26 @@ import {
   canSeeSection,
   type AccessContext,
 } from "../../domain/accessControl";
+import { isClearanceSceneEnabled } from "../../domain/navigation";
 import {
   flattenInfinitePages,
-  flattenMerchantWholesalePages,
+  formatMerchantClientError,
   isForbiddenQueryError,
   useMerchantAfterSalesSummaryQuery,
   useMerchantDashboardSummaryQuery,
   useMerchantOrdersQuery,
   useMerchantQuotesQuery,
-  useMerchantWholesaleCatalogQuery,
 } from "../../queries/merchantQueries";
+import { usePlatformInventoryQuery } from "../../queries/platform/platformCatalogQueries";
 import type {
   AfterSalesItem,
   DashboardSummary,
+  MarketScene,
   Order,
   Product,
   Quote,
   Section,
+  ToastMessage,
 } from "../../types";
 import {
   buildMerchantDashboardViewModel,
@@ -42,7 +45,10 @@ export interface MerchantDashboardPageProps {
   quotes?: Quote[];
   afterSales?: AfterSalesItem[];
   summary?: DashboardSummary | null;
+  summaryError?: unknown;
+  summaryTransitioning?: boolean;
   access?: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   userName?: string;
   merchantName?: string;
   loading?: boolean;
@@ -52,6 +58,7 @@ export interface MerchantDashboardPageProps {
   windowValue?: "7d" | "30d";
   onWindowChange?: (next: "7d" | "30d") => void;
   onRefresh?: () => Promise<void> | void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
   onNavigate: (section: Section) => void;
 }
 
@@ -68,7 +75,10 @@ export function MerchantDashboardPage({
   quotes: propQuotes,
   afterSales: propAfterSales,
   summary: propSummary,
+  summaryError: propSummaryError,
+  summaryTransitioning: propSummaryTransitioning = false,
   access = ANONYMOUS_ACCESS,
+  enabledScenes,
   userName,
   merchantName,
   loading = false,
@@ -78,6 +88,7 @@ export function MerchantDashboardPage({
   windowValue: propWindowValue,
   onWindowChange,
   onRefresh,
+  onNotify,
   onNavigate,
 }: MerchantDashboardPageProps) {
   const [internalWindow, setInternalWindow] = useState<"7d" | "30d">(
@@ -86,6 +97,8 @@ export function MerchantDashboardPage({
   const [refreshedAt, setRefreshedAt] = useState<string>(() =>
     formatMerchantRefreshTime(),
   );
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   useEffect(() => {
     if (propWindowValue) {
@@ -95,6 +108,7 @@ export function MerchantDashboardPage({
 
   const effectiveWindow: "7d" | "30d" = propWindowValue ?? internalWindow;
   const range: TrendRange = effectiveWindow === "30d" ? 30 : 7;
+  const clearanceEnabled = isClearanceSceneEnabled(enabledScenes);
 
   const effectiveMerchantId =
     merchantId ||
@@ -123,7 +137,10 @@ export function MerchantDashboardPage({
   const quotesQuery = useMerchantQuotesQuery(
     liveUserId,
     effectiveMerchantId,
-    propQuotes === undefined && canQuotes && Boolean(effectiveMerchantId),
+    propQuotes === undefined &&
+      canQuotes &&
+      clearanceEnabled &&
+      Boolean(effectiveMerchantId),
   );
   const afterSalesQuery = useMerchantAfterSalesSummaryQuery(
     liveUserId,
@@ -132,21 +149,23 @@ export function MerchantDashboardPage({
       canAfterSales &&
       Boolean(effectiveMerchantId),
   );
-  const wholesaleQuery = useMerchantWholesaleCatalogQuery(
-    liveUserId,
-    effectiveMerchantId,
-    {
-      enabled:
-        propProducts === undefined &&
-        canInventory &&
-        Boolean(effectiveMerchantId),
-      canReadInventory: canInventory,
-      fallbackMerchantName: merchantName,
-    },
-  );
+  const inventoryQuery = usePlatformInventoryQuery(liveUserId, {
+    enabled:
+      propProducts === undefined &&
+      canInventory &&
+      Boolean(effectiveMerchantId),
+    scope: "merchant",
+    merchantId: effectiveMerchantId,
+    fallbackMerchantName: merchantName,
+    canReadInventory: canInventory,
+  });
 
   const summary =
     propSummary !== undefined ? propSummary : (summaryQuery.data ?? null);
+  const summaryTransitioning =
+    propSummary !== undefined
+      ? propSummaryTransitioning
+      : Boolean(summaryQuery.isPlaceholderData && summaryQuery.isFetching);
   const orders = useMemo(
     () => propOrders ?? flattenInfinitePages(ordersQuery.data?.pages),
     [propOrders, ordersQuery.data?.pages],
@@ -160,25 +179,23 @@ export function MerchantDashboardPage({
     [propAfterSales, afterSalesQuery.data?.pages],
   );
   const products = useMemo(
-    () =>
-      propProducts ??
-      flattenMerchantWholesalePages(wholesaleQuery.data?.pages).items,
-    [propProducts, wholesaleQuery.data?.pages],
+    () => propProducts ?? flattenInfinitePages(inventoryQuery.data?.pages),
+    [propProducts, inventoryQuery.data?.pages],
   );
 
   const hasMoreProducts =
-    propHasMoreProducts ?? Boolean(wholesaleQuery.hasNextPage);
+    propHasMoreProducts ?? Boolean(inventoryQuery.hasNextPage);
   const loadingMoreProducts =
-    propLoadingMoreProducts ?? wholesaleQuery.isFetchingNextPage;
+    propLoadingMoreProducts ?? inventoryQuery.isFetchingNextPage;
   const handleLoadMoreProducts = useMemo(() => {
     if (propOnLoadMoreProducts) return propOnLoadMoreProducts;
-    if (propProducts === undefined && wholesaleQuery.hasNextPage) {
+    if (propProducts === undefined && inventoryQuery.hasNextPage) {
       return () => {
-        void wholesaleQuery.fetchNextPage();
+        void inventoryQuery.fetchNextPage();
       };
     }
     return undefined;
-  }, [propOnLoadMoreProducts, propProducts, wholesaleQuery]);
+  }, [propOnLoadMoreProducts, propProducts, inventoryQuery]);
 
   const handleRangeChange = useCallback(
     (days: TrendRange) => {
@@ -189,23 +206,60 @@ export function MerchantDashboardPage({
     [onWindowChange],
   );
 
-  const handleRefresh = useCallback(() => {
-    setRefreshedAt(formatMerchantRefreshTime());
-    void onRefresh?.();
-    if (propSummary === undefined && canReadDashboard && effectiveMerchantId) {
-      void summaryQuery.refetch();
-    }
-    if (propOrders === undefined && canOrders && effectiveMerchantId) {
-      void ordersQuery.refetch();
-    }
-    if (propQuotes === undefined && canQuotes && effectiveMerchantId) {
-      void quotesQuery.refetch();
-    }
-    if (propAfterSales === undefined && canAfterSales && effectiveMerchantId) {
-      void afterSalesQuery.refetch();
-    }
-    if (propProducts === undefined && canInventory && effectiveMerchantId) {
-      void wholesaleQuery.refetch();
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshError(null);
+    const runRefetch = async (
+      refetchFn: () => Promise<{ isError: boolean; error: unknown }>,
+    ) => {
+      const result = await refetchFn();
+      if (result.isError && !isForbiddenQueryError(result.error)) {
+        throw result.error ?? new Error("工作台数据刷新失败");
+      }
+    };
+    try {
+      const tasks: Array<Promise<unknown>> = [];
+      if (onRefresh) {
+        tasks.push(Promise.resolve().then(() => onRefresh()));
+      }
+      if (propSummary === undefined && canReadDashboard && effectiveMerchantId) {
+        tasks.push(runRefetch(() => summaryQuery.refetch()));
+      }
+      if (propOrders === undefined && canOrders && effectiveMerchantId) {
+        tasks.push(runRefetch(() => ordersQuery.refetch()));
+      }
+      if (
+        propQuotes === undefined &&
+        canQuotes &&
+        clearanceEnabled &&
+        effectiveMerchantId
+      ) {
+        tasks.push(runRefetch(() => quotesQuery.refetch()));
+      }
+      if (propAfterSales === undefined && canAfterSales && effectiveMerchantId) {
+        tasks.push(runRefetch(() => afterSalesQuery.refetch()));
+      }
+      if (propProducts === undefined && canInventory && effectiveMerchantId) {
+        tasks.push(runRefetch(() => inventoryQuery.refetch()));
+      }
+      const settled = await Promise.allSettled(tasks);
+      const firstFailed = settled.find(
+        (item): item is PromiseRejectedResult =>
+          item.status === "rejected" && !isForbiddenQueryError(item.reason),
+      );
+      if (firstFailed) {
+        const errorMessage = formatMerchantClientError(
+          firstFailed.reason,
+          "工作台刷新失败，请检查网络连接或稍后重试",
+        );
+        setRefreshError(errorMessage);
+        onNotify?.(errorMessage, "warning");
+        return;
+      }
+      setRefreshedAt(formatMerchantRefreshTime());
+    } finally {
+      setRefreshing(false);
     }
   }, [
     afterSalesQuery,
@@ -214,7 +268,10 @@ export function MerchantDashboardPage({
     canOrders,
     canQuotes,
     canReadDashboard,
+    clearanceEnabled,
     effectiveMerchantId,
+    inventoryQuery,
+    onNotify,
     onRefresh,
     ordersQuery,
     propAfterSales,
@@ -223,8 +280,8 @@ export function MerchantDashboardPage({
     propQuotes,
     propSummary,
     quotesQuery,
+    refreshing,
     summaryQuery,
-    wholesaleQuery,
   ]);
 
   const viewModel = useMemo(
@@ -236,6 +293,8 @@ export function MerchantDashboardPage({
         afterSales,
         summary,
         access,
+        enabledScenes,
+        summaryTransitioning,
         range,
         windowValue: effectiveWindow,
         hasMoreProducts,
@@ -245,6 +304,7 @@ export function MerchantDashboardPage({
       access,
       afterSales,
       effectiveWindow,
+      enabledScenes,
       handleLoadMoreProducts,
       hasMoreProducts,
       orders,
@@ -252,23 +312,35 @@ export function MerchantDashboardPage({
       quotes,
       range,
       summary,
+      summaryTransitioning,
     ],
   );
 
   const queryError = [
+    propSummaryError,
     summaryQuery.error,
     ordersQuery.error,
     quotesQuery.error,
     afterSalesQuery.error,
-    wholesaleQuery.error,
+    inventoryQuery.error,
   ].find((err) => Boolean(err) && !isForbiddenQueryError(err));
+
+  const alertErrorMessage =
+    refreshError ??
+    (queryError
+      ? formatMerchantClientError(
+          queryError,
+          "请检查网络连接或点击重试",
+        )
+      : null);
 
   const initialSummaryLoading =
     loading ||
     (propSummary === undefined &&
       canReadDashboard &&
       Boolean(effectiveMerchantId) &&
-      summaryQuery.isPending);
+      summaryQuery.isPending &&
+      !summaryQuery.isPlaceholderData);
 
   return (
     <div className="space-y-4">
@@ -282,8 +354,9 @@ export function MerchantDashboardPage({
             <Button
               type="text"
               size="small"
+              loading={refreshing}
               icon={<ReloadOutlined />}
-              onClick={handleRefresh}
+              onClick={() => void handleRefresh()}
               aria-label="刷新工作台"
             >
               刷新
@@ -295,18 +368,18 @@ export function MerchantDashboardPage({
         </Tag>
       </div>
 
-      {Boolean(queryError) && (
+      {Boolean(alertErrorMessage) && (
         <Alert
           type="warning"
           showIcon
-          title="部分工作台看板统计读取异常"
-          description={
-            queryError instanceof Error
-              ? queryError.message
-              : "请检查网络连接或点击重试"
-          }
+          title={refreshError ? "刷新工作台数据失败" : "部分工作台看板统计读取异常"}
+          description={alertErrorMessage}
           action={
-            <Button size="small" onClick={handleRefresh}>
+            <Button
+              size="small"
+              loading={refreshing}
+              onClick={() => void handleRefresh()}
+            >
               重新加载
             </Button>
           }
@@ -349,10 +422,14 @@ export function MerchantDashboardPage({
         <>
           <MerchantDashboardTodoAndKpi
             pendingQuoteCount={viewModel.pendingQuoteCount}
+            pendingAppointmentCount={viewModel.pendingAppointmentCount}
             pendingShipmentCount={viewModel.pendingShipmentCount}
             pendingAfterSalesCount={viewModel.pendingAfterSalesCount}
+            clearanceEnabled={viewModel.clearanceEnabled}
             canQuotes={viewModel.canQuotes}
+            canAppointments={viewModel.canAppointments}
             canOrders={viewModel.canOrders}
+            canShipOrders={viewModel.canShipOrders}
             canAfterSales={viewModel.canAfterSales}
             showMoney={viewModel.showMoney}
             todaySales={viewModel.todaySales}
@@ -363,6 +440,7 @@ export function MerchantDashboardPage({
           <MerchantDashboardChartCard
             showMoney={viewModel.showMoney}
             range={range}
+            transitioning={summaryTransitioning}
             onRangeChange={handleRangeChange}
             series={viewModel.series}
             xAxisLabels={viewModel.xAxisLabels}
@@ -377,9 +455,12 @@ export function MerchantDashboardPage({
             pendingQuotes={viewModel.pendingQuotes}
             pendingQuoteCount={viewModel.pendingQuoteCount}
             stockAlert={viewModel.stockAlert}
+            clearanceEnabled={viewModel.clearanceEnabled}
             canOrders={viewModel.canOrders}
+            canShipOrders={viewModel.canShipOrders}
             canQuotes={viewModel.canQuotes}
             canInventory={viewModel.canInventory}
+            canAdjustInventory={viewModel.canAdjustInventory}
             ordersLoading={propOrders === undefined && ordersQuery.isPending}
             loadingMoreProducts={loadingMoreProducts}
             onLoadMoreProducts={handleLoadMoreProducts}

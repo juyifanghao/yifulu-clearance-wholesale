@@ -271,6 +271,7 @@ export function useChangeMerchantSellerTypeMutation(
     invalidateKeys: [
       platformQueryKeys.merchantsPrefix(userId),
       platformQueryKeys.productsPrefix(userId),
+      platformQueryKeys.dashboardPrefix(userId),
       platformQueryKeys.auditLogsPrefix(userId),
     ],
     onSuccess: options?.onSuccess,

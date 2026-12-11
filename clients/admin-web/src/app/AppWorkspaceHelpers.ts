@@ -3,7 +3,10 @@ import {
   defaultWorkspaceForUser,
 } from "../domain/accessControl";
 import { resolveSyncedHash } from "../domain/navigation";
-import { isOrderAwaitingShipment } from "../domain/orderModel";
+import {
+  isOrderAwaitingShipment,
+  isOrderMerchantPendingShipment,
+} from "../domain/orderModel";
 import {
   formatMerchantRole,
   formatPlatformRole,
@@ -240,18 +243,20 @@ export function resolveWorkspaceIdentity({
   liveUser,
   currentMerchant,
   shopInfo,
+  roleNameByCode,
 }: {
   isPlatform: boolean;
   liveUser: LiveUser | null;
   currentMerchant: LiveUser["merchants"][number] | undefined;
   shopInfo: ShopInfo | null;
+  roleNameByCode?: ReadonlyMap<string, string>;
 }): WorkspaceIdentitySummary {
   const merchantId = currentMerchant?.id ?? "m-001";
   const merchantName = shopInfo?.shopName || currentMerchant?.name || "未命名商家";
   const userName = liveUser?.login ?? "";
   const userRoleLabel = isPlatform
-    ? formatPlatformRole(liveUser)
-    : formatMerchantRole(currentMerchant);
+    ? formatPlatformRole(liveUser, roleNameByCode)
+    : formatMerchantRole(currentMerchant, roleNameByCode);
   const memberMerchantIds = liveUser?.merchants.map((m) => m.id) ?? [];
   return {
     merchantId,
@@ -262,7 +267,7 @@ export function resolveWorkspaceIdentity({
   };
 }
 
-/** 计算待发货订单角标数（商家端优先采用服务端摘要字段） */
+/** 计算待发货订单角标数（商家端优先采用服务端摘要字段，回退时同步排除纯代发与售后冻结单） */
 export function resolvePendingOrderCount({
   isPlatform,
   orderList,
@@ -276,5 +281,5 @@ export function resolvePendingOrderCount({
     ? orderList.filter(isOrderAwaitingShipment).length
     : dashboardSummary?.pendingShipments != null
       ? Number(dashboardSummary.pendingShipments)
-      : orderList.filter(isOrderAwaitingShipment).length;
+      : orderList.filter(isOrderMerchantPendingShipment).length;
 }

@@ -52,7 +52,11 @@ import type {
   SupplierItem,
 } from "../types";
 import { isForbiddenQueryError } from "./financeQueries";
-import { queryKeys } from "./queryKeys";
+import {
+  normalizeQueryUserId,
+  normalizeTenantScopeId,
+  queryKeys,
+} from "./queryKeys";
 import { merchantOpsQueryKeys } from "./merchantOpsQueries";
 import { flattenInfinitePages } from "./supplierQueries";
 import { useCommandMutation } from "./useCommandMutation";
@@ -270,6 +274,8 @@ export const merchantQueryKeys = {
     }),
   inventoryPrefix: (userId?: string | null, merchantId?: string | null) =>
     queryKeys.merchant.resourcePrefix(userId, merchantId, "inventoryItem"),
+  inventoryCatalogPrefix: (userId?: string | null, merchantId?: string | null) =>
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "inventory"),
   inventoryItem: (
     userId: string | null | undefined,
     merchantId: string | null | undefined,
@@ -1193,9 +1199,26 @@ export function merchantDashboardSummaryQueryOptions(
   enabled = true,
 ) {
   const mid = merchantId ?? "";
+  const normalizedUserId = normalizeQueryUserId(userId);
+  const normalizedMerchantId = normalizeTenantScopeId(mid);
   return queryOptions<DashboardSummary | null>({
     queryKey: merchantQueryKeys.dashboard(userId, mid, windowValue),
     enabled: enabled && Boolean(mid),
+    placeholderData: (previousData, previousQuery) => {
+      if (!previousData || !previousQuery) return undefined;
+      const prevKey = previousQuery.queryKey;
+      if (
+        prevKey[0] === "merchant" &&
+        prevKey[1] === normalizedUserId &&
+        prevKey[2] === normalizedMerchantId &&
+        prevKey[3] === "dashboard" &&
+        previousData.scope === "merchant" &&
+        (!previousData.merchantId || previousData.merchantId === mid)
+      ) {
+        return previousData;
+      }
+      return undefined;
+    },
     queryFn: ({ signal }) =>
       fetchMerchantDashboardSummary({
         merchantId: mid,
@@ -1671,6 +1694,7 @@ export function useCreateWholesaleOfferMutation(
       }),
     invalidateKeys: [
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
     ],
   });
@@ -1714,6 +1738,7 @@ export function useReviseWholesaleOfferMutation(
     invalidateKeys: [
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
       merchantQueryKeys.wholesaleDetailPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
     ],
   });
@@ -1748,6 +1773,7 @@ export function useCreateClearanceLotMutation(
     surface: "merchant",
     invalidateKeys: [
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
     ],
   });
@@ -1763,6 +1789,7 @@ export function useReviseClearanceLotMutation(
     invalidateKeys: [
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
       merchantQueryKeys.clearanceDetailPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
     ],
   });
@@ -1784,6 +1811,7 @@ export function useAdjustMerchantInventoryMutation(
     },
     invalidateKeys: [
       merchantQueryKeys.inventoryPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
@@ -1801,6 +1829,7 @@ export function useSuspendMerchantListingMutation(
     invalidateKeys: [
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
     ],
   });
@@ -1816,6 +1845,7 @@ export function useResubmitMerchantListingMutation(
     invalidateKeys: [
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
       merchantQueryKeys.dashboardPrefix(userId, merchantId),
     ],
   });
@@ -1886,6 +1916,7 @@ export function useBatchMerchantListingMutation(
         ? [
             merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
             merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
+            merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
             merchantQueryKeys.dashboardPrefix(userId, merchantId),
           ]
         : [],

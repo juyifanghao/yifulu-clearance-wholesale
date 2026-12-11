@@ -31,9 +31,11 @@ import {
 } from "../../domain/accessControl";
 import { formatMoneyYuan } from "../../domain/money";
 import {
+  isOrderAfterSalesBlocked,
   isOrderAwaitingShipment,
   isOrderCompleted,
   isOrderPartiallyShipped,
+  resolveOrderStatusCode,
 } from "../../domain/orderModel";
 import {
   flattenInfinitePages,
@@ -138,6 +140,7 @@ export function ShippingPage({
   const [localUpdatedOrders, setLocalUpdatedOrders] = useState<Order[]>([]);
 
   const manualTabEpochRef = useRef(0);
+  const appliedSeedTabSeqRef = useRef<number | null>(null);
   const stationRef = useRef<HTMLDivElement | null>(null);
   const stationLookupBusyRef = useRef(false);
 
@@ -274,6 +277,30 @@ export function ShippingPage({
     partialCount: counts.PARTIAL,
     applyAutoTab,
   });
+
+  useEffect(() => {
+    if (
+      searchSeed?.section !== "orders" ||
+      !searchSeed.keyword ||
+      appliedSeedTabSeqRef.current === searchSeed.seq ||
+      mergedOrders.length === 0
+    ) {
+      return;
+    }
+    const kw = searchSeed.keyword.trim().toLowerCase();
+    const matched =
+      mergedOrders.find((order) => order.id.toLowerCase() === kw) ??
+      mergedOrders.find((order) =>
+        `${order.id}${order.buyer}${order.item}`.toLowerCase().includes(kw),
+      );
+    if (!matched) return;
+    appliedSeedTabSeqRef.current = searchSeed.seq;
+    const nextTab: ShippingTab = readyPickupOrderIds.has(matched.id)
+      ? "PICKUP_WAIT"
+      : tabForOrder(matched);
+    manualTabEpochRef.current += 1;
+    setFilters((prev) => ({ ...prev, tab: nextTab, query: searchSeed.keyword }));
+  }, [searchSeed, mergedOrders, readyPickupOrderIds]);
 
   const warehouses = useMemo(
     () =>
@@ -612,16 +639,27 @@ export function ShippingPage({
         const hasReadyPickup = orderShips.some(
           (s) => s.method === "PICKUP" && s.state === "READY",
         );
+        const afterSalesBlocked =
+          resolveOrderStatusCode(order) === "AFTER_SALES" ||
+          isOrderAfterSalesBlocked(order);
         const tone = orderStatusTone(order, hasReadyPickup);
         const wxRecords = wechatSyncMaps.byOrder.get(order.id) ?? [];
         const latestWx = wxRecords[0];
         return (
           <Space orientation="vertical" size={4}>
             <Tag
-              color={ORDER_TONE_TAG_COLOR[tone] ?? "default"}
+              color={
+                afterSalesBlocked
+                  ? "error"
+                  : (ORDER_TONE_TAG_COLOR[tone] ?? "default")
+              }
               className="m-0"
             >
-              {hasReadyPickup ? "待自提" : order.status}
+              {afterSalesBlocked
+                ? "售后冻结"
+                : hasReadyPickup
+                  ? "待自提"
+                  : order.status}
             </Tag>
             {latestWx && (
               <ConsoleStatusTag
@@ -651,8 +689,13 @@ export function ShippingPage({
         const readyPickupShipment = orderShips.find(
           (s) => s.method === "PICKUP" && s.state === "READY",
         );
+        const afterSalesBlocked =
+          resolveOrderStatusCode(order) === "AFTER_SALES" ||
+          isOrderAfterSalesBlocked(order);
         const canShipNow =
+          canShip &&
           isOrderAwaitingShipment(order) &&
+          !afterSalesBlocked &&
           lines.some((line) => availableToShip(line) > 0);
 
         return (
@@ -674,6 +717,7 @@ export function ShippingPage({
                 <Button
                   size="small"
                   type="primary"
+                  disabled={!canShip}
                   onClick={() => openShip(order.id)}
                 >
                   {isOrderPartiallyShipped(order) ? "继续发货" : "去发货"}
@@ -763,7 +807,7 @@ export function ShippingPage({
             订单发货与自提核销
           </h1>
           <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            支持拆单分批发货、电子面单取号打印、运单号更正、到店自提核销及微信小程序发货信息同步核对
+            支持拆单分批发货、电子面单取号打印、运单号更正、到店自提核销及微信小程序发货信息同步核对（工作台「待发货」= 待发货订单 + 部分发货，已排除纯代发与售后冻结）
           </p>
         </div>
 
@@ -876,6 +920,7 @@ export function ShippingPage({
               { key: "PARTIAL", label: `部分发货 (${counts.PARTIAL})` },
               { key: "PICKUP_WAIT", label: `待自提 (${counts.PICKUP_WAIT})` },
               { key: "SHIPPED", label: `已发货 (${counts.SHIPPED})` },
+              { key: "AFTER_SALES", label: `售后冻结 (${counts.AFTER_SALES})` },
               { key: "DONE", label: `已完成 (${counts.DONE})` },
             ]}
           />

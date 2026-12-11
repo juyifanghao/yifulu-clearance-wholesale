@@ -1,6 +1,10 @@
-import { useMemo } from "react";
-import { ArrowRightOutlined, ShopOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Empty, Segmented, Statistic } from "antd";
+import { useCallback, useMemo, useState } from "react";
+import {
+  ArrowRightOutlined,
+  ReloadOutlined,
+  ShopOutlined,
+} from "@ant-design/icons";
+import { Alert, Button, Card, Empty, Segmented, Space, Statistic, Tag } from "antd";
 import {
   ANONYMOUS_ACCESS,
   canReadWorkspaceResource,
@@ -8,6 +12,10 @@ import {
   type AccessContext,
 } from "../domain/accessControl";
 import { formatMoneyFromCents } from "../domain/money";
+import {
+  isClearanceSceneEnabled,
+  isWholesaleSceneEnabled,
+} from "../domain/navigation";
 import {
   buildPlatformDashboardViewModel,
   type PlatformDashboardWindow,
@@ -20,11 +28,13 @@ import { flattenInfinitePages } from "../queries/supplierQueries";
 import type {
   AfterSalesItem,
   DashboardSummary,
+  MarketScene,
   Merchant,
   Order,
   PlatformSection,
   Product,
 } from "../types";
+import { classifyQueryError } from "../utils/queryError";
 import { money } from "../utils/format";
 import { dashboardSales } from "./dashboardSales";
 import { OrderMiniTable } from "./dashboards/OrderMiniTable";
@@ -45,6 +55,7 @@ export interface PlatformDashboardProps {
   summary?: DashboardSummary | null;
   liveUserId?: string;
   access?: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   windowValue?: PlatformDashboardWindow;
   onWindowChange?: (next: PlatformDashboardWindow) => void;
   onNavigate: (section: PlatformSection) => void;
@@ -62,15 +73,21 @@ export function PlatformDashboard({
   summary: propSummary,
   liveUserId,
   access = ANONYMOUS_ACCESS,
+  enabledScenes,
   windowValue = "7d",
   onWindowChange,
   onNavigate,
 }: PlatformDashboardProps) {
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+
   const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
   const canOrdersSection = canSeeSection("platform", "orders", access);
   const canCatalog =
-    canSeeSection("platform", "clearance", access) ||
-    canSeeSection("platform", "wholesale", access);
+    (isClearanceSceneEnabled(enabledScenes) &&
+      canSeeSection("platform", "clearance", access)) ||
+    (isWholesaleSceneEnabled(enabledScenes) &&
+      canSeeSection("platform", "wholesale", access));
   const canReadInventory = canReadWorkspaceResource(access, "inventory");
 
   const summaryQuery = usePlatformDashboardSummaryQuery(
@@ -88,6 +105,9 @@ export function PlatformDashboard({
 
   const summary =
     propSummary !== undefined ? propSummary : (summaryQuery.data ?? null);
+  const summaryTransitioning =
+    propSummary === undefined &&
+    Boolean(summaryQuery.isPlaceholderData && summaryQuery.isFetching);
   const orders = useMemo(
     () => propOrders ?? flattenInfinitePages(ordersQuery.data?.pages),
     [propOrders, ordersQuery.data?.pages],
@@ -106,6 +126,8 @@ export function PlatformDashboard({
         afterSales: propAfterSales,
         summary,
         access,
+        enabledScenes,
+        summaryTransitioning,
         windowValue,
       }),
     [
@@ -115,18 +137,84 @@ export function PlatformDashboard({
       propAfterSales,
       summary,
       access,
+      enabledScenes,
+      summaryTransitioning,
       windowValue,
     ],
   );
 
-  const days = windowValue === "30d" ? 30 : 7;
+  const effectiveSeriesWindow: PlatformDashboardWindow =
+    summary?.window === "30d"
+      ? "30d"
+      : summary?.window === "7d"
+        ? "7d"
+        : windowValue;
+  const days = effectiveSeriesWindow === "30d" ? 30 : 7;
   const series = useMemo(() => dashboardSales(summary, days), [summary, days]);
+
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshError(null);
+    const runRefetch = async (
+      refetchFn: () => Promise<{ isError: boolean; error: unknown }>,
+    ) => {
+      const result = await refetchFn();
+      if (result.isError && !isForbiddenQueryError(result.error)) {
+        throw result.error ?? new Error("平台看板刷新失败");
+      }
+    };
+    try {
+      const tasks: Array<Promise<unknown>> = [];
+      if (propSummary === undefined && canReadDashboard) {
+        tasks.push(runRefetch(() => summaryQuery.refetch()));
+      }
+      if (propOrders === undefined && canOrdersSection) {
+        tasks.push(runRefetch(() => ordersQuery.refetch()));
+      }
+      if (propProducts === undefined && canCatalog) {
+        tasks.push(runRefetch(() => productsQuery.refetch()));
+      }
+      const settled = await Promise.allSettled(tasks);
+      const firstFailed = settled.find(
+        (item): item is PromiseRejectedResult =>
+          item.status === "rejected" && !isForbiddenQueryError(item.reason),
+      );
+      if (firstFailed) {
+        setRefreshError(
+          classifyQueryError(
+            firstFailed.reason,
+            "刷新经营概览失败，请检查网络连接或稍后重试",
+          ).message,
+        );
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [
+    canCatalog,
+    canOrdersSection,
+    canReadDashboard,
+    ordersQuery,
+    productsQuery,
+    propOrders,
+    propProducts,
+    propSummary,
+    refreshing,
+    summaryQuery,
+  ]);
 
   const queryError = [
     summaryQuery.error,
     ordersQuery.error,
     productsQuery.error,
   ].find((err) => Boolean(err) && !isForbiddenQueryError(err));
+
+  const alertErrorMessage =
+    refreshError ??
+    (queryError
+      ? classifyQueryError(queryError, "请检查网络连接或点击重试").message
+      : null);
 
   return (
     <div className="space-y-4">
@@ -137,41 +225,38 @@ export function PlatformDashboard({
             实时聚合平台交易趋势、准入提审队列与重点类目分布
           </p>
         </div>
-        {vm.canMerchants && (
+        <Space>
           <Button
-            type="primary"
-            icon={<ShopOutlined />}
-            onClick={() => onNavigate("merchants")}
+            icon={<ReloadOutlined />}
+            loading={refreshing}
+            onClick={() => void handleRefresh()}
+            aria-label="刷新经营概览"
           >
-            入驻商家管理
+            刷新
           </Button>
-        )}
+          {vm.canMerchants && (
+            <Button
+              type="primary"
+              icon={<ShopOutlined />}
+              onClick={() => onNavigate("merchants")}
+            >
+              入驻商家管理
+            </Button>
+          )}
+        </Space>
       </div>
 
-      {Boolean(queryError) && (
+      {Boolean(alertErrorMessage) && (
         <Alert
           type="warning"
           showIcon
-          title="部分看板统计读取异常"
-          description={
-            queryError instanceof Error
-              ? queryError.message
-              : "请检查网络连接或点击重试"
-          }
+          title={refreshError ? "刷新经营概览失败" : "部分看板统计读取异常"}
+          description={alertErrorMessage}
           action={
             <Button
               size="small"
-              onClick={() => {
-                if (propSummary === undefined && canReadDashboard) {
-                  void summaryQuery.refetch();
-                }
-                if (propOrders === undefined && canOrdersSection) {
-                  void ordersQuery.refetch();
-                }
-                if (propProducts === undefined && canCatalog) {
-                  void productsQuery.refetch();
-                }
-              }}
+              loading={refreshing}
+              onClick={() => void handleRefresh()}
             >
               重新加载
             </Button>
@@ -193,18 +278,26 @@ export function PlatformDashboard({
             title="交易额与订单趋势"
             className="border-line shadow-card xl:col-span-2"
             extra={
-              <Segmented<"7d" | "30d">
-                size="small"
-                value={windowValue}
-                disabled={!onWindowChange}
-                options={[
-                  { label: "近 7 天", value: "7d" },
-                  { label: "近 30 天", value: "30d" },
-                ]}
-                onChange={(val) => onWindowChange?.(val)}
-              />
+              <div className="flex items-center gap-2">
+                {summaryTransitioning && (
+                  <Tag color="processing" variant="filled" className="m-0 text-2xs">
+                    更新中…
+                  </Tag>
+                )}
+                <Segmented<"7d" | "30d">
+                  size="small"
+                  value={windowValue}
+                  disabled={!onWindowChange}
+                  options={[
+                    { label: "近 7 天", value: "7d" },
+                    { label: "近 30 天", value: "30d" },
+                  ]}
+                  onChange={(val) => onWindowChange?.(val)}
+                />
+              </div>
             }
           >
+            <div className={summaryTransitioning ? "opacity-70 transition-opacity" : "transition-opacity"}>
             <div className="mb-4 grid grid-cols-1 gap-4 rounded-lg border border-line bg-canvas-subtle p-3.5 sm:grid-cols-2">
               <Statistic
                 title={<span className="text-dense text-ink-muted">成交额</span>}
@@ -227,7 +320,8 @@ export function PlatformDashboard({
                 }
               />
             </div>
-            <PlatformComboChart series={series} windowValue={windowValue} />
+            <PlatformComboChart series={series} windowValue={effectiveSeriesWindow} />
+            </div>
           </Card>
         )}
 

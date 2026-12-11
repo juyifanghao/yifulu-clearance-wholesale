@@ -123,6 +123,53 @@ export function validateInventoryAdjustment({
   return null;
 }
 
+export function isClearanceProductExpired(
+  product: Pick<Product, "mode"> &
+    Partial<Pick<Product, "expired" | "effectiveState" | "expiresAtIso">>,
+  nowMs: number = Date.now(),
+): boolean {
+  if (product.mode !== "clearance") {
+    return false;
+  }
+  if (product.expired === true || product.effectiveState === "EXPIRED") {
+    return true;
+  }
+  if (product.expiresAtIso) {
+    const expiresMs = Date.parse(product.expiresAtIso);
+    if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isProductEligibleForLowStockAlert(
+  product: Pick<Product, "mode" | "saleMode" | "stockRestricted"> &
+    Partial<
+      Pick<Product, "status" | "expired" | "effectiveState" | "expiresAtIso">
+    >,
+  nowMs: number = Date.now(),
+): boolean {
+  if (product.stockRestricted) {
+    return false;
+  }
+  if (product.status != null && product.status !== "PUBLISHED") {
+    return false;
+  }
+  if (product.mode === "clearance") {
+    if (isTakeAllClearance(product)) {
+      return false;
+    }
+    if (
+      isClearanceProductExpired(product, nowMs) ||
+      (product.effectiveState != null && product.effectiveState !== "PUBLISHED")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function resolveProductWarningLine(
   product: Pick<Product, "mode" | "saleMode" | "minOrderQty">,
   baseWarningLine: number,
@@ -148,10 +195,14 @@ export function isProductLowStock(
   product: Pick<
     Product,
     "mode" | "saleMode" | "minOrderQty" | "stock" | "stockRestricted"
-  >,
+  > &
+    Partial<
+      Pick<Product, "status" | "expired" | "effectiveState" | "expiresAtIso">
+    >,
   baseWarningLine: number,
+  nowMs: number = Date.now(),
 ): boolean {
-  if (product.stockRestricted) {
+  if (!isProductEligibleForLowStockAlert(product, nowMs)) {
     return false;
   }
   const threshold = resolveProductWarningLine(product, baseWarningLine);
@@ -162,16 +213,26 @@ export function isProductStockSufficient(
   product: Pick<
     Product,
     "mode" | "saleMode" | "minOrderQty" | "stock" | "stockRestricted"
-  >,
+  > &
+    Partial<
+      Pick<Product, "status" | "expired" | "effectiveState" | "expiresAtIso">
+    >,
   baseWarningLine: number,
+  nowMs: number = Date.now(),
 ): boolean {
   if (product.stockRestricted) {
+    return false;
+  }
+  if (product.status != null && product.status !== "PUBLISHED") {
+    return false;
+  }
+  if (isClearanceProductExpired(product, nowMs)) {
     return false;
   }
   if (isTakeAllClearance(product)) {
     return product.stock > 0;
   }
-  return !isProductLowStock(product, baseWarningLine);
+  return !isProductLowStock(product, baseWarningLine, nowMs);
 }
 
 export interface InventoryKpiSummary {
@@ -201,14 +262,19 @@ export function buildInventoryKpiSummary({
   modeTab,
   warningLine,
   hasMoreProducts,
+  nowMs = Date.now(),
 }: {
-  products: readonly Pick<
+  products: readonly (Pick<
     Product,
     "mode" | "stock" | "sold" | "stockRestricted" | "saleMode" | "minOrderQty"
-  >[];
+  > &
+    Partial<
+      Pick<Product, "status" | "expired" | "effectiveState" | "expiresAtIso">
+    >)[];
   modeTab: InventoryModeTab;
   warningLine: number;
   hasMoreProducts: boolean;
+  nowMs?: number;
 }): InventoryKpiSummary {
   const wholesaleCount = products.filter((p) => p.mode === "wholesale").length;
   const clearanceCount = products.filter((p) => p.mode === "clearance").length;
@@ -227,13 +293,13 @@ export function buildInventoryKpiSummary({
     0,
   );
   const lowStockWarnings = readableProducts.filter((product) =>
-    isProductLowStock(product, warningLine),
+    isProductLowStock(product, warningLine, nowMs),
   ).length;
   const isPartial = Boolean(hasMoreProducts);
   const loadedTotalCount = products.length;
   const scopedCount = scopedProducts.length;
   const readableCount = readableProducts.length;
-  const lowStockRuleNote = `≤ ${warningLine} / 起批量 · 不含整批清仓`;
+  const lowStockRuleNote = `仅统计在售 · ≤ ${warningLine} / 起批量 · 不含整批/过期清仓`;
 
   return {
     loadedTotalCount,

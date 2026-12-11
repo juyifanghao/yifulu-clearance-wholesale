@@ -1,4 +1,4 @@
-import type { PlatformSection, Section, Workspace } from "../types";
+import type { MarketScene, PlatformSection, Section, Workspace } from "../types";
 
 export interface NavMenuItem<S extends PlatformSection> {
   readonly section: S;
@@ -99,7 +99,7 @@ export const SUPPLIER_NAV_GROUPS = freezeGroups<SupplierNavGroup>([
       { section: "dashboard", label: "工作台", icon: "grid" },
       { section: "products", label: "商品与报价", icon: "list" },
       { section: "clearance", label: "清仓批次", icon: "box" },
-      { section: "quotes", label: "客户询盘", icon: "inquiry" },
+      { section: "quotes", label: "客户询盘", icon: "inquiry", badge: true },
       { section: "orders", label: "订单发货", icon: "package", badge: true },
     ],
   },
@@ -108,7 +108,7 @@ export const SUPPLIER_NAV_GROUPS = freezeGroups<SupplierNavGroup>([
     items: [
       { section: "inventory", label: "库存与预警", icon: "warehouse" },
       { section: "suppliers", label: "代发与对账", icon: "package" },
-      { section: "aftersales", label: "售后服务", icon: "shield" },
+      { section: "aftersales", label: "售后服务", icon: "shield", badge: true },
     ],
   },
   {
@@ -200,4 +200,44 @@ export const sectionFromHash = (rawHash: string): PlatformSection | null => {
 export function resolveSyncedHash(targetWorkspace: Workspace, currentHash: string): string | null {
   const baseHash = targetWorkspace === "buyer" ? "#market" : `#${targetWorkspace}`;
   return currentHash === baseHash || currentHash.startsWith(`${baseHash}/`) ? null : baseHash;
+}
+
+/** 根据后端 /api/health 返回的 enabledScenes 判断清仓场景是否开启（未配置或为空时默认开启）。 */
+export function isClearanceSceneEnabled(
+  enabledScenes?: readonly MarketScene[] | null,
+): boolean {
+  if (!Array.isArray(enabledScenes) || enabledScenes.length === 0) {
+    return true;
+  }
+  return enabledScenes.includes("CLEARANCE");
+}
+
+/** 根据后端 /api/health 返回的 enabledScenes 判断批发场景是否开启（未配置或为空时默认开启）。 */
+export function isWholesaleSceneEnabled(
+  enabledScenes?: readonly MarketScene[] | null,
+): boolean {
+  if (!Array.isArray(enabledScenes) || enabledScenes.length === 0) {
+    return true;
+  }
+  return enabledScenes.includes("WHOLESALE");
+}
+
+/** 按系统启用场景判断管理后台导航模块是否应显示（#489）。 */
+export function isSectionEnabledByScenes(
+  surface: "platform" | "merchant",
+  section: PlatformSection,
+  enabledScenes?: readonly MarketScene[] | null,
+): boolean {
+  const clearanceEnabled = isClearanceSceneEnabled(enabledScenes);
+  const wholesaleEnabled = isWholesaleSceneEnabled(enabledScenes);
+  if (section === "clearance" || section === "quotes") {
+    return clearanceEnabled;
+  }
+  if (section === "wholesale") {
+    return wholesaleEnabled;
+  }
+  if (surface === "merchant" && section === "products") {
+    return wholesaleEnabled;
+  }
+  return true;
 }

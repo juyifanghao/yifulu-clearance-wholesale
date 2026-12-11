@@ -153,9 +153,11 @@ const Artwork = ({ kind }: { kind: VisualKind }) => {
 
 export function MerchantProductVisual({
   product,
+  size = "md",
   className = "",
 }: {
   product: Product;
+  size?: "sm" | "md";
   className?: string;
 }) {
   const evidenceId = (product.evidenceId || product.images?.[0] || "").trim();
@@ -198,10 +200,13 @@ export function MerchantProductVisual({
     };
   }, [evidenceId, needsAuthorizedUrl]);
 
+  const boxSizeClass = size === "sm" ? "h-9 w-9" : "h-10 w-10";
+  const svgSizeClass = size === "sm" ? "h-7 w-7" : "h-8 w-8";
+
   if (product.imageUrl && !failedPrimary) {
     return (
       <span
-        className={`mp-visual mp-visual-photo inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
+        className={`mp-visual mp-visual-photo inline-flex ${boxSizeClass} shrink-0 flex-none items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
       >
         <img
           src={product.imageUrl}
@@ -221,7 +226,7 @@ export function MerchantProductVisual({
   if (authSrc && !failedAuth) {
     return (
       <span
-        className={`mp-visual mp-visual-photo inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
+        className={`mp-visual mp-visual-photo inline-flex ${boxSizeClass} shrink-0 flex-none items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
       >
         <img
           src={authSrc}
@@ -237,9 +242,9 @@ export function MerchantProductVisual({
   const kind = visualKind(product);
   return (
     <span
-      className={`mp-visual mp-visual-${kind} inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
+      className={`mp-visual mp-visual-${kind} inline-flex ${boxSizeClass} shrink-0 flex-none items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
     >
-      <svg viewBox="0 0 100 100" className="h-8 w-8" aria-hidden="true">
+      <svg viewBox="0 0 100 100" className={svgSizeClass} aria-hidden="true">
         <Artwork kind={kind} />
       </svg>
     </span>
