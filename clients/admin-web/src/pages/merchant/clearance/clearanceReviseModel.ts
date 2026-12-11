@@ -12,7 +12,13 @@ import type {
 import type { MerchantClearanceLotRecord } from "../../../queries/merchantQueries";
 import type { SupplierItem } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import { STANDARD_OWNERSHIP_DECLARATION } from "./clearanceHelpers";
+import {
+  CLEARANCE_LOCATION_MAX_LENGTH,
+  CLEARANCE_SKU_CODE_MAX_LENGTH,
+  CLEARANCE_TEXT_MAX_LENGTH,
+  CLEARANCE_TITLE_MAX_LENGTH,
+  STANDARD_OWNERSHIP_DECLARATION,
+} from "./clearanceHelpers";
 
 export interface ClearanceReviseInitialInputs {
   priceYuan: string;
@@ -92,6 +98,57 @@ export function createInitialClearanceReviseState(
   };
 }
 
+function areReviseDeliveryMethodsEqual(
+  a: ReadonlySet<DeliveryMethod>,
+  b: ReadonlySet<DeliveryMethod>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function areReviseImagesEqual(
+  a: readonly GalleryImageItem[],
+  b: readonly GalleryImageItem[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]?.id !== b[i]?.id) return false;
+  }
+  return true;
+}
+
+/** 全字段检测清仓修订表单是否存在未保存改动（含交付方式、代发供应商与手动修改截止有效期）。 */
+export function isClearanceReviseDirty(
+  current: ClearanceReviseFormState,
+  initial: ClearanceReviseFormState,
+): boolean {
+  return (
+    current.title !== initial.title ||
+    current.priceYuan !== initial.priceYuan ||
+    current.negotiable !== initial.negotiable ||
+    current.condition !== initial.condition ||
+    current.defects !== initial.defects ||
+    current.sourceLocation !== initial.sourceLocation ||
+    current.warrantyTerms !== initial.warrantyTerms ||
+    current.handoverTerms !== initial.handoverTerms ||
+    current.fulfillmentMode !== initial.fulfillmentMode ||
+    current.supplierId !== initial.supplierId ||
+    current.supplierSkuCode !== initial.supplierSkuCode ||
+    current.supplierCostYuan !== initial.supplierCostYuan ||
+    !areReviseDeliveryMethodsEqual(
+      current.deliveryMethods,
+      initial.deliveryMethods,
+    ) ||
+    current.deliveryFeeYuan !== initial.deliveryFeeYuan ||
+    current.selectedExpiryDays !== initial.selectedExpiryDays ||
+    current.expiresAt !== initial.expiresAt ||
+    !areReviseImagesEqual(current.images, initial.images)
+  );
+}
+
 export function validateClearanceReviseForm(args: {
   form: ClearanceReviseFormState;
   lot: MerchantClearanceLotRecord;
@@ -99,12 +156,19 @@ export function validateClearanceReviseForm(args: {
   | { ok: true; payload: CommandPayloads["clearance.revise"] }
   | { ok: false; error: string } {
   const { form, lot } = args;
+  const trimmedTitle = form.title.trim();
   const priceCents = parseYuanToCents(form.priceYuan);
-  if (!form.title.trim() || priceCents === null || priceCents <= 0) {
+  if (!trimmedTitle || priceCents === null || priceCents <= 0) {
     return { ok: false, error: "请填写有效标题与大于 0 的价格" };
   }
+  if (trimmedTitle.length > CLEARANCE_TITLE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `批次标题不能超过 ${CLEARANCE_TITLE_MAX_LENGTH} 个字符`,
+    };
+  }
   const feeCents = parseOptionalYuanToCents(form.deliveryFeeYuan);
-  if (feeCents === null || Number(form.deliveryFeeYuan) < 0) {
+  if (feeCents === null || feeCents < 0) {
     return { ok: false, error: "运费不能为负数" };
   }
   const expiry = new Date(form.expiresAt);
@@ -114,6 +178,15 @@ export function validateClearanceReviseForm(args: {
   if (form.fulfillmentMode === "SUPPLIER_DROPSHIP" && !form.supplierId.trim()) {
     return { ok: false, error: "请选择合作代发供应商" };
   }
+  if (
+    form.fulfillmentMode === "SUPPLIER_DROPSHIP" &&
+    form.supplierSkuCode.trim().length > CLEARANCE_SKU_CODE_MAX_LENGTH
+  ) {
+    return {
+      ok: false,
+      error: `厂家货号不能超过 ${CLEARANCE_SKU_CODE_MAX_LENGTH} 个字符`,
+    };
+  }
   const hasCost =
     form.fulfillmentMode === "SUPPLIER_DROPSHIP" &&
     form.supplierCostYuan.trim();
@@ -122,6 +195,46 @@ export function validateClearanceReviseForm(args: {
     : null;
   if (hasCost && (resolvedCostCents === null || resolvedCostCents < 0)) {
     return { ok: false, error: "请填写有效的代发结算底价" };
+  }
+  const trimmedDefects = form.defects.trim();
+  if (!trimmedDefects) {
+    return { ok: false, error: "请填写成色与瑕疵说明" };
+  }
+  if (trimmedDefects.length > CLEARANCE_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `成色与瑕疵说明不能超过 ${CLEARANCE_TEXT_MAX_LENGTH} 个字符`,
+    };
+  }
+  const trimmedLocation = form.sourceLocation.trim();
+  if (!trimmedLocation) {
+    return { ok: false, error: "请填写货源存放地点" };
+  }
+  if (trimmedLocation.length > CLEARANCE_LOCATION_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `货源存放地点不能超过 ${CLEARANCE_LOCATION_MAX_LENGTH} 个字符`,
+    };
+  }
+  const trimmedHandover = form.handoverTerms.trim();
+  if (!trimmedHandover) {
+    return { ok: false, error: "请填写交接说明" };
+  }
+  if (trimmedHandover.length > CLEARANCE_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `交接说明不能超过 ${CLEARANCE_TEXT_MAX_LENGTH} 个字符`,
+    };
+  }
+  const trimmedWarranty = form.warrantyTerms.trim();
+  if (!trimmedWarranty) {
+    return { ok: false, error: "请填写售后说明" };
+  }
+  if (trimmedWarranty.length > CLEARANCE_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `售后说明不能超过 ${CLEARANCE_TEXT_MAX_LENGTH} 个字符`,
+    };
   }
   const activeMethods: DeliveryMethod[] =
     form.fulfillmentMode === "SUPPLIER_DROPSHIP"
