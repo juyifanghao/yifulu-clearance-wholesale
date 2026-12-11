@@ -49,6 +49,7 @@ export interface ViewingAppointmentsPanelProps {
   error: QueryErrorInfo | null;
   selectedAppointment: EnrichedMerchantAppointmentItem | null;
   canReply: boolean;
+  isMerchantActive?: boolean;
   lotTitleMap: ReadonlyMap<string, string>;
   onTabChange: (tab: AppointmentTab) => void;
   onQueryChange: (query: string) => void;
@@ -74,6 +75,7 @@ export function ViewingAppointmentsPanel({
   error,
   selectedAppointment,
   canReply,
+  isMerchantActive = true,
   lotTitleMap,
   onTabChange,
   onQueryChange,
@@ -83,10 +85,13 @@ export function ViewingAppointmentsPanel({
   onReplied,
   onNotify,
 }: ViewingAppointmentsPanelProps) {
+  const hideCountsForEmptyError = Boolean(error && appointments.length === 0);
+
   const columns: TableProps<EnrichedMerchantAppointmentItem>["columns"] = [
     {
       title: "预约单 / 批次",
       key: "id",
+      width: 124,
       render: (_, apt) => (
         <div className="space-y-0.5">
           <CopyId id={apt.id} />
@@ -99,8 +104,9 @@ export function ViewingAppointmentsPanel({
     {
       title: "预约清仓商品与备注",
       key: "lot",
+      width: 210,
       render: (_, apt) => (
-        <div className="max-w-xs space-y-0.5">
+        <div className="max-w-[200px] space-y-0.5">
           <div className="truncate text-dense font-semibold text-ink-primary">
             {apt.lotTitle}
           </div>
@@ -117,6 +123,7 @@ export function ViewingAppointmentsPanel({
       title: "预约客户与电话",
       dataIndex: "buyerDisplay",
       key: "buyer",
+      width: 148,
       render: (buyer: string) => (
         <span className="text-dense font-medium text-ink-primary">{buyer}</span>
       ),
@@ -124,6 +131,7 @@ export function ViewingAppointmentsPanel({
     {
       title: "期望到场时间",
       key: "requestedAt",
+      width: 124,
       render: (_, apt) => (
         <strong className="text-dense text-ink-primary">
           {formatAppointmentTime(apt.requestedAt)}
@@ -133,6 +141,7 @@ export function ViewingAppointmentsPanel({
     {
       title: "接待状态",
       key: "state",
+      width: 108,
       render: (_, apt) => {
         const meta = resolveMerchantAppointmentMeta(apt, nowMs);
         return (
@@ -145,28 +154,34 @@ export function ViewingAppointmentsPanel({
     {
       title: "商家接待回复",
       key: "reply",
+      width: 180,
       render: (_, apt) => {
         const replyLabel = formatMerchantAppointmentReply(apt, nowMs);
         return (
-          <span
-            className="line-clamp-2 max-w-xs break-all whitespace-normal text-caption text-ink-secondary"
+          <div
+            className="line-clamp-2 max-w-[172px] break-all whitespace-normal text-caption text-ink-secondary"
             title={replyLabel}
           >
             {replyLabel}
-          </span>
+          </div>
         );
       },
     },
     {
       title: "操作",
       key: "action",
+      width: 96,
       fixed: "right",
       render: (_, apt) => {
         const meta = resolveMerchantAppointmentMeta(apt, nowMs);
         return (
           <Button
             size="small"
-            type={meta.actionable ? "primary" : "default"}
+            type={
+              meta.actionable && canReply && isMerchantActive
+                ? "primary"
+                : "default"
+            }
             onClick={(event) => {
               event.stopPropagation();
               onSelectAppointment(apt.id);
@@ -188,23 +203,23 @@ export function ViewingAppointmentsPanel({
     {
       key: "ALL",
       label: "全部看货预约",
-      value: error ? "—" : aptCounts.ALL,
+      value: hideCountsForEmptyError ? "—" : aptCounts.ALL,
     },
     {
       key: "REQUESTED",
       label: APPOINTMENT_TAB_LABELS.REQUESTED,
-      value: error ? "—" : aptCounts.REQUESTED,
-      highlight: !error && aptCounts.REQUESTED > 0,
+      value: hideCountsForEmptyError ? "—" : aptCounts.REQUESTED,
+      highlight: !hideCountsForEmptyError && aptCounts.REQUESTED > 0,
     },
     {
       key: "CONFIRMED",
       label: APPOINTMENT_TAB_LABELS.CONFIRMED,
-      value: error ? "—" : aptCounts.CONFIRMED,
+      value: hideCountsForEmptyError ? "—" : aptCounts.CONFIRMED,
     },
     {
       key: "DECLINED",
       label: APPOINTMENT_TAB_LABELS.DECLINED,
-      value: error ? "—" : aptCounts.DECLINED,
+      value: hideCountsForEmptyError ? "—" : aptCounts.DECLINED,
     },
   ];
 
@@ -300,9 +315,10 @@ export function ViewingAppointmentsPanel({
           ) : undefined
         }
         columns={columns}
-        dataSource={error ? [] : filteredAppointments}
+        dataSource={hideCountsForEmptyError ? [] : filteredAppointments}
         rowKey="id"
         loading={loading}
+        scroll={{ x: 960 }}
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={() => void onLoadMore()}
@@ -319,6 +335,7 @@ export function ViewingAppointmentsPanel({
           merchantId={merchantId}
           appointment={selectedAppointment}
           canReply={canReply}
+          isMerchantActive={isMerchantActive}
           lotTitleMap={lotTitleMap}
           nowMs={nowMs}
           onReplied={onReplied}

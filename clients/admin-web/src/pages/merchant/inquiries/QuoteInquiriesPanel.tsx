@@ -12,7 +12,7 @@ import {
 } from "antd";
 import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
 import { CopyId } from "../../../components/primitives";
-import { formatMoneyYuan } from "../../../domain/money";
+import { formatMoneyFromCents, formatMoneyYuan } from "../../../domain/money";
 import type { Product, Quote, ToastMessage } from "../../../types";
 import { InquiryReplyDrawer } from "./InquiryReplyDrawer";
 import { type InquiryTab, quoteStatusTone } from "./inquiryHelpers";
@@ -31,19 +31,26 @@ export interface QuoteInquiriesPanelProps {
   merchantId?: string;
   tab: InquiryTab;
   query: string;
+  expiringOnly?: boolean;
   loading: boolean;
+  totalQuotes?: number;
   hasMore?: boolean;
   loadingMore?: boolean;
   counts: Record<InquiryTab, number>;
+  resolvedQuotes?: ReadonlyArray<Quote>;
   expiringSoon: number;
   filtered: ReadonlyArray<Quote>;
   selected: Quote | null;
   quoteProduct: Product | null;
   canReply: boolean;
+  isMerchantActive?: boolean;
   onTabChange: (tab: InquiryTab) => void;
+  onSelectExpiringSoon?: () => void;
+  onClearExpiringOnly?: () => void;
   onQueryChange: (query: string) => void;
   onSelectQuote: (id: string | null) => void;
   onQuoteChange: (quote: Quote) => void;
+  onOpenOrder?: (orderId: string) => void;
   onLoadMore?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -53,32 +60,53 @@ export function QuoteInquiriesPanel({
   merchantId,
   tab,
   query,
+  expiringOnly = false,
   loading,
+  totalQuotes,
   hasMore = false,
   loadingMore = false,
   counts,
+  resolvedQuotes,
   expiringSoon,
   filtered,
   selected,
   quoteProduct,
   canReply,
+  isMerchantActive = true,
   onTabChange,
+  onSelectExpiringSoon,
+  onClearExpiringOnly,
   onQueryChange,
   onSelectQuote,
   onQuoteChange,
+  onOpenOrder,
   onLoadMore,
   onNotify,
 }: QuoteInquiriesPanelProps) {
+  const loadedCount =
+    totalQuotes ??
+    resolvedQuotes?.length ??
+    counts.WAIT + counts.QUOTED + counts.DEAL + counts.CLOSED;
+  const consumedCount = resolvedQuotes
+    ? resolvedQuotes.filter((q) => q.status === "已下单成交").length
+    : 0;
+  const acceptedPendingCount = resolvedQuotes
+    ? resolvedQuotes.filter(
+        (q) => q.status === "已接受 · 待下单" || q.status === "已接受",
+      ).length
+    : 0;
   const columns: TableProps<Quote>["columns"] = [
     {
       title: "询价编号",
       key: "id",
+      width: 112,
       render: (_, quote) => <CopyId id={quote.id} />,
     },
     {
       title: "采购客户",
       dataIndex: "buyer",
       key: "buyer",
+      width: 120,
       render: (buyer: string) => (
         <span className="text-dense font-medium text-ink-primary">{buyer}</span>
       ),
@@ -86,8 +114,9 @@ export function QuoteInquiriesPanel({
     {
       title: "商品与议价留言",
       key: "product",
+      width: 220,
       render: (_, quote) => (
-        <div className="max-w-xs space-y-0.5">
+        <div className="max-w-[210px] space-y-0.5">
           <div className="truncate text-dense font-semibold text-ink-primary">
             {quote.product}
           </div>
@@ -103,6 +132,7 @@ export function QuoteInquiriesPanel({
     {
       title: "采购数量",
       key: "quantity",
+      width: 88,
       render: (_, quote) => (
         <strong className="text-dense text-ink-primary">
           {quote.quantity.toLocaleString()} {quote.unit ?? "件"}
@@ -110,36 +140,52 @@ export function QuoteInquiriesPanel({
       ),
     },
     {
-      title: tab === "WAIT" ? "期望单价" : "报价单价",
+      title: !expiringOnly && tab === "WAIT" ? "期望单价" : "已报单价",
       key: "target",
-      render: (_, quote) => (
-        <div className="space-y-0.5">
-          <strong className="text-console font-semibold text-ink-primary">
-            {quote.target > 0 ? formatMoneyYuan(quote.target) : "待议价"}
-          </strong>
-          {quote.target > 0 && (
-            <div className="text-caption text-ink-muted">
-              合计 {formatMoneyYuan(quote.target * quote.quantity)}
-            </div>
-          )}
-        </div>
-      ),
+      width: 116,
+      render: (_, quote) => {
+        const totalDisplay =
+          typeof quote.goodsTotalCents === "number" && quote.goodsTotalCents > 0
+            ? formatMoneyFromCents(quote.goodsTotalCents)
+            : formatMoneyYuan(quote.target * quote.quantity);
+        return (
+          <div className="space-y-0.5">
+            <strong className="text-console font-semibold text-ink-primary">
+              {quote.target > 0 ? formatMoneyYuan(quote.target) : "待议价"}
+            </strong>
+            {quote.target > 0 && (
+              <div className="text-caption text-ink-muted">
+                合计 {totalDisplay}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       title: "状态",
       key: "status",
+      width: 132,
       render: (_, quote) => {
         const tone = quoteStatusTone(quote.status);
         return (
-          <Tag color={QUOTE_TONE_COLOR[tone] ?? "default"} className="m-0">
-            {quote.status}
-          </Tag>
+          <div className="space-y-0.5">
+            <Tag color={QUOTE_TONE_COLOR[tone] ?? "default"} className="m-0">
+              {quote.status}
+            </Tag>
+            {quote.status === "已下单成交" && quote.orderId && (
+              <div className="text-caption text-ink-muted">
+                订单 <CopyId id={quote.orderId} len={6} />
+              </div>
+            )}
+          </div>
         );
       },
     },
     {
       title: "时间 / 截止",
       key: "time",
+      width: 132,
       render: (_, quote) => (
         <div className="space-y-0.5 text-caption">
           <div className="text-ink-secondary">
@@ -154,17 +200,26 @@ export function QuoteInquiriesPanel({
     {
       title: "操作",
       key: "action",
+      width: 96,
       fixed: "right",
       render: (_, quote) => (
         <Button
           size="small"
-          type={quote.status === "待回复" ? "primary" : "default"}
+          type={
+            quote.status === "待回复" && canReply && isMerchantActive
+              ? "primary"
+              : "default"
+          }
           onClick={(event) => {
             event.stopPropagation();
             onSelectQuote(quote.id);
           }}
         >
-          {quote.status === "待回复" ? "去报价" : "查看报价"}
+          {quote.status === "待回复"
+            ? "去报价"
+            : quote.status === "已报价" && canReply && isMerchantActive
+              ? "改报 / 详情"
+              : "查看报价"}
         </Button>
       ),
     },
@@ -174,6 +229,7 @@ export function QuoteInquiriesPanel({
     key: string;
     label: string;
     value: number;
+    caption?: string;
     active: boolean;
     highlight?: boolean;
     onClick: () => void;
@@ -182,7 +238,7 @@ export function QuoteInquiriesPanel({
       key: "WAIT",
       label: "待报价询盘",
       value: counts.WAIT,
-      active: tab === "WAIT",
+      active: !expiringOnly && tab === "WAIT",
       highlight: counts.WAIT > 0,
       onClick: () => onTabChange("WAIT"),
     },
@@ -190,23 +246,33 @@ export function QuoteInquiriesPanel({
       key: "QUOTED",
       label: "已报价待确认",
       value: counts.QUOTED,
-      active: tab === "QUOTED",
+      active: !expiringOnly && tab === "QUOTED",
       onClick: () => onTabChange("QUOTED"),
     },
     {
       key: "DEAL",
-      label: "议价已成交",
+      label: "已接受 / 已成交",
       value: counts.DEAL,
-      active: tab === "DEAL",
+      caption:
+        counts.DEAL > 0 && resolvedQuotes
+          ? `已下单 ${consumedCount} · 待下单 ${acceptedPendingCount}`
+          : undefined,
+      active: !expiringOnly && tab === "DEAL",
       onClick: () => onTabChange("DEAL"),
     },
     {
       key: "EXPIRING",
       label: "48小时内临期",
       value: expiringSoon,
-      active: false,
+      active: expiringOnly,
       highlight: expiringSoon > 0,
-      onClick: () => onTabChange(counts.WAIT > 0 ? "WAIT" : "QUOTED"),
+      onClick: () => {
+        if (onSelectExpiringSoon) {
+          onSelectExpiringSoon();
+        } else {
+          onTabChange("QUOTED");
+        }
+      },
     },
   ];
 
@@ -240,6 +306,11 @@ export function QuoteInquiriesPanel({
                   },
                 }}
               />
+              {item.caption && (
+                <div className="mt-0.5 text-2xs text-ink-muted">
+                  {item.caption}
+                </div>
+              )}
             </Card>
           </Col>
         ))}
@@ -254,7 +325,7 @@ export function QuoteInquiriesPanel({
             items={[
               { key: "WAIT", label: `待报价 (${counts.WAIT})` },
               { key: "QUOTED", label: `已报价 (${counts.QUOTED})` },
-              { key: "DEAL", label: `已成交 (${counts.DEAL})` },
+              { key: "DEAL", label: `已接受 / 已成交 (${counts.DEAL})` },
               { key: "CLOSED", label: `已关闭 (${counts.CLOSED})` },
             ]}
           />
@@ -275,31 +346,61 @@ export function QuoteInquiriesPanel({
                 清空搜索
               </Button>
             )}
+            {expiringOnly && (
+              <Tag color="warning" className="m-0 inline-flex items-center gap-1.5 py-0.5">
+                <span>已筛选：48小时内临期 ({filtered.length})</span>
+                {onClearExpiringOnly && (
+                  <Button
+                    type="link"
+                    size="small"
+                    className="h-auto p-0 text-xs"
+                    onClick={onClearExpiringOnly}
+                  >
+                    清除临期筛选
+                  </Button>
+                )}
+              </Tag>
+            )}
           </>
         }
         columns={columns}
         dataSource={filtered}
         rowKey="id"
         loading={loading}
+        scroll={{ x: 980 }}
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
-        emptyTitle="当前没有匹配的询盘"
-        emptyDescription="切换状态标签或修改搜索词查看历史询盘"
+        loadedSummary={`已加载 ${loadedCount} 条议价单（当前筛选 ${filtered.length} 条）`}
+        loadMoreText="加载更多议价单"
+        emptyTitle={
+          expiringOnly ? "当前没有 48 小时内临期的询盘" : "当前没有匹配的询盘"
+        }
+        emptyDescription={
+          expiringOnly
+            ? "点击「清除临期筛选」或切换状态标签查看全部询盘"
+            : "切换状态标签或修改搜索词查看历史询盘"
+        }
       />
 
       {selected && quoteProduct && (
         <InquiryReplyDrawer
-          key={`${selected.id}-${selected.status}`}
+          key={`${selected.id}-${selected.status}-${selected.version ?? 0}`}
           liveUserId={liveUserId}
           merchantId={merchantId}
           quote={selected}
           product={quoteProduct}
           canReply={canReply}
+          isMerchantActive={isMerchantActive}
           onChange={(quote) => {
             onQuoteChange(quote);
-            if (quote.status === "已报价") onTabChange("QUOTED");
+            if (quote.status === "已报价") {
+              onTabChange("QUOTED");
+            } else if (quote.status === "已撤回") {
+              onTabChange("CLOSED");
+            }
           }}
+          onOpenOrder={onOpenOrder}
           onNotify={onNotify}
           onClose={() => onSelectQuote(null)}
         />

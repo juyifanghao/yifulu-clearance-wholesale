@@ -10,12 +10,13 @@ import {
   resolveCarrierCode,
 } from "../constants/trackingSources";
 import { summarizeAfterSalesLines } from "../domain/afterSalesTimeline";
+import { validateQuoteUnitPrice } from "../domain/clearanceValidity";
 import {
   formatShanghaiDate,
   formatShanghaiDateTime,
 } from "../domain/dateTime";
 import { buildSurfaceErrorDictionary } from "../domain/errorCatalog";
-import { multiplyYuanQtyToCents } from "../domain/money";
+import { centsToYuan } from "../domain/money";
 import { mapTradeOrder, type RawTradeOrder } from "../domain/orderModel";
 import type {
   AfterSalesCaseResponseDTO,
@@ -23,6 +24,7 @@ import type {
   ClearanceLotResponseDTO,
   CommandPayloads,
   EnrichedAFTER_SALESStaff,
+  EnrichedAPPOINTMENTSStaff,
   FinanceOrderResponseDTO,
   FulfillmentMode,
   RefundOrderResponseDTO,
@@ -45,7 +47,11 @@ import type {
   WaybillIssueResult,
   WechatShippingSyncItem,
 } from "../types";
-import { formatBuyerContact, shortCode } from "../utils/format";
+import {
+  extractMainlandMobile,
+  formatBuyerContact,
+  shortCode,
+} from "../utils/format";
 import { queryKeys } from "./queryKeys";
 import { useCommandMutation } from "./useCommandMutation";
 
@@ -408,21 +414,24 @@ export async function shipMerchantOrder(
 }
 
 function mapAppointmentRecord(
-  raw: AppointmentResponseDTO,
+  raw: AppointmentResponseDTO | EnrichedAPPOINTMENTSStaff,
   fallbackMerchantId: string,
   lotTitleMap?: ReadonlyMap<string, string>,
+  fallbackLotTitle?: string,
 ): MerchantAppointmentItem {
   const ownerId = String(raw?.ownerId ?? "");
   const lotId = String(raw?.lotId ?? "");
   const msg = String(raw?.message ?? "");
-  const phoneMatch = msg.match(/1\d{10}/);
-  const extractedPhone = phoneMatch ? phoneMatch[0] : "";
+  const extractedPhone = extractMainlandMobile(msg);
   const fallbackBuyer = ownerId
     ? `采购商 #${shortCode(ownerId, 6)}`
     : "采购客户";
   const buyerDisplay = extractedPhone
     ? formatBuyerContact("", extractedPhone, fallbackBuyer)
     : fallbackBuyer;
+  const enrichedLotTitle = String(
+    (raw as EnrichedAPPOINTMENTSStaff)?._lotTitle ?? "",
+  ).trim();
   return {
     id: String(raw?.id ?? ""),
     version: Number(raw?.version ?? 0),
@@ -431,7 +440,9 @@ function mapAppointmentRecord(
     merchantId: String(raw?.merchantId ?? fallbackMerchantId),
     lotId,
     lotTitle:
+      enrichedLotTitle ||
       lotTitleMap?.get(lotId) ||
+      fallbackLotTitle?.trim() ||
       (lotId ? `清仓批次 #${shortCode(lotId, 6)}` : "清仓物资批次"),
     requestedAt: String(raw?.requestedAt ?? ""),
     message: msg,
@@ -444,28 +455,34 @@ export async function fetchMerchantAppointmentsPage(options: {
   merchantId: string;
   cursor?: string | null;
   lotTitleMap?: ReadonlyMap<string, string>;
+  canFetchLotDetail?: boolean;
   signal?: AbortSignal;
 }): Promise<PagedResponse<MerchantAppointmentItem>> {
   if (!options.merchantId) {
     return { items: [], nextCursor: null };
   }
-  const page = await httpClient.queryPage<AppointmentResponseDTO>({
+  const page = await httpClient.queryPage<EnrichedAPPOINTMENTSStaff>({
     view: "appointments",
     scope: "merchant",
     surface: "merchant",
     merchantId: options.merchantId,
+    enrich: true,
     cursor: options.cursor ?? null,
     signal: options.signal,
   });
 
   const resolvedTitles = new Map<string, string>(options.lotTitleMap ?? []);
-  const missingLotIds = Array.from(
-    new Set(
-      page.items
-        .map((r) => String(r?.lotId ?? ""))
-        .filter((id) => id && !resolvedTitles.has(id)),
-    ),
-  );
+  const missingLotIds =
+    options.canFetchLotDetail === false
+      ? []
+      : Array.from(
+          new Set(
+            page.items
+              .filter((r) => !String(r?._lotTitle ?? "").trim())
+              .map((r) => String(r?.lotId ?? ""))
+              .filter((id) => id && !resolvedTitles.has(id)),
+          ),
+        );
   if (missingLotIds.length > 0) {
     await Promise.all(
       missingLotIds.map(async (lotId) => {
@@ -1103,34 +1120,79 @@ export function useIssueMerchantQuoteMutation(
     Quote
   >({
     mutationFn: async ({ quote, unitPrice, expiresAt }) => {
-      const goodsCents = multiplyYuanQtyToCents(unitPrice, quote.quantity);
-      if (goodsCents === null || goodsCents <= 0) {
-        throw new Error("请填写有效的含税单价");
+      const checked = validateQuoteUnitPrice(unitPrice, quote.quantity);
+      if (!checked.ok) {
+        throw new Error(checked.error);
       }
       if (!quote.lotId) {
         throw new Error("询价单缺少清仓批次标识");
       }
-      await httpClient.command(
+      const raw = await httpClient.command(
         "quotation.issue",
         {
           quotationId: quote.id,
-          goodsCents,
+          goodsCents: checked.goodsCents,
           expiresAt,
         },
         { surface: "merchant" },
       );
+      const persistedGoodsCents =
+        typeof raw?.goodsTotalCents === "number" && raw.goodsTotalCents > 0
+          ? raw.goodsTotalCents
+          : checked.goodsCents;
+      const persistedExpiresAt = raw?.expiresAt ?? expiresAt;
+      const syncedUnitPrice =
+        quote.quantity > 0
+          ? centsToYuan(persistedGoodsCents) / quote.quantity
+          : centsToYuan(checked.unitPriceCents);
       return {
         ...quote,
-        target: Number(unitPrice),
-        expires: formatShanghaiDateTime(expiresAt),
-        expiresAtIso: expiresAt,
-        rawState: "ISSUED",
+        target: syncedUnitPrice,
+        goodsTotalCents: persistedGoodsCents,
+        expires: formatShanghaiDateTime(persistedExpiresAt),
+        expiresAtIso: persistedExpiresAt,
+        rawState: raw?.state ?? "ISSUED",
         effectiveState: "ISSUED",
         invalidReason: null,
         expired: false,
         actionable: true,
         status: "已报价",
-        version: (quote.version ?? 0) + 1,
+        version:
+          typeof raw?.version === "number"
+            ? raw.version
+            : (quote.version ?? 0) + 1,
+      };
+    },
+    invalidateKeys: [
+      queryKeys.merchant.resourcePrefix(userId, merchantId, "quotes"),
+      queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
+    ],
+  });
+}
+
+export function useWithdrawMerchantQuoteMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation<{ quote: Quote }, Quote>({
+    mutationFn: async ({ quote }) => {
+      const raw = await httpClient.command(
+        "quotation.withdraw",
+        { quotationId: quote.id },
+        { surface: "merchant" },
+      );
+      return {
+        ...quote,
+        rawState: raw?.state ?? "WITHDRAWN",
+        effectiveState: "WITHDRAWN",
+        invalidReason: null,
+        expired: false,
+        actionable: false,
+        status: "已撤回",
+        version:
+          typeof raw?.version === "number"
+            ? raw.version
+            : (quote.version ?? 0) + 1,
       };
     },
     invalidateKeys: [
@@ -1148,10 +1210,11 @@ export function useReplyMerchantAppointmentMutation(
     {
       payload: CommandPayloads["appointment.reply"];
       lotTitleMap?: ReadonlyMap<string, string>;
+      fallbackLotTitle?: string;
     },
     MerchantAppointmentItem
   >({
-    mutationFn: async ({ payload, lotTitleMap }) => {
+    mutationFn: async ({ payload, lotTitleMap, fallbackLotTitle }) => {
       const raw = await httpClient.command("appointment.reply", payload, {
         surface: "merchant",
       });
@@ -1159,6 +1222,39 @@ export function useReplyMerchantAppointmentMutation(
         raw,
         String(raw?.merchantId ?? merchantId ?? ""),
         lotTitleMap,
+        fallbackLotTitle,
+      );
+    },
+    invalidateKeys: [
+      merchantOpsQueryKeys.appointmentsPrefix(userId, merchantId),
+      queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
+    ],
+  });
+}
+
+export function useCancelMerchantAppointmentMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation<
+    {
+      appointmentId: string;
+      lotTitleMap?: ReadonlyMap<string, string>;
+      fallbackLotTitle?: string;
+    },
+    MerchantAppointmentItem
+  >({
+    mutationFn: async ({ appointmentId, lotTitleMap, fallbackLotTitle }) => {
+      const raw = await httpClient.command(
+        "appointment.cancel",
+        { appointmentId },
+        { surface: "merchant" },
+      );
+      return mapAppointmentRecord(
+        raw,
+        String(raw?.merchantId ?? merchantId ?? ""),
+        lotTitleMap,
+        fallbackLotTitle,
       );
     },
     invalidateKeys: [

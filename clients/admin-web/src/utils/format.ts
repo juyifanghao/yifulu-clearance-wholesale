@@ -48,6 +48,14 @@ export const formatCategories = (
   return translated.length > 0 ? translated.join(separator) : "综合百货";
 };
 
+const MAINLAND_MOBILE_RE = /(?<!\d)1[3-9]\d{9}(?!\d)/;
+
+export const extractMainlandMobile = (text?: string | null): string => {
+  if (!text) return "";
+  const match = String(text).match(MAINLAND_MOBILE_RE);
+  return match ? match[0] : "";
+};
+
 export const maskPhone = (phone?: string | null): string => {
   if (!phone) return "";
   const trimmed = phone.trim();

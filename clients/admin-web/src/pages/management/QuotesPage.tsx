@@ -19,10 +19,17 @@ import { money } from "../../utils/format";
 const isClosedQuoteStatus = (status: Quote["status"]) =>
   status === "已过期" || status === "已失效" || status === "已撤回";
 
+const isAcceptedOrConsumedQuoteStatus = (status: Quote["status"]) =>
+  status === "已接受" ||
+  status === "已接受 · 待下单" ||
+  status === "已下单成交";
+
 const QUOTE_TAG_COLOR: Readonly<Record<string, string>> = {
   待回复: "warning",
   已报价: "processing",
   已接受: "success",
+  "已接受 · 待下单": "processing",
+  已下单成交: "success",
   已过期: "default",
   已失效: "default",
   已撤回: "default",
@@ -75,7 +82,9 @@ export function QuotesPage({
           (tab === "全部询价" ||
             (tab === "已关闭"
               ? isClosedQuoteStatus(quote.status)
-              : quote.status === tab)) &&
+              : tab === "已接受"
+                ? isAcceptedOrConsumedQuoteStatus(quote.status)
+                : quote.status === tab)) &&
           (!query ||
             `${quote.product}${quote.buyer}${quote.id}`
               .toLowerCase()
@@ -86,7 +95,9 @@ export function QuotesPage({
 
   const pendingCount = liveQuotes.filter((q) => q.status === "待回复").length;
   const issuedCount = liveQuotes.filter((q) => q.status === "已报价").length;
-  const acceptedCount = liveQuotes.filter((q) => q.status === "已接受").length;
+  const acceptedCount = liveQuotes.filter((q) =>
+    isAcceptedOrConsumedQuoteStatus(q.status),
+  ).length;
   const closedCount = liveQuotes.filter((q) =>
     isClosedQuoteStatus(q.status),
   ).length;

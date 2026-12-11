@@ -14,6 +14,7 @@ export interface ConsoleTableCardProps<RecordType extends object> {
   loading?: boolean;
   size?: TableProps<RecordType>["size"];
   pagination?: TableProps<RecordType>["pagination"];
+  scroll?: TableProps<RecordType>["scroll"];
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -42,6 +43,7 @@ export function ConsoleTableCard<RecordType extends object>({
   loading = false,
   size = "middle",
   pagination = false,
+  scroll = { x: "max-content" },
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -89,7 +91,7 @@ export function ConsoleTableCard<RecordType extends object>({
         loading={loading}
         size={size}
         pagination={pagination}
-        scroll={{ x: "max-content" }}
+        scroll={scroll}
         locale={{
           emptyText: (
             <Empty

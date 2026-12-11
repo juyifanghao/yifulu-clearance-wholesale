@@ -1,8 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Drawer, Form, Input, Space, Tag } from "antd";
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Drawer,
+  Form,
+  Input,
+  Popconfirm,
+  Space,
+  Tag,
+} from "antd";
 import { CopyId } from "../../../components/primitives";
 import {
   formatMerchantClientError,
+  useCancelMerchantAppointmentMutation,
   useReplyMerchantAppointmentMutation,
 } from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
@@ -31,6 +42,7 @@ export interface AppointmentReplyDrawerProps {
   merchantId?: string;
   appointment: EnrichedMerchantAppointmentItem;
   canReply: boolean;
+  isMerchantActive?: boolean;
   lotTitleMap: ReadonlyMap<string, string>;
   nowMs?: number;
   onReplied: (updated: EnrichedMerchantAppointmentItem) => void;
@@ -43,6 +55,7 @@ export function AppointmentReplyDrawer({
   merchantId,
   appointment,
   canReply,
+  isMerchantActive = true,
   lotTitleMap,
   nowMs = Date.now(),
   onReplied,
@@ -51,14 +64,25 @@ export function AppointmentReplyDrawer({
 }: AppointmentReplyDrawerProps) {
   const meta = resolveMerchantAppointmentMeta(appointment, nowMs);
   const isRequested = meta.actionable;
+  const isAccepted =
+    meta.effectiveState === "ACCEPTED" || meta.effectiveState === "CONFIRMED";
+  const canPerformWrite = canReply && isMerchantActive;
+  const isFormInteractive = isRequested && canPerformWrite;
+
   const [replyText, setReplyText] = useState(() => appointment.reply || "");
-  const [busyMode, setBusyMode] = useState<"accept" | "decline" | null>(null);
+  const [busyMode, setBusyMode] = useState<
+    "accept" | "decline" | "cancel" | null
+  >(null);
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [error, setError] = useState("");
   const mountedRef = useRef(true);
 
   const effectiveMerchantId = merchantId || appointment.merchantId || "";
   const replyMutation = useReplyMerchantAppointmentMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const cancelMutation = useCancelMerchantAppointmentMutation(
     liveUserId,
     effectiveMerchantId,
   );
@@ -70,8 +94,10 @@ export function AppointmentReplyDrawer({
     };
   }, []);
 
-  const dirty = Boolean(isRequested && replyText.trim().length > 0);
-  const busy = busyMode !== null || replyMutation.isPending;
+  const dirty = Boolean(isFormInteractive && replyText.trim().length > 0);
+  const busy =
+    busyMode !== null || replyMutation.isPending || cancelMutation.isPending;
+  const controlsDisabled = !isFormInteractive || busy;
 
   const requestClose = () => {
     if (busy) return;
@@ -84,7 +110,11 @@ export function AppointmentReplyDrawer({
   };
 
   const submitReply = async (accept: boolean) => {
-    if (replyMutation.isPending) return;
+    if (busy) return;
+    if (!isMerchantActive) {
+      setError("当前店铺未处于营业状态，暂不可回复看货预约");
+      return;
+    }
     if (!canReply) {
       setError("当前岗位无看货预约接待回复权限");
       return;
@@ -113,9 +143,13 @@ export function AppointmentReplyDrawer({
           reply: effectiveReply,
         },
         lotTitleMap,
+        fallbackLotTitle: appointment._lotTitle || appointment.lotTitle,
       });
       if (!outcome.executed || !mountedRef.current) return;
-      onReplied(outcome.data);
+      onReplied({
+        ...outcome.data,
+        _lotTitle: appointment._lotTitle,
+      });
       onNotify(
         accept ? "已确认接待该场实地看货预约" : "已回复采购商婉拒并建议改期",
         "success",
@@ -124,6 +158,44 @@ export function AppointmentReplyDrawer({
     } catch (cause) {
       if (mountedRef.current) {
         setError(formatMerchantClientError(cause, "提交看货预约回复失败"));
+      }
+    } finally {
+      if (mountedRef.current) setBusyMode(null);
+    }
+  };
+
+  const submitCancel = async () => {
+    if (busy) return;
+    if (!isMerchantActive) {
+      setError("当前店铺未处于营业状态，暂不可取消看货预约");
+      return;
+    }
+    if (!canReply) {
+      setError("当前岗位无取消看货预约权限");
+      return;
+    }
+    if (!isAccepted) {
+      setError("仅已确认接待的看货预约支持取消");
+      return;
+    }
+    setError("");
+    setBusyMode("cancel");
+    try {
+      const outcome = await cancelMutation.submitAsync({
+        appointmentId: appointment.id,
+        lotTitleMap,
+        fallbackLotTitle: appointment._lotTitle || appointment.lotTitle,
+      });
+      if (!outcome.executed || !mountedRef.current) return;
+      onReplied({
+        ...outcome.data,
+        _lotTitle: appointment._lotTitle,
+      });
+      onNotify("已取消该场实地看货接待预约", "info");
+      onClose();
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(formatMerchantClientError(cause, "取消看货预约失败"));
       }
     } finally {
       if (mountedRef.current) setBusyMode(null);
@@ -156,7 +228,7 @@ export function AppointmentReplyDrawer({
               <Button
                 danger
                 loading={busyMode === "decline"}
-                disabled={!canReply || busy}
+                disabled={!canPerformWrite || busy}
                 onClick={() => void submitReply(false)}
               >
                 {busyMode === "decline" ? "提交中…" : "婉拒改期"}
@@ -164,12 +236,34 @@ export function AppointmentReplyDrawer({
               <Button
                 type="primary"
                 loading={busyMode === "accept"}
-                disabled={!canReply || busy}
+                disabled={!canPerformWrite || busy}
                 onClick={() => void submitReply(true)}
               >
                 {busyMode === "accept" ? "确认中…" : "确认接待"}
               </Button>
             </Space>
+          )}
+          {isAccepted && (
+            <Popconfirm
+              title="确认取消该场已确认的看货接待预约？"
+              description="取消后预约状态将变更为「已取消」，如需继续看货需由采购商重新提交预约。"
+              okText="确认取消接待"
+              cancelText="暂不取消"
+              okButtonProps={{
+                danger: true,
+                loading: busyMode === "cancel",
+              }}
+              disabled={!canPerformWrite || busy}
+              onConfirm={() => void submitCancel()}
+            >
+              <Button
+                danger
+                loading={busyMode === "cancel"}
+                disabled={!canPerformWrite || busy}
+              >
+                {busyMode === "cancel" ? "取消中…" : "取消接待预约"}
+              </Button>
+            </Popconfirm>
           )}
         </div>
       }
@@ -197,6 +291,22 @@ export function AppointmentReplyDrawer({
                 </Button>
               </Space>
             }
+          />
+        )}
+
+        {(isRequested || isAccepted) && !isMerchantActive && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前店铺未处于营业状态，暂不可回复、确认、婉拒或取消看货预约"
+          />
+        )}
+
+        {(isRequested || isAccepted) && isMerchantActive && !canReply && (
+          <Alert
+            type="info"
+            showIcon
+            title="当前岗位仅具备查看权限，无看货预约接待回复与取消权限"
           />
         )}
 
@@ -263,17 +373,20 @@ export function AppointmentReplyDrawer({
               </div>
               <Space size={[6, 6]} wrap>
                 {APPOINTMENT_ACCEPT_PRESETS.map((preset) => (
-                  <Tag
+                  <Button
                     key={preset}
-                    color={replyText === preset ? "orange" : "default"}
-                    className="m-0 cursor-pointer select-none whitespace-normal py-0.5"
+                    size="small"
+                    type={replyText === preset ? "primary" : "default"}
+                    ghost={replyText === preset}
+                    disabled={controlsDisabled}
+                    className="h-auto whitespace-normal py-0.5 text-left"
                     onClick={() => {
                       setError("");
                       setReplyText(preset);
                     }}
                   >
                     {preset}
-                  </Tag>
+                  </Button>
                 ))}
               </Space>
             </div>
@@ -284,17 +397,19 @@ export function AppointmentReplyDrawer({
               </div>
               <Space size={[6, 6]} wrap>
                 {APPOINTMENT_DECLINE_PRESETS.map((preset) => (
-                  <Tag
+                  <Button
                     key={preset}
-                    color={replyText === preset ? "error" : "default"}
-                    className="m-0 cursor-pointer select-none whitespace-normal py-0.5"
+                    size="small"
+                    danger={replyText === preset}
+                    disabled={controlsDisabled}
+                    className="h-auto whitespace-normal py-0.5 text-left"
                     onClick={() => {
                       setError("");
                       setReplyText(preset);
                     }}
                   >
                     {preset}
-                  </Tag>
+                  </Button>
                 ))}
               </Space>
             </div>
@@ -315,6 +430,8 @@ export function AppointmentReplyDrawer({
                 rows={3}
                 maxLength={MAX_APPOINTMENT_REPLY_LENGTH}
                 value={replyText}
+                disabled={controlsDisabled}
+                readOnly={!isFormInteractive}
                 onChange={(event) => {
                   setError("");
                   setReplyText(event.target.value);

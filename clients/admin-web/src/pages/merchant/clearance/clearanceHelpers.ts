@@ -192,13 +192,20 @@ export function computeQuoteReplyPreview(
   }
   const totalYuan = centsToYuan(goodsCents);
   const effectiveUnitYuan = totalYuan / quantity;
-  const discountFold =
+  const rawFold =
     referencePrice > 0 &&
     effectiveUnitYuan > 0 &&
     effectiveUnitYuan < referencePrice
-      ? ((effectiveUnitYuan / referencePrice) * 10)
-          .toFixed(1)
-          .replace(/\.0$/, "")
-      : "";
+      ? (effectiveUnitYuan / referencePrice) * 10
+      : null;
+  const roundedFold = rawFold !== null ? Number(rawFold.toFixed(1)) : null;
+  const discountFold =
+    rawFold === null
+      ? ""
+      : rawFold < 0.1
+        ? "<0.1"
+        : roundedFold !== null && roundedFold < 10
+          ? roundedFold.toFixed(1).replace(/\.0$/, "")
+          : "";
   return { goodsCents, totalYuan, discountFold };
 }

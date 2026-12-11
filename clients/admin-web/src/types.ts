@@ -260,7 +260,16 @@ export interface Quote {
   product: string;
   quantity: number;
   target: number;
-  status: "待回复" | "已报价" | "已接受" | "已过期" | "已失效" | "已撤回";
+  goodsTotalCents?: number;
+  status:
+    | "待回复"
+    | "已报价"
+    | "已接受"
+    | "已接受 · 待下单"
+    | "已下单成交"
+    | "已过期"
+    | "已失效"
+    | "已撤回";
   expires: string;
   expiresAtIso?: string;
   rawState?: string;
@@ -272,6 +281,7 @@ export interface Quote {
   currentLotVersion?: number;
   lotExpiresAtIso?: string;
   lotId?: string;
+  orderId?: string | null;
   merchantId?: string;
   version?: number;
   saleMode?: string;
