@@ -4,15 +4,17 @@ import { CopyId } from "../../../components/primitives";
 import {
   formatMerchantClientError,
   useReplyMerchantAppointmentMutation,
-  type MerchantAppointmentItem,
 } from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
 import { shortCode } from "../../../utils/format";
 import {
   APPOINTMENT_ACCEPT_PRESETS,
   APPOINTMENT_DECLINE_PRESETS,
-  APPOINTMENT_STATE_META,
+  MAX_APPOINTMENT_REPLY_LENGTH,
   formatAppointmentTime,
+  formatMerchantAppointmentReply,
+  resolveMerchantAppointmentMeta,
+  type EnrichedMerchantAppointmentItem,
 } from "./inquiryHelpers";
 
 const APT_TONE_COLOR: Readonly<
@@ -27,10 +29,11 @@ const APT_TONE_COLOR: Readonly<
 export interface AppointmentReplyDrawerProps {
   liveUserId?: string;
   merchantId?: string;
-  appointment: MerchantAppointmentItem;
+  appointment: EnrichedMerchantAppointmentItem;
   canReply: boolean;
   lotTitleMap: ReadonlyMap<string, string>;
-  onReplied: (updated: MerchantAppointmentItem) => void;
+  nowMs?: number;
+  onReplied: (updated: EnrichedMerchantAppointmentItem) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
@@ -41,11 +44,13 @@ export function AppointmentReplyDrawer({
   appointment,
   canReply,
   lotTitleMap,
+  nowMs = Date.now(),
   onReplied,
   onNotify,
   onClose,
 }: AppointmentReplyDrawerProps) {
-  const isRequested = appointment.state === "REQUESTED";
+  const meta = resolveMerchantAppointmentMeta(appointment, nowMs);
+  const isRequested = meta.actionable;
   const [replyText, setReplyText] = useState(() => appointment.reply || "");
   const [busyMode, setBusyMode] = useState<"accept" | "decline" | null>(null);
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
@@ -65,9 +70,6 @@ export function AppointmentReplyDrawer({
     };
   }, []);
 
-  const meta =
-    APPOINTMENT_STATE_META[appointment.state] ??
-    APPOINTMENT_STATE_META.REQUESTED;
   const dirty = Boolean(isRequested && replyText.trim().length > 0);
   const busy = busyMode !== null || replyMutation.isPending;
 
@@ -87,10 +89,18 @@ export function AppointmentReplyDrawer({
       setError("当前岗位无看货预约接待回复权限");
       return;
     }
+    if (!isRequested) {
+      setError("该看货预约当前已不可回复接待");
+      return;
+    }
     const effectiveReply =
       replyText.trim() || (accept ? APPOINTMENT_ACCEPT_PRESETS[0] : "");
     if (!effectiveReply) {
       setError("婉拒或协商改期时请点选或填写说明原因，以便采购商调整行程");
+      return;
+    }
+    if (effectiveReply.length > MAX_APPOINTMENT_REPLY_LENGTH) {
+      setError(`回复说明不能超过 ${MAX_APPOINTMENT_REPLY_LENGTH} 字`);
       return;
     }
     setError("");
@@ -290,12 +300,20 @@ export function AppointmentReplyDrawer({
             </div>
 
             <Form.Item
-              label="接待指引 / 改期说明（采购商可见）"
+              label={
+                <span className="inline-flex items-center gap-2">
+                  <span>接待指引 / 改期说明（采购商可见）</span>
+                  <span className="text-caption font-normal text-ink-muted">
+                    {replyText.length}/{MAX_APPOINTMENT_REPLY_LENGTH}
+                  </span>
+                </span>
+              }
               required
               className="mb-0"
             >
               <Input.TextArea
                 rows={3}
+                maxLength={MAX_APPOINTMENT_REPLY_LENGTH}
                 value={replyText}
                 onChange={(event) => {
                   setError("");
@@ -312,7 +330,7 @@ export function AppointmentReplyDrawer({
               商家回复记录
             </div>
             <div className="rounded-lg border border-line bg-canvas-subtle p-3 text-dense text-ink-secondary">
-              {appointment.reply || "—"}
+              {formatMerchantAppointmentReply(appointment, nowMs)}
             </div>
           </div>
         )}

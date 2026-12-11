@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button, Space, Tabs, Tag } from "antd";
 import {
   ANONYMOUS_ACCESS,
@@ -8,19 +9,22 @@ import {
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
-import {
-  nextExpiryDelayMs,
-  resolveQuoteValidity,
-} from "../../domain/clearanceValidity";
+import { nextExpiryDelayMs } from "../../domain/clearanceValidity";
+import type {
+  ClearanceLotResponseDTO,
+  EnrichedAPPOINTMENTSStaff,
+} from "../../generated/contracts";
+import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import {
   flattenInfinitePages,
   flattenMerchantClearancePages,
-  useMerchantAppointmentsQuery,
+  merchantOpsQueryKeys,
   useMerchantClearanceLotsQuery,
   useMerchantQuotesQuery,
-  type MerchantAppointmentItem,
 } from "../../queries/merchantQueries";
+import { httpClient, type PagedResponse } from "../../services/httpClient";
 import type { LiveUser, Product, Quote, ToastMessage } from "../../types";
+import { formatBuyerContact, shortCode } from "../../utils/format";
 import { classifyQueryError } from "../../utils/queryError";
 import { lotVisualProduct } from "./clearance/clearanceHelpers";
 import { QuoteInquiriesPanel } from "./inquiries/QuoteInquiriesPanel";
@@ -34,42 +38,119 @@ import {
   filterAppointments,
   filterQuotes,
   quoteVisualProduct,
+  resolveMerchantAppointmentMeta,
+  resolveMerchantInquiryQuoteStatus,
   type AppointmentTab,
+  type EnrichedMerchantAppointmentItem,
   type InquiryScene,
   type InquiryTab,
 } from "./inquiries/inquiryHelpers";
-import { httpClient } from "../../services/httpClient";
 
 type SelectedInquiryDrawer =
   | { kind: "quote"; id: string }
   | { kind: "appointment"; id: string }
   | null;
 
-const liveQuoteStatus = (quote: Quote, nowMs: number): Quote["status"] => {
-  if (
-    quote.rawState ||
-    quote.effectiveState ||
-    quote.invalidReason !== undefined ||
-    quote.expiresAtIso ||
-    quote.lotExpiresAtIso
-  ) {
-    return resolveQuoteValidity(
-      {
-        rawState: quote.rawState,
-        effectiveState: quote.effectiveState,
-        invalidReason: quote.invalidReason,
-        expired: quote.expired,
-        actionable: quote.actionable,
-        expiresAtIso: quote.expiresAtIso,
-        lotVersion: quote.lotVersion,
-        currentLotVersion: quote.currentLotVersion,
-        lotExpiresAtIso: quote.lotExpiresAtIso,
-      },
-      nowMs,
-    ).merchantStatus;
+function isAbortLikeError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  return (err as { name?: unknown }).name === "AbortError";
+}
+
+function mapEnrichedMerchantAppointment(
+  raw: EnrichedAPPOINTMENTSStaff,
+  fallbackMerchantId: string,
+  lotTitleMap?: ReadonlyMap<string, string>,
+): EnrichedMerchantAppointmentItem {
+  const ownerId = String(raw?.ownerId ?? "");
+  const lotId = String(raw?.lotId ?? "");
+  const msg = String(raw?.message ?? "");
+  const phoneMatch = msg.match(/1\d{10}/);
+  const extractedPhone = phoneMatch ? phoneMatch[0] : "";
+  const fallbackBuyer = ownerId
+    ? `采购商 #${shortCode(ownerId, 6)}`
+    : "采购客户";
+  const buyerDisplay = extractedPhone
+    ? formatBuyerContact("", extractedPhone, fallbackBuyer)
+    : fallbackBuyer;
+  const enrichedLotTitle = String(raw?._lotTitle ?? "").trim();
+  return {
+    id: String(raw?.id ?? ""),
+    version: Number(raw?.version ?? 0),
+    ownerId,
+    buyerDisplay,
+    merchantId: String(raw?.merchantId ?? fallbackMerchantId),
+    lotId,
+    lotTitle:
+      enrichedLotTitle ||
+      lotTitleMap?.get(lotId) ||
+      (lotId ? `清仓批次 #${shortCode(lotId, 6)}` : "清仓物资批次"),
+    requestedAt: String(raw?.requestedAt ?? ""),
+    message: msg,
+    state: String(raw?.state ?? "REQUESTED"),
+    reply: String(raw?.reply ?? ""),
+    _lotTitle: enrichedLotTitle || undefined,
+    _effectiveState: raw?._effectiveState,
+    _expired: raw?._expired,
+    _invalidReason: raw?._invalidReason,
+    _actionable: raw?._actionable,
+  };
+}
+
+async function fetchEnrichedMerchantAppointmentsPage(options: {
+  merchantId: string;
+  cursor?: string | null;
+  lotTitleMap?: ReadonlyMap<string, string>;
+  signal?: AbortSignal;
+}): Promise<PagedResponse<EnrichedMerchantAppointmentItem>> {
+  if (!options.merchantId) {
+    return { items: [], nextCursor: null };
   }
-  return quote.status;
-};
+  const page = await httpClient.queryPage<EnrichedAPPOINTMENTSStaff>({
+    view: "appointments",
+    scope: "merchant",
+    surface: "merchant",
+    merchantId: options.merchantId,
+    enrich: true,
+    cursor: options.cursor ?? null,
+    signal: options.signal,
+  });
+
+  const resolvedTitles = new Map<string, string>(options.lotTitleMap ?? []);
+  const missingLotIds = Array.from(
+    new Set(
+      page.items
+        .filter((r) => !String(r?._lotTitle ?? "").trim())
+        .map((r) => String(r?.lotId ?? ""))
+        .filter((id) => id && !resolvedTitles.has(id)),
+    ),
+  );
+  if (missingLotIds.length > 0) {
+    await Promise.all(
+      missingLotIds.map(async (lotId) => {
+        const lot = await httpClient
+          .request<ClearanceLotResponseDTO>(
+            `/api/resources/lots/${encodeURIComponent(lotId)}`,
+            { signal: options.signal },
+            { surface: "merchant" },
+          )
+          .catch((err: unknown) => {
+            if (isAbortLikeError(err)) throw err;
+            return null;
+          });
+        if (lot?.title) {
+          resolvedTitles.set(lotId, String(lot.title));
+        }
+      }),
+    );
+  }
+
+  return {
+    items: page.items.map((raw) =>
+      mapEnrichedMerchantAppointment(raw, options.merchantId, resolvedTitles),
+    ),
+    nextCursor: page.nextCursor ?? null,
+  };
+}
 
 export interface InquiriesPageProps {
   liveUserId?: string;
@@ -94,7 +175,22 @@ export function InquiriesPage({
   onQuoteChange,
   onNotify,
 }: InquiriesPageProps) {
-  const [scene, setScene] = useState<InquiryScene>("quotes");
+  const queryClient = useAppQueryClient();
+  const hasQuoteReadGrant = canReadWorkspaceResource(access, "quotes");
+  const canReadQuotesTab = propQuotes !== undefined || hasQuoteReadGrant;
+  const canReadAppointments =
+    access.kind !== "authenticated" ||
+    canReadWorkspaceResource(access, "appointments");
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReply = hasPermission(access, "merchant.quote.reply");
+  const canReplyAppointment = hasAnyPermission(access, [
+    "merchant.quote.reply",
+    "merchant.clearance.edit",
+  ]);
+
+  const [scene, setScene] = useState<InquiryScene>(() =>
+    canReadQuotesTab ? "quotes" : "appointments",
+  );
   const [tab, setTab] = useState<InquiryTab>("WAIT");
   const [aptTab, setAptTab] = useState<AppointmentTab>("ALL");
   const [query, setQuery] = useState("");
@@ -103,8 +199,12 @@ export function InquiriesPage({
   const [resolvedMerchantId, setResolvedMerchantId] = useState("");
   const [localQuotes, setLocalQuotes] = useState<Record<string, Quote>>({});
   const [localAppointments, setLocalAppointments] = useState<
-    Record<string, MerchantAppointmentItem>
+    Record<string, EnrichedMerchantAppointmentItem>
   >({});
+
+  const effectiveScene: InquiryScene = canReadQuotesTab
+    ? scene
+    : "appointments";
 
   const propMerchantId =
     merchantId ||
@@ -142,18 +242,12 @@ export function InquiriesPage({
     setLocalAppointments({});
   }, [effectiveMerchantId]);
 
-  const canReadQuotes = canReadWorkspaceResource(access, "quotes");
-  const canReadProducts = canReadWorkspaceResource(access, "products");
-  const canReply = hasPermission(access, "merchant.quote.reply");
-  const canReplyAppointment = hasAnyPermission(access, [
-    "merchant.quote.reply",
-    "merchant.clearance.edit",
-  ]);
-
   const quotesQuery = useMerchantQuotesQuery(
     liveUserId,
     effectiveMerchantId,
-    Boolean(effectiveMerchantId && propQuotes === undefined && canReadQuotes),
+    Boolean(
+      effectiveMerchantId && propQuotes === undefined && hasQuoteReadGrant,
+    ),
   );
 
   const clearanceLotsQuery = useMerchantClearanceLotsQuery(
@@ -175,11 +269,19 @@ export function InquiriesPage({
   }, [propProducts, clearanceLotsQuery.data?.pages]);
 
   const quotes = useMemo(() => {
-    const base =
-      propQuotes ?? flattenInfinitePages(quotesQuery.data?.pages);
+    const base = propQuotes ?? flattenInfinitePages(quotesQuery.data?.pages);
     if (Object.keys(localQuotes).length === 0) return base;
     return base.map((item) => localQuotes[item.id] ?? item);
   }, [propQuotes, quotesQuery.data?.pages, localQuotes]);
+
+  const lotByKey = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      if (p.id) map.set(p.id, p);
+      if (p.listingId) map.set(p.listingId, p);
+    }
+    return map;
+  }, [products]);
 
   const lotTitleMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -193,18 +295,66 @@ export function InquiriesPage({
     return map;
   }, [products, quotes]);
 
-  const appointmentsQuery = useMerchantAppointmentsQuery(
-    liveUserId,
-    effectiveMerchantId,
-    lotTitleMap,
-    Boolean(effectiveMerchantId),
+  const appointmentsQuery = useInfiniteQuery(
+    {
+      queryKey: merchantOpsQueryKeys.appointments(
+        liveUserId,
+        effectiveMerchantId,
+      ),
+      enabled: Boolean(effectiveMerchantId && canReadAppointments),
+      initialPageParam: null as string | null,
+      queryFn: ({ pageParam, signal }) =>
+        fetchEnrichedMerchantAppointmentsPage({
+          merchantId: effectiveMerchantId,
+          cursor: pageParam,
+          lotTitleMap,
+          signal,
+        }),
+      getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    },
+    queryClient,
   );
 
   const appointments = useMemo(() => {
     const base = flattenInfinitePages(appointmentsQuery.data?.pages);
-    if (Object.keys(localAppointments).length === 0) return base;
-    return base.map((item) => localAppointments[item.id] ?? item);
-  }, [appointmentsQuery.data?.pages, localAppointments]);
+    return base.map((rawItem) => {
+      const item = localAppointments[rawItem.id] ?? rawItem;
+      const matchedProduct = lotByKey.get(item.lotId);
+      const resolvedTitle =
+        item._lotTitle?.trim() ||
+        matchedProduct?.title ||
+        lotTitleMap.get(item.lotId) ||
+        item.lotTitle;
+      if (
+        item._effectiveState === undefined &&
+        item._actionable === undefined &&
+        matchedProduct &&
+        item.state === "REQUESTED"
+      ) {
+        if (matchedProduct.status !== "PUBLISHED") {
+          return {
+            ...item,
+            lotTitle: resolvedTitle,
+            _effectiveState: "INVALIDATED",
+            _invalidReason: "LOT_UNAVAILABLE",
+            _actionable: false,
+          };
+        }
+        if (!matchedProduct.stockRestricted && matchedProduct.stock <= 0) {
+          return {
+            ...item,
+            lotTitle: resolvedTitle,
+            _effectiveState: "INVALIDATED",
+            _invalidReason: "OUT_OF_STOCK",
+            _actionable: false,
+          };
+        }
+      }
+      return resolvedTitle !== item.lotTitle
+        ? { ...item, lotTitle: resolvedTitle }
+        : item;
+    });
+  }, [appointmentsQuery.data?.pages, localAppointments, lotByKey, lotTitleMap]);
 
   const appointmentsError = useMemo(
     () =>
@@ -221,28 +371,35 @@ export function InquiriesPage({
 
   useEffect(() => {
     setQuoteNowMs(Date.now());
-  }, [quotes]);
+  }, [quotes, appointments]);
 
   useEffect(() => {
     const delay = nextExpiryDelayMs(
-      quotes.flatMap((q) => {
-        const s = liveQuoteStatus(q, quoteNowMs);
-        return s === "待回复" || s === "已报价" || s === "已接受"
-          ? [q.expiresAtIso, q.lotExpiresAtIso]
-          : [];
-      }),
+      [
+        ...quotes.flatMap((q) => {
+          const s = resolveMerchantInquiryQuoteStatus(q, quoteNowMs);
+          return s === "待回复" || s === "已报价" || s === "已接受"
+            ? [q.expiresAtIso, q.lotExpiresAtIso]
+            : [];
+        }),
+        ...appointments.flatMap((apt) =>
+          resolveMerchantAppointmentMeta(apt, quoteNowMs).actionable
+            ? [apt.requestedAt]
+            : [],
+        ),
+      ],
       quoteNowMs,
     );
     if (delay === null) return;
     const timer = window.setTimeout(() => setQuoteNowMs(Date.now()), delay);
     return () => window.clearTimeout(timer);
-  }, [quotes, quoteNowMs]);
+  }, [quotes, appointments, quoteNowMs]);
 
   const resolvedQuotes = useMemo(
     () =>
       quotes.map((quote) => ({
         ...quote,
-        status: liveQuoteStatus(quote, quoteNowMs),
+        status: resolveMerchantInquiryQuoteStatus(quote, quoteNowMs),
       })),
     [quotes, quoteNowMs],
   );
@@ -252,16 +409,16 @@ export function InquiriesPage({
     [resolvedQuotes],
   );
   const aptCounts = useMemo(
-    () => computeAppointmentCounts(appointments),
-    [appointments],
+    () => computeAppointmentCounts(appointments, quoteNowMs),
+    [appointments, quoteNowMs],
   );
   const filtered = useMemo(
     () => filterQuotes(resolvedQuotes, tab, query),
     [resolvedQuotes, tab, query],
   );
   const filteredAppointments = useMemo(
-    () => filterAppointments(appointments, aptTab, query),
-    [appointments, aptTab, query],
+    () => filterAppointments(appointments, aptTab, query, quoteNowMs),
+    [appointments, aptTab, query, quoteNowMs],
   );
 
   const selectedQuote =
@@ -291,11 +448,46 @@ export function InquiriesPage({
     appointmentsQuery.isLoading && appointments.length === 0;
 
   const csvDisabled =
-    scene === "quotes"
+    effectiveScene === "quotes"
       ? quotesLoading || filtered.length === 0
       : appointmentsLoading ||
         Boolean(appointmentsError) ||
         filteredAppointments.length === 0;
+
+  const tabItems = [
+    ...(canReadQuotesTab
+      ? [
+          {
+            key: "quotes",
+            label: (
+              <Space size={6}>
+                <span>清仓议价单 ({quotes.length})</span>
+                {counts.WAIT > 0 && (
+                  <Tag color="orange" variant="filled" className="m-0 text-2xs">
+                    {counts.WAIT} 待报价
+                  </Tag>
+                )}
+              </Space>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: "appointments",
+      label: (
+        <Space size={6}>
+          <span>
+            实地看货预约 ({appointmentsError ? "—" : appointments.length})
+          </span>
+          {!appointmentsError && aptCounts.REQUESTED > 0 && (
+            <Tag color="orange" variant="filled" className="m-0 text-2xs">
+              {aptCounts.REQUESTED} 待确认
+            </Tag>
+          )}
+        </Space>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-4">
@@ -313,36 +505,36 @@ export function InquiriesPage({
           <Button
             icon={<ReloadOutlined />}
             loading={
-              scene === "quotes"
+              effectiveScene === "quotes"
                 ? quotesQuery.isFetching
                 : appointmentsQuery.isFetching
             }
             onClick={() => {
-              if (scene === "quotes") {
+              if (effectiveScene === "quotes") {
                 void quotesQuery.refetch();
               } else {
                 void appointmentsQuery.refetch();
               }
             }}
           >
-            {scene === "quotes" ? "刷新询盘" : "刷新预约"}
+            {effectiveScene === "quotes" ? "刷新询盘" : "刷新预约"}
           </Button>
           <Button
             icon={<DownloadOutlined />}
             disabled={csvDisabled}
             onClick={() =>
-              scene === "quotes"
+              effectiveScene === "quotes"
                 ? exportQuotesCsv(filtered)
-                : exportAppointmentsCsv(filteredAppointments)
+                : exportAppointmentsCsv(filteredAppointments, quoteNowMs)
             }
           >
-            {scene === "quotes" ? "导出议价单 CSV" : "导出预约单 CSV"}
+            {effectiveScene === "quotes" ? "导出议价单 CSV" : "导出预约单 CSV"}
           </Button>
         </Space>
       </div>
 
       <Tabs
-        activeKey={scene}
+        activeKey={effectiveScene}
         onChange={(nextKey) => {
           const nextScene = nextKey as InquiryScene;
           setScene(nextScene);
@@ -356,39 +548,10 @@ export function InquiriesPage({
                 : prev,
           );
         }}
-        items={[
-          {
-            key: "quotes",
-            label: (
-              <Space size={6}>
-                <span>清仓议价单 ({quotes.length})</span>
-                {counts.WAIT > 0 && (
-                  <Tag color="orange" variant="filled" className="m-0 text-2xs">
-                    {counts.WAIT} 待报价
-                  </Tag>
-                )}
-              </Space>
-            ),
-          },
-          {
-            key: "appointments",
-            label: (
-              <Space size={6}>
-                <span>
-                  实地看货预约 ({appointmentsError ? "—" : appointments.length})
-                </span>
-                {!appointmentsError && aptCounts.REQUESTED > 0 && (
-                  <Tag color="orange" variant="filled" className="m-0 text-2xs">
-                    {aptCounts.REQUESTED} 待确认
-                  </Tag>
-                )}
-              </Space>
-            ),
-          },
-        ]}
+        items={tabItems}
       />
 
-      {scene === "quotes" ? (
+      {effectiveScene === "quotes" ? (
         <QuoteInquiriesPanel
           liveUserId={liveUserId}
           merchantId={effectiveMerchantId}
@@ -424,6 +587,7 @@ export function InquiriesPage({
           appointments={appointments}
           filteredAppointments={filteredAppointments}
           aptCounts={aptCounts}
+          nowMs={quoteNowMs}
           hasMore={Boolean(appointmentsQuery.hasNextPage)}
           loading={appointmentsLoading}
           loadingMore={appointmentsQuery.isFetchingNextPage}

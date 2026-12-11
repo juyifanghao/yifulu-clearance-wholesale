@@ -260,7 +260,7 @@
 
         <block wx:if="{{clearanceMode === 'INQUIRE' && item.negotiable}}">
           <view class="muted">数量：{{qty}} {{item.unitText}}（参考价 ¥{{estSubtotalText}}）</view>
-          <textarea value="{{message}}" data-field="message" bindinput="input" placeholder="填写意向价格、提货时间或要求"/>
+          <textarea maxlength="1000" value="{{message}}" data-field="message" bindinput="input" placeholder="填写意向价格、提货时间或要求"/>
           <button class="primary" bindtap="inquire" loading="{{busy}}" disabled="{{busy || !canSubmit || clearanceActionDisabled}}">提交议价</button>
         </block>
 
@@ -274,7 +274,7 @@
               <view>时间：{{visitTime}}</view>
             </picker>
           </view>
-          <textarea value="{{message}}" data-field="message" bindinput="input" placeholder="选填：到场人数、联系方式或关注事项"/>
+          <textarea maxlength="1000" value="{{message}}" data-field="message" bindinput="input" placeholder="选填：到场人数、联系方式或关注事项"/>
           <button class="primary" bindtap="appointment" loading="{{busy}}" disabled="{{busy || clearanceActionDisabled}}">提交预约</button>
         </block>
       </view>

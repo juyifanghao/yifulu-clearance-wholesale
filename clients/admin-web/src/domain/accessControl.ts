@@ -188,7 +188,7 @@ export const SECTION_PERMISSIONS: Readonly<Record<AccessScope, SectionPermission
       "platform.wholesale.review",
     ],
     orders: ["platform.order.read", "platform.aftersales.decide"],
-    aftersales: ["platform.aftersales.decide"],
+    aftersales: ["platform.aftersales.decide", "platform.payment.verify"],
     finance: ["platform.payment.verify", "platform.reconciliation.read"],
     permissions: ["platform.role.manage"],
   }),
@@ -218,7 +218,11 @@ export const SECTION_PERMISSIONS: Readonly<Record<AccessScope, SectionPermission
       "merchant.wholesale.create",
       "merchant.wholesale.edit",
     ],
-    quotes: ["merchant.quote.read", "merchant.quote.reply"],
+    quotes: [
+      "merchant.quote.read",
+      "merchant.quote.reply",
+      "merchant.clearance.edit",
+    ],
     orders: [
       "merchant.order.read",
       "merchant.order.ship",
@@ -258,15 +262,18 @@ export function isPlatformAdmin(access: MaybeAccess): boolean {
   return hasScope(access) && access.scope === "platform" && access.platformRoles.includes("ADMIN");
 }
 
-type Resource = "merchants" | "products" | "inventory" | "orders" | "quotes" | "afterSales" | "dashboard";
+type Resource = "merchants" | "products" | "inventory" | "orders" | "quotes" | "appointments" | "afterSales" | "dashboard";
 export function canReadWorkspaceResource(access: MaybeAccess, resource: Resource): boolean {
   if (!hasScope(access)) return false;
   switch (resource) {
     case "merchants": return hasPermission(access, "platform.merchant.review");
     case "inventory": return access.scope === "platform" ? isPlatformAdmin(access) : canSeeSection("merchant", resource, access);
     case "products":
-    case "orders":
-    case "quotes": return canSeeSection(access.scope, resource, access);
+    case "orders": return canSeeSection(access.scope, resource, access);
+    case "quotes":
+      return access.scope === "merchant" && hasAnyPermission(access, ["merchant.quote.read", "merchant.quote.reply"]);
+    case "appointments":
+      return access.scope === "merchant" && hasAnyPermission(access, ["merchant.quote.read", "merchant.quote.reply", "merchant.clearance.edit"]);
     case "afterSales": return canSeeSection(access.scope, "aftersales", access);
     case "dashboard": return (access.scope === "merchant" && access.isMerchantOwner) || access.permissions.length > 0;
     default: return false;

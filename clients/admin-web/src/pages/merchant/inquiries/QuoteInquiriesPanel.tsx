@@ -91,7 +91,10 @@ export function QuoteInquiriesPanel({
           <div className="truncate text-dense font-semibold text-ink-primary">
             {quote.product}
           </div>
-          <div className="truncate text-caption text-ink-muted">
+          <div
+            className="line-clamp-2 break-all whitespace-normal text-caption text-ink-muted"
+            title={quote.message || "客户申请批量专享价"}
+          >
             {quote.message || "客户申请批量专享价"}
           </div>
         </div>

@@ -13,14 +13,16 @@ import {
 } from "antd";
 import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
 import { CopyId } from "../../../components/primitives";
-import type { MerchantAppointmentItem } from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
 import type { QueryErrorInfo } from "../../../utils/queryError";
 import { AppointmentReplyDrawer } from "./AppointmentReplyDrawer";
 import {
-  APPOINTMENT_STATE_META,
+  APPOINTMENT_TAB_LABELS,
   type AppointmentTab,
+  type EnrichedMerchantAppointmentItem,
   formatAppointmentTime,
+  formatMerchantAppointmentReply,
+  resolveMerchantAppointmentMeta,
 } from "./inquiryHelpers";
 
 const APT_TONE_COLOR: Readonly<
@@ -37,14 +39,15 @@ export interface ViewingAppointmentsPanelProps {
   merchantId?: string;
   aptTab: AppointmentTab;
   query: string;
-  appointments: ReadonlyArray<MerchantAppointmentItem>;
-  filteredAppointments: ReadonlyArray<MerchantAppointmentItem>;
+  appointments: ReadonlyArray<EnrichedMerchantAppointmentItem>;
+  filteredAppointments: ReadonlyArray<EnrichedMerchantAppointmentItem>;
   aptCounts: Record<AppointmentTab, number>;
+  nowMs?: number;
   hasMore: boolean;
   loading: boolean;
   loadingMore: boolean;
   error: QueryErrorInfo | null;
-  selectedAppointment: MerchantAppointmentItem | null;
+  selectedAppointment: EnrichedMerchantAppointmentItem | null;
   canReply: boolean;
   lotTitleMap: ReadonlyMap<string, string>;
   onTabChange: (tab: AppointmentTab) => void;
@@ -52,7 +55,7 @@ export interface ViewingAppointmentsPanelProps {
   onSelectAppointment: (id: string | null) => void;
   onReload: () => Promise<void> | void;
   onLoadMore: () => Promise<void> | void;
-  onReplied: (updated: MerchantAppointmentItem) => void;
+  onReplied: (updated: EnrichedMerchantAppointmentItem) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
@@ -64,6 +67,7 @@ export function ViewingAppointmentsPanel({
   appointments,
   filteredAppointments,
   aptCounts,
+  nowMs = Date.now(),
   hasMore,
   loading,
   loadingMore,
@@ -79,7 +83,7 @@ export function ViewingAppointmentsPanel({
   onReplied,
   onNotify,
 }: ViewingAppointmentsPanelProps) {
-  const columns: TableProps<MerchantAppointmentItem>["columns"] = [
+  const columns: TableProps<EnrichedMerchantAppointmentItem>["columns"] = [
     {
       title: "预约单 / 批次",
       key: "id",
@@ -100,7 +104,10 @@ export function ViewingAppointmentsPanel({
           <div className="truncate text-dense font-semibold text-ink-primary">
             {apt.lotTitle}
           </div>
-          <div className="truncate text-caption text-ink-muted">
+          <div
+            className="line-clamp-2 break-all whitespace-normal text-caption text-ink-muted"
+            title={apt.message || "申请现场查验清仓实物"}
+          >
             {apt.message || "申请现场查验清仓实物"}
           </div>
         </div>
@@ -127,8 +134,7 @@ export function ViewingAppointmentsPanel({
       title: "接待状态",
       key: "state",
       render: (_, apt) => {
-        const meta =
-          APPOINTMENT_STATE_META[apt.state] ?? APPOINTMENT_STATE_META.REQUESTED;
+        const meta = resolveMerchantAppointmentMeta(apt, nowMs);
         return (
           <Tag color={APT_TONE_COLOR[meta.tone] ?? "default"} className="m-0">
             {meta.label}
@@ -139,28 +145,37 @@ export function ViewingAppointmentsPanel({
     {
       title: "商家接待回复",
       key: "reply",
-      render: (_, apt) => (
-        <span className="text-caption text-ink-secondary">
-          {apt.reply || "等待商家确认回复"}
-        </span>
-      ),
+      render: (_, apt) => {
+        const replyLabel = formatMerchantAppointmentReply(apt, nowMs);
+        return (
+          <span
+            className="line-clamp-2 max-w-xs break-all whitespace-normal text-caption text-ink-secondary"
+            title={replyLabel}
+          >
+            {replyLabel}
+          </span>
+        );
+      },
     },
     {
       title: "操作",
       key: "action",
       fixed: "right",
-      render: (_, apt) => (
-        <Button
-          size="small"
-          type={apt.state === "REQUESTED" ? "primary" : "default"}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelectAppointment(apt.id);
-          }}
-        >
-          {apt.state === "REQUESTED" ? "回复接待" : "查看详情"}
-        </Button>
-      ),
+      render: (_, apt) => {
+        const meta = resolveMerchantAppointmentMeta(apt, nowMs);
+        return (
+          <Button
+            size="small"
+            type={meta.actionable ? "primary" : "default"}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelectAppointment(apt.id);
+            }}
+          >
+            {meta.actionable ? "回复接待" : "查看详情"}
+          </Button>
+        );
+      },
     },
   ];
 
@@ -177,18 +192,18 @@ export function ViewingAppointmentsPanel({
     },
     {
       key: "REQUESTED",
-      label: "待确认接待",
+      label: APPOINTMENT_TAB_LABELS.REQUESTED,
       value: error ? "—" : aptCounts.REQUESTED,
       highlight: !error && aptCounts.REQUESTED > 0,
     },
     {
       key: "CONFIRMED",
-      label: "已确认接待",
+      label: APPOINTMENT_TAB_LABELS.CONFIRMED,
       value: error ? "—" : aptCounts.CONFIRMED,
     },
     {
       key: "DECLINED",
-      label: "已婉拒 / 已改期",
+      label: APPOINTMENT_TAB_LABELS.DECLINED,
       value: error ? "—" : aptCounts.DECLINED,
     },
   ];
@@ -228,23 +243,26 @@ export function ViewingAppointmentsPanel({
         ))}
       </Row>
 
-      <ConsoleTableCard<MerchantAppointmentItem>
+      <ConsoleTableCard<EnrichedMerchantAppointmentItem>
         header={
           <Tabs
             activeKey={aptTab}
             onChange={(key) => onTabChange(key as AppointmentTab)}
             className="mb-0"
             items={[
-              { key: "ALL", label: `全部 (${aptCounts.ALL})` },
+              { key: "ALL", label: `${APPOINTMENT_TAB_LABELS.ALL} (${aptCounts.ALL})` },
               {
                 key: "REQUESTED",
-                label: `待确认接待 (${aptCounts.REQUESTED})`,
+                label: `${APPOINTMENT_TAB_LABELS.REQUESTED} (${aptCounts.REQUESTED})`,
               },
               {
                 key: "CONFIRMED",
-                label: `已确认接待 (${aptCounts.CONFIRMED})`,
+                label: `${APPOINTMENT_TAB_LABELS.CONFIRMED} (${aptCounts.CONFIRMED})`,
               },
-              { key: "DECLINED", label: `已婉拒改期 (${aptCounts.DECLINED})` },
+              {
+                key: "DECLINED",
+                label: `${APPOINTMENT_TAB_LABELS.DECLINED} (${aptCounts.DECLINED})`,
+              },
             ]}
           />
         }
@@ -302,6 +320,7 @@ export function ViewingAppointmentsPanel({
           appointment={selectedAppointment}
           canReply={canReply}
           lotTitleMap={lotTitleMap}
+          nowMs={nowMs}
           onReplied={onReplied}
           onNotify={onNotify}
           onClose={() => onSelectAppointment(null)}

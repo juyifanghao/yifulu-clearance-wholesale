@@ -20,7 +20,7 @@ const resolve = (workspace, overrides) => resolveAccessContext({
   workspace, isLive: true, liveUser: user, currentMerchant: member, ...overrides,
 });
 const owner = resolve("merchant", { liveUser: { ...user, merchants: [{ ...member, owner: true }] } });
-const resources = ["merchants", "products", "inventory", "orders", "quotes", "afterSales", "dashboard"];
+const resources = ["merchants", "products", "inventory", "orders", "quotes", "appointments", "afterSales", "dashboard"];
 
 test("absent or unresolved access denies every capability", () => {
   for (const access of [undefined, null, LOADING_ACCESS, ANONYMOUS_ACCESS]) {
@@ -97,7 +97,11 @@ test("resource reads distinguish section visibility, role, owner and explicit gr
     [resolve("platform", { liveUser: { ...user, platformRoles: [], permissions: ["platform.aftersales.decide", "platform.merchant.review", "platform.catalog.manage"] } }),
       ["merchants", "products", "orders", "afterSales", "dashboard"]],
     [resolve("merchant"), ["orders", "dashboard"]],
-    [owner, ["products", "inventory", "orders", "quotes", "afterSales", "dashboard"]],
+    [owner, ["products", "inventory", "orders", "quotes", "appointments", "afterSales", "dashboard"]],
+    [resolve("merchant", { liveUser: { ...user, merchants: [{ ...member, permissions: ["merchant.clearance.edit"] }] } }),
+      ["products", "appointments", "dashboard"]],
+    [resolve("platform", { liveUser: { ...user, platformRoles: [], permissions: ["platform.payment.verify"] } }),
+      ["afterSales", "dashboard"]],
     [resolve("merchant", { liveUser: { ...user, merchants: [{ id: member.id }] } }), []],
   ]) {
     for (const key of resources) assert.equal(canReadWorkspaceResource(access, key), allowed.includes(key), key);
@@ -155,7 +159,30 @@ test("section permission tables have frozen arrays and prototype-free workspace 
   }
 });
 
+test("clearance.edit grants merchant inquiry section and appointments read without quotes read (#436), and payment.verify grants platform aftersales section (#454)", () => {
+  const clearanceEditor = resolve("merchant", {
+    liveUser: {
+      ...user,
+      merchants: [{ ...member, permissions: ["merchant.clearance.edit"] }],
+    },
+  });
+  assert.equal(canSeeSection("merchant", "quotes", clearanceEditor), true);
+  assert.equal(canReadWorkspaceResource(clearanceEditor, "appointments"), true);
+  assert.equal(canReadWorkspaceResource(clearanceEditor, "quotes"), false);
+
+  const financeVerifier = resolve("platform", {
+    liveUser: {
+      ...user,
+      platformRoles: [],
+      permissions: ["platform.payment.verify"],
+    },
+  });
+  assert.equal(canSeeSection("platform", "aftersales", financeVerifier), true);
+  assert.equal(canReadWorkspaceResource(financeVerifier, "afterSales"), true);
+});
+
 test("epoch tracks identity, membership and authority independently of grant order", () => {
+
   const base = { ...resolve("platform"), platformRoles: ["ADMIN", "STAFF"], permissions: ["a", "b"] };
   const key = getAccessEpochKey(base);
   assert.equal(getAccessEpochKey({ ...base, platformRoles: ["STAFF", "ADMIN", "STAFF"], permissions: ["b", "a", "b"] }), key);
