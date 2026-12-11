@@ -80,6 +80,7 @@ export function FulfillmentModeFields({
                 <Input
                   value={supplierSkuCode}
                   disabled={disabled}
+                  maxLength={80}
                   onChange={(e) => onSupplierSkuCodeChange(e.target.value)}
                   placeholder="选填，便于厂家拣货核对"
                   aria-label="厂家货号"

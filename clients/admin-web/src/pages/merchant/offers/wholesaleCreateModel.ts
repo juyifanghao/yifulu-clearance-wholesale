@@ -13,6 +13,12 @@ import type {
   MerchantWholesaleDetail,
 } from "../../../queries/merchantQueries";
 import {
+  WHOLESALE_CODE_MAX_LENGTH,
+  WHOLESALE_DESCRIPTION_MAX_LENGTH,
+  WHOLESALE_SPEC_NAME_MAX_LENGTH,
+  WHOLESALE_SPEC_VALUE_MAX_LENGTH,
+  WHOLESALE_TITLE_MAX_LENGTH,
+  WHOLESALE_UNIT_MAX_LENGTH,
   makeBatchRow,
   makeIdempotencyKey,
   type BatchSkuRow,
@@ -70,7 +76,9 @@ export interface SharedWholesaleValidationInput {
   deliveryFeeYuan: string;
   fulfillmentMode: FulfillmentMode;
   supplierId: string;
+  supplierSkuCode?: string;
   supplierCostYuan: string;
+  description?: string;
   deliveryMethods: ReadonlySet<DeliveryMethod>;
   imageCount: number;
   tiers: ReadonlyArray<TierDraftInput>;
@@ -166,6 +174,12 @@ export function addBatchDimension(
   const trimmed = rawDimName.trim();
   if (!trimmed) {
     return { status: "EMPTY" };
+  }
+  if (trimmed.length > WHOLESALE_SPEC_NAME_MAX_LENGTH) {
+    return {
+      status: "ERROR",
+      error: `规格维度名称不能超过 ${WHOLESALE_SPEC_NAME_MAX_LENGTH} 个字符`,
+    };
   }
   if (specKeys.includes(trimmed)) {
     return { status: "ERROR", error: `规格维度「${trimmed}」已存在` };
@@ -341,14 +355,53 @@ export function validateSharedWholesaleFields(
   if (!input.category || /[\u4e00-\u9fa5]/.test(input.category)) {
     return { ok: false, error: "请选择有效的商品分类" };
   }
-  if (!input.title.trim()) {
+  const trimmedTitle = input.title.trim();
+  if (!trimmedTitle) {
     return { ok: false, error: "请填写批发商品标题" };
   }
-  if (!input.spuId.trim()) {
+  if (trimmedTitle.length > WHOLESALE_TITLE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `商品标题不能超过 ${WHOLESALE_TITLE_MAX_LENGTH} 个字符`,
+    };
+  }
+  const trimmedSpuId = input.spuId.trim();
+  if (!trimmedSpuId) {
     return { ok: false, error: "请填写同款款号" };
   }
-  if (!input.unit.trim()) {
+  if (trimmedSpuId.length > WHOLESALE_CODE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `同款款号不能超过 ${WHOLESALE_CODE_MAX_LENGTH} 个字符`,
+    };
+  }
+  const trimmedUnit = input.unit.trim();
+  if (!trimmedUnit) {
     return { ok: false, error: "请填写计价单位（如：件、箱、包）" };
+  }
+  if (trimmedUnit.length > WHOLESALE_UNIT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `计价单位不能超过 ${WHOLESALE_UNIT_MAX_LENGTH} 个字符`,
+    };
+  }
+  if (
+    input.description !== undefined &&
+    input.description.trim().length > WHOLESALE_DESCRIPTION_MAX_LENGTH
+  ) {
+    return {
+      ok: false,
+      error: `采购说明不能超过 ${WHOLESALE_DESCRIPTION_MAX_LENGTH} 个字符`,
+    };
+  }
+  if (
+    input.fulfillmentMode === "SUPPLIER_DROPSHIP" &&
+    (input.supplierSkuCode ?? "").trim().length > WHOLESALE_CODE_MAX_LENGTH
+  ) {
+    return {
+      ok: false,
+      error: `厂家货号不能超过 ${WHOLESALE_CODE_MAX_LENGTH} 个字符`,
+    };
   }
   if (
     input.selectedMixedPolicy?.thresholdType === "QUANTITY" &&
@@ -428,8 +481,15 @@ export function validateSingleWholesaleFields(input: {
   specs: ReadonlyArray<SpecPairInput>;
   moq: number;
 }): ValidationResult<ValidatedSingleWholesaleFields> {
-  if (!input.skuCode.trim()) {
+  const trimmedSkuCode = input.skuCode.trim();
+  if (!trimmedSkuCode) {
     return { ok: false, error: "请填写唯一的规格货号" };
+  }
+  if (trimmedSkuCode.length > WHOLESALE_CODE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `规格货号不能超过 ${WHOLESALE_CODE_MAX_LENGTH} 个字符`,
+    };
   }
   const stock = Number(input.initialStock);
   if (!Number.isInteger(stock) || stock < 0 || stock > MAX_INITIAL_STOCK) {
@@ -446,14 +506,33 @@ export function validateSingleWholesaleFields(input: {
         error: "商品规格项需同时填写规格名与规格值，或清空整行",
       };
     }
+    if (key.length > WHOLESALE_SPEC_NAME_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `规格名不能超过 ${WHOLESALE_SPEC_NAME_MAX_LENGTH} 个字符`,
+      };
+    }
+    if (value.length > WHOLESALE_SPEC_VALUE_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `规格值不能超过 ${WHOLESALE_SPEC_VALUE_MAX_LENGTH} 个字符`,
+      };
+    }
     specsRecord[key] = value;
   }
 
   const effectiveSpuId = input.spuId.trim();
-  const effectiveSkuCode = input.skuCode.trim();
+  const effectiveSkuCode = trimmedSkuCode;
   const effectiveTitle = input.title.trim();
+  const rawDesc = input.description.trim();
+  if (rawDesc.length > WHOLESALE_DESCRIPTION_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `采购说明不能超过 ${WHOLESALE_DESCRIPTION_MAX_LENGTH} 个字符`,
+    };
+  }
   const effectiveDesc =
-    input.description.trim() ||
+    rawDesc ||
     `${effectiveTitle}，${input.moq}${input.unit.trim()}起批，品质直供`;
 
   return {
@@ -501,6 +580,12 @@ export function validateAndBuildBatchRowPlans(input: {
     const code = row.skuCode.trim();
     if (!code) {
       return { ok: false, error: `${rowLabel}：请填写店内规格货号` };
+    }
+    if (code.length > WHOLESALE_CODE_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `${rowLabel}：规格货号不能超过 ${WHOLESALE_CODE_MAX_LENGTH} 个字符`,
+      };
     }
     if (seenSkuCodes.has(code.toUpperCase())) {
       return {
@@ -554,9 +639,22 @@ export function validateAndBuildBatchRowPlans(input: {
     const specsRecord: Record<string, string> = {};
     const specParts: string[] = [];
     for (const dimKey of input.batchSpecKeys) {
+      const cleanKey = dimKey.trim();
       const val = (row.specValues[dimKey] ?? "").trim();
-      if (dimKey.trim() && val) {
-        specsRecord[dimKey.trim()] = val;
+      if (cleanKey.length > WHOLESALE_SPEC_NAME_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `${rowLabel}：规格名不能超过 ${WHOLESALE_SPEC_NAME_MAX_LENGTH} 个字符`,
+        };
+      }
+      if (val.length > WHOLESALE_SPEC_VALUE_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `${rowLabel}：规格值不能超过 ${WHOLESALE_SPEC_VALUE_MAX_LENGTH} 个字符`,
+        };
+      }
+      if (cleanKey && val) {
+        specsRecord[cleanKey] = val;
         specParts.push(val);
       }
     }
@@ -565,12 +663,24 @@ export function validateAndBuildBatchRowPlans(input: {
       input.appendSpecToTitle && specParts.length > 0
         ? `${input.title.trim()} ${specParts.join(" ")}`
         : input.title.trim();
+    if (effectiveTitle.length > WHOLESALE_TITLE_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `${rowLabel}：拼接后的商品标题不能超过 ${WHOLESALE_TITLE_MAX_LENGTH} 个字符`,
+      };
+    }
     const effectiveDesc =
       input.description.trim() ||
       `${effectiveTitle}，${input.shared.moq}${input.unit.trim()}起批，品质直供`;
     const rowTiers = resolveBatchRowTiers(input.shared.parsedTiers, overCents);
     const effectiveSupplierSku =
       row.supplierSkuCode.trim() || input.supplierSkuCode.trim();
+    if (effectiveSupplierSku.length > WHOLESALE_CODE_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `${rowLabel}：厂家货号不能超过 ${WHOLESALE_CODE_MAX_LENGTH} 个字符`,
+      };
+    }
 
     plans.push({
       rowId: row.rowId,

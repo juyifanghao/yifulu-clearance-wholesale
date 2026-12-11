@@ -660,6 +660,7 @@ export async function fetchMerchantWholesaleCatalogPage(options: {
     enrich: true,
     cursor: options.cursor ?? null,
     signal: options.signal,
+    extraParams: { scene: "WHOLESALE" },
   });
 
   const details: Record<string, MerchantWholesaleDetail> = {};
@@ -1696,22 +1697,15 @@ export function useReviseWholesaleOfferMutation(
 ) {
   return useCommandMutation<
     {
+      /**
+       * 已由后端 `wholesale.revise` 单事务原子处理在售自动下架，保留可选字段仅用于调用签名向后兼容。
+       */
       autoSuspendListingId?: string;
       payload: CommandPayloads["wholesale.revise"];
     },
     MerchantWholesaleDetail
   >({
-    mutationFn: async ({ autoSuspendListingId, payload }) => {
-      if (autoSuspendListingId) {
-        await httpClient.command(
-          "listing.suspend",
-          {
-            listingId: autoSuspendListingId,
-            reason: "下架修改商品资料与代发设置",
-          },
-          { surface: "merchant" },
-        );
-      }
+    mutationFn: async ({ payload }) => {
       const raw = await httpClient.command("wholesale.revise", payload, {
         surface: "merchant",
       });
@@ -1827,6 +1821,18 @@ export function useResubmitMerchantListingMutation(
   });
 }
 
+export interface BatchMerchantListingFailure {
+  listingId: string;
+  reason: string;
+}
+
+export interface BatchMerchantListingResult {
+  succeededCount: number;
+  failedCount: number;
+  succeededListingIds: string[];
+  failedItems: BatchMerchantListingFailure[];
+}
+
 export function useBatchMerchantListingMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
@@ -1837,33 +1843,52 @@ export function useBatchMerchantListingMutation(
       listingIds: readonly string[];
       reason?: string;
     },
-    { succeededCount: number }
+    BatchMerchantListingResult
   >({
     mutationFn: async ({ action, listingIds, reason }) => {
-      let succeededCount = 0;
+      const succeededListingIds: string[] = [];
+      const failedItems: BatchMerchantListingFailure[] = [];
       for (const listingId of listingIds) {
-        if (action === "suspend") {
-          await httpClient.command(
-            "listing.suspend",
-            { listingId, reason: reason ?? "工作台下架" },
-            { surface: "merchant" },
-          );
-        } else {
-          await httpClient.command(
-            "listing.resubmit",
-            { listingId },
-            { surface: "merchant" },
-          );
+        try {
+          if (action === "suspend") {
+            await httpClient.command(
+              "listing.suspend",
+              { listingId, reason: reason ?? "工作台下架" },
+              { surface: "merchant" },
+            );
+          } else {
+            await httpClient.command(
+              "listing.resubmit",
+              { listingId },
+              { surface: "merchant" },
+            );
+          }
+          succeededListingIds.push(listingId);
+        } catch (cause) {
+          failedItems.push({
+            listingId,
+            reason: formatMerchantClientError(
+              cause,
+              action === "suspend" ? "下架商品失败" : "重新提审失败",
+            ),
+          });
         }
-        succeededCount += 1;
       }
-      return { succeededCount };
+      return {
+        succeededCount: succeededListingIds.length,
+        failedCount: failedItems.length,
+        succeededListingIds,
+        failedItems,
+      };
     },
-    invalidateKeys: [
-      merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
-      merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
-      merchantQueryKeys.dashboardPrefix(userId, merchantId),
-    ],
+    invalidateKeys: (result) =>
+      result.succeededCount > 0
+        ? [
+            merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
+            merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
+            merchantQueryKeys.dashboardPrefix(userId, merchantId),
+          ]
+        : [],
   });
 }
 

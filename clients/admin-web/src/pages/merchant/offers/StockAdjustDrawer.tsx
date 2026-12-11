@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   Col,
-  Drawer,
   Input,
   InputNumber,
   Row,
@@ -20,25 +19,35 @@ import {
   type MerchantInventorySnapshot,
 } from "../../../queries/merchantQueries";
 import type { Product } from "../../../types";
-import { STOCK_DELTA_PILLS, STOCK_REASON_PILLS } from "./offerHelpers";
+import { OfferDrawer } from "./OfferDrawer";
+import {
+  STOCK_ADJUST_REASON_MAX_LENGTH,
+  STOCK_DELTA_PILLS,
+  STOCK_REASON_PILLS,
+} from "./offerHelpers";
+
+const DEFAULT_STOCK_QUANTITY = 50;
+const DEFAULT_STOCK_REASON = "新批次到货入库";
 
 export function StockAdjustDrawer({
   liveUserId,
   product,
   canAdjust,
+  readOnlyReason,
   onClose,
   onAdjusted,
 }: {
   liveUserId?: string;
   product: Product;
   canAdjust: boolean;
+  readOnlyReason?: string;
   onClose: () => void;
   onAdjusted: (snapshot: MerchantInventorySnapshot) => Promise<void> | void;
 }) {
   const stockId = product.stockId || product.offerId || product.id;
   const [direction, setDirection] = useState<"ADD" | "SUB">("ADD");
-  const [quantity, setQuantity] = useState<number | null>(50);
-  const [reason, setReason] = useState("新批次到货入库");
+  const [quantity, setQuantity] = useState<number | null>(DEFAULT_STOCK_QUANTITY);
+  const [reason, setReason] = useState(DEFAULT_STOCK_REASON);
   const [error, setError] = useState("");
 
   const inventoryQuery = useMerchantInventoryItemQuery(
@@ -76,7 +85,7 @@ export function StockAdjustDrawer({
 
   const submit = async () => {
     if (!canAdjust) {
-      setError("当前账号没有库存调整权限");
+      setError(readOnlyReason || "当前账号没有库存调整权限");
       return;
     }
     const num = Number(quantity);
@@ -95,8 +104,13 @@ export function StockAdjustDrawer({
       );
       return;
     }
-    if (!reason.trim()) {
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
       setError("请选择或填写库存变动原因");
+      return;
+    }
+    if (trimmedReason.length > STOCK_ADJUST_REASON_MAX_LENGTH) {
+      setError(`库存变动原因不能超过 ${STOCK_ADJUST_REASON_MAX_LENGTH} 个字符`);
       return;
     }
 
@@ -119,29 +133,45 @@ export function StockAdjustDrawer({
     ? formatMerchantClientError(inventoryQuery.error, "读取实时库存失败")
     : "";
 
+  const isDirty =
+    canAdjust &&
+    (direction !== "ADD" ||
+      quantity !== DEFAULT_STOCK_QUANTITY ||
+      reason !== DEFAULT_STOCK_REASON);
+
   return (
-    <Drawer
+    <OfferDrawer
       open
       size="default"
       title={`快捷调整库存 · ${product.title}`}
-      onClose={() => !adjustMutation.isPending && onClose()}
-      footer={
+      dirty={isDirty}
+      busy={adjustMutation.isPending}
+      error={error || queryErrText}
+      onClose={onClose}
+      footer={({ requestClose }) => (
         <div className="flex items-center justify-end gap-2">
-          <Button disabled={adjustMutation.isPending} onClick={onClose}>
+          <Button disabled={adjustMutation.isPending} onClick={requestClose}>
             取消
           </Button>
           <Button
             type="primary"
-            disabled={!canAdjust || inventoryQuery.isPending}
+            disabled={!canAdjust || inventoryQuery.isLoading}
             loading={adjustMutation.isPending}
             onClick={() => void submit()}
           >
             确认更新库存
           </Button>
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
+        {!canAdjust && (
+          <Alert
+            type="warning"
+            showIcon
+            title={readOnlyReason || "当前账号无库存调整权限，仅支持只读查看"}
+          />
+        )}
         <Row gutter={[10, 10]}>
           <Col span={12}>
             <Card size="small" className="border-line bg-canvas-subtle">
@@ -193,8 +223,13 @@ export function StockAdjustDrawer({
                   <Tag
                     key={item.label}
                     color={active ? "orange" : "default"}
-                    className="m-0 cursor-pointer select-none"
+                    className={[
+                      "m-0 select-none",
+                      canAdjust ? "cursor-pointer" : "cursor-not-allowed opacity-60",
+                    ].join(" ")}
                     onClick={() => {
+                      if (!canAdjust) return;
+                      setError("");
                       setDirection(item.dir);
                       setReason(item.text);
                     }}
@@ -210,12 +245,16 @@ export function StockAdjustDrawer({
 
           <Segmented<"ADD" | "SUB">
             block
+            disabled={!canAdjust}
             value={direction}
             options={[
               { label: "增加入库（+）", value: "ADD" },
               { label: "盘亏核减（-）", value: "SUB" },
             ]}
-            onChange={(val) => setDirection(val)}
+            onChange={(val) => {
+              setError("");
+              setDirection(val);
+            }}
           />
 
           <div>
@@ -227,8 +266,12 @@ export function StockAdjustDrawer({
               min={1}
               step={1}
               precision={0}
+              disabled={!canAdjust}
               value={quantity}
-              onChange={(val) => setQuantity(val)}
+              onChange={(val) => {
+                setError("");
+                setQuantity(val);
+              }}
               aria-label="本次调整数量"
               suffix={product.unit ?? "件"}
               className="w-full"
@@ -238,8 +281,15 @@ export function StockAdjustDrawer({
                 <Tag
                   key={deltaVal}
                   color={quantity === deltaVal ? "orange" : "default"}
-                  className="m-0 cursor-pointer select-none"
-                  onClick={() => setQuantity(deltaVal)}
+                  className={[
+                    "m-0 select-none",
+                    canAdjust ? "cursor-pointer" : "cursor-not-allowed opacity-60",
+                  ].join(" ")}
+                  onClick={() => {
+                    if (!canAdjust) return;
+                    setError("");
+                    setQuantity(deltaVal);
+                  }}
                 >
                   {direction === "ADD" ? `+${deltaVal}` : `-${deltaVal}`}
                 </Tag>
@@ -253,17 +303,18 @@ export function StockAdjustDrawer({
             </div>
             <Input
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              disabled={!canAdjust}
+              maxLength={STOCK_ADJUST_REASON_MAX_LENGTH}
+              onChange={(e) => {
+                setError("");
+                setReason(e.target.value);
+              }}
               placeholder="例如：新批次到货入库 / 仓库盘点核减"
               aria-label="库存调整原因"
             />
           </div>
         </div>
-
-        {(error || queryErrText) && (
-          <Alert type="error" showIcon title={error || queryErrText} />
-        )}
       </div>
-    </Drawer>
+    </OfferDrawer>
   );
 }

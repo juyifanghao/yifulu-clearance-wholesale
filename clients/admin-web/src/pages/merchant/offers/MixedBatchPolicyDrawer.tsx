@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   Checkbox,
-  Drawer,
   Empty,
   Form,
   Input,
@@ -25,6 +24,7 @@ import {
   type MerchantWholesaleDetail,
 } from "../../../queries/merchantQueries";
 import { UnitFieldAssist } from "../shared/UnitFieldAssist";
+import { OfferDrawer } from "./OfferDrawer";
 import { WHOLESALE_UNIT_PILLS, formatMixedPolicySummary } from "./offerHelpers";
 
 interface MixedPolicyFormValues {
@@ -40,7 +40,9 @@ export function MixedBatchPolicyDrawer({
   merchantId,
   policies,
   offerDetails,
+  hasMoreOffers = false,
   canCreate,
+  readOnlyReason,
   onPolicyCreated,
   onPublishWithPolicy,
   onClose,
@@ -49,13 +51,16 @@ export function MixedBatchPolicyDrawer({
   merchantId: string;
   policies: MerchantMixedPolicy[];
   offerDetails: Map<string, MerchantWholesaleDetail>;
+  hasMoreOffers?: boolean;
   canCreate: boolean;
+  readOnlyReason?: string;
   onPolicyCreated?: (policy: MerchantMixedPolicy) => void;
   onPublishWithPolicy: (policyId: string) => void;
   onClose: () => void;
 }) {
   const [form] = Form.useForm<MixedPolicyFormValues>();
   const [error, setError] = useState("");
+  const [formDirty, setFormDirty] = useState(false);
 
   const thresholdType =
     Form.useWatch("thresholdType", form) ?? "QUANTITY";
@@ -120,6 +125,7 @@ export function MixedBatchPolicyDrawer({
       });
       if (!outcome.executed) return;
       onPolicyCreated?.(outcome.data);
+      setFormDirty(false);
       form.setFieldsValue({
         minimumQty: 20,
         minimumAmountYuan: "1000",
@@ -130,23 +136,36 @@ export function MixedBatchPolicyDrawer({
   };
 
   return (
-    <Drawer
+    <OfferDrawer
       open
       size="large"
       title="同店混批规则设置"
-      onClose={() => !createPolicyMutation.isPending && onClose()}
-      footer={
+      dirty={canCreate && formDirty}
+      busy={createPolicyMutation.isPending}
+      error={error}
+      onClose={onClose}
+      footer={({ requestClose }) => (
         <div className="flex items-center justify-end gap-2">
           <Button
             disabled={createPolicyMutation.isPending}
-            onClick={onClose}
+            onClick={requestClose}
           >
             关闭
           </Button>
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
+        {!canCreate && (
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              readOnlyReason || "当前岗位无创建混批规则权限或店铺未营业，仅支持只读查看"
+            }
+          />
+        )}
+
         <Card
           size="small"
           title="新建混批规则组"
@@ -162,11 +181,16 @@ export function MixedBatchPolicyDrawer({
               quantityUnit: "箱",
               waiveSkuMinimum: true,
             }}
+            onValuesChange={() => {
+              if (canCreate) setFormDirty(true);
+              if (error) setError("");
+            }}
             onFinish={(vals) => void handleSubmit(vals)}
           >
             <Form.Item name="thresholdType" label="混批门槛计算方式">
               <Segmented<"QUANTITY" | "AMOUNT">
                 block
+                disabled={!canCreate}
                 options={[
                   { label: "按混批最低总件数", value: "QUANTITY" },
                   { label: "按混批最低总金额", value: "AMOUNT" },
@@ -185,6 +209,7 @@ export function MixedBatchPolicyDrawer({
                     min={2}
                     step={1}
                     precision={0}
+                    disabled={!canCreate}
                     className="w-full"
                     aria-label="混批最低总数量"
                     suffix={quantityUnit || "件"}
@@ -198,6 +223,7 @@ export function MixedBatchPolicyDrawer({
                 >
                   <Input
                     maxLength={UNIT_MAX_LENGTH}
+                    disabled={!canCreate}
                     aria-label="混批计价单位"
                     placeholder="须与关联商品计价单位完全一致"
                     onBlur={() => {
@@ -218,9 +244,13 @@ export function MixedBatchPolicyDrawer({
                     value={quantityUnit}
                     builtInUnits={WHOLESALE_UNIT_PILLS}
                     storageScope="wholesale"
-                    onSelectUnit={(nextUnit) =>
-                      form.setFieldsValue({ quantityUnit: nextUnit })
-                    }
+                    disabled={!canCreate}
+                    onSelectUnit={(nextUnit) => {
+                      if (!canCreate) return;
+                      setFormDirty(true);
+                      setError("");
+                      form.setFieldsValue({ quantityUnit: nextUnit });
+                    }}
                     extraHint="支持任意自定义单位（≤30字符），请确保与参与本混批规则的各商品计价单位写法完全一致。"
                   />
                 </div>
@@ -233,6 +263,7 @@ export function MixedBatchPolicyDrawer({
               >
                 <Input
                   prefix="¥"
+                  disabled={!canCreate}
                   inputMode="decimal"
                   placeholder="例如：1000"
                   aria-label="混批最低总金额"
@@ -241,14 +272,8 @@ export function MixedBatchPolicyDrawer({
             )}
 
             <Form.Item name="waiveSkuMinimum" valuePropName="checked">
-              <Checkbox>达标后免单款起批限制</Checkbox>
+              <Checkbox disabled={!canCreate}>达标后免单款起批限制</Checkbox>
             </Form.Item>
-
-            {error && (
-              <div className="mb-3">
-                <Alert type="error" showIcon title={error} />
-              </div>
-            )}
 
             <Button
               type="primary"
@@ -303,8 +328,17 @@ export function MixedBatchPolicyDrawer({
                         </Tag>
                       </div>
                       <div className="text-caption text-ink-muted">
-                        规则编号 <CopyId id={policy.id} /> · 当前已关联{" "}
-                        <strong>{boundCount}</strong> 款商品
+                        规则编号 <CopyId id={policy.id} /> ·{" "}
+                        {hasMoreOffers ? (
+                          <>
+                            已加载商品中已关联 <strong>{boundCount}+</strong>{" "}
+                            款（仅统计已加载）
+                          </>
+                        ) : (
+                          <>
+                            当前已关联 <strong>{boundCount}</strong> 款商品
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -323,6 +357,6 @@ export function MixedBatchPolicyDrawer({
           )}
         </Card>
       </div>
-    </Drawer>
+    </OfferDrawer>
   );
 }

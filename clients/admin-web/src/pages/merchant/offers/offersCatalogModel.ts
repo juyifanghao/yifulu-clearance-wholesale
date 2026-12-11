@@ -163,6 +163,48 @@ export function filterWholesaleOffers(
   });
 }
 
+export type SlidingPageToken = number | "ellipsis-left" | "ellipsis-right";
+
+/**
+ * 基于当前页与总页数生成滑动窗口页码序列（包含首尾页直达与省略号），
+ * 解决页数大于 5 页时硬编码截断导致后续页码无法直达与高亮丢失的问题。
+ */
+export function buildSlidingPageWindow(
+  currentPage: number,
+  totalPages: number,
+  siblingCount = 1,
+): SlidingPageToken[] {
+  const safeTotal = Math.max(1, Math.floor(totalPages));
+  const safeCurrent = Math.min(Math.max(1, Math.floor(currentPage)), safeTotal);
+  const safeSibling = Math.max(1, Math.floor(siblingCount));
+  const maxVisibleWithoutEllipsis = safeSibling * 2 + 5;
+  if (safeTotal <= maxVisibleWithoutEllipsis) {
+    return Array.from({ length: safeTotal }, (_, i) => i + 1);
+  }
+
+  const leftSibling = Math.max(safeCurrent - safeSibling, 2);
+  const rightSibling = Math.min(safeCurrent + safeSibling, safeTotal - 1);
+  const showLeftEllipsis = leftSibling > 2;
+  const showRightEllipsis = rightSibling < safeTotal - 1;
+
+  const tokens: SlidingPageToken[] = [1];
+  if (!showLeftEllipsis && showRightEllipsis) {
+    const leftRangeEnd = Math.min(safeTotal - 1, safeSibling * 2 + 3);
+    for (let p = 2; p <= leftRangeEnd; p += 1) tokens.push(p);
+    tokens.push("ellipsis-right");
+  } else if (showLeftEllipsis && !showRightEllipsis) {
+    tokens.push("ellipsis-left");
+    const rightRangeStart = Math.max(2, safeTotal - (safeSibling * 2 + 2));
+    for (let p = rightRangeStart; p <= safeTotal - 1; p += 1) tokens.push(p);
+  } else {
+    tokens.push("ellipsis-left");
+    for (let p = leftSibling; p <= rightSibling; p += 1) tokens.push(p);
+    tokens.push("ellipsis-right");
+  }
+  tokens.push(safeTotal);
+  return tokens;
+}
+
 /** 计算当前分页元信息及当前页切片行。 */
 export function paginateOffers<T extends { id: string }>(
   filtered: ReadonlyArray<T>,
@@ -173,6 +215,7 @@ export function paginateOffers<T extends { id: string }>(
   currentPage: number;
   pageRows: T[];
   visibleIds: string[];
+  pageWindow: SlidingPageToken[];
 } {
   const safeSize = Math.max(1, pageSize);
   const pages = Math.max(1, Math.ceil(filtered.length / safeSize));
@@ -186,6 +229,7 @@ export function paginateOffers<T extends { id: string }>(
     currentPage,
     pageRows,
     visibleIds: pageRows.map((item) => item.id),
+    pageWindow: buildSlidingPageWindow(currentPage, pages),
   };
 }
 
@@ -292,6 +336,22 @@ export function selectBatchResubmitTargets(
       selected.has(product.id) &&
       (product.status === "SUSPENDED" || product.status === "REJECTED"),
   );
+}
+
+/** 批量操作部分成功后，从已勾选集合中移出成功项，保留失败项与未处理项便于重试。 */
+export function retainUnresolvedSelectionKeys(
+  selectedKeys: ReadonlyArray<string>,
+  targets: ReadonlyArray<Pick<Product, "id" | "listingId">>,
+  succeededListingIds: ReadonlyArray<string>,
+): string[] {
+  if (succeededListingIds.length === 0) return [...selectedKeys];
+  const succeededListingSet = new Set(succeededListingIds);
+  const succeededProductIds = new Set(
+    targets
+      .filter((item) => succeededListingSet.has(item.listingId || item.id))
+      .map((item) => item.id),
+  );
+  return selectedKeys.filter((key) => !succeededProductIds.has(key));
 }
 
 /** 将批发商品状态映射为列表展示文案。 */
