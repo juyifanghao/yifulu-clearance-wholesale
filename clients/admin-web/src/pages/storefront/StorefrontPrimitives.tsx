@@ -27,7 +27,8 @@ import {
   splitPriceParts,
 } from "./storefrontFormat";
 
-export const SF_CONTAINER = "mx-auto w-full max-w-[1360px] px-4 sm:px-6";
+export const SF_CONTAINER =
+  "mx-auto w-full max-w-[1380px] px-4 sm:px-6 lg:pr-[82px] 2xl:max-w-[1400px] 2xl:px-6";
 
 export const SF_BTN_BASE =
   "inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50";

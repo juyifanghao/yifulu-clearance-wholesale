@@ -352,10 +352,10 @@ export function MultiImageUploadGrid({
   );
 }
 
-export function ProductGridSkeleton({ count = 10 }: { count?: number }) {
+export function ProductGridSkeleton({ count = 12 }: { count?: number }) {
   return (
     <div
-      className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
       aria-busy="true"
       aria-label="商品列表加载中"
     >

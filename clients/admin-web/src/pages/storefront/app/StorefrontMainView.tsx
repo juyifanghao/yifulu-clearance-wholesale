@@ -1,6 +1,5 @@
 import { Suspense, lazy, type Dispatch } from "react";
-import { Tooltip } from "@base-ui/react/tooltip";
-import { ArrowUp, Gavel, ShoppingCart, Truck } from "lucide-react";
+import { ArrowUp, FileText, Handshake, ShoppingCart } from "lucide-react";
 import type { CategoryOption, LiveUser, ToastMessage } from "../../../types";
 import { CatalogGrid } from "../CatalogGrid";
 import {
@@ -65,6 +64,8 @@ export interface StorefrontMainViewProps {
   buyerStats: BuyerLiveStats;
   buyerCenterRefreshKey: number;
   cartItemCount: number;
+  favoriteIds: Set<string>;
+  footprintCount: number;
   onCloseProductDetail: () => void;
   onGoHome: () => void;
   onNavigateToMarket: () => void;
@@ -96,8 +97,12 @@ export interface StorefrontMainViewProps {
   onBuyerDataChanged: () => void;
   onOpenAuth: (mode: "login" | "register", prompt?: string) => void;
   onOpenShopApply: () => void;
+  onSwitchMerchant: () => void;
   onOpenCart: () => void;
   onQuickAddToCart: (item: CatalogItem) => Promise<void>;
+  onToggleFavorite: (item: CatalogItem) => void;
+  onOpenFavorites: () => void;
+  onOpenFootprints: () => void;
   onRetryCatalog: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -116,6 +121,8 @@ export function StorefrontMainView({
   buyerStats,
   buyerCenterRefreshKey,
   cartItemCount,
+  favoriteIds,
+  footprintCount,
   onCloseProductDetail,
   onGoHome,
   onNavigateToMarket,
@@ -138,14 +145,18 @@ export function StorefrontMainView({
   onBuyerDataChanged,
   onOpenAuth,
   onOpenShopApply,
+  onSwitchMerchant,
   onOpenCart,
   onQuickAddToCart,
+  onToggleFavorite,
+  onOpenFavorites,
+  onOpenFootprints,
   onRetryCatalog,
   onNotify,
 }: StorefrontMainViewProps) {
   return (
     <>
-      <main className="flex-1 pb-10">
+      <main className="flex-1">
         {route.pageView === "product" ? (
           route.detailItem ? (
             <Suspense fallback={<StorefrontRouteFallback />}>
@@ -244,7 +255,6 @@ export function StorefrontMainView({
           <CatalogGrid
             user={user}
             capabilities={capabilities}
-            buyerStats={buyerStats}
             categories={categories}
             allItems={allItems}
             filteredItems={filteredItems}
@@ -253,124 +263,135 @@ export function StorefrontMainView({
             scene={filters.scene}
             selectedCategory={filters.selectedCategory}
             sellerFilter={filters.sellerFilter}
+            appliedKeyword={filters.appliedKeyword}
             pickupOnly={filters.pickupOnly}
             sortBy={filters.sortBy}
-            keyword={filters.appliedKeyword}
-            onSceneChange={(scene) => dispatchFilter({ type: "SET_SCENE", scene })}
-            onCategoryChange={(category) =>
-              dispatchFilter({ type: "SET_CATEGORY", category })
+            buyerStats={buyerStats}
+            favoriteIds={favoriteIds}
+            footprintCount={footprintCount}
+            onSceneChange={(next) =>
+              dispatchFilter({ type: "SET_SCENE", scene: next })
             }
-            onSellerFilterChange={(sellerFilter) =>
-              dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter })
+            onSelectCategory={(code) =>
+              dispatchFilter({ type: "SET_CATEGORY", category: code })
             }
-            onPickupOnlyChange={(pickupOnly) =>
-              dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly })
+            onSellerFilterChange={(next) =>
+              dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: next })
             }
-            onSortChange={(sortBy) => dispatchFilter({ type: "SET_SORT", sortBy })}
             onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
+            onTogglePickupOnly={(val) =>
+              dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val })
+            }
+            onSortChange={(next) =>
+              dispatchFilter({ type: "SET_SORT", sortBy: next })
+            }
             onResetFilters={() => dispatchFilter({ type: "RESET_ALL" })}
             onSelectProduct={onSelectProduct}
             onQuickAddToCart={onQuickAddToCart}
+            onToggleFavorite={onToggleFavorite}
             onOpenShop={onOpenShopFromCatalog}
-            onOpenAuth={(mode) => onOpenAuth(mode)}
+            onOpenAuth={(mode) => onOpenAuth(mode, "")}
+            onOpenBuyerCenter={onOpenBuyerCenter}
             onOpenShopApply={onOpenShopApply}
-            onOpenBuyerCenter={(tab, bucket, inquirySub) =>
-              onOpenBuyerCenter(tab, bucket ?? "ALL", inquirySub)
-            }
+            onSwitchMerchant={onSwitchMerchant}
+            onOpenFavorites={onOpenFavorites}
+            onOpenFootprints={onOpenFootprints}
             onRetry={onRetryCatalog}
           />
         )}
       </main>
 
-      <Tooltip.Provider delay={250}>
+      {/* ⑦ 右侧统一垂直悬浮工具条（单一图层、无重叠遮挡、z-40 统一层级） */}
+      {route.pageView !== "buyer-center" && (
         <aside
-          className="fixed right-3 bottom-16 z-30 hidden flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg lg:flex"
           aria-label="快捷工具栏"
+          className="fixed right-3 bottom-24 z-40 hidden w-[56px] flex-col overflow-hidden rounded-2xl border border-[#eceef2] bg-white/95 shadow-[0_8px_28px_rgba(15,23,42,0.10)] backdrop-blur-xs lg:flex"
         >
-          <Tooltip.Root>
-            <Tooltip.Trigger
-              type="button"
-              onClick={onOpenCart}
-              className="relative flex w-14 flex-col items-center gap-1 border-b border-line px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
-            >
-              <ShoppingCart size={18} />
-              <span>进货单</span>
-              {cartItemCount > 0 && (
-                <em className="absolute top-1.5 right-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-brand-storefront px-1 text-2xs font-bold not-italic text-white">
-                  {cartItemCount}
-                </em>
-              )}
-            </Tooltip.Trigger>
-            <Tooltip.Portal>
-              <Tooltip.Positioner side="left" sideOffset={8} className="z-50">
-                <Tooltip.Popup className="rounded-md bg-slate-900 px-2.5 py-1 text-caption text-white shadow-md">
-                  查看进货单与混批凑单
-                </Tooltip.Popup>
-              </Tooltip.Positioner>
-            </Tooltip.Portal>
-          </Tooltip.Root>
+          <button
+            type="button"
+            className="relative flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
+            onClick={onOpenCart}
+          >
+            <ShoppingCart size={18} strokeWidth={1.9} />
+            <span>进货单</span>
+            {cartItemCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-storefront px-1 text-[9px] leading-none font-bold text-white">
+                {cartItemCount > 99 ? "99+" : cartItemCount}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
-            className="flex w-14 flex-col items-center gap-1 border-b border-line px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+            className="flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
             onClick={() => onOpenBuyerCenter("orders")}
           >
-            <Truck size={18} />
+            <FileText size={18} strokeWidth={1.9} />
             <span>我的订单</span>
           </button>
 
           {capabilities.clearanceEnabled && (
             <button
               type="button"
-              className="flex w-14 flex-col items-center gap-1 border-b border-line px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
-              onClick={() => onOpenBuyerCenter("quotes")}
+              className="flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
+              onClick={() => onOpenBuyerCenter("quotes", "ALL", "quotes")}
             >
-              <Gavel size={18} />
+              <Handshake size={18} strokeWidth={1.9} />
               <span>议价看货</span>
             </button>
           )}
 
           <button
             type="button"
-            className="flex w-14 flex-col items-center gap-1 px-1.5 py-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+            className="flex flex-col items-center justify-center gap-1 px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           >
-            <ArrowUp size={18} />
+            <ArrowUp size={18} strokeWidth={1.9} />
             <span>回顶部</span>
           </button>
         </aside>
-      </Tooltip.Provider>
+      )}
 
-      <footer className="border-t border-line bg-surface py-6">
+      {/* 极简底部保障与版权条 */}
+      <footer className="mt-auto border-t border-line bg-surface py-6">
         <div
           className={`${SF_CONTAINER} flex flex-wrap items-center justify-between gap-4 text-dense text-ink-muted`}
         >
-          <div className="flex flex-wrap items-center gap-6 text-ink-secondary">
-            {capabilities.wholesaleEnabled && (
-              <div>
-                <strong className="font-semibold">源头批发阶梯低价</strong>
-              </div>
-            )}
-            {capabilities.clearanceEnabled && (
-              <div>
-                <strong className="font-semibold">企业清仓实拍验货</strong>
-              </div>
-            )}
-            <div>
-              <strong className="font-semibold">直营门店免邮自提</strong>
-            </div>
-            <div>
-              <strong className="font-semibold">自营普票 / 专票</strong>
-            </div>
-          </div>
-          <div>
-            <span>
+          <div className="space-y-1">
+            <strong className="text-sm font-bold text-ink-storefront">
+              易富路 ·{" "}
               {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
-                ? "易富路批发清仓网"
-                : capabilities.clearanceEnabled
-                  ? "易富路企业清仓网"
-                  : "易富路源头批发网"}
-            </span>
+                ? "源头批发 & 企业清仓"
+                : capabilities.wholesaleEnabled
+                  ? "源头工厂批发市场"
+                  : "企业清仓交易市场"}
+            </strong>
+            <p className="text-caption">
+              全渠道统一订单中心 · 阶梯批发透明报价 · 支持到店自提免运费与电子发票
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-caption">
+            <button
+              type="button"
+              className="transition-colors hover:text-brand-storefront"
+              onClick={onOpenShopApply}
+            >
+              工厂 / 批发商入驻
+            </button>
+            <button
+              type="button"
+              className="transition-colors hover:text-brand-storefront"
+              onClick={() => onOpenBuyerCenter("orders")}
+            >
+              我的采购订单
+            </button>
+            <button
+              type="button"
+              className="transition-colors hover:text-brand-storefront"
+              onClick={() => onOpenBuyerCenter("invoices")}
+            >
+              发票与对账
+            </button>
           </div>
         </div>
       </footer>
