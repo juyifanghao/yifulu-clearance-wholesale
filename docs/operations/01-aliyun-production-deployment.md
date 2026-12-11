@@ -1,3 +1,5 @@
+> **⚠️ 历史快照 / 已被新版文档取代**：本文档记录早期 61 表阶段部署方案的历史快照，内容已过时。最新唯一 `Dockerfile`、`compose.prod.yaml`、42 表基线、OSS 公私分桶与严格 CSP 策略请阅读权威新版：**[生产部署、环境变量与运维手册](01-production-deployment-and-runbook.md)**。
+
 # 阶段 5 阿里云生产化部署架构与上云安全基线
 
 > 权威文档索引：[docs/README.md](../README.md) · 代码基准：`main@287b8528` · 部署模板目录：[deploy/README.md](../../deploy/README.md)

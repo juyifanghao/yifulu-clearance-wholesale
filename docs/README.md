@@ -1,8 +1,8 @@
 # 易富路 B2B 平台权威文档总索引（`docs/`）
 
-> 更新：2026-12-09｜代码基准：`main@287b8528`（阶段 0 / 2 / 4 / 5 / 6 核心能力及 PR #407 四阶段减法重构已合入主干）
+> **阅读原则**：本仓库已以最新的**三页核心工程文档**（架构全景、本地开发与测试金字塔、生产部署与运维手册）作为技术权威单一事实源（Single Source of Truth），配合产品规划、领域基线及受自动化门禁锁定的 `docs/api/` 导出契约与 `docs/sdd/SDD-000`～`016` 专项规范。已被新版替代的早期架构/运维文档均在顶部加注 `历史快照 / 已被新版文档取代` 横幅并保留路径防断链，早期阶段归档位于 [docs/archive/](archive/README.md)。如旧文档与现行权威文档或源码冲突，一律以**本页列出的现行权威文档 + 实时源码与 OpenAPI 导出**为准。
 >
-> **阅读原则**：本仓库已将原近百份分散文档收敛为 **15 份核心权威文档**（另加受自动化门禁锁定的 `docs/api/` 导出契约与 `docs/sdd/SDD-000`～`016` 专项规范）。所有历史阶段快照、早期草案、审计与复盘文档均已统一加注 `历史快照 / 已归档` 标头并迁入 [docs/archive/](archive/README.md)，**零审计历史被删除**。如归档文档与当前权威文档或源码冲突，一律以**本页列出的权威文档 + 实时源码与 OpenAPI 导出**为准。
+> **当前实测基线**：七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4`）· `db/migration-v2/V1__baseline.sql`（**42 张表**）· `docs/api/openapi.json`（**75 个写命令 / 113 条路径 / 195 个 Schema**）· `market-trigger/http/` **14 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件** · React `19.3.1` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离 + 15 页原生微信小程序。
 
 ---
 
@@ -10,77 +10,71 @@
 
 | 我想做什么 | 先看这 1～2 份权威文档 |
 |---|---|
-| **了解项目当前阶段、边界、未拍板事项与试点路线** | [产品现状与规划](product/00-产品现状与规划.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) |
-| **给老板演示并推进 D1–D9 业务拍板** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) + [老板需求确认清单](product/01-老板需求确认清单.md) |
-| **理解阶段 2 后端七模块与 61 表 `mysql-v2` 关系型架构** | [阶段 2 后端关系型架构](architecture/01-backend-relational-v2.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
-| **理解阶段 4 前端设计变量体系与 W4 零漂移视觉基线** | [阶段 4 前端与设计变量架构](architecture/02-frontend-design-tokens.md) + [仓库总览](../README.md) |
-| **查看阶段 0 可执行规格、Core 4 门禁与 W6 压测基线** | [阶段 0 规格、门禁与 W6 性能基线](architecture/03-specs-gates-and-performance.md) |
-| **查真实已上线的 HTTP 接口与写命令契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
-| **准备阿里云生产部署、微信支付上线或应急值班运维** | [阶段 5 阿里云生产化部署架构](operations/01-aliyun-production-deployment.md) + [运维值班、备份恢复与验证手册](operations/02-runbook-and-verification.md) + [微信接入与资金边界](微信接入与资金边界.md) |
+| **快速上手项目定位、模块结构与常用命令** | [仓库总览 README](../README.md) |
+| **理解七模块 DDD 架构、42 表基线、真 CQRS、7 项 P0/P1 防线与三端前端架构** | [七模块 DDD 全景架构](architecture/01-ddd-7module-architecture.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
+| **配置本地环境、一键启动与执行三层测试金字塔 / OpenAPI 同步** | [本地开发与三层测试金字塔](development/01-local-dev-and-testing.md) |
+| **准备生产部署、环境变量核查、OSS 公私分桶、PII 轮换与日常运维** | [生产部署与运维手册](operations/01-production-deployment-and-runbook.md) + [微信接入与资金边界](微信接入与资金边界.md) |
+| **查询已上线的 75 个写命令与 113 条 HTTP 契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
+| **了解产品现状、未拍板边界与第一阶段试点方案** | [产品现状与规划](product/00-产品现状与规划.md) → [老板需求确认清单](product/01-老板需求确认清单.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) |
+| **演示四端完整闭环** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) |
 
 ---
 
-## 二、15 份核心权威文档全景（Single Source of Truth）
+## 二、核心权威文档全景
 
-### 1. 总览与产品业务（4 份）
+### 1. 核心工程三部曲（架构 / 开发 / 运维）
+
+| # | 文档 | 职责与核心内容 |
+|---:|---|---|
+| 1 | **[architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md)** | **七模块 DDD 全景架构**：七模块编译边界与 39 条 ArchUnit 强守卫、42 表 `V1__baseline.sql` 分域清单与 ER 概览、3 类强敏感字段加密（5 表 5 列）、真 CQRS 投影与六大子表真 Diff 更新、7 项 P0/P1 并发与稳定性防线、Web 双宿主零 `antd` 隔离与 15 页小程序统一架构 |
+| 2 | **[development/01-local-dev-and-testing.md](development/01-local-dev-and-testing.md)** | **本地开发与三层测试金字塔**：JDK 17 / Maven / MySQL 8.4 / Node / Python / Playwright 环境准备、`run_demo.py` / `run_local.py` / `compose.yaml` 一键启动、Layer 1–3 测试金字塔（含 5 条 Playwright 黄金主链路）、OpenAPI 导出与客户端契约同步、Git Worktree 与 `pre_pr_check.py` 协作流程 |
+| 3 | **[operations/01-production-deployment-and-runbook.md](operations/01-production-deployment-and-runbook.md)** | **生产部署与运维手册**：唯一生产 `Dockerfile` 与 `compose.prod.yaml`、数据库/RDS TDE 与 3 类 PII 在线轮换、OSS 公私双桶与严格 CSP 策略、微信 APIv3 与 PC 商城支付边界、5 个后台任务与租约围栏运维、`check_prod_env.py` 预检、加密备份恢复、应急回滚与外部待验收清单 |
+
+### 2. 总览、产品规划与演示交付
 
 | # | 文档 | 职责与当前状态 |
 |---:|---|---|
-| 1 | [docs/README.md](README.md) | **唯一文档权威总入口**与归档导航（本文档） |
-| 2 | [product/00-产品现状与规划.md](product/00-产品现状与规划.md) | 产品方向、真实代码能力盘点、阶段 0/2/4/5/6 现状与验证边界（尚未由老板书面签收） |
-| 3 | [product/01-老板需求确认清单.md](product/01-老板需求确认清单.md) | 老板拍板会待确认问题（Q1–Q5、P1–P9），结论须记确认人与日期 |
-| 4 | [product/02-第一阶段试点方案草案.md](product/02-第一阶段试点方案草案.md) | 公司自营试点（Mode-A）范围拆解与决策台账（D1–D9） |
+| 4 | [docs/README.md](README.md) | **唯一文档权威总入口**与归档导航（本文档） |
+| 5 | [product/00-产品现状与规划.md](product/00-产品现状与规划.md) | 产品方向、能力盘点与试点推进路线（尚未由业务方书面签收） |
+| 6 | [product/01-老板需求确认清单.md](product/01-老板需求确认清单.md) | 业务拍板会待确认问题（Q1–Q5、P1–P9），结论须记确认人与日期 |
+| 7 | [product/02-第一阶段试点方案草案.md](product/02-第一阶段试点方案草案.md) | 公司自营试点（Mode-A）范围拆解与决策台账（D1–D9） |
+| 8 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 `DIRECT`/`PARTNER` 候选适配、模拟器护栏与非收付通资金红线 |
+| 9 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕剧本 |
 
-### 2. 架构、规格与性能基线（3 份）
-
-| # | 文档 | 职责与当前状态 |
-|---:|---|---|
-| 5 | [architecture/01-backend-relational-v2.md](architecture/01-backend-relational-v2.md) | **阶段 2 后端权威架构**：七模块 ArchUnit 边界、61 表 `mysql-v2`（`db/migration-v2/V1..V5`）、5 个 DDD 子域持久化适配器与 O(1) `AggregateAdapterRegistry`、原生 Spring MVC 6 个 `@RestController`、官方 SDK（Jackson / AWS SDK v2 S3 / `wechatpay-java`）、字段级加密与两阶段命令内核 |
-| 6 | [architecture/02-frontend-design-tokens.md](architecture/02-frontend-design-tokens.md) | **阶段 4 前端权威架构**：四角色 Web SPA（`react-router-dom@7.18.7` + `@tanstack/react-query@5.108.7`，零离线 Mock）与 15 页小程序、三层设计变量（`00-design-tokens.css`）0 硬编码门禁与 W4 112 张跨端零漂移视觉基线 |
-| 7 | [architecture/03-specs-gates-and-performance.md](architecture/03-specs-gates-and-performance.md) | **阶段 0 规格与 Core 4 门禁基线**：语义符号锚定 38 聚合状态机/20 条守恒公式、全量 HTTP 权限矩阵、3 个 TLA+ 协议模型、CI Core 4 Gates 门禁矩阵与 W6 10k/100k 真库压测对比 |
-
-### 3. 生产化部署、支付边界与运维演练（4 份）
+### 3. 领域基线与 SDD 索引
 
 | # | 文档 | 职责与当前状态 |
 |---:|---|---|
-| 8 | [operations/01-aliyun-production-deployment.md](operations/01-aliyun-production-deployment.md) | **阶段 5 阿里云部署架构**：根目录唯一生产编排 `compose.prod.yaml`（`STORE_BACKEND=mysql-v2`、`PII_BLIND_INDEX_KEY`）、RDS MySQL 8.0/8.4、OSS 公私双桶（官方 AWS SDK v2 S3）、微信支付 APIv3（官方 `wechatpay-java`）、`deploy/` 加固模板与生产启动 Fail-Fast 安全核查 |
-| 9 | [operations/02-runbook-and-verification.md](operations/02-runbook-and-verification.md) | **运维与验证手册**：巡检指标、`compose.prod.yaml` 发布回滚 SOP、PII `k1 -> k2` 在线轮换、加密备份恢复演练、Maven / Core 4 Gates 标准校验命令与诚实证据分级准则 |
-| 10 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 直连/服务商配置、密钥隔离、模拟器护栏与非收付通资金红线 |
-| 11 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕脚本（由 `tools/run_demo.py` 直接引用） |
-
-### 4. 核心领域基线与 SDD 索引（4 份）
-
-| # | 文档 | 职责与当前状态 |
-|---:|---|---|
-| 12 | [01-产品PRD-v1.1-工程评审修订版.md](01-产品PRD-v1.1-工程评审修订版.md) | 当前业务内核对应的工程评审版 PRD v1.1（非老板书面签收文件） |
-| 13 | [02-四色建模与DDD确认-v1.1.md](02-四色建模与DDD确认-v1.1.md) | 四条业务链路（配合 `docs/diagrams/01`～`04.mmd`）、聚合状态、事务边界与不变量 |
-| 14 | [04-需求实现验收追踪矩阵.md](04-需求实现验收追踪矩阵.md) | FR/AC → SDD → 代码 → 验证状态追踪表（显式保留外部待验缺口） |
-| 15 | [sdd/README.md](sdd/README.md) | SDD 专项工程契约总索引（导航下述门禁锁定的 17 份 SDD 规范） |
+| 10 | [01-产品PRD-v1.1-工程评审修订版.md](01-产品PRD-v1.1-工程评审修订版.md) | 业务内核对应的工程评审版 PRD v1.1（非业务书面签收文件） |
+| 11 | [02-四色建模与DDD确认-v1.1.md](02-四色建模与DDD确认-v1.1.md) | 四条核心业务链路（配合 `docs/diagrams/01`～`04.mmd`）、状态机与不变量 |
+| 12 | [04-需求实现验收追踪矩阵.md](04-需求实现验收追踪矩阵.md) | FR/AC → SDD → 代码 → 验证状态追踪表（显式保留外部待验缺口） |
+| 13 | [sdd/README.md](sdd/README.md) | SDD 专项工程契约总索引（导航下述门禁锁定的 17 份 SDD 规范） |
 
 ---
 
 ## 三、机器门禁锁定的契约与专项规范（原位保留）
 
-以下两类目录由仓库自动化脚本与 CI 门禁强制校验路径与计数，保持原位不动：
+以下目录受仓库自动化脚本与 CI 门禁校验保护，严禁手工改写或破坏相对路径：
 
-- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json)、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)。由 Maven `OpenApiExportRunnerTest` 从实时 Java 路由与 DTO 自动导出并核验，禁止手工编辑生成 JSON。
-- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-016`）**：共 17 份连续编号规范。其中 `SDD-000`～`014` 为现行核心工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md) 与 [SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 为未签收的综合 B2B 长期候选设计稿，禁止擅自实现。
-- **只读引用保留的 vNext 候选设计（`docs/baseline/06`～`07`）**：[06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md) 因只读目录 `docs/api/README.md` 存在直接相对链接而原位保留，已在顶部明确标注 `历史快照 / 长期候选未签收`。
+- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)（75 个写命令 / 113 条路径 / 195 个 Schema）、[api/command-registry.json](api/command-registry.json)（75 个写命令）、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)。由 Maven `OpenApiExportRunnerTest` 自动导出，禁止手工编辑 JSON。
+- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-016`）**：共 17 份连续编号规范。其中 `SDD-000`～`014` 为核心工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md) 与 [SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 为未签收的长期候选设计稿，禁止擅自实现。
+- **只读引用保留的 vNext 候选设计（`docs/baseline/06`～`07`）**：[06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md) 因 `docs/api/README.md` 存在直接相对链接而原位保留，顶部已标注历史快照。
 
 ---
 
-## 四、历史快照归档导航（`docs/archive/`）
+## 四、已被新版取代的旧版工程文档（已加注历史横幅）
 
-共 **64** 份历史阶段文档已通过 `git mv` 完整归档至 [docs/archive/](archive/README.md)（零删除，统一加注 `历史快照 / 已归档` 声明）：
+为保持全仓历史链接 100% 有效，以下 5 份旧版架构/运维文档原位保留并在顶部添加了明显的历史快照横幅，请优先阅读对应新版权威文档：
 
-| 归档分类 | 位置 | 涵盖内容 |
-|---|---|---|
-| 里程碑与早期报告 | `docs/archive/milestones/`（7 份） | v2.0/v2.1 交付与验收报告、验收手册、2026-11-18 基线审计快照、早期商家台 S01–S05 报告、变更与资产处置记录 |
-| 历史排期草案 | `docs/archive/product/`（1 份） | 2026-11-26 初版落地执行计划与情景预案草案 |
-| 早期 v1.0 与候选 vNext 基线 | `docs/archive/baseline/`（5 份） | v1.0 PRD/四色模型/决策台账及 vNext 差异与迁移草案（`06`/`07` 因 `docs/api/README.md` 引用原位标注留存） |
-| 早期工程评审 | `docs/archive/review/`（2 份） | 2026-11-18 PRD/模型评审闭环与首轮实现后回归复审 |
-| 旧架构治理盘点 | `docs/archive/arch-governance/`（6 份） | `refactor/arch-governance-v2`（`9707e11`/`3d659e6`）架构治理档案 |
-| 历史工程审计与 ADR | `docs/archive/engineering/`（43 份） | V1 时期 6 份 ADR、DDD PR-00/R2 验收与命名审计、早期 Phase 2/3/4 专项审计、事务诊断、可读性治理台账与 `2026-11-30` 返工复盘 |
+| 旧版文档（历史快照） | 替代新版权威文档 |
+|---|---|
+| [architecture/01-backend-relational-v2.md](architecture/01-backend-relational-v2.md) | [architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md) |
+| [architecture/02-frontend-design-tokens.md](architecture/02-frontend-design-tokens.md) | [architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md) |
+| [architecture/03-specs-gates-and-performance.md](architecture/03-specs-gates-and-performance.md) | [development/01-local-dev-and-testing.md](development/01-local-dev-and-testing.md) · [architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md) |
+| [operations/01-aliyun-production-deployment.md](operations/01-aliyun-production-deployment.md) | [operations/01-production-deployment-and-runbook.md](operations/01-production-deployment-and-runbook.md) |
+| [operations/02-runbook-and-verification.md](operations/02-runbook-and-verification.md) | [operations/01-production-deployment-and-runbook.md](operations/01-production-deployment-and-runbook.md) · [development/01-local-dev-and-testing.md](development/01-local-dev-and-testing.md) |
+
+此外，早期阶段快照、草案、审计与复盘档案统一归档于 [docs/archive/](archive/README.md)（零审计历史删除）。
 
 ---
 
@@ -88,7 +82,9 @@
 
 | 易混称呼 | 权威对应 |
 |---|---|
-| 商家工作台（早期曾叫“供应商工作台 S01–S05”） | `/console/#merchant`，面向销售主体（`SELF_OPERATED` / `FACTORY` / `MERCHANT`） |
-| 合作代发供应商门户 | `/console/#supplier`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
-| 历史 V1 快照 vs 现行 `mysql-v2` | 早期整包快照存储运行时已下线，`db/migration/V1..V9` 仅作为历史锁定迁移档案冻结保留；现行唯一生产存储为 `STORE_BACKEND=mysql-v2`（`db/migration-v2/V1..V5`，61 张规范化关系表 + 字段级加密 + 盲索引） |
-| `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选综合 B2B 设计，未签收前禁止擅自实现） |
+| 商家工作台 | `/console/#merchant`，千牛橙 `#ff5000`，面向销售主体（`SELF_OPERATED` / `FACTORY` / `MERCHANT`） |
+| 合作代发供应商门户 | `/console/#supplier`，千牛橙 `#ff5000`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
+| 平台治理与财务后台 | `/console/#platform`，飞书蓝 `#2563eb`，面向平台审核、财务双人复核与系统巡检 |
+| PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`） |
+| 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，单基线 [db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql)（42 表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 5 列应用层加密） |
+| `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选设计，未签收前禁止擅自实现） |

@@ -1,3 +1,5 @@
+> **⚠️ 历史快照 / 已被新版文档取代**：本文档记录早期阶段 0 规格与旧压测基线的历史快照，部分脚本与计数已退役。最新三层测试金字塔（Layer 1–3 与 5 条 Playwright 黄金主链路）、ArchUnit 守卫与工程门禁请阅读权威新版：**[本地开发与三层测试金字塔](../development/01-local-dev-and-testing.md)** 与 **[七模块 DDD 全景架构](01-ddd-7module-architecture.md)**。
+
 # 阶段 0 可执行规格、Core 4 质量门禁体系与 W6 10k/100k 性能基线
 
 > 权威文档索引：[docs/README.md](../README.md) · 代码基准：`main@287b8528` · CI 工作流：[.github/workflows/quality-gate.yml](../../.github/workflows/quality-gate.yml)
