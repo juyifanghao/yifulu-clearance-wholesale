@@ -262,7 +262,9 @@ public final class ReadContracts {
         return fields()
                 .add(TEXT, "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState")
                 .add(TEXT.nullable(), "orderId _invalidReason")
-                .add(INTEGER, "version lotVersion quantity goodsTotalCents").add(TIME.nullable(), "expiresAt")
+                .add(INTEGER, "version lotVersion quantity goodsTotalCents")
+                .add(TIME, "createdAt")
+                .add(TIME.nullable(), "expiresAt")
                 .add(FLAG, "_expired _actionable")
                 .require("expiresAt")
                 .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot").build();

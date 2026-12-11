@@ -38,6 +38,7 @@ import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReconciliation
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentVoucherRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.trade.MyBatisAppointmentRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineRow;
@@ -89,6 +90,7 @@ final class RelationalBatchHydrator {
             RelationalAggregateTable.SUPPLIER,
             RelationalAggregateTable.USER_ACCOUNT,
             RelationalAggregateTable.QUOTATION,
+            RelationalAggregateTable.APPOINTMENT,
             RelationalAggregateTable.INVOICE_REQUEST);
 
     /** 批量水合未提供专用批查询的表回退到单行聚合查询的内部回调契约。 */
@@ -236,6 +238,8 @@ final class RelationalBatchHydrator {
                     MyBatisUserAccountRelationalRepository::toDomain, sink);
             case QUOTATION -> putAll(batch.selectQuotationsByIds(ids),
                     MyBatisQuotationRelationalRepository::toDomain, sink);
+            case APPOINTMENT -> putAll(batch.selectAppointmentsByIds(ids),
+                    MyBatisAppointmentRelationalRepository::toDomain, sink);
             case INVOICE_REQUEST -> loadInvoiceRequests(session, batch, ids, sink);
             case RECONCILIATION -> putAll(batch.selectReconciliationsByIds(ids),
                     MyBatisReconciliationRelationalRepository::toDomain, sink);

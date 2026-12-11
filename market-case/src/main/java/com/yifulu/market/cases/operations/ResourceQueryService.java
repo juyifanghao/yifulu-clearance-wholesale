@@ -68,7 +68,8 @@ public class ResourceQueryService {
     private static final int DEFAULT_PAGE_LIMIT = 100;
     private static final Set<String> NEWEST_FIRST_VIEWS = Set.of(
             "orders", "payments", "vouchers", "refunds", "aftersales",
-            "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches");
+            "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches",
+            "quotes", "appointments");
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;

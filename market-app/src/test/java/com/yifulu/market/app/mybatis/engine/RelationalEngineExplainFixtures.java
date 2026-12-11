@@ -356,6 +356,7 @@ public final class RelationalEngineExplainFixtures {
         List<String> twoDispatches = List.of("dsp_exp_0", "dsp_exp_1");
         List<String> twoPayments = List.of("pay_exp_0", "pay_exp_1");
         List<String> twoQuotes = List.of("quo_exp_0", "quo_exp_1");
+        List<String> twoAppointments = List.of("apt_exp_0", "apt_exp_1");
         List<String> twoGeneric = List.of("id_probe_1", "id_probe_2");
 
         params.put(BATCH_PREFIX + "selectTradeOrdersByIds", Map.of("ids", twoOrders));
@@ -379,6 +380,7 @@ public final class RelationalEngineExplainFixtures {
         params.put(BATCH_PREFIX + "selectSuppliersByIds", Map.of("ids", twoSuppliers));
         params.put(BATCH_PREFIX + "selectUserAccountsByIds", Map.of("ids", twoUsers));
         params.put(BATCH_PREFIX + "selectQuotationsByIds", Map.of("ids", twoQuotes));
+        params.put(BATCH_PREFIX + "selectAppointmentsByIds", Map.of("ids", twoAppointments));
         params.put(BATCH_PREFIX + "selectInvoiceRequestsByIds", Map.of("ids", twoGeneric));
         params.put(BATCH_PREFIX + "selectReconciliationsByIds", Map.of("ids", twoGeneric));
 

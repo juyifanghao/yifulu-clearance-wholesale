@@ -221,10 +221,10 @@ class TradeCartCheckoutRelationalMySqlIT {
         String maxChineseMsg = "清".repeat(1000);
         Quotation q1 = new Quotation(
                 "qt_rt_01", 0, refs.buyer1(), refs.merchant1(), refs.lot1(), 2L,
-                "PIECE", 20, 40_000L, maxChineseMsg, QuotationState.REQUESTED.name(), null, null);
+                "PIECE", 20, 40_000L, maxChineseMsg, QuotationState.REQUESTED.name(), null, null, refs.baseNow());
         Quotation q2 = new Quotation(
                 "qt_rt_02", 0, refs.buyer2(), refs.merchant2(), refs.lot2(), 2L,
-                "TAKE_ALL", 5, 80_000L, "第二个议价单留言", QuotationState.REQUESTED.name(), null, null);
+                "TAKE_ALL", 5, 80_000L, "第二个议价单留言", QuotationState.REQUESTED.name(), null, null, refs.baseNow());
         quotationRepo.insert(q1);
         quotationRepo.insert(q2);
 
@@ -411,7 +411,8 @@ class TradeCartCheckoutRelationalMySqlIT {
         String quotationId = "qt_race_8t";
         Quotation initial = new Quotation(
                 quotationId, 0, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
-                "PIECE", 15, 30_000L, "并发防重消费测试议价单", QuotationState.REQUESTED.name(), null, null);
+                "PIECE", 15, 30_000L, "并发防重消费测试议价单", QuotationState.REQUESTED.name(), null, null,
+                refs.baseNow());
         quotationRepo.insert(initial);
         Quotation issued = initial.issue(28_000L, refs.baseNow().plus(2, ChronoUnit.DAYS), refs.baseNow());
         quotationRepo.updateWithOptimisticLock(issued, 0L);
@@ -705,14 +706,14 @@ class TradeCartCheckoutRelationalMySqlIT {
         Quotation badConsumedInsert = new Quotation(
                 "qt_bad_ins_1", 0, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
                 "PIECE", 10, 20_000L, "非法空订单消费", QuotationState.CONSUMED.name(),
-                refs.baseNow().plus(1, ChronoUnit.DAYS), null);
+                refs.baseNow().plus(1, ChronoUnit.DAYS), null, refs.baseNow());
         assertEquals(
                 QuotationErrorCode.INVALID_QUOTE_BINDING.code(),
                 assertThrows(BusinessException.class, () -> quotationRepo.insert(badConsumedInsert)).code());
         Quotation badRequestedInsert = new Quotation(
                 "qt_bad_ins_2", 0, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
                 "PIECE", 10, 20_000L, "非法非消费带订单", QuotationState.REQUESTED.name(),
-                null, "ord_should_not_exist");
+                null, "ord_should_not_exist", refs.baseNow());
         assertEquals(
                 QuotationErrorCode.INVALID_QUOTE_BINDING.code(),
                 assertThrows(BusinessException.class, () -> quotationRepo.insert(badRequestedInsert)).code());
@@ -720,7 +721,8 @@ class TradeCartCheckoutRelationalMySqlIT {
         // 2) update 阶段：封堵空 orderId 穿透、跳过 ACCEPTED 态消费以及消费后回滚/二次消费
         Quotation q = new Quotation(
                 "qt_guard_01", 0, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
-                "PIECE", 10, 20_000L, "状态与绑定守卫议价单", QuotationState.REQUESTED.name(), null, null);
+                "PIECE", 10, 20_000L, "状态与绑定守卫议价单", QuotationState.REQUESTED.name(), null, null,
+                refs.baseNow());
         quotationRepo.insert(q);
         Quotation issued = q.issue(18_000L, refs.baseNow().plus(1, ChronoUnit.DAYS), refs.baseNow());
         quotationRepo.updateWithOptimisticLock(issued, 0L);
@@ -729,7 +731,7 @@ class TradeCartCheckoutRelationalMySqlIT {
         Quotation skipAcceptConsume = new Quotation(
                 "qt_guard_01", 2, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
                 "PIECE", 10, 18_000L, "跳过接受直接消费", QuotationState.CONSUMED.name(),
-                issued.expiresAt(), "ord_skip_accept");
+                issued.expiresAt(), "ord_skip_accept", refs.baseNow());
         assertEquals(
                 CommonErrorCode.VERSION_CONFLICT.code(),
                 assertThrows(BusinessException.class,
@@ -752,7 +754,7 @@ class TradeCartCheckoutRelationalMySqlIT {
         Quotation illegalOrderOnAccepted = new Quotation(
                 "qt_guard_01", 3, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
                 "PIECE", 10, 18_000L, "非法绑定", QuotationState.ACCEPTED.name(),
-                accepted.expiresAt(), "ord_illegal_bind");
+                accepted.expiresAt(), "ord_illegal_bind", refs.baseNow());
         assertEquals(
                 QuotationErrorCode.INVALID_QUOTE_BINDING.code(),
                 assertThrows(BusinessException.class,
@@ -763,7 +765,7 @@ class TradeCartCheckoutRelationalMySqlIT {
         Quotation rollbackToWithdrawn = new Quotation(
                 "qt_guard_01", 4, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
                 "PIECE", 10, 18_000L, "试图回滚已消费议价单", QuotationState.WITHDRAWN.name(),
-                accepted.expiresAt(), null);
+                accepted.expiresAt(), null, refs.baseNow());
         assertEquals(
                 CommonErrorCode.VERSION_CONFLICT.code(),
                 assertThrows(BusinessException.class,
@@ -771,7 +773,7 @@ class TradeCartCheckoutRelationalMySqlIT {
         Quotation secondConsume = new Quotation(
                 "qt_guard_01", 4, refs.buyer1(), refs.merchant1(), refs.lot1(), 1L,
                 "PIECE", 10, 18_000L, "试图二次消费", QuotationState.CONSUMED.name(),
-                accepted.expiresAt(), "ord_qt_guard_02");
+                accepted.expiresAt(), "ord_qt_guard_02", refs.baseNow());
         assertEquals(
                 CommonErrorCode.VERSION_CONFLICT.code(),
                 assertThrows(BusinessException.class,

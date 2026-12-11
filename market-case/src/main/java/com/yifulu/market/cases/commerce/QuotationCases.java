@@ -24,6 +24,7 @@ import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
@@ -31,6 +32,7 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.types.BusinessException;
+import java.time.Instant;
 import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -85,7 +87,8 @@ public class QuotationCases {
                             tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                     require(lot.negotiable(), QuotationErrorCode.NEGOTIATION_DISABLED);
                     lot.total(command.quantity());
-                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                    Instant now = runtime.now();
+                    require(now.isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     requireQuotationStock(tx, lot, command.quantity());
                     var quote = new Quotation(
                             runtime.id("quote"),
@@ -100,7 +103,8 @@ public class QuotationCases {
                             command.message(),
                             "REQUESTED",
                             null,
-                            null);
+                            null,
+                            now);
                     tx.save(quote, -1);
                     eventJournal.emit(tx, buyer, OutboxEventType.CLEARANCE_QUOTE_REQUESTED, quote);
                     return quote;
@@ -133,7 +137,8 @@ public class QuotationCases {
                     Quotation quotePeek = tx.get(Quotation.class, command.quotationId());
                     require(!merchantOperator.userId().equals(quotePeek.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
-                    authorization.lockActiveUser(tx, new Actor(quotePeek.ownerId()));
+                    UserAccount buyerAccount = tx.getForUpdate(UserAccount.class, quotePeek.ownerId());
+                    require(buyerAccount.enabled(), QuotationErrorCode.BUYER_ACCOUNT_DISABLED);
                     Quotation quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     require(!merchantOperator.userId().equals(quote.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);

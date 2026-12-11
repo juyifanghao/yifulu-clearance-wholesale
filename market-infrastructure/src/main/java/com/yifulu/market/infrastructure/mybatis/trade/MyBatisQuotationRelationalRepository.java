@@ -88,7 +88,9 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
     public void insert(Quotation quotation) {
         Objects.requireNonNull(quotation, "quotation");
         String orderId = validateAndNormalizeOrderId(quotation);
-        LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
+        LocalDateTime createdAt = quotation.createdAt() == null
+                ? TradeMyBatisSupport.nowUtc(clock)
+                : TradeMyBatisSupport.toUtcDateTime(quotation.createdAt());
         QuotationRow row = new QuotationRow(
                 quotation.id(),
                 quotation.version(),
@@ -103,8 +105,8 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                 quotation.state(),
                 TradeMyBatisSupport.toUtcDateTime(quotation.expiresAt()),
                 orderId,
-                now,
-                now);
+                createdAt,
+                createdAt);
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             session.getMapper(QuotationMapper.class).insert(row);
             return null;
@@ -213,7 +215,8 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                 row.message(),
                 row.state(),
                 TradeMyBatisSupport.toInstant(row.expiresAt()),
-                row.orderId());
+                row.orderId(),
+                TradeMyBatisSupport.toInstant(row.createdAt()));
     }
 
     private static String validateAndNormalizeOrderId(Quotation quotation) {

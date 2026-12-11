@@ -19,6 +19,7 @@ import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow;
 import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow;
+import com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow;
 import com.yifulu.market.infrastructure.mybatis.trade.QuotationRow;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow;
 import java.util.List;
@@ -340,6 +341,20 @@ public interface RelationalBatchMapper {
             </script>
             """)
     List<QuotationRow> selectQuotationsByIds(@Param("ids") List<String> ids);
+
+    /** 批量按主键查询清仓现场看货预约单（命中 PRIMARY）。 */
+    @Select("""
+            <script>
+            SELECT id, version, owner_id, merchant_id, lot_id, requested_at,
+                   message, state, reply, updated_at
+            FROM appointment
+            WHERE id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            </script>
+            """)
+    List<AppointmentRow> selectAppointmentsByIds(@Param("ids") List<String> ids);
 
     /** 批量按主键查询自营开票申请主表（命中 PRIMARY；仅 bank_account_enc 加密）。 */
     @Select("""

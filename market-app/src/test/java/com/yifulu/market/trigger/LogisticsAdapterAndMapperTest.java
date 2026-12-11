@@ -291,10 +291,11 @@ class LogisticsAdapterAndMapperTest {
         assertEquals(10, cartDto.items().get(0).quantity());
 
         var quotation = new Quotation("qt_1", 1, "buyer_1", "mer_1", "lot_1", 2, "TAKE_ALL",
-                1, 110000L, "诚意议价", "ISSUED", NOW.plusSeconds(7200), null);
+                1, 110000L, "诚意议价", "ISSUED", NOW.plusSeconds(7200), null, NOW);
         var quotationDto = CommandResponseMapper.from(quotation);
         assertEquals(110000L, quotationDto.goodsTotalCents());
         assertNull(quotationDto.orderId());
+        assertEquals(NOW, quotationDto.createdAt());
 
         // Fulfillment: Shipment & WechatShippingSync
         var shipment = new Shipment("shp_1", 2, "buyer_1", "mer_1", "ord_1", DeliveryMethod.SHIP,

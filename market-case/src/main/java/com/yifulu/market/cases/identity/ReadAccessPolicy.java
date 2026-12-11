@@ -101,7 +101,8 @@ public class ReadAccessPolicy {
         rules.put("lots",
                 both(Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_CATALOG_MANAGE),
                         Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
-                                PermissionCatalog.MERCHANT_INVENTORY_READ)));
+                                PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_QUOTE_READ,
+                                PermissionCatalog.MERCHANT_QUOTE_REPLY)));
         rules.put("offers",
                 both(Set.of(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW, PermissionCatalog.PLATFORM_CATALOG_MANAGE),
                         Set.of(PermissionCatalog.MERCHANT_WHOLESALE_CREATE, PermissionCatalog.MERCHANT_WHOLESALE_EDIT,

@@ -16,4 +16,5 @@ public record QuotationResponseDTO(
         String message,
         String state,
         Instant expiresAt,
-        String orderId) implements HttpData {}
+        String orderId,
+        Instant createdAt) implements HttpData {}

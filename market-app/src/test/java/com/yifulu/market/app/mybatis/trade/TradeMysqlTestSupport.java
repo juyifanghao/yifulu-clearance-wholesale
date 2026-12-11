@@ -278,7 +278,8 @@ public final class TradeMysqlTestSupport {
                     "高基数议价种子留言-" + i,
                     st.name(),
                     exp,
-                    orderRef));
+                    orderRef,
+                    baseNow.minus(72 - i, ChronoUnit.MINUTES)));
         }
 
         AppointmentState[] aStates = AppointmentState.values();

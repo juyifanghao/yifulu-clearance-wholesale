@@ -8,10 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
@@ -27,9 +29,12 @@ import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow;
 import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow;
+import com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow;
+import com.yifulu.market.infrastructure.mybatis.trade.QuotationRow;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -330,6 +335,45 @@ class RelationalBatchHydratorUnitTest {
                 session, Reconciliation.class, List.of("REC_EXACT", recId));
         assertFalse(reconciliations.containsKey("REC_EXACT"));
         assertTrue(reconciliations.containsKey(recId));
+    }
+
+    @Test
+    void quotationsAndAppointmentsHydrateInSingleBatchAndPreserveCreatedAt() {
+        FieldCryptoSupport crypto = newCryptoSupport();
+        RelationalBatchHydrator hydrator = newHydrator(crypto);
+        LocalDateTime qCreated = FIXED_TIME.minusHours(2);
+        LocalDateTime aptTime = FIXED_TIME.plusDays(1);
+        QuotationRow quoteRow = new QuotationRow(
+                "qt_batch_1", 1L, "usr_buyer", "mer_1", "lot_1", 0L,
+                "PIECE", 3, 45_000L, "批量水合议价单", "REQUESTED",
+                null, null, qCreated, qCreated);
+        AppointmentRow aptRow1 = new AppointmentRow(
+                "apt_batch_1", 0L, "usr_buyer", "mer_1", "lot_1",
+                aptTime, "预约1", "REQUESTED", "", FIXED_TIME);
+        AppointmentRow aptRow2 = new AppointmentRow(
+                "apt_batch_2", 1L, "usr_buyer", "mer_1", "lot_1",
+                aptTime.plusHours(2), "预约2", "ACCEPTED", "欢迎验货", FIXED_TIME.plusMinutes(5));
+
+        AtomicInteger mapperCalls = new AtomicInteger();
+        RelationalBatchMapper batchMapper = proxyMapper(RelationalBatchMapper.class,
+                (method, args) -> switch (method.getName()) {
+                    case "selectQuotationsByIds" -> List.of(quoteRow);
+                    case "selectAppointmentsByIds" -> List.of(aptRow2, aptRow1);
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        SqlSession session = proxySession(Map.of(RelationalBatchMapper.class, batchMapper), mapperCalls);
+
+        Map<String, Quotation> quotes = hydrator.findAllByIds(session, Quotation.class, List.of("qt_batch_1"));
+        assertEquals(List.of("qt_batch_1"), List.copyOf(quotes.keySet()));
+        assertEquals(qCreated.toInstant(ZoneOffset.UTC), quotes.get("qt_batch_1").createdAt());
+
+        Map<String, Appointment> appointments = hydrator.findAllByIds(
+                session, Appointment.class, List.of("apt_batch_1", "APT_BATCH_2"));
+        assertEquals(List.of("apt_batch_1", "APT_BATCH_2"), List.copyOf(appointments.keySet()));
+        assertEquals("REQUESTED", appointments.get("apt_batch_1").state());
+        assertEquals("apt_batch_2", appointments.get("APT_BATCH_2").id());
+        assertEquals("ACCEPTED", appointments.get("APT_BATCH_2").state());
+        assertEquals(2, mapperCalls.get());
     }
 
     private static MixedBatchPolicyRow mixedPolicyRow(String id, long minimum) {
