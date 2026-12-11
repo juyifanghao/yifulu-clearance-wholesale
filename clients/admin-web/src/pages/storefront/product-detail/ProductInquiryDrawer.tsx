@@ -19,6 +19,29 @@ export type ProductInquiryDrawerMode = "none" | "bid" | "visit";
 
 export const MAX_INQUIRY_NOTE_LENGTH = 1000;
 
+export function formatInquiryPriceHint(bidPriceYuan: string): string {
+  const trimmed = bidPriceYuan.trim();
+  return trimmed ? `意向总价 ¥${trimmed}；` : "";
+}
+
+export function computeMaxBidNoteLength(bidPriceYuan: string): number {
+  return Math.max(
+    0,
+    MAX_INQUIRY_NOTE_LENGTH - formatInquiryPriceHint(bidPriceYuan).length,
+  );
+}
+
+export function resolveInquiryPieceUnit(
+  detail: Pick<CatalogDetail, "scene" | "assets" | "unit">,
+  fallbackUnit: string,
+): string {
+  const assetUnit = detail.assets?.[0]?.unit?.trim();
+  if (detail.scene === "CLEARANCE" && assetUnit) {
+    return assetUnit;
+  }
+  return assetUnit || detail.unit?.trim() || fallbackUnit.trim() || "件";
+}
+
 export function getLocalTodayIsoDate(now: Date = new Date()): string {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -101,10 +124,26 @@ export function ProductInquiryDrawer({
     };
   }, []);
 
-  const closeDrawer = useCallback(() => {
+  const resetDraft = useCallback(() => {
+    setBidPriceYuan("");
+    setBidNote("");
+    setVisitDate(defaultVisitDate());
+    setVisitTime("10:00");
+    setVisitNote("");
     setDrawerError("");
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    if (submitInFlightRef.current) return;
+    resetDraft();
     onClose();
-  }, [onClose]);
+  }, [onClose, resetDraft]);
+
+  useEffect(() => {
+    if (mode === "none" && !submitInFlightRef.current) {
+      resetDraft();
+    }
+  }, [mode, resetDraft]);
 
   useEffect(() => {
     if (openToken && openToken > 0) {
@@ -115,6 +154,8 @@ export function ProductInquiryDrawer({
   const clearanceUnavailable =
     detail.scene === "CLEARANCE" && detail.available <= 0;
   const todayIsoDate = getLocalTodayIsoDate();
+  const maxBidNoteLength = computeMaxBidNoteLength(bidPriceYuan);
+  const displayPieceUnit = resolveInquiryPieceUnit(detail, unit);
 
   const submitBid = async (event: FormEvent) => {
     event.preventDefault();
@@ -122,10 +163,15 @@ export function ProductInquiryDrawer({
     const qty = isTakeAll
       ? 1
       : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
-    const priceHint = bidPriceYuan.trim()
-      ? `意向总价 ¥${bidPriceYuan.trim()}；`
-      : "";
-    const message = `${priceHint}${bidNote.trim() || "诚意采购，申请优惠报价"}`;
+    const priceHint = formatInquiryPriceHint(bidPriceYuan);
+    const trimmedNote = bidNote.trim();
+    if (trimmedNote.length > maxBidNoteLength) {
+      setDrawerError(
+        `采购说明长度不能超过 ${maxBidNoteLength} 字（总长度上限 ${MAX_INQUIRY_NOTE_LENGTH} 字）`,
+      );
+      return;
+    }
+    const message = `${priceHint}${trimmedNote || "诚意采购，申请优惠报价"}`;
     if (message.length > MAX_INQUIRY_NOTE_LENGTH) {
       setDrawerError("议价备注不能为空且长度不能超过 1000 字");
       return;
@@ -140,9 +186,8 @@ export function ProductInquiryDrawer({
         await storefrontApi.requestQuotation(detail.id, qty, message);
         if (!activeRef.current) return;
         onNotify("议价单已提交，可在“议价与看货”跟踪商家报价", "success");
+        resetDraft();
         onClose();
-        setBidPriceYuan("");
-        setBidNote("");
       } catch (cause) {
         if (!activeRef.current) return;
         if (isListingUnavailableError(cause)) {
@@ -205,8 +250,8 @@ export function ProductInquiryDrawer({
         );
         if (!activeRef.current) return;
         onNotify("看货预约已提交，可在“议价与看货”查看接待回复", "success");
+        resetDraft();
         onClose();
-        setVisitNote("");
       } catch (cause) {
         if (!activeRef.current) return;
         if (isListingUnavailableError(cause)) {
@@ -243,6 +288,7 @@ export function ProductInquiryDrawer({
       <StorefrontDialog
         open
         onClose={closeDrawer}
+        disableDismiss={submittingAction}
         ariaLabel="在线议价"
         title="在线出价议价"
         closeLabel="关闭议价窗口"
@@ -258,7 +304,7 @@ export function ProductInquiryDrawer({
             </b>
             <small className="mt-0.5 block text-caption text-ink-muted">
               当前挂牌价 ¥{formatYuan(estTotalCents)} · 数量{" "}
-              {isTakeAll ? "1 整批" : `${safeQty} ${unit}`}
+              {isTakeAll ? "1 整批" : `${safeQty} ${displayPieceUnit}`}
             </small>
           </div>
 
@@ -271,7 +317,15 @@ export function ProductInquiryDrawer({
               min="1"
               step="0.01"
               value={bidPriceYuan}
-              onChange={(e) => setBidPriceYuan(e.target.value)}
+              onChange={(e) => {
+                const nextPrice = e.target.value;
+                const nextMax = computeMaxBidNoteLength(nextPrice);
+                setDrawerError("");
+                setBidPriceYuan(nextPrice);
+                setBidNote((prev) =>
+                  prev.length > nextMax ? prev.slice(0, nextMax) : prev,
+                );
+              }}
               className={SF_INPUT}
               placeholder={`挂牌价 ¥${formatYuan(estTotalCents)}`}
             />
@@ -281,14 +335,17 @@ export function ProductInquiryDrawer({
             <span className="flex items-center justify-between text-dense font-medium text-ink-secondary">
               <span>采购与提货说明</span>
               <small className="text-caption text-ink-muted">
-                {bidNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
+                {bidNote.length}/{maxBidNoteLength}
               </small>
             </span>
             <input
               type="text"
-              maxLength={MAX_INQUIRY_NOTE_LENGTH}
+              maxLength={maxBidNoteLength}
               value={bidNote}
-              onChange={(e) => setBidNote(e.target.value)}
+              onChange={(e) => {
+                setDrawerError("");
+                setBidNote(e.target.value.slice(0, maxBidNoteLength));
+              }}
               className={SF_INPUT}
               placeholder="如：本周可安排车辆自提，诚意求整批底价"
             />
@@ -303,8 +360,11 @@ export function ProductInquiryDrawer({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
             <button
               type="button"
-              className="text-dense font-semibold text-brand-storefront hover:underline"
+              disabled={submittingAction}
+              className="text-dense font-semibold text-brand-storefront hover:underline disabled:pointer-events-none disabled:opacity-50"
               onClick={() => {
+                if (submitInFlightRef.current) return;
+                resetDraft();
                 onClose();
                 onOpenMyQuotes("quotes");
               }}
@@ -315,6 +375,7 @@ export function ProductInquiryDrawer({
               <button
                 type="button"
                 className={SF_BTN_GHOST}
+                disabled={submittingAction}
                 onClick={closeDrawer}
               >
                 取消
@@ -338,6 +399,7 @@ export function ProductInquiryDrawer({
       <StorefrontDialog
         open
         onClose={closeDrawer}
+        disableDismiss={submittingAction}
         ariaLabel="预约看货"
         title="预约现场看货"
         closeLabel="关闭预约看货窗口"
@@ -367,7 +429,10 @@ export function ProductInquiryDrawer({
                 type="date"
                 min={todayIsoDate}
                 value={visitDate}
-                onChange={(e) => setVisitDate(e.target.value)}
+                onChange={(e) => {
+                  setDrawerError("");
+                  setVisitDate(e.target.value);
+                }}
                 className={SF_INPUT}
                 required
               />
@@ -379,7 +444,10 @@ export function ProductInquiryDrawer({
               <input
                 type="time"
                 value={visitTime}
-                onChange={(e) => setVisitTime(e.target.value)}
+                onChange={(e) => {
+                  setDrawerError("");
+                  setVisitTime(e.target.value);
+                }}
                 className={SF_INPUT}
                 required
               />
@@ -397,7 +465,10 @@ export function ProductInquiryDrawer({
               type="text"
               maxLength={MAX_INQUIRY_NOTE_LENGTH}
               value={visitNote}
-              onChange={(e) => setVisitNote(e.target.value)}
+              onChange={(e) => {
+                setDrawerError("");
+                setVisitNote(e.target.value);
+              }}
               className={SF_INPUT}
               placeholder="如：2人到场核点层板数量与设备通电状态"
             />
@@ -412,8 +483,11 @@ export function ProductInquiryDrawer({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
             <button
               type="button"
-              className="text-dense font-semibold text-brand-storefront hover:underline"
+              disabled={submittingAction}
+              className="text-dense font-semibold text-brand-storefront hover:underline disabled:pointer-events-none disabled:opacity-50"
               onClick={() => {
+                if (submitInFlightRef.current) return;
+                resetDraft();
                 onClose();
                 onOpenMyQuotes("appointments");
               }}
@@ -424,6 +498,7 @@ export function ProductInquiryDrawer({
               <button
                 type="button"
                 className={SF_BTN_GHOST}
+                disabled={submittingAction}
                 onClick={closeDrawer}
               >
                 取消

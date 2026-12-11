@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Calendar, Gavel } from "lucide-react";
 import { QueryErrorBanner } from "../../../components/ui/LayoutPrimitives";
-import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import {
   readListingSnapshotFromCache,
@@ -20,20 +19,21 @@ import {
 } from "../StorefrontPrimitives";
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
-import {
-  appointmentStateInfo,
-  formatDateTime,
-  shortDocNo,
-} from "../storefrontFormat";
+import { formatDateTime, shortDocNo } from "../storefrontFormat";
+import { pushStorefrontHash } from "../storefrontRouting";
 import type {
-  BuyerAppointment,
   BuyerInquirySubTab,
   BuyerQuote,
   CheckoutSelection,
   ShopDetail,
 } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
-import { storefrontToneBadgeClass } from "./buyerCenterModels";
+import {
+  resolveBuyerAppointmentValidity,
+  resolveBuyerQuoteValidity,
+  storefrontToneBadgeClass,
+  type EnrichedBuyerAppointment,
+} from "./buyerCenterModels";
 
 export function BuyerInquiriesTab({
   actionGateRef,
@@ -52,6 +52,7 @@ export function BuyerInquiriesTab({
   onBackToMarket,
   onOpenProductById,
   onCheckoutWithQuote,
+  onOpenOrder,
   onDataChanged,
   onNotify,
 }: {
@@ -59,7 +60,7 @@ export function BuyerInquiriesTab({
   clearanceEnabled?: boolean;
   initialInquirySubTab: BuyerInquirySubTab;
   quotes: BuyerQuote[];
-  appointments: BuyerAppointment[];
+  appointments: EnrichedBuyerAppointment[];
   shopsById: Record<string, ShopDetail>;
   listingImages?: Record<string, string>;
   listingMeta?: Record<string, CachedListingSnapshot>;
@@ -71,6 +72,7 @@ export function BuyerInquiriesTab({
   onBackToMarket: () => void;
   onOpenProductById: (listingId: string) => void;
   onCheckoutWithQuote: (selections: CheckoutSelection[]) => void;
+  onOpenOrder?: (orderId: string) => void;
   onDataChanged?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
@@ -97,6 +99,20 @@ export function BuyerInquiriesTab({
   const lookupImage = (lotId: string): string =>
     listingImages[lotId] || lookupMeta(lotId)?.firstImage || "";
 
+  const handleOpenConsumedOrder = (orderId: string) => {
+    const cleanId = orderId.trim();
+    if (!cleanId) return;
+    if (onOpenOrder) {
+      onOpenOrder(cleanId);
+      return;
+    }
+    pushStorefrontHash(`#market/buyer/orders?order=${encodeURIComponent(cleanId)}`);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("hashchange"));
+      window.scrollTo?.(0, 0);
+    }
+  };
+
   const runLocked = (
     lockKey: string,
     busyId: string,
@@ -109,7 +125,7 @@ export function BuyerInquiriesTab({
 
   const handleAcceptAndOrderQuote = (quote: BuyerQuote) =>
     runLocked(`quote:${quote.id}`, quote.id, async (epoch) => {
-      const validity = resolveQuoteValidity(quote);
+      const validity = resolveBuyerQuoteValidity(quote);
       if (!validity.canOrder) {
         onSyncQuoteNow();
         onNotify(
@@ -250,10 +266,20 @@ export function BuyerInquiriesTab({
               {quotes.map((q) => {
                 const meta = lookupMeta(q.lotId);
                 const shop = shopsById[q.merchantId];
-                const validity = resolveQuoteValidity(q, quoteNowMs);
+                const validity = resolveBuyerQuoteValidity(q, quoteNowMs);
                 const hasPrice = Number(q.goodsTotalCents) > 0;
                 const canWithdrawQuote = validity.canWithdraw;
                 const canOrderQuote = validity.canOrder;
+                const rawQuoteState = String(q.state ?? "").trim().toUpperCase();
+                const showDisabledAcceptForStock =
+                  !canOrderQuote &&
+                  (rawQuoteState === "ISSUED" || rawQuoteState === "ACCEPTED") &&
+                  (validity.isOutOfStock || q._actionable === false) &&
+                  !validity.expired;
+                const consumedOrderId =
+                  validity.effectiveState === "CONSUMED" && q.orderId
+                    ? q.orderId.trim()
+                    : "";
                 const lotTitle =
                   q._lotTitle?.trim() || meta?.title || "企业清仓商品批次";
                 return (
@@ -308,6 +334,11 @@ export function BuyerInquiriesTab({
                             报价有效期至：{formatDateTime(q.expiresAt)}
                           </small>
                         )}
+                        {consumedOrderId && (
+                          <small className="block font-mono text-caption text-ink-secondary">
+                            关联订单号：{shortDocNo(consumedOrderId)}
+                          </small>
+                        )}
                         {validity.buyerInvalidHint && (
                           <small className="block text-caption font-medium text-status-warning-ink">
                             {validity.buyerInvalidHint}
@@ -333,7 +364,10 @@ export function BuyerInquiriesTab({
                       </div>
                     </div>
 
-                    {(canWithdrawQuote || canOrderQuote) && (
+                    {(canWithdrawQuote ||
+                      canOrderQuote ||
+                      showDisabledAcceptForStock ||
+                      Boolean(consumedOrderId)) && (
                       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3">
                         {canWithdrawQuote && (
                           <InlinePopconfirm
@@ -357,6 +391,26 @@ export function BuyerInquiriesTab({
                               : validity.effectiveState === "ISSUED"
                                 ? "接受报价并下单"
                                 : "按议价立即下单"}
+                          </button>
+                        )}
+                        {showDisabledAcceptForStock && (
+                          <button
+                            type="button"
+                            disabled
+                            className={`${SF_BTN_PRIMARY} cursor-not-allowed opacity-50`}
+                          >
+                            {rawQuoteState === "ISSUED"
+                              ? "接受报价并下单"
+                              : "按议价立即下单"}
+                          </button>
+                        )}
+                        {consumedOrderId && (
+                          <button
+                            type="button"
+                            className={SF_BTN_OUTLINE_SM}
+                            onClick={() => handleOpenConsumedOrder(consumedOrderId)}
+                          >
+                            查看订单 &rsaquo;
                           </button>
                         )}
                       </div>
@@ -400,7 +454,14 @@ export function BuyerInquiriesTab({
               {appointments.map((apt) => {
                 const meta = lookupMeta(apt.lotId);
                 const shop = shopsById[apt.merchantId];
-                const st = appointmentStateInfo(apt.state);
+                const aptValidity = resolveBuyerAppointmentValidity(
+                  apt,
+                  quoteNowMs,
+                );
+                const aptLotTitle =
+                  apt._lotTitle?.trim() ||
+                  meta?.title?.trim() ||
+                  "企业清仓商品批次";
                 return (
                   <article
                     key={apt.id}
@@ -419,8 +480,10 @@ export function BuyerInquiriesTab({
                           预约号 {shortDocNo(apt.id)}
                         </span>
                       </div>
-                      <span className={storefrontToneBadgeClass(st.tone)}>
-                        {st.label}
+                      <span
+                        className={storefrontToneBadgeClass(aptValidity.tone)}
+                      >
+                        {aptValidity.label}
                       </span>
                     </div>
 
@@ -428,7 +491,7 @@ export function BuyerInquiriesTab({
                       <ProductPhoto
                         listingId={apt.lotId}
                         imageId={lookupImage(apt.lotId)}
-                        title={meta?.title ?? "清仓看货商品"}
+                        title={aptLotTitle}
                         className="h-16 w-16 shrink-0 rounded-xl border border-line"
                       />
                       <div className="min-w-0 flex-1 space-y-1">
@@ -437,7 +500,7 @@ export function BuyerInquiriesTab({
                           className="block truncate text-left text-console font-bold text-ink-storefront hover:text-brand-storefront"
                           onClick={() => onOpenProductById(apt.lotId)}
                         >
-                          {meta?.title ?? "企业清仓商品批次"}
+                          {aptLotTitle}
                         </button>
                         <small className="block text-dense text-ink-secondary">
                           预约到场时间：
@@ -450,6 +513,11 @@ export function BuyerInquiriesTab({
                             预约备注：{apt.message}
                           </small>
                         )}
+                        {aptValidity.invalidHint && (
+                          <small className="block text-caption font-medium text-status-warning-ink">
+                            {aptValidity.invalidHint}
+                          </small>
+                        )}
                         {apt.reply && (
                           <div className="mt-1 rounded-lg border border-brand-storefront-border bg-brand-storefront-soft px-3 py-1.5 text-dense text-ink-secondary">
                             <b className="text-ink-storefront">商家回复：</b>
@@ -458,16 +526,15 @@ export function BuyerInquiriesTab({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {(apt.state === "REQUESTED" ||
-                          apt.state === "ACCEPTED") && (
-                          <button
-                            type="button"
-                            className={SF_BTN_GHOST_SM}
+                        {aptValidity.canCancel && (
+                          <InlinePopconfirm
+                            prompt="确认取消该看货预约？"
                             disabled={actionBusyId === apt.id}
-                            onClick={() => void handleCancelAppointment(apt.id)}
+                            triggerClassName={SF_BTN_GHOST_SM}
+                            onConfirm={() => void handleCancelAppointment(apt.id)}
                           >
                             取消预约
-                          </button>
+                          </InlinePopconfirm>
                         )}
                         <button
                           type="button"

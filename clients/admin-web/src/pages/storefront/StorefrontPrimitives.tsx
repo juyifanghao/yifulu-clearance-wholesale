@@ -149,21 +149,37 @@ export function PriceDisplay({
   );
 }
 
+const COMPACT_THUMB_CLASS_RE = /\b(?:h|w|size)-(?:[6-9]|1[0-6])\b/;
+
 function IllustrationFallback({
   category,
   title,
+  compact = false,
 }: {
   category?: string;
   title: string;
+  compact?: boolean;
 }) {
+  const shortLabel =
+    Array.from(title.trim()).slice(0, compact ? 4 : 6).join("") || "货源";
   return (
     <div
-      className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-brand-storefront-soft via-canvas-subtle to-amber-50/70 p-2 text-center text-brand-storefront/80"
+      className={
+        compact
+          ? "flex h-full w-full flex-col items-center justify-center gap-0.5 overflow-hidden bg-gradient-to-br from-brand-storefront-soft via-canvas-subtle to-amber-50/70 p-1 text-center text-brand-storefront/80"
+          : "flex h-full w-full flex-col items-center justify-center gap-1.5 overflow-hidden bg-gradient-to-br from-brand-storefront-soft via-canvas-subtle to-amber-50/70 p-2 text-center text-brand-storefront/80"
+      }
       aria-label={title}
     >
-      <CategoryLucideIcon code={category} size={30} />
-      <span className="line-clamp-1 max-w-full px-1 text-2xs font-medium text-ink-muted">
-        {title.slice(0, 6)}
+      <CategoryLucideIcon code={category} size={compact ? 18 : 30} />
+      <span
+        className={
+          compact
+            ? "block max-w-full truncate px-0.5 text-[10px] leading-tight font-medium text-ink-muted"
+            : "block max-w-full truncate px-1 text-2xs leading-tight font-medium text-ink-muted"
+        }
+      >
+        {shortLabel}
       </span>
     </div>
   );
@@ -233,7 +249,11 @@ export function ProductPhoto({
           }}
         />
       ) : (
-        <IllustrationFallback category={category} title={title} />
+        <IllustrationFallback
+          category={category}
+          title={title}
+          compact={COMPACT_THUMB_CLASS_RE.test(className)}
+        />
       )}
     </div>
   );
@@ -328,7 +348,10 @@ export function OrderPhoto({
 
   return (
     <div className={`relative overflow-hidden bg-canvas-subtle ${className}`}>
-      <IllustrationFallback title={title} />
+      <IllustrationFallback
+        title={title}
+        compact={COMPACT_THUMB_CLASS_RE.test(className)}
+      />
     </div>
   );
 }
@@ -392,7 +415,7 @@ export function StorefrontDialog({
       open={open}
       disablePointerDismissal={disableDismiss}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
+        if (!nextOpen && !disableDismiss) onClose();
       }}
     >
       <Dialog.Portal>
@@ -428,11 +451,13 @@ export function StorefrontDrawer({
   open,
   onClose,
   ariaLabel,
+  disableDismiss = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   ariaLabel: string;
+  disableDismiss?: boolean;
   children: ReactNode;
 }) {
   if (!open) return null;
@@ -440,7 +465,7 @@ export function StorefrontDrawer({
     <Dialog.Root
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
+        if (!nextOpen && !disableDismiss) onClose();
       }}
     >
       <Dialog.Portal>

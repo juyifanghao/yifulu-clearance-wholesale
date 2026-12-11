@@ -73,6 +73,9 @@
       <view wx:elif="{{item.canBuy}}" class="card-actions">
         <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="buy">去下单</view>
       </view>
+      <view wx:elif="{{item.showDisabledAccept}}" class="card-actions">
+        <view class="btn btn-sm btn-ghost" style="opacity:0.55">接受并下单（库存不足）</view>
+      </view>
       <view wx:elif="{{item.effectiveState === 'CONSUMED' && item.orderId}}" class="card-actions">
         <view class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单 ›</view>
       </view>
@@ -120,6 +123,10 @@
       <view wx:if="{{item.message}}" class="kv">
         <text class="k">预约备注</text>
         <text class="v">{{item.message}}</text>
+      </view>
+
+      <view wx:if="{{item.invalidHint}}" class="muted" style="margin-top:8rpx">
+        {{item.invalidHint}}
       </view>
 
       <view wx:if="{{item.reply}}" class="reply-box">

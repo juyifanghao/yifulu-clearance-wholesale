@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Drawer, Form, Input, Space, Tag } from "antd";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
-import { formatDateTimeInput } from "../../../domain/dateTime";
+import { parseIsoTimestampMs } from "../../../domain/clearanceValidity";
+import {
+  formatDateTimeInput,
+  formatShanghaiDateTime,
+} from "../../../domain/dateTime";
 import {
   centsToYuanInput,
   formatMoneyYuan,
@@ -14,11 +18,15 @@ import {
 } from "../../../queries/merchantQueries";
 import type { Product, Quote, ToastMessage } from "../../../types";
 import { formatCategory, shortCode } from "../../../utils/format";
+import { computeQuoteReplyPreview } from "../clearance/clearanceHelpers";
 import {
-  computeQuoteReplyPreview,
-  resolveQuoteReplyExpiryMs,
-} from "../clearance/clearanceHelpers";
-import { VALIDITY_PRESETS, quoteStatusTone } from "./inquiryHelpers";
+  QUOTE_REPLY_MAX_DAYS,
+  VALIDITY_PRESETS,
+  computeCappedValidityPresetMs,
+  computeQuoteReplyMaxExpiryMs,
+  quoteStatusTone,
+  resolveCappedQuoteReplyExpiryMs,
+} from "./inquiryHelpers";
 
 const QUOTE_TONE_COLOR: Readonly<
   Record<string, "warning" | "success" | "processing" | "default">
@@ -57,15 +65,22 @@ export function InquiryReplyDrawer({
       : referencePrice > 0
         ? String(referencePrice)
         : "";
+  const initialExpiresAt = useMemo(
+    () => formatDateTimeInput(new Date(resolveCappedQuoteReplyExpiryMs(quote))),
+    [quote],
+  );
   const [unitPrice, setUnitPrice] = useState(initialUnitPrice);
   const [selectedHours, setSelectedHours] = useState<number | null>(72);
-  const [expiresAt, setExpiresAt] = useState(() =>
-    formatDateTimeInput(new Date(resolveQuoteReplyExpiryMs(quote))),
-  );
+  const [expiresAt, setExpiresAt] = useState(initialExpiresAt);
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [error, setError] = useState("");
   const mountedRef = useRef(true);
   const readonly = quote.status !== "待回复";
+
+  const lotExpiresLabel = formatShanghaiDateTime(quote.lotExpiresAtIso);
+  const maxExpiresInput = formatDateTimeInput(
+    new Date(computeQuoteReplyMaxExpiryMs(quote.lotExpiresAtIso)),
+  );
 
   const effectiveMerchantId =
     merchantId || quote.merchantId || product.merchantId || "";
@@ -81,7 +96,9 @@ export function InquiryReplyDrawer({
     };
   }, []);
 
-  const dirty = !readonly && unitPrice !== initialUnitPrice;
+  const dirty =
+    !readonly &&
+    (unitPrice !== initialUnitPrice || expiresAt !== initialExpiresAt);
 
   const { totalYuan: total, discountFold } = computeQuoteReplyPreview(
     unitPrice,
@@ -93,10 +110,18 @@ export function InquiryReplyDrawer({
     if (!canReply && !readonly) setError("当前账号没有报价权限");
   }, [canReply, readonly]);
 
+  const clearFieldError = () => {
+    if (canReply) setError("");
+  };
+
   const applyValidityHours = (hours: number) => {
+    clearFieldError();
     setSelectedHours(hours);
-    const maxTs = Date.now() + 7 * 86400_000 - 120_000;
-    const nextTs = Math.min(maxTs, Date.now() + hours * 3600_000);
+    const nextTs = computeCappedValidityPresetMs(
+      hours,
+      quote.lotExpiresAtIso,
+      Date.now(),
+    );
     setExpiresAt(formatDateTimeInput(new Date(nextTs)));
   };
 
@@ -150,12 +175,20 @@ export function InquiryReplyDrawer({
       setError("请填写有效的含税单价");
       return;
     }
+    const nowMs = Date.now();
     const expiry = new Date(expiresAt);
-    if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
+    if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= nowMs) {
       setError("报价有效期必须晚于当前时间");
       return;
     }
-    if (expiry.getTime() > Date.now() + 7 * 86400_000) {
+    const lotExpiryMs = parseIsoTimestampMs(quote.lotExpiresAtIso);
+    if (lotExpiryMs !== null && expiry.getTime() > lotExpiryMs) {
+      setError(
+        `报价有效期不能晚于清仓批次截止时间（${lotExpiresLabel || quote.lotExpiresAtIso}）`,
+      );
+      return;
+    }
+    if (expiry.getTime() > nowMs + QUOTE_REPLY_MAX_DAYS * 86400_000) {
       setError("报价有效期最长为 7 天");
       return;
     }
@@ -178,6 +211,28 @@ export function InquiryReplyDrawer({
 
   const tone = quoteStatusTone(quote.status);
 
+  const descriptionItems = [
+    {
+      key: "region",
+      label: "交接与配送",
+      children: quote.region || "物流直发 / 门店自提",
+    },
+    {
+      key: "freight",
+      label: "运费结算",
+      children: "下单时按商品运费标准自动核算",
+    },
+    ...(lotExpiresLabel
+      ? [
+          {
+            key: "lotExpiresAt",
+            label: "批次截止时间",
+            children: lotExpiresLabel,
+          },
+        ]
+      : []),
+  ];
+
   return (
     <Drawer
       open
@@ -196,10 +251,7 @@ export function InquiryReplyDrawer({
       }
       footer={
         <div className="flex items-center justify-end gap-2">
-          <Button
-            disabled={issueQuoteMutation.isPending}
-            onClick={requestClose}
-          >
+          <Button disabled={issueQuoteMutation.isPending} onClick={requestClose}>
             关闭
           </Button>
           {!readonly && (
@@ -220,7 +272,7 @@ export function InquiryReplyDrawer({
           <Alert
             type="warning"
             showIcon
-            title="当前修改的报价单价尚未提交，确认放弃已填写内容吗？"
+            title="当前修改的报价方案尚未提交，确认放弃已填写内容吗？"
             action={
               <Space size={6}>
                 <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
@@ -271,18 +323,7 @@ export function InquiryReplyDrawer({
           size="small"
           bordered
           column={1}
-          items={[
-            {
-              key: "region",
-              label: "交接与配送",
-              children: quote.region || "物流直发 / 门店自提",
-            },
-            {
-              key: "freight",
-              label: "运费结算",
-              children: "下单时按商品运费标准自动核算",
-            },
-          ]}
+          items={descriptionItems}
         />
 
         {quote.message && (
@@ -305,7 +346,10 @@ export function InquiryReplyDrawer({
                   key={preset.label}
                   color={unitPrice === preset.value ? "orange" : "default"}
                   className="m-0 cursor-pointer select-none"
-                  onClick={() => setUnitPrice(preset.value)}
+                  onClick={() => {
+                    clearFieldError();
+                    setUnitPrice(preset.value);
+                  }}
                 >
                   {preset.label}
                 </Tag>
@@ -323,14 +367,17 @@ export function InquiryReplyDrawer({
               value={unitPrice}
               inputMode="decimal"
               readOnly={readonly}
-              onChange={(event) => setUnitPrice(event.target.value)}
+              onChange={(event) => {
+                clearFieldError();
+                setUnitPrice(event.target.value);
+              }}
               placeholder="请输入含税单价"
               aria-label="含税报价单价"
             />
           </Form.Item>
 
           <Form.Item
-            label="报价有效期（最长 7 天）"
+            label="报价有效期（最长 7 天，且不晚于批次截止时间）"
             required
             className="mb-0"
           >
@@ -354,13 +401,20 @@ export function InquiryReplyDrawer({
               <Input
                 type="datetime-local"
                 value={expiresAt}
+                max={maxExpiresInput || undefined}
                 readOnly={readonly}
                 onChange={(event) => {
+                  clearFieldError();
                   setSelectedHours(null);
                   setExpiresAt(event.target.value);
                 }}
                 aria-label="报价有效期"
               />
+              {lotExpiresLabel && (
+                <div className="text-caption text-ink-muted">
+                  当前清仓批次截止至 {lotExpiresLabel}，报价有效期不可晚于该截止时间
+                </div>
+              )}
             </div>
           </Form.Item>
 
