@@ -822,6 +822,19 @@ def ensure_account(
     }
 
 
+def preview_and_place_order(
+    client: ApiClient,
+    token: str,
+    checkout_payload: dict[str, Any],
+) -> dict[str, Any]:
+    preview = client.cmd("checkout.preview", checkout_payload, token)
+    place_payload = {
+        **checkout_payload,
+        "expectedTotalCents": int(preview["totalCents"]),
+    }
+    return client.cmd("order.place", place_payload, token)
+
+
 def pay_order_for_demo(
     client: DemoApiClient,
     order_id: str,
@@ -1360,8 +1373,9 @@ def seed_demo(
         delivery_method="SHIP",
     )
     if not paid_wait_ship:
-        preview_ship = client.cmd(
-            "checkout.preview",
+        paid_wait_ship = preview_and_place_order(
+            client,
+            buyer_shop["token"],
             {
                 "selections": [{"listingId": bin_offer["id"], "quantity": 20, "quotationId": ""}],
                 "delivery": {
@@ -1371,12 +1385,6 @@ def seed_demo(
                     "address": "杭州市西湖区文三路259号社区联营超市收货部",
                 },
             },
-            buyer_shop["token"],
-        )
-        paid_wait_ship = client.cmd(
-            "order.place",
-            {"checkoutQuoteId": preview_ship["id"]},
-            buyer_shop["token"],
         )
         pay_order_for_demo(
             client,
@@ -1396,8 +1404,9 @@ def seed_demo(
     pickup_shipment_id = ""
     pickup_code = ""
     if not pickup_ready_order:
-        preview_pickup = client.cmd(
-            "checkout.preview",
+        pickup_ready_order = preview_and_place_order(
+            client,
+            buyer_shop["token"],
             {
                 "selections": [{"listingId": shelf_offer["id"], "quantity": 4, "quotationId": ""}],
                 "delivery": {
@@ -1408,12 +1417,6 @@ def seed_demo(
                 },
                 "pickupPointId": store2["id"],
             },
-            buyer_shop["token"],
-        )
-        pickup_ready_order = client.cmd(
-            "order.place",
-            {"checkoutQuoteId": preview_pickup["id"]},
-            buyer_shop["token"],
         )
         pay_order_for_demo(
             client,
@@ -1467,8 +1470,9 @@ def seed_demo(
         listing_id=cup500_offer["id"],
     )
     if not completed_order:
-        preview_cup = client.cmd(
-            "checkout.preview",
+        completed_order = preview_and_place_order(
+            client,
+            buyer_personal["token"],
             {
                 "selections": [{"listingId": cup500_offer["id"], "quantity": 10, "quotationId": ""}],
                 "delivery": {
@@ -1478,12 +1482,6 @@ def seed_demo(
                     "address": "杭州市拱墅区湖墅南路112号鲜果茶饮门店",
                 },
             },
-            buyer_personal["token"],
-        )
-        completed_order = client.cmd(
-            "order.place",
-            {"checkoutQuoteId": preview_cup["id"]},
-            buyer_personal["token"],
         )
         pay_order_for_demo(
             client,
@@ -1540,8 +1538,9 @@ def seed_demo(
         listing_id=drop_tape_offer["id"],
     )
     if not dropship_order:
-        preview_drop = client.cmd(
-            "checkout.preview",
+        dropship_order = preview_and_place_order(
+            client,
+            buyer_shop["token"],
             {
                 "selections": [{"listingId": drop_tape_offer["id"], "quantity": 4, "quotationId": ""}],
                 "delivery": {
@@ -1551,12 +1550,6 @@ def seed_demo(
                     "address": "杭州市西湖区文三路259号社区联营超市后仓",
                 },
             },
-            buyer_shop["token"],
-        )
-        dropship_order = client.cmd(
-            "order.place",
-            {"checkoutQuoteId": preview_drop["id"]},
-            buyer_shop["token"],
         )
         pay_order_for_demo(
             client,
@@ -1676,8 +1669,9 @@ def seed_demo(
         bank_pay = next((p for p in existing_payments if p.get("channel") == "BANK"), None)
         if not bank_pay:
             # 对公银行转账仅允许平台自营卖家（BANK_SELF_OPERATED_ONLY），选用自营仓储货架与周转箱样例
-            preview_bank = client.cmd(
-                "checkout.preview",
+            bank_order = preview_and_place_order(
+                client,
+                buyer_shop["token"],
                 {
                     "selections": [
                         {"listingId": bin_offer["id"], "quantity": 10, "quotationId": ""},
@@ -1690,12 +1684,6 @@ def seed_demo(
                         "address": "杭州市西湖区文三路259号社区联营超市总仓",
                     },
                 },
-                buyer_shop["token"],
-            )
-            bank_order = client.cmd(
-                "order.place",
-                {"checkoutQuoteId": preview_bank["id"]},
-                buyer_shop["token"],
             )
             bank_pay = client.cmd(
                 "payment.create",
