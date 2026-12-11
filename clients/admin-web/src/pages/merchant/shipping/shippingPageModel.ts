@@ -1,9 +1,12 @@
 import {
+  isOrderAfterSalesBlocked,
+  isOrderAwaitingShipment,
   isOrderCompleted,
   isOrderPaidActive,
   isOrderPartiallyShipped,
   isOrderShippedOrInTransit,
   isOrderToShip,
+  resolveOrderStatusCode,
 } from "../../../domain/orderModel";
 import type {
   MerchantShipment,
@@ -49,6 +52,7 @@ export interface ShippingCounts {
   PARTIAL: number;
   PICKUP_WAIT: number;
   SHIPPED: number;
+  AFTER_SALES: number;
   DONE: number;
 }
 
@@ -138,10 +142,20 @@ export function computeShippingCounts(
       : mergedOrders.filter((order) => readyPickupOrOrderIds.has(order.id))
           .length;
   return {
-    WAIT: mergedOrders.filter(isOrderToShip).length,
-    PARTIAL: mergedOrders.filter(isOrderPartiallyShipped).length,
+    WAIT: mergedOrders.filter(
+      (order) => isOrderToShip(order) && !isOrderAfterSalesBlocked(order),
+    ).length,
+    PARTIAL: mergedOrders.filter(
+      (order) =>
+        isOrderPartiallyShipped(order) && !isOrderAfterSalesBlocked(order),
+    ).length,
     PICKUP_WAIT: pickupWaitCount,
     SHIPPED: mergedOrders.filter(isOrderShippedOrInTransit).length,
+    AFTER_SALES: mergedOrders.filter(
+      (order) =>
+        resolveOrderStatusCode(order) === "AFTER_SALES" ||
+        (isOrderAwaitingShipment(order) && isOrderAfterSalesBlocked(order)),
+    ).length,
     DONE: mergedOrders.filter(isOrderCompleted).length,
   };
 }

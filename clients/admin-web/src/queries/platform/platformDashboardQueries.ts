@@ -7,7 +7,7 @@ import { api } from "../../services/api";
 import { httpClient, type ClientSurface } from "../../services/httpClient";
 import type { DashboardSummary, HealthStatus } from "../../types";
 import { isForbiddenQueryError } from "../financeQueries";
-import { queryKeys } from "../queryKeys";
+import { normalizeQueryUserId, queryKeys } from "../queryKeys";
 
 export interface PlatformMutationCallbacks<TData = unknown, TVars = unknown> {
   onSuccess?: (result: TData, variables: TVars) => void | Promise<void>;
@@ -113,10 +113,24 @@ export function usePlatformDashboardSummaryQuery(
   windowValue: "7d" | "30d",
   enabled = true,
 ) {
+  const normalizedUserId = normalizeQueryUserId(userId);
   return useQuery<DashboardSummary | null>(
     {
       queryKey: platformQueryKeys.dashboard(userId, windowValue),
       enabled,
+      placeholderData: (previousData, previousQuery) => {
+        if (!previousData || !previousQuery) return undefined;
+        const prevKey = previousQuery.queryKey;
+        if (
+          prevKey[0] === "platform" &&
+          prevKey[1] === normalizedUserId &&
+          prevKey[2] === "dashboard" &&
+          previousData.scope === "platform"
+        ) {
+          return previousData;
+        }
+        return undefined;
+      },
       queryFn: async ({ signal }) => {
         try {
           return await httpClient.request<DashboardSummary>(

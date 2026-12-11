@@ -28,10 +28,12 @@ import {
   PLATFORM_MENU_GROUPS,
   SUPPLIER_NAV_GROUPS,
   getSupplierPageMeta,
+  isSectionEnabledByScenes,
 } from "../../domain/navigation";
 import { resolvePlatformFinanceQueueCount } from "../../domain/platformFinanceTodo";
 import type {
   DashboardSummary,
+  MarketScene,
   Merchant,
   Order,
   PlatformPendingCounts,
@@ -104,7 +106,9 @@ export function resolveConsoleSectionBadges(
     orders:
       pendingCounts?.orders ?? Number(dashboardSummary?.pendingShipments ?? 0),
     quotes: Number(dashboardSummary?.pendingQuotes ?? 0),
-    aftersales: Number(dashboardSummary?.pendingAfterSales ?? 0),
+    aftersales:
+      pendingCounts?.aftersales ??
+      Number(dashboardSummary?.pendingAfterSales ?? 0),
   };
 }
 
@@ -162,6 +166,7 @@ export interface ConsoleLayoutProps {
   surface: "platform" | "merchant";
   section: PlatformSection;
   access?: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   merchantName?: string;
   userName?: string;
   userRoleLabel?: string;
@@ -192,6 +197,7 @@ export function ConsoleLayout({
   surface,
   section,
   access = ANONYMOUS_ACCESS,
+  enabledScenes,
   merchantName = "当前商家",
   userName,
   userRoleLabel,
@@ -238,12 +244,14 @@ export function ConsoleLayout({
     return rawGroups
       .map((group) => ({
         label: group.label,
-        items: group.items.filter((item) =>
-          canSeeSection(surface, item.section, access),
+        items: group.items.filter(
+          (item) =>
+            canSeeSection(surface, item.section, access) &&
+            isSectionEnabledByScenes(surface, item.section, enabledScenes),
         ),
       }))
       .filter((group) => group.items.length > 0);
-  }, [surface, access]);
+  }, [surface, access, enabledScenes]);
 
   const flatItems = useMemo(
     () => visibleGroups.flatMap((group) => group.items),
@@ -566,6 +574,7 @@ export function ConsoleLayout({
                 <QuickSearchBar
                   workspace={surface}
                   access={access}
+                  enabledScenes={enabledScenes}
                   products={products}
                   orders={orders}
                   merchants={merchants}

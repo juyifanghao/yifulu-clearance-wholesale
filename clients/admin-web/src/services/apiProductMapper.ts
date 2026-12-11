@@ -173,7 +173,12 @@ export const mapProduct = (
     skuCount: mode === "wholesale" ? 1 : undefined,
     skuCode: mode === "wholesale" ? (offer?.skuCode ?? "") : undefined,
     specs: mode === "wholesale" ? specs : undefined,
-    unit: mode === "wholesale" ? (offer?.unit ?? "件") : undefined,
+    unit:
+      mode === "wholesale"
+        ? (offer?.unit ?? "件")
+        : saleMode === "TAKE_ALL"
+          ? "批"
+          : (lot?.assets?.[0]?.unit?.trim() || "件"),
     tiers: mode === "wholesale" ? tiers : undefined,
     quoteStatus:
       listingState === "REJECTED"

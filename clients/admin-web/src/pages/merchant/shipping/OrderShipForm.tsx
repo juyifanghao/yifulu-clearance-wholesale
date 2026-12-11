@@ -10,6 +10,7 @@ export function OrderShipForm({
   lines,
   remaining,
   canShip,
+  afterSalesBlocked = false,
   health,
   shipForm,
   onPatchForm,
@@ -21,6 +22,7 @@ export function OrderShipForm({
   lines: OrderLineItem[];
   remaining: number;
   canShip: boolean;
+  afterSalesBlocked?: boolean;
   health?: HealthStatus | null;
   shipForm: OrderShipFormState;
   onPatchForm: (patch: Partial<OrderShipFormState>) => void;
@@ -29,7 +31,12 @@ export function OrderShipForm({
   onIssueWaybill: () => void;
 }) {
   return (
-    <Form layout="vertical" component="div" className="space-y-4">
+    <Form
+      layout="vertical"
+      component="div"
+      disabled={afterSalesBlocked}
+      className="space-y-4"
+    >
       {order.delivery === "物流" ? (
         <div className="space-y-3 rounded-lg border border-line bg-surface p-3.5">
           <div className="space-y-2">

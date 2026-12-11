@@ -16,6 +16,7 @@ import {
 } from "../../services/apiProductMapper";
 import { httpClient, type ClientSurface, type PagedResponse } from "../../services/httpClient";
 import type { CategoryOption, Merchant, Product, ProductStatus } from "../../types";
+import { queryKeys } from "../queryKeys";
 import { useCommandMutation } from "../useCommandMutation";
 import { platformQueryKeys, type PlatformMutationCallbacks } from "./platformDashboardQueries";
 import { resolveMerchantLookupMaps } from "./platformMerchantsQueries";
@@ -23,6 +24,7 @@ import { resolveMerchantLookupMaps } from "./platformMerchantsQueries";
 export interface ScopedProductsFetchOptions {
   scope: "platform" | "merchant";
   merchantId?: string;
+  fallbackMerchantName?: string;
   merchants?: readonly Merchant[];
   canReadInventory?: boolean;
   cursor?: string | null;
@@ -32,16 +34,44 @@ export interface ScopedProductsFetchOptions {
 export async function fetchScopedProductsPage(
   options: ScopedProductsFetchOptions,
 ): Promise<PagedResponse<Product>> {
-  const { scope, merchantId, merchants = [], canReadInventory = true, cursor, signal } = options;
+  const {
+    scope,
+    merchantId,
+    fallbackMerchantName,
+    merchants = [],
+    canReadInventory = true,
+    cursor,
+    signal,
+  } = options;
   const page = await httpClient.queryPage<EnrichedLISTINGSStaff>({
     view: "listings", scope, surface: scope, merchantId, enrich: true, cursor: cursor ?? null, signal,
   });
+
+  const seededMerchants: readonly Merchant[] =
+    merchantId &&
+    fallbackMerchantName &&
+    !merchants.some((item) => item.id === merchantId)
+      ? [
+          ...merchants,
+          {
+            id: merchantId,
+            name: fallbackMerchantName,
+            owner: "",
+            category: "",
+            status: "ACTIVE",
+            products: 0,
+            paidAmount: 0,
+            joinedAt: "",
+            logo: fallbackMerchantName.slice(0, 1) || "商",
+          },
+        ]
+      : merchants;
 
   const unlabeledMerchantIds = page.items
     .filter((it) => !("_merchantName" in it) || !it._merchantName)
     .map((it) => it.merchantId ?? "");
   const { names, activeFlags, sellerTypes } = await resolveMerchantLookupMaps({
-    merchants, unlabeledMerchantIds, surface: scope, signal,
+    merchants: seededMerchants, unlabeledMerchantIds, surface: scope, signal,
   });
 
   const mapped = await Promise.all(
@@ -154,6 +184,7 @@ export interface PlatformInventoryQueryOptions {
   enabled?: boolean;
   scope?: "platform" | "merchant";
   merchantId?: string;
+  fallbackMerchantName?: string;
   canReadInventory?: boolean;
   merchants?: readonly Merchant[];
 }
@@ -162,11 +193,24 @@ export function usePlatformInventoryQuery(
   userId: string | null | undefined,
   options: PlatformInventoryQueryOptions = {},
 ) {
-  const { enabled = true, scope = "platform", merchantId, canReadInventory = true, merchants = [] } = options;
+  const {
+    enabled = true,
+    scope = "platform",
+    merchantId,
+    fallbackMerchantName,
+    canReadInventory = true,
+    merchants = [],
+  } = options;
   return useScopedProductsInfiniteQuery(
     platformQueryKeys.inventory(userId, { scope, merchantId, canReadInventory }),
     enabled && (scope === "platform" || Boolean(merchantId)),
-    { scope, merchantId: scope === "merchant" ? merchantId : undefined, merchants, canReadInventory },
+    {
+      scope,
+      merchantId: scope === "merchant" ? merchantId : undefined,
+      fallbackMerchantName,
+      merchants,
+      canReadInventory,
+    },
   );
 }
 
@@ -323,12 +367,25 @@ export function useAdjustInventoryMutation(
       );
       return applyAdjustedInventoryToProduct(product, signedDelta, raw);
     },
-    invalidateKeys: (_res, vars) => [
-      platformQueryKeys.inventoryPrefix(userId, vars.scope ?? "platform", vars.merchantId),
-      platformQueryKeys.productsPrefix(userId),
-      platformQueryKeys.dashboardPrefix(userId),
-      platformQueryKeys.auditLogsPrefix(userId),
-    ],
+    invalidateKeys: (_res, vars) => {
+      const targetScope = vars.scope ?? "platform";
+      const targetMerchantId = vars.merchantId ?? vars.product.merchantId;
+      const keys = [
+        platformQueryKeys.inventoryPrefix(userId, targetScope, targetMerchantId),
+        platformQueryKeys.productsPrefix(userId),
+        platformQueryKeys.dashboardPrefix(userId),
+        platformQueryKeys.auditLogsPrefix(userId),
+      ];
+      if (targetScope === "merchant" && targetMerchantId) {
+        keys.push(
+          queryKeys.merchant.resourcePrefix(userId, targetMerchantId, "dashboard"),
+          queryKeys.merchant.resourcePrefix(userId, targetMerchantId, "wholesaleCatalog"),
+          queryKeys.merchant.resourcePrefix(userId, targetMerchantId, "clearanceLots"),
+          queryKeys.merchant.resourcePrefix(userId, targetMerchantId, "inventoryItem"),
+        );
+      }
+      return keys;
+    },
     onSuccess: options?.onSuccess,
     onError: options?.onError,
   });

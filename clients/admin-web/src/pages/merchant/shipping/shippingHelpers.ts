@@ -2,12 +2,19 @@ import { formatShanghaiDate } from "../../../domain/dateTime";
 import {
   getOrderStatusTone,
   getShippingBucket,
+  isOrderAfterSalesBlocked,
   resolveOrderStatusCode,
 } from "../../../domain/orderModel";
 import type { Order, OrderLineItem, Product } from "../../../types";
 import { downloadCsvFile } from "../../../utils/csv";
 
-export type ShippingTab = "WAIT" | "PARTIAL" | "PICKUP_WAIT" | "SHIPPED" | "DONE";
+export type ShippingTab =
+  | "WAIT"
+  | "PARTIAL"
+  | "PICKUP_WAIT"
+  | "SHIPPED"
+  | "AFTER_SALES"
+  | "DONE";
 export type DrawerMode = "detail" | "ship";
 
 export const warehouseLines = (order: Order) =>
@@ -18,6 +25,14 @@ export const quantityToShip = (line: OrderLineItem) => line.quantity - (line.uns
 export const availableToShip = (line: OrderLineItem) => Math.max(0, quantityToShip(line) - line.shipped - (line.frozenUnshippedQty ?? 0));
 
 export const tabForOrder = (order: Order): ShippingTab => {
+  const code = resolveOrderStatusCode(order);
+  if (
+    code === "AFTER_SALES" ||
+    ((code === "TO_SHIP" || code === "PARTIALLY_SHIPPED") &&
+      isOrderAfterSalesBlocked(order))
+  ) {
+    return "AFTER_SALES";
+  }
   const bucket = getShippingBucket(order);
   return bucket === "OTHER" ? "SHIPPED" : bucket;
 };

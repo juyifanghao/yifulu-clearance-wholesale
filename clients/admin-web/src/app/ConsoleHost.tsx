@@ -2,7 +2,13 @@ import { Suspense, lazy, useMemo } from "react";
 import { Route, Routes } from "react-router-dom";
 import { Toasts } from "../components/ui";
 import { resolveAccessContext } from "../domain/accessControl";
-import type { LiveUser, PlatformSection, ToastMessage, Workspace } from "../types";
+import type {
+  LiveUser,
+  MarketScene,
+  PlatformSection,
+  ToastMessage,
+  Workspace,
+} from "../types";
 import { AppAuthGate, needsBackofficeOnboarding } from "./AppAuthGate";
 import type { AllowedSellerType } from "./useRuntimeHealth";
 import {
@@ -31,6 +37,7 @@ export interface ConsoleHostProps {
   sessionChecking: boolean;
   pcStorefrontEnabled: boolean;
   allowedSellerTypes: readonly AllowedSellerType[] | undefined;
+  enabledScenes?: readonly MarketScene[];
   availableWorkspaces: Workspace[];
   toastMessages: ToastMessage[];
   onGoStorefront: () => void;
@@ -59,6 +66,7 @@ export function ConsoleHost({
   sessionChecking,
   pcStorefrontEnabled,
   allowedSellerTypes,
+  enabledScenes,
   availableWorkspaces,
   toastMessages,
   onGoStorefront,
@@ -140,6 +148,7 @@ export function ConsoleHost({
                     workspaceScopeKey={workspaceScopeKey}
                     section={section}
                     access={access}
+                    enabledScenes={enabledScenes}
                     liveUser={liveUser}
                     availableWorkspaces={availableWorkspaces}
                     onWorkspaceChange={onWorkspaceChange}
@@ -156,6 +165,7 @@ export function ConsoleHost({
                     workspaceScopeKey={workspaceScopeKey}
                     section={section}
                     access={access}
+                    enabledScenes={enabledScenes}
                     liveUser={liveUser}
                     currentMerchant={currentMerchant}
                     availableWorkspaces={availableWorkspaces}

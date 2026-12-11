@@ -5,11 +5,16 @@ import {
 } from "./accessControl";
 import { resolveClearanceLotState } from "./clearanceValidity";
 import { centsToYuan, formatMoneyYuan } from "./money";
+import {
+  isClearanceSceneEnabled,
+  isWholesaleSceneEnabled,
+} from "./navigation";
 import { buildPlatformFinanceTodoItem } from "./platformFinanceTodo";
 import { formatCategory } from "../utils/format";
 import type {
   AfterSalesItem,
   DashboardSummary,
+  MarketScene,
   Merchant,
   Order,
   PlatformSection,
@@ -111,6 +116,8 @@ export interface PlatformDashboardInput {
   afterSales?: readonly AfterSalesItem[];
   summary?: DashboardSummary | null;
   access: AccessContext;
+  enabledScenes?: readonly MarketScene[];
+  summaryTransitioning?: boolean;
   windowValue: PlatformDashboardWindow;
   nowMs?: number;
 }
@@ -196,6 +203,8 @@ export function buildPlatformDashboardViewModel({
   products,
   summary,
   access,
+  enabledScenes,
+  summaryTransitioning = false,
   windowValue,
   nowMs,
 }: PlatformDashboardInput): PlatformDashboardViewModel {
@@ -205,9 +214,13 @@ export function buildPlatformDashboardViewModel({
   const refNowMs =
     nowMs ?? (Number.isFinite(parsedSummaryTime) ? parsedSummaryTime : Date.now());
 
+  const clearanceEnabled = isClearanceSceneEnabled(enabledScenes);
+  const wholesaleEnabled = isWholesaleSceneEnabled(enabledScenes);
   const canMerchants = canSeeSection("platform", "merchants", access);
-  const canClearance = canSeeSection("platform", "clearance", access);
-  const canWholesale = canSeeSection("platform", "wholesale", access);
+  const canClearance =
+    clearanceEnabled && canSeeSection("platform", "clearance", access);
+  const canWholesale =
+    wholesaleEnabled && canSeeSection("platform", "wholesale", access);
   const canCatalogListings = canClearance || canWholesale;
   const canOrdersSection = canSeeSection("platform", "orders", access);
   const canOrderRead = hasPermission(access, "platform.order.read");
@@ -218,7 +231,7 @@ export function buildPlatformDashboardViewModel({
   const showMoney =
     canReconcile &&
     summary != null &&
-    summary.window === windowValue &&
+    (summary.window === windowValue || summaryTransitioning) &&
     summary.paidGmvCents != null;
 
   const paidOrdersCount = readOptionalCount(summary?.paidOrders);

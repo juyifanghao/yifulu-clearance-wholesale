@@ -17,6 +17,7 @@ import type {
   ToastMessage,
   WechatShippingSyncItem,
 } from "../../../types";
+import { isOrderAfterSalesBlocked } from "../../../domain/orderModel";
 import { copyTextToClipboard } from "../../../utils/clipboard";
 import { shortCode } from "../../../utils/format";
 import { OrderDetailSummary, OrderDrawerFooter } from "./OrderDetailSummary";
@@ -203,6 +204,7 @@ export function OrderDrawer({
   const total = lines.reduce((sum, line) => sum + quantityToShip(line), 0);
   const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
   const remaining = lines.reduce((sum, line) => sum + availableToShip(line), 0);
+  const afterSalesBlocked = isOrderAfterSalesBlocked(order);
 
   const dirty =
     (mode === "ship" && Boolean(shipForm.trackingNo.trim())) ||
@@ -249,6 +251,10 @@ export function OrderDrawer({
     if (shipMutation.isPending || waybillMutation.isPending) return;
     if (!canShip) {
       patchShipForm({ error: "当前账号没有发货权限" });
+      return;
+    }
+    if (afterSalesBlocked) {
+      patchShipForm({ error: "该订单存在售后退款冻结，请先完成售后处置后再发货" });
       return;
     }
     const qtyCheck = validateShipQuantities(lines, shipForm.quantities);
@@ -439,6 +445,8 @@ export function OrderDrawer({
           order={order}
           mode={mode}
           canShip={canShip}
+          afterSalesBlocked={afterSalesBlocked}
+          remaining={remaining}
           busy={shipForm.busy || shipMutation.isPending}
           onModeChange={onModeChange}
           onConfirmShipment={() => void confirmShipment()}
@@ -447,6 +455,14 @@ export function OrderDrawer({
       }
     >
       <div className="space-y-4">
+        {afterSalesBlocked && (
+          <Alert
+            type="warning"
+            showIcon
+            title="该订单存在进行中的售后退款冻结，已暂停发货"
+            description="为避免触发后端售后冻结拦截，请先前往「售后服务」完成处置后再安排发货。"
+          />
+        )}
         {dirty && dirtyConfirmOpen && (
           <Alert
             type="warning"
@@ -534,6 +550,7 @@ export function OrderDrawer({
             lines={lines}
             remaining={remaining}
             canShip={canShip}
+            afterSalesBlocked={afterSalesBlocked}
             health={health}
             shipForm={shipForm}
             onPatchForm={patchShipForm}

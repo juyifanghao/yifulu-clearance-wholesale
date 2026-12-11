@@ -4,7 +4,15 @@ import {
   ANONYMOUS_ACCESS,
   canSeeSection,
 } from "../../domain/accessControl";
-import type { Merchant, Order, PlatformSection, Product } from "../../types";
+import { isClearanceSceneEnabled } from "../../domain/navigation";
+import { isOrderPaidActive } from "../../domain/orderModel";
+import type {
+  MarketScene,
+  Merchant,
+  Order,
+  PlatformSection,
+  Product,
+} from "../../types";
 import {
   formatCategories,
   formatCategory,
@@ -49,6 +57,7 @@ export const isEditableElement = (target: EventTarget | null): boolean => {
 export function QuickSearchBar({
   workspace,
   access = ANONYMOUS_ACCESS,
+  enabledScenes,
   products = [],
   orders = [],
   merchants = [],
@@ -58,6 +67,7 @@ export function QuickSearchBar({
 }: {
   workspace: "platform" | "merchant";
   access?: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   products?: Product[];
   orders?: Order[];
   merchants?: Merchant[];
@@ -111,6 +121,8 @@ export function QuickSearchBar({
     };
   }, []);
 
+  const clearanceEnabled = isClearanceSceneEnabled(enabledScenes);
+
   const hits = useMemo(() => {
     const keyword = q.trim().toLowerCase();
     if (!keyword) return [] as SearchHit[];
@@ -118,6 +130,7 @@ export function QuickSearchBar({
 
     if (canSeeSection(workspace, "products", access)) {
       for (const p of products) {
+        if (!clearanceEnabled && p.mode === "clearance") continue;
         const hay = `${p.title} ${p.skuCode ?? ""} ${formatCategory(p.category)} ${p.merchantName}`.toLowerCase();
         if (hay.includes(keyword)) {
           const target: PlatformSection =
@@ -141,6 +154,16 @@ export function QuickSearchBar({
 
     if (canSeeSection(workspace, "orders", access)) {
       for (const o of orders) {
+        if (workspace === "merchant") {
+          if (!isOrderPaidActive(o)) continue;
+          if (
+            Array.isArray(o.lines) &&
+            o.lines.length > 0 &&
+            !o.lines.some((line) => line.fulfillmentMode !== "SUPPLIER_DROPSHIP")
+          ) {
+            continue;
+          }
+        }
         const hay = `${o.id} ${shortCode(o.id)} ${o.buyer} ${o.item} ${o.merchant}`.toLowerCase();
         if (hay.includes(keyword)) {
           result.push({
@@ -174,7 +197,7 @@ export function QuickSearchBar({
     }
 
     return result.slice(0, 8);
-  }, [q, workspace, access, products, orders, merchants]);
+  }, [q, workspace, access, clearanceEnabled, products, orders, merchants]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -203,11 +226,12 @@ export function QuickSearchBar({
         <Icon name="search" size={15} />
         <input
           ref={inputRef}
+          maxLength={100}
           className="min-w-0 flex-1 border-0 bg-transparent text-dense text-ink-primary outline-none placeholder:text-ink-placeholder"
           value={q}
           onFocus={() => setFocused(true)}
           onChange={(e) => {
-            setQ(e.target.value);
+            setQ(e.target.value.slice(0, 100));
             setFocused(true);
           }}
           onKeyDown={(e) => {
