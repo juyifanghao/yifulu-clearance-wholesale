@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Checkbox,
-  Drawer,
   Form,
   Input,
   Segmented,
@@ -39,7 +38,12 @@ import {
   createOwnedBlobUrlRegistry,
   uploadMerchantGalleryFiles,
 } from "../ownedBlobUrls";
+import { OfferDrawer } from "./OfferDrawer";
 import {
+  WHOLESALE_DESCRIPTION_MAX_LENGTH,
+  WHOLESALE_SPEC_NAME_MAX_LENGTH,
+  WHOLESALE_SPEC_VALUE_MAX_LENGTH,
+  WHOLESALE_TITLE_MAX_LENGTH,
   formatDiscountTag,
   resolveOfferDisplayReason,
   type EditorTab,
@@ -66,6 +70,7 @@ export function QuoteEditor({
   suppliers,
   categoryLabel,
   canEdit,
+  readOnlyReason,
   canClone,
   onCloneVariant,
   onClose,
@@ -82,6 +87,7 @@ export function QuoteEditor({
   suppliers: SupplierItem[];
   categoryLabel: string;
   canEdit: boolean;
+  readOnlyReason?: string;
   canClone: boolean;
   onCloneVariant: () => void;
   onClose: () => void;
@@ -115,6 +121,7 @@ export function QuoteEditor({
     () => initialProfileBundle.offerVersion,
   );
   const [spuId, setSpuId] = useState<string>(() => initialProfileBundle.spuId);
+  const [pricingEdited, setPricingEdited] = useState(false);
   const [profileEdited, setProfileEdited] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [resubmitting, setResubmitting] = useState(false);
@@ -189,6 +196,10 @@ export function QuoteEditor({
 
   const savePricing = async () => {
     if (isBusy) return;
+    if (!canEdit) {
+      setError(readOnlyReason || "当前岗位无商品编辑权限");
+      return;
+    }
     const currentValues = pricingForm.getFieldsValue();
     const rawTiers: QuoteTierDraft[] =
       currentValues.tiers && currentValues.tiers.length > 0
@@ -246,6 +257,7 @@ export function QuoteEditor({
         updatedAt: "刚刚",
         reason: "价规变更重新审核",
       };
+      setPricingEdited(false);
       onNotify("报价已更新并提交平台重新审核", "success");
       onSaved(updatedProduct);
     } catch (cause) {
@@ -290,11 +302,13 @@ export function QuoteEditor({
   const handleRemoveImage = (id: string) => {
     blobUrlsRef.current.revoke(id);
     setProfileEdited(true);
+    setError("");
     setRevImages((prev) => prev.filter((img) => img.id !== id));
   };
 
   const handleSetPrimaryImage = (id: string) => {
     setProfileEdited(true);
+    setError("");
     setRevImages((prev) => {
       const hit = prev.find((img) => img.id === id);
       if (!hit) return prev;
@@ -318,10 +332,7 @@ export function QuoteEditor({
     const v = validation.value;
     setError("");
     try {
-      const listingId = product.listingId || product.id;
       const outcome = await reviseMutation.submitAsync({
-        autoSuspendListingId:
-          product.status === "PUBLISHED" ? listingId : undefined,
         payload: {
           offerId,
           expectedVersion: offerVersion,
@@ -349,6 +360,7 @@ export function QuoteEditor({
         savedDetail: outcome.data,
         getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
       });
+      setProfileEdited(false);
       onNotify(
         product.status === "PUBLISHED"
           ? "已自动下架并保存商品资料修改，进入重新审核"
@@ -388,15 +400,22 @@ export function QuoteEditor({
   const basePriceNum = Number.parseFloat(watchedTiers?.[0]?.unitPrice ?? "0");
   const displayReason = resolveOfferDisplayReason(product);
 
+  const isDirty = canEdit && (pricingEdited || profileEdited);
+  const readOnlyBannerText =
+    readOnlyReason || "当前岗位无商品编辑权限，仅支持只读查看";
+
   return (
-    <Drawer
+    <OfferDrawer
       open
       size="large"
       title={`编辑商品与报价 · 货号 ${product.skuCode || product.id}`}
-      onClose={() => !isBusy && onClose()}
-      footer={
+      dirty={isDirty}
+      busy={isBusy}
+      error={error}
+      onClose={onClose}
+      footer={({ requestClose }) => (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button disabled={isBusy} onClick={onClose}>
+          <Button disabled={isBusy} onClick={requestClose}>
             取消
           </Button>
           {onResubmit && activeTab === "pricing" && (
@@ -420,19 +439,24 @@ export function QuoteEditor({
           ) : (
             <Button
               type="primary"
-              disabled={!canEdit || uploading || detailQuery.isPending}
+              disabled={!canEdit || uploading || detailQuery.isLoading}
               loading={reviseMutation.isPending}
               onClick={() => void saveProfileRevision()}
             >
-              {product.status === "PUBLISHED"
-                ? "下架并保存修改"
-                : "保存资料并重新送审"}
+              {!canEdit
+                ? "无编辑权限"
+                : product.status === "PUBLISHED"
+                  ? "下架并保存修改"
+                  : "保存资料并重新送审"}
             </Button>
           )}
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
+        {!canEdit && (
+          <Alert type="warning" showIcon title={readOnlyBannerText} />
+        )}
         <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas-subtle p-3">
           <MerchantProductVisual product={product} />
           <div className="min-w-0 flex-1 space-y-1">
@@ -477,9 +501,14 @@ export function QuoteEditor({
                   form={pricingForm}
                   layout="vertical"
                   initialValues={initialPricing}
+                  onValuesChange={() => {
+                    if (canEdit) setPricingEdited(true);
+                    if (error) setError("");
+                  }}
                 >
                   <Form.Item name="mode" label="报价模式">
                     <Segmented<"SINGLE" | "TIER">
+                      disabled={!canEdit}
                       options={[
                         { label: "一口批发价", value: "SINGLE" },
                         { label: "多档阶梯价", value: "TIER" },
@@ -535,6 +564,8 @@ export function QuoteEditor({
                                           prefix="满"
                                           suffix={unit}
                                           inputMode="numeric"
+                                          readOnly={!canEdit}
+                                          disabled={!canEdit}
                                           aria-label={`第${index + 1}档起订数量`}
                                         />
                                       </Form.Item>
@@ -550,6 +581,8 @@ export function QuoteEditor({
                                         prefix="¥"
                                         suffix={`/${unit}`}
                                         inputMode="decimal"
+                                        readOnly={!canEdit}
+                                        disabled={!canEdit}
                                         aria-label={`第${index + 1}档单价`}
                                       />
                                     </Form.Item>
@@ -571,10 +604,16 @@ export function QuoteEditor({
                                       danger
                                       icon={<DeleteOutlined />}
                                       disabled={
-                                        index === 0 || pricingMode === "SINGLE"
+                                        !canEdit ||
+                                        index === 0 ||
+                                        pricingMode === "SINGLE"
                                       }
                                       aria-label={`删除第${index + 1}档`}
-                                      onClick={() => remove(field.name)}
+                                      onClick={() => {
+                                        setPricingEdited(true);
+                                        setError("");
+                                        remove(field.name);
+                                      }}
                                     />
                                   </div>
                                 </div>
@@ -586,15 +625,17 @@ export function QuoteEditor({
                                 type="dashed"
                                 size="small"
                                 icon={<PlusOutlined />}
-                                disabled={fields.length >= 30}
-                                onClick={() =>
+                                disabled={!canEdit || fields.length >= 30}
+                                onClick={() => {
+                                  setPricingEdited(true);
+                                  setError("");
                                   add(
                                     buildNextQuoteTierDraft(
                                       pricingForm.getFieldValue("tiers"),
                                       product.price,
                                     ),
-                                  )
-                                }
+                                  );
+                                }}
                               >
                                 添加阶梯
                               </Button>
@@ -614,6 +655,8 @@ export function QuoteEditor({
                       <Input
                         inputMode="numeric"
                         suffix={unit}
+                        readOnly={!canEdit}
+                        disabled={!canEdit}
                         aria-label="最小起批量"
                       />
                     </Form.Item>
@@ -621,6 +664,8 @@ export function QuoteEditor({
                       <Input
                         inputMode="numeric"
                         suffix={unit}
+                        readOnly={!canEdit}
+                        disabled={!canEdit}
                         aria-label="加购步长"
                       />
                     </Form.Item>
@@ -636,7 +681,10 @@ export function QuoteEditor({
                   form={profileForm}
                   layout="vertical"
                   initialValues={initialProfileBundle.values}
-                  onValuesChange={() => setProfileEdited(true)}
+                  onValuesChange={() => {
+                    if (canEdit) setProfileEdited(true);
+                    if (error) setError("");
+                  }}
                 >
                   <div className="space-y-3">
                     {product.status === "PUBLISHED" && (
@@ -669,6 +717,7 @@ export function QuoteEditor({
                       disabled={!canEdit}
                       onModeChange={(nextMode: FulfillmentMode) => {
                         setProfileEdited(true);
+                        setError("");
                         const firstActiveId =
                           suppliers.find((s) => s.state === "ACTIVE")?.id ?? "";
                         const patch: Partial<QuoteProfileFormValues> = {
@@ -684,14 +733,17 @@ export function QuoteEditor({
                       }}
                       onSupplierIdChange={(val) => {
                         setProfileEdited(true);
+                        setError("");
                         profileForm.setFieldsValue({ revSupplierId: val });
                       }}
                       onSupplierSkuCodeChange={(val) => {
                         setProfileEdited(true);
+                        setError("");
                         profileForm.setFieldsValue({ revSupplierSkuCode: val });
                       }}
                       onSupplierCostYuanChange={(val) => {
                         setProfileEdited(true);
+                        setError("");
                         profileForm.setFieldsValue({
                           revSupplierCostYuan: val,
                         });
@@ -701,6 +753,7 @@ export function QuoteEditor({
                     <Form.Item name="revTitle" label="商品标题" required>
                       <Input
                         disabled={!canEdit}
+                        maxLength={WHOLESALE_TITLE_MAX_LENGTH}
                         aria-label="编辑商品标题"
                       />
                     </Form.Item>
@@ -745,6 +798,7 @@ export function QuoteEditor({
                                   <Form.Item name={[field.name, "key"]} noStyle>
                                     <Input
                                       disabled={!canEdit}
+                                      maxLength={WHOLESALE_SPEC_NAME_MAX_LENGTH}
                                       placeholder="规格名"
                                     />
                                   </Form.Item>
@@ -756,6 +810,7 @@ export function QuoteEditor({
                                   >
                                     <Input
                                       disabled={!canEdit}
+                                      maxLength={WHOLESALE_SPEC_VALUE_MAX_LENGTH}
                                       placeholder="规格值"
                                     />
                                   </Form.Item>
@@ -768,7 +823,11 @@ export function QuoteEditor({
                                     disabled={!canEdit}
                                     icon={<DeleteOutlined />}
                                     aria-label="移除规格行"
-                                    onClick={() => remove(field.name)}
+                                    onClick={() => {
+                                      setProfileEdited(true);
+                                      setError("");
+                                      remove(field.name);
+                                    }}
                                   />
                                 </div>
                               </div>
@@ -778,7 +837,11 @@ export function QuoteEditor({
                                 type="dashed"
                                 size="small"
                                 icon={<PlusOutlined />}
-                                onClick={() => add({ key: "", value: "" })}
+                                onClick={() => {
+                                  setProfileEdited(true);
+                                  setError("");
+                                  add({ key: "", value: "" });
+                                }}
                               >
                                 添加规格属性
                               </Button>
@@ -797,7 +860,12 @@ export function QuoteEditor({
                         <Checkbox.Group
                           disabled={!canEdit}
                           options={[
-                            { label: "快递物流发货", value: "SHIP" as DeliveryMethod },
+                            {
+                              label: "快递物流发货",
+                              value: "SHIP" as DeliveryMethod,
+                              disabled:
+                                watchedFulfillmentMode === "SUPPLIER_DROPSHIP",
+                            },
                             {
                               label: "支持到店自提",
                               value: "PICKUP" as DeliveryMethod,
@@ -835,6 +903,7 @@ export function QuoteEditor({
                       <Input.TextArea
                         rows={2}
                         disabled={!canEdit}
+                        maxLength={WHOLESALE_DESCRIPTION_MAX_LENGTH}
                         placeholder="补充整箱包装规格、发货时效与开票说明"
                       />
                     </Form.Item>
@@ -844,9 +913,7 @@ export function QuoteEditor({
             },
           ]}
         />
-
-        {error && <Alert type="error" showIcon title={error} />}
       </div>
-    </Drawer>
+    </OfferDrawer>
   );
 }

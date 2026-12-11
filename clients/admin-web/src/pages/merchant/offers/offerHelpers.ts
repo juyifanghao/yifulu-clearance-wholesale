@@ -1,8 +1,18 @@
 import { formatMoneyFromCents } from "../../../domain/money";
+import { registerSessionResetListener } from "../../../services/api";
 import { isRecord } from "../../../services/apiBoundary";
 import type { DeliveryMethod, FulfillmentMode, PriceTier, Product } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
 import type { MerchantMixedPolicy } from "../../../queries/merchantQueries";
+
+export const WHOLESALE_TITLE_MAX_LENGTH = 160;
+export const WHOLESALE_DESCRIPTION_MAX_LENGTH = 3000;
+export const WHOLESALE_CODE_MAX_LENGTH = 80;
+export const WHOLESALE_SPEC_NAME_MAX_LENGTH = 40;
+export const WHOLESALE_SPEC_VALUE_MAX_LENGTH = 80;
+export const WHOLESALE_UNIT_MAX_LENGTH = 30;
+export const STOCK_ADJUST_REASON_MAX_LENGTH = 500;
+export const OFFERS_SEARCH_MAX_LENGTH = 100;
 
 export type QuoteTab = "all" | "published" | "suspended" | "pending" | "abnormal";
 export type EditorTab = "pricing" | "profile";
@@ -96,8 +106,19 @@ export const makeIdempotencyKey = (): string => {
   return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 };
 
-export const makeDraftStorageKey = (merchantId: string) =>
-  `yifulu.draft.wholesale.${merchantId}`;
+const WHOLESALE_DRAFT_KEY_PREFIX = "yifulu.draft.wholesale.";
+
+const trackedDraftSessionKeys = new Set<string>();
+
+export const makeDraftStorageKey = (
+  merchantId: string,
+  userId?: string | null,
+): string => {
+  const mid = (merchantId ?? "").trim();
+  const uid = (userId ?? "").trim();
+  if (!mid || !uid) return "";
+  return `${WHOLESALE_DRAFT_KEY_PREFIX}${mid}.${uid}`;
+};
 
 const ARRAY_DRAFT_KEYS = [
   "tiers",
@@ -110,10 +131,12 @@ const ARRAY_DRAFT_KEYS = [
 
 export const readSavedWholesaleDraft = (
   merchantId: string,
+  userId?: string | null,
 ): WholesaleSavedDraft | null => {
-  if (!merchantId || typeof localStorage === "undefined") return null;
+  const storageKey = makeDraftStorageKey(merchantId, userId);
+  if (!storageKey || typeof localStorage === "undefined") return null;
   try {
-    const raw = localStorage.getItem(makeDraftStorageKey(merchantId));
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return null;
@@ -134,23 +157,67 @@ export const readSavedWholesaleDraft = (
 export const writeSavedWholesaleDraft = (
   merchantId: string,
   draft: WholesaleSavedDraft,
+  userId?: string | null,
 ): void => {
-  if (!merchantId || typeof localStorage === "undefined") return;
+  const storageKey = makeDraftStorageKey(merchantId, userId);
+  if (!storageKey || typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(makeDraftStorageKey(merchantId), JSON.stringify(draft));
+    localStorage.setItem(storageKey, JSON.stringify(draft));
+    trackedDraftSessionKeys.add(storageKey);
   } catch {
     // Ignore storage quota errors
   }
 };
 
-export const clearSavedWholesaleDraft = (merchantId: string): void => {
-  if (!merchantId || typeof localStorage === "undefined") return;
+export const clearSavedWholesaleDraft = (
+  merchantId: string,
+  userId?: string | null,
+): void => {
+  const storageKey = makeDraftStorageKey(merchantId, userId);
+  if (!storageKey || typeof localStorage === "undefined") return;
   try {
-    localStorage.removeItem(makeDraftStorageKey(merchantId));
+    localStorage.removeItem(storageKey);
+    trackedDraftSessionKeys.delete(storageKey);
   } catch {
     // Ignore storage errors
   }
 };
+
+export const clearSessionWholesaleDrafts = (userId?: string | null): void => {
+  if (typeof localStorage === "undefined") return;
+  const uid = (userId ?? "").trim();
+  try {
+    for (const key of trackedDraftSessionKeys) {
+      if (!uid || key.endsWith(`.${uid}`)) {
+        localStorage.removeItem(key);
+        trackedDraftSessionKeys.delete(key);
+      }
+    }
+    if (uid) {
+      const suffix = `.${uid}`;
+      const toRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (
+          key &&
+          key.startsWith(WHOLESALE_DRAFT_KEY_PREFIX) &&
+          key.endsWith(suffix)
+        ) {
+          toRemove.push(key);
+        }
+      }
+      for (const key of toRemove) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+registerSessionResetListener(() => {
+  clearSessionWholesaleDrafts();
+});
 
 export const formatDiscountTag = (basePrice: number, tierPrice: number): string => {
   if (!Number.isFinite(basePrice) || basePrice <= 0) return "";

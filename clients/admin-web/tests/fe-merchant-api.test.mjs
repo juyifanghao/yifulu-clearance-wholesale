@@ -122,6 +122,10 @@ test("merchant wholesale API: catalog hides stock without inventory permission a
     merchantId: "mer_1",
     canReadInventory: false,
   });
+  assert.ok(
+    seen[0].url.includes("scene=WHOLESALE"),
+    `expected scene=WHOLESALE in listings query URL, got ${seen[0].url}`,
+  );
   assert.equal(page.nextCursor, "cur_w2");
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].stock, 0);

@@ -5,7 +5,6 @@ import {
   Button,
   Card,
   Checkbox,
-  Drawer,
   Form,
   Input,
   Segmented,
@@ -43,7 +42,13 @@ import {
   type GalleryImageItem,
 } from "../ProductGalleryUploader";
 import { UnitFieldAssist } from "../shared/UnitFieldAssist";
+import { OfferDrawer } from "./OfferDrawer";
 import {
+  WHOLESALE_CODE_MAX_LENGTH,
+  WHOLESALE_DESCRIPTION_MAX_LENGTH,
+  WHOLESALE_SPEC_NAME_MAX_LENGTH,
+  WHOLESALE_SPEC_VALUE_MAX_LENGTH,
+  WHOLESALE_TITLE_MAX_LENGTH,
   WHOLESALE_UNIT_PILLS,
   clearSavedWholesaleDraft,
   formatDiscountTag,
@@ -183,13 +188,14 @@ export function WholesaleCreateDrawer({
     () => initialState.batchRows,
   );
   const [userEdited, setUserEdited] = useState(false);
+  const [draftRevision, setDraftRevision] = useState(0);
   const [showCustomCodes, setShowCustomCodes] = useState(Boolean(seed));
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [recoverableDraft, setRecoverableDraft] =
     useState<WholesaleSavedDraft | null>(() =>
-      seed ? null : readSavedWholesaleDraft(merchantId),
+      seed ? null : readSavedWholesaleDraft(merchantId, liveUserId),
     );
 
   const mountedRef = useRef(true);
@@ -304,7 +310,15 @@ export function WholesaleCreateDrawer({
   };
 
   useEffect(() => {
-    if (!userEdited || !merchantId) return;
+    if (seed) {
+      setRecoverableDraft(null);
+      return;
+    }
+    setRecoverableDraft(readSavedWholesaleDraft(merchantId, liveUserId));
+  }, [merchantId, liveUserId, seed]);
+
+  useEffect(() => {
+    if (!userEdited || !merchantId || !liveUserId) return;
     const timer = window.setTimeout(() => {
       const current = assembleFormState();
       writeSavedWholesaleDraft(
@@ -313,13 +327,16 @@ export function WholesaleCreateDrawer({
           savedAt: new Date().toISOString(),
           ...current,
         }),
+        liveUserId,
       );
     }, 350);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     userEdited,
+    draftRevision,
     merchantId,
+    liveUserId,
     images,
     batchSpecKeys,
     batchRows,
@@ -382,7 +399,7 @@ export function WholesaleCreateDrawer({
 
   const handleDiscardDraft = () => {
     restoreEpochRef.current += 1;
-    clearSavedWholesaleDraft(merchantId);
+    clearSavedWholesaleDraft(merchantId, liveUserId);
     setRecoverableDraft(null);
   };
 
@@ -408,6 +425,7 @@ export function WholesaleCreateDrawer({
       }
       blobUrlsRef.current.trackAll(localUrls);
       setUserEdited(true);
+      setDraftRevision((prev) => prev + 1);
       setImages((prev) => [...prev, ...uploaded]);
     } catch (cause) {
       if (mountedRef.current) {
@@ -423,11 +441,15 @@ export function WholesaleCreateDrawer({
     restoreEpochRef.current += 1;
     blobUrlsRef.current.revoke(id);
     setUserEdited(true);
+    setDraftRevision((prev) => prev + 1);
+    setError("");
     setImages((prev) => prev.filter((img) => img.id !== id));
   };
 
   const handleSetPrimaryImage = (id: string) => {
     setUserEdited(true);
+    setDraftRevision((prev) => prev + 1);
+    setError("");
     setImages((prev) => {
       const hit = prev.find((img) => img.id === id);
       if (!hit) return prev;
@@ -493,7 +515,7 @@ export function WholesaleCreateDrawer({
         shared,
         isMounted: () => mountedRef.current,
         formatError: formatMerchantClientError,
-        clearDraft: clearSavedWholesaleDraft,
+        clearDraft: (mid) => clearSavedWholesaleDraft(mid, liveUserId),
         setSubmitting: (busy) => mountedRef.current && setSubmitting(busy),
         setError: (msg) => mountedRef.current && setError(msg),
         onItemCreated: handleItemCreated,
@@ -517,7 +539,7 @@ export function WholesaleCreateDrawer({
         shared,
         isMounted: () => mountedRef.current,
         formatError: formatMerchantClientError,
-        clearDraft: clearSavedWholesaleDraft,
+        clearDraft: (mid) => clearSavedWholesaleDraft(mid, liveUserId),
         setSubmitting: (busy) => mountedRef.current && setSubmitting(busy),
         setError: (msg) => mountedRef.current && setError(msg),
         onItemCreated: handleItemCreated,
@@ -558,9 +580,12 @@ export function WholesaleCreateDrawer({
 
   const basePriceNum = Number.parseFloat(watchedTiers?.[0]?.unitPrice ?? "0");
   const isBusy = submitting || uploading || createOfferMutation.isPending;
+  const isDirty =
+    userEdited &&
+    (watchedPublishMode === "SINGLE" || pendingBatchCount > 0);
 
   return (
-    <Drawer
+    <OfferDrawer
       open
       size="large"
       title={
@@ -568,10 +593,13 @@ export function WholesaleCreateDrawer({
           ? `发布同款新规格 · 款号 ${watchedSpuId}`
           : "发布批发商品"
       }
-      onClose={() => !isBusy && onClose()}
-      footer={
+      dirty={isDirty}
+      busy={isBusy}
+      error={error}
+      onClose={onClose}
+      footer={({ requestClose }) => (
         <div className="flex items-center justify-end gap-2">
-          <Button disabled={isBusy} onClick={onClose}>
+          <Button disabled={isBusy} onClick={requestClose}>
             {succeededBatchCount > 0 ? "完成并关闭" : "取消"}
           </Button>
           {watchedPublishMode === "SINGLE" ? (
@@ -596,7 +624,7 @@ export function WholesaleCreateDrawer({
             </Button>
           )}
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
         {recoverableDraft && (
@@ -652,6 +680,7 @@ export function WholesaleCreateDrawer({
           }}
           onValuesChange={() => {
             setUserEdited(true);
+            setDraftRevision((prev) => prev + 1);
             setError("");
           }}
         >
@@ -696,6 +725,8 @@ export function WholesaleCreateDrawer({
               suppliers={suppliers}
               onModeChange={(nextMode) => {
                 setUserEdited(true);
+                setDraftRevision((prev) => prev + 1);
+                setError("");
                 const firstActive = suppliers.find((s) => s.state === "ACTIVE");
                 const patch: Partial<WholesaleAntdFormValues> = {
                   fulfillmentMode: nextMode,
@@ -710,14 +741,20 @@ export function WholesaleCreateDrawer({
               }}
               onSupplierIdChange={(val) => {
                 setUserEdited(true);
+                setDraftRevision((prev) => prev + 1);
+                setError("");
                 formInstance.setFieldsValue({ supplierId: val });
               }}
               onSupplierSkuCodeChange={(val) => {
                 setUserEdited(true);
+                setDraftRevision((prev) => prev + 1);
+                setError("");
                 formInstance.setFieldsValue({ supplierSkuCode: val });
               }}
               onSupplierCostYuanChange={(val) => {
                 setUserEdited(true);
+                setDraftRevision((prev) => prev + 1);
+                setError("");
                 formInstance.setFieldsValue({ supplierCostYuan: val });
               }}
             />
@@ -738,6 +775,7 @@ export function WholesaleCreateDrawer({
               required
             >
               <Input
+                maxLength={WHOLESALE_TITLE_MAX_LENGTH}
                 placeholder="例如：加厚五层瓦楞快递打包纸箱"
                 aria-label="批发商品标题"
               />
@@ -790,6 +828,8 @@ export function WholesaleCreateDrawer({
                 lockedValue={lockedQuantityUnit}
                 onSelectUnit={(nextUnit) => {
                   setUserEdited(true);
+                  setDraftRevision((prev) => prev + 1);
+                  setError("");
                   formInstance.setFieldsValue({ unit: nextUnit });
                 }}
               />
@@ -887,6 +927,7 @@ export function WholesaleCreateDrawer({
                 <Form.Item name="spuId" label="同款款号" className="mb-0">
                   <Input
                     readOnly={succeededBatchCount > 0}
+                    maxLength={WHOLESALE_CODE_MAX_LENGTH}
                     placeholder="同款多规格共用款号"
                     aria-label="SPU编码"
                   />
@@ -894,6 +935,7 @@ export function WholesaleCreateDrawer({
                 {watchedPublishMode === "SINGLE" && (
                   <Form.Item name="skuCode" label="店内规格货号" className="mb-0">
                     <Input
+                      maxLength={WHOLESALE_CODE_MAX_LENGTH}
                       placeholder="店内唯一的规格货号"
                       aria-label="SKU编码"
                     />
@@ -1024,6 +1066,7 @@ export function WholesaleCreateDrawer({
                         <div className="col-span-5">
                           <Form.Item name={[field.name, "key"]} noStyle>
                             <Input
+                              maxLength={WHOLESALE_SPEC_NAME_MAX_LENGTH}
                               placeholder="规格名（如：容量 / 尺码）"
                               aria-label={`规格名${idx + 1}`}
                             />
@@ -1032,6 +1075,7 @@ export function WholesaleCreateDrawer({
                         <div className="col-span-5">
                           <Form.Item name={[field.name, "value"]} noStyle>
                             <Input
+                              maxLength={WHOLESALE_SPEC_VALUE_MAX_LENGTH}
                               placeholder="规格值（如：500ml / 特硬五层）"
                               aria-label={`规格值${idx + 1}`}
                             />
@@ -1079,11 +1123,15 @@ export function WholesaleCreateDrawer({
                 failedBatchCount={failedBatchCount}
                 onChangeMatrix={(nextKeys, nextRows) => {
                   setUserEdited(true);
+                  setDraftRevision((prev) => prev + 1);
+                  setError("");
                   setBatchSpecKeys(nextKeys);
                   setBatchRows(nextRows);
                 }}
                 onChangeRows={(nextRows) => {
                   setUserEdited(true);
+                  setDraftRevision((prev) => prev + 1);
+                  setError("");
                   setBatchRows(nextRows);
                 }}
                 onError={setError}
@@ -1099,7 +1147,11 @@ export function WholesaleCreateDrawer({
             <Form.Item name="deliveryMethods" label="交付方式" required>
               <Checkbox.Group
                 options={[
-                  { label: "快递物流发货", value: "SHIP" as DeliveryMethod },
+                  {
+                    label: "快递物流发货",
+                    value: "SHIP" as DeliveryMethod,
+                    disabled: watchedFulfillmentMode === "SUPPLIER_DROPSHIP",
+                  },
                   {
                     label: "支持到店自提",
                     value: "PICKUP" as DeliveryMethod,
@@ -1126,15 +1178,14 @@ export function WholesaleCreateDrawer({
             >
               <Input.TextArea
                 rows={2}
+                maxLength={WHOLESALE_DESCRIPTION_MAX_LENGTH}
                 placeholder="如整箱装箱数、发货截单时效与开票说明"
                 aria-label="商品详情描述"
               />
             </Form.Item>
           </Card>
         </Form>
-
-        {error && <Alert type="error" showIcon title={error} />}
       </div>
-    </Drawer>
+    </OfferDrawer>
   );
 }

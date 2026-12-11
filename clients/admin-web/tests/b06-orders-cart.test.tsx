@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -633,10 +634,12 @@ describe("B06 #419, #420, #422, #461 & #477: Freeze display, multi-parcel detail
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("包裹 1")).toBeTruthy();
-    expect(screen.getByText("包裹 2")).toBeTruthy();
-    expect(screen.getByText("中心仓")).toBeTruthy();
-    expect(screen.getByText("厂家直发")).toBeTruthy();
+    const parcel1Badge = await screen.findByText("包裹 1");
+    const parcel2Badge = screen.getByText("包裹 2");
+    expect(within(parcel1Badge.parentElement!).getByText("中心仓")).toBeTruthy();
+    expect(
+      within(parcel2Badge.parentElement!).getByText("厂家直发"),
+    ).toBeTruthy();
     expect(screen.getByText("中心仓气泡膜整卷 ×4")).toBeTruthy();
     expect(screen.getByText("厂家直发打包带 ×6")).toBeTruthy();
     expect(

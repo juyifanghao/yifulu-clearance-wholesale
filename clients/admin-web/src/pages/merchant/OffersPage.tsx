@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type Key } from "react";
+import type { InfiniteData } from "@tanstack/react-query";
 import {
   AppstoreOutlined,
   PlusOutlined,
@@ -10,6 +11,7 @@ import {
   Card,
   Col,
   Input,
+  Popconfirm,
   Row,
   Select,
   Space,
@@ -28,9 +30,11 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import { formatMoneyYuan } from "../../domain/money";
+import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import {
   flattenMerchantWholesalePages,
   formatMerchantClientError,
+  merchantQueryKeys,
   useBatchMerchantListingMutation,
   useMerchantMixedPoliciesQuery,
   useMerchantSceneCategoriesQuery,
@@ -39,6 +43,7 @@ import {
   useMerchantWholesaleCatalogQuery,
   useResubmitMerchantListingMutation,
   useSuspendMerchantListingMutation,
+  type MerchantWholesaleCatalogPage,
   type MerchantWholesaleDetail,
 } from "../../queries/merchantQueries";
 import type { Product, ProductStatus, ToastMessage } from "../../types";
@@ -48,6 +53,7 @@ import { QuoteEditor } from "./offers/QuoteEditor";
 import { StockAdjustDrawer } from "./offers/StockAdjustDrawer";
 import { WholesaleCreateDrawer } from "./offers/WholesaleCreateDrawer";
 import {
+  OFFERS_SEARCH_MAX_LENGTH,
   computeOfferStatusCounts,
   resolveOfferDisplayReason,
   type QuoteTab,
@@ -60,6 +66,8 @@ import {
   OFFERS_PAGE_SIZE,
   STOCK_FILTER_DROPSHIP,
   STOCK_FILTER_OWN,
+  applyOfferResubmitPatch,
+  applyOfferStatusPatch,
   buildWholesaleCloneSeed,
   extractOfferCategories,
   filterWholesaleOffers,
@@ -67,6 +75,7 @@ import {
   isDropshipOffer,
   mergeWholesaleCatalogItems,
   resolveOfferDetail,
+  retainUnresolvedSelectionKeys,
   selectBatchResubmitTargets,
   selectBatchSuspendTargets,
   type OffersFilterState,
@@ -97,6 +106,7 @@ export interface OffersPageProps {
   onStatus?: (
     product: Product,
     status: ProductStatus,
+    options?: { silent?: boolean },
   ) => Promise<boolean | void> | boolean | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -115,6 +125,7 @@ export function OffersPage({
   onRefreshProducts,
   onNotify,
 }: OffersPageProps) {
+  const queryClient = useAppQueryClient();
   const [filters, setFilters] = useState<OffersFilterState>(
     INITIAL_OFFERS_FILTERS,
   );
@@ -130,6 +141,10 @@ export function OffersPage({
   const canAdjustStock = hasPermission(access, "merchant.inventory.adjust");
   const canReadInventory = canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
+  const canCreateEffective = canCreate && isMerchantActive;
+  const canEditEffective = canEdit && isMerchantActive;
+  const canAdjustStockEffective = canAdjustStock && isMerchantActive;
+  const inactiveShopReason = "当前店铺非营业状态，暂不可执行写操作";
 
   useEffect(() => {
     setSelectedRowKeys([]);
@@ -255,10 +270,39 @@ export function OffersPage({
   }, [catalogQuery, mixedPoliciesQuery, onRefreshProducts]);
 
   const handleSelectTab = useCallback((tab: QuoteTab) => {
+    setSelectedRowKeys([]);
     setFilters((prev) => ({ ...prev, tab, page: 1 }));
   }, []);
 
+  const handleQueryChange = useCallback((query: string) => {
+    setSelectedRowKeys([]);
+    setFilters((prev) => ({
+      ...prev,
+      query,
+      page: 1,
+    }));
+  }, []);
+
+  const handleCategoryChange = useCallback((categoryFilter: string) => {
+    setSelectedRowKeys([]);
+    setFilters((prev) => ({
+      ...prev,
+      categoryFilter,
+      page: 1,
+    }));
+  }, []);
+
+  const handleStockFilterChange = useCallback((stockFilter: string) => {
+    setSelectedRowKeys([]);
+    setFilters((prev) => ({
+      ...prev,
+      stockFilter,
+      page: 1,
+    }));
+  }, []);
+
   const handleResetFilters = useCallback(() => {
+    setSelectedRowKeys([]);
     setFilters((prev) => ({
       ...prev,
       query: "",
@@ -267,6 +311,41 @@ export function OffersPage({
       page: 1,
     }));
   }, []);
+
+  const patchCachedCatalogStatuses = useCallback(
+    (
+      listingIds: ReadonlyArray<string>,
+      action: "suspend" | "resubmit",
+    ) => {
+      if (listingIds.length === 0) return;
+      const listingIdSet = new Set(listingIds);
+      queryClient.setQueriesData<InfiniteData<MerchantWholesaleCatalogPage>>(
+        {
+          queryKey: merchantQueryKeys.wholesaleCatalogPrefix(
+            liveUserId,
+            effectiveMerchantId,
+          ),
+        },
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            pages: prev.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => {
+                const key = item.listingId || item.id;
+                if (!listingIdSet.has(key)) return item;
+                return action === "suspend"
+                  ? applyOfferStatusPatch(item, "SUSPENDED")
+                  : applyOfferResubmitPatch(item);
+              }),
+            })),
+          };
+        },
+      );
+    },
+    [effectiveMerchantId, liveUserId, queryClient],
+  );
 
   const openCloneVariant = useCallback(
     (product: Product) => {
@@ -279,9 +358,17 @@ export function OffersPage({
   );
 
   const handleSuspendOne = useCallback(
-    async (product: Product) => {
+    async (product: Product, options?: { silent?: boolean }) => {
       if (!canEdit) {
-        onNotify("当前岗位无商品下架权限", "warning");
+        if (!options?.silent) {
+          onNotify("当前岗位无商品下架权限", "warning");
+        }
+        return;
+      }
+      if (!isMerchantActive) {
+        if (!options?.silent) {
+          onNotify(inactiveShopReason, "warning");
+        }
         return;
       }
       const listingId = product.listingId || product.id;
@@ -291,16 +378,32 @@ export function OffersPage({
           reason: "工作台下架",
         });
         if (!outcome.executed) return;
-        await onRefreshProducts?.();
-        onNotify("商品已下架", "success");
-      } catch (cause) {
-        onNotify(
-          formatMerchantClientError(cause, "下架商品失败"),
-          "warning",
+        patchCachedCatalogStatuses([listingId], "suspend");
+        setSelectedRowKeys((prev) =>
+          prev.filter((key) => String(key) !== product.id),
         );
+        await onRefreshProducts?.();
+        if (!options?.silent) {
+          onNotify("商品已下架", "success");
+        }
+      } catch (cause) {
+        if (!options?.silent) {
+          onNotify(
+            formatMerchantClientError(cause, "下架商品失败"),
+            "warning",
+          );
+        }
       }
     },
-    [canEdit, onNotify, onRefreshProducts, suspendMutation],
+    [
+      canEdit,
+      inactiveShopReason,
+      isMerchantActive,
+      onNotify,
+      onRefreshProducts,
+      patchCachedCatalogStatuses,
+      suspendMutation,
+    ],
   );
 
   const handleResubmitOne = useCallback(
@@ -309,10 +412,18 @@ export function OffersPage({
         onNotify("当前岗位无商品提审权限", "warning");
         return;
       }
+      if (!isMerchantActive) {
+        onNotify(inactiveShopReason, "warning");
+        return;
+      }
       const listingId = product.listingId || product.id;
       try {
         const outcome = await resubmitMutation.submitAsync({ listingId });
         if (!outcome.executed) return;
+        patchCachedCatalogStatuses([listingId], "resubmit");
+        setSelectedRowKeys((prev) =>
+          prev.filter((key) => String(key) !== product.id),
+        );
         await onRefreshProducts?.();
         onNotify("商品已重新提交平台审核", "success");
       } catch (cause) {
@@ -322,7 +433,15 @@ export function OffersPage({
         );
       }
     },
-    [canEdit, onNotify, onRefreshProducts, resubmitMutation],
+    [
+      canEdit,
+      inactiveShopReason,
+      isMerchantActive,
+      onNotify,
+      onRefreshProducts,
+      patchCachedCatalogStatuses,
+      resubmitMutation,
+    ],
   );
 
   const selectedIdSet = useMemo(
@@ -330,10 +449,19 @@ export function OffersPage({
     [selectedRowKeys],
   );
 
+  const batchSuspendTargets = useMemo(
+    () => selectBatchSuspendTargets(wholesale, selectedIdSet),
+    [selectedIdSet, wholesale],
+  );
+
   const handleBatchAction = useCallback(
     async (action: "suspend" | "resubmit") => {
       if (!canEdit) {
         onNotify("当前岗位无批量操作权限", "warning");
+        return;
+      }
+      if (!isMerchantActive) {
+        onNotify(inactiveShopReason, "warning");
         return;
       }
       const targets =
@@ -355,14 +483,46 @@ export function OffersPage({
           listingIds: targets.map((p) => p.listingId || p.id),
         });
         if (!outcome.executed) return;
-        setSelectedRowKeys([]);
-        await onRefreshProducts?.();
-        onNotify(
-          action === "suspend"
-            ? `已批量下架 ${outcome.data.succeededCount} 款商品`
-            : `已批量重新提审 ${outcome.data.succeededCount} 款商品`,
-          "success",
-        );
+        const {
+          succeededCount,
+          failedCount,
+          succeededListingIds,
+          failedItems,
+        } = outcome.data;
+        if (succeededCount > 0) {
+          patchCachedCatalogStatuses(succeededListingIds, action);
+          setSelectedRowKeys((prev) =>
+            retainUnresolvedSelectionKeys(
+              prev.map(String),
+              targets,
+              succeededListingIds,
+            ),
+          );
+          await onRefreshProducts?.();
+        }
+        const firstReason = failedItems[0]?.reason;
+        if (failedCount === 0) {
+          onNotify(
+            action === "suspend"
+              ? `已批量下架 ${succeededCount} 款商品`
+              : `已批量重新提审 ${succeededCount} 款商品`,
+            "success",
+          );
+        } else if (succeededCount > 0) {
+          onNotify(
+            action === "suspend"
+              ? `已下架 ${succeededCount} 项，失败 ${failedCount} 项${firstReason ? `（${firstReason}）` : ""}`
+              : `已提交 ${succeededCount} 项，失败 ${failedCount} 项${firstReason ? `（${firstReason}）` : ""}`,
+            "warning",
+          );
+        } else {
+          onNotify(
+            action === "suspend"
+              ? `批量下架失败（${failedCount} 项）${firstReason ? `：${firstReason}` : "，请重试"}`
+              : `批量重新提审失败（${failedCount} 项）${firstReason ? `：${firstReason}` : "，请重试"}`,
+            "warning",
+          );
+        }
       } catch (cause) {
         onNotify(
           formatMerchantClientError(cause, "批量操作未完全完成，请重试"),
@@ -370,7 +530,17 @@ export function OffersPage({
         );
       }
     },
-    [batchMutation, canEdit, onNotify, onRefreshProducts, selectedIdSet, wholesale],
+    [
+      batchMutation,
+      canEdit,
+      inactiveShopReason,
+      isMerchantActive,
+      onNotify,
+      onRefreshProducts,
+      patchCachedCatalogStatuses,
+      selectedIdSet,
+      wholesale,
+    ],
   );
 
   const columns = useMemo<NonNullable<TableProps<Product>["columns"]>>(
@@ -378,6 +548,7 @@ export function OffersPage({
       {
         title: "商品信息与货源",
         key: "product",
+        width: 260,
         render: (_, product) => {
           const detail = resolveDetail(product);
           const dropship = isDropshipOffer(product, detail);
@@ -400,7 +571,7 @@ export function OffersPage({
                       initialTab: "pricing",
                     })
                   }
-                  className="block max-w-64 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
+                  className="block max-w-52 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
                 >
                   {product.title}
                 </button>
@@ -429,6 +600,7 @@ export function OffersPage({
       {
         title: "货号 / 规格",
         key: "sku",
+        width: 148,
         render: (_, product) => {
           const catLabel =
             categoryLabelMap.get(product.category) ??
@@ -438,7 +610,7 @@ export function OffersPage({
               <div className="text-console font-medium text-ink-primary">
                 {product.skuCode || "标准款"}
               </div>
-              <div className="max-w-44 truncate text-caption text-ink-muted">
+              <div className="max-w-36 truncate text-caption text-ink-muted">
                 {product.specs || catLabel}
               </div>
             </div>
@@ -448,6 +620,7 @@ export function OffersPage({
       {
         title: "阶梯批发价",
         key: "price",
+        width: 132,
         render: (_, product) => (
           <div className="space-y-0.5">
             <strong className="text-console font-semibold text-ink-primary">
@@ -464,6 +637,7 @@ export function OffersPage({
       {
         title: "起批规则",
         key: "moq",
+        width: 112,
         render: (_, product) => (
           <div className="space-y-0.5">
             <div className="text-console font-medium text-ink-primary">
@@ -478,6 +652,7 @@ export function OffersPage({
       {
         title: "可售库存",
         key: "stock",
+        width: 112,
         render: (_, product) => {
           const showStock = hasOfferInventoryAccess(product, {
             canReadInventory,
@@ -508,13 +683,14 @@ export function OffersPage({
       {
         title: "状态",
         key: "status",
+        width: 118,
         render: (_, product) => {
           const displayReason = resolveOfferDisplayReason(product);
           return (
             <div className="space-y-1">
               <ConsoleStatusTag domain="product" code={product.status} />
               {displayReason && (
-                <div className="max-w-44 truncate text-caption text-ink-muted">
+                <div className="max-w-36 truncate text-caption text-ink-muted">
                   {displayReason}
                 </div>
               )}
@@ -526,10 +702,19 @@ export function OffersPage({
         title: "操作",
         key: "actions",
         align: "right",
+        fixed: "right",
+        width: 248,
         render: (_, product) => (
           <Space size={4} wrap>
             <Button
               size="small"
+              title={
+                !canEdit
+                  ? "当前岗位无商品编辑权限，仅支持只读查看"
+                  : !isMerchantActive
+                    ? "当前店铺非营业状态，仅支持只读查看"
+                    : undefined
+              }
               onClick={() =>
                 setOverlay({
                   kind: "editor",
@@ -538,17 +723,23 @@ export function OffersPage({
                 })
               }
             >
-              编辑报价
+              {canEditEffective ? "编辑报价" : "查看报价"}
             </Button>
             <Button
               size="small"
-              disabled={!canAdjustStock}
-              title={canAdjustStock ? undefined : "当前岗位无库存调整权限"}
+              disabled={!canAdjustStockEffective}
+              title={
+                !canAdjustStock
+                  ? "当前岗位无库存调整权限"
+                  : !isMerchantActive
+                    ? inactiveShopReason
+                    : undefined
+              }
               onClick={() => setOverlay({ kind: "stock", product })}
             >
               调库存
             </Button>
-            {canCreate && isMerchantActive && (
+            {canCreateEffective && (
               <Button
                 size="small"
                 onClick={() => openCloneVariant(product)}
@@ -557,20 +748,43 @@ export function OffersPage({
               </Button>
             )}
             {product.status === "PUBLISHED" && (
-              <Button
-                size="small"
-                danger
-                disabled={!canEdit || suspendMutation.isPending}
-                onClick={() => void handleSuspendOne(product)}
+              <Popconfirm
+                title="确认下架该商品？"
+                description="下架后将从商城公开目录移除，后续可重新提审上架。"
+                okText="确认下架"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                disabled={!canEditEffective || suspendMutation.isPending}
+                onConfirm={() => void handleSuspendOne(product)}
               >
-                下架
-              </Button>
+                <Button
+                  size="small"
+                  danger
+                  disabled={!canEditEffective || suspendMutation.isPending}
+                  title={
+                    !canEdit
+                      ? "当前岗位无商品下架权限"
+                      : !isMerchantActive
+                        ? inactiveShopReason
+                        : undefined
+                  }
+                >
+                  下架
+                </Button>
+              </Popconfirm>
             )}
             {(product.status === "REJECTED" ||
               product.status === "SUSPENDED") && (
               <Button
                 size="small"
-                disabled={!canEdit || resubmitMutation.isPending}
+                disabled={!canEditEffective || resubmitMutation.isPending}
+                title={
+                  !canEdit
+                    ? "当前岗位无商品提审权限"
+                    : !isMerchantActive
+                      ? inactiveShopReason
+                      : undefined
+                }
                 onClick={() => void handleResubmitOne(product)}
               >
                 重新提审
@@ -582,12 +796,15 @@ export function OffersPage({
     ],
     [
       canAdjustStock,
-      canCreate,
+      canAdjustStockEffective,
+      canCreateEffective,
       canEdit,
+      canEditEffective,
       canReadInventory,
       categoryLabelMap,
       handleResubmitOne,
       handleSuspendOne,
+      inactiveShopReason,
       inventoryKnownIds,
       isMerchantActive,
       openCloneVariant,
@@ -603,6 +820,10 @@ export function OffersPage({
       filters.categoryFilter !== ALL_CATEGORIES_FILTER ||
       filters.stockFilter !== ALL_STOCK_SOURCES_FILTER,
   );
+  const hasMore = Boolean(catalogQuery.hasNextPage);
+  const countSuffix = hasMore && !catalogQuery.isError ? "+" : "";
+  const totalPages = Math.max(1, Math.ceil(filtered.length / OFFERS_PAGE_SIZE));
+  const currentPage = Math.min(filters.page, totalPages);
 
   const kpiCards: ReadonlyArray<{
     tab: QuoteTab;
@@ -655,20 +876,27 @@ export function OffersPage({
           </Button>
           <Button
             icon={<AppstoreOutlined />}
+            title={
+              !canCreate
+                ? "当前岗位无新增混批规则权限，仅支持只读查看"
+                : !isMerchantActive
+                  ? "当前店铺非营业状态，混批规则仅支持只读查看"
+                  : undefined
+            }
             onClick={() => setOverlay({ kind: "mixed" })}
           >
-            混批规则设置
+            {canCreateEffective ? "混批规则设置" : "混批规则（只读）"}
             {mixedPolicies.length > 0 ? ` (${mixedPolicies.length})` : ""}
           </Button>
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            disabled={!canCreate || !isMerchantActive}
+            disabled={!canCreateEffective}
             title={
               !canCreate
                 ? "当前岗位无发布批发商品权限"
                 : !isMerchantActive
-                  ? "店铺审核通过后即可发布商品"
+                  ? "店铺审核通过并处于营业状态后即可发布商品"
                   : undefined
             }
             onClick={() => setOverlay({ kind: "creating" })}
@@ -677,6 +905,14 @@ export function OffersPage({
           </Button>
         </Space>
       </div>
+
+      {!isMerchantActive && (
+        <Alert
+          type="warning"
+          showIcon
+          title="当前店铺非营业状态，商品发布、改价、调库存、提审与上下架等写操作已锁定，仅支持只读查看。"
+        />
+      )}
 
       <Row gutter={[12, 12]}>
         {kpiCards.map((card) => {
@@ -701,12 +937,39 @@ export function OffersPage({
                     </span>
                   }
                   value={card.value}
+                  suffix={
+                    hasMore && !catalogQuery.isError ? (
+                      <span className="text-base font-semibold">+</span>
+                    ) : undefined
+                  }
                 />
+                {hasMore && !catalogQuery.isError && (
+                  <div className="mt-0.5 text-2xs text-ink-muted">
+                    仅统计已加载
+                  </div>
+                )}
               </Card>
             </Col>
           );
         })}
       </Row>
+
+      {hasMore && !catalogQuery.isError && (
+        <Alert
+          type="info"
+          showIcon
+          title={`当前仅统计已加载的 ${counts.all}+ 款批发商品，仍有更多商品未加载。`}
+          action={
+            <Button
+              size="small"
+              loading={catalogQuery.isFetchingNextPage}
+              onClick={() => void catalogQuery.fetchNextPage()}
+            >
+              点击加载更多
+            </Button>
+          }
+        />
+      )}
 
       <ConsoleTableCard<Product>
         header={
@@ -715,11 +978,23 @@ export function OffersPage({
             onChange={(key) => handleSelectTab(key as QuoteTab)}
             className="-mb-px"
             items={[
-              { key: "all", label: `全部 (${counts.all})` },
-              { key: "published", label: `在售 (${counts.published})` },
-              { key: "suspended", label: `已下架 (${counts.suspended})` },
-              { key: "pending", label: `待审核 (${counts.pending})` },
-              { key: "abnormal", label: `需修改 (${counts.abnormal})` },
+              { key: "all", label: `全部 (${counts.all}${countSuffix})` },
+              {
+                key: "published",
+                label: `在售 (${counts.published}${countSuffix})`,
+              },
+              {
+                key: "suspended",
+                label: `已下架 (${counts.suspended}${countSuffix})`,
+              },
+              {
+                key: "pending",
+                label: `待审核 (${counts.pending}${countSuffix})`,
+              },
+              {
+                key: "abnormal",
+                label: `需修改 (${counts.abnormal}${countSuffix})`,
+              },
             ]}
           />
         }
@@ -727,14 +1002,9 @@ export function OffersPage({
           <>
             <Input.Search
               allowClear
+              maxLength={OFFERS_SEARCH_MAX_LENGTH}
               value={filters.query}
-              onChange={(e) =>
-                setFilters((prev) => ({
-                  ...prev,
-                  query: e.target.value,
-                  page: 1,
-                }))
-              }
+              onChange={(e) => handleQueryChange(e.target.value)}
               placeholder="搜索商品名称 / 货号 / 规格 / 代发厂家"
               aria-label="搜索报价商品"
               className="w-72"
@@ -743,13 +1013,7 @@ export function OffersPage({
               value={filters.categoryFilter}
               aria-label="商品分类"
               className="w-40"
-              onChange={(val) =>
-                setFilters((prev) => ({
-                  ...prev,
-                  categoryFilter: val,
-                  page: 1,
-                }))
-              }
+              onChange={handleCategoryChange}
               options={[
                 {
                   value: ALL_CATEGORIES_FILTER,
@@ -765,13 +1029,7 @@ export function OffersPage({
               value={filters.stockFilter}
               aria-label="库存来源"
               className="w-36"
-              onChange={(val) =>
-                setFilters((prev) => ({
-                  ...prev,
-                  stockFilter: val,
-                  page: 1,
-                }))
-              }
+              onChange={handleStockFilterChange}
               options={[
                 {
                   value: ALL_STOCK_SOURCES_FILTER,
@@ -796,21 +1054,48 @@ export function OffersPage({
                 <Button
                   size="small"
                   type="primary"
-                  disabled={!canEdit}
+                  disabled={!canEditEffective}
+                  title={
+                    !canEdit
+                      ? "当前岗位无批量操作权限"
+                      : !isMerchantActive
+                        ? inactiveShopReason
+                        : undefined
+                  }
                   loading={batchMutation.isPending}
                   onClick={() => void handleBatchAction("resubmit")}
                 >
                   批量重新提审
                 </Button>
-                <Button
-                  size="small"
-                  danger
-                  disabled={!canEdit}
-                  loading={batchMutation.isPending}
-                  onClick={() => void handleBatchAction("suspend")}
+                <Popconfirm
+                  title="确认批量下架所选商品？"
+                  description={
+                    batchSuspendTargets.length > 0
+                      ? `将下架已选中的 ${batchSuspendTargets.length} 款在售商品，下架后将从商城公开目录移除。`
+                      : "所选商品中没有可下架的在售商品。"
+                  }
+                  okText="确认下架"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  disabled={!canEditEffective || batchMutation.isPending}
+                  onConfirm={() => void handleBatchAction("suspend")}
                 >
-                  批量下架
-                </Button>
+                  <Button
+                    size="small"
+                    danger
+                    disabled={!canEditEffective}
+                    title={
+                      !canEdit
+                        ? "当前岗位无批量操作权限"
+                        : !isMerchantActive
+                          ? inactiveShopReason
+                          : undefined
+                    }
+                    loading={batchMutation.isPending}
+                  >
+                    批量下架
+                  </Button>
+                </Popconfirm>
                 <Button
                   size="small"
                   type="text"
@@ -849,17 +1134,19 @@ export function OffersPage({
         }}
         loading={catalogQuery.isPending && propProducts.length === 0}
         pagination={{
-          current: filters.page,
+          current: currentPage,
           pageSize: OFFERS_PAGE_SIZE,
           total: filtered.length,
           showSizeChanger: false,
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) =>
+            hasMore ? `已加载 ${total} 条（还有更多）` : `共 ${total} 条`,
           onChange: (nextPage) =>
             setFilters((prev) => ({ ...prev, page: nextPage })),
         }}
-        hasMore={Boolean(catalogQuery.hasNextPage)}
+        hasMore={hasMore}
         loadingMore={catalogQuery.isFetchingNextPage}
         onLoadMore={() => void catalogQuery.fetchNextPage()}
+        loadedSummary={`当前已加载 ${wholesale.length} 款批发商品（筛选命中 ${filtered.length} 款），点击加载更多以查看全部`}
         loadMoreText="加载更多批发商品"
         emptyTitle="没有匹配的批发商品"
         emptyDescription="可点击右上角「发布批发商品」创建单规格或同款多规格商品，或切换筛选条件"
@@ -879,13 +1166,14 @@ export function OffersPage({
           seed={overlay.seed}
           initialMode={overlay.initialMode}
           defaultMixedGroupId={overlay.defaultMixedGroupId}
-          canCreate={canCreate && isMerchantActive}
+          canCreate={canCreateEffective}
           onOpenMixedSettings={() => setOverlay({ kind: "mixed" })}
           onClose={() => setOverlay(CLOSED_OFFERS_OVERLAY)}
           onBatchItemCreated={() => undefined}
           onCompleted={async (count, usedBatchMode) => {
             const hadSeed = Boolean(overlay.seed);
             setOverlay(CLOSED_OFFERS_OVERLAY);
+            setSelectedRowKeys([]);
             setFilters((prev) => ({ ...prev, tab: "all", page: 1 }));
             await onRefreshProducts?.();
             onNotify(
@@ -906,7 +1194,15 @@ export function OffersPage({
           merchantId={effectiveMerchantId}
           policies={mixedPolicies}
           offerDetails={offerDetails}
-          canCreate={canCreate && isMerchantActive}
+          hasMoreOffers={hasMore}
+          canCreate={canCreateEffective}
+          readOnlyReason={
+            !canCreate
+              ? "当前岗位无新增混批规则权限，仅支持只读查看"
+              : !isMerchantActive
+                ? "当前店铺非营业状态，混批规则仅支持只读查看"
+                : undefined
+          }
           onPolicyCreated={() => {
             onNotify("同店混批规则已创建生效", "success");
           }}
@@ -925,7 +1221,14 @@ export function OffersPage({
         <StockAdjustDrawer
           liveUserId={liveUserId}
           product={overlay.product}
-          canAdjust={canAdjustStock}
+          canAdjust={canAdjustStockEffective}
+          readOnlyReason={
+            !canAdjustStock
+              ? "当前岗位无库存调整权限，仅支持只读查看"
+              : !isMerchantActive
+                ? "当前店铺非营业状态，库存仅支持只读查看"
+                : undefined
+          }
           onClose={() => setOverlay(CLOSED_OFFERS_OVERLAY)}
           onAdjusted={async () => {
             setOverlay(CLOSED_OFFERS_OVERLAY);
@@ -951,8 +1254,15 @@ export function OffersPage({
             categoryLabelMap.get(overlay.product.category) ??
             formatCategory(overlay.product.category)
           }
-          canEdit={canEdit}
-          canClone={canCreate && isMerchantActive}
+          canEdit={canEditEffective}
+          readOnlyReason={
+            !canEdit
+              ? "当前岗位无商品编辑权限，仅支持只读查看"
+              : !isMerchantActive
+                ? "当前店铺非营业状态，商品与报价仅支持只读查看"
+                : undefined
+          }
+          canClone={canCreateEffective}
           onCloneVariant={() => openCloneVariant(overlay.product)}
           onClose={() => setOverlay(CLOSED_OFFERS_OVERLAY)}
           onResubmit={

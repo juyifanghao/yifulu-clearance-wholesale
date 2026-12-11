@@ -2,7 +2,12 @@ import { useState } from "react";
 import { CopyOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Input, Space, Tag } from "antd";
 import { shortCode } from "../../../utils/format";
-import type { BatchSkuRow } from "./offerHelpers";
+import {
+  WHOLESALE_CODE_MAX_LENGTH,
+  WHOLESALE_SPEC_NAME_MAX_LENGTH,
+  WHOLESALE_SPEC_VALUE_MAX_LENGTH,
+  type BatchSkuRow,
+} from "./offerHelpers";
 import type { WholesaleCreateFormState } from "./wholesaleCreateFormReducer";
 import {
   buildBatchRowTierPreview,
@@ -118,7 +123,11 @@ export function WholesaleVariantEditor({
                 <Input
                   size="small"
                   value={newSpecDimInput}
-                  onChange={(e) => setNewSpecDimInput(e.target.value)}
+                  maxLength={WHOLESALE_SPEC_NAME_MAX_LENGTH}
+                  onChange={(e) => {
+                    onError("");
+                    setNewSpecDimInput(e.target.value);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -228,8 +237,10 @@ export function WholesaleVariantEditor({
                       <Input
                         value={row.specValues[dimKey] ?? ""}
                         disabled={locked}
+                        maxLength={WHOLESALE_SPEC_VALUE_MAX_LENGTH}
                         placeholder={`填写${dimKey}`}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          onError("");
                           onChangeRows(
                             patchBatchRow(batchRows, row.rowId, (curr) => ({
                               specValues: {
@@ -237,8 +248,8 @@ export function WholesaleVariantEditor({
                                 [dimKey]: e.target.value,
                               },
                             })),
-                          )
-                        }
+                          );
+                        }}
                       />
                     </div>
                   ))}
@@ -250,14 +261,16 @@ export function WholesaleVariantEditor({
                     <Input
                       value={row.skuCode}
                       disabled={locked}
+                      maxLength={WHOLESALE_CODE_MAX_LENGTH}
                       placeholder="店内唯一货号"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        onError("");
                         onChangeRows(
                           patchBatchRow(batchRows, row.rowId, () => ({
                             skuCode: e.target.value,
                           })),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </div>
 
@@ -272,13 +285,14 @@ export function WholesaleVariantEditor({
                       inputMode="decimal"
                       aria-label={`第${rowIdx + 1}行独立首档价`}
                       placeholder={`默认 ${defaultBasePriceYuan || "—"}`}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        onError("");
                         onChangeRows(
                           patchBatchRow(batchRows, row.rowId, () => ({
                             overrideBasePriceYuan: e.target.value,
                           })),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </div>
 
@@ -291,13 +305,14 @@ export function WholesaleVariantEditor({
                       value={row.stock}
                       disabled={locked}
                       inputMode="numeric"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        onError("");
                         onChangeRows(
                           patchBatchRow(batchRows, row.rowId, () => ({
                             stock: e.target.value,
                           })),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </div>
 
@@ -310,14 +325,16 @@ export function WholesaleVariantEditor({
                         <Input
                           value={row.supplierSkuCode}
                           disabled={locked}
+                          maxLength={WHOLESALE_CODE_MAX_LENGTH}
                           placeholder={defaultSupplierSkuCode || "对应厂家SKU"}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            onError("");
                             onChangeRows(
                               patchBatchRow(batchRows, row.rowId, () => ({
                                 supplierSkuCode: e.target.value,
                               })),
-                            )
-                          }
+                            );
+                          }}
                         />
                       </div>
 
@@ -336,13 +353,14 @@ export function WholesaleVariantEditor({
                               ? `默认 ${defaultSupplierCostYuan.trim()}`
                               : "留空沿用公共底价"
                           }
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            onError("");
                             onChangeRows(
                               patchBatchRow(batchRows, row.rowId, () => ({
                                 overrideSupplierCostYuan: e.target.value,
                               })),
-                            )
-                          }
+                            );
+                          }}
                         />
                       </div>
                     </>
