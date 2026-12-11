@@ -3,6 +3,7 @@ const { calcOrderRefundedCents, calcOrderHeldRefundCents } = require("./orderVie
 
 const INTERNAL_REFUND_ID_RE = /\brefund_(?:as_)?[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/gi;
 const INTERNAL_REFUND_TOKEN_RE = /(?:\s*[:：]\s*)?\brefund_(?:as_)?[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/gi;
+const STRICT_EMAIL_RE = /^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/;
 
 function sanitizeBuyerInvoiceReason(reason) {
   if (reason == null) return "";
@@ -38,7 +39,7 @@ function invoiceStateClass(st) {
   if (
     st === "REJECTED" ||
     st === "RED_FLUSH_REQUIRED" ||
-    st === "RED_FLUSH_PENDING"
+    st === "RED_FLUSH_PENDING_VERIFICATION"
   ) {
     return "tag-red";
   }
@@ -65,7 +66,7 @@ function validateInvoiceHeader(form) {
   } else if (taxId && !/^[0-9A-Za-z]{15,20}$/.test(taxId)) {
     return "纳税人识别号须为 15-20 位数字或字母";
   }
-  if (email && (!email.includes("@") || !email.includes(".") || email.includes(" "))) {
+  if (email && (email.length > 120 || !STRICT_EMAIL_RE.test(email))) {
     return "请填写有效的收票电子邮箱";
   }
   if (form.invoiceType === "SPECIAL") {
@@ -88,7 +89,9 @@ function invoiceFields(x) {
   return {
     amountText: ui.money(x.amountCents),
     stateText: x.redAmountVerificationRequired ? "红冲金额待核" : ui.label("invoiceState", x.state),
-    stateClass: invoiceStateClass(x.state),
+    stateClass: invoiceStateClass(
+      x.redAmountVerificationRequired ? "RED_FLUSH_PENDING_VERIFICATION" : x.state,
+    ),
     invoiceTypeText: ui.label("invoiceType", x.invoiceType),
     buyerKindText: ui.label("buyerKind", x.buyerKind),
     issuedText: ui.timeText(x.issuedAt),

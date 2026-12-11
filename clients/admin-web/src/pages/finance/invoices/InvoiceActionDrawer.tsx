@@ -2,12 +2,31 @@ import { useState, type FormEvent } from "react";
 import { Alert, Button, Drawer, Input, Space } from "antd";
 import { ConsoleEvidenceUpload } from "../../../components/console/ConsoleEvidenceUpload";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
-import { formatMoneyFromCents } from "../../../domain/money";
+import {
+  centsToYuanInput,
+  formatMoneyFromCents,
+  parseYuanToCents,
+} from "../../../domain/money";
 import { useSubmitInvoiceActionMutation } from "../../../queries/financeQueries";
 import type { ApiClientError } from "../../../services/apiBoundary";
 import { formatClientError } from "../../../services/httpClient";
 import type { PlatformInvoiceItem, ToastMessage } from "../../../types";
 import { InvoiceSummaryCards } from "./InvoiceSummaryCards";
+
+export const INVOICE_NO_MAX_LENGTH = 80;
+export const INVOICE_REJECT_REASON_MAX_LENGTH = 500;
+
+const POSITIVE_YUAN_PATTERN = /^\d+(?:\.\d{1,2})?$/;
+
+export function parseRedFlushAmountCents(input: string): number | null {
+  const trimmed = input.trim();
+  if (!POSITIVE_YUAN_PATTERN.test(trimmed)) return null;
+  const cents = parseYuanToCents(trimmed);
+  if (cents === null || !Number.isSafeInteger(cents) || cents <= 0) {
+    return null;
+  }
+  return cents;
+}
 
 export type InvoiceActionMode = "issue" | "reject" | "redFlush" | "detail";
 
@@ -86,6 +105,14 @@ export function InvoiceActionDrawer({
         setModalError("请填写税局开具的电子发票号码");
         return;
       }
+      if (trimmedNo.length > INVOICE_NO_MAX_LENGTH) {
+        setModalError("请填写有效的发票号码（1-80 位字符）");
+        return;
+      }
+      if (item.redFlushInvoiceNo && trimmedNo === item.redFlushInvoiceNo) {
+        setModalError("红字发票号码不能与原蓝字发票号码相同，请核对后重新填写");
+        return;
+      }
       if (!invoicePdfFile) {
         setModalError("请先上传电子发票 PDF 文件（不超过 2MB）");
         return;
@@ -104,6 +131,10 @@ export function InvoiceActionDrawer({
         setModalError("请填写开票驳回原因");
         return;
       }
+      if (trimmedReason.length > INVOICE_REJECT_REASON_MAX_LENGTH) {
+        setModalError("请填写有效的驳回原因（1-500 字）");
+        return;
+      }
       setModalError("");
       submitMutation.submit({
         mode: "reject",
@@ -116,12 +147,16 @@ export function InvoiceActionDrawer({
       setModalError("请填写红字电子发票号码");
       return;
     }
-    const actual = Number(redAmountInput);
-    if (
-      !/^\d+$/.test(redAmountInput) ||
-      !Number.isSafeInteger(actual) ||
-      actual !== item.amountCents
-    ) {
+    if (trimmedNo.length > INVOICE_NO_MAX_LENGTH) {
+      setModalError("请填写有效的红字发票号码（1-80 位字符）");
+      return;
+    }
+    if (item.invoiceNo && trimmedNo === item.invoiceNo) {
+      setModalError("红字发票号码不能与原蓝字发票号码相同，请核对后重新填写");
+      return;
+    }
+    const actualCents = parseRedFlushAmountCents(redAmountInput);
+    if (actualCents === null || actualCents !== item.amountCents) {
       setModalError("请核对红字票面金额，整张原蓝票须已全额红冲");
       return;
     }
@@ -130,7 +165,7 @@ export function InvoiceActionDrawer({
       mode: "redFlush",
       invoiceId: item.id,
       redFlushInvoiceNo: trimmedNo,
-      actualRedAmountCents: actual,
+      actualRedAmountCents: actualCents,
       pdfFile: invoicePdfFile,
     });
   };
@@ -219,8 +254,12 @@ export function InvoiceActionDrawer({
               </span>
               <Input
                 value={invoiceNoInput}
+                maxLength={INVOICE_NO_MAX_LENGTH}
                 readOnly={amountCheckRequired}
-                onChange={(e) => setInvoiceNoInput(e.target.value)}
+                onChange={(e) => {
+                  setModalError("");
+                  setInvoiceNoInput(e.target.value);
+                }}
                 placeholder="请输入税局开具的 20 位电子发票号码"
                 aria-label="电子发票号码"
               />
@@ -229,14 +268,18 @@ export function InvoiceActionDrawer({
             {mode === "redFlush" && (
               <label className="block space-y-1">
                 <span className="text-dense font-medium text-ink-secondary">
-                  实际红冲金额（分，填正数）{" "}
+                  实际红冲金额（元，填正数）{" "}
                   <em className="not-italic text-status-danger">*</em>
                 </span>
                 <Input
-                  inputMode="numeric"
+                  inputMode="decimal"
                   value={redAmountInput}
-                  onChange={(e) => setRedAmountInput(e.target.value)}
-                  aria-label="实际红冲金额（分）"
+                  placeholder={centsToYuanInput(item.amountCents)}
+                  onChange={(e) => {
+                    setModalError("");
+                    setRedAmountInput(e.target.value);
+                  }}
+                  aria-label="实际红冲金额（元）"
                 />
               </label>
             )}
@@ -278,7 +321,10 @@ export function InvoiceActionDrawer({
                     key={preset}
                     size="small"
                     type={invoiceReasonInput === preset ? "primary" : "default"}
-                    onClick={() => setInvoiceReasonInput(preset)}
+                    onClick={() => {
+                      setModalError("");
+                      setInvoiceReasonInput(preset);
+                    }}
                   >
                     {preset}
                   </Button>
@@ -292,8 +338,12 @@ export function InvoiceActionDrawer({
               </span>
               <Input.TextArea
                 rows={3}
+                maxLength={INVOICE_REJECT_REASON_MAX_LENGTH}
                 value={invoiceReasonInput}
-                onChange={(e) => setInvoiceReasonInput(e.target.value)}
+                onChange={(e) => {
+                  setModalError("");
+                  setInvoiceReasonInput(e.target.value);
+                }}
                 placeholder="请说明抬头、税号、专票四要素或订单退款变动原因"
                 aria-label="驳回原因说明"
               />

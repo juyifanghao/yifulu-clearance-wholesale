@@ -4,7 +4,7 @@ import { AddressBookForm } from "./address-book/AddressBookForm";
 import { AddressBookList } from "./address-book/AddressBookList";
 import { validateDeleteAccountConfirmation } from "./address-book/addressBookFormModel";
 import { useBuyerAddressBook } from "./address-book/useBuyerAddressBook";
-import { addressStorageKeyOf } from "./buyerAddressBook";
+import { addressStorageKeyOf, MAX_SAVED_ADDRESSES } from "./buyerAddressBook";
 import { SF_BTN_PRIMARY_SM } from "./StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import type { BuyerOrder } from "./storefrontTypes";
@@ -21,6 +21,7 @@ export function BuyerAddressBookPanel({
   onNotify,
 }: BuyerAddressBookPanelProps) {
   const {
+    savedCount,
     mergedList,
     editor,
     deleteAccount,
@@ -70,9 +71,14 @@ export function BuyerAddressBookPanel({
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-5 py-3.5 shadow-card">
-        <h2 className="m-0 text-base font-bold text-ink-storefront">
-          常用收货地址
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="m-0 text-base font-bold text-ink-storefront">
+            常用收货地址
+          </h2>
+          <span className="rounded-full bg-canvas-storefront px-2.5 py-0.5 text-caption font-medium text-ink-muted tabular-nums">
+            已保存 {savedCount} / {MAX_SAVED_ADDRESSES} 条
+          </span>
+        </div>
         <button
           type="button"
           className={SF_BTN_PRIMARY_SM}

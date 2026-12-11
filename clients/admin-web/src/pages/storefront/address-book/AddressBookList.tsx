@@ -56,31 +56,31 @@ export function AddressBookList({
             item.isDefault ? "border-brand-storefront" : "border-line"
           }`}
         >
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <b className="text-console font-bold text-ink-storefront">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <b className="min-w-0 break-all text-console font-bold text-ink-storefront">
                 {item.receiver}
               </b>
-              <span className="text-dense text-ink-muted tabular-nums">
+              <span className="break-all text-dense text-ink-muted tabular-nums">
                 {item.phone}
               </span>
               {item.isDefault && (
-                <span className="rounded bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white">
+                <span className="shrink-0 rounded bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white">
                   默认收货地址
                 </span>
               )}
               {item.source === "history" && (
-                <span className="rounded bg-canvas-storefront px-1.5 py-0.5 text-2xs font-medium text-ink-muted">
+                <span className="shrink-0 rounded bg-canvas-storefront px-1.5 py-0.5 text-2xs font-medium text-ink-muted">
                   最近订单收货地址
                 </span>
               )}
             </div>
-            <p className="flex items-start gap-1.5 text-dense text-ink-secondary">
+            <p className="flex min-w-0 items-start gap-1.5 text-dense text-ink-secondary">
               <MapPin
                 size={14}
                 className="mt-0.5 shrink-0 text-brand-storefront"
               />
-              <span>{item.address}</span>
+              <span className="min-w-0 break-all">{item.address}</span>
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-2.5">

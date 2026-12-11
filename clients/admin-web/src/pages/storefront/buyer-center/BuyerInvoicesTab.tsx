@@ -9,6 +9,7 @@ import {
 import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
   SF_ALERT_NOTICE,
+  SF_BTN_GHOST_SM,
   SF_BTN_OUTLINE_SM,
   SF_BTN_PRIMARY_SM,
 } from "../StorefrontPrimitives";
@@ -55,6 +56,8 @@ export function BuyerInvoicesTab({
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const [showProfileCreator, setShowProfileCreator] = useState(false);
+  const [editingProfile, setEditingProfile] =
+    useState<InvoiceProfileItem | null>(null);
   const [actionBusyId, setActionBusyId] = useState("");
   const tabMountedRef = useRef(true);
 
@@ -65,6 +68,20 @@ export function BuyerInvoicesTab({
     };
   }, []);
 
+  const handleDownloadInvoicePdf = async (
+    evidenceId: string,
+    filename: string,
+  ) => {
+    try {
+      await storefrontApi.downloadEvidenceFile(evidenceId, filename);
+    } catch (cause) {
+      onNotify(
+        translateStorefrontError(cause, "电子发票下载失败，请稍后重试"),
+        "warning",
+      );
+    }
+  };
+
   const handleDeleteInvoiceProfile = (profileId: string) =>
     actionGateRef.current.runExclusive(
       `deleteProfile:${profileId}`,
@@ -72,6 +89,10 @@ export function BuyerInvoicesTab({
         try {
           await storefrontApi.deleteInvoiceProfile(profileId);
           if (!actionGateRef.current.isCurrent(epoch)) return;
+          if (tabMountedRef.current && editingProfile?.id === profileId) {
+            setEditingProfile(null);
+            setShowProfileCreator(false);
+          }
           onNotify("开票抬头已删除", "info");
           await onReload();
         } catch (cause) {
@@ -98,9 +119,18 @@ export function BuyerInvoicesTab({
         <button
           type="button"
           className={SF_BTN_PRIMARY_SM}
-          onClick={() => setShowProfileCreator((prev) => !prev)}
+          onClick={() => {
+            if (showProfileCreator && !editingProfile) {
+              setShowProfileCreator(false);
+            } else {
+              setEditingProfile(null);
+              setShowProfileCreator(true);
+            }
+          }}
         >
-          {showProfileCreator ? "收起新增表单" : "+ 新增开票抬头"}
+          {showProfileCreator && !editingProfile
+            ? "收起新增表单"
+            : "+ 新增开票抬头"}
         </button>
       </div>
 
@@ -114,9 +144,18 @@ export function BuyerInvoicesTab({
 
       {showProfileCreator && (
         <BuyerInvoiceProfileForm
+          key={editingProfile?.id ?? "new"}
           actionGateRef={actionGateRef}
+          initialProfile={editingProfile}
+          onCancel={() => {
+            setShowProfileCreator(false);
+            setEditingProfile(null);
+          }}
           onSaved={async () => {
-            if (tabMountedRef.current) setShowProfileCreator(false);
+            if (tabMountedRef.current) {
+              setShowProfileCreator(false);
+              setEditingProfile(null);
+            }
             await onReload();
           }}
           onNotify={onNotify}
@@ -148,16 +187,35 @@ export function BuyerInvoicesTab({
                   收票邮箱：{prof.email}
                 </small>
               )}
+              {prof.invoiceType === "SPECIAL" &&
+                (prof.bankName || prof.bankAccount) && (
+                  <small className="block break-all text-caption text-ink-muted">
+                    开户行：{prof.bankName || "—"}
+                    {prof.bankAccount ? ` · 账号：${prof.bankAccount}` : ""}
+                  </small>
+                )}
             </div>
-            <InlinePopconfirm
-              prompt="确认删除抬头？"
-              disabled={actionBusyId === `del_prof_${prof.id}`}
-              triggerClassName="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-caption font-medium text-ink-muted transition-colors hover:bg-status-danger-soft hover:text-status-danger disabled:opacity-40"
-              onConfirm={() => void handleDeleteInvoiceProfile(prof.id)}
-            >
-              <Trash2 size={13} />
-              删除
-            </InlinePopconfirm>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                className={SF_BTN_GHOST_SM}
+                onClick={() => {
+                  setEditingProfile(prof);
+                  setShowProfileCreator(true);
+                }}
+              >
+                编辑
+              </button>
+              <InlinePopconfirm
+                prompt="确认删除抬头？"
+                disabled={actionBusyId === `del_prof_${prof.id}`}
+                triggerClassName="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-caption font-medium text-ink-muted transition-colors hover:bg-status-danger-soft hover:text-status-danger disabled:opacity-40"
+                onConfirm={() => void handleDeleteInvoiceProfile(prof.id)}
+              >
+                <Trash2 size={13} />
+                删除
+              </InlinePopconfirm>
+            </div>
           </div>
         ))}
         {profiles.length === 0 && !profilesError && !showProfileCreator && (
@@ -272,7 +330,7 @@ export function BuyerInvoicesTab({
                           type="button"
                           className={SF_BTN_OUTLINE_SM}
                           onClick={() =>
-                            void storefrontApi.downloadEvidenceFile(
+                            void handleDownloadInvoicePdf(
                               issuedEvidenceId,
                               `电子发票-${inv.invoiceNo || shortDocNo(inv.orderId)}.pdf`,
                             )

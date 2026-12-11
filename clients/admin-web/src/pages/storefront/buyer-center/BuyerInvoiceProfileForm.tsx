@@ -7,28 +7,116 @@ import {
 } from "react";
 import {
   SF_ALERT_ERROR,
+  SF_BTN_GHOST_SM,
   SF_BTN_PRIMARY_SM,
   SF_INPUT,
   SF_SELECT,
 } from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import type { InvoiceProfileItem } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import {
   INITIAL_STANDALONE_INVOICE_DRAFT,
   type StandaloneInvoiceDraft,
 } from "./buyerCenterModels";
 
+export const INVOICE_FIELD_MAX_LENGTH = {
+  title: 120,
+  taxId: 20,
+  email: 120,
+  bankName: 120,
+  bankAccount: 60,
+  registerAddress: 200,
+  registerPhone: 40,
+} as const;
+
+export function applyInvoiceDraftPatch<
+  T extends StandaloneInvoiceDraft,
+  K extends keyof T,
+>(prev: T, field: K, value: T[K]): T {
+  const next = { ...prev, [field]: value };
+  if (field === "invoiceType") {
+    if (value === "SPECIAL") {
+      next.buyerKind = "ENTERPRISE";
+    } else {
+      next.bankName = "";
+      next.bankAccount = "";
+      next.registerAddress = "";
+      next.registerPhone = "";
+      if (next.buyerKind === "PERSONAL") {
+        next.taxId = "";
+      }
+    }
+  } else if (field === "buyerKind") {
+    if (value === "PERSONAL" && next.invoiceType !== "SPECIAL") {
+      next.taxId = "";
+    }
+  }
+  return next;
+}
+
+export function buildSanitizedInvoiceProfilePayload(
+  draft: StandaloneInvoiceDraft,
+  profileId?: string | null,
+) {
+  const isSpecial = draft.invoiceType === "SPECIAL";
+  const buyerKind = isSpecial ? "ENTERPRISE" : draft.buyerKind;
+  const needsTaxId = isSpecial || buyerKind === "ENTERPRISE";
+  return {
+    ...(profileId ? { profileId } : {}),
+    invoiceType: draft.invoiceType,
+    buyerKind,
+    title: draft.title.trim(),
+    taxId: needsTaxId ? draft.taxId.trim() : "",
+    email: draft.email.trim(),
+    bankName: isSpecial ? draft.bankName.trim() : "",
+    bankAccount: isSpecial ? draft.bankAccount.trim() : "",
+    registerAddress: isSpecial ? draft.registerAddress.trim() : "",
+    registerPhone: isSpecial ? draft.registerPhone.trim() : "",
+  };
+}
+
+function draftFromInvoiceProfile(
+  profile?: InvoiceProfileItem | null,
+): StandaloneInvoiceDraft {
+  if (!profile) return INITIAL_STANDALONE_INVOICE_DRAFT;
+  const invoiceType = profile.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL";
+  const buyerKind =
+    invoiceType === "SPECIAL"
+      ? "ENTERPRISE"
+      : profile.buyerKind === "PERSONAL"
+        ? "PERSONAL"
+        : "ENTERPRISE";
+  const needsTaxId = invoiceType === "SPECIAL" || buyerKind === "ENTERPRISE";
+  return {
+    invoiceType,
+    buyerKind,
+    title: profile.title || "",
+    taxId: needsTaxId ? profile.taxId || "" : "",
+    email: profile.email || "",
+    bankName: invoiceType === "SPECIAL" ? profile.bankName || "" : "",
+    bankAccount: invoiceType === "SPECIAL" ? profile.bankAccount || "" : "",
+    registerAddress:
+      invoiceType === "SPECIAL" ? profile.registerAddress || "" : "",
+    registerPhone: invoiceType === "SPECIAL" ? profile.registerPhone || "" : "",
+  };
+}
+
 export function BuyerInvoiceProfileForm({
   actionGateRef,
+  initialProfile = null,
   onSaved,
+  onCancel,
   onNotify,
 }: {
   actionGateRef: MutableRefObject<KeyedActionGate>;
+  initialProfile?: InvoiceProfileItem | null;
   onSaved: () => Promise<void>;
+  onCancel?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
-  const [draft, setDraft] = useState<StandaloneInvoiceDraft>(
-    INITIAL_STANDALONE_INVOICE_DRAFT,
+  const [draft, setDraft] = useState<StandaloneInvoiceDraft>(() =>
+    draftFromInvoiceProfile(initialProfile),
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,12 +129,20 @@ export function BuyerInvoiceProfileForm({
     };
   }, []);
 
+  useEffect(() => {
+    setDraft(draftFromInvoiceProfile(initialProfile));
+    setError("");
+  }, [initialProfile]);
+
   const patchDraft = <K extends keyof StandaloneInvoiceDraft>(
     field: K,
     value: StandaloneInvoiceDraft[K],
   ) => {
-    setDraft((prev) => ({ ...prev, [field]: value }));
+    setError("");
+    setDraft((prev) => applyInvoiceDraftPatch(prev, field, value));
   };
+
+  const isEditing = Boolean(initialProfile?.id);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -55,21 +151,12 @@ export function BuyerInvoiceProfileForm({
       async (epoch) => {
         if (formMountedRef.current) setError("");
         try {
-          await storefrontApi.saveInvoiceProfile({
-            invoiceType: draft.invoiceType,
-            buyerKind:
-              draft.invoiceType === "SPECIAL" ? "ENTERPRISE" : draft.buyerKind,
-            title: draft.title.trim(),
-            taxId: draft.taxId.trim(),
-            email: draft.email.trim(),
-            bankName: draft.bankName.trim(),
-            bankAccount: draft.bankAccount.trim(),
-            registerAddress: draft.registerAddress.trim(),
-            registerPhone: draft.registerPhone.trim(),
-          });
+          await storefrontApi.saveInvoiceProfile(
+            buildSanitizedInvoiceProfilePayload(draft, initialProfile?.id),
+          );
           if (!actionGateRef.current.isCurrent(epoch)) return;
-          onNotify("开票抬头已保存", "success");
-          if (formMountedRef.current) {
+          onNotify(isEditing ? "开票抬头已更新" : "开票抬头已保存", "success");
+          if (formMountedRef.current && !isEditing) {
             setDraft(INITIAL_STANDALONE_INVOICE_DRAFT);
           }
           await onSaved();
@@ -136,6 +223,7 @@ export function BuyerInvoiceProfileForm({
           </span>
           <input
             type="text"
+            maxLength={INVOICE_FIELD_MAX_LENGTH.title}
             value={draft.title}
             onChange={(e) => patchDraft("title", e.target.value)}
             className={SF_INPUT}
@@ -151,6 +239,7 @@ export function BuyerInvoiceProfileForm({
             </span>
             <input
               type="text"
+              maxLength={INVOICE_FIELD_MAX_LENGTH.taxId}
               value={draft.taxId}
               onChange={(e) => patchDraft("taxId", e.target.value)}
               className={SF_INPUT}
@@ -167,6 +256,7 @@ export function BuyerInvoiceProfileForm({
         </span>
         <input
           type="email"
+          maxLength={INVOICE_FIELD_MAX_LENGTH.email}
           value={draft.email}
           onChange={(e) => patchDraft("email", e.target.value)}
           className={SF_INPUT}
@@ -182,6 +272,7 @@ export function BuyerInvoiceProfileForm({
             </span>
             <input
               type="text"
+              maxLength={INVOICE_FIELD_MAX_LENGTH.bankName}
               value={draft.bankName}
               onChange={(e) => patchDraft("bankName", e.target.value)}
               className={SF_INPUT}
@@ -194,6 +285,7 @@ export function BuyerInvoiceProfileForm({
             </span>
             <input
               type="text"
+              maxLength={INVOICE_FIELD_MAX_LENGTH.bankAccount}
               value={draft.bankAccount}
               onChange={(e) => patchDraft("bankAccount", e.target.value)}
               className={SF_INPUT}
@@ -206,6 +298,7 @@ export function BuyerInvoiceProfileForm({
             </span>
             <input
               type="text"
+              maxLength={INVOICE_FIELD_MAX_LENGTH.registerAddress}
               value={draft.registerAddress}
               onChange={(e) => patchDraft("registerAddress", e.target.value)}
               className={SF_INPUT}
@@ -218,6 +311,7 @@ export function BuyerInvoiceProfileForm({
             </span>
             <input
               type="text"
+              maxLength={INVOICE_FIELD_MAX_LENGTH.registerPhone}
               value={draft.registerPhone}
               onChange={(e) => patchDraft("registerPhone", e.target.value)}
               className={SF_INPUT}
@@ -229,9 +323,19 @@ export function BuyerInvoiceProfileForm({
 
       {error && <div className={SF_ALERT_ERROR}>{error}</div>}
 
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {onCancel && (
+          <button
+            type="button"
+            className={SF_BTN_GHOST_SM}
+            disabled={busy}
+            onClick={onCancel}
+          >
+            取消
+          </button>
+        )}
         <button type="submit" className={SF_BTN_PRIMARY_SM} disabled={busy}>
-          {busy ? "正在保存…" : "保存开票抬头"}
+          {busy ? "正在保存…" : isEditing ? "保存修改" : "保存开票抬头"}
         </button>
       </div>
     </form>

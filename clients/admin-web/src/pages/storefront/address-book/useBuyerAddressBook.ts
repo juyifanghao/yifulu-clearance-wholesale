@@ -3,9 +3,9 @@ import type { BuyerOrder, SavedBuyerAddress } from "../storefrontTypes";
 import {
   deleteUserAddress,
   mergeOrdersIntoAddresses,
-  persistUserAddress,
   readUserAddressBook,
   setDefaultUserAddress,
+  tryPersistUserAddress,
 } from "../buyerAddressBook";
 import {
   addressBookReducer,
@@ -65,7 +65,7 @@ export function useBuyerAddressBook({
       return;
     }
     const { editingId, makeDefault } = state.editor;
-    const next = persistUserAddress(
+    const result = tryPersistUserAddress(
       userId,
       {
         id: editingId || undefined,
@@ -76,13 +76,21 @@ export function useBuyerAddressBook({
       },
       state.savedList,
     );
-    dispatch({ type: "SET_SAVED_LIST", savedList: next, closeEditor: true });
+    if (!result.ok) {
+      dispatch({ type: "SET_FORM_ERROR", error: result.error });
+      return;
+    }
+    dispatch({
+      type: "SET_SAVED_LIST",
+      savedList: result.list,
+      closeEditor: true,
+    });
     onNotify(editingId ? "常用收货地址已更新" : "常用收货地址已保存", "success");
   };
 
   const handleSetDefault = (item: SavedBuyerAddress) => {
     if (item.source === "history") {
-      const next = persistUserAddress(
+      const result = tryPersistUserAddress(
         userId,
         {
           receiver: item.receiver,
@@ -92,7 +100,11 @@ export function useBuyerAddressBook({
         },
         state.savedList,
       );
-      dispatch({ type: "SET_SAVED_LIST", savedList: next });
+      if (!result.ok) {
+        onNotify(result.error, "warning");
+        return;
+      }
+      dispatch({ type: "SET_SAVED_LIST", savedList: result.list });
       onNotify("已保存为默认收货地址", "success");
       return;
     }
@@ -121,6 +133,7 @@ export function useBuyerAddressBook({
     dispatch({ type: "DELETE_ACCOUNT_FAILED", error });
 
   return {
+    savedCount: state.savedList.length,
     mergedList,
     editor: state.editor,
     deleteAccount: state.deleteAccount,

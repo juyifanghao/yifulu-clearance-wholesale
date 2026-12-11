@@ -6,9 +6,12 @@ import {
   SF_INPUT,
   StorefrontCheckbox,
 } from "../StorefrontPrimitives";
-import type {
-  AddressEditorState,
-  AddressEditorTextField,
+import {
+  ADDRESS_DETAIL_MAX_LENGTH,
+  ADDRESS_PHONE_MAX_LENGTH,
+  ADDRESS_RECEIVER_MAX_LENGTH,
+  type AddressEditorState,
+  type AddressEditorTextField,
 } from "./addressBookFormModel";
 
 export interface AddressBookFormProps {
@@ -38,6 +41,7 @@ export function AddressBookForm({
           </span>
           <input
             type="text"
+            maxLength={ADDRESS_RECEIVER_MAX_LENGTH}
             value={editor.receiver}
             onChange={(e) => onFieldChange("receiver", e.target.value)}
             className={SF_INPUT}
@@ -51,6 +55,7 @@ export function AddressBookForm({
           </span>
           <input
             type="tel"
+            maxLength={ADDRESS_PHONE_MAX_LENGTH}
             value={editor.phone}
             onChange={(e) => onFieldChange("phone", e.target.value)}
             className={SF_INPUT}
@@ -66,6 +71,7 @@ export function AddressBookForm({
         </span>
         <input
           type="text"
+          maxLength={ADDRESS_DETAIL_MAX_LENGTH}
           value={editor.address}
           onChange={(e) => onFieldChange("address", e.target.value)}
           className={SF_INPUT}

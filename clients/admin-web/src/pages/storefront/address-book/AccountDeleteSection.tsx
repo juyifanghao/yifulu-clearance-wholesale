@@ -33,7 +33,11 @@ export function AccountDeleteSection({
             无未完结订单、处理中售后退款、待处理发票及在营店铺/代发绑定时可自助永久注销账号；历史已完结订单依法脱敏留存备查。
           </p>
         </div>
-        <button type="button" className={SF_BTN_OUTLINE_SM} onClick={onToggle}>
+        <button
+          type="button"
+          className={`${SF_BTN_OUTLINE_SM} whitespace-nowrap shrink-0`}
+          onClick={onToggle}
+        >
           {state.open ? "收起注销面板" : "申请注销账号"}
         </button>
       </div>
