@@ -134,10 +134,24 @@ public class AppointmentCases {
                     var old = tx.getForUpdate(Appointment.class, command.appointmentId());
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                    var appointment = old.respond(command.accept(), command.reply());
                     if (command.accept()) {
                         require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                        ClearanceLot lot = tx.get(ClearanceLot.class, old.lotId());
+                        lot.purchasable();
+                        merchant.sell(lot.category());
+                        runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
+                        runtime.validation().requireActiveDropshipSupplier(
+                                tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+                        InventoryItem stock = tx.get(InventoryItem.class, lot.stockId());
+                        require(stock.available() > 0,
+                                lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL && stock.sold() > 0
+                                        ? (ErrorCode) CatalogErrorCode.LOT_ALREADY_SOLD
+                                        : InventoryErrorCode.OUT_OF_STOCK);
+                        require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                        require(old.requestedAt() != null && runtime.now().isBefore(old.requestedAt()),
+                                OperationsErrorCode.INVALID_APPOINTMENT_TIME);
                     }
-                    var appointment = old.respond(command.accept(), command.reply());
                     tx.save(appointment, old.version());
                     eventJournal.emit(tx, merchantOperator, OutboxEventType.VIEWING_APPOINTMENT_REPLIED, appointment);
                     return appointment;

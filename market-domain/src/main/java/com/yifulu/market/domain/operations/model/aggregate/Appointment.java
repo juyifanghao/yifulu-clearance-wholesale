@@ -4,6 +4,7 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import static com.yifulu.market.types.BusinessException.require;
 
 import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
+import com.yifulu.market.domain.operations.model.valobj.AppointmentValidity;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.Checks;
@@ -41,5 +42,26 @@ public record Appointment(
         require(stateEnum().isCancellable(), OperationsErrorCode.INVALID_APPOINTMENT_STATE);
         return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message,
                 AppointmentState.CANCELLED.name(), reply);
+    }
+
+    public AppointmentValidity validity(
+            boolean lotExists, Instant lotExpiresAt, boolean listingPublished, int availableStock, Instant now) {
+        Checks.notNull(now, "NOW");
+        if (!stateEnum().isRequested()) {
+            return new AppointmentValidity(state, false, null, false);
+        }
+        if (requestedAt != null && !now.isBefore(requestedAt)) {
+            return new AppointmentValidity("EXPIRED", true, "EXPIRED", false);
+        }
+        if (lotExists && lotExpiresAt != null && !now.isBefore(lotExpiresAt)) {
+            return new AppointmentValidity("EXPIRED", true, "LOT_EXPIRED", false);
+        }
+        if (!lotExists || !listingPublished) {
+            return new AppointmentValidity("INVALIDATED", false, "LOT_UNAVAILABLE", false);
+        }
+        if (availableStock <= 0) {
+            return new AppointmentValidity("INVALIDATED", false, "OUT_OF_STOCK", false);
+        }
+        return new AppointmentValidity(state, false, null, true);
     }
 }

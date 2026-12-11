@@ -475,7 +475,7 @@ class ReadViewIdentityContractTest {
             case "payments", "vouchers", "refunds", "invoices" ->
                 Set.of("platform.payment.verify", "platform.reconciliation.read").contains(perm);
             case "reconciliation" -> "platform.reconciliation.read".equals(perm);
-            case "aftersales" -> "platform.aftersales.decide".equals(perm);
+            case "aftersales" -> Set.of("platform.aftersales.decide", "platform.payment.verify").contains(perm);
             case "orders" ->
                 Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify").contains(perm);
             case "shipments" -> Set.of("platform.order.read", "platform.aftersales.decide").contains(perm);
@@ -500,7 +500,9 @@ class ReadViewIdentityContractTest {
             case "listings" -> Set.of("merchant.clearance.create", "merchant.clearance.edit",
                     "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read").contains(perm);
             case "inventory" -> Set.of("merchant.inventory.read", "merchant.inventory.adjust").contains(perm);
-            case "quotes", "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply").contains(perm);
+            case "quotes" -> Set.of("merchant.quote.read", "merchant.quote.reply").contains(perm);
+            case "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply", "merchant.clearance.edit")
+                    .contains(perm);
             case "roles", "roleBindings" -> "merchant.staff.manage".equals(perm);
             case "storefronts" -> Set.of("merchant.shop.edit", "merchant.staff.manage").contains(perm);
             case "pickupPoints" -> Set.of("merchant.shop.edit", "merchant.order.read", "merchant.order.ship",

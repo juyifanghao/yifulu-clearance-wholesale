@@ -101,20 +101,23 @@ class W310bListingAndCartCharacterizationTest {
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ListingReviewRequestDTO(lot.id(), lot.version(), true, "上架"));
             var publishedLot = f.get(ClearanceLot.class, lot.id());
-            BusinessException publishedEx = assertThrows(BusinessException.class,
+            // 校验失败时，线上 PUBLISHED 状态绝对不被误下架
+            BusinessException invalidTitleEx = assertThrows(BusinessException.class,
                     () -> f.listings.reviseClearance(SELLER, f.key(), new ClearanceRevise(
-                            lot.id(), publishedLot.version(), "直接改标题", 4800L, false, disclosure,
+                            lot.id(), publishedLot.version(), "超".repeat(161), 4800L, false, disclosure,
                             Set.of(DeliveryMethod.SHIP), 200L, f.time.instant().plusSeconds(86400))));
-            assertSame(CommonErrorCode.SUSPEND_BEFORE_REVISION, publishedEx.errorCode().orElseThrow());
+            assertEquals("INVALID_TITLE", invalidTitleEx.code());
+            var stillPublished = f.get(ClearanceLot.class, lot.id());
+            assertSame(ListingState.PUBLISHED, stillPublished.stateEnum());
+            assertEquals(publishedLot.version(), stillPublished.version());
 
-            f.listings.suspendListing(SELLER, f.key(), new ListingSuspendRequestDTO(lot.id(), "下架改价"));
-            var suspendedLot = f.get(ClearanceLot.class, lot.id());
+            // 校验通过时，允许从 PUBLISHED 状态原子自动下架并直接修订切回待审核态
             var supplier = f.suppliers.create(SELLER, f.key(),
                     new SupplierCreateRequestDTO(f.merchant.id(), "代发工厂A", "张工", "13900001111", "清仓代发"));
 
-            // 切到 SUPPLIER_DROPSHIP 并绑定供应商/SKU/成本
+            // 切到 SUPPLIER_DROPSHIP 并绑定供应商/SKU/成本（直接从 PUBLISHED 原子修订）
             ClearanceLot dropshipLot = f.listings.reviseClearance(SELLER, f.key(), new ClearanceRevise(
-                    lot.id(), suspendedLot.version(), "清仓代发版", 4800L, true, disclosure,
+                    lot.id(), stillPublished.version(), "清仓代发版", 4800L, true, disclosure,
                     Set.of(DeliveryMethod.SHIP), 200L, f.time.instant().plusSeconds(86400),
                     FulfillmentMode.SUPPLIER_DROPSHIP, supplier.id(), "SUP-SKU-1", 3200L));
             assertSame(FulfillmentMode.SUPPLIER_DROPSHIP, dropshipLot.fulfillmentMode());

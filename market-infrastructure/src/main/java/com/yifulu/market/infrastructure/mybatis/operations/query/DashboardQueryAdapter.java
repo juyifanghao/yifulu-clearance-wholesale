@@ -133,7 +133,9 @@ public final class DashboardQueryAdapter {
                         row.totalCount());
             }
         }
-        Long lowStockItems = merchantId == null ? null : mapper.countMerchantLowStockItems(merchantId);
+        Long lowStockItems = merchantId == null
+                ? null
+                : mapper.countMerchantLowStockItems(merchantId, activeAtUtc);
         return Optional.of(new CatalogDashboardSummary(
                 pendingClearance,
                 publishedClearance,
@@ -150,6 +152,16 @@ public final class DashboardQueryAdapter {
         }
         long count = session.getMapper(DashboardQueryMapper.class)
                 .countActionablePendingQuotes(merchantId, CatalogQueryAdapter.toUtcDateTime(activeAt));
+        return Optional.of(count);
+    }
+
+    public Optional<Long> countActionablePendingAppointments(
+            SqlSession session, String merchantId, Instant activeAt) {
+        if (merchantId == null || merchantId.isBlank()) {
+            return Optional.empty();
+        }
+        long count = session.getMapper(DashboardQueryMapper.class)
+                .countActionablePendingAppointments(merchantId, CatalogQueryAdapter.toUtcDateTime(activeAt));
         return Optional.of(count);
     }
 

@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.operations;
 
 import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.identity.ReadAccessPolicy;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import static com.yifulu.market.types.BusinessException.require;
@@ -12,9 +13,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
-import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
-import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -60,13 +59,14 @@ public class DashboardQueryService {
     private static final Set<String> MERCHANT_INVENTORY_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_INVENTORY_READ,
             PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
+    private static final Set<String> MERCHANT_ORDER_SHIP_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_SHIP,
+            PermissionCatalog.MERCHANT_PICKUP_VERIFY);
     private static final Set<String> MERCHANT_QUOTE_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_QUOTE_READ,
             PermissionCatalog.MERCHANT_QUOTE_REPLY);
-    private static final Set<String> MERCHANT_AFTERSALES_PERMISSIONS = Set.of(
-            PermissionCatalog.MERCHANT_AFTERSALES_READ,
-            PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
-            PermissionCatalog.MERCHANT_REFUND_REQUEST);
+    private static final Set<String> MERCHANT_APPOINTMENT_PERMISSIONS = ReadAccessPolicy.MERCHANT_APPOINTMENT_READ_PERMISSIONS;
+    private static final Set<String> MERCHANT_AFTERSALES_PERMISSIONS = ReadAccessPolicy.MERCHANT_AFTERSALES_READ_PERMISSIONS;
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
@@ -168,7 +168,7 @@ public class DashboardQueryService {
         boolean verify = context.hasPermission(PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
         boolean orderReader = context.hasPermission(
                 platform ? PermissionCatalog.PLATFORM_ORDER_READ : PermissionCatalog.MERCHANT_ORDER_READ);
-        boolean merchantShip = context.hasPermission(PermissionCatalog.MERCHANT_ORDER_SHIP);
+        boolean merchantShip = context.hasAnyPermission(MERCHANT_ORDER_SHIP_PERMISSIONS);
         return new TradePermissions(finance, verify, orderReader, merchantShip);
     }
 
@@ -366,18 +366,25 @@ public class DashboardQueryService {
     }
 
     private static void populateMerchantQuoteAndAppointmentMetrics(DashboardContext context) {
-        if (!context.hasAnyPermission(MERCHANT_QUOTE_PERMISSIONS)) {
+        boolean quoteAccess = context.hasAnyPermission(MERCHANT_QUOTE_PERMISSIONS);
+        boolean appointmentAccess = context.hasAnyPermission(MERCHANT_APPOINTMENT_PERMISSIONS);
+        if (!quoteAccess && !appointmentAccess) {
             return;
         }
         var tx = context.tx();
-        long pendingQuotes = tx.countActionablePendingQuotes(context.merchantId(), context.now())
-                .orElseThrow(() -> new IllegalStateException(
-                        "ReadRepository.countActionablePendingQuotes projection is unavailable"));
         var result = context.result();
-        result.put("pendingQuotes", pendingQuotes);
-        result.put(
-                "pendingAppointments",
-                stateCount(tx.countByState(Appointment.class, context.merchantId()), AppointmentState.REQUESTED));
+        if (quoteAccess) {
+            long pendingQuotes = tx.countActionablePendingQuotes(context.merchantId(), context.now())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "ReadRepository.countActionablePendingQuotes projection is unavailable"));
+            result.put("pendingQuotes", pendingQuotes);
+        }
+        if (appointmentAccess) {
+            long pendingAppointments = tx.countActionablePendingAppointments(context.merchantId(), context.now())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "ReadRepository.countActionablePendingAppointments projection is unavailable"));
+            result.put("pendingAppointments", pendingAppointments);
+        }
     }
 
     private static void populateMerchantAfterSalesMetrics(DashboardContext context) {

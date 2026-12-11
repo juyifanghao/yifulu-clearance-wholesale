@@ -137,6 +137,11 @@ public class DefaultActorAuthorization implements ActorAuthorization {
     }
 
     @Override
+    public final boolean isMerchantMemberUser(ReadRepository tx, String userId, String id) {
+        return access.isMerchantMemberUser(tx, userId, id);
+    }
+
+    @Override
     public final long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
         return access.permissionRevision(tx, scopeType, scopeId);
     }

@@ -274,6 +274,13 @@ public interface ReadRepository {
     }
 
     /**
+     * 商家经营看板：统计当前仍可接待的待处理清仓看货预约单数（排除已过预约时间、批次不可售/已过期或无库存的失效预约）。
+     */
+    default Optional<Long> countActionablePendingAppointments(String merchantId, Instant activeAt) {
+        return Optional.empty();
+    }
+
+    /**
      * P1-5：按订单状态与过期时间索引直查已到期交易订单主键（严格 {@code expires_at < now}，命中 {@code ix_trade_order_state_expires}）。
      */
     default List<String> findDueTradeOrderIds(String state, Instant now, int limit) {

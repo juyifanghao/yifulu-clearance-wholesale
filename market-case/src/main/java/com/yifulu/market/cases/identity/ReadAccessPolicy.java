@@ -48,6 +48,33 @@ public class ReadAccessPolicy {
     private static final Set<String> NON_MERCHANT_RESOURCE_KINDS = Set.of(
             "vouchers", "reconciliation", "inbox", "audit");
 
+    /** 单一真源：商家售后只读权限集合（供 ReadAccessPolicy、EvidenceCases、DashboardQueryService 共享，防漂移）。 */
+    public static final Set<String> MERCHANT_AFTERSALES_READ_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_AFTERSALES_READ,
+            PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+            PermissionCatalog.MERCHANT_REFUND_REQUEST);
+
+    /** 单一真源：平台售后只读权限集合（含纯财务退款发起权限，保持 读权限集合 ⊇ 写命令权限集合）。 */
+    public static final Set<String> PLATFORM_AFTERSALES_READ_PERMISSIONS = Set.of(
+            PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+            PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+
+    /** 单一真源：商家看货预约读权限集合（含清仓编辑权限，与 AppointmentCases 写命令对齐）。 */
+    public static final Set<String> MERCHANT_APPOINTMENT_READ_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_QUOTE_READ,
+            PermissionCatalog.MERCHANT_QUOTE_REPLY,
+            PermissionCatalog.MERCHANT_CLEARANCE_EDIT);
+
+    /** 单一真源：同商家商品图片凭证只读预览权限集合（店主天然拥有全部商家权限）。 */
+    public static final Set<String> MERCHANT_PRODUCT_EVIDENCE_READ_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_CLEARANCE_CREATE,
+            PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+            PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+            PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
+            PermissionCatalog.MERCHANT_INVENTORY_READ,
+            PermissionCatalog.MERCHANT_INVENTORY_ADJUST,
+            PermissionCatalog.MERCHANT_SHOP_EDIT);
+
     /** Single source of truth for view -> platform list / platform resource / merchant permissions. */
     private static final Map<String, ReadRule> MATRIX = buildMatrix();
 
@@ -96,21 +123,17 @@ public class ReadAccessPolicy {
                         Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP)));
         rules.put("payments",
                 both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
-                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
-                                PermissionCatalog.MERCHANT_REFUND_REQUEST)));
+                        MERCHANT_AFTERSALES_READ_PERMISSIONS));
         rules.put("vouchers", platformOnly(
                 Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
         rules.put("refunds",
                 both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
-                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
-                                PermissionCatalog.MERCHANT_REFUND_REQUEST)));
+                        MERCHANT_AFTERSALES_READ_PERMISSIONS));
         rules.put("invoices",
                 both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
                         Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
         rules.put("reconciliation", platformOnly(Set.of(PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
-        rules.put("aftersales", both(Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE),
-                Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
-                        PermissionCatalog.MERCHANT_REFUND_REQUEST)));
+        rules.put("aftersales", both(PLATFORM_AFTERSALES_READ_PERMISSIONS, MERCHANT_AFTERSALES_READ_PERMISSIONS));
         rules.put("orders", both(
                 Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
                         PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
@@ -136,8 +159,7 @@ public class ReadAccessPolicy {
                 Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST)));
         rules.put("quotes",
                 merchantOnly(Set.of(PermissionCatalog.MERCHANT_QUOTE_READ, PermissionCatalog.MERCHANT_QUOTE_REPLY)));
-        rules.put("appointments",
-                merchantOnly(Set.of(PermissionCatalog.MERCHANT_QUOTE_READ, PermissionCatalog.MERCHANT_QUOTE_REPLY)));
+        rules.put("appointments", merchantOnly(MERCHANT_APPOINTMENT_READ_PERMISSIONS));
         // roles: platform resource permission depends on the target's merchant scope; hook handles it
         rules.put("roles", new ReadRule(Set.of(PermissionCatalog.PLATFORM_ROLE_MANAGE), Set.of(),
                 Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE)));

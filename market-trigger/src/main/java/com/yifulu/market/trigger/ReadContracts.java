@@ -213,7 +213,7 @@ public final class ReadContracts {
             .add(INTEGER, "version contentVersion").add(TIME.nullable(), "publishedAt")
             .add(LISTING_DETAIL.nullable(), "_detail")
             .add(INVENTORY_ITEM.nullable(), "_inventory")
-            .add(FLAG, "_merchantActive _expired").build();
+            .add(FLAG, "_merchantActive _expired _hasReserved _soldTakeAll").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
                     "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
@@ -251,6 +251,12 @@ public final class ReadContracts {
             .add(TEXT.nullable(), "_ownerLogin _ownerStatus")
             .add(INTEGER, "version")
             .add(FLAG, "enabled").build();
+    private static final ResponseShape ENRICHED_APPOINTMENT = fields()
+            .add(TEXT, "id ownerId merchantId lotId message state _lotTitle _effectiveState")
+            .add(TEXT.nullable(), "reply _invalidReason")
+            .add(INTEGER, "version")
+            .add(TIME, "requestedAt")
+            .add(FLAG, "_expired _actionable").build();
 
     private static ResponseShape enrichedQuote(boolean buyer) {
         return fields()
@@ -312,6 +318,7 @@ public final class ReadContracts {
             case LISTINGS -> ENRICHED_LISTING;
             case MERCHANTS -> ENRICHED_MERCHANT;
             case QUOTES -> enrichedQuote(buyer);
+            case APPOINTMENTS -> ENRICHED_APPOINTMENT;
             case AFTER_SALES -> enrichedAfterSales(buyer);
             case PAYMENTS -> buyer ? PAYMENT_ORDER : ENRICHED_PAYMENT;
             case VOUCHERS -> buyer ? PAYMENT_VOUCHER : ENRICHED_VOUCHER;

@@ -52,6 +52,20 @@ public interface ActorAuthorization {
 
     boolean isMerchantMember(ReadRepository tx, Actor actor, String id);
 
+    default boolean isMerchantMemberUser(ReadRepository tx, String userId, String id) {
+        if (userId == null || userId.isBlank() || id == null || id.isBlank()) {
+            return false;
+        }
+        var merchant = tx.find(Merchant.class, id).orElse(null);
+        if (merchant == null) {
+            return false;
+        }
+        if (merchant.ownerId().equals(userId)) {
+            return true;
+        }
+        return tx.find(UserAccount.class, userId).isPresent() && !merchantRolesForUser(tx, userId, id).isEmpty();
+    }
+
     long permissionRevision(ReadRepository tx, String scopeType, String scopeId);
 
     AccessContext accessContext(ReadRepository tx, Actor actor);

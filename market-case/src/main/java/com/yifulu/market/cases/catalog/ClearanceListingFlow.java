@@ -100,13 +100,12 @@ final class ClearanceListingFlow {
                     runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                 },
                 tx -> {
-                    // 1. 按库存 -> 清仓批次顺序加锁，校验版本、未上架、无预占且整批未售出
+                    // 1. 按库存 -> 清仓批次顺序加锁，先完成全量版本、锁定、有效期、图片、履约与字段校验（失败时线上在售状态绝对不变）
                     runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
                     var lotPeek = tx.get(ClearanceLot.class, command.lotId());
                     var stock = tx.getForUpdate(InventoryItem.class, lotPeek.stockId());
                     var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
                     validateClearanceRevision(tx, actor, stock, old, command);
-                    // 2. 解析履约归属与代发供应商，落库新版批次并直接切回待审核态
                     var fulfillment = ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
                             tx,
                             old.merchantId(),
@@ -130,6 +129,11 @@ final class ClearanceListingFlow {
                             fulfillment.supplierId(),
                             fulfillment.supplierSkuCode(),
                             fulfillment.supplierCostCents());
+                    // 2. 全部校验通过后，在同事务内原子自动下架（若原为在售）并落盘新版待审核批次
+                    if (old.isPublished()) {
+                        var suspended = old.suspend("修订披露自动下架");
+                        eventJournal.emit(tx, actor, OutboxEventType.LISTING_SUSPENDED, suspended.toListing());
+                    }
                     tx.save(next, old.version());
                     eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_REVISED, next);
                     return next;
@@ -146,7 +150,7 @@ final class ClearanceListingFlow {
         require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
         require(runtime.now().isBefore(command.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
         require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
-        validation.productImages(tx, actor, command.disclosure().images());
+        validation.productImages(tx, actor, command.merchantId(), command.disclosure().images());
         ListingLifecycleCases.validateSupplier(
                 tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
     }
@@ -162,12 +166,12 @@ final class ClearanceListingFlow {
         merchant.sell(old.category());
         runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         runtime.validation().requireCategory(tx, old.category(), MarketScene.CLEARANCE.name());
-        require(!old.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
         require(stock.reserved() == 0, CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
         require(!old.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
         require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
         require(command.expiresAt().isAfter(runtime.now()), CatalogErrorCode.LISTING_EXPIRED);
         require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
-        runtime.validation().productImages(tx, actor, command.disclosure().images());
+        runtime.validation().productImages(
+                tx, actor, old.merchantId(), command.disclosure().images(), old.disclosure().images());
     }
 }

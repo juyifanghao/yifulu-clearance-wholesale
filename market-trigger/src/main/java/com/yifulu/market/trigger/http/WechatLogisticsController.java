@@ -134,7 +134,9 @@ public class WechatLogisticsController {
             Actor actor,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody AbnormalRefundResolutionRequestDTO payload) {
-        requireWechatConfigured();
+        if (wechat == null) {
+            throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        }
         var result = wechat.resolveAbnormalRefund(
                 actor,
                 idempotencyKey,
