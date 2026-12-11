@@ -381,8 +381,17 @@ export function MerchantWorkspaceContent({
       <InquiriesPage
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
+        merchantState={currentMerchant?.state}
         access={access}
         merchantName={identity.merchantName}
+        onOpenOrder={
+          canReadOrders
+            ? (orderId) => {
+                handleQuickSearchSelect("orders", orderId);
+                onNavigate("orders");
+              }
+            : undefined
+        }
         onNotify={onNotify}
       />
     );

@@ -5,7 +5,7 @@ import type {
 import type { ProductStatus, Quote } from "../types";
 import { shortCode } from "../utils/format";
 import { formatShanghaiDateTime } from "./dateTime";
-import { centsToYuan } from "./money";
+import { centsToYuan, centsToYuanInput, parseYuanToCents } from "./money";
 
 export type QuoteEffectiveState =
   | "REQUESTED"
@@ -130,7 +130,7 @@ function buildQuoteValidity(
   if (effectiveState === "CONSUMED") {
     buyerBadgeLabel = "已生成订单";
     buyerTone = "green";
-    merchantStatus = "已接受";
+    merchantStatus = "已下单成交";
   } else if (effectiveState === "WITHDRAWN") {
     buyerBadgeLabel = "已撤回";
     buyerTone = "muted";
@@ -160,7 +160,7 @@ function buildQuoteValidity(
   } else if (effectiveState === "ACCEPTED") {
     buyerBadgeLabel = "已确认待下单";
     buyerTone = "blue";
-    merchantStatus = "已接受";
+    merchantStatus = "已接受 · 待下单";
   } else if (effectiveState === "REQUESTED") {
     buyerBadgeLabel = "待商家报价";
     buyerTone = "blue";
@@ -404,6 +404,8 @@ export function formatQuoteSummary(
     product: enrichedTitle || (resolvedLot?.title ?? "清仓商品批次"),
     quantity,
     target: quantity > 0 ? centsToYuan(raw.goodsTotalCents) / quantity : 0,
+    goodsTotalCents:
+      typeof raw.goodsTotalCents === "number" ? raw.goodsTotalCents : undefined,
     status: validity.merchantStatus,
     expires: expiresAtIso ? formatShanghaiDateTime(expiresAtIso) : "—",
     expiresAtIso,
@@ -416,6 +418,7 @@ export function formatQuoteSummary(
     currentLotVersion,
     lotExpiresAtIso,
     lotId: raw.lotId ?? "",
+    orderId: raw.orderId?.trim() || null,
     merchantId: raw.merchantId ?? "",
     version: raw.version ?? 0,
     saleMode: raw.saleMode ?? "",
@@ -427,5 +430,58 @@ export function formatQuoteSummary(
       "仓配直发 / 门店自提",
     createdAt: formatShanghaiDateTime(raw.createdAt ?? "") || "近期提交",
     expectedDelivery: "报价确认后安排交接",
+  };
+}
+
+const QUOTE_UNIT_PRICE_TWO_DECIMALS_RE = /^\d+(?:\.\d{1,2})?$/;
+
+export type QuoteUnitPriceValidationResult =
+  | {
+      ok: true;
+      unitPriceCents: number;
+      goodsCents: number;
+      normalizedUnitPrice: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export function validateQuoteUnitPrice(
+  rawInput: string | number | null | undefined,
+  quantity: number,
+): QuoteUnitPriceValidationResult {
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    return { ok: false, error: "询价数量无效" };
+  }
+  const text = String(rawInput ?? "").trim();
+  if (!text || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+    return { ok: false, error: "请填写有效的含税单价" };
+  }
+  const numeric = Number(text);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return { ok: false, error: "请填写有效的含税单价" };
+  }
+  if (numeric < 0.01) {
+    return { ok: false, error: "含税单价不能低于 ¥0.01" };
+  }
+  const unsigned = text.replace(/^\+/, "");
+  const normalizedText = unsigned.startsWith(".") ? `0${unsigned}` : unsigned;
+  if (!QUOTE_UNIT_PRICE_TWO_DECIMALS_RE.test(normalizedText)) {
+    return { ok: false, error: "含税单价最多支持 2 位小数" };
+  }
+  const unitPriceCents = parseYuanToCents(normalizedText);
+  if (unitPriceCents === null || unitPriceCents < 1) {
+    return { ok: false, error: "含税单价不能低于 ¥0.01" };
+  }
+  const goodsCents = unitPriceCents * quantity;
+  if (!Number.isSafeInteger(goodsCents) || goodsCents < quantity) {
+    return { ok: false, error: "报价金额超出有效范围，请核对单价" };
+  }
+  return {
+    ok: true,
+    unitPriceCents,
+    goodsCents,
+    normalizedUnitPrice: centsToYuanInput(unitPriceCents),
   };
 }

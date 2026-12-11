@@ -317,14 +317,21 @@ export function resolveCappedQuoteReplyExpiryMs(
 export const tabForQuoteStatus = (status: Quote["status"]): InquiryTab => {
   if (status === "待回复") return "WAIT";
   if (status === "已报价") return "QUOTED";
-  if (status === "已接受") return "DEAL";
+  if (
+    status === "已接受" ||
+    status === "已接受 · 待下单" ||
+    status === "已下单成交"
+  ) {
+    return "DEAL";
+  }
   return "CLOSED";
 };
 
 export const quoteStatusTone = (status: Quote["status"]) => {
   if (status === "待回复") return "orange";
-  if (status === "已报价") return "green";
-  if (status === "已接受") return "blue";
+  if (status === "已报价") return "blue";
+  if (status === "已下单成交") return "green";
+  if (status === "已接受" || status === "已接受 · 待下单") return "blue";
   return "gray";
 };
 
@@ -394,17 +401,35 @@ export function computeAppointmentCounts(
   return res;
 }
 
+export function isQuoteExpiringSoon(quote: Quote, nowMs: number): boolean {
+  if (quote.status !== "已报价" && quote.status !== "待回复") return false;
+  const end =
+    parseIsoTimestampMs(quote.expiresAtIso) ??
+    parseIsoTimestampMs(quote.expires.replace(" ", "T"));
+  return end !== null && end > nowMs && end - nowMs <= 48 * 3600_000;
+}
+
 export function filterQuotes(
   resolvedQuotes: ReadonlyArray<Quote>,
   tab: InquiryTab,
   query: string,
+  options?: {
+    expiringOnly?: boolean;
+    nowMs?: number;
+  },
 ): Quote[] {
   const trimmed = query.trim().toLowerCase();
+  const expiringOnly = Boolean(options?.expiringOnly);
+  const nowMs = options?.nowMs ?? Date.now();
   return resolvedQuotes.filter((quote) => {
-    if (tabForQuoteStatus(quote.status) !== tab) return false;
+    if (expiringOnly) {
+      if (!isQuoteExpiringSoon(quote, nowMs)) return false;
+    } else if (tabForQuoteStatus(quote.status) !== tab) {
+      return false;
+    }
     if (
-      query &&
-      !`${quote.id}${quote.buyer}${quote.product}${quote.message ?? ""}`
+      trimmed &&
+      !`${quote.id}${quote.buyer}${quote.product}${quote.message ?? ""}${quote.orderId ?? ""}`
         .toLowerCase()
         .includes(trimmed)
     ) {
@@ -424,7 +449,7 @@ export function filterAppointments(
   return appointments.filter((apt) => {
     const meta = resolveMerchantAppointmentMeta(apt, nowMs);
     if (aptTab !== "ALL" && meta.tab !== aptTab) return false;
-    if (query) {
+    if (trimmed) {
       const replyText = formatMerchantAppointmentReply(apt, nowMs);
       const hay = `${apt.id}${apt.lotId}${apt.lotTitle}${apt.buyerDisplay}${apt.message}${replyText}`;
       if (!hay.toLowerCase().includes(trimmed)) return false;
@@ -437,13 +462,8 @@ export function countExpiringSoonQuotes(
   resolvedQuotes: ReadonlyArray<Quote>,
   nowMs: number,
 ): number {
-  return resolvedQuotes.filter((quote) => {
-    if (quote.status !== "已报价" && quote.status !== "待回复") return false;
-    const end =
-      parseIsoTimestampMs(quote.expiresAtIso) ??
-      parseIsoTimestampMs(quote.expires.replace(" ", "T"));
-    return end !== null && end > nowMs && end - nowMs <= 48 * 3600_000;
-  }).length;
+  return resolvedQuotes.filter((quote) => isQuoteExpiringSoon(quote, nowMs))
+    .length;
 }
 
 export const exportQuotesCsv = (quotes: ReadonlyArray<Quote>) => {
