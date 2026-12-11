@@ -139,7 +139,11 @@ export function useAfterSalesDrawerActions({
     }
   };
 
-  const dirty = Boolean(detail.state === "APPLIED" && reviewNote.trim());
+  const dirty = Boolean(
+    (detail.state === "APPLIED" && reviewNote.trim()) ||
+      (detail.state === "RETURN_IN_TRANSIT" &&
+        inspectNote !== DEFAULT_INSPECT_NOTE),
+  );
 
   return {
     reviewNote,

@@ -163,6 +163,48 @@ function decorateRowsForTarget(rawRows, type, targetValue, pools, shipmentsById)
 }
 
 /**
+ * 与 Web 端 `computeCanIncludeFreight` 与后端 `TradeOrder.requireEligibleForFreightRefund` 对齐：
+ * 仅当整单未发货、仍有可退运费，且当前所选退款件数覆盖全部原订单件数（无历史部分退/冻结）时，才允许勾选「同时退运费」。
+ * @param {any} order
+ * @param {any[]} rows
+ * @returns {boolean}
+ */
+function computeCanRefundFreight(order, rows) {
+  if (!order || !Array.isArray(order.lines) || order.lines.length === 0) {
+    return false;
+  }
+  const shippedMap = order.shipped || {};
+  const hasShippedAny = Object.keys(shippedMap).some(
+    (k) => Number(shippedMap[k] || 0) > 0,
+  );
+  if (hasShippedAny) return false;
+
+  const budget = order.refundBudget || {};
+  const refundableFreight =
+    Number(order.freightCents || 0) -
+    Number(budget.freightHeld || 0) -
+    Number(budget.freightPaid || 0);
+  if (refundableFreight <= 0) return false;
+
+  const heldQty = budget.heldQty || {};
+  const paidQty = budget.paidQty || {};
+  /** @type {Record<string, number>} */
+  const selectedByLine = {};
+  for (const r of rows || []) {
+    selectedByLine[r.id] = Math.floor(Number(r.quantity || 0) || 0);
+  }
+
+  return order.lines.every((line) => {
+    const lineQty = Number(line.quantity || 0);
+    const held = Number(heldQty[line.lineId] || 0);
+    const paid = Number(paidQty[line.lineId] || 0);
+    const rem = Math.max(0, lineQty - held - paid);
+    const val = selectedByLine[line.lineId] || 0;
+    return val > 0 && val === lineQty && rem === lineQty;
+  });
+}
+
+/**
  * 组装按订单发起售后表单的完整 `setData` 状态（含退款池来源下拉与各行上限）。
  * @param {any} o
  * @param {any[]} allShipments
@@ -243,9 +285,8 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
     : baseRows.some((r) => r.receivedQty > 0 && r.maximum > 0);
   /** @type {"REFUND_ONLY" | "RETURN_REFUND"} */
   const activeType = currentType === "RETURN_REFUND" && canReturnRefund ? "RETURN_REFUND" : "REFUND_ONLY";
-  const canRefundFreight =
-    !hasShippedAny &&
-    Number(o.freightCents || 0) - Number(budget.freightHeld || 0) - Number(budget.freightPaid || 0) > 0;
+  const rows = decorateRowsForTarget(baseRows, activeType, "", pools, shipmentsById);
+  const canRefundFreight = computeCanRefundFreight(o, rows);
 
   return {
     order: Object.assign({}, o, { shortNo: "#" + shortId(o.id), freightText: money(o.freightCents || 0) }),
@@ -257,8 +298,8 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
     hasShippedAny,
     canReturnRefund,
     canRefundFreight,
-    includeFreight: canRefundFreight ? currentIncludeFreight : false,
-    rows: decorateRowsForTarget(baseRows, activeType, "", pools, shipmentsById),
+    includeFreight: canRefundFreight ? Boolean(currentIncludeFreight) : false,
+    rows,
     loaded: true,
   };
 }
@@ -302,9 +343,14 @@ function validateAndBuildOpenPayload(data) {
     }
     quantities[x.id] = x.quantity;
   }
+  const trimmedReason = String(data.reason || "").trim();
   if (!Object.keys(quantities).length) return { ok: false, error: "请至少选择 1 件商品" };
-  if (!String(data.reason || "").trim()) return { ok: false, error: "请填写申请原因" };
+  if (!trimmedReason) return { ok: false, error: "请填写申请原因" };
+  if (trimmedReason.length > 1000) return { ok: false, error: "申请原因最多 1000 个字符" };
   if (!data.evidenceIds || !data.evidenceIds.length) return { ok: false, error: "请上传至少 1 张问题照片" };
+  const effectiveCanRefundFreight = data.order
+    ? computeCanRefundFreight(data.order, data.rows)
+    : Boolean(data.canRefundFreight);
   return {
     ok: true,
     payload: Object.assign(
@@ -312,8 +358,8 @@ function validateAndBuildOpenPayload(data) {
       buildRefundTargetFields(data.refundTargets, data.refundTargetIndex, data.type),
       {
         quantities,
-        includeFreight: data.includeFreight,
-        reason: String(data.reason).trim(),
+        includeFreight: Boolean(effectiveCanRefundFreight && data.includeFreight),
+        reason: trimmedReason,
         evidenceIds: data.evidenceIds,
       },
     ),
@@ -329,6 +375,7 @@ module.exports = {
   cleanTimelineNote,
   decorateCase,
   decorateRowsForTarget,
+  computeCanRefundFreight,
   buildOrderAfterSalesFormState,
   resolveTargetValue,
   buildRefundTargetFields,

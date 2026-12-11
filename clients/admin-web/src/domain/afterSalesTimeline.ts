@@ -6,7 +6,7 @@ import type {
   TradeOrderResponseDTO,
 } from "../generated/contracts";
 import type { AfterSalesItem } from "../types";
-import { formatBuyerContact, shortCode } from "../utils/format";
+import { formatBuyerContact, shortCode, shortId } from "../utils/format";
 import { formatShanghaiDateTime } from "./dateTime";
 import { centsToYuan } from "./money";
 
@@ -186,6 +186,118 @@ function sumAllocationTotalCents(
   return lineSum + (allocation.freightCents ?? 0);
 }
 
+export interface AfterSalesOrderLineLike {
+  lineId?: string | null;
+  id?: string | null;
+  title?: string | null;
+  quantity?: number | null;
+}
+
+/**
+ * 单一真源：依据售后分配件数 `allocation.quantities` 汇总「涉及商品」文本。
+ * - 当 `allocationQuantities` 存在且含至少一个条目时，仅展示申请件数 > 0 的商品及实际申请件数；
+ * - 仅当历史数据缺失 `allocationQuantities`（为空或无条目）时，才回退展示原订单明细。
+ */
+export function summarizeAfterSalesLines(
+  orderLines: ReadonlyArray<AfterSalesOrderLineLike> | null | undefined,
+  allocationQuantities:
+    | Readonly<Record<string, number | null | undefined>>
+    | null
+    | undefined,
+  fallbackLabel = "订单商品",
+): string {
+  const lines = Array.isArray(orderLines) ? orderLines : [];
+  if (lines.length === 0) return fallbackLabel;
+
+  const hasQuantities =
+    allocationQuantities != null &&
+    typeof allocationQuantities === "object" &&
+    Object.keys(allocationQuantities).length > 0;
+
+  if (hasQuantities) {
+    const selected: string[] = [];
+    for (const line of lines) {
+      const key = String(line?.lineId ?? line?.id ?? "");
+      const requestedQty = key ? Number(allocationQuantities[key] ?? 0) : 0;
+      if (Number.isFinite(requestedQty) && requestedQty > 0) {
+        selected.push(`${String(line?.title ?? fallbackLabel)} × ${requestedQty}`);
+      }
+    }
+    if (selected.length > 0) {
+      return selected.join("、");
+    }
+    const totalPositive = Object.values(allocationQuantities).reduce<number>(
+      (sum, val) => {
+        const qty = Number(val ?? 0);
+        return Number.isFinite(qty) && qty > 0 ? sum + qty : sum;
+      },
+      0,
+    );
+    if (totalPositive > 0) {
+      return `${fallbackLabel} × ${totalPositive}`;
+    }
+  }
+
+  return (
+    lines
+      .map(
+        (line) =>
+          `${String(line?.title ?? fallbackLabel)} × ${Number(line?.quantity ?? 0)}`,
+      )
+      .join("、") || fallbackLabel
+  );
+}
+
+const INTERNAL_ID_TOKEN_RE =
+  /\b(?:refund_as_|refund_ord_|refund_|late_ord_|pay_ord_|inv_ord_|ord_|ship_|as_|pay_|usr_|mer_)[a-zA-Z0-9_-]{8,}\b/g;
+
+/**
+ * 统一脱敏售后时间线备注：
+ * - 退款单原始内部 ID（如 `refund_as_*`）转为 `关联退款单 #短码`；
+ * - 备注中嵌入的其他原始内部 ID（`ord_*` / `ship_*` / `as_*` 等）统一替换为 `#短码`；
+ * - `RETURN_SHIPPED` 冒号格式（如 `顺丰速运:SF123`）转为易读空格格式。
+ */
+export function formatAfterSalesTimelineNote(
+  note: string | undefined | null,
+  action?: string | null,
+): string {
+  const trimmed = typeof note === "string" ? note.trim() : "";
+  if (!trimmed) return "";
+  if (/^refund_/i.test(trimmed)) {
+    return `关联退款单 ${shortId(trimmed, 8)}`;
+  }
+  if (
+    action === "RETURN_SHIPPED" &&
+    trimmed.includes(":") &&
+    !trimmed.includes(" ")
+  ) {
+    return `退货物流：${trimmed.replace(":", " ")}`;
+  }
+  return trimmed.replace(INTERNAL_ID_TOKEN_RE, (token) => shortId(token, 8));
+}
+
+/** 规范化商/平售后搜索关键词：去除首尾空白及展示短码前缀 `#`（如 `#85A3F937` -> `85a3f937`）。 */
+export function normalizeAfterSalesSearchQuery(query: string): string {
+  return query.trim().replace(/^#+/, "").trim().toLowerCase();
+}
+
+const TERMINAL_BUYER_AFTERSALES_STATES = new Set([
+  "REFUNDED",
+  "CLOSED",
+  "WITHDRAWN",
+]);
+
+/** 统计买家端待处理/进行中的售后单数量（排除已退款、已关闭、已撤回终态）。 */
+export function countPendingBuyerAfterSales(
+  afterSales: ReadonlyArray<{ state?: string | null }> | null | undefined,
+): number {
+  if (!Array.isArray(afterSales) || afterSales.length === 0) return 0;
+  return afterSales.filter((item) => {
+    const st = typeof item?.state === "string" ? item.state.trim() : "";
+    return Boolean(st) && !TERMINAL_BUYER_AFTERSALES_STATES.has(st);
+  }).length;
+}
+
 export function formatAfterSalesSummary(
   raw: EnrichedAFTER_SALESStaff | AfterSalesCaseResponseDTO,
   order?: FinanceOrderResponseDTO | TradeOrderResponseDTO | null,
@@ -225,10 +337,7 @@ export function formatAfterSalesSummary(
     id: raw.id ?? "",
     order: raw.orderId ?? "",
     buyer: buyerLabel,
-    item:
-      lines
-        .map((line) => `${line.title ?? "订单商品"} × ${line.quantity ?? 0}`)
-        .join("、") || "订单商品",
+    item: summarizeAfterSalesLines(lines, raw.allocation?.quantities, "订单商品"),
     reason: raw.reason ?? "售后申请",
     status,
     time: raw.createdAt ? formatShanghaiDateTime(raw.createdAt) : "—",

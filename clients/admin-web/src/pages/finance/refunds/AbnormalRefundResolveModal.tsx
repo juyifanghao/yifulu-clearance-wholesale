@@ -12,6 +12,10 @@ import {
 import { useResolveAbnormalRefundMutation } from "../../../queries/financeQueries";
 import { formatClientError } from "../../../services/httpClient";
 import type { ToastMessage } from "../../../types";
+import {
+  MAX_REFUND_REFERENCE_LENGTH,
+  validateRefundReference,
+} from "./refundActionRules";
 import type { RefundModalTarget } from "./RefundConfirmAndCancelModals";
 
 export function AbnormalRefundResolveModal({
@@ -58,11 +62,12 @@ export function AbnormalRefundResolveModal({
     event.preventDefault();
     if (!target) return;
     const { refund, payment } = target;
-    const trimmedRef = offlineRefInput.trim();
-    if (!trimmedRef) {
-      setModalError("请填写线下打款银行流水或转账凭证号");
+    const checkedRef = validateRefundReference(offlineRefInput);
+    if (!checkedRef.ok) {
+      setModalError(checkedRef.error);
       return;
     }
+    const trimmedRef = checkedRef.value;
     const amountCents = parseYuanToCents(offlineAmountYuan);
     if (amountCents === null || amountCents <= 0) {
       setModalError("请填写大于 0 的实际线下退款金额（元）");
@@ -88,7 +93,7 @@ export function AbnormalRefundResolveModal({
     setModalError("");
     resolveMutation.submit({
       refundId: refund.id,
-      offlineReference: trimmedRef.slice(0, 160),
+      offlineReference: trimmedRef,
       amountCents,
       refundedAt: new Date(parsedMs).toISOString(),
     });
@@ -147,7 +152,11 @@ export function AbnormalRefundResolveModal({
           <Alert
             type="warning"
             showIcon
-            title="该笔微信原路退款已被渠道标记为终态异常/关闭（如银行卡注销或超期）。请通过企业网银或线下完成等额退款后，由非申请人的另一位财务登记真实打款凭证收口。"
+            title={
+              target.refund.state === "UNKNOWN"
+                ? "该笔微信原路退款已滞留待查证状态超过 24 小时。请核实微信渠道确未到账并通过企业网银或线下完成等额退款后，由独立财务登记真实打款凭证收口。"
+                : "该笔微信原路退款已被渠道标记为终态异常/关闭（如银行卡注销或超期）。请通过企业网银或线下完成等额退款后，由非申请人的另一位财务登记真实打款凭证收口。"
+            }
           />
           <Descriptions
             size="small"
@@ -188,6 +197,15 @@ export function AbnormalRefundResolveModal({
                     },
                   ]
                 : []),
+              ...(target.refund.authorizedBy
+                ? [
+                    {
+                      key: "authorizedBy",
+                      label: "原授权复核人",
+                      children: <CopyId id={target.refund.authorizedBy} />,
+                    },
+                  ]
+                : []),
             ]}
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -197,9 +215,23 @@ export function AbnormalRefundResolveModal({
                 <em className="not-italic text-status-danger">*</em>
               </span>
               <Input
+                maxLength={MAX_REFUND_REFERENCE_LENGTH}
+                showCount
                 value={offlineRefInput}
-                onChange={(e) => setOfflineRefInput(e.target.value)}
-                placeholder="请输入企业网银转账回单流水号"
+                onPaste={(e) => {
+                  const pasted = e.clipboardData?.getData("text") ?? "";
+                  if (pasted.trim().length > MAX_REFUND_REFERENCE_LENGTH) {
+                    e.preventDefault();
+                    setModalError(
+                      "线下打款银行流水或转账凭证号最多 160 个字符，请精简后重试",
+                    );
+                  }
+                }}
+                onChange={(e) => {
+                  setOfflineRefInput(e.target.value);
+                  if (modalError) setModalError("");
+                }}
+                placeholder="请输入企业网银转账回单流水号（最多 160 字符）"
                 aria-label="线下打款银行流水"
               />
             </label>

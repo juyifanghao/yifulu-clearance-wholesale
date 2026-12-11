@@ -6,6 +6,7 @@ import {
   fetchPlatformOrderShipmentsPage,
   fetchPlatformShipmentDetail,
 } from "../../../queries/platform/platformOrdersQueries";
+import { shortId } from "../../../utils/format";
 
 export function OrderPackages({ orderId }: { orderId: string }) {
   const [ids, setIds] = useState<string[]>([]);
@@ -50,7 +51,7 @@ export function OrderPackages({ orderId }: { orderId: string }) {
               disabled={busy}
               onClick={() => void load(id)}
             >
-              {id}
+              包裹 {shortId(id)}
             </Button>
           ))}
           {cursor !== null && (

@@ -125,6 +125,7 @@ export function MerchantAfterSalesPage({
     {
       title: "售后单 / 关联订单",
       key: "id",
+      width: 148,
       render: (_, item) => (
         <div className="space-y-0.5">
           <CopyId id={item.id} />
@@ -137,6 +138,7 @@ export function MerchantAfterSalesPage({
     {
       title: "售后类型",
       key: "type",
+      width: 86,
       render: (_, item) => (
         <Tag
           color={item.type === "RETURN_REFUND" ? "blue" : "default"}
@@ -149,8 +151,9 @@ export function MerchantAfterSalesPage({
     {
       title: "涉及商品与原因",
       key: "reason",
+      width: 210,
       render: (_, item) => (
-        <div className="max-w-xs space-y-0.5">
+        <div className="max-w-52 space-y-0.5">
           <div className="truncate text-dense font-semibold text-ink-primary">
             {item.orderLinesSummary}
           </div>
@@ -163,6 +166,7 @@ export function MerchantAfterSalesPage({
     {
       title: "申请退款金额",
       key: "amount",
+      width: 106,
       render: (_, item) => (
         <strong className="text-console font-semibold text-ink-primary">
           {formatMoneyFromCents(item.totalRefundCents)}
@@ -172,6 +176,7 @@ export function MerchantAfterSalesPage({
     {
       title: "状态",
       key: "state",
+      width: 104,
       render: (_, item) => {
         const meta = resolveAfterSalesStateMeta(item.state);
         return (
@@ -184,6 +189,7 @@ export function MerchantAfterSalesPage({
     {
       title: "申请时间",
       key: "createdAt",
+      width: 130,
       render: (_, item) => (
         <span className="text-caption text-ink-muted">
           {formatShanghaiDateTime(item.createdAt) || "—"}
@@ -193,6 +199,7 @@ export function MerchantAfterSalesPage({
     {
       title: "操作",
       key: "action",
+      width: 96,
       fixed: "right",
       render: (_, item) => {
         const actionMeta = getAfterSalesRowActionMeta(item.state);
@@ -220,7 +227,7 @@ export function MerchantAfterSalesPage({
   }> = [
     {
       key: "PENDING",
-      label: "待初审 / 仲裁",
+      label: "待商家初审",
       value: loadError ? "—" : counts.PENDING,
       highlight: !loadError && counts.PENDING > 0,
     },
@@ -237,13 +244,19 @@ export function MerchantAfterSalesPage({
       highlight: !loadError && counts.APPROVED > 0,
     },
     {
+      key: "DISPUTE",
+      label: "申诉 / 平台仲裁",
+      value: loadError ? "—" : counts.DISPUTE,
+      highlight: !loadError && counts.DISPUTE > 0,
+    },
+    {
       key: "REFUND",
       label: "退款执行中",
       value: loadError ? "—" : counts.REFUND,
     },
     {
       key: "DONE",
-      label: "已完结 / 已驳回",
+      label: "已完结",
       value: loadError ? "—" : counts.DONE,
     },
   ];
@@ -313,6 +326,7 @@ export function MerchantAfterSalesPage({
               { key: "PENDING", label: `待初审 (${counts.PENDING})` },
               { key: "RETURN", label: `退货验货 (${counts.RETURN})` },
               { key: "APPROVED", label: `待发起退款 (${counts.APPROVED})` },
+              { key: "DISPUTE", label: `申诉 / 仲裁 (${counts.DISPUTE})` },
               { key: "REFUND", label: `退款中 (${counts.REFUND})` },
               { key: "DONE", label: `已完结 (${counts.DONE})` },
             ]}

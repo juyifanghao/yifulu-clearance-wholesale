@@ -151,7 +151,11 @@ export function AfterSalesCaseDrawer({
           <Alert
             type="warning"
             showIcon
-            title="当前填写的审核说明尚未提交，确认放弃已填写内容吗？"
+            title={
+              detail.state === "RETURN_IN_TRANSIT"
+                ? "当前修改的退货验收记录尚未提交，确认放弃已填写内容吗？"
+                : "当前填写的审核说明尚未提交，确认放弃已填写内容吗？"
+            }
             action={
               <Space size={6}>
                 <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
@@ -284,6 +288,8 @@ export function AfterSalesCaseDrawer({
           onRefundRequest={() => void actions.handleRefundRequest()}
         />
 
+        {actions.error && <Alert type="error" showIcon title={actions.error} />}
+
         {detail.timeline.length > 0 && (
           <div className="space-y-2.5">
             <div className="text-console font-semibold text-ink-primary">
@@ -315,7 +321,7 @@ export function AfterSalesCaseDrawer({
                         </div>
                         {entry.note && (
                           <div className="text-caption text-ink-secondary">
-                            {formatTimelineNote(entry.note)}
+                            {formatTimelineNote(entry.note, entry.action)}
                           </div>
                         )}
                       </div>
@@ -326,8 +332,6 @@ export function AfterSalesCaseDrawer({
             </div>
           </div>
         )}
-
-        {actions.error && <Alert type="error" showIcon title={actions.error} />}
       </div>
     </Drawer>
   );

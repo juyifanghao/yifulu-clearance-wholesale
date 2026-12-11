@@ -112,6 +112,7 @@ export function AfterSalesArbitrationForm({
             </div>
             <Input.TextArea
               rows={3}
+              maxLength={1000}
               value={decisionReason}
               onChange={(e) => onReasonChange(e.target.value)}
               placeholder="填写裁决依据"

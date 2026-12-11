@@ -18,6 +18,7 @@ import {
   ANONYMOUS_ACCESS,
   canReadWorkspaceResource,
   canSeeSection,
+  hasAnyPermission,
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
@@ -67,7 +68,18 @@ export function AfterSalesPage({
   const [activeCase, setActiveCase] = useState<AfterSalesItem | null>(null);
 
   const isAutonomous = propItems === undefined;
-  const canReadAfterSales = canReadWorkspaceResource(access, "afterSales");
+  const canDecide = hasPermission(access, "platform.aftersales.decide");
+  const canRequestPlatformRefund = hasPermission(
+    access,
+    "platform.payment.verify",
+  );
+  const canReadAfterSales =
+    canReadWorkspaceResource(access, "afterSales") ||
+    (isPlatform &&
+      hasAnyPermission(access, [
+        "platform.aftersales.decide",
+        "platform.payment.verify",
+      ]));
   const afterSalesQuery = usePlatformAfterSalesQuery(
     liveUserId,
     isAutonomous && canReadAfterSales,
@@ -78,11 +90,6 @@ export function AfterSalesPage({
     [propItems, afterSalesQuery.data?.pages],
   );
 
-  const canDecide = hasPermission(access, "platform.aftersales.decide");
-  const canRequestPlatformRefund = hasPermission(
-    access,
-    "platform.payment.verify",
-  );
   const canGoFinance = canSeeSection("platform", "finance", access);
 
   const isSelfArbitration = (item: AfterSalesItem) =>
@@ -198,12 +205,12 @@ export function AfterSalesPage({
           <Button
             type="link"
             size="small"
-            danger={item.rawState === "DISPUTED"}
+            danger={item.rawState === "DISPUTED" && canDecide}
             onClick={() => setActiveCase(item)}
           >
-            {item.rawState === "DISPUTED"
+            {item.rawState === "DISPUTED" && canDecide
               ? "仲裁裁决"
-              : item.rawState === "APPROVED"
+              : item.rawState === "APPROVED" && canRequestPlatformRefund
                 ? "发起退款"
                 : "查看工单"}
           </Button>
@@ -279,7 +286,7 @@ export function AfterSalesPage({
         </Card>
         <Card size="small" className="border-line shadow-card">
           <Statistic
-            title="申请退款总额"
+            title="有效申请退款总额（不含已关闭）"
             value={totalAmount > 0 ? money(totalAmount) : "¥0"}
           />
         </Card>
