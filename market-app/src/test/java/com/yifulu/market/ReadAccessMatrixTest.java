@@ -63,5 +63,8 @@ class ReadAccessMatrixTest {
                 matrix.get("aftersales").merchant());
         assertEquals(Set.of("merchant.quote.read", "merchant.quote.reply", "merchant.clearance.edit"),
                 matrix.get("appointments").merchant());
+        assertEquals(Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read",
+                "merchant.quote.read", "merchant.quote.reply"),
+                matrix.get("lots").merchant());
     }
 }

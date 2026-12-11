@@ -329,18 +329,22 @@ class CatalogMerchantInventoryEnumTest {
                 Map.of("lot_1", 1), NOW.plusSeconds(60), null));
 
         var requested = new Quotation("q_1", 0, "usr_1", "mer_1", "lot_1", 0, "PIECE", 2, 0,
-                "申请议价", "REQUESTED", null, null);
+                "申请议价", "REQUESTED", null, null, NOW);
         assertEquals(QuotationState.REQUESTED, requested.stateEnum());
+        assertEquals(NOW, requested.createdAt());
 
         var issued = requested.issue(15000, NOW.plusSeconds(3600), NOW);
         assertEquals(QuotationState.ISSUED, issued.stateEnum());
+        assertEquals(NOW, issued.createdAt());
 
         var accepted = issued.accept(NOW.plusSeconds(60));
         assertEquals(QuotationState.ACCEPTED, accepted.stateEnum());
+        assertEquals(NOW, accepted.createdAt());
         assertDoesNotThrow(() -> accepted.validate("usr_1", "lot_1", 0, "PIECE", 2, NOW.plusSeconds(120)));
 
         var consumed = accepted.consume("ord_1");
         assertEquals(QuotationState.CONSUMED, consumed.stateEnum());
+        assertEquals(NOW, consumed.createdAt());
         assertEquals("CONSUMED", consumed.validity(true, 0, NOW.plusSeconds(7200), true, NOW).effectiveState());
         assertFalse(consumed.validity(true, 0, NOW.plusSeconds(7200), true, NOW).actionable());
         assertRejected("INVALID_QUOTE_STATE", consumed::withdraw);
@@ -348,10 +352,11 @@ class CatalogMerchantInventoryEnumTest {
 
         var withdrawn = issued.withdraw();
         assertEquals(QuotationState.WITHDRAWN, withdrawn.stateEnum());
+        assertEquals(NOW, withdrawn.createdAt());
         assertRejected("INVALID_QUOTE_STATE", withdrawn::withdraw);
         assertRejected("INVALID_QUOTE_STATE", () -> withdrawn.issue(12000, NOW.plusSeconds(3600), NOW));
 
         assertRejected("INVALID_QUOTE_STATE", () -> new Quotation("q_bad", 0, "usr_1", "mer_1", "lot_1", 0,
-                "PIECE", 1, 0, "非法状态", "EXPIRED", null, null));
+                "PIECE", 1, 0, "非法状态", "EXPIRED", null, null, NOW));
     }
 }

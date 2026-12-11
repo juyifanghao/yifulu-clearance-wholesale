@@ -103,6 +103,7 @@ final class CommerceResponseMapper {
                 value.message(),
                 value.state(),
                 value.expiresAt(),
-                value.orderId());
+                value.orderId(),
+                value.createdAt());
     }
 }

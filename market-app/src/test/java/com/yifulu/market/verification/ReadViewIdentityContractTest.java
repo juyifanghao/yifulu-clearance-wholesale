@@ -492,7 +492,8 @@ class ReadViewIdentityContractTest {
     private static boolean legacyMerchantListAllows(String view, String perm) {
         return switch (view) {
             case "lots" ->
-                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")
+                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read",
+                        "merchant.quote.read", "merchant.quote.reply")
                         .contains(perm);
             case "offers", "mixed" ->
                 Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")

@@ -848,6 +848,7 @@ export interface EnrichedQUOTESBuyer {
   _lot?: { "assets"?: Array<AssetLineResponseDTO>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: DisclosureResponseDTO; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
   _lotUnit?: string;
+  createdAt?: string;
   expiresAt: string | null;
   goodsTotalCents?: number;
   id?: string;
@@ -871,6 +872,7 @@ export interface EnrichedQUOTESStaff {
   _lot?: ClearanceLotResponseDTO | null;
   _lotTitle?: string;
   _lotUnit?: string;
+  createdAt?: string;
   expiresAt: string | null;
   goodsTotalCents?: number;
   id?: string;
@@ -1548,6 +1550,7 @@ export interface PreviewRequestDTO {
 }
 
 export interface QuotationResponseDTO {
+  createdAt: string;
   expiresAt: string | null;
   goodsTotalCents: number;
   id: string;

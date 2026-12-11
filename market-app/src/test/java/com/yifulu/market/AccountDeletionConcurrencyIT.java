@@ -544,8 +544,8 @@ class AccountDeletionConcurrencyIT {
                                             new QuoteIssueRequestDTO(expQA.id(), 11800L,
                                                     rt.support.now().plus(Duration.ofHours(3)))));
                             assertEquals(200, pairQIssA.deleteOutcome.status(), pairQIssA.deleteOutcome.body());
-                            assertEquals(403, pairQIssA.competingOutcome.status(), pairQIssA.competingOutcome.body());
-                            assertEquals("ACCOUNT_DISABLED", pairQIssA.competingOutcome.code());
+                            assertEquals(422, pairQIssA.competingOutcome.status(), pairQIssA.competingOutcome.body());
+                            assertEquals("BUYER_ACCOUNT_DISABLED", pairQIssA.competingOutcome.code());
 
                             var qIssUserB = rt.identity.register("pr57_qiss_b_" + suffix, USER_PASS);
                             Quotation expQB = invokeAs(rt, qIssUserB.token(), "quotation.request",

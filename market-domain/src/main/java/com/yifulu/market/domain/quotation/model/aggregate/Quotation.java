@@ -12,12 +12,20 @@ import static com.yifulu.market.types.BusinessException.require;
 @AggregateCode("Quotation")
 public record Quotation(String id, long version, String ownerId, String merchantId, String lotId, long lotVersion,
         String saleMode, int quantity, long goodsTotalCents, String message, String state, Instant expiresAt,
-        String orderId) implements Aggregate {
+        String orderId, Instant createdAt) implements Aggregate {
     public Quotation {
         Checks.qty(quantity);
         Checks.text(message, "QUOTE_MESSAGE", 1000);
         Checks.amount(goodsTotalCents);
         state = QuotationState.parse(state).name();
+        Checks.notNull(createdAt, "CREATED_AT");
+    }
+
+    public Quotation(String id, long version, String ownerId, String merchantId, String lotId, long lotVersion,
+            String saleMode, int quantity, long goodsTotalCents, String message, String state, Instant expiresAt,
+            String orderId) {
+        this(id, version, ownerId, merchantId, lotId, lotVersion, saleMode, quantity, goodsTotalCents, message, state,
+                expiresAt, orderId, Instant.EPOCH);
     }
     public QuotationState stateEnum() {
         return QuotationState.parse(state);
@@ -37,12 +45,12 @@ public record Quotation(String id, long version, String ownerId, String merchant
                 && (lotExpiresAt == null || !expiry.isAfter(lotExpiresAt)),
                 QuotationErrorCode.INVALID_QUOTE_EXPIRY);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity, amount,
-                message, QuotationState.ISSUED.name(), expiry, null);
+                message, QuotationState.ISSUED.name(), expiry, null, createdAt);
     }
     public Quotation accept(Instant now) {
         require(stateEnum().isIssued() && now.isBefore(expiresAt), QuotationErrorCode.QUOTE_EXPIRED_OR_UNAVAILABLE);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
-                goodsTotalCents, message, QuotationState.ACCEPTED.name(), expiresAt, null);
+                goodsTotalCents, message, QuotationState.ACCEPTED.name(), expiresAt, null, createdAt);
     }
     public void validate(String buyer, String lot, long contentVersion, String mode, int units, Instant now) {
         require(ownerId.equals(buyer), QuotationErrorCode.QUOTE_NOT_OWNED);
@@ -53,12 +61,12 @@ public record Quotation(String id, long version, String ownerId, String merchant
     public Quotation consume(String order) {
         require(stateEnum().isAccepted(), QuotationErrorCode.QUOTE_ALREADY_USED);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
-                goodsTotalCents, message, QuotationState.CONSUMED.name(), expiresAt, order);
+                goodsTotalCents, message, QuotationState.CONSUMED.name(), expiresAt, order, createdAt);
     }
     public Quotation withdraw() {
         require(stateEnum().isWithdrawable(), QuotationErrorCode.INVALID_QUOTE_STATE);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
-                goodsTotalCents, message, QuotationState.WITHDRAWN.name(), expiresAt, null);
+                goodsTotalCents, message, QuotationState.WITHDRAWN.name(), expiresAt, null, createdAt);
     }
 
     public QuotationValidity validity(boolean lotExists, long currentLotVersion, Instant lotExpiresAt,
