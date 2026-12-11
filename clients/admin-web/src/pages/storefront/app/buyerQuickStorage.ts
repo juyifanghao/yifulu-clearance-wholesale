@@ -1,5 +1,5 @@
-const FAVORITES_KEY_PREFIX = "yifulu.buyer.favorites.v1";
-const FOOTPRINTS_KEY_PREFIX = "yifulu.buyer.footprints.v1";
+const FAVORITES_STORAGE_NS = "yifulu.buyer.favorites.v1";
+const FOOTPRINTS_STORAGE_NS = "yifulu.buyer.footprints.v1";
 const MAX_FAVORITES = 60;
 const MAX_FOOTPRINTS = 24;
 
@@ -33,14 +33,14 @@ function writeIdList(key: string, ids: string[]): void {
 }
 
 export function loadFavoriteIds(userId?: string | null): string[] {
-  return readIdList(`${FAVORITES_KEY_PREFIX}.${scopeSuffix(userId)}`);
+  return readIdList(`${FAVORITES_STORAGE_NS}.${scopeSuffix(userId)}`);
 }
 
 export function toggleFavoriteId(
   listingId: string,
   userId?: string | null,
 ): { ids: string[]; added: boolean } {
-  const key = `${FAVORITES_KEY_PREFIX}.${scopeSuffix(userId)}`;
+  const key = `${FAVORITES_STORAGE_NS}.${scopeSuffix(userId)}`;
   const existing = readIdList(key);
   const exists = existing.includes(listingId);
   const next = exists
@@ -51,7 +51,7 @@ export function toggleFavoriteId(
 }
 
 export function loadFootprintIds(userId?: string | null): string[] {
-  return readIdList(`${FOOTPRINTS_KEY_PREFIX}.${scopeSuffix(userId)}`);
+  return readIdList(`${FOOTPRINTS_STORAGE_NS}.${scopeSuffix(userId)}`);
 }
 
 export function recordFootprintId(
@@ -60,7 +60,7 @@ export function recordFootprintId(
 ): string[] {
   const trimmed = listingId.trim();
   if (!trimmed) return loadFootprintIds(userId);
-  const key = `${FOOTPRINTS_KEY_PREFIX}.${scopeSuffix(userId)}`;
+  const key = `${FOOTPRINTS_STORAGE_NS}.${scopeSuffix(userId)}`;
   const existing = readIdList(key).filter((id) => id !== trimmed);
   const next = [trimmed, ...existing].slice(0, MAX_FOOTPRINTS);
   writeIdList(key, next);
@@ -68,7 +68,7 @@ export function recordFootprintId(
 }
 
 export function clearFootprintIds(userId?: string | null): string[] {
-  const key = `${FOOTPRINTS_KEY_PREFIX}.${scopeSuffix(userId)}`;
+  const key = `${FOOTPRINTS_STORAGE_NS}.${scopeSuffix(userId)}`;
   try {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(key);
