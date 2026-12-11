@@ -175,14 +175,15 @@ class TxOutcomeAndReplayContractTest {
             var probePlace = new Commands.PlaceOrder(List.of(new Commands.Selection(offer.id(), 2, "")),
                     MarketTestWorld.delivery("SHIP"), 2300L);
 
-            // Stage-0 failures MUST report txOutcome=UNKNOWN
+            // Auth / missing-key / 404 failures MUST report txOutcome=UNKNOWN;
+            // pre-controller JSON deserialization failures occur before any transaction and report REJECTED.
             var unauth = postCommand(f, router, null, "order.place", f.key(), probePlace, 401);
             assertEquals("UNKNOWN", unauth.get("txOutcome"));
 
             var badJson = postCommand(f, router, buyer.token(), "order.place", f.key(),
                     "{broken json", 422);
             assertEquals("INVALID_JSON", badJson.get("code"));
-            assertEquals("UNKNOWN", badJson.get("txOutcome"));
+            assertEquals("REJECTED", badJson.get("txOutcome"));
 
             var missingKey = postCommand(f, router, buyer.token(), "order.place", null, probePlace, 422);
             assertEquals("UNKNOWN", missingKey.get("txOutcome"));

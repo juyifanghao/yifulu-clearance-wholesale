@@ -35,7 +35,7 @@ export interface TrackingCorrectionState {
 export interface PickupVerifyState {
   codes: Record<string, string>;
   verifyingShipmentId: string | null;
-  error: string;
+  errors: Record<string, string>;
 }
 
 export interface OrderShipFormState {
@@ -69,7 +69,7 @@ export const INITIAL_CORRECTION: TrackingCorrectionState = {
 export const INITIAL_PICKUP_VERIFY: PickupVerifyState = {
   codes: {},
   verifyingShipmentId: null,
-  error: "",
+  errors: {},
 };
 
 export function resolveInitialPickupLocation(order: Order): string {
@@ -135,4 +135,115 @@ export function validatePickupExtension(
     return { error: "新的自提截止时间必须晚于当前时间", expiresIso: null };
   }
   return { error: "", expiresIso: new Date(parsedMs).toISOString() };
+}
+
+export function sanitizeSplitQuantity(val: unknown, max: number): number {
+  const safeMax = Number.isFinite(max) && max > 0 ? Math.trunc(max) : 0;
+  if (typeof val === "number") {
+    return Number.isFinite(val)
+      ? Math.max(0, Math.min(safeMax, Math.trunc(val)))
+      : 0;
+  }
+  const raw = String(val ?? "").trim();
+  if (!raw) return 0;
+  const direct = Number(raw);
+  if (Number.isFinite(direct)) {
+    return Math.max(0, Math.min(safeMax, Math.trunc(direct)));
+  }
+  const digits = raw.replace(/\D+/g, "");
+  const parsed = digits ? Number(digits) : 0;
+  return Number.isFinite(parsed)
+    ? Math.max(0, Math.min(safeMax, Math.trunc(parsed)))
+    : 0;
+}
+
+export interface OrderDrawerDirtyInput {
+  mode: "detail" | "ship";
+  shipForm: Pick<
+    OrderShipFormState,
+    | "carrier"
+    | "trackingNo"
+    | "pickupLocation"
+    | "pickupExpiresAt"
+    | "splitShipping"
+    | "quantities"
+  >;
+  initialShipForm: Pick<
+    OrderShipFormState,
+    | "carrier"
+    | "trackingNo"
+    | "pickupLocation"
+    | "pickupExpiresAt"
+    | "quantities"
+  >;
+  extension: PickupExtensionState;
+  correction: TrackingCorrectionState;
+  correctionBaseline?: { carrier: string; trackingNo: string } | null;
+  pickupVerify: Pick<PickupVerifyState, "codes">;
+}
+
+export function isOrderDrawerDirty({
+  mode,
+  shipForm,
+  initialShipForm,
+  extension,
+  correction,
+  correctionBaseline,
+  pickupVerify,
+}: OrderDrawerDirtyInput): boolean {
+  if (mode === "ship") {
+    const trackingDirty =
+      shipForm.trackingNo.trim() !== initialShipForm.trackingNo.trim();
+    const carrierDirty =
+      shipForm.carrier.trim() !== initialShipForm.carrier.trim();
+    const pickupLocationDirty =
+      shipForm.pickupLocation.trim() !== initialShipForm.pickupLocation.trim();
+    const pickupExpiresDirty =
+      shipForm.pickupExpiresAt.trim() !==
+      initialShipForm.pickupExpiresAt.trim();
+    const allLineIds = new Set([
+      ...Object.keys(initialShipForm.quantities),
+      ...Object.keys(shipForm.quantities),
+    ]);
+    let quantitiesDirty = false;
+    for (const id of allLineIds) {
+      if (
+        (shipForm.quantities[id] ?? 0) !== (initialShipForm.quantities[id] ?? 0)
+      ) {
+        quantitiesDirty = true;
+        break;
+      }
+    }
+    if (
+      trackingDirty ||
+      carrierDirty ||
+      pickupLocationDirty ||
+      pickupExpiresDirty ||
+      quantitiesDirty
+    ) {
+      return true;
+    }
+  }
+
+  const extensionDirty = Boolean(
+    extension.shipmentId &&
+      (extension.expiresAt.trim() || extension.reason.trim()),
+  );
+  if (extensionDirty) return true;
+
+  const correctionDirty = Boolean(
+    correction.shipmentId &&
+      (correction.reason.trim() ||
+        (correctionBaseline
+          ? correction.trackingNo.trim() !==
+              correctionBaseline.trackingNo.trim() ||
+            correction.carrier.trim() !== correctionBaseline.carrier.trim()
+          : Boolean(correction.trackingNo.trim()) ||
+            correction.carrier.trim() !== INITIAL_CORRECTION.carrier)),
+  );
+  if (correctionDirty) return true;
+
+  return Object.values(pickupVerify.codes).some(
+    (value) => value.trim().length > 0,
+  );
 }

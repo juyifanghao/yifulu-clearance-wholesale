@@ -265,7 +265,7 @@ export async function seedGoldenFixture(baseUrl, { adminLogin, adminPassword }) 
       negotiable: true,
       assets: [{ assetRef: `AST-${tag}`, name: "双层304不锈钢操作台", quantity: 2, unit: "台" }],
       disclosure: {
-        condition: "GOOD",
+        condition: "USED_EQUIPMENT",
         defects: "台面细微划痕，结构稳固完好",
         manufactureYear: 2025,
         publicLocation: "杭州萧山中心仓",

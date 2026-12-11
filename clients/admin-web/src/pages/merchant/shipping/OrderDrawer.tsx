@@ -28,6 +28,7 @@ import {
   INITIAL_EXTENSION,
   INITIAL_PICKUP_VERIFY,
   createInitialShipForm,
+  isOrderDrawerDirty,
   validatePickupExtension,
   validateShipQuantities,
   type OrderShipFormState,
@@ -82,8 +83,11 @@ export function OrderDrawer({
 }) {
   const effectiveMerchantId = merchantId || order.merchantId || "";
   const lines = warehouseLines(order);
-  const [shipForm, setShipForm] = useState<OrderShipFormState>(() =>
+  const [initialShipForm] = useState<OrderShipFormState>(() =>
     createInitialShipForm(order, lines),
+  );
+  const [shipForm, setShipForm] = useState<OrderShipFormState>(
+    () => initialShipForm,
   );
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
@@ -126,8 +130,17 @@ export function OrderDrawer({
     };
   }, []);
 
+  useEffect(() => {
+    setShipForm((prev) => (prev.error ? { ...prev, error: "" } : prev));
+  }, [mode]);
+
   const patchShipForm = (patch: Partial<OrderShipFormState>) => {
     setShipForm((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleModeChange = (nextMode: DrawerMode) => {
+    setShipForm((prev) => (prev.error ? { ...prev, error: "" } : prev));
+    onModeChange(nextMode);
   };
 
   const handleIssueWaybill = async () => {
@@ -206,9 +219,24 @@ export function OrderDrawer({
   const remaining = lines.reduce((sum, line) => sum + availableToShip(line), 0);
   const afterSalesBlocked = isOrderAfterSalesBlocked(order);
 
-  const dirty =
-    (mode === "ship" && Boolean(shipForm.trackingNo.trim())) ||
-    Boolean(correction.shipmentId && correction.reason.trim());
+  const correctingShipment = correction.shipmentId
+    ? (orderShipments.find((item) => item.id === correction.shipmentId) ?? null)
+    : null;
+
+  const dirty = isOrderDrawerDirty({
+    mode,
+    shipForm,
+    initialShipForm,
+    extension,
+    correction,
+    correctionBaseline: correctingShipment
+      ? {
+          carrier: correctingShipment.carrier,
+          trackingNo: correctingShipment.trackingNo,
+        }
+      : null,
+    pickupVerify,
+  });
 
   const anyBusy =
     shipForm.busy ||
@@ -247,19 +275,24 @@ export function OrderDrawer({
     }
   };
 
+  const reportShipError = (message: string) => {
+    patchShipForm({ error: message });
+    onNotify(message, "warning");
+  };
+
   const confirmShipment = async () => {
     if (shipMutation.isPending || waybillMutation.isPending) return;
     if (!canShip) {
-      patchShipForm({ error: "当前账号没有发货权限" });
+      reportShipError("当前账号没有发货权限");
       return;
     }
     if (afterSalesBlocked) {
-      patchShipForm({ error: "该订单存在售后退款冻结，请先完成售后处置后再发货" });
+      reportShipError("该订单存在售后退款冻结，请先完成售后处置后再发货");
       return;
     }
     const qtyCheck = validateShipQuantities(lines, shipForm.quantities);
     if (qtyCheck.error) {
-      patchShipForm({ error: qtyCheck.error });
+      reportShipError(qtyCheck.error);
       return;
     }
     const shipmentCheck = resolveOrderShipmentValidation({
@@ -270,7 +303,7 @@ export function OrderDrawer({
       pickupExpiresAt: shipForm.pickupExpiresAt,
     });
     if (shipmentCheck.error) {
-      patchShipForm({ error: shipmentCheck.error });
+      reportShipError(shipmentCheck.error);
       return;
     }
     patchShipForm({ error: "", busy: true });
@@ -297,9 +330,9 @@ export function OrderDrawer({
       );
     } catch (cause) {
       if (!mountedRef.current) return;
-      patchShipForm({
-        error: formatMerchantClientError(cause, "发货提交失败，请重试"),
-      });
+      reportShipError(
+        formatMerchantClientError(cause, "发货提交失败，请重试"),
+      );
     } finally {
       if (mountedRef.current) patchShipForm({ busy: false });
     }
@@ -387,36 +420,41 @@ export function OrderDrawer({
     }
   };
 
+  const setPickupVerifyError = (shipmentId: string, message: string) => {
+    setPickupVerify((prev) => ({
+      ...prev,
+      errors: { ...prev.errors, [shipmentId]: message },
+    }));
+  };
+
   const handleVerifyPickup = async (shipment: MerchantShipment) => {
     if (pickupVerify.verifyingShipmentId !== null) return;
     if (!canVerifyPickup) {
-      setPickupVerify((prev) => ({
-        ...prev,
-        error: "当前岗位无核销提货码权限",
-      }));
+      setPickupVerifyError(shipment.id, "当前岗位无核销提货码权限");
       return;
     }
     const code = (pickupVerify.codes[shipment.id] ?? "").trim();
     if (!code) {
-      setPickupVerify((prev) => ({
-        ...prev,
-        error: "请输入买家出示的自提核销码",
-      }));
+      setPickupVerifyError(shipment.id, "请输入买家出示的自提核销码");
       return;
     }
-    setPickupVerify((prev) => ({
-      ...prev,
-      error: "",
-      verifyingShipmentId: shipment.id,
-    }));
+    setPickupVerify((prev) => {
+      const nextErrors = { ...prev.errors };
+      delete nextErrors[shipment.id];
+      return {
+        ...prev,
+        errors: nextErrors,
+        verifyingShipmentId: shipment.id,
+      };
+    });
     try {
       await onPickupLookup(shipment, code);
     } catch (cause) {
       if (!mountedRef.current) return;
-      setPickupVerify((prev) => ({
-        ...prev,
-        error: formatMerchantClientError(cause, "提货码核销未通过"),
-      }));
+      setPickupVerifyError(
+        shipment.id,
+        formatMerchantClientError(cause, "提货码核销未通过"),
+      );
     } finally {
       if (mountedRef.current) {
         setPickupVerify((prev) => ({ ...prev, verifyingShipmentId: null }));
@@ -433,7 +471,11 @@ export function OrderDrawer({
       title={
         <div>
           <div className="text-base font-semibold text-ink-primary">
-            {mode === "detail" ? "订单详情" : "录单发货"}
+            {mode === "detail"
+              ? "订单详情"
+              : order.delivery === "自提"
+                ? "自提备货设置"
+                : "录单发货"}
           </div>
           <div className="text-caption font-normal text-ink-muted">
             订单 #{shortCode(order.id)} · {order.status}
@@ -448,7 +490,7 @@ export function OrderDrawer({
           afterSalesBlocked={afterSalesBlocked}
           remaining={remaining}
           busy={shipForm.busy || shipMutation.isPending}
-          onModeChange={onModeChange}
+          onModeChange={handleModeChange}
           onConfirmShipment={() => void confirmShipment()}
           onClose={requestClose}
         />
@@ -463,11 +505,14 @@ export function OrderDrawer({
             description="为避免触发后端售后冻结拦截，请先前往「售后服务」完成处置后再安排发货。"
           />
         )}
+        {mode === "detail" && shipForm.error && (
+          <Alert type="error" showIcon title={shipForm.error} />
+        )}
         {dirty && dirtyConfirmOpen && (
           <Alert
             type="warning"
             showIcon
-            title="当前录入的运单信息尚未提交保存，确认放弃已填写内容吗？"
+            title="当前有尚未提交保存的编辑内容，确认放弃已填写内容吗？"
             action={
               <Space size={6}>
                 <Button
@@ -536,11 +581,15 @@ export function OrderDrawer({
             }
             onSubmitCorrection={(s) => void submitTrackingCorrection(s)}
             onPickupCodeChange={(shipmentId, code) =>
-              setPickupVerify((prev) => ({
-                ...prev,
-                error: "",
-                codes: { ...prev.codes, [shipmentId]: code },
-              }))
+              setPickupVerify((prev) => {
+                const nextErrors = { ...prev.errors };
+                delete nextErrors[shipmentId];
+                return {
+                  ...prev,
+                  errors: nextErrors,
+                  codes: { ...prev.codes, [shipmentId]: code },
+                };
+              })
             }
             onVerifyPickup={(s) => void handleVerifyPickup(s)}
           />

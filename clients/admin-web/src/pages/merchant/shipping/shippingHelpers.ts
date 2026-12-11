@@ -26,10 +26,45 @@ export const availableToShip = (line: OrderLineItem) => Math.max(0, quantityToSh
 
 export const tabForOrder = (order: Order): ShippingTab => {
   const code = resolveOrderStatusCode(order);
+  if (code === "COMPLETED") return "DONE";
+  if (code === "AFTER_SALES") return "AFTER_SALES";
+
+  const wLines = warehouseLines(order);
+  if (wLines.length > 0) {
+    const wTotal = wLines.reduce(
+      (sum, line) => sum + Math.max(0, quantityToShip(line)),
+      0,
+    );
+    const wShipped = wLines.reduce(
+      (sum, line) => sum + Math.max(0, line.shipped),
+      0,
+    );
+    const wRemainingBeforeFreeze = wLines.reduce(
+      (sum, line) => sum + Math.max(0, quantityToShip(line) - line.shipped),
+      0,
+    );
+    const wFrozenUnshipped = wLines.reduce(
+      (sum, line) => sum + Math.max(0, line.frozenUnshippedQty ?? 0),
+      0,
+    );
+    if (wTotal > 0 && wShipped < wTotal) {
+      if (
+        isOrderAfterSalesBlocked(order) ||
+        (wRemainingBeforeFreeze > 0 &&
+          wFrozenUnshipped >= wRemainingBeforeFreeze)
+      ) {
+        return "AFTER_SALES";
+      }
+      return wShipped === 0 ? "WAIT" : "PARTIAL";
+    }
+    if (wTotal > 0 && wShipped >= wTotal) {
+      return "SHIPPED";
+    }
+  }
+
   if (
-    code === "AFTER_SALES" ||
-    ((code === "TO_SHIP" || code === "PARTIALLY_SHIPPED") &&
-      isOrderAfterSalesBlocked(order))
+    (code === "TO_SHIP" || code === "PARTIALLY_SHIPPED") &&
+    isOrderAfterSalesBlocked(order)
   ) {
     return "AFTER_SALES";
   }
@@ -111,7 +146,7 @@ export const exportOrders = (orders: Order[]) => {
     order.buyer,
     order.item,
     order.amount,
-    order.lines?.reduce((sum, line) => sum + line.shipped, 0) ?? 0,
+    warehouseLines(order).reduce((sum, line) => sum + line.shipped, 0),
     order.status,
     order.createdAt,
     deliveryDisplayLabel(order.delivery),

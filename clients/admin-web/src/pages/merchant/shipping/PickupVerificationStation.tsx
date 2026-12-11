@@ -8,6 +8,8 @@ import type { PickupStationState } from "./shippingPageModel";
 export function PickupVerificationStation({
   stationRef,
   readyPickupCount,
+  readyPickupOrderCount,
+  loadError = false,
   canVerifyPickup,
   station,
   onCodeChange,
@@ -17,6 +19,8 @@ export function PickupVerificationStation({
 }: {
   stationRef: RefObject<HTMLDivElement | null>;
   readyPickupCount: number;
+  readyPickupOrderCount?: number;
+  loadError?: boolean;
   canVerifyPickup: boolean;
   station: PickupStationState;
   onCodeChange: (value: string) => void;
@@ -42,14 +46,23 @@ export function PickupVerificationStation({
                 <strong className="text-console font-semibold text-ink-primary">
                   到店自提核销台
                 </strong>
-                {readyPickupCount > 0 && (
-                  <Tag color="orange" variant="filled" className="m-0">
-                    待自提 {readyPickupCount} 笔
+                {loadError ? (
+                  <Tag color="default" variant="filled" className="m-0">
+                    待自提 —
                   </Tag>
+                ) : (
+                  readyPickupCount > 0 && (
+                    <Tag color="orange" variant="filled" className="m-0">
+                      {readyPickupOrderCount !== undefined &&
+                      readyPickupOrderCount !== readyPickupCount
+                        ? `待自提 ${readyPickupCount} 笔（${readyPickupOrderCount} 单）`
+                        : `待自提 ${readyPickupCount} 笔`}
+                    </Tag>
+                  )
                 )}
               </div>
               <div className="text-caption text-ink-muted">
-                {readyPickupCount > 0
+                {!loadError && readyPickupCount > 0
                   ? "买家出示 8 位数字提货码后，先核对交付明细再确认当面交接"
                   : "支持扫码枪录入或手动输入 8 位数字自提核销码"}
               </div>

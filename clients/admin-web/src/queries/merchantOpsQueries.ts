@@ -82,7 +82,13 @@ export interface MerchantShipment {
   supplierId: string;
   pickupLocation: string;
   pickupExpiresAt: string;
-  state: "READY" | "SHIPPED" | "PARTIALLY_RECEIVED" | "RECEIVED";
+  state:
+    | "READY"
+    | "SHIPPED"
+    | "PARTIALLY_RECEIVED"
+    | "RECEIVED"
+    | "CANCELLED"
+    | "REFUNDED";
 }
 
 export interface PickupCodeLookupLine {
@@ -243,7 +249,8 @@ export function mapMerchantShipment(
     supplierId: String(raw?.supplierId ?? ""),
     pickupLocation: String(raw?.pickupLocation ?? ""),
     pickupExpiresAt: String(raw?.pickupExpiresAt ?? ""),
-    state: (raw?.state ?? "SHIPPED") as MerchantShipment["state"],
+    state: ((typeof raw?.state === "string" && raw.state.trim()) ||
+      "SHIPPED") as MerchantShipment["state"],
   };
 }
 

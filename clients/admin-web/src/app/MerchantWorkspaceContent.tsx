@@ -522,7 +522,7 @@ export function MerchantWorkspaceContent({
     <Tag
       color={sellerBadge.color}
       variant="filled"
-      className="m-0 font-medium"
+      className="m-0 shrink-0 whitespace-nowrap font-medium"
       title="卖家类型"
     >
       {sellerBadge.label}

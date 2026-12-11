@@ -94,6 +94,7 @@ public class LogisticsQueryCases {
             boolean allowed = shipment.ownerId().equals(trackingViewer.userId())
                     || authorization.hasMerchantAny(tx, trackingViewer, shipment.merchantId(),
                             Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                                    PermissionCatalog.MERCHANT_PICKUP_VERIFY,
                                     PermissionCatalog.MERCHANT_AFTERSALES_READ))
                     || (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && !shipment.supplierId().isEmpty()

@@ -407,7 +407,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
 
-        // 5. Strict JSON 边界错误码 + 双类型命令错误序保真 + 已退役库存兼容命令 422 闭环
+        // 5. Strict JSON 边界错误码 + 双类型命令错误序保真 + 控制器前反序列化均确定性返回 txOutcome=REJECTED
         mockMvc.perform(post("/api/commands/order.cancel")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
@@ -416,7 +416,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(handler().handlerType(PaymentCommandController.class))
                 .andExpect(jsonPath("$.code").value("UNKNOWN_FIELD_unexpectedField"))
-                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
 
         mockMvc.perform(post("/api/commands/order.cancel")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -426,7 +426,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(handler().handlerType(PaymentCommandController.class))
                 .andExpect(jsonPath("$.code").value("DUPLICATE_JSON_FIELD"))
-                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
 
         mockMvc.perform(post("/api/commands/inventory.adjust")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -436,7 +436,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(handler().handlerType(ListingCommandController.class))
                 .andExpect(jsonPath("$.code").value("JSON_INTEGER_REQUIRED"))
-                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
 
         mockMvc.perform(post("/api/commands/order.cancel")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -444,7 +444,7 @@ class MarketSpringMvcControllersTest {
                 .content(""))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("INVALID_JSON"))
-                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
 
         // 双类型命令 clearance.create 错误序保真：nested Disclosure null 字段优先报 INVALID_RECORD_Disclosure
         String badDualClearance = """
@@ -464,7 +464,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(handler().handlerType(ListingCommandController.class))
                 .andExpect(jsonPath("$.code").value("INVALID_RECORD_Disclosure"))
-                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
 
         // 6. WeChat & Logistics routes -> WechatLogisticsController
         mockMvc.perform(post("/api/wechat/simulator/pay")

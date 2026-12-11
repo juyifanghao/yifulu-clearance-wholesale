@@ -462,16 +462,16 @@ export function ConsoleLayout({
           theme="light"
           className="hidden border-r border-line bg-surface lg:block"
         >
-          <div className="sticky top-0 flex h-screen flex-col">
+          <div className="sticky top-0 flex h-screen flex-col overflow-hidden">
             {renderBrandHeader(collapsed)}
             {!collapsed && siderExtra && (
-              <div className="border-b border-line px-3 py-2.5">
+              <div className="shrink-0 border-b border-line px-3 py-2.5">
                 {siderExtra}
               </div>
             )}
             <nav
               aria-label={isPlatform ? "平台主导航" : "商家工作台导航"}
-              className="flex-1 overflow-y-auto py-2"
+              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-2"
             >
               <Menu
                 mode="inline"
@@ -491,18 +491,18 @@ export function ConsoleLayout({
           size={248}
           closable={false}
           onClose={() => setMobileOpen(false)}
-          styles={{ body: { padding: 0 } }}
+          styles={{ body: { padding: 0, overflow: "hidden" } }}
         >
-          <div className="flex h-full flex-col bg-surface">
+          <div className="flex h-full flex-col overflow-hidden bg-surface">
             {renderBrandHeader(false)}
             {siderExtra && (
-              <div className="border-b border-line px-3 py-2.5">
+              <div className="shrink-0 border-b border-line px-3 py-2.5">
                 {siderExtra}
               </div>
             )}
             <nav
               aria-label="移动端主导航"
-              className="flex-1 overflow-y-auto py-2"
+              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-2"
             >
               <Menu
                 mode="inline"
@@ -529,17 +529,17 @@ export function ConsoleLayout({
             }}
             className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line shadow-2xs"
           >
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
               <Button
                 type="text"
-                className="lg:hidden"
+                className="shrink-0 lg:hidden"
                 icon={<MenuOutlined />}
                 onClick={() => setMobileOpen(true)}
                 aria-label="展开菜单"
               />
               <Button
                 type="text"
-                className="hidden text-ink-muted lg:inline-flex"
+                className="hidden shrink-0 text-ink-muted lg:inline-flex"
                 icon={
                   collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />
                 }
@@ -547,17 +547,18 @@ export function ConsoleLayout({
                 aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
               />
               <Breadcrumb
+                className="min-w-0 overflow-hidden [&>ol]:flex-nowrap [&>ol]:items-center [&>ol>li:last-child]:min-w-0 [&>ol>li:last-child]:truncate"
                 items={[
                   {
                     title: (
-                      <span className="text-dense text-ink-muted">
+                      <span className="whitespace-nowrap text-dense text-ink-muted">
                         {breadcrumbMeta.parent}
                       </span>
                     ),
                   },
                   {
                     title: (
-                      <strong className="text-console font-semibold text-ink-primary">
+                      <strong className="block truncate whitespace-nowrap text-console font-semibold text-ink-primary">
                         {breadcrumbMeta.title}
                       </strong>
                     ),
@@ -566,9 +567,9 @@ export function ConsoleLayout({
               />
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex shrink-0 items-center gap-2">
               <div
-                className="hidden sm:block"
+                className="hidden shrink-0 sm:block"
                 onFocusCapture={onQuickSearchFocus}
               >
                 <QuickSearchBar
@@ -580,6 +581,7 @@ export function ConsoleLayout({
                   merchants={merchants}
                   onNavigate={onSectionChange}
                   onSelectSearch={onQuickSearchSelect}
+                  className="[&_.global-search]:w-44 lg:[&_.global-search]:w-52 xl:[&_.global-search]:w-72"
                 />
               </div>
 
@@ -588,10 +590,12 @@ export function ConsoleLayout({
               {storefrontLink ?? (
                 <a
                   href="#market"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas-subtle px-3 py-1.5 text-dense font-medium text-ink-secondary no-underline transition hover:border-line-strong hover:text-ink-primary"
+                  title="逛采购商城"
+                  aria-label="逛采购商城"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-canvas-subtle px-2.5 py-1.5 text-dense font-medium text-ink-secondary no-underline transition hover:border-line-strong hover:text-ink-primary xl:px-3"
                 >
                   <ShoppingCartOutlined />
-                  <span className="hidden md:inline">逛采购商城</span>
+                  <span className="hidden xl:inline">逛采购商城</span>
                 </a>
               )}
 
@@ -603,7 +607,7 @@ export function ConsoleLayout({
                 <button
                   type="button"
                   aria-label="账号与工作台菜单"
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1 text-left transition hover:border-line-strong hover:bg-canvas-subtle"
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1 text-left transition hover:border-line-strong hover:bg-canvas-subtle"
                 >
                   <Avatar text={displayUser} />
                   <span className="hidden min-w-0 sm:block">
