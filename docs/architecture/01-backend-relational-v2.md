@@ -1,3 +1,5 @@
+> **⚠️ 历史快照 / 已被新版文档取代**：本文档记录早期架构阶段（61 表 V1..V5）的历史快照，内容已过时。最新 42 表透明基线、七模块 DDD 边界与真 CQRS 持久化架构请阅读权威新版：**[七模块 DDD 全景架构](01-ddd-7module-architecture.md)**。
+
 # 阶段 2 后端七模块与 61 表 `mysql-v2` 关系型架构
 
 > 权威文档索引：[docs/README.md](../README.md) · 代码基准：`main@287b8528` · 配套迁移说明：[db/migration-v2/README.md](../../db/migration-v2/README.md)

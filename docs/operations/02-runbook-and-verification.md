@@ -1,3 +1,5 @@
+> **⚠️ 历史快照 / 已被新版文档取代**：本文档记录早期运维与验证流程的历史快照，内容已过时。最新 5 个 `trigger/job` 定时任务运维、PII 3 类 5 列在线轮换、加密备份恢复与三层测试金字塔请阅读权威新版：**[生产部署、环境变量与运维手册](01-production-deployment-and-runbook.md)** 与 **[本地开发与三层测试金字塔](../development/01-local-dev-and-testing.md)**。
+
 # 运维值班手册、备份恢复、PII 密钥轮换与验证证据准则
 
 > 权威文档索引：[docs/README.md](../README.md) · 代码基准：`main@287b8528` · 部署架构：[阿里云生产化部署架构](01-aliyun-production-deployment.md)

@@ -1,3 +1,5 @@
+> **⚠️ 历史快照 / 已被新版文档取代**：本文档记录早期手写 CSS 变量与旧视觉基线阶段的历史快照，内容已过时。最新 React 19 / Antd v6 / Tailwind v4 双宿主物理隔离（`StorefrontHost` 首屏 0 KB `antd`）与 15 页小程序统一架构请阅读权威新版：**[七模块 DDD 全景架构](01-ddd-7module-architecture.md)**。
+
 # 阶段 4 三端设计变量体系、模块化前端架构与 W4 视觉零漂移基线
 
 > 权威文档索引：[docs/README.md](../README.md) · 代码基准：`main@ee9ffd85` · 视觉基线说明：[verification/visual/README.md](../../verification/visual/README.md)
