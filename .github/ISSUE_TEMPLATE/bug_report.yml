@@ -1,0 +1,122 @@
+name: 缺陷报告（Bug Report）
+description: 反馈前后端、小程序或运维缺陷（强制关联分支、Commit SHA、运行配置与模块级别）
+title: "[P2][模块] 简明描述缺陷现象"
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为避免因代码重构或旧镜像导致定位偏差，请务必准确填写**分支名、Commit SHA 与运行配置**。
+        若复现于容器/测试服，建议直接从 `/api/health` 读取构建版本或执行 `git rev-parse --short HEAD` 获取。
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: 严重级别
+      description: 按业务影响程度选择缺陷等级
+      options:
+        - P0 - 阻断上线/资金或数据损坏/严重越权
+        - P1 - 核心流程阻断/核心统计或状态严重失真/安全权限缺陷
+        - P2 - 主要功能异常/校验割裂/错误码泄露/可靠性隐患
+        - P3 - 交互体验/文案/窄屏排版细节瑕疵
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 所属模块
+      description: 选择缺陷归属的业务模块
+      options:
+        - M01 - 商家/平台工作台总览
+        - M02 - 商家端商品与报价（批发）
+        - M03 - 商家端清仓批次
+        - B01 - 认证、入驻与会话治理
+        - B06 - 买家订单、履约签收与进货单
+        - B07 - 清仓议价与预约看货
+        - B08 - 售后、退货、申诉与退款
+        - B09 - 发票与收货地址簿
+        - 财务对账 / 支付通道 / 结算
+        - 平台治理 / RBAC / 基础设施与定时任务
+        - 其他模块（请在正文注明）
+    validations:
+      required: true
+
+  - type: input
+    id: branch
+    attributes:
+      label: 复现分支名（Branch）
+      description: 复现时所处 Git 分支（执行 `git branch --show-current`）
+      placeholder: "例如：main 或 fix/m03-clearance"
+    validations:
+      required: true
+
+  - type: input
+    id: commit_sha
+    attributes:
+      label: Commit SHA（基线提交）
+      description: 复现代码对应的提交哈希（执行 `git rev-parse --short HEAD` 或从 `/api/health` 获取）
+      placeholder: "例如：ba4dbe64"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: surfaces
+    attributes:
+      label: 影响端别
+      description: 勾选受影响或已实测复现的端别
+      options:
+        - label: PC 买家商城（Storefront）
+        - label: 商家工作台（Merchant Console）
+        - label: 平台管理/财务后台（Platform / Finance Console）
+        - label: 微信小程序（Mini-Program）
+        - label: 后端 API / 定时任务 / 数据库
+
+  - type: textarea
+    id: runtime_config
+    attributes:
+      label: 运行配置与环境
+      description: 填写关键环境变量、数据库类型与浏览器/视口信息
+      value: |
+        - LIVE_MODE: true / false
+        - STORE_BACKEND: mysql-v2 / memory
+        - ENABLED_SCENES: WHOLESALE,CLEARANCE / WHOLESALE
+        - 浏览器/视口或设备: Chrome 1920x1080 / 1366x768 / 1093x614 / 微信开发者工具
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: 预期结果 vs 实际结果
+      description: 清晰对比预期业务不变量与实际观测现象
+      placeholder: |
+        - **预期**：...
+        - **实际**：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: 复现步骤
+      description: 提供最小可稳定复现步骤（含角色/权限前提与测试数据状态）
+      placeholder: |
+        1. 使用拥有 xxx 权限的账号登录...
+        2. 进入 #... 页面，执行...
+        3. 观察接口返回与界面现象...
+    validations:
+      required: true
+
+  - type: textarea
+    id: root_cause_and_evidence
+    attributes:
+      label: 根因定位、同源排查与日志证据（可选）
+      description: 如有初步源码定位、HTTP 响应码/载荷、控制台报错或跨端同源排查结论，请贴在此处
+      placeholder: |
+        - 涉及文件/接口：
+        - 接口状态码与响应摘要：
+        - 同源排查（PC / 商家 / 平台 / 小程序）：
+    validations:
+      required: false
