@@ -6,6 +6,7 @@ import {
   Card,
   Col,
   Input,
+  Popconfirm,
   Row,
   Select,
   Space,
@@ -55,6 +56,7 @@ import {
   computeClearanceInventorySummary,
   computeClearanceLotCounts,
   filterClearanceLots,
+  getClearanceResubmitGuard,
   resolveAbnormalClearanceTab,
   type ClearanceDrawerState,
   type ClearanceLotsFilterState,
@@ -186,8 +188,14 @@ export function ClearanceLotsPage({
     [lots, lotNowMs],
   );
   const inventorySummary = useMemo(
-    () => computeClearanceInventorySummary(lots, canReadInventory),
-    [canReadInventory, lots],
+    () =>
+      computeClearanceInventorySummary(
+        lots,
+        canReadInventory,
+        lotNowMs,
+        effectiveLotState,
+      ),
+    [canReadInventory, lotNowMs, lots],
   );
   const filtered = useMemo(
     () =>
@@ -230,23 +238,41 @@ export function ClearanceLotsPage({
   );
 
   const handleResubmit = useCallback(
-    async (lot: MerchantClearanceLotRecord) => {
-      if (!canEdit) {
-        onNotify("当前岗位无清仓批次提审权限", "warning");
-        return;
+    async (
+      lot: MerchantClearanceLotRecord,
+      options?: { throwOnError?: boolean },
+    ): Promise<boolean> => {
+      const guard = getClearanceResubmitGuard({
+        lot,
+        canEdit,
+        isMerchantActive,
+        nowMs: Date.now(),
+      });
+      if (!guard.visible || guard.disabled) {
+        const message = guard.reason ?? "当前清仓批次暂不可重新提审";
+        if (options?.throwOnError) {
+          throw new Error(message);
+        }
+        onNotify(message, "warning");
+        return false;
       }
       try {
         const outcome = await resubmitMutation.submitAsync({
           listingId: lot.listingId,
         });
-        if (!outcome.executed) return;
+        if (!outcome.executed) return false;
         await onRefreshProducts?.();
         onNotify("清仓批次已重新提交平台审核", "success");
+        return true;
       } catch (cause) {
+        if (options?.throwOnError) {
+          throw cause;
+        }
         onNotify(formatMerchantClientError(cause, "重新提审失败"), "warning");
+        return false;
       }
     },
-    [canEdit, onNotify, onRefreshProducts, resubmitMutation],
+    [canEdit, isMerchantActive, onNotify, onRefreshProducts, resubmitMutation],
   );
 
   const handleRestock = useCallback(
@@ -276,6 +302,7 @@ export function ClearanceLotsPage({
       {
         title: "清仓商品与资产明细",
         key: "lot",
+        width: 280,
         render: (_, lot) => {
           const isDropship = lot.fulfillmentMode === "SUPPLIER_DROPSHIP";
           const supplierName = lot.supplierId
@@ -295,7 +322,7 @@ export function ClearanceLotsPage({
                 <button
                   type="button"
                   onClick={() => setDrawer({ kind: "revise", lot })}
-                  className="block max-w-64 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
+                  className="block max-w-56 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
                 >
                   {lot.title}
                 </button>
@@ -319,7 +346,7 @@ export function ClearanceLotsPage({
                   )}
                 </Space>
                 {assetSummary && (
-                  <div className="max-w-64 truncate text-caption text-ink-secondary">
+                  <div className="max-w-56 truncate text-caption text-ink-secondary">
                     明细：{assetSummary}
                     {lot.assets.length > 2 ? ` 等 ${lot.assets.length} 项` : ""}
                   </div>
@@ -332,6 +359,7 @@ export function ClearanceLotsPage({
       {
         title: "售卖方式",
         key: "saleMode",
+        width: 108,
         render: (_, lot) => (
           <div className="space-y-1">
             <Tag
@@ -350,6 +378,7 @@ export function ClearanceLotsPage({
       {
         title: "价格",
         key: "price",
+        width: 112,
         render: (_, lot) => (
           <div className="space-y-0.5">
             <strong className="text-console font-semibold text-ink-primary">
@@ -366,6 +395,7 @@ export function ClearanceLotsPage({
       {
         title: "可售 / 锁定待发",
         key: "stock",
+        width: 132,
         render: (_, lot) => {
           const showStock = canReadInventory && lot.hasInventory;
           if (!showStock) {
@@ -394,6 +424,7 @@ export function ClearanceLotsPage({
       {
         title: "成色与截止日",
         key: "disclosure",
+        width: 144,
         render: (_, lot) => {
           const state = effectiveLotState(lot, lotNowMs);
           return (
@@ -414,6 +445,7 @@ export function ClearanceLotsPage({
       {
         title: "状态",
         key: "status",
+        width: 120,
         render: (_, lot) => {
           const state = effectiveLotState(lot, lotNowMs);
           return (
@@ -438,36 +470,60 @@ export function ClearanceLotsPage({
         title: "操作",
         key: "actions",
         align: "right",
-        render: (_, lot) => (
-          <Space size={4} wrap>
-            <Button
-              size="small"
-              onClick={() => setDrawer({ kind: "revise", lot })}
-            >
-              编辑
-            </Button>
-            {lot.listingState === "PUBLISHED" && (
+        fixed: "right",
+        width: 168,
+        render: (_, lot) => {
+          const state = effectiveLotState(lot, lotNowMs);
+          const resubmitGuard = getClearanceResubmitGuard({
+            lot,
+            canEdit,
+            isMerchantActive,
+            nowMs: lotNowMs,
+          });
+          return (
+            <Space size={4} wrap>
               <Button
                 size="small"
-                danger
-                disabled={!canEdit || suspendMutation.isPending}
-                onClick={() => void handleSuspend(lot)}
+                onClick={() => setDrawer({ kind: "revise", lot })}
               >
-                下架
+                {canEdit ? "编辑" : "查看"}
               </Button>
-            )}
-            {(lot.listingState === "SUSPENDED" ||
-              lot.listingState === "REJECTED") && (
-              <Button
-                size="small"
-                disabled={!canEdit || resubmitMutation.isPending}
-                onClick={() => void handleResubmit(lot)}
-              >
-                重新提审
-              </Button>
-            )}
-          </Space>
-        ),
+              {state === "PUBLISHED" && (
+                <Popconfirm
+                  title="确认下架该清仓批次？"
+                  description="下架后买家将无法继续下单，如需重新上架须再次提交平台审核。"
+                  okText="确认下架"
+                  cancelText="取消"
+                  okButtonProps={{
+                    danger: true,
+                    loading: suspendMutation.isPending,
+                  }}
+                  disabled={!canEdit || suspendMutation.isPending}
+                  onConfirm={() => handleSuspend(lot)}
+                >
+                  <Button
+                    size="small"
+                    danger
+                    disabled={!canEdit || suspendMutation.isPending}
+                    title={!canEdit ? "当前岗位无清仓批次下架权限" : undefined}
+                  >
+                    下架
+                  </Button>
+                </Popconfirm>
+              )}
+              {resubmitGuard.visible && (
+                <Button
+                  size="small"
+                  disabled={resubmitGuard.disabled || resubmitMutation.isPending}
+                  title={resubmitGuard.reason}
+                  onClick={() => void handleResubmit(lot)}
+                >
+                  重新提审
+                </Button>
+              )}
+            </Space>
+          );
+        },
       },
     ],
     [
@@ -476,6 +532,7 @@ export function ClearanceLotsPage({
       categoryNameMap,
       handleResubmit,
       handleSuspend,
+      isMerchantActive,
       lotNowMs,
       resubmitMutation.isPending,
       supplierNameMap,
@@ -485,6 +542,7 @@ export function ClearanceLotsPage({
 
   const editingLot = drawer.kind === "revise" ? drawer.lot : null;
   const abnormalTotal = counts.expired + counts.suspended + counts.rejected;
+  const hasMore = Boolean(lotsQuery.hasNextPage);
 
   return (
     <div className="space-y-4">
@@ -523,6 +581,14 @@ export function ClearanceLotsPage({
         </Space>
       </div>
 
+      {!isMerchantActive && (
+        <Alert
+          type="warning"
+          showIcon
+          title="当前店铺处于暂停营业状态，暂不可发布、修订或重新提审清仓批次。"
+        />
+      )}
+
       <Row gutter={[12, 12]}>
         <Col xs={12} sm={8} xl={4}>
           <Card
@@ -537,8 +603,13 @@ export function ClearanceLotsPage({
             ].join(" ")}
           >
             <Statistic
-              title={<span className="text-caption text-ink-muted">全部清仓批次</span>}
+              title={
+                <span className="text-caption text-ink-muted">
+                  全部清仓批次{hasMore ? "（仅已加载）" : ""}
+                </span>
+              }
               value={lotsQuery.isError ? "—" : counts.all}
+              suffix={!lotsQuery.isError && hasMore ? "+" : undefined}
             />
           </Card>
         </Col>
@@ -592,9 +663,7 @@ export function ClearanceLotsPage({
             }
             className={[
               "cursor-pointer border transition",
-              filters.tab === "expired" ||
-              filters.tab === "suspended" ||
-              filters.tab === "rejected"
+              filters.tab === "abnormal"
                 ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
                 : "border-line shadow-2xs",
             ].join(" ")}
@@ -637,8 +706,15 @@ export function ClearanceLotsPage({
             }
             className="-mb-px"
             items={[
-              { key: "all", label: `全部 (${counts.all})` },
+              {
+                key: "all",
+                label: `全部 (${counts.all}${hasMore ? "+" : ""})`,
+              },
               { key: "published", label: `在售 (${counts.published})` },
+              {
+                key: "abnormal",
+                label: `已过期/下架/驳回 (${abnormalTotal})`,
+              },
               { key: "expired", label: `已过期 (${counts.expired})` },
               { key: "pending", label: `待审核 (${counts.pending})` },
               { key: "suspended", label: `已下架 (${counts.suspended})` },
@@ -702,13 +778,28 @@ export function ClearanceLotsPage({
                 </Button>
               }
             />
+          ) : hasMore ? (
+            <Alert
+              type="info"
+              showIcon
+              title={`当前仅统计已加载的前 ${lots.length} 个清仓批次，仍有更多未加载记录`}
+              action={
+                <Button
+                  size="small"
+                  loading={lotsQuery.isFetchingNextPage}
+                  onClick={() => void lotsQuery.fetchNextPage()}
+                >
+                  加载更多
+                </Button>
+              }
+            />
           ) : undefined
         }
         columns={columns}
         dataSource={filtered}
         rowKey="lotId"
         loading={lotsQuery.isPending}
-        hasMore={Boolean(lotsQuery.hasNextPage)}
+        hasMore={hasMore}
         loadingMore={lotsQuery.isFetchingNextPage}
         onLoadMore={() => void lotsQuery.fetchNextPage()}
         loadedSummary={`已加载 ${lots.length} 个清仓批次（当前筛选 ${filtered.length} 条）`}
@@ -736,11 +827,13 @@ export function ClearanceLotsPage({
 
       {editingLot && (
         <ClearanceReviseDrawer
+          key={editingLot.lotId}
           liveUserId={liveUserId}
           lot={editingLot}
           suppliers={suppliers}
           canEdit={canEdit}
           canReadInventory={canReadInventory}
+          isMerchantActive={isMerchantActive}
           onRestock={
             isMerchantActive && canAdjustInventory
               ? (quantity, reason) =>
@@ -749,8 +842,10 @@ export function ClearanceLotsPage({
           }
           onClose={() => setDrawer(CLOSED_CLEARANCE_DRAWER)}
           onResubmit={async () => {
-            await handleResubmit(editingLot);
-            setDrawer(CLOSED_CLEARANCE_DRAWER);
+            const ok = await handleResubmit(editingLot, { throwOnError: true });
+            if (ok) {
+              setDrawer(CLOSED_CLEARANCE_DRAWER);
+            }
           }}
           onRevised={async (autoSuspended) => {
             setDrawer(CLOSED_CLEARANCE_DRAWER);

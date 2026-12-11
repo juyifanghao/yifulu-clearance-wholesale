@@ -14,10 +14,18 @@ import type { MerchantClearanceLotRecord as ClearanceLotRecord } from "../../../
 export type LotTab =
   | "all"
   | "published"
+  | "abnormal"
   | "expired"
   | "pending"
   | "suspended"
   | "rejected";
+
+export const CLEARANCE_TITLE_MAX_LENGTH = 160;
+export const CLEARANCE_ASSET_NAME_MAX_LENGTH = 200;
+export const CLEARANCE_LOCATION_MAX_LENGTH = 200;
+export const CLEARANCE_TEXT_MAX_LENGTH = 2000;
+export const CLEARANCE_SKU_CODE_MAX_LENGTH = 80;
+export const CLEARANCE_RESTOCK_REASON_MAX_LENGTH = 200;
 
 export const CONDITION_OPTIONS: Array<{
   code: string;
@@ -65,6 +73,19 @@ export const STANDARD_OWNERSHIP_DECLARATION =
 export const conditionLabel = (code: string) =>
   CONDITION_OPTIONS.find((item) => item.code === code)?.label ?? code;
 
+export const isClearanceLotReserved = (
+  lot: Pick<ClearanceLotRecord, "hasReserved" | "hasInventory" | "reserved">,
+): boolean => Boolean(lot.hasReserved) || (lot.hasInventory && lot.reserved > 0);
+
+export const isClearanceLotSoldTakeAll = (
+  lot: Pick<
+    ClearanceLotRecord,
+    "soldTakeAll" | "hasInventory" | "saleMode" | "sold"
+  >,
+): boolean =>
+  Boolean(lot.soldTakeAll) ||
+  (lot.hasInventory && lot.saleMode === "TAKE_ALL" && lot.sold > 0);
+
 export const lotVisualProduct = (lot: ClearanceLotRecord): Product => ({
   id: lot.lotId,
   listingId: lot.listingId,
@@ -83,6 +104,8 @@ export const lotVisualProduct = (lot: ClearanceLotRecord): Product => ({
   condition: conditionLabel(lot.disclosure.condition),
   status: lot.listingState,
   imageUrl: lot.imageUrl,
+  evidenceId: lot.disclosure.images[0] || undefined,
+  images: lot.disclosure.images,
 });
 
 export const effectiveLotState = (

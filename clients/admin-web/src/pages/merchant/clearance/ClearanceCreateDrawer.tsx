@@ -38,12 +38,17 @@ import {
 } from "./clearanceBlobGuard";
 import {
   createInitialClearanceCreateState,
+  isClearanceCreateDirty,
   promotePrimaryGalleryImage,
   validateClearanceCreateForm,
   type BundleAssetDraft,
   type ClearanceCreateFormState,
 } from "./clearanceCreateModel";
 import {
+  CLEARANCE_ASSET_NAME_MAX_LENGTH,
+  CLEARANCE_LOCATION_MAX_LENGTH,
+  CLEARANCE_TEXT_MAX_LENGTH,
+  CLEARANCE_TITLE_MAX_LENGTH,
   CLEARANCE_UNIT_PILLS,
   CONDITION_OPTIONS,
   EXPIRY_DAY_PILLS,
@@ -120,12 +125,15 @@ export function ClearanceCreateDrawer({
     initialState.selectedExpiryDays,
   );
   const [showMoreTerms, setShowMoreTerms] = useState(false);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
   const mountedRef = useRef(true);
   const uploadingRef = useRef(false);
   const blobRegistryRef = useRef<ClearanceBlobRegistry | null>(null);
+  const baselineRef = useRef<ClearanceCreateFormState>(initialState);
+  const errorAlertRef = useRef<HTMLDivElement | null>(null);
 
   const createLotMutation = useCreateClearanceLotMutation(
     liveUserId,
@@ -172,11 +180,89 @@ export function ClearanceCreateDrawer({
       selectableCategories.length > 0 &&
       !selectableCategories.some((c) => c.code === watchedCategory)
     ) {
-      formInstance.setFieldsValue({ category: selectableCategories[0].code });
+      const nextCategory = selectableCategories[0].code;
+      formInstance.setFieldsValue({ category: nextCategory });
+      if (baselineRef.current.category === watchedCategory) {
+        baselineRef.current = {
+          ...baselineRef.current,
+          category: nextCategory,
+        };
+      }
     }
   }, [formInstance, selectableCategories, watchedCategory]);
 
+  useEffect(() => {
+    if (error) {
+      errorAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [error]);
+
   const isBusy = createLotMutation.isPending || uploading;
+
+  const clearFeedback = () => {
+    setError("");
+    setDirtyConfirmOpen(false);
+  };
+
+  const assembleCurrentState = (): ClearanceCreateFormState => {
+    const vals = formInstance.getFieldsValue(
+      true,
+    ) as Partial<ClearanceCreateAntdValues>;
+    const fm = vals.fulfillmentMode ?? initialState.fulfillmentMode;
+    const rawMethods =
+      vals.deliveryMethods ?? Array.from(initialState.deliveryMethods);
+    return {
+      saleMode: vals.saleMode ?? initialState.saleMode,
+      fulfillmentMode: fm,
+      supplierId: vals.supplierId ?? "",
+      supplierSkuCode: vals.supplierSkuCode ?? "",
+      supplierCostYuan: vals.supplierCostYuan ?? "",
+      category: vals.category ?? initialState.category,
+      title: vals.title ?? "",
+      priceYuan:
+        vals.priceYuan == null ? "" : String(vals.priceYuan),
+      negotiable: Boolean(vals.negotiable),
+      pieceUnit: vals.pieceUnit ?? "",
+      initialStock:
+        vals.initialStock == null ? "" : String(vals.initialStock),
+      bundleAssets: vals.bundleAssets ?? initialState.bundleAssets,
+      condition: vals.condition ?? initialState.condition,
+      defects: vals.defects ?? "",
+      sourceLocation: vals.sourceLocation ?? "",
+      warrantyTerms: vals.warrantyTerms ?? "",
+      handoverTerms: vals.handoverTerms ?? "",
+      manufactureYear:
+        vals.manufactureYear == null ? "" : String(vals.manufactureYear),
+      ownershipAgreed: Boolean(vals.ownershipAgreed),
+      deliveryMethods:
+        fm === "SUPPLIER_DROPSHIP"
+          ? new Set(["SHIP"])
+          : new Set(
+              rawMethods.filter(
+                (m): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
+              ),
+            ),
+      deliveryFeeYuan:
+        vals.deliveryFeeYuan == null ? "" : String(vals.deliveryFeeYuan),
+      selectedExpiryDays,
+      expiresAt: vals.expiresAt ?? initialState.expiresAt,
+      images,
+    };
+  };
+
+  const requestClose = () => {
+    if (isBusy) return;
+    const dirty = isClearanceCreateDirty(
+      assembleCurrentState(),
+      baselineRef.current,
+    );
+    if (dirty && !dirtyConfirmOpen) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    setDirtyConfirmOpen(false);
+    onClose();
+  };
 
   const addFiles = async (files: File[]) => {
     if (uploadingRef.current || isBusy) return;
@@ -185,7 +271,7 @@ export function ClearanceCreateDrawer({
       return;
     }
     uploadingRef.current = true;
-    setError("");
+    clearFeedback();
     setUploading(true);
     try {
       const next = await uploadClearanceGalleryFiles(files, {
@@ -207,6 +293,7 @@ export function ClearanceCreateDrawer({
   };
 
   const removeImage = (id: string) => {
+    clearFeedback();
     const target = images.find((item) => item.id === id);
     getBlobRegistry().revoke(target?.previewUrl);
     setImages((prev) => prev.filter((item) => item.id !== id));
@@ -214,42 +301,7 @@ export function ClearanceCreateDrawer({
 
   const submit = async () => {
     if (isBusy) return;
-    const vals = formInstance.getFieldsValue(true) as Partial<ClearanceCreateAntdValues>;
-    const fm = vals.fulfillmentMode ?? initialState.fulfillmentMode;
-    const rawMethods = vals.deliveryMethods ?? Array.from(initialState.deliveryMethods);
-    const assembled: ClearanceCreateFormState = {
-      saleMode: vals.saleMode ?? initialState.saleMode,
-      fulfillmentMode: fm,
-      supplierId: vals.supplierId ?? "",
-      supplierSkuCode: vals.supplierSkuCode ?? "",
-      supplierCostYuan: vals.supplierCostYuan ?? "",
-      category: vals.category ?? initialState.category,
-      title: vals.title ?? "",
-      priceYuan: String(vals.priceYuan ?? initialState.priceYuan),
-      negotiable: Boolean(vals.negotiable),
-      pieceUnit: vals.pieceUnit ?? initialState.pieceUnit,
-      initialStock: String(vals.initialStock ?? initialState.initialStock),
-      bundleAssets: vals.bundleAssets ?? initialState.bundleAssets,
-      condition: vals.condition ?? initialState.condition,
-      defects: vals.defects ?? "",
-      sourceLocation: vals.sourceLocation ?? initialState.sourceLocation,
-      warrantyTerms: vals.warrantyTerms ?? initialState.warrantyTerms,
-      handoverTerms: vals.handoverTerms ?? initialState.handoverTerms,
-      manufactureYear: String(vals.manufactureYear ?? ""),
-      ownershipAgreed: Boolean(vals.ownershipAgreed),
-      deliveryMethods:
-        fm === "SUPPLIER_DROPSHIP"
-          ? new Set(["SHIP"])
-          : new Set(
-              rawMethods.filter(
-                (m): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
-              ),
-            ),
-      deliveryFeeYuan: String(vals.deliveryFeeYuan ?? "0"),
-      selectedExpiryDays,
-      expiresAt: vals.expiresAt ?? initialState.expiresAt,
-      images,
-    };
+    const assembled = assembleCurrentState();
 
     const validated = validateClearanceCreateForm({
       form: assembled,
@@ -258,11 +310,18 @@ export function ClearanceCreateDrawer({
       canCreate,
     });
     if (!validated.ok) {
+      if (
+        !assembled.sourceLocation.trim() ||
+        !assembled.handoverTerms.trim() ||
+        !assembled.warrantyTerms.trim()
+      ) {
+        setShowMoreTerms(true);
+      }
       setError(validated.error);
       return;
     }
 
-    setError("");
+    clearFeedback();
     try {
       const outcome = await createLotMutation.submitAsync(validated.payload);
       if (!outcome.executed || !mountedRef.current) return;
@@ -280,20 +339,55 @@ export function ClearanceCreateDrawer({
       open
       size="large"
       title="发布清仓批次"
-      onClose={() => !isBusy && onClose()}
+      onClose={requestClose}
       footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button disabled={isBusy} onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            type="primary"
-            disabled={!canCreate || uploading}
-            loading={createLotMutation.isPending}
-            onClick={() => void submit()}
-          >
-            确认发布清仓批次
-          </Button>
+        <div className="space-y-2">
+          {dirtyConfirmOpen && (
+            <Alert
+              type="warning"
+              showIcon
+              className="text-left"
+              title="当前填写的清仓批次内容尚未发布，确认放弃已编辑内容吗？"
+              action={
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    onClick={() => setDirtyConfirmOpen(false)}
+                  >
+                    继续编辑
+                  </Button>
+                  <Button
+                    size="small"
+                    danger
+                    onClick={() => {
+                      setDirtyConfirmOpen(false);
+                      onClose();
+                    }}
+                  >
+                    放弃修改
+                  </Button>
+                </Space>
+              }
+            />
+          )}
+          {error && (
+            <div ref={errorAlertRef}>
+              <Alert type="error" showIcon className="text-left" title={error} />
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <Button disabled={isBusy} onClick={requestClose}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              disabled={!canCreate || uploading}
+              loading={createLotMutation.isPending}
+              onClick={() => void submit()}
+            >
+              确认发布清仓批次
+            </Button>
+          </div>
         </div>
       }
     >
@@ -325,7 +419,7 @@ export function ClearanceCreateDrawer({
             deliveryFeeYuan: initialState.deliveryFeeYuan,
             expiresAt: initialState.expiresAt,
           }}
-          onValuesChange={() => setError("")}
+          onValuesChange={clearFeedback}
         >
           <Form.Item name="fulfillmentMode" hidden>
             <Input />
@@ -351,6 +445,7 @@ export function ClearanceCreateDrawer({
               supplierCostYuan={watchedSupplierCostYuan}
               suppliers={suppliers}
               onModeChange={(nextMode) => {
+                clearFeedback();
                 const firstActiveId =
                   suppliers.find((s) => s.state === "ACTIVE")?.id ?? "";
                 const patch: Partial<ClearanceCreateAntdValues> = {
@@ -364,15 +459,18 @@ export function ClearanceCreateDrawer({
                 }
                 formInstance.setFieldsValue(patch);
               }}
-              onSupplierIdChange={(val) =>
-                formInstance.setFieldsValue({ supplierId: val })
-              }
-              onSupplierSkuCodeChange={(val) =>
-                formInstance.setFieldsValue({ supplierSkuCode: val })
-              }
-              onSupplierCostYuanChange={(val) =>
-                formInstance.setFieldsValue({ supplierCostYuan: val })
-              }
+              onSupplierIdChange={(val) => {
+                clearFeedback();
+                formInstance.setFieldsValue({ supplierId: val });
+              }}
+              onSupplierSkuCodeChange={(val) => {
+                clearFeedback();
+                formInstance.setFieldsValue({ supplierSkuCode: val });
+              }}
+              onSupplierCostYuanChange={(val) => {
+                clearFeedback();
+                formInstance.setFieldsValue({ supplierCostYuan: val });
+              }}
             />
           </div>
 
@@ -393,6 +491,7 @@ export function ClearanceCreateDrawer({
 
             <Form.Item name="title" label="清仓标题" required>
               <Input
+                maxLength={CLEARANCE_TITLE_MAX_LENGTH}
                 aria-label="清仓批次标题"
                 placeholder={
                   watchedSaleMode === "TAKE_ALL"
@@ -465,9 +564,10 @@ export function ClearanceCreateDrawer({
                       value={watchedPieceUnit}
                       builtInUnits={CLEARANCE_UNIT_PILLS}
                       storageScope="clearance"
-                      onSelectUnit={(next) =>
-                        formInstance.setFieldsValue({ pieceUnit: next })
-                      }
+                      onSelectUnit={(next) => {
+                        clearFeedback();
+                        formInstance.setFieldsValue({ pieceUnit: next });
+                      }}
                     />
                   </div>
                 </>
@@ -505,6 +605,7 @@ export function ClearanceCreateDrawer({
                         <div className="col-span-6">
                           <Form.Item name={[field.name, "name"]} noStyle>
                             <Input
+                              maxLength={CLEARANCE_ASSET_NAME_MAX_LENGTH}
                               placeholder="物品名称（如：立式双门冷柜 500L）"
                               aria-label={`资产行${index + 1}名称`}
                             />
@@ -522,6 +623,7 @@ export function ClearanceCreateDrawer({
                         <div className="col-span-2">
                           <Form.Item name={[field.name, "unit"]} noStyle>
                             <Input
+                              maxLength={UNIT_MAX_LENGTH}
                               placeholder="单位"
                               aria-label={`资产行${index + 1}单位`}
                             />
@@ -535,7 +637,10 @@ export function ClearanceCreateDrawer({
                             disabled={fields.length <= 1}
                             icon={<DeleteOutlined />}
                             aria-label={`删除资产行${index + 1}`}
-                            onClick={() => remove(field.name)}
+                            onClick={() => {
+                              clearFeedback();
+                              remove(field.name);
+                            }}
                           />
                         </div>
                       </div>
@@ -544,9 +649,10 @@ export function ClearanceCreateDrawer({
                       type="dashed"
                       size="small"
                       icon={<PlusOutlined />}
-                      onClick={() =>
-                        add({ name: "", quantity: "1", unit: "台" })
-                      }
+                      onClick={() => {
+                        clearFeedback();
+                        add({ name: "", quantity: "1", unit: "台" });
+                      }}
                     >
                       添加一项物品
                     </Button>
@@ -571,12 +677,13 @@ export function ClearanceCreateDrawer({
                     key={opt.code}
                     color={watchedCondition === opt.code ? "orange" : "default"}
                     className="m-0 cursor-pointer select-none"
-                    onClick={() =>
+                    onClick={() => {
+                      clearFeedback();
                       formInstance.setFieldsValue({
                         condition: opt.code,
                         defects: opt.defaultDefects,
-                      })
-                    }
+                      });
+                    }}
                   >
                     {opt.pill}
                   </Tag>
@@ -585,7 +692,11 @@ export function ClearanceCreateDrawer({
             </div>
 
             <Form.Item name="defects" label="成色与瑕疵说明" required>
-              <Input.TextArea rows={2} aria-label="瑕疵说明" />
+              <Input.TextArea
+                rows={2}
+                maxLength={CLEARANCE_TEXT_MAX_LENGTH}
+                aria-label="瑕疵说明"
+              />
             </Form.Item>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -617,9 +728,10 @@ export function ClearanceCreateDrawer({
                 uploading={uploading}
                 label="上传清仓实拍照片"
                 onAddFiles={addFiles}
-                onSetPrimary={(id) =>
-                  setImages((prev) => promotePrimaryGalleryImage(prev, id))
-                }
+                onSetPrimary={(id) => {
+                  clearFeedback();
+                  setImages((prev) => promotePrimaryGalleryImage(prev, id));
+                }}
                 onRemove={removeImage}
               />
             </div>
@@ -635,6 +747,7 @@ export function ClearanceCreateDrawer({
                     color={selectedExpiryDays === days ? "orange" : "default"}
                     className="m-0 cursor-pointer select-none"
                     onClick={() => {
+                      clearFeedback();
                       setSelectedExpiryDays(days);
                       formInstance.setFieldsValue({
                         expiresAt: formatDateTimeInput(
@@ -651,7 +764,10 @@ export function ClearanceCreateDrawer({
                 <Input
                   type="datetime-local"
                   aria-label="批次有效期"
-                  onChange={() => setSelectedExpiryDays(null)}
+                  onChange={() => {
+                    clearFeedback();
+                    setSelectedExpiryDays(null);
+                  }}
                 />
               </Form.Item>
             </div>
@@ -671,9 +787,13 @@ export function ClearanceCreateDrawer({
                 <Form.Item
                   name="sourceLocation"
                   label="货源存放地点"
+                  required
                   className="mb-0"
                 >
-                  <Input aria-label="货源与存放地" />
+                  <Input
+                    maxLength={CLEARANCE_LOCATION_MAX_LENGTH}
+                    aria-label="货源与存放地"
+                  />
                 </Form.Item>
                 <Form.Item
                   name="manufactureYear"
@@ -681,6 +801,7 @@ export function ClearanceCreateDrawer({
                   className="mb-0"
                 >
                   <Input
+                    maxLength={4}
                     inputMode="numeric"
                     placeholder="如：2024"
                     aria-label="出厂年份"
@@ -689,16 +810,24 @@ export function ClearanceCreateDrawer({
                 <Form.Item
                   name="handoverTerms"
                   label="交接说明"
+                  required
                   className="mb-0 sm:col-span-2"
                 >
-                  <Input aria-label="交接条款" />
+                  <Input
+                    maxLength={CLEARANCE_TEXT_MAX_LENGTH}
+                    aria-label="交接条款"
+                  />
                 </Form.Item>
                 <Form.Item
                   name="warrantyTerms"
                   label="售后说明"
+                  required
                   className="mb-0 sm:col-span-2"
                 >
-                  <Input aria-label="质保与售后条款" />
+                  <Input
+                    maxLength={CLEARANCE_TEXT_MAX_LENGTH}
+                    aria-label="质保与售后条款"
+                  />
                 </Form.Item>
               </div>
             )}
@@ -714,8 +843,6 @@ export function ClearanceCreateDrawer({
             </Form.Item>
           </Card>
         </Form>
-
-        {error && <Alert type="error" showIcon title={error} />}
       </div>
     </Drawer>
   );

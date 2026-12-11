@@ -1,5 +1,9 @@
 import { formatDateTimeInput } from "../../../domain/dateTime";
-import { parseYuanToCents } from "../../../domain/money";
+import {
+  parseOptionalYuanToCents,
+  parseYuanToCents,
+} from "../../../domain/money";
+import { UNIT_MAX_LENGTH } from "../../../domain/unitDictionary";
 import type {
   AssetLineRequestDTO,
   CommandPayloads,
@@ -8,7 +12,14 @@ import type {
 } from "../../../generated/contracts";
 import type { SupplierItem } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import { STANDARD_OWNERSHIP_DECLARATION } from "./clearanceHelpers";
+import {
+  CLEARANCE_ASSET_NAME_MAX_LENGTH,
+  CLEARANCE_LOCATION_MAX_LENGTH,
+  CLEARANCE_SKU_CODE_MAX_LENGTH,
+  CLEARANCE_TEXT_MAX_LENGTH,
+  CLEARANCE_TITLE_MAX_LENGTH,
+  STANDARD_OWNERSHIP_DECLARATION,
+} from "./clearanceHelpers";
 
 export interface BundleAssetDraft {
   name: string;
@@ -87,6 +98,78 @@ export function createInitialClearanceCreateState(
   };
 }
 
+function areDeliveryMethodsEqual(
+  a: ReadonlySet<DeliveryMethod>,
+  b: ReadonlySet<DeliveryMethod>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function areBundleAssetsEqual(
+  a: readonly BundleAssetDraft[],
+  b: readonly BundleAssetDraft[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      (a[i]?.name ?? "") !== (b[i]?.name ?? "") ||
+      String(a[i]?.quantity ?? "") !== String(b[i]?.quantity ?? "") ||
+      (a[i]?.unit ?? "") !== (b[i]?.unit ?? "")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areImagesEqual(
+  a: readonly GalleryImageItem[],
+  b: readonly GalleryImageItem[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]?.id !== b[i]?.id) return false;
+  }
+  return true;
+}
+
+/** 全字段检测清仓发布表单是否存在未保存改动。 */
+export function isClearanceCreateDirty(
+  current: ClearanceCreateFormState,
+  initial: ClearanceCreateFormState,
+): boolean {
+  return (
+    current.saleMode !== initial.saleMode ||
+    current.fulfillmentMode !== initial.fulfillmentMode ||
+    current.supplierId !== initial.supplierId ||
+    current.supplierSkuCode !== initial.supplierSkuCode ||
+    current.supplierCostYuan !== initial.supplierCostYuan ||
+    current.category !== initial.category ||
+    current.title !== initial.title ||
+    current.priceYuan !== initial.priceYuan ||
+    current.negotiable !== initial.negotiable ||
+    current.pieceUnit !== initial.pieceUnit ||
+    current.initialStock !== initial.initialStock ||
+    !areBundleAssetsEqual(current.bundleAssets, initial.bundleAssets) ||
+    current.condition !== initial.condition ||
+    current.defects !== initial.defects ||
+    current.sourceLocation !== initial.sourceLocation ||
+    current.warrantyTerms !== initial.warrantyTerms ||
+    current.handoverTerms !== initial.handoverTerms ||
+    current.manufactureYear !== initial.manufactureYear ||
+    current.ownershipAgreed !== initial.ownershipAgreed ||
+    !areDeliveryMethodsEqual(current.deliveryMethods, initial.deliveryMethods) ||
+    current.deliveryFeeYuan !== initial.deliveryFeeYuan ||
+    current.selectedExpiryDays !== initial.selectedExpiryDays ||
+    current.expiresAt !== initial.expiresAt ||
+    !areImagesEqual(current.images, initial.images)
+  );
+}
+
 export function validateClearanceCreateForm(args: {
   form: ClearanceCreateFormState;
   merchantId: string;
@@ -105,19 +188,35 @@ export function validateClearanceCreateForm(args: {
   if (!form.category || /[\u4e00-\u9fa5]/.test(form.category)) {
     return { ok: false, error: "请选择有效的清仓分类" };
   }
-  if (!form.title.trim()) {
+  const trimmedTitle = form.title.trim();
+  if (!trimmedTitle) {
     return { ok: false, error: "请填写清仓批次标题" };
+  }
+  if (trimmedTitle.length > CLEARANCE_TITLE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `清仓批次标题不能超过 ${CLEARANCE_TITLE_MAX_LENGTH} 个字符`,
+    };
   }
   const priceCents = parseYuanToCents(form.priceYuan);
   if (priceCents === null || priceCents <= 0) {
     return { ok: false, error: "请填写大于 0 的销售价格" };
   }
-  const feeCents = parseYuanToCents(form.deliveryFeeYuan);
-  if (feeCents === null || Number(form.deliveryFeeYuan) < 0) {
+  const feeCents = parseOptionalYuanToCents(form.deliveryFeeYuan);
+  if (feeCents === null || feeCents < 0) {
     return { ok: false, error: "运费不能为负数" };
   }
   if (form.fulfillmentMode === "SUPPLIER_DROPSHIP" && !form.supplierId.trim()) {
     return { ok: false, error: "请选择合作代发供应商" };
+  }
+  if (
+    form.fulfillmentMode === "SUPPLIER_DROPSHIP" &&
+    form.supplierSkuCode.trim().length > CLEARANCE_SKU_CODE_MAX_LENGTH
+  ) {
+    return {
+      ok: false,
+      error: `厂家货号不能超过 ${CLEARANCE_SKU_CODE_MAX_LENGTH} 个字符`,
+    };
   }
   const hasCost =
     form.fulfillmentMode === "SUPPLIER_DROPSHIP" &&
@@ -142,13 +241,41 @@ export function validateClearanceCreateForm(args: {
   ) {
     return { ok: false, error: "批次截止有效期必须晚于当前时间" };
   }
+  const trimmedDefects = form.defects.trim();
+  const trimmedLocation = form.sourceLocation.trim();
+  const trimmedWarranty = form.warrantyTerms.trim();
+  const trimmedHandover = form.handoverTerms.trim();
   if (
-    !form.defects.trim() ||
-    !form.sourceLocation.trim() ||
-    !form.warrantyTerms.trim() ||
-    !form.handoverTerms.trim()
+    !trimmedDefects ||
+    !trimmedLocation ||
+    !trimmedWarranty ||
+    !trimmedHandover
   ) {
     return { ok: false, error: "请完整填写成色瑕疵、存放地、交接与售后说明" };
+  }
+  if (trimmedDefects.length > CLEARANCE_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `成色与瑕疵说明不能超过 ${CLEARANCE_TEXT_MAX_LENGTH} 个字符`,
+    };
+  }
+  if (trimmedLocation.length > CLEARANCE_LOCATION_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `货源存放地点不能超过 ${CLEARANCE_LOCATION_MAX_LENGTH} 个字符`,
+    };
+  }
+  if (trimmedHandover.length > CLEARANCE_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `交接说明不能超过 ${CLEARANCE_TEXT_MAX_LENGTH} 个字符`,
+    };
+  }
+  if (trimmedWarranty.length > CLEARANCE_TEXT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `售后说明不能超过 ${CLEARANCE_TEXT_MAX_LENGTH} 个字符`,
+    };
   }
   const yearNum = form.manufactureYear.trim()
     ? Number(form.manufactureYear)
@@ -169,12 +296,19 @@ export function validateClearanceCreateForm(args: {
     if (!Number.isInteger(stockQty) || stockQty < 1) {
       return { ok: false, error: "按件销售的可售数量必须为大于等于 1 的整数" };
     }
+    const pieceUnit = form.pieceUnit.trim() || "件";
+    if (pieceUnit.length > UNIT_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `计价单位不能超过 ${UNIT_MAX_LENGTH} 个字符`,
+      };
+    }
     assetsPayload = [
       {
         assetRef: `ITEM-1-${seedSuffix}`,
-        name: form.title.trim(),
+        name: trimmedTitle,
         quantity: stockQty,
-        unit: form.pieceUnit.trim() || "件",
+        unit: pieceUnit,
       },
     ];
   } else {
@@ -189,8 +323,20 @@ export function validateClearanceCreateForm(args: {
       if (!nm) {
         return { ok: false, error: `请填写第 ${i + 1} 行物品的名称` };
       }
+      if (nm.length > CLEARANCE_ASSET_NAME_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `第 ${i + 1} 行物品名称不能超过 ${CLEARANCE_ASSET_NAME_MAX_LENGTH} 个字符`,
+        };
+      }
       if (!Number.isInteger(qty) || qty < 1) {
         return { ok: false, error: `第 ${i + 1} 行物品数量必须为正整数` };
+      }
+      if (u.length > UNIT_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `第 ${i + 1} 行物品单位不能超过 ${UNIT_MAX_LENGTH} 个字符`,
+        };
       }
       assetsPayload.push({
         assetRef: `ITEM-${i + 1}-${seedSuffix}`,

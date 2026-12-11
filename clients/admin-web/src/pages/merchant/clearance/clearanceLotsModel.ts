@@ -1,6 +1,11 @@
 import type { ClearanceLotEffectiveState } from "../../../domain/clearanceValidity";
 import type { MerchantClearanceLotRecord as ClearanceLotRecord } from "../../../queries/merchantQueries";
-import { effectiveLotState, type LotTab } from "./clearanceHelpers";
+import {
+  effectiveLotState,
+  isClearanceLotSoldTakeAll,
+  isLotExpired,
+  type LotTab,
+} from "./clearanceHelpers";
 
 export type ClearanceSaleModeFilter = "ALL" | "PIECE" | "TAKE_ALL";
 
@@ -85,14 +90,20 @@ export function computeClearanceLotCounts(
   };
 }
 
-/** 汇总当前清仓批次列表的可售库存与权限可见状态。 */
+/** 仅汇总有效在售（effectiveState === "PUBLISHED"）清仓批次的可售库存与权限可见状态。 */
 export function computeClearanceInventorySummary(
   lots: readonly ClearanceLotRecord[],
   canReadInventory: boolean,
+  nowMs: number = Date.now(),
+  resolveState: ClearanceLotStateResolver = effectiveLotState,
 ): ClearanceLotInventorySummary {
+  const publishedLots = lots.filter(
+    (lot) => resolveState(lot, nowMs) === "PUBLISHED",
+  );
   const anyInventoryKnown =
-    canReadInventory && (lots.length === 0 || lots.some((l) => l.hasInventory));
-  const totalAvailableUnits = lots.reduce(
+    canReadInventory &&
+    (publishedLots.length === 0 || publishedLots.some((l) => l.hasInventory));
+  const totalAvailableUnits = publishedLots.reduce(
     (sum, item) =>
       item.hasInventory ? sum + Math.max(0, item.onHand - item.reserved) : sum,
     0,
@@ -100,13 +111,61 @@ export function computeClearanceInventorySummary(
   return { anyInventoryKnown, totalAvailableUnits };
 }
 
-/** 点击“已过期 / 下架 / 驳回”KPI 卡片时决定优先跳转的页签。 */
+/** 点击“已过期 / 下架 / 驳回”KPI 卡片时切至全量异常合集视图，确保角标数字与列表条数 1:1 一致。 */
 export function resolveAbnormalClearanceTab(
-  counts: ClearanceLotCounts,
+  _counts?: ClearanceLotCounts,
 ): LotTab {
-  if (counts.expired > 0) return "expired";
-  if (counts.rejected > 0) return "rejected";
-  return "suspended";
+  return "abnormal";
+}
+
+export interface ClearanceResubmitGuard {
+  visible: boolean;
+  disabled: boolean;
+  reason?: string;
+}
+
+/** 统一判定列表行与抽屉内「重新提审 / 直接重新提审」按钮的可见性、禁用态与原因提示。 */
+export function getClearanceResubmitGuard(args: {
+  lot: ClearanceLotRecord;
+  canEdit: boolean;
+  isMerchantActive: boolean;
+  nowMs?: number;
+}): ClearanceResubmitGuard {
+  const { lot, canEdit, isMerchantActive, nowMs = Date.now() } = args;
+  const isResubmittableState =
+    lot.listingState === "SUSPENDED" || lot.listingState === "REJECTED";
+  if (!isResubmittableState) {
+    return { visible: false, disabled: true };
+  }
+  if (isClearanceLotSoldTakeAll(lot)) {
+    return {
+      visible: false,
+      disabled: true,
+      reason: "整批打包批次已售出，不可重新提审",
+    };
+  }
+  if (!canEdit) {
+    return {
+      visible: true,
+      disabled: true,
+      reason: "当前岗位无清仓批次提审权限",
+    };
+  }
+  if (!isMerchantActive) {
+    return {
+      visible: true,
+      disabled: true,
+      reason: "当前店铺处于暂停营业状态，暂不可重新提审",
+    };
+  }
+  if (isLotExpired(lot, nowMs)) {
+    return {
+      visible: true,
+      disabled: true,
+      reason: "批次已过截止有效期，请先延长有效期后保存修订",
+    };
+  }
+  return { visible: true, disabled: false };
 }
 
 /** 按页签、售卖模式与关键词对清仓批次列表进行纯函数筛选。 */
@@ -125,6 +184,14 @@ export function filterClearanceLots(
   return lots.filter((lot) => {
     const eff = resolveState(lot, nowMs);
     if (filters.tab === "published" && eff !== "PUBLISHED") return false;
+    if (
+      filters.tab === "abnormal" &&
+      eff !== "EXPIRED" &&
+      eff !== "SUSPENDED" &&
+      eff !== "REJECTED"
+    ) {
+      return false;
+    }
     if (filters.tab === "expired" && eff !== "EXPIRED") return false;
     if (filters.tab === "pending" && eff !== "PENDING_REVIEW") return false;
     if (filters.tab === "suspended" && eff !== "SUSPENDED") return false;

@@ -133,6 +133,8 @@ export interface MerchantClearanceLotRecord {
   reviewReason: string;
   publishedAt?: string | null;
   hasInventory: boolean;
+  hasReserved?: boolean;
+  soldTakeAll?: boolean;
   onHand: number;
   reserved: number;
   sold: number;
@@ -379,19 +381,37 @@ export async function uploadMerchantProductEvidence(file: File): Promise<string>
   return String(uploaded.id);
 }
 
+const authorizedEvidenceInflight = new Map<string, Promise<string | null>>();
+
 export async function fetchAuthorizedMerchantEvidenceUrl(
   evidenceId: string,
 ): Promise<string | null> {
-  if (!evidenceId) return null;
-  const cached = api.getCachedEvidenceUrl(evidenceId);
+  const normalizedId = evidenceId.trim();
+  if (!normalizedId) return null;
+  const cached = api.getCachedEvidenceUrl(normalizedId);
   if (cached) return cached;
-  try {
-    const objectUrl = await api.fetchEvidenceObjectUrl(evidenceId);
-    api.cacheEvidenceUrl(evidenceId, objectUrl);
-    return objectUrl;
-  } catch {
-    return null;
+  const pending = authorizedEvidenceInflight.get(normalizedId);
+  if (pending) return pending;
+  let settled = false;
+  let task: Promise<string | null> | undefined;
+  task = (async () => {
+    try {
+      const objectUrl = await api.fetchEvidenceObjectUrl(normalizedId);
+      api.cacheEvidenceUrl(normalizedId, objectUrl);
+      return api.getCachedEvidenceUrl(normalizedId) ?? objectUrl;
+    } catch {
+      return null;
+    } finally {
+      settled = true;
+      if (task && authorizedEvidenceInflight.get(normalizedId) === task) {
+        authorizedEvidenceInflight.delete(normalizedId);
+      }
+    }
+  })();
+  if (!settled) {
+    authorizedEvidenceInflight.set(normalizedId, task);
   }
+  return task;
 }
 
 const WHOLESALE_ACCENTS = ["mint", "dark", "orange", "purple"] as const;
@@ -836,6 +856,7 @@ export async function fetchMerchantClearanceLotsPage(options: {
     surface: "merchant",
     merchantId: options.merchantId,
     enrich: true,
+    extraParams: { scene: "CLEARANCE" },
     cursor: options.cursor ?? null,
     signal: options.signal,
   });
@@ -854,6 +875,12 @@ export async function fetchMerchantClearanceLotsPage(options: {
     const hasInventory = canReadInventory && inventory != null;
     const saleMode: "PIECE" | "TAKE_ALL" =
       lot.saleMode === "TAKE_ALL" ? "TAKE_ALL" : "PIECE";
+    const hasReserved =
+      listing._hasReserved === true ||
+      (hasInventory && Number(inventory.reserved ?? 0) > 0);
+    const soldTakeAll =
+      listing._soldTakeAll === true ||
+      (hasInventory && saleMode === "TAKE_ALL" && Number(inventory.sold ?? 0) > 0);
     const assets: AssetLineRequestDTO[] = Array.isArray(lot.assets)
       ? lot.assets.map((asset) => ({
           assetRef: String(asset.assetRef ?? ""),
@@ -931,6 +958,8 @@ export async function fetchMerchantClearanceLotsPage(options: {
       reviewReason: String(listing.reviewReason ?? ""),
       publishedAt: listing.publishedAt ? String(listing.publishedAt) : null,
       hasInventory,
+      hasReserved,
+      soldTakeAll,
       onHand: hasInventory ? Number(inventory.onHand ?? 0) : 0,
       reserved: hasInventory ? Number(inventory.reserved ?? 0) : 0,
       sold: hasInventory ? Number(inventory.sold ?? 0) : 0,
@@ -1734,28 +1763,9 @@ export function useReviseClearanceLotMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
-  return useCommandMutation<
-    {
-      autoSuspendListingId?: string;
-      payload: CommandPayloads["clearance.revise"];
-    },
-    ClearanceLotResponseDTO
-  >({
-    mutationFn: async ({ autoSuspendListingId, payload }) => {
-      if (autoSuspendListingId) {
-        await httpClient.command(
-          "listing.suspend",
-          {
-            listingId: autoSuspendListingId,
-            reason: "商家下架调整清仓信息",
-          },
-          { surface: "merchant" },
-        );
-      }
-      return httpClient.command("clearance.revise", payload, {
-        surface: "merchant",
-      });
-    },
+  return useCommandMutation({
+    command: "clearance.revise",
+    surface: "merchant",
     invalidateKeys: [
       merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
       merchantQueryKeys.clearanceDetailPrefix(userId, merchantId),

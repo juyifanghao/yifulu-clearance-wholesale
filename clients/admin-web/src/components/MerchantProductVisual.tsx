@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { fetchAuthorizedMerchantEvidenceUrl } from "../queries/merchantQueries";
+import { api } from "../services/api";
 import type { Product } from "../types";
 
 type VisualKind =
@@ -156,13 +158,47 @@ export function MerchantProductVisual({
   product: Product;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const evidenceId = (product.evidenceId || product.images?.[0] || "").trim();
+  const cachedEvidenceUrl = evidenceId
+    ? api.getCachedEvidenceUrl(evidenceId)
+    : undefined;
+  const [failedPrimary, setFailedPrimary] = useState(false);
+  const [failedAuth, setFailedAuth] = useState(false);
+  const [resolvedEvidenceUrl, setResolvedEvidenceUrl] = useState<
+    string | undefined
+  >(() => (!product.imageUrl ? cachedEvidenceUrl : undefined));
 
   useEffect(() => {
-    setFailed(false);
-  }, [product.imageUrl]);
+    setFailedPrimary(false);
+    setFailedAuth(false);
+  }, [product.imageUrl, evidenceId]);
 
-  if (product.imageUrl && !failed) {
+  const needsAuthorizedUrl =
+    Boolean(evidenceId) && (!product.imageUrl || failedPrimary);
+
+  useEffect(() => {
+    if (!needsAuthorizedUrl || !evidenceId) {
+      setResolvedEvidenceUrl(undefined);
+      return;
+    }
+    const cached = api.getCachedEvidenceUrl(evidenceId);
+    if (cached) {
+      setResolvedEvidenceUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    setResolvedEvidenceUrl(undefined);
+    void fetchAuthorizedMerchantEvidenceUrl(evidenceId).then((url) => {
+      if (!cancelled && url) {
+        setResolvedEvidenceUrl(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [evidenceId, needsAuthorizedUrl]);
+
+  if (product.imageUrl && !failedPrimary) {
     return (
       <span
         className={`mp-visual mp-visual-photo inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
@@ -172,7 +208,27 @@ export function MerchantProductVisual({
           alt={product.title}
           loading="lazy"
           className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
+          onError={() => setFailedPrimary(true)}
+        />
+      </span>
+    );
+  }
+
+  const authSrc = needsAuthorizedUrl
+    ? (resolvedEvidenceUrl ?? cachedEvidenceUrl)
+    : undefined;
+
+  if (authSrc && !failedAuth) {
+    return (
+      <span
+        className={`mp-visual mp-visual-photo inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas-subtle ${className}`.trim()}
+      >
+        <img
+          src={authSrc}
+          alt={product.title}
+          loading="lazy"
+          className="h-full w-full object-cover"
+          onError={() => setFailedAuth(true)}
         />
       </span>
     );
