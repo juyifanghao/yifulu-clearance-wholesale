@@ -3,7 +3,6 @@ package com.yifulu.market.cases.payment;
 import com.yifulu.market.cases.shared.CaseRuntime;
 import com.yifulu.market.cases.shared.JobLeaseCoordinator;
 import com.yifulu.market.cases.shared.JobProgress;
-import com.yifulu.market.cases.shared.JobScan;
 import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
@@ -11,7 +10,6 @@ import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
-import com.yifulu.market.domain.shared.Repository;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +20,8 @@ import java.util.function.Consumer;
 
 public final class WechatCompensationJob {
     public static final String LEASE_WECHAT_SWEEP = "job:wechat.sweep";
+    private static final int BATCH_SIZE = 50;
+    private static final int MAX_BATCH_ROUNDS = 20;
 
     private final java.util.concurrent.locks.ReentrantLock sweepLock = new java.util.concurrent.locks.ReentrantLock();
     private final CaseRuntime runtime;
@@ -71,39 +71,94 @@ public final class WechatCompensationJob {
     }
 
     private Map<String, Integer> reconcileDue(AtomicInteger checked, AtomicInteger failures) {
-        var payments = JobScan.due(runtime.uow(), PaymentOrder.class, PaymentOrderState.PENDING.name(), runtime.now(),
-                ignored -> java.time.Instant.EPOCH, 20, 20);
-        for (var payment : payments) {
-            JobProgress.advanced();
-            try {
-                if (payment.channelEnum() == PaymentChannel.WECHAT
-                        && port.configured(payment.merchantId(), payment.payeeRef())) {
-                    reconcilePayment.accept(payment);
-                    checked.incrementAndGet();
-                }
-            } catch (LeaseLostException lost) {
-                throw lost;
-            } catch (RuntimeException error) {
-                runtime.log().error(
-                        "job.wechat_reconcile.payment_failed",
-                        Map.of(
-                                "paymentId", payment.id(),
-                                "orderId", payment.orderId(),
-                                "merchantId", payment.merchantId()),
-                        error);
-                failures.incrementAndGet();
-            }
-        }
+        reconcilePendingWechatPayments(checked, failures);
         for (RefundOrderState state : List.of(RefundOrderState.EXECUTING, RefundOrderState.UNKNOWN)) {
-            var refunds = JobScan.due(runtime.uow(), RefundOrder.class, state.name(), runtime.now(),
-                    ignored -> java.time.Instant.EPOCH, 20, 20);
-            for (var refund : refunds) {
+            reconcileWechatRefundsInState(state, checked, failures);
+        }
+        int abnormalRefunds = countAbnormal();
+        if (abnormalRefunds > 0) {
+            runtime.log().warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
+        }
+        return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", abnormalRefunds);
+    }
+
+    private void reconcilePendingWechatPayments(AtomicInteger checked, AtomicInteger failures) {
+        String afterId = "";
+        for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
+            final String cursor = afterId;
+            var paymentIds = runtime.uow().readOnly(tx -> tx.findPaymentOrderIdsByChannelAndState(
+                    PaymentChannel.WECHAT.name(), PaymentOrderState.PENDING.name(), cursor, BATCH_SIZE));
+            JobProgress.advanced();
+            if (paymentIds.isEmpty()) {
+                break;
+            }
+            for (String paymentId : paymentIds) {
                 JobProgress.advanced();
+                var paymentOpt = runtime.uow().readOnly(tx -> tx.find(PaymentOrder.class, paymentId));
+                if (paymentOpt.isEmpty()) {
+                    continue;
+                }
+                var payment = paymentOpt.get();
                 try {
-                    var payment = runtime.uow().readOnly(tx -> tx.get(PaymentOrder.class, refund.paymentId()));
-                    if (payment.channelEnum() != PaymentChannel.WECHAT
-                            || !port.configured(payment.merchantId(), payment.payeeRef()))
+                    if (payment.channelEnum() == PaymentChannel.WECHAT
+                            && payment.isPending()
+                            && port.configured(payment.merchantId(), payment.payeeRef())) {
+                        reconcilePayment.accept(payment);
+                        checked.incrementAndGet();
+                    }
+                } catch (LeaseLostException lost) {
+                    throw lost;
+                } catch (RuntimeException error) {
+                    runtime.log().error(
+                            "job.wechat_reconcile.payment_failed",
+                            Map.of(
+                                    "paymentId", payment.id(),
+                                    "orderId", payment.orderId(),
+                                    "merchantId", payment.merchantId()),
+                            error);
+                    failures.incrementAndGet();
+                }
+            }
+            if (paymentIds.size() < BATCH_SIZE) {
+                break;
+            }
+            afterId = paymentIds.get(paymentIds.size() - 1);
+        }
+    }
+
+    private void reconcileWechatRefundsInState(
+            RefundOrderState state, AtomicInteger checked, AtomicInteger failures) {
+        String afterId = "";
+        for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
+            final String cursor = afterId;
+            var refundIds = runtime.uow().readOnly(tx -> tx.findRefundOrderIdsByPaymentChannelAndState(
+                    PaymentChannel.WECHAT.name(), state.name(), cursor, BATCH_SIZE));
+            JobProgress.advanced();
+            if (refundIds.isEmpty()) {
+                break;
+            }
+            for (String refundId : refundIds) {
+                JobProgress.advanced();
+                var pair = runtime.uow().readOnly(tx -> {
+                    var refundOpt = tx.find(RefundOrder.class, refundId);
+                    if (refundOpt.isEmpty()) {
+                        return null;
+                    }
+                    var refund = refundOpt.get();
+                    var paymentOpt = tx.find(PaymentOrder.class, refund.paymentId());
+                    return paymentOpt.isEmpty() ? null : Map.entry(refund, paymentOpt.get());
+                });
+                if (pair == null) {
+                    continue;
+                }
+                var refund = pair.getKey();
+                var payment = pair.getValue();
+                try {
+                    if (refund.stateEnum() != state
+                            || payment.channelEnum() != PaymentChannel.WECHAT
+                            || !port.configured(payment.merchantId(), payment.payeeRef())) {
                         continue;
+                    }
                     reconcileRefund.accept(refund, payment);
                     checked.incrementAndGet();
                 } catch (LeaseLostException lost) {
@@ -120,28 +175,17 @@ public final class WechatCompensationJob {
                     failures.incrementAndGet();
                 }
             }
+            if (refundIds.size() < BATCH_SIZE) {
+                break;
+            }
+            afterId = refundIds.get(refundIds.size() - 1);
         }
-        int abnormalRefunds = countAbnormal();
-        if (abnormalRefunds > 0)
-            runtime.log().warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
-        return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", abnormalRefunds);
     }
+
     private int countAbnormal() {
-        return runtime.uow().readOnly(tx -> {
-            int count = 0;
-            String cursor = null;
-            do {
-                var page = tx.query(RefundOrder.class,
-                        new Repository.Query(null, null, RefundOrderState.ABNORMAL.name(), cursor, 100));
-                for (var refund : page) {
-                    if (tx.find(PaymentOrder.class, refund.paymentId())
-                            .map(payment -> payment.channelEnum() == PaymentChannel.WECHAT).orElse(false))
-                        count++;
-                }
-                JobProgress.advanced();
-                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
-            return count;
-        });
+        int count = runtime.uow().readOnly(tx -> tx.countRefundOrdersByPaymentChannelAndState(
+                PaymentChannel.WECHAT.name(), RefundOrderState.ABNORMAL.name()));
+        JobProgress.advanced();
+        return count;
     }
 }

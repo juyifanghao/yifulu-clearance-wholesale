@@ -4,25 +4,18 @@ import com.yifulu.market.app.MarketRuntimeConfig;
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.cases.identity.IdentityCases;
 import com.yifulu.market.cases.operations.ReliabilityJobs;
-import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.cases.shared.EventJournal;
-import com.yifulu.market.cases.shared.JobProgress;
-import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.trigger.ApiRateLimiters;
+import com.yifulu.market.trigger.job.SchedulerHeartbeat;
 import java.time.Clock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Bean;
@@ -34,11 +27,10 @@ import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.PropertySource;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.scheduling.annotation.Scheduled;
 
 @Configuration
 @EnableScheduling
-@ComponentScan("com.yifulu.market.cases")
+@ComponentScan({"com.yifulu.market.cases", "com.yifulu.market.trigger.job"})
 @Import({MarketDefaultPortsSelector.class, MarketAspectConfig.class})
 public class MarketConfiguration {
     private static final List<String> KNOWN_ENV_KEYS = List.of(
@@ -76,7 +68,7 @@ public class MarketConfiguration {
     }
 
     /**
-     * 启动期极简收口接线：完成微信发货同步事件挂载与默认管理员引导，彻底替代已退役的 {@code MarketUseCaseConfig}。
+     * 启动期极简收口接线：完成微信发货同步事件挂载、调度器心跳接入与默认管理员引导，彻底替代已退役的 {@code MarketUseCaseConfig}。
      */
     @Bean
     SmartInitializingSingleton marketCaseStartupWiring(
@@ -84,10 +76,13 @@ public class MarketConfiguration {
             IdentityCases identityCases,
             EventJournal eventJournal,
             WechatShippingSyncCases wechatShippingSyncCases,
-            ReliabilityJobs reliabilityJobs) {
+            ReliabilityJobs reliabilityJobs,
+            MarketHealthMonitor healthMonitor,
+            SchedulerHeartbeat schedulerHeartbeat) {
         return () -> {
             eventJournal.attachWechatShipping(wechatShippingSyncCases);
             reliabilityJobs.attachWechatShipping(wechatShippingSyncCases);
+            healthMonitor.attachSchedulerHeartbeat(schedulerHeartbeat::healthy);
             MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identityCases);
         };
     }
@@ -133,24 +128,6 @@ public class MarketConfiguration {
     }
 
     @Bean
-    JobRunner reliabilityJob(
-            ReliabilityJobs jobs,
-            ObjectProvider<WechatPaymentCases> wechatProvider,
-            ObjectProvider<WechatShippingSyncCases> wechatShippingProvider,
-            DiagnosticLogPort diagnosticLogPort,
-            MarketHealthMonitor healthMonitor,
-            @Value("${market.jobs.delay:30000}") long jobDelayMs) {
-        var runner = new JobRunner(
-                jobs,
-                wechatProvider.getIfAvailable(),
-                wechatShippingProvider.getIfAvailable(),
-                diagnosticLogPort,
-                jobDelayMs);
-        healthMonitor.attachSchedulerHeartbeat(runner::healthy);
-        return runner;
-    }
-
-    @Bean
     HealthIndicator marketStorage(MarketHealthMonitor healthMonitor) {
         return () -> healthMonitor.storageHealthy() ? Health.up().build() : Health.down().build();
     }
@@ -161,77 +138,7 @@ public class MarketConfiguration {
     }
 
     @Bean
-    HealthIndicator marketScheduler(JobRunner jobRunner) {
-        return () -> jobRunner.healthy() ? Health.up().build() : Health.down().build();
-    }
-
-    public static class JobRunner {
-        private static final long MAX_SAFE_DELAY_MS = (Long.MAX_VALUE - 60_000L) / 3L;
-        private final ReliabilityJobs jobs;
-        private final WechatPaymentCases wechat;
-        private final WechatShippingSyncCases wechatShipping;
-        private final DiagnosticLogPort log;
-        private final long maxStaleMs;
-        private final AtomicLong lastHeartbeatMs = new AtomicLong(System.currentTimeMillis());
-
-        public JobRunner(
-                ReliabilityJobs jobs,
-                WechatPaymentCases wechat,
-                WechatShippingSyncCases wechatShipping,
-                DiagnosticLogPort log,
-                long jobDelayMs) {
-            this.jobs = Objects.requireNonNull(jobs, "jobs");
-            this.wechat = wechat;
-            this.wechatShipping = wechatShipping;
-            this.log = Objects.requireNonNull(log, "log");
-            long clamped = Math.min(Math.max(1_000L, jobDelayMs), MAX_SAFE_DELAY_MS);
-            this.maxStaleMs = Math.max(clamped * 3L + 60_000L, 120_000L);
-        }
-
-        public boolean healthy() {
-            return (System.currentTimeMillis() - lastHeartbeatMs.get()) <= maxStaleMs;
-        }
-
-        void recordHeartbeatForTest(long epochMillis) {
-            lastHeartbeatMs.set(epochMillis);
-        }
-
-        @Scheduled(fixedDelayString = "${market.jobs.delay:30000}")
-        public void tick() {
-            lastHeartbeatMs.set(System.currentTimeMillis());
-            runIsolated("expire", jobs::expire);
-            runIsolated("dispatch", jobs::dispatch);
-            if (wechat != null && wechat.enabled()) {
-                runIsolated("wechat.sweep", () -> {
-                    var result = wechat.sweep();
-                    if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0) {
-                        log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
-                    }
-                });
-            }
-            if (wechatShipping != null) {
-                runIsolated("wechatShipping.sweep", () -> {
-                    var shipRes = wechatShipping.sweepScheduled();
-                    if (shipRes.get("failed") > 0) {
-                        log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
-                    }
-                });
-            }
-        }
-
-        private void runIsolated(String jobName, Runnable task) {
-            try {
-                JobProgress.run(task, () -> lastHeartbeatMs.set(System.currentTimeMillis()));
-            } catch (LeaseLostException lost) {
-                log.warn("job.scheduled_lease_lost", Map.of(
-                        "job", jobName,
-                        "lease", lost.leaseName(),
-                        "holder", lost.holderToken()));
-            } catch (RuntimeException error) {
-                log.error("job.scheduled_failed", Map.of("job", jobName), error);
-            } finally {
-                lastHeartbeatMs.set(System.currentTimeMillis());
-            }
-        }
+    HealthIndicator marketScheduler(SchedulerHeartbeat schedulerHeartbeat) {
+        return () -> schedulerHeartbeat.healthy() ? Health.up().build() : Health.down().build();
     }
 }

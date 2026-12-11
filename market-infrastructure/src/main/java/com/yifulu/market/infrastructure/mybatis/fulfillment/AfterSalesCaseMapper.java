@@ -214,6 +214,21 @@ public interface AfterSalesCaseMapper {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit);
 
+    /** P1-5：仅查已达超时截止线的售后单主键（覆盖命中 ix_after_sales_state_deadline，零回表、零聚合水合）。 */
+    @Select("""
+            SELECT id
+            FROM after_sales_case USE INDEX (ix_after_sales_state_deadline)
+            WHERE state = #{state}
+              AND review_deadline IS NOT NULL
+              AND review_deadline <= #{now}
+            ORDER BY review_deadline ASC, id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectDueTimeoutIds(
+            @Param("state") String state,
+            @Param("now") LocalDateTime now,
+            @Param("limit") int limit);
+
     /** 查询售后商品行明细（命中 PRIMARY）。 */
     @Select("""
             SELECT case_id, line_id, quantity, amount_cents, unshipped_qty,

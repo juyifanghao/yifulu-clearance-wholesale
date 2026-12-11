@@ -403,6 +403,20 @@ public interface TradeOrderMapper {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit);
 
+    /** P1-5：仅查已超时的交易订单主键（覆盖命中 ix_trade_order_state_expires，零回表、零聚合水合）。 */
+    @Select("""
+            SELECT id
+            FROM trade_order USE INDEX (ix_trade_order_state_expires)
+            WHERE state = #{state}
+              AND expires_at < #{now}
+            ORDER BY expires_at ASC, id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectDueIdsByState(
+            @Param("state") String state,
+            @Param("now") LocalDateTime now,
+            @Param("limit") int limit);
+
     /** 商家窗口内已支付订单看板汇总（单条 SQL 命中覆盖索引 ix_trade_order_merchant_state_paid）。 */
     @Select("""
             SELECT COUNT(*) AS paid_order_count,

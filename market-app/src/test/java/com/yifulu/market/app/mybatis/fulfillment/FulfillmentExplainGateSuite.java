@@ -118,7 +118,7 @@ public final class FulfillmentExplainGateSuite {
                     shipState.name(),
                     FulfillmentMode.SUPPLIER_DROPSHIP, sid, dispatchId, "SUPPLIER_PORTAL",
                     method == DeliveryMethod.SHIP ? "SF" : "", "EXT-" + idx, 0, "", "", Map.of(), Set.of(),
-                    null, pickupCode));
+                    ts, pickupCode));
 
             String syncId = WechatShippingSync.idForShipment(shipmentId);
             WechatShippingSyncState syncState = syncStates[idx % syncStates.length];
@@ -179,7 +179,7 @@ public final class FulfillmentExplainGateSuite {
         registerInvoiceRequestParams(params, cursorTime, seedTaxId, seedDocSha);
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, dataSource, params);
-        assertEquals(101, report.statements().size(), "全部 101 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(105, report.statements().size(), "全部 105 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         assertCoreIndexes(report);
     }
@@ -229,6 +229,11 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByIdAndSupplierId", Map.of("id", "ship_exp_001", "supplierId", "sup_m01_01"));
         params.put(p + "selectReadyPickupByCodeHash",
                 Map.of("merchantId", "mer_003", "pickupCodeHash", seedPickupHash));
+        params.put(p + "selectDueExpressAutoConfirmIds",
+                Map.of("state", ShipmentState.SHIPPED.name(), "shippedBefore", cursorTime.minusSeconds(180), "limit",
+                        20));
+        params.put(p + "selectDueReadyPickupIds",
+                Map.of("now", cursorTime.plusDays(1).minusSeconds(180), "limit", 20));
         params.put(p + "selectByOrderId", Map.of("orderId", "ord_0021"));
         params.put(p + "selectByDispatchId", Map.of("dispatchId", "disp_exp_001"));
         params.put(p + "selectBySupplierAndStateFirstPage",
@@ -288,6 +293,8 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByOrderId", Map.of("orderId", "ord_0021"));
         params.put(p + "selectDueForSync",
                 Map.of("state", WechatShippingSyncState.PENDING.name(), "now", dueTime, "limit", 20));
+        params.put(p + "selectDueIds",
+                Map.of("state", WechatShippingSyncState.PENDING.name(), "now", dueTime, "limit", 20));
         params.put(p + "updateSyncOptimistic", Map.ofEntries(
                 Map.entry("id", syncId),
                 Map.entry("paymentId", "pay_exp_1"),
@@ -334,6 +341,8 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByOwnerAllStatesAfterCursor",
                 Map.of("ownerId", "u_001", "cursorCreatedAt", cursorTime, "cursorId", "as_exp_010", "limit", 20));
         params.put(p + "selectDueForTimeout",
+                Map.of("state", AfterSalesState.APPLIED.name(), "now", dueTime, "limit", 20));
+        params.put(p + "selectDueTimeoutIds",
                 Map.of("state", AfterSalesState.APPLIED.name(), "now", dueTime, "limit", 20));
         params.put(p + "selectLinesByCaseId", Map.of("caseId", "as_exp_001"));
         params.put(p + "selectLinesByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
@@ -471,6 +480,10 @@ public final class FulfillmentExplainGateSuite {
                 report.requireStatement(sp + "selectByMerchantAndStateAfterCursor").tablePlans().get(0).key());
         assertEquals("ix_shipment_owner_state_created",
                 report.requireStatement(sp + "selectByOwnerAndStateAfterCursor").tablePlans().get(0).key());
+        assertEquals("ix_shipment_state_method_created",
+                report.requireStatement(sp + "selectDueExpressAutoConfirmIds").tablePlans().get(0).key());
+        assertEquals("ix_shipment_state_method_pickup_expires",
+                report.requireStatement(sp + "selectDueReadyPickupIds").tablePlans().get(0).key());
 
         String wp = WechatShippingSyncMapper.class.getName() + ".";
         assertEquals("uk_wx_ship_sync_shipment",
@@ -479,6 +492,8 @@ public final class FulfillmentExplainGateSuite {
                 report.requireStatement(wp + "selectByOrderId").tablePlans().get(0).key());
         assertEquals("ix_wx_ship_sync_poll",
                 report.requireStatement(wp + "selectDueForSync").tablePlans().get(0).key());
+        assertEquals("ix_wx_ship_sync_poll",
+                report.requireStatement(wp + "selectDueIds").tablePlans().get(0).key());
 
         String ap = AfterSalesCaseMapper.class.getName() + ".";
         assertEquals("ix_after_sales_order",
@@ -489,6 +504,8 @@ public final class FulfillmentExplainGateSuite {
                 report.requireStatement(ap + "selectByOwnerAndStateAfterCursor").tablePlans().get(0).key());
         assertEquals("ix_after_sales_state_deadline",
                 report.requireStatement(ap + "selectDueForTimeout").tablePlans().get(0).key());
+        assertEquals("ix_after_sales_state_deadline",
+                report.requireStatement(ap + "selectDueTimeoutIds").tablePlans().get(0).key());
 
         String pp = InvoiceProfileMapper.class.getName() + ".";
         assertEquals("ix_invoice_profile_tax_id",

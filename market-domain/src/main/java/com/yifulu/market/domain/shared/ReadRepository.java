@@ -272,4 +272,62 @@ public interface ReadRepository {
     default Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
         return Optional.empty();
     }
+
+    /**
+     * P1-5：按订单状态与过期时间索引直查已到期交易订单主键（严格 {@code expires_at < now}，命中 {@code ix_trade_order_state_expires}）。
+     */
+    default List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：按售后状态与超时截止时间索引直查已到期售后单主键（{@code review_deadline <= now}，命中 {@code ix_after_sales_state_deadline}）。
+     */
+    default List<String> findDueAfterSalesCaseIds(String state, Instant now, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：按包裹状态、快递方式与发货时间索引直查达到自动确认收货截止线的快递包裹主键（命中 {@code ix_shipment_state_method_created}）。
+     */
+    default List<String> findDueExpressAutoConfirmShipmentIds(String state, Instant shippedBefore, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：按自提待核销状态与提货过期时间索引直查已过期自提单主键（命中 {@code ix_shipment_state_method_pickup_expires}）。
+     */
+    default List<String> findDueReadyPickupShipmentIds(Instant now, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：按同步状态与下次调度时间索引直查已到期微信发货同步任务主键（命中 {@code ix_wx_ship_sync_poll}）。
+     */
+    default List<String> findDueWechatShippingSyncIds(String state, Instant now, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：按支付渠道与状态复合索引直查支付单主键（限定微信渠道补偿，严禁扫描银行转账单；命中 {@code ix_payment_order_channel_state_id}）。
+     */
+    default List<String> findPaymentOrderIdsByChannelAndState(
+            String channel, String state, String afterId, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：按退款状态联合支付渠道索引直查退款单主键（限定微信渠道补偿，严禁扫描银行退款单；命中 {@code ix_refund_order_state_id_payment}）。
+     */
+    default List<String> findRefundOrderIdsByPaymentChannelAndState(
+            String channel, String state, String afterId, int limit) {
+        return List.of();
+    }
+
+    /**
+     * P1-5：单条 SQL {@code JOIN COUNT(*)} 统计指定渠道与状态的退款单数量（根治 {@code countAbnormal()} N+1）。
+     */
+    default int countRefundOrdersByPaymentChannelAndState(String channel, String state) {
+        return 0;
+    }
 }

@@ -1,11 +1,13 @@
 package com.yifulu.market.infrastructure.persistence;
 
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
@@ -23,6 +25,7 @@ import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
@@ -34,6 +37,8 @@ import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
@@ -1175,6 +1180,147 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             && "READY".equals(s.state())
                             && normHash.equals(s.pickupHash()))
                     .findFirst();
+        }
+
+        @Override
+        public List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
+            Objects.requireNonNull(state, "state");
+            Objects.requireNonNull(now, "now");
+            return allOf(TradeOrder.class).stream()
+                    .filter(o -> state.equals(o.state()) && o.expiresAt() != null && now.isAfter(o.expiresAt()))
+                    .sorted(Comparator.comparing(TradeOrder::expiresAt).thenComparing(TradeOrder::id))
+                    .limit(limit)
+                    .map(TradeOrder::id)
+                    .toList();
+        }
+
+        @Override
+        public List<String> findDueAfterSalesCaseIds(String state, Instant now, int limit) {
+            Objects.requireNonNull(state, "state");
+            Objects.requireNonNull(now, "now");
+            return allOf(AfterSalesCase.class).stream()
+                    .filter(c -> state.equals(c.state())
+                            && c.reviewDeadline() != null
+                            && !now.isBefore(c.reviewDeadline()))
+                    .sorted(Comparator.comparing(AfterSalesCase::reviewDeadline).thenComparing(AfterSalesCase::id))
+                    .limit(limit)
+                    .map(AfterSalesCase::id)
+                    .toList();
+        }
+
+        @Override
+        public List<String> findDueExpressAutoConfirmShipmentIds(String state, Instant shippedBefore, int limit) {
+            Objects.requireNonNull(state, "state");
+            Objects.requireNonNull(shippedBefore, "shippedBefore");
+            return allOf(Shipment.class).stream()
+                    .filter(s -> state.equals(s.state())
+                            && s.method() == DeliveryMethod.SHIP
+                            && (s.shippedAt() == null || !s.shippedAt().isAfter(shippedBefore)))
+                    .sorted(Comparator.comparing(
+                            (Shipment s) -> s.shippedAt() == null ? Instant.EPOCH : s.shippedAt())
+                            .thenComparing(Shipment::id))
+                    .limit(limit)
+                    .map(Shipment::id)
+                    .toList();
+        }
+
+        @Override
+        public List<String> findDueReadyPickupShipmentIds(Instant now, int limit) {
+            Objects.requireNonNull(now, "now");
+            return allOf(Shipment.class).stream()
+                    .filter(s -> "READY".equals(s.state())
+                            && s.method() == DeliveryMethod.PICKUP
+                            && s.pickupExpiresAt() != null
+                            && !now.isBefore(s.pickupExpiresAt()))
+                    .sorted(Comparator.comparing(Shipment::pickupExpiresAt).thenComparing(Shipment::id))
+                    .limit(limit)
+                    .map(Shipment::id)
+                    .toList();
+        }
+
+        @Override
+        public List<String> findDueWechatShippingSyncIds(String state, Instant now, int limit) {
+            Objects.requireNonNull(state, "state");
+            Objects.requireNonNull(now, "now");
+            return allOf(WechatShippingSync.class).stream()
+                    .filter(s -> state.equals(s.state())
+                            && s.nextAttemptAt() != null
+                            && !s.nextAttemptAt().isAfter(now))
+                    .sorted(Comparator.comparing(WechatShippingSync::nextAttemptAt)
+                            .thenComparing(WechatShippingSync::id))
+                    .limit(limit)
+                    .map(WechatShippingSync::id)
+                    .toList();
+        }
+
+        @Override
+        public List<String> findPaymentOrderIdsByChannelAndState(
+                String channel, String state, String afterId, int limit) {
+            Objects.requireNonNull(channel, "channel");
+            Objects.requireNonNull(state, "state");
+            String cursor = afterId == null ? "" : afterId;
+            return allOf(PaymentOrder.class).stream()
+                    .filter(p -> channel.equals(p.channel())
+                            && state.equals(p.state())
+                            && p.id().compareTo(cursor) > 0)
+                    .sorted(Comparator.comparing(PaymentOrder::id))
+                    .limit(limit)
+                    .map(PaymentOrder::id)
+                    .toList();
+        }
+
+        @Override
+        public List<String> findRefundOrderIdsByPaymentChannelAndState(
+                String channel, String state, String afterId, int limit) {
+            Objects.requireNonNull(channel, "channel");
+            Objects.requireNonNull(state, "state");
+            String cursor = afterId == null ? "" : afterId;
+            return allOf(RefundOrder.class).stream()
+                    .filter(r -> state.equals(r.state())
+                            && r.id().compareTo(cursor) > 0
+                            && find(PaymentOrder.class, r.paymentId())
+                                    .map(p -> channel.equals(p.channel()))
+                                    .orElse(false))
+                    .sorted(Comparator.comparing(RefundOrder::id))
+                    .limit(limit)
+                    .map(RefundOrder::id)
+                    .toList();
+        }
+
+        @Override
+        public int countRefundOrdersByPaymentChannelAndState(String channel, String state) {
+            Objects.requireNonNull(channel, "channel");
+            Objects.requireNonNull(state, "state");
+            return (int) allOf(RefundOrder.class).stream()
+                    .filter(r -> state.equals(r.state())
+                            && find(PaymentOrder.class, r.paymentId())
+                                    .map(p -> channel.equals(p.channel()))
+                                    .orElse(false))
+                    .count();
+        }
+
+        @Override
+        public int deleteCommandReceiptsCreatedBefore(Instant cutoff, int limit) {
+            if (readOnly) {
+                throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
+            }
+            Objects.requireNonNull(cutoff, "cutoff");
+            if (limit < 1 || limit > 10_000) {
+                throw new IllegalArgumentException("limit must be in [1, 10000]");
+            }
+            Instant bound = truncMillis(cutoff);
+            List<String> victims = allOf(CommandReceipt.class).stream()
+                    .filter(r -> r.createdAt() != null && r.createdAt().isBefore(bound))
+                    .sorted(Comparator.comparing(CommandReceipt::createdAt).thenComparing(CommandReceipt::id))
+                    .limit(limit)
+                    .map(CommandReceipt::id)
+                    .toList();
+            for (String id : victims) {
+                String k = key(CommandReceipt.class, id);
+                data.remove(k);
+                updatedAt.remove(k);
+            }
+            return victims.size();
         }
 
         public Optional<String> claimOwner(String ns, String key) {

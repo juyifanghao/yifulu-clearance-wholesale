@@ -195,6 +195,10 @@ public final class TradeExplainSampleFactory {
                 "state", TradeOrderState.PENDING_PAYMENT.name(),
                 "now", nowUtc,
                 "limit", 20));
+        params.put(p + "selectDueIdsByState", Map.of(
+                "state", TradeOrderState.PENDING_PAYMENT.name(),
+                "now", nowUtc,
+                "limit", 20));
         params.put(p + "selectMerchantPaidOrdersSummary", Map.of(
                 "merchantId", anchor.merchantId(),
                 "fromInclusive", fromUtc,

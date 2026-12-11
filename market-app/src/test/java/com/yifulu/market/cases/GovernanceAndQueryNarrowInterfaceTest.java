@@ -19,6 +19,7 @@ import com.yifulu.market.cases.operations.ReliabilityJobs;
 import com.yifulu.market.cases.operations.ResourceListEnricher;
 import com.yifulu.market.cases.operations.ResourceMaskingPolicy;
 import com.yifulu.market.cases.operations.ResourceQueryService;
+import com.yifulu.market.cases.operations.RetentionCleanupCases;
 import com.yifulu.market.cases.payment.ReconciliationCases;
 import com.yifulu.market.cases.payment.WechatCompensationJob;
 import com.yifulu.market.cases.shared.CaseRuntime;
@@ -89,6 +90,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
                 PlatformMaintenanceCases.class,
                 ReconciliationCases.class,
                 ReliabilityJobs.class,
+                RetentionCleanupCases.class,
                 WechatCompensationJob.class,
                 CatalogQueryService.class,
                 CatalogDetailHydrator.class,
@@ -120,6 +122,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
         List<Class<?>> noCommandKernel = List.of(
                 PlatformMaintenanceCases.class,
                 ReliabilityJobs.class,
+                RetentionCleanupCases.class,
                 WechatCompensationJob.class,
                 CatalogQueryService.class,
                 CatalogDetailHydrator.class,
@@ -139,6 +142,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
 
         List<Class<?>> noEventJournal = List.of(
                 PlatformMaintenanceCases.class,
+                RetentionCleanupCases.class,
                 WechatCompensationJob.class,
                 CatalogQueryService.class,
                 CatalogDetailHydrator.class,
@@ -180,6 +184,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
         assertNoFieldOfType(CartViewProjector.class, ActorAuthorization.class);
         assertNoFieldOfType(WechatCompensationJob.class, ActorAuthorization.class);
         assertNoFieldOfType(ReliabilityJobs.class, ActorAuthorization.class);
+        assertNoFieldOfType(RetentionCleanupCases.class, ActorAuthorization.class);
 
         // 窄接口不得反向依赖具体实现类 CaseSupport；ReadOnlyCaseRuntime 不得暴露写事务 UnitOfWork
         for (var method : CommandKernel.class.getDeclaredMethods()) {

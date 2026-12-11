@@ -21,6 +21,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 import java.util.Set;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -152,6 +153,8 @@ class ArchitectureTest {
             .resideInAPackage("com.yifulu.market.trigger..")
             .and()
             .resideOutsideOfPackage("com.yifulu.market.trigger.http..")
+            .and()
+            .resideOutsideOfPackage("com.yifulu.market.trigger.job..")
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage("org.springframework..", "jakarta.servlet..");
@@ -168,6 +171,35 @@ class ArchitectureTest {
                                     "org.springframework.http..",
                                     "org.springframework.stereotype..",
                                     "org.springframework.validation.."))));
+
+    @ArchTest
+    static final ArchRule trigger_job_adapters_only_use_scheduling_spring_packages = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.trigger.job..")
+            .should()
+            .dependOnClassesThat(
+                    resideInAnyPackage("org.springframework..")
+                            .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
+                                    "org.springframework.scheduling..",
+                                    "org.springframework.stereotype..",
+                                    "org.springframework.beans.factory.."))));
+
+    /** P1-5：全部 @Scheduled 定时触发器必须归位到 com.yifulu.market.trigger.job..，严禁散落在 market-app 或 market-case。 */
+    @ArchTest
+    static final ArchRule scheduled_annotations_reside_exclusively_in_trigger_job = methods()
+            .that()
+            .areAnnotatedWith(Scheduled.class)
+            .should()
+            .beDeclaredInClassesThat()
+            .resideInAPackage("com.yifulu.market.trigger.job..");
+
+    /** P1-5：永久禁止重新引入已物理删除的全表内存水合扫描器 JobScan。 */
+    @ArchTest
+    static final ArchRule retired_job_scan_is_permanently_removed = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market..")
+            .should()
+            .haveSimpleName("JobScan");
 
     @ArchTest
     static final ArchRule infrastructure_does_not_depend_inward_on_application = noClasses()

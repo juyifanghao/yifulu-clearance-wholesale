@@ -1082,6 +1082,9 @@ class PaymentRefundVoucherRelationalMySqlIT {
         sampleParams.put(
                 payPrefix + "summarizePlatformSucceededByWindow",
                 Map.of("state", "SUCCEEDED", "fromInclusive", fromUtc, "toExclusive", toUtc));
+        sampleParams.put(
+                payPrefix + "selectIdsByChannelAndState",
+                Map.of("channel", "WECHAT", "state", "PENDING", "afterId", "", "limit", 50));
         Map<String, Object> payUpdateParams = new LinkedHashMap<>();
         payUpdateParams.put("id", "pay_hc_0001");
         payUpdateParams.put("channel", "BANK");
@@ -1172,6 +1175,12 @@ class PaymentRefundVoucherRelationalMySqlIT {
         sampleParams.put(
                 refPrefix + "summarizePlatformSucceededByWindow",
                 Map.of("state", "SUCCEEDED", "fromInclusive", fromUtc, "toExclusive", toUtc));
+        sampleParams.put(
+                refPrefix + "selectIdsByPaymentChannelAndState",
+                Map.of("channel", "WECHAT", "state", "EXECUTING", "afterId", "", "limit", 50));
+        sampleParams.put(
+                refPrefix + "countByPaymentChannelAndState",
+                Map.of("channel", "WECHAT", "state", "ABNORMAL"));
         Map<String, Object> refUpdateParams = new LinkedHashMap<>();
         refUpdateParams.put("id", "ref_hc_0001");
         refUpdateParams.put("state", "EXECUTING");
@@ -1200,6 +1209,15 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 report, refPrefix + "summarizeMerchantSucceededByWindow", "ix_refund_order_merchant_state_confirmed");
         assertCoveringIndex(
                 report, refPrefix + "summarizePlatformSucceededByWindow", "ix_refund_order_state_confirmed");
+        assertCoveringIndex(
+                report, payPrefix + "selectIdsByChannelAndState", "ix_payment_order_channel_state_id");
+        StatementExplainResult dueRefundExplain = report
+                .requireStatement(refPrefix + "selectIdsByPaymentChannelAndState");
+        assertEquals("ix_refund_order_state_id_payment", dueRefundExplain.tablePlans().get(0).key());
+        assertTrue(dueRefundExplain.tablePlans().get(0).usingIndex());
+        StatementExplainResult countAbnExplain = report.requireStatement(refPrefix + "countByPaymentChannelAndState");
+        assertEquals("ix_refund_order_state_id_payment", countAbnExplain.tablePlans().get(0).key());
+        assertTrue(countAbnExplain.tablePlans().get(0).usingIndex());
     }
 
     private static void assertCoveringIndex(ExplainReport report, String statementId, String expectedKey) {

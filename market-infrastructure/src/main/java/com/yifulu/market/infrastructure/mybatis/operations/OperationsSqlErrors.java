@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 final class OperationsSqlErrors {
     static final int MAX_PAGE_LIMIT = 200;
+    static final int MAX_DELETE_BATCH_LIMIT = 10_000;
     static final LocalDateTime MAX_UTC_CURSOR_TIME = LocalDateTime.of(9999, 12, 31, 23, 59, 59, 999_000_000);
     private static final int MYSQL_DUPLICATE_KEY_CODE = 1062;
     private static final int MYSQL_DEADLOCK_CODE = 1213;
@@ -41,6 +42,13 @@ final class OperationsSqlErrors {
     static int requirePageLimit(int limit) {
         if (limit < 1 || limit > MAX_PAGE_LIMIT) {
             throw new IllegalArgumentException("分页大小 limit 必须位于 [1, " + MAX_PAGE_LIMIT + "] 区间内");
+        }
+        return limit;
+    }
+
+    static int requireDeleteBatchLimit(int limit) {
+        if (limit < 1 || limit > MAX_DELETE_BATCH_LIMIT) {
+            throw new IllegalArgumentException("分批清理 limit 必须位于 [1, " + MAX_DELETE_BATCH_LIMIT + "] 区间内");
         }
         return limit;
     }

@@ -389,6 +389,22 @@ public interface PaymentOrderMapper {
             @Param("fromInclusive") LocalDateTime fromInclusive,
             @Param("toExclusive") LocalDateTime toExclusive);
 
+    /** P1-5：仅按支付渠道与状态复合索引直查待补偿支付单主键（严禁扫描银行转账单；覆盖命中 ix_payment_order_channel_state_id）。 */
+    @Select("""
+            SELECT id
+            FROM payment_order USE INDEX (ix_payment_order_channel_state_id)
+            WHERE channel = #{channel}
+              AND state = #{state}
+              AND id > #{afterId}
+            ORDER BY id ASC
+            LIMIT #{limit}
+            """)
+    List<String> selectIdsByChannelAndState(
+            @Param("channel") String channel,
+            @Param("state") String state,
+            @Param("afterId") String afterId,
+            @Param("limit") int limit);
+
     /** 写入新支付单记录。 */
     @Insert("""
             INSERT INTO payment_order (

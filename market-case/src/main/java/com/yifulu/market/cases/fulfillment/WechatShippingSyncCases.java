@@ -8,7 +8,6 @@ import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.JobLeaseCoordinator;
 import com.yifulu.market.cases.shared.JobProgress;
-import com.yifulu.market.cases.shared.JobScan;
 import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.cases.shared.RetryOnDeadlock;
 import com.yifulu.market.cases.trade.OrderShipments;
@@ -48,6 +47,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class WechatShippingSyncCases {
     public static final String LEASE_WECHAT_SHIPPING_SWEEP = "job:wechatShipping.sweep";
+    private static final int DUE_BATCH_SIZE = 50;
     private static final Actor SYSTEM = new Actor("system-wechat-shipping");
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
@@ -197,24 +197,21 @@ public class WechatShippingSyncCases {
         if (!configured())
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
         for (WechatShippingSyncState state : List.of(WechatShippingSyncState.PENDING, WechatShippingSyncState.FAILED)) {
-            var candidates = JobScan.due(runtime.uow(), WechatShippingSync.class, state.name(), runtime.now(),
-                    WechatShippingSync::nextAttemptAt, 50, 500);
-            for (var item : candidates) {
+            var candidateIds = runtime.uow().readOnly(
+                    tx -> tx.findDueWechatShippingSyncIds(state.name(), runtime.now(), DUE_BATCH_SIZE));
+            JobProgress.advanced();
+            for (String syncId : candidateIds) {
                 JobProgress.advanced();
                 WechatShippingSyncState outcome;
                 try {
-                    outcome = deliver(item);
+                    outcome = deliver(syncId);
                 } catch (LeaseLostException lost) {
                     throw lost;
                 } catch (RuntimeException error) {
                     // A failed acknowledgment commit leaves the durable attempt reserved for investigation.
                     runtime.log().error(
                             "job.wechat_shipping.item_failed",
-                            Map.of(
-                                    "syncId", item.id(),
-                                    "orderId", item.orderId(),
-                                    "shipmentId", item.shipmentId(),
-                                    "merchantId", item.merchantId()),
+                            Map.of("syncId", syncId),
                             error);
                     failed.incrementAndGet();
                     continue;
@@ -231,11 +228,11 @@ public class WechatShippingSyncCases {
         return Map.of("synced", synced.get(), "failed", failed.get(), "skipped", skipped.get());
     }
 
-    private WechatShippingSyncState deliver(WechatShippingSync candidate) {
-        String syncId = candidate.id();
-        var prepared = runtime.uow().transact(tx -> prepareUpload(tx, candidate));
+    private WechatShippingSyncState deliver(String syncId) {
+        var prepared = runtime.uow().transact(tx -> prepareUpload(tx, syncId));
         if (prepared == null)
             return null;
+        var attempt = prepared.attempt();
         WechatShippingPort.UploadResult result;
         try {
             result = port.upload(prepared.command());
@@ -244,9 +241,9 @@ public class WechatShippingSyncCases {
                     "job.wechat_shipping.outcome_unknown",
                     Map.of(
                             "syncId", syncId,
-                            "orderId", candidate.orderId(),
-                            "shipmentId", candidate.shipmentId(),
-                            "merchantId", candidate.merchantId()),
+                            "orderId", attempt.orderId(),
+                            "shipmentId", attempt.shipmentId(),
+                            "merchantId", attempt.merchantId()),
                     error);
             result = null;
         }
@@ -310,9 +307,12 @@ public class WechatShippingSyncCases {
 
     private record PreparedUpload(WechatShippingSync attempt, WechatShippingPort.UploadCommand command) {}
 
-    private PreparedUpload prepareUpload(Repository tx, WechatShippingSync candidate) {
-        var order = tx.getForUpdate(TradeOrder.class, candidate.orderId());
-        var syncOpt = tx.findForUpdate(WechatShippingSync.class, candidate.id());
+    private PreparedUpload prepareUpload(Repository tx, String syncId) {
+        var peekOpt = tx.find(WechatShippingSync.class, syncId);
+        if (peekOpt.isEmpty())
+            return null;
+        var order = tx.getForUpdate(TradeOrder.class, peekOpt.get().orderId());
+        var syncOpt = tx.findForUpdate(WechatShippingSync.class, syncId);
         if (syncOpt.isEmpty())
             return null;
         var sync = syncOpt.get();

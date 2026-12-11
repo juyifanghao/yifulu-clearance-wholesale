@@ -4,7 +4,17 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseMapper;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.WechatShippingSyncMapper;
+import com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptMapper;
+import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -212,6 +222,100 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     @Override
     public Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
         return dashboardQueries.countActionablePendingQuotes(session, merchantId, activeAt);
+    }
+
+    @Override
+    public List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
+        Objects.requireNonNull(state, "state");
+        Objects.requireNonNull(now, "now");
+        int bound = requirePositiveLimit(limit);
+        return List.copyOf(session.getMapper(TradeOrderMapper.class)
+                .selectDueIdsByState(state.strip(), toUtcDateTime(now), bound));
+    }
+
+    @Override
+    public List<String> findDueAfterSalesCaseIds(String state, Instant now, int limit) {
+        Objects.requireNonNull(state, "state");
+        Objects.requireNonNull(now, "now");
+        int bound = requirePositiveLimit(limit);
+        return List.copyOf(session.getMapper(AfterSalesCaseMapper.class)
+                .selectDueTimeoutIds(state.strip(), toUtcDateTime(now), bound));
+    }
+
+    @Override
+    public List<String> findDueExpressAutoConfirmShipmentIds(String state, Instant shippedBefore, int limit) {
+        Objects.requireNonNull(state, "state");
+        Objects.requireNonNull(shippedBefore, "shippedBefore");
+        int bound = requirePositiveLimit(limit);
+        return List.copyOf(session.getMapper(ShipmentMapper.class)
+                .selectDueExpressAutoConfirmIds(state.strip(), toUtcDateTime(shippedBefore), bound));
+    }
+
+    @Override
+    public List<String> findDueReadyPickupShipmentIds(Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        int bound = requirePositiveLimit(limit);
+        return List.copyOf(session.getMapper(ShipmentMapper.class)
+                .selectDueReadyPickupIds(toUtcDateTime(now), bound));
+    }
+
+    @Override
+    public List<String> findDueWechatShippingSyncIds(String state, Instant now, int limit) {
+        Objects.requireNonNull(state, "state");
+        Objects.requireNonNull(now, "now");
+        int bound = requirePositiveLimit(limit);
+        return List.copyOf(session.getMapper(WechatShippingSyncMapper.class)
+                .selectDueIds(state.strip(), toUtcDateTime(now), bound));
+    }
+
+    @Override
+    public List<String> findPaymentOrderIdsByChannelAndState(
+            String channel, String state, String afterId, int limit) {
+        Objects.requireNonNull(channel, "channel");
+        Objects.requireNonNull(state, "state");
+        int bound = requirePositiveLimit(limit);
+        String cursor = afterId == null ? "" : afterId;
+        return List.copyOf(session.getMapper(PaymentOrderMapper.class)
+                .selectIdsByChannelAndState(channel.strip(), state.strip(), cursor, bound));
+    }
+
+    @Override
+    public List<String> findRefundOrderIdsByPaymentChannelAndState(
+            String channel, String state, String afterId, int limit) {
+        Objects.requireNonNull(channel, "channel");
+        Objects.requireNonNull(state, "state");
+        int bound = requirePositiveLimit(limit);
+        String cursor = afterId == null ? "" : afterId;
+        return List.copyOf(session.getMapper(RefundOrderMapper.class)
+                .selectIdsByPaymentChannelAndState(channel.strip(), state.strip(), cursor, bound));
+    }
+
+    @Override
+    public int countRefundOrdersByPaymentChannelAndState(String channel, String state) {
+        Objects.requireNonNull(channel, "channel");
+        Objects.requireNonNull(state, "state");
+        return session.getMapper(RefundOrderMapper.class)
+                .countByPaymentChannelAndState(channel.strip(), state.strip());
+    }
+
+    @Override
+    public int deleteCommandReceiptsCreatedBefore(Instant cutoff, int limit) {
+        requireWritable();
+        Objects.requireNonNull(cutoff, "cutoff");
+        int bound = requirePositiveLimit(limit);
+        return session.getMapper(CommandReceiptMapper.class)
+                .deleteCreatedBefore(toUtcDateTime(cutoff), bound);
+    }
+
+    private static int requirePositiveLimit(int limit) {
+        if (limit < 1 || limit > 10_000) {
+            throw new IllegalArgumentException("limit must be in [1, 10000]");
+        }
+        return limit;
+    }
+
+    private static LocalDateTime toUtcDateTime(Instant instant) {
+        return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
     }
 
     private void requireWritable() {

@@ -223,10 +223,12 @@ public record AfterSalesCase(
                 ? null
                 : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), action, target.name(),
                         note);
-        Instant nextDeadline = approved || target == AfterSalesState.CLOSED ? reviewDeadline : appealDeadline;
+        Instant nextDeadline;
         if (target == AfterSalesState.RETURN_REQUIRED) {
+            nextDeadline = actual != null ? actual.occurredAt().plus(Duration.ofDays(7)) : reviewDeadline;
             return copy(target, note, null, null, nextDeadline, actual);
         }
+        nextDeadline = approved || target == AfterSalesState.CLOSED ? reviewDeadline : appealDeadline;
         return copy(target, note, returnCarrier, returnTracking, nextDeadline, actual);
     }
 
