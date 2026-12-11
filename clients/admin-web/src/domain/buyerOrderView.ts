@@ -14,10 +14,19 @@ export type BuyerOrderTone = "orange" | "blue" | "teal" | "green" | "crimson" | 
 export interface BuyerOrderRefundBudgetLike {
   held?: number;
   refunded?: number;
+  heldQty?: Record<string, number>;
+  paidQty?: Record<string, number>;
   heldCents?: Record<string, number>;
   paidCents?: Record<string, number>;
   freightHeld?: number;
   freightPaid?: number;
+  unshippedRefundedQty?: Record<string, number>;
+  inTransitRefundedQty?: Record<string, number>;
+}
+
+export interface BuyerOrderLineLike {
+  lineId?: string;
+  quantity?: number;
 }
 
 export interface BuyerOrderLike {
@@ -25,7 +34,9 @@ export interface BuyerOrderLike {
   paymentState: string;
   totalCents: number;
   delivery?: { method?: string };
+  lines?: readonly BuyerOrderLineLike[];
   shipped?: Record<string, number>;
+  received?: Record<string, number>;
   refundBudget?: BuyerOrderRefundBudgetLike;
 }
 
@@ -80,6 +91,61 @@ export function orderHeldRefundCents(order: Pick<BuyerOrderLike, "refundBudget">
     0,
   );
   return heldLines + Number(order.refundBudget?.freightHeld ?? 0);
+}
+
+function sumQuantityMap(map?: Record<string, number> | null): number {
+  if (!map) return 0;
+  return Object.values(map).reduce(
+    (sum, n) => sum + Math.max(0, Number(n ?? 0)),
+    0,
+  );
+}
+
+export interface BuyerOrderFulfillmentQuantities {
+  orderedQty: number;
+  shippedQty: number;
+  receivedQty: number;
+  inTransitRefundedQty: number;
+  unshippedRefundedQty: number;
+  inTransitUnreceivedQty: number;
+  unshippedQty: number;
+}
+
+export function computeBuyerOrderFulfillmentQuantities(
+  order: Pick<BuyerOrderLike, "lines" | "shipped" | "received" | "refundBudget">,
+): BuyerOrderFulfillmentQuantities {
+  const shippedQty = sumQuantityMap(order.shipped);
+  const receivedQty = sumQuantityMap(order.received);
+  const inTransitRefundedQty = sumQuantityMap(
+    order.refundBudget?.inTransitRefundedQty,
+  );
+  const unshippedRefundedQty = sumQuantityMap(
+    order.refundBudget?.unshippedRefundedQty,
+  );
+  const lines = order.lines;
+  const hasLines = Array.isArray(lines) && lines.length > 0;
+  const orderedQty = hasLines
+    ? lines.reduce(
+        (sum, line) => sum + Math.max(0, Number(line?.quantity ?? 0)),
+        0,
+      )
+    : 0;
+  const inTransitUnreceivedQty = Math.max(
+    0,
+    shippedQty - receivedQty - inTransitRefundedQty,
+  );
+  const unshippedQty = hasLines
+    ? Math.max(0, orderedQty - shippedQty - unshippedRefundedQty)
+    : 0;
+  return {
+    orderedQty,
+    shippedQty,
+    receivedQty,
+    inTransitRefundedQty,
+    unshippedRefundedQty,
+    inTransitUnreceivedQty,
+    unshippedQty,
+  };
 }
 
 /**
@@ -271,10 +337,35 @@ export function resolveBuyerOrderStatus(
 
   if (order.state === "ACTIVE" && order.paymentState === "PAID") {
     const isPickup = order.delivery?.method === "PICKUP";
-    const shippedQty = Object.values(order.shipped ?? {}).reduce(
-      (sum, n) => sum + Number(n ?? 0),
-      0,
-    );
+    const hasLines = Array.isArray(order.lines) && order.lines.length > 0;
+    const { shippedQty, inTransitUnreceivedQty, unshippedQty } =
+      computeBuyerOrderFulfillmentQuantities(order);
+
+    if (inTransitUnreceivedQty > 0) {
+      const isPartialShipment = unshippedQty > 0;
+      return {
+        label: isPickup
+          ? isPartialShipment
+            ? "部分备妥 · 待自提"
+            : "已备妥待自提"
+          : isPartialShipment
+            ? "部分发货 · 待收货"
+            : "已发货待收货",
+        bucket: isPickup ? "PENDING_PICKUP" : "PENDING_RECEIVE",
+        tone: "teal",
+        stepIndex: 2,
+        showStepper: true,
+        canPay: false,
+        canCancel: false,
+        isPaymentException: false,
+        isRefundedException: false,
+        capturedAmountCents,
+        refundedAmountCents: effectiveRefundedCents,
+        heldRefundCents,
+        amountTag: "实付",
+      };
+    }
+
     if (shippedQty === 0) {
       return {
         label: isPickup ? "待门店备货" : "待卖家发货",
@@ -292,10 +383,29 @@ export function resolveBuyerOrderStatus(
         amountTag: "实付",
       };
     }
+
+    if (unshippedQty > 0 || !hasLines) {
+      return {
+        label: isPickup ? "部分已提 · 待备余货" : "部分已签收 · 待发余货",
+        bucket: "PENDING_SHIP",
+        tone: "blue",
+        stepIndex: 1,
+        showStepper: true,
+        canPay: false,
+        canCancel: false,
+        isPaymentException: false,
+        isRefundedException: false,
+        capturedAmountCents,
+        refundedAmountCents: effectiveRefundedCents,
+        heldRefundCents,
+        amountTag: "实付",
+      };
+    }
+
     return {
-      label: isPickup ? "已备妥待自提" : "已发货待收货",
-      bucket: isPickup ? "PENDING_PICKUP" : "PENDING_RECEIVE",
-      tone: "teal",
+      label: "售后核实中",
+      bucket: "EXCEPTION",
+      tone: "orange",
       stepIndex: 2,
       showStepper: true,
       canPay: false,

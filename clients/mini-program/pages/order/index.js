@@ -3,6 +3,7 @@ const { api, run } = ui;
 const { receiptQuantities } = require("../../utils/receipt");
 const { emptyInvoiceForm } = require("../../utils/invoice");
 const {
+  attachShipmentLineItems,
   decoratePayment,
   buildSnapshotView,
   isOrderPaymentExpired,
@@ -96,13 +97,13 @@ Page({
           vouchers = vocEntry.value;
         }
       }
-      this.setData(
-        orderModel.buildOrderDetailState({
-          order: o, health: h, shipments: sh, payments: pa, aftersales: af,
-          invoices, invoiceProfiles, invoiceLoadError, vouchers,
-          merchantSellerType, shopServicePhone,
-        }),
-      );
+      const detailState = orderModel.buildOrderDetailState({
+        order: o, health: h, shipments: sh, payments: pa, aftersales: af,
+        invoices, invoiceProfiles, invoiceLoadError, vouchers,
+        merchantSellerType, shopServicePhone,
+      });
+      detailState.shipments = attachShipmentLineItems(o, detailState.shipments);
+      this.setData(detailState);
     });
   },
   setTracking(shipmentId, entry) {

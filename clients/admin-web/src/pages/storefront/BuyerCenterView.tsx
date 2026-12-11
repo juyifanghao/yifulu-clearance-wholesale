@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, RefreshCw } from "lucide-react";
+import { ChevronLeft, RefreshCw, X } from "lucide-react";
 import {
   nextExpiryDelayMs,
   resolveQuoteValidity,
@@ -195,6 +195,12 @@ export function BuyerCenterView({
     },
     [],
   );
+  const handlePickupCodeError = useCallback(
+    (message: string) => {
+      onNotify(message, "warning");
+    },
+    [onNotify],
+  );
 
   const actionGateRef = useRef(createKeyedActionGate());
 
@@ -219,6 +225,7 @@ export function BuyerCenterView({
   useEffect(() => {
     closeTrackingModal();
     setModalTargets({ invoice: null, afOrder: null });
+    setActionError("");
   }, [activeTab, userId, closeTrackingModal]);
 
   const loadAll = useCallback(async () => {
@@ -353,7 +360,24 @@ export function BuyerCenterView({
         />
 
         <div className="min-w-0 space-y-4">
-          {topError && <div className={SF_ALERT_ERROR}>{topError}</div>}
+          {topError && (
+            <div
+              className={`${SF_ALERT_ERROR} flex items-center justify-between gap-2`}
+              role="alert"
+            >
+              <span>{topError}</span>
+              {actionError && (
+                <button
+                  type="button"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-status-danger/80 hover:bg-red-200/50 hover:text-status-danger"
+                  onClick={() => setActionError("")}
+                  aria-label="关闭错误提示"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          )}
 
           {loading && (
             <div className={SF_STATE_BOX}>
@@ -382,13 +406,16 @@ export function BuyerCenterView({
                 pickupCodes={pickupCodes}
                 quoteNowMs={quoteNowMs}
                 ordersError={queryErrors.orders}
+                shipmentsError={snapshot?.errors.shipments ?? null}
+                paymentsError={snapshot?.errors.payments ?? null}
+                vouchersError={snapshot?.errors.vouchers ?? null}
                 onReload={loadAll}
                 onBackToMarket={onBackToMarket}
                 onOpenShop={onOpenShop}
                 onOpenProductById={onOpenProductById}
                 onCopyText={copyText}
                 onPickupCodeLoaded={handlePickupCodeLoaded}
-                onPickupCodeError={setActionError}
+                onPickupCodeError={handlePickupCodeError}
                 onOpenTracking={setTrackingTarget}
                 onPayOrder={onPayOrder}
                 onReorder={onReorder}

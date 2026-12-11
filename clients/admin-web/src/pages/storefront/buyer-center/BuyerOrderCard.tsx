@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Clock,
   Copy,
   FileText,
@@ -6,6 +7,8 @@ import {
   ShoppingCart,
   Truck,
 } from "lucide-react";
+import { computeBuyerOrderFulfillmentQuantities } from "../../../domain/buyerOrderView";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
   OrderPhoto,
   PriceDisplay,
@@ -18,7 +21,7 @@ import {
   SellerBadge,
 } from "../StorefrontPrimitives";
 import { InlinePopconfirm } from "../StorefrontWidgets";
-import { storefrontApi } from "../storefrontApi";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
   formatDateTime,
   formatYuan,
@@ -48,11 +51,14 @@ export function BuyerOrderCard({
   latestVoucher,
   shop,
   orderShipments,
+  shipmentsError = null,
   existingInv,
   highlighted,
   pickupCodes,
   quoteNowMs,
   actionBusyId,
+  onReload,
+  onNotify,
   onOpenShop,
   onOpenProductById,
   onCopyText,
@@ -71,11 +77,14 @@ export function BuyerOrderCard({
   latestVoucher: BuyerVoucher | undefined;
   shop: ShopDetail | undefined;
   orderShipments: BuyerShipment[];
+  shipmentsError?: QueryErrorInfo | null;
   existingInv: InvoiceRequestItem | undefined;
   highlighted: boolean;
   pickupCodes: Record<string, string>;
   quoteNowMs: number;
   actionBusyId: string;
+  onReload?: () => void;
+  onNotify?: (text: string, tone?: "success" | "info" | "warning") => void;
   onOpenShop: (merchantId: string) => void;
   onOpenProductById: (listingId: string) => void;
   onCopyText: (value: string, label: string) => void;
@@ -93,6 +102,7 @@ export function BuyerOrderCard({
   onOpenAfterSales: (order: BuyerOrder) => void;
 }) {
   const status = orderStatusInfo(order, orderPayment);
+  const fulfillment = computeBuyerOrderFulfillmentQuantities(order);
   const shopName = shop?.shopName || "认证源头商家";
   const isSelfOperated =
     (order.sellerType || shop?.sellerType) === "SELF_OPERATED";
@@ -100,6 +110,31 @@ export function BuyerOrderCard({
   const invStatus = existingInv ? invoiceStateLabelOf(existingInv.state) : null;
   const refundedCents = orderRefundedCents(order);
   const heldRefundCents = orderHeldRefundCents(order);
+  const refundBudget = order.refundBudget as
+    | (NonNullable<BuyerOrder["refundBudget"]> & {
+        unshippedRefundedQty?: Record<string, number>;
+      })
+    | undefined;
+  const hasAfterSalesHold =
+    !status.isPaymentException &&
+    order.paymentState === "PAID" &&
+    heldRefundCents > 0;
+  const remainingRefundableQty =
+    refundedCents + heldRefundCents >= order.totalCents && order.totalCents > 0
+      ? 0
+      : order.lines.reduce((sum, line) => {
+          const held = Number(refundBudget?.heldQty?.[line.lineId] ?? 0);
+          const paid = Math.max(
+            Number(refundBudget?.paidQty?.[line.lineId] ?? 0),
+            Number(refundBudget?.unshippedRefundedQty?.[line.lineId] ?? 0) +
+              Number(refundBudget?.inTransitRefundedQty?.[line.lineId] ?? 0),
+          );
+          return sum + Math.max(0, Number(line.quantity ?? 0) - held - paid);
+        }, 0);
+  const showLineFulfillmentProgress =
+    order.state === "ACTIVE" &&
+    order.paymentState === "PAID" &&
+    fulfillment.shippedQty > 0;
   const netPaidCents = Math.max(0, order.totalCents - refundedCents);
   const canResubmitRedFlushed =
     existingInv?.state === "RED_FLUSHED" &&
@@ -188,6 +223,11 @@ export function BuyerOrderCard({
           {voucherRejected && (
             <span className={storefrontToneBadgeClass("red")}>水单已驳回</span>
           )}
+          {hasAfterSalesHold && (
+            <span className={storefrontToneBadgeClass("orange")}>
+              售后处理中 · 冻结 ¥{formatYuan(heldRefundCents)}
+            </span>
+          )}
           {status.secondaryBadge && (
             <span
               className={storefrontToneBadgeClass(status.secondaryBadge.tone)}
@@ -206,6 +246,16 @@ export function BuyerOrderCard({
           <div className={SF_ALERT_ERROR}>
             水单已驳回：{voucherRejectReason}
             （请点击下方「重新上传水单」重新提交）
+          </div>
+        </div>
+      )}
+
+      {hasAfterSalesHold && (
+        <div className="px-4 pt-3">
+          <div className={SF_ALERT_NOTICE}>
+            {order.state === "ACTIVE"
+              ? `售后处理中 · 暂冻结核销/收货（冻结 ¥${formatYuan(heldRefundCents)}）`
+              : `售后处理中 · 退款审核中（冻结 ¥${formatYuan(heldRefundCents)}）`}
           </div>
         </div>
       )}
@@ -267,34 +317,64 @@ export function BuyerOrderCard({
 
       <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[minmax(0,1fr)_170px]">
         <div className="divide-y divide-line">
-          {order.lines.map((line) => (
-            <div
-              key={line.lineId}
-              className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"
-            >
-              <OrderPhoto
-                orderId={order.id}
-                listingId={line.listingId}
-                disclosureSnapshot={line.disclosureSnapshot}
-                title={line.title}
-              />
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <button
-                  type="button"
-                  className="block truncate text-left text-console font-semibold text-ink-storefront hover:text-brand-storefront"
-                  onClick={() => onOpenProductById(line.listingId)}
-                >
-                  {line.title}
-                </button>
-                <small className="block text-caption text-ink-muted">
-                  数量 × {line.quantity}
-                </small>
+          {order.lines.map((line) => {
+            const lineShipped = Math.max(
+              0,
+              Number(order.shipped?.[line.lineId] ?? 0),
+            );
+            const lineReceived = Math.max(
+              0,
+              Number(order.received?.[line.lineId] ?? 0),
+            );
+            const lineUnshippedRefunded = Math.max(
+              0,
+              Number(refundBudget?.unshippedRefundedQty?.[line.lineId] ?? 0),
+            );
+            const lineRemainingToShip = Math.max(
+              0,
+              line.quantity - lineShipped - lineUnshippedRefunded,
+            );
+            return (
+              <div
+                key={line.lineId}
+                className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <OrderPhoto
+                  orderId={order.id}
+                  listingId={line.listingId}
+                  disclosureSnapshot={line.disclosureSnapshot}
+                  title={line.title}
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <button
+                    type="button"
+                    className="block truncate text-left text-console font-semibold text-ink-storefront hover:text-brand-storefront"
+                    onClick={() => onOpenProductById(line.listingId)}
+                  >
+                    {line.title}
+                  </button>
+                  <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+                    <span>数量 × {line.quantity}</span>
+                    {showLineFulfillmentProgress && (
+                      <span className="rounded bg-canvas-storefront px-1.5 py-0.5 text-2xs font-medium text-ink-secondary">
+                        {isPickup
+                          ? `已备 ${lineShipped} / 已提 ${lineReceived}`
+                          : `已发 ${lineShipped} / 已收 ${lineReceived}`}
+                        {lineRemainingToShip > 0
+                          ? isPickup
+                            ? `（待备 ${lineRemainingToShip}）`
+                            : `（待发 ${lineRemainingToShip}）`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="shrink-0 text-dense font-semibold text-ink-secondary tabular-nums">
+                  ¥{formatYuan(line.goodsCents)}
+                </div>
               </div>
-              <div className="shrink-0 text-dense font-semibold text-ink-secondary tabular-nums">
-                ¥{formatYuan(line.goodsCents)}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="flex flex-row flex-wrap items-center justify-between gap-1.5 border-t border-line pt-3 md:flex-col md:items-end md:justify-center md:border-t-0 md:border-l md:pt-0 md:pl-4">
@@ -345,12 +425,14 @@ export function BuyerOrderCard({
         )}
       </div>
 
-      {orderShipments.map((sh) => (
+      {orderShipments.map((sh, idx) => (
         <BuyerOrderShipmentStrip
           key={sh.id}
           order={order}
           orderShipments={orderShipments}
           shipment={sh}
+          parcelIndex={idx + 1}
+          parcelCount={orderShipments.length}
           heldRefundCents={heldRefundCents}
           pickupCode={pickupCodes[sh.id]}
           quoteNowMs={quoteNowMs}
@@ -363,9 +445,38 @@ export function BuyerOrderCard({
         />
       ))}
 
+      {shipmentsError &&
+        order.paymentState === "PAID" &&
+        order.state !== "CANCELLED" &&
+        order.state !== "CLOSED" &&
+        (fulfillment.shippedQty > 0 ||
+          order.state === "ACTIVE" ||
+          order.state === "COMPLETED") && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-status-danger-soft/60 px-4 py-2.5 text-dense text-status-danger"
+            role="alert"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>物流/履约信息加载失败：{shipmentsError.message}</span>
+            </span>
+            {onReload && (
+              <button
+                type="button"
+                className={SF_BTN_OUTLINE_SM}
+                onClick={onReload}
+              >
+                重试加载
+              </button>
+            )}
+          </div>
+        )}
+
       {isPickup &&
         order.paymentState === "PAID" &&
         orderShipments.length === 0 &&
+        fulfillment.shippedQty === 0 &&
+        !shipmentsError &&
         order.state === "ACTIVE" && (
           <div className="flex items-center gap-2 border-t border-line bg-status-warning-soft/60 px-4 py-2 text-dense text-status-warning-ink">
             <Clock size={14} className="shrink-0" />
@@ -439,12 +550,24 @@ export function BuyerOrderCard({
                     <button
                       type="button"
                       className={SF_BTN_OUTLINE_SM}
-                      onClick={() =>
-                        void storefrontApi.downloadEvidenceFile(
-                          existingIssuedEvidenceId,
-                          `电子发票-${existingInv.invoiceNo || shortDocNo(order.id)}.pdf`,
-                        )
-                      }
+                      onClick={() => {
+                        void (async () => {
+                          try {
+                            await storefrontApi.downloadEvidenceFile(
+                              existingIssuedEvidenceId,
+                              `电子发票-${existingInv.invoiceNo || shortDocNo(order.id)}.pdf`,
+                            );
+                          } catch (cause) {
+                            onNotify?.(
+                              translateStorefrontError(
+                                cause,
+                                "电子发票下载失败，请稍后重试",
+                              ),
+                              "warning",
+                            );
+                          }
+                        })();
+                      }}
                     >
                       下载电子发票
                     </button>
@@ -478,13 +601,15 @@ export function BuyerOrderCard({
                     </button>
                   ) : null)}
 
-                <button
-                  type="button"
-                  className={SF_BTN_GHOST_SM}
-                  onClick={() => onOpenAfterSales(order)}
-                >
-                  申请售后
-                </button>
+                {remainingRefundableQty > 0 && (
+                  <button
+                    type="button"
+                    className={SF_BTN_GHOST_SM}
+                    onClick={() => onOpenAfterSales(order)}
+                  >
+                    申请售后
+                  </button>
+                )}
               </>
             )}
         </div>

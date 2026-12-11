@@ -287,6 +287,7 @@ export const buyerClient = {
   },
   loadBuyerAppointments(signal?: AbortSignal): Promise<BuyerAppointment[]> {
     return this.loadBuyerView<BuyerAppointment>("appointments", undefined, {
+      enrich: true,
       signal,
     });
   },

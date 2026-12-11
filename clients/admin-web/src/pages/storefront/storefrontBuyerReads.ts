@@ -118,7 +118,7 @@ export function createStorefrontBuyerReads(
     },
 
     loadBuyerAppointments(): Promise<BuyerAppointment[]> {
-      return loadBuyerView<BuyerAppointment>("appointments");
+      return loadBuyerView<BuyerAppointment>("appointments", undefined, { enrich: true });
     },
 
     loadBuyerAfterSales(): Promise<BuyerAfterSales[]> {
