@@ -70,10 +70,25 @@ public interface CartMapper {
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 清空指定进货车的历史商品行以执行同事务原子替换（命中 PRIMARY 前缀）。 */
+    /** 按复合主键增量更新单条进货车商品行（命中 PRIMARY (cart_id, listing_id)）。 */
+    @Update("""
+            UPDATE cart_item
+            SET merchant_id = #{item.merchantId},
+                quantity = #{item.quantity},
+                seen_version = #{item.seenVersion},
+                selected = #{item.selected},
+                sort_order = #{item.sortOrder},
+                updated_at = #{item.updatedAt}
+            WHERE cart_id = #{item.cartId}
+              AND listing_id = #{item.listingId}
+            """)
+    int updateItem(@Param("item") CartItemRow item);
+
+    /** 按复合主键删除单条被移除的进货车商品行（命中 PRIMARY (cart_id, listing_id)）。 */
     @Delete("""
             DELETE FROM cart_item
             WHERE cart_id = #{cartId}
+              AND listing_id = #{listingId}
             """)
-    int deleteItemsByCartId(@Param("cartId") String cartId);
+    int deleteItem(@Param("cartId") String cartId, @Param("listingId") String listingId);
 }

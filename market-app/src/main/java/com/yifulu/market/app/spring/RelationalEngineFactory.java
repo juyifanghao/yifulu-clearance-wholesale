@@ -5,7 +5,7 @@ import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.security.BackupArchiveCipher;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
 import com.yifulu.market.infrastructure.storage.s3.S3StorageConfig;

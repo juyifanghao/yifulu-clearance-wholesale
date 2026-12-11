@@ -279,6 +279,13 @@ public final class OperationsExplainFixture {
                 "holderId", "node-seed-1",
                 "now", now,
                 "leasedUntil", now.plusSeconds(60)));
+        params.put(p + "updateSchedulerLeaseOptimistic", Map.of(
+                "id", "lease_seed_001",
+                "newVersion", 1L,
+                "holderId", "node-seed-1",
+                "leasedUntil", now.plusSeconds(60),
+                "updatedAt", now,
+                "expectedVersion", 0L));
         params.put(p + "releaseOwnedLease", Map.of(
                 "id", "lease_seed_001",
                 "holderId", "node-seed-1",

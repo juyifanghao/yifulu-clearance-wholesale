@@ -162,11 +162,27 @@ public interface ClearanceLotMapper {
             @Param("publishedAt") LocalDateTime publishedAt,
             @Param("expectedVersion") long expectedVersion);
 
+    /** 按复合主键增量更新单条物理资产行（命中 PRIMARY (lot_id, seq_no)）。 */
+    @Update("""
+            UPDATE clearance_lot_asset
+            SET merchant_id = #{item.merchantId},
+                asset_ref = #{item.assetRef},
+                asset_ref_norm = #{item.assetRefNorm},
+                name = #{item.name},
+                quantity = #{item.quantity},
+                unit = #{item.unit}
+            WHERE lot_id = #{item.lotId}
+              AND seq_no = #{item.seqNo}
+            """)
+    int updateAsset(@Param("item") ClearanceLotAssetRow item);
+
+    /** 按复合主键删除多余或重排迁出的物理资产行（命中 PRIMARY (lot_id, seq_no)）。 */
     @Delete("""
             DELETE FROM clearance_lot_asset
             WHERE lot_id = #{lotId}
+              AND seq_no = #{seqNo}
             """)
-    int deleteAssetsByLotId(@Param("lotId") String lotId);
+    int deleteAsset(@Param("lotId") String lotId, @Param("seqNo") int seqNo);
 
     @Insert("""
             <script>

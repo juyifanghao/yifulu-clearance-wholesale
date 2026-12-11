@@ -84,7 +84,7 @@ public final class MyBatisMixedBatchPolicyRelationalRepository implements MixedB
                 policy.enabled());
     }
 
-    private static MixedBatchPolicy toDomain(MixedBatchPolicyRow row) {
+    public static MixedBatchPolicy toDomain(MixedBatchPolicyRow row) {
         return new MixedBatchPolicy(
                 row.id(),
                 row.version(),

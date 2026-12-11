@@ -134,7 +134,7 @@ public final class MyBatisInventoryItemRelationalRepository implements Inventory
                 InventoryErrorCode.INVENTORY_INVARIANT);
     }
 
-    private static InventoryItem toDomain(InventoryItemRow row) {
+    public static InventoryItem toDomain(InventoryItemRow row) {
         return new InventoryItem(
                 row.id(),
                 row.version(),

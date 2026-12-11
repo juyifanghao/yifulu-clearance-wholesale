@@ -1,18 +1,19 @@
 package com.yifulu.market.app.mybatis.engine;
 
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
-import com.yifulu.market.infrastructure.mybatis.engine.PiiEncryptedColumn;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalAggregateTable;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineBatchMapper;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineMappers;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEnginePiiMapper;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineQueryMapper;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineWriteMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper;
+import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper;
+import com.yifulu.market.infrastructure.mybatis.operations.query.ReconciliationQueryMapper;
+import com.yifulu.market.infrastructure.mybatis.pii.PiiEncryptedColumn;
+import com.yifulu.market.infrastructure.mybatis.pii.PiiRotationMapper;
+import com.yifulu.market.infrastructure.mybatis.tx.AggregateCursorQueryMapper;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
+import com.yifulu.market.infrastructure.mybatis.tx.RelationalAggregateTable;
+import com.yifulu.market.infrastructure.mybatis.tx.RelationalBatchMapper;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,18 +22,21 @@ import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 关系型主引擎新增 Mapper（Query/Batch/Write/PII）的真实 MySQL {@link MyBatisExplainGate} 样例参数与执行入口。
+ * 通用游标/行锁、CQRS 读侧查询（Catalog/Dashboard/Reconciliation）、批量水合与 PII 轮换 Mapper 的
+ * 真实 MySQL {@link MyBatisExplainGate} 样例参数与执行入口。
  */
 public final class RelationalEngineExplainFixtures {
-    private static final String QUERY_PREFIX = RelationalEngineQueryMapper.class.getName() + ".";
-    private static final String BATCH_PREFIX = RelationalEngineBatchMapper.class.getName() + ".";
-    private static final String WRITE_PREFIX = RelationalEngineWriteMapper.class.getName() + ".";
-    private static final String PII_PREFIX = RelationalEnginePiiMapper.class.getName() + ".";
+    private static final String CURSOR_PREFIX = AggregateCursorQueryMapper.class.getName() + ".";
+    private static final String CATALOG_QUERY_PREFIX = CatalogQueryMapper.class.getName() + ".";
+    private static final String DASHBOARD_QUERY_PREFIX = DashboardQueryMapper.class.getName() + ".";
+    private static final String RECON_QUERY_PREFIX = ReconciliationQueryMapper.class.getName() + ".";
+    private static final String BATCH_PREFIX = RelationalBatchMapper.class.getName() + ".";
+    private static final String PII_PREFIX = PiiRotationMapper.class.getName() + ".";
 
     private RelationalEngineExplainFixtures() {
     }
 
-    /** 对引擎全部新增 SELECT/UPDATE/DELETE 语句运行真实 MySQL EXPLAIN 补偿门禁。 */
+    /** 对全部跨聚合查询、CQRS 读侧查询、批量水合与 PII 轮换 SELECT/UPDATE/DELETE 语句运行真实 MySQL EXPLAIN 补偿门禁。 */
     public static MyBatisExplainGate.ExplainReport verifyAllEngineStatements(
             DataSource dataSource,
             String merchantId,
@@ -42,10 +46,10 @@ public final class RelationalEngineExplainFixtures {
             LocalDateTime windowStart,
             LocalDateTime windowEnd) throws SQLException {
         seedExplainCardinality(dataSource, merchantId, userId, windowStart);
-        SqlSessionFactory engineFactory = RelationalEngineMappers.buildEngineOnlySessionFactory(dataSource);
+        SqlSessionFactory coreFactory = MyBatisMapperRegistry.buildCoreOnlySessionFactory(dataSource);
         Map<String, Object> params = buildSampleParameters(
                 merchantId, orderId, listingId, userId, windowStart, windowEnd);
-        return MyBatisExplainGate.verifyAll(engineFactory, dataSource, params);
+        return MyBatisExplainGate.verifyAll(coreFactory, dataSource, params);
     }
 
     /** 补充多商家、多状态、跨窗口历史样本行并刷新统计信息，确保 MySQL 8.0 CBO 依据真实选择性走索引。 */
@@ -214,7 +218,7 @@ public final class RelationalEngineExplainFixtures {
         }
     }
 
-    private static Map<String, Object> buildSampleParameters(
+    public static Map<String, Object> buildSampleParameters(
             String merchantId,
             String orderId,
             String listingId,
@@ -223,14 +227,14 @@ public final class RelationalEngineExplainFixtures {
             LocalDateTime windowEnd) {
         var params = new LinkedHashMap<String, Object>();
 
-        params.put(QUERY_PREFIX + "selectAggregateIdsByFilter", Map.of(
+        params.put(CURSOR_PREFIX + "selectAggregateIdsByFilter", Map.of(
                 "table", RelationalAggregateTable.TRADE_ORDER,
                 "ownerId", userId,
                 "merchantId", merchantId,
                 "state", "ACTIVE",
                 "afterId", "",
                 "limit", 20));
-        params.put(QUERY_PREFIX + "selectAggregateNewestKeysByFilter", Map.of(
+        params.put(CURSOR_PREFIX + "selectAggregateNewestKeysByFilter", Map.of(
                 "table", RelationalAggregateTable.TRADE_ORDER,
                 "merchantId", merchantId,
                 "state", "ACTIVE",
@@ -238,54 +242,50 @@ public final class RelationalEngineExplainFixtures {
                 "cursorTime", windowEnd,
                 "cursorId", orderId,
                 "limit", 20));
-        params.put(QUERY_PREFIX + "selectAggregateSortTimeById", Map.of(
+        params.put(CURSOR_PREFIX + "selectAggregateSortTimeById", Map.of(
                 "table", RelationalAggregateTable.TRADE_ORDER,
                 "id", orderId,
                 "merchantId", merchantId));
-        params.put(QUERY_PREFIX + "selectAggregateNewestKeysByOrderId", Map.of(
+        params.put(CURSOR_PREFIX + "selectAggregateNewestKeysByOrderId", Map.of(
                 "table", RelationalAggregateTable.PAYMENT_ORDER,
                 "orderId", orderId,
                 "merchantId", merchantId,
                 "hasCursor", false,
                 "limit", 20));
-        params.put(QUERY_PREFIX + "selectAggregateSortTimeByIdAndOrderId", Map.of(
+        params.put(CURSOR_PREFIX + "selectAggregateSortTimeByIdAndOrderId", Map.of(
                 "table", RelationalAggregateTable.PAYMENT_ORDER,
                 "id", "pay_exp_0",
                 "orderId", "ord_exp_0",
                 "merchantId", "mch_exp_0"));
-        params.put(QUERY_PREFIX + "selectSupplierShipmentNewestKeys", Map.of(
+        params.put(CURSOR_PREFIX + "selectSupplierShipmentNewestKeys", Map.of(
                 "supplierIds", List.of("sup_exp_0"),
                 "state", "SHIPPED",
                 "hasCursor", false,
                 "limit", 20));
-        params.put(QUERY_PREFIX + "selectSupplierShipmentSortTimeById", Map.of(
+        params.put(CURSOR_PREFIX + "selectSupplierShipmentSortTimeById", Map.of(
                 "id", "shp_exp_0",
                 "supplierIds", List.of("sup_exp_0"),
                 "state", "SHIPPED"));
-        params.put(QUERY_PREFIX + "selectSupplierDispatchNewestKeys", Map.of(
+        params.put(CURSOR_PREFIX + "selectSupplierDispatchNewestKeys", Map.of(
                 "supplierIds", List.of("sup_exp_0"),
                 "state", "PENDING",
                 "hasCursor", false,
                 "limit", 20));
-        params.put(QUERY_PREFIX + "selectSupplierDispatchSortTimeById", Map.of(
+        params.put(CURSOR_PREFIX + "selectSupplierDispatchSortTimeById", Map.of(
                 "id", "dsp_exp_0",
                 "supplierIds", List.of("sup_exp_0"),
                 "state", "PENDING"));
-        params.put(QUERY_PREFIX + "countByMerchantFiltered", Map.of(
-                "table", RelationalAggregateTable.PICKUP_POINT,
-                "merchantIds", List.of(merchantId),
-                "state", "ACTIVE"));
-        params.put(QUERY_PREFIX + "countByStateFiltered", Map.of(
-                "table", RelationalAggregateTable.TRADE_ORDER,
-                "merchantId", merchantId));
-        params.put(QUERY_PREFIX + "searchClearanceCatalogIds", Map.of(
+        params.put(CURSOR_PREFIX + "lockRowById", Map.of(
+                "table", RelationalAggregateTable.USER_ACCOUNT, "id", userId));
+
+        params.put(CATALOG_QUERY_PREFIX + "searchClearanceCatalogIds", Map.of(
                 "activeAt", windowStart,
                 "category", "GENERAL",
                 "merchantId", merchantId,
                 "saleMode", "PIECE",
                 "afterId", "",
                 "limit", 20));
-        params.put(QUERY_PREFIX + "searchWholesaleCatalogIds", Map.of(
+        params.put(CATALOG_QUERY_PREFIX + "searchWholesaleCatalogIds", Map.of(
                 "category", "GENERAL",
                 "merchantId", merchantId,
                 "spuId", "SPU-SEED",
@@ -297,35 +297,42 @@ public final class RelationalEngineExplainFixtures {
                 "merchantId", merchantId, "windowStart", windowStart, "windowEnd", windowEnd);
         Map<String, Object> merchantOnly = Map.of("merchantId", merchantId);
 
-        params.put(QUERY_PREFIX + "countOrdersCreatedPlatform", windowOnly);
-        params.put(QUERY_PREFIX + "countOrdersCreatedByMerchant", merchantWindow);
-        params.put(QUERY_PREFIX + "countOrdersByStatePlatform", Map.of());
-        params.put(QUERY_PREFIX + "countOrdersByStateByMerchant", merchantOnly);
-        params.put(QUERY_PREFIX + "countPendingShipmentsPlatform", Map.of());
-        params.put(QUERY_PREFIX + "countPendingShipmentsByMerchant", merchantOnly);
-        params.put(QUERY_PREFIX + "sumConfirmedPaymentsPlatform", windowOnly);
-        params.put(QUERY_PREFIX + "sumConfirmedPaymentsByMerchant", merchantWindow);
-        params.put(QUERY_PREFIX + "selectAcceptedPaymentsByDayPlatform", windowOnly);
-        params.put(QUERY_PREFIX + "selectAcceptedPaymentsByDayByMerchant", merchantWindow);
-        params.put(QUERY_PREFIX + "sumSucceededRefundsPlatform", windowOnly);
-        params.put(QUERY_PREFIX + "sumSucceededRefundsByMerchant", merchantWindow);
-        params.put(QUERY_PREFIX + "selectCatalogDashboardPlatform", Map.of("activeAt", windowStart));
-        params.put(QUERY_PREFIX + "selectCatalogDashboardByMerchant", Map.of(
+        params.put(DASHBOARD_QUERY_PREFIX + "countByMerchantFiltered", Map.of(
+                "table", RelationalAggregateTable.PICKUP_POINT,
+                "merchantIds", List.of(merchantId),
+                "state", "ACTIVE"));
+        params.put(DASHBOARD_QUERY_PREFIX + "countByStateFiltered", Map.of(
+                "table", RelationalAggregateTable.TRADE_ORDER,
+                "merchantId", merchantId));
+        params.put(DASHBOARD_QUERY_PREFIX + "countOrdersCreatedPlatform", windowOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "countOrdersCreatedByMerchant", merchantWindow);
+        params.put(DASHBOARD_QUERY_PREFIX + "countOrdersByStatePlatform", Map.of());
+        params.put(DASHBOARD_QUERY_PREFIX + "countOrdersByStateByMerchant", merchantOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "countPendingShipmentsPlatform", Map.of());
+        params.put(DASHBOARD_QUERY_PREFIX + "countPendingShipmentsByMerchant", merchantOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "sumConfirmedPaymentsPlatform", windowOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "sumConfirmedPaymentsByMerchant", merchantWindow);
+        params.put(DASHBOARD_QUERY_PREFIX + "selectAcceptedPaymentsByDayPlatform", windowOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "selectAcceptedPaymentsByDayByMerchant", merchantWindow);
+        params.put(DASHBOARD_QUERY_PREFIX + "sumSucceededRefundsPlatform", windowOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "sumSucceededRefundsByMerchant", merchantWindow);
+        params.put(DASHBOARD_QUERY_PREFIX + "selectCatalogDashboardPlatform", Map.of("activeAt", windowStart));
+        params.put(DASHBOARD_QUERY_PREFIX + "selectCatalogDashboardByMerchant", Map.of(
                 "merchantId", merchantId, "activeAt", windowStart));
-        params.put(QUERY_PREFIX + "countMerchantLowStockItems", merchantOnly);
-        params.put(QUERY_PREFIX + "countActionablePendingQuotes", Map.of(
+        params.put(DASHBOARD_QUERY_PREFIX + "countMerchantLowStockItems", merchantOnly);
+        params.put(DASHBOARD_QUERY_PREFIX + "countActionablePendingQuotes", Map.of(
                 "merchantId", merchantId, "activeAt", windowStart));
-        params.put(QUERY_PREFIX + "selectSucceededPaymentIdsInWindow", Map.of(
+
+        params.put(RECON_QUERY_PREFIX + "selectSucceededPaymentIdsInWindow", Map.of(
                 "merchantId", merchantId, "periodStart", windowStart, "periodEnd", windowEnd));
-        params.put(QUERY_PREFIX + "selectSucceededRefundIdsInWindow", Map.of(
+        params.put(RECON_QUERY_PREFIX + "selectSucceededRefundIdsInWindow", Map.of(
                 "merchantId", merchantId, "periodStart", windowStart, "periodEnd", windowEnd));
-        params.put(QUERY_PREFIX + "selectSucceededRefundIdsByOrders", Map.of(
+        params.put(RECON_QUERY_PREFIX + "selectSucceededRefundIdsByOrders", Map.of(
                 "merchantId", merchantId, "periodEnd", windowEnd, "orderIds", List.of(orderId)));
 
         List<String> twoOrders = List.of(orderId, "ord_exp_0");
         List<String> twoUsers = List.of(userId, "usr_exp_0");
         List<String> twoMerchants = List.of(merchantId, "mch_exp_0");
-        List<String> twoListings = List.of(listingId, "lst_exp_0");
         List<String> twoLots = List.of("lot_exp_0", "lot_exp_1");
         List<String> twoOffers = List.of(listingId, "off_exp_0");
         List<String> twoSuppliers = List.of("sup_exp_0", "sup_exp_1");
@@ -358,12 +365,6 @@ public final class RelationalEngineExplainFixtures {
         params.put(BATCH_PREFIX + "selectQuotationsByIds", Map.of("ids", twoQuotes));
         params.put(BATCH_PREFIX + "selectInvoiceRequestsByIds", Map.of("ids", twoGeneric));
         params.put(BATCH_PREFIX + "selectReconciliationsByIds", Map.of("ids", twoGeneric));
-
-        params.put(WRITE_PREFIX + "lockRowById", Map.of(
-                "table", RelationalAggregateTable.USER_ACCOUNT, "id", userId));
-        params.put(WRITE_PREFIX + "updateSchedulerLeaseOptimistic", Map.of(
-                "id", "lease_explain_probe", "newVersion", 1L, "holderId", "holder-1",
-                "leasedUntil", windowEnd, "updatedAt", windowStart, "expectedVersion", 0L));
 
         params.put(PII_PREFIX + "countPiiColumnStatus", Map.of(
                 "column", PiiEncryptedColumn.ORDER_PHONE, "activePrefixPattern", "v1:k2:%"));

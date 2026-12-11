@@ -65,6 +65,39 @@ public interface SchedulerLeaseMapper {
             @Param("now") LocalDateTime now,
             @Param("leasedUntil") LocalDateTime leasedUntil);
 
+    /** 插入分布式调度租约初始记录（供统一聚合仓储新建路径使用）。 */
+    @Insert("""
+            INSERT INTO scheduler_lease (
+                id, version, holder_id, leased_until, updated_at
+            ) VALUES (
+                #{id}, #{version}, #{holderId}, #{leasedUntil}, #{updatedAt}
+            )
+            """)
+    int insertSchedulerLease(
+            @Param("id") String id,
+            @Param("version") long version,
+            @Param("holderId") String holderId,
+            @Param("leasedUntil") LocalDateTime leasedUntil,
+            @Param("updatedAt") LocalDateTime updatedAt);
+
+    /** 基于显式版本号乐观锁更新分布式调度租约（命中 PRIMARY）。 */
+    @Update("""
+            UPDATE scheduler_lease
+            SET version = #{newVersion},
+                holder_id = #{holderId},
+                leased_until = #{leasedUntil},
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+              AND version = #{expectedVersion}
+            """)
+    int updateSchedulerLeaseOptimistic(
+            @Param("id") String id,
+            @Param("newVersion") long newVersion,
+            @Param("holderId") String holderId,
+            @Param("leasedUntil") LocalDateTime leasedUntil,
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("expectedVersion") long expectedVersion);
+
     /**
      * 仅当前持有者本人可提前释放租约（命中 PRIMARY，兼容 {@code useAffectedRows=true}）。
      */

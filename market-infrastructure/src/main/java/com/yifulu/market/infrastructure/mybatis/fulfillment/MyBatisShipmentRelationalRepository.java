@@ -241,7 +241,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                             shipment.previousCarrier(),
                             shipment.previousTrackingNo(),
                             FulfillmentSqlErrors.toNullableUtcDateTime(shipment.shippedAt()));
-                    writeLines(mapper, shipment, false);
+                    insertLines(mapper, shipment);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, Map.of()));
@@ -274,7 +274,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                             shipment.previousTrackingNo(),
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                    writeLines(mapper, shipment, true);
+                    syncLinesDiff(mapper, shipment);
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, Map.of()));
@@ -399,16 +399,62 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         return List.copyOf(result);
     }
 
-    private static void writeLines(ShipmentMapper mapper, Shipment shipment, boolean clearExisting) {
-        if (clearExisting) {
-            mapper.deleteLinesByShipmentId(shipment.id());
+    private static void insertLines(ShipmentMapper mapper, Shipment shipment) {
+        for (ShipmentLineRow row : toLineRows(shipment)) {
+            mapper.insertShipmentLine(
+                    row.shipmentId(),
+                    row.lineId(),
+                    row.quantity(),
+                    row.receivedQty(),
+                    row.inTransitRefundedQty());
         }
+    }
+
+    private static void syncLinesDiff(ShipmentMapper mapper, Shipment shipment) {
+        List<ShipmentLineRow> existingRows = mapper.selectLinesByShipmentId(shipment.id());
+        Map<String, ShipmentLineRow> existingByLine = new LinkedHashMap<>(existingRows.size());
+        for (ShipmentLineRow row : existingRows) {
+            existingByLine.put(row.lineId(), row);
+        }
+        List<ShipmentLineRow> desiredRows = toLineRows(shipment);
+        Map<String, ShipmentLineRow> desiredByLine = new LinkedHashMap<>(desiredRows.size());
+        for (ShipmentLineRow row : desiredRows) {
+            desiredByLine.put(row.lineId(), row);
+        }
+        for (ShipmentLineRow existing : existingRows) {
+            if (!desiredByLine.containsKey(existing.lineId())) {
+                mapper.deleteShipmentLine(shipment.id(), existing.lineId());
+            }
+        }
+        for (ShipmentLineRow desired : desiredRows) {
+            ShipmentLineRow existing = existingByLine.get(desired.lineId());
+            if (existing == null) {
+                mapper.insertShipmentLine(
+                        desired.shipmentId(),
+                        desired.lineId(),
+                        desired.quantity(),
+                        desired.receivedQty(),
+                        desired.inTransitRefundedQty());
+            } else if (!existing.equals(desired)) {
+                mapper.updateShipmentLine(
+                        desired.shipmentId(),
+                        desired.lineId(),
+                        desired.quantity(),
+                        desired.receivedQty(),
+                        desired.inTransitRefundedQty());
+            }
+        }
+    }
+
+    private static List<ShipmentLineRow> toLineRows(Shipment shipment) {
+        var rows = new ArrayList<ShipmentLineRow>(shipment.quantities().size());
         for (String lineId : new TreeSet<>(shipment.quantities().keySet())) {
             int quantity = shipment.quantities().get(lineId);
             int receivedQty = shipment.received().getOrDefault(lineId, 0);
             int inTransitRefundedQty = shipment.inTransitRefunded().getOrDefault(lineId, 0);
-            mapper.insertShipmentLine(shipment.id(), lineId, quantity, receivedQty, inTransitRefundedQty);
+            rows.add(new ShipmentLineRow(shipment.id(), lineId, quantity, receivedQty, inTransitRefundedQty));
         }
+        return rows;
     }
 
     private String encryptPickupCode(String shipmentId, String pickupCode) {

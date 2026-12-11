@@ -8,6 +8,7 @@ import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.AppointmentMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.CartItemRow;
 import com.yifulu.market.infrastructure.mybatis.trade.CartMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.QuotationMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
@@ -54,7 +55,9 @@ public final class TradeExplainSampleFactory {
         params.put(p + "selectItemsByCartId", Map.of("cartId", anchor.cartId()));
         params.put(p + "updateCartOptimistic", Map.of(
                 "id", anchor.cartId(), "updatedAt", nowUtc, "expectedVersion", 0L));
-        params.put(p + "deleteItemsByCartId", Map.of("cartId", anchor.cartId()));
+        params.put(p + "updateItem", Map.of("item", new CartItemRow(
+                anchor.cartId(), "lst_seed_001_a", anchor.merchantId(), 6, 2L, true, 0, nowUtc)));
+        params.put(p + "deleteItem", Map.of("cartId", anchor.cartId(), "listingId", "lst_seed_001_a"));
     }
 
     private static void putQuotationSamples(

@@ -222,10 +222,11 @@ public interface SupplierMapper {
             """)
     int insertMember(@Param("supplierId") String supplierId, @Param("userId") String userId);
 
-    /** 清理指定供应商的全部成员绑定关系（命中 PRIMARY）。 */
+    /** 按复合主键删除单条被移除的供应商成员绑定关系（命中 PRIMARY (supplier_id, user_id)）。 */
     @Delete("""
             DELETE FROM supplier_member
             WHERE supplier_id = #{supplierId}
+              AND user_id = #{userId}
             """)
-    int deleteMembersBySupplierId(@Param("supplierId") String supplierId);
+    int deleteMember(@Param("supplierId") String supplierId, @Param("userId") String userId);
 }

@@ -8,7 +8,9 @@ import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -78,8 +80,7 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
             if (affected == 0) {
                 throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
             }
-            mapper.deleteItemsByCartId(cart.id());
-            insertItemsIfPresent(mapper, cart, now);
+            syncItemsDiff(mapper, cart, now);
             return null;
         });
     }
@@ -102,8 +103,53 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
     }
 
     private static void insertItemsIfPresent(CartMapper mapper, Cart cart, LocalDateTime now) {
+        List<CartItemRow> rows = toItemRows(cart, now);
+        if (!rows.isEmpty()) {
+            mapper.insertItems(rows);
+        }
+    }
+
+    private static void syncItemsDiff(CartMapper mapper, Cart cart, LocalDateTime now) {
+        List<CartItemRow> existingRows = mapper.selectItemsByCartId(cart.id());
+        Map<String, CartItemRow> existingByListing = new LinkedHashMap<>(existingRows.size());
+        for (CartItemRow row : existingRows) {
+            existingByListing.put(row.listingId(), row);
+        }
+        List<CartItemRow> desiredRows = toItemRows(cart, now);
+        Map<String, CartItemRow> desiredByListing = new LinkedHashMap<>(desiredRows.size());
+        for (CartItemRow row : desiredRows) {
+            desiredByListing.put(row.listingId(), row);
+        }
+        for (CartItemRow existing : existingRows) {
+            if (!desiredByListing.containsKey(existing.listingId())) {
+                mapper.deleteItem(cart.id(), existing.listingId());
+            }
+        }
+        var toInsert = new ArrayList<CartItemRow>();
+        for (CartItemRow desired : desiredRows) {
+            CartItemRow existing = existingByListing.get(desired.listingId());
+            if (existing == null) {
+                toInsert.add(desired);
+            } else if (!sameItemState(existing, desired)) {
+                mapper.updateItem(desired);
+            }
+        }
+        if (!toInsert.isEmpty()) {
+            mapper.insertItems(toInsert);
+        }
+    }
+
+    private static boolean sameItemState(CartItemRow existing, CartItemRow desired) {
+        return Objects.equals(existing.merchantId(), desired.merchantId())
+                && existing.quantity() == desired.quantity()
+                && existing.seenVersion() == desired.seenVersion()
+                && existing.selected() == desired.selected()
+                && existing.sortOrder() == desired.sortOrder();
+    }
+
+    private static List<CartItemRow> toItemRows(Cart cart, LocalDateTime now) {
         if (cart.items().isEmpty()) {
-            return;
+            return List.of();
         }
         var rows = new ArrayList<CartItemRow>(cart.items().size());
         for (int index = 0; index < cart.items().size(); index++) {
@@ -118,6 +164,6 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
                     index,
                     now));
         }
-        mapper.insertItems(rows);
+        return rows;
     }
 }

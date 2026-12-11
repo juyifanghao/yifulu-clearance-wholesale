@@ -48,9 +48,10 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 验证经营看板状态类指标全部下推 countByState（零大对象快照扫描）且与业务口径完全一致。 */
+/** 验证经营看板全链路纯 CQRS 投影与状态类指标下推 countByState（零大对象快照扫描，缺失投影立即 fail-fast）。 */
 class DashboardQueryServiceScalabilityTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-06-15T10:00:00Z");
 
@@ -60,10 +61,12 @@ class DashboardQueryServiceScalabilityTest {
             seedDashboardFixtures(uow);
             var queryLog = new ArrayList<String>();
             var countLog = new ArrayList<String>();
+            var projectionLog = new ArrayList<String>();
             var auth = new StubAuth(
                     Set.of("platform.payment.verify", "platform.merchant.review", "platform.aftersales.decide"),
                     Set.of());
-            var service = new DashboardQueryService(auth, recordingReadOnlyRuntime(uow, queryLog, countLog));
+            var service = new DashboardQueryService(
+                    auth, recordingReadOnlyRuntime(uow, queryLog, countLog, projectionLog));
 
             Map<String, Object> result = service.dashboard(new Actor("verifier-1"), "platform", null, "7d");
 
@@ -79,7 +82,7 @@ class DashboardQueryServiceScalabilityTest {
             assertEquals(1L, result.get("suspendedMerchants"));
             assertEquals(1L, result.get("disputedAfterSales"));
 
-            // 纯状态计数聚合及无 orderReader/finance 时的 TradeOrder/RefundOrder 均不得触发 query() 快照扫描
+            // 交易看板统一走 summarizeTradeDashboard 投影，纯状态计数聚合走 countByState，零全量快照扫描
             assertFalse(queryLog.contains("TradeOrder:null"), "Verifier-only role should not scan TradeOrder payloads");
             assertFalse(queryLog.contains("RefundOrder:null"),
                     "Verifier-only role should not scan RefundOrder payloads");
@@ -90,7 +93,7 @@ class DashboardQueryServiceScalabilityTest {
             assertFalse(queryLog.contains("InvoiceRequest:null"),
                     "Invoice scan must narrow to RED_FLUSHED instead of scanning ISSUED/REJECTED");
             assertTrue(queryLog.contains("InvoiceRequest:RED_FLUSHED"));
-            assertTrue(countLog.contains("TradeOrder:null"));
+            assertTrue(projectionLog.contains("summarizeTradeDashboard:null"));
             assertTrue(countLog.contains("Merchant:null"));
             assertTrue(countLog.contains("PaymentOrder:null"));
             assertTrue(countLog.contains("PaymentVoucher:null"));
@@ -106,27 +109,66 @@ class DashboardQueryServiceScalabilityTest {
             seedDashboardFixtures(uow);
             var queryLog = new ArrayList<String>();
             var countLog = new ArrayList<String>();
+            var projectionLog = new ArrayList<String>();
             var auth = new StubAuth(
                     Set.of(),
                     Set.of("merchant.order.ship", "merchant.aftersales.read", "merchant.quote.read"));
-            var service = new DashboardQueryService(auth, recordingReadOnlyRuntime(uow, queryLog, countLog));
+            var service = new DashboardQueryService(
+                    auth, recordingReadOnlyRuntime(uow, queryLog, countLog, projectionLog));
 
             Map<String, Object> result = service.dashboard(new Actor("shipper-1"), "merchant", "m-1", "7d");
 
             assertEquals(1L, result.get("pendingShipments"));
             assertEquals(2L, result.get("pendingAfterSales"));
             assertEquals(1L, result.get("pendingAppointments"));
+            assertEquals(0L, result.get("pendingQuotes"));
 
-            assertTrue(queryLog.contains("TradeOrder:ACTIVE"),
-                    "Shipper-only merchant dashboard must narrow TradeOrder scan to ACTIVE state");
+            assertFalse(queryLog.contains("TradeOrder:ACTIVE"),
+                    "Shipper-only merchant dashboard must use summarizeTradeDashboard projection instead of scanning ACTIVE TradeOrder payloads");
             assertFalse(queryLog.contains("TradeOrder:null"),
                     "Shipper-only merchant dashboard must not scan closed/cancelled TradeOrder history");
+            assertFalse(queryLog.contains("Quotation:REQUESTED"),
+                    "Merchant pendingQuotes must use countActionablePendingQuotes projection");
             assertFalse(queryLog.contains("AfterSalesCase:null"),
                     "Merchant pendingAfterSales must use countByState without payload scan");
             assertFalse(queryLog.contains("Appointment:REQUESTED"),
                     "Merchant pendingAppointments must use countByState without payload scan");
+            assertTrue(projectionLog.contains("summarizeTradeDashboard:m-1"));
+            assertTrue(projectionLog.contains("countActionablePendingQuotes:m-1"));
             assertTrue(countLog.contains("AfterSalesCase:m-1"));
             assertTrue(countLog.contains("Appointment:m-1"));
+        }
+    }
+
+    @Test
+    void dashboardFailsFastWhenReadRepositoryOmitsRequiredProjections() throws Exception {
+        try (var uow = new MemoryUnitOfWork()) {
+            seedDashboardFixtures(uow);
+            ReadOnlyCaseRuntime emptyProjectionRuntime = emptyProjectionRuntime(uow);
+
+            var tradeAuth = new StubAuth(Set.of("platform.order.read"), Set.of());
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> new DashboardQueryService(tradeAuth, emptyProjectionRuntime)
+                            .dashboard(new Actor("ops-1"), "platform", null, "7d"));
+
+            var platformCatalogAuth = new StubAuth(Set.of("platform.catalog.manage"), Set.of());
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> new DashboardQueryService(platformCatalogAuth, emptyProjectionRuntime)
+                            .dashboard(new Actor("ops-2"), "platform", null, "7d"));
+
+            var merchantCatalogAuth = new StubAuth(Set.of(), Set.of("merchant.inventory.read"));
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> new DashboardQueryService(merchantCatalogAuth, emptyProjectionRuntime)
+                            .dashboard(new Actor("mer-1"), "merchant", "m-1", "7d"));
+
+            var merchantQuoteAuth = new StubAuth(Set.of(), Set.of("merchant.quote.read"));
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> new DashboardQueryService(merchantQuoteAuth, emptyProjectionRuntime)
+                            .dashboard(new Actor("mer-2"), "merchant", "m-1", "7d"));
         }
     }
 
@@ -145,8 +187,10 @@ class DashboardQueryServiceScalabilityTest {
             });
             var queryLog = new ArrayList<String>();
             var countLog = new ArrayList<String>();
+            var projectionLog = new ArrayList<String>();
             var auth = new StubAuth(Set.of("platform.reconciliation.read"), Set.of());
-            var service = new DashboardQueryService(auth, recordingReadOnlyRuntime(uow, queryLog, countLog));
+            var service = new DashboardQueryService(
+                    auth, recordingReadOnlyRuntime(uow, queryLog, countLog, projectionLog));
 
             Map<String, Object> matchedOnly = service.dashboard(new Actor("recon-1"), "platform", null, "7d");
             assertEquals(0L, matchedOnly.get("reconciliationMismatches"));
@@ -255,7 +299,7 @@ class DashboardQueryServiceScalabilityTest {
     }
 
     private static ReadOnlyCaseRuntime recordingReadOnlyRuntime(
-            MemoryUnitOfWork uow, List<String> queryLog, List<String> countLog) {
+            MemoryUnitOfWork uow, List<String> queryLog, List<String> countLog, List<String> projectionLog) {
         var codec = new StrictJacksonJsonCodec();
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
@@ -326,6 +370,92 @@ class DashboardQueryServiceScalabilityTest {
                     @Override
                     public <A extends Aggregate> List<A> query(Class<A> type, Repository.Query query) {
                         queryLog.add(type.getSimpleName() + ":" + query.state());
+                        return tx.query(type, query);
+                    }
+
+                    @Override
+                    public Optional<TradeDashboardSummary> summarizeTradeDashboard(
+                            String merchantId,
+                            Instant windowStart,
+                            Instant windowEnd,
+                            boolean includeOrders,
+                            boolean includePendingShipments,
+                            boolean includeFinance) {
+                        projectionLog.add("summarizeTradeDashboard:" + merchantId);
+                        return tx.summarizeTradeDashboard(
+                                merchantId, windowStart, windowEnd,
+                                includeOrders, includePendingShipments, includeFinance);
+                    }
+
+                    @Override
+                    public Optional<CatalogDashboardSummary> summarizeCatalogDashboard(
+                            String merchantId, Instant activeAt) {
+                        projectionLog.add("summarizeCatalogDashboard:" + merchantId);
+                        return tx.summarizeCatalogDashboard(merchantId, activeAt);
+                    }
+
+                    @Override
+                    public Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
+                        projectionLog.add("countActionablePendingQuotes:" + merchantId);
+                        return tx.countActionablePendingQuotes(merchantId, activeAt);
+                    }
+                }));
+            }
+        };
+    }
+
+    private static ReadOnlyCaseRuntime emptyProjectionRuntime(MemoryUnitOfWork uow) {
+        var codec = new StrictJacksonJsonCodec();
+        var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
+        var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+        var settings = Settings.local();
+        var validation = new CommandValidation(new AccessPolicy(clock, uow.userRoleStore()), settings);
+        return new ReadOnlyCaseRuntime() {
+            @Override
+            public Instant now() {
+                return FIXED_NOW;
+            }
+
+            @Override
+            public Codec codec() {
+                return codec;
+            }
+
+            @Override
+            public SecurityPort security() {
+                return security;
+            }
+
+            @Override
+            public Clock clock() {
+                return clock;
+            }
+
+            @Override
+            public Settings settings() {
+                return settings;
+            }
+
+            @Override
+            public CommandValidation validation() {
+                return validation;
+            }
+
+            @Override
+            public DiagnosticLogPort log() {
+                return DiagnosticLogPort.NOOP;
+            }
+
+            @Override
+            public <T> T readOnly(Function<ReadRepository, T> work) {
+                return uow.readOnly(tx -> work.apply(new ReadRepository() {
+                    @Override
+                    public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
+                        return tx.find(type, id);
+                    }
+
+                    @Override
+                    public <A extends Aggregate> List<A> query(Class<A> type, Repository.Query query) {
                         return tx.query(type, query);
                     }
                 }));

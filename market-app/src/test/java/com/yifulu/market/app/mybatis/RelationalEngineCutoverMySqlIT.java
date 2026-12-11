@@ -26,9 +26,9 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
-import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
-import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceProfileRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
 import com.yifulu.market.types.BusinessException;
@@ -547,7 +547,8 @@ class RelationalEngineCutoverMySqlIT {
                     buyerUserId,
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
-            assertEquals(59, explainReport.statements().size(), "全部 59 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
+            assertEquals(58, explainReport.statements().size(),
+                    "全部 58 条跨聚合游标/行锁、CQRS 读侧查询、批量水合与 PII 轮换语句必须逐一通过 EXPLAIN 门禁");
             assertPendingShipmentsExplainPlans(explainReport);
         }
     }
@@ -878,7 +879,7 @@ class RelationalEngineCutoverMySqlIT {
     }
 
     private static void assertPendingShipmentsExplainPlans(MyBatisExplainGate.ExplainReport explainReport) {
-        String prefix = RelationalEngineQueryMapper.class.getName() + ".";
+        String prefix = DashboardQueryMapper.class.getName() + ".";
         assertPendingShipmentPlan(
                 explainReport.requireStatement(prefix + "countPendingShipmentsPlatform"),
                 "ix_trade_order_state_freight_held");

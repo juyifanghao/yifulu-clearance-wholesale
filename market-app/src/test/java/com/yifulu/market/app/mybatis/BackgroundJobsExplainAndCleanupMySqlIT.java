@@ -21,7 +21,7 @@ import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate.TableAccessPlan;
-import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.WechatShippingSyncMapper;
