@@ -6,7 +6,19 @@ import {
   getSessionEpoch,
 } from "../../services/sessionGuard";
 import type { LiveUser, ToastMessage, Workspace } from "../../types";
+import {
+  BuyerQuickListModal,
+  type BuyerQuickListMode,
+} from "./BuyerQuickListModal";
 import { StorefrontHeader } from "./StorefrontHeader";
+import { isCatalogHeroCollapsed } from "./catalog/catalogGridModel";
+import {
+  clearFootprintIds,
+  loadFavoriteIds,
+  loadFootprintIds,
+  recordFootprintId,
+  toggleFavoriteId,
+} from "./app/buyerQuickStorage";
 import { isSceneEnabled } from "./app/storefrontCatalogRules";
 import {
   INITIAL_STOREFRONT_FILTER_STATE,
@@ -25,7 +37,7 @@ import { useStorefrontNavigation } from "./app/useStorefrontNavigation";
 import { clearCheckoutDeliveryDraft } from "./checkout/checkoutDraftStorage";
 import { storefrontApi } from "./storefrontApi";
 import { replaceStorefrontHash } from "./storefrontRouting";
-import type { CheckoutSelection } from "./storefrontTypes";
+import type { CatalogItem, CheckoutSelection } from "./storefrontTypes";
 import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
 
 export function StorefrontApp({
@@ -63,6 +75,22 @@ export function StorefrontApp({
     prompt: "",
   });
   const [openShopModal, setOpenShopModal] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
+    loadFavoriteIds(user?.id ?? null),
+  );
+  const [footprintIds, setFootprintIds] = useState<string[]>(() =>
+    loadFootprintIds(user?.id ?? null),
+  );
+  const [quickListMode, setQuickListMode] = useState<BuyerQuickListMode | null>(
+    null,
+  );
+
+  useEffect(() => {
+    setFavoriteIds(loadFavoriteIds(user?.id ?? null));
+    setFootprintIds(loadFootprintIds(user?.id ?? null));
+  }, [user?.id]);
+
+  const favoriteIdSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
   const initialRawHashRef = useRef(
     typeof window !== "undefined" ? window.location.hash : "#market",
@@ -355,18 +383,83 @@ export function StorefrontApp({
     nav.navigateToMarketHome();
   }, [nav]);
 
+  const handleSelectProductWithFootprint = useCallback(
+    (item: CatalogItem, initialAction?: "bid") => {
+      setFootprintIds(recordFootprintId(item.id, user?.id ?? null));
+      nav.openProductDetailPage(item, initialAction);
+    },
+    [nav, user?.id],
+  );
+
+  const handleToggleFavorite = useCallback(
+    (item: CatalogItem) => {
+      const { ids, added } = toggleFavoriteId(item.id, user?.id ?? null);
+      setFavoriteIds(ids);
+      onNotify(added ? `已收藏「${item.title}」` : `已取消收藏「${item.title}」`, "info");
+    },
+    [onNotify, user?.id],
+  );
+
+  const favoriteItems = useMemo(() => {
+    const byId = new Map(data.allItems.map((it) => [it.id, it]));
+    return favoriteIds
+      .map((id) => byId.get(id))
+      .filter((it): it is CatalogItem => Boolean(it));
+  }, [data.allItems, favoriteIds]);
+
+  const footprintItems = useMemo(() => {
+    const byId = new Map(data.allItems.map((it) => [it.id, it]));
+    return footprintIds
+      .map((id) => byId.get(id))
+      .filter((it): it is CatalogItem => Boolean(it));
+  }, [data.allItems, footprintIds]);
+
+  const heroSeamless =
+    nav.route.pageView === "market" &&
+    !isCatalogHeroCollapsed({
+      scene: filters.scene,
+      selectedCategory: filters.selectedCategory,
+      sellerFilter: filters.sellerFilter,
+      appliedKeyword: filters.appliedKeyword,
+      pickupOnly: filters.pickupOnly,
+    });
+
   return (
-    <div className="flex min-h-screen flex-col bg-canvas-storefront font-sans text-ink-storefront">
+    <div
+      data-testid="storefront-page-shell"
+      data-hero-seamless={heroSeamless ? "true" : "false"}
+      className={`flex min-h-screen flex-col bg-[#F8FAFC] font-sans text-ink-storefront ${
+        heroSeamless
+          ? "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_150px,#FF883D_310px,#FFDCC2_480px,#F8FAFC_640px)]"
+          : ""
+      }`}
+    >
       <StorefrontHeader
         user={user}
         userId={user?.id ?? null}
         capabilities={data.capabilities}
         pageView={nav.route.pageView}
+        heroSeamless={heroSeamless}
         scene={filters.scene}
+        pickupOnly={filters.pickupOnly}
         keyword={filters.keywordInput}
         cartCount={data.cartItemCount}
+        favoriteCount={favoriteIds.length}
+        footprintCount={footprintItems.length}
         onSceneChange={(next) => {
           dispatchFilter({ type: "SET_SCENE", scene: next });
+          if (nav.route.pageView !== "market") nav.navigateToMarketHome();
+        }}
+        onTogglePickupOnly={(val) => {
+          dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val });
+          if (val && nav.route.pageView !== "market") nav.navigateToMarketHome();
+        }}
+        onSelectCategory={(code) => {
+          dispatchFilter({ type: "SET_CATEGORY", category: code });
+          if (nav.route.pageView !== "market") nav.navigateToMarketHome();
+        }}
+        onSellerFilterChange={(seller) => {
+          dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: seller });
           if (nav.route.pageView !== "market") nav.navigateToMarketHome();
         }}
         onKeywordChange={(next) =>
@@ -383,6 +476,8 @@ export function StorefrontApp({
         }}
         onGoHome={handleGoHome}
         onOpenCart={openCartAndRefresh}
+        onOpenFavorites={() => setQuickListMode("favorites")}
+        onOpenFootprints={() => setQuickListMode("footprints")}
         onOpenBuyerCenter={(tab) => nav.handleOpenBuyerCenter(tab)}
         onOpenAuth={(mode) => {
           pendingAfterLoginRef.current = null;
@@ -420,6 +515,8 @@ export function StorefrontApp({
         buyerStats={data.buyerStats}
         buyerCenterRefreshKey={data.buyerCenterRefreshKey}
         cartItemCount={data.cartItemCount}
+        favoriteIds={favoriteIdSet}
+        footprintCount={footprintItems.length}
         onCloseProductDetail={nav.handleCloseProductDetail}
         onGoHome={handleGoHome}
         onNavigateToMarket={nav.navigateToMarketHome}
@@ -427,7 +524,7 @@ export function StorefrontApp({
         dispatchFilter={dispatchFilter}
         onOpenShop={nav.openShopPage}
         onOpenShopFromCatalog={nav.openShopFromCatalog}
-        onSelectProduct={nav.openProductDetailPage}
+        onSelectProduct={handleSelectProductWithFootprint}
         onBuyNow={(selections: CheckoutSelection[]) =>
           requireLogin(
             () => setCheckoutState({ selections, fromCart: false }),
@@ -456,10 +553,30 @@ export function StorefrontApp({
           setAuthModal({ open: true, mode, prompt });
         }}
         onOpenShopApply={handleOpenShopApply}
+        onSwitchMerchant={() => onSwitchWorkspace("merchant")}
         onOpenCart={openCartAndRefresh}
         onQuickAddToCart={data.handleQuickAddToCart}
+        onToggleFavorite={handleToggleFavorite}
+        onOpenFavorites={() => setQuickListMode("favorites")}
+        onOpenFootprints={() => setQuickListMode("footprints")}
         onRetryCatalog={() => void data.refreshCatalog(true)}
         onNotify={onNotify}
+      />
+
+      <BuyerQuickListModal
+        open={quickListMode !== null}
+        mode={quickListMode ?? "favorites"}
+        items={quickListMode === "footprints" ? footprintItems : favoriteItems}
+        onClose={() => setQuickListMode(null)}
+        onSelectProduct={(item) => handleSelectProductWithFootprint(item)}
+        onRemoveFavorite={(listingId) => {
+          const target = data.allItems.find((it) => it.id === listingId);
+          if (target) handleToggleFavorite(target);
+        }}
+        onClearFootprints={() => {
+          setFootprintIds(clearFootprintIds(user?.id ?? null));
+          onNotify("已清空浏览足迹", "info");
+        }}
       />
 
       <StorefrontOverlays

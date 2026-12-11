@@ -11,28 +11,32 @@ import { ProductCardGrid } from "./ProductCardGrid";
 export function CatalogResultsSection({
   filteredItems,
   multiSkuKeys,
+  favoriteIds,
   loading,
   error,
   onResetFilters,
   onSelectProduct,
   onQuickAddToCart,
+  onToggleFavorite,
   onOpenShop,
   onRetry,
 }: {
   filteredItems: CatalogItem[];
   multiSkuKeys: Set<string>;
+  favoriteIds?: Set<string>;
   loading: boolean;
   error: string;
   onResetFilters: () => void;
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
   onQuickAddToCart: (item: CatalogItem) => Promise<void>;
+  onToggleFavorite?: (item: CatalogItem) => void;
   onOpenShop: (merchantId: string) => void;
   onRetry: () => void;
 }) {
   return (
     <section className={SF_CONTAINER} aria-label="在售货源列表">
       {loading ? (
-        <ProductGridSkeleton count={10} />
+        <ProductGridSkeleton count={12} />
       ) : error ? (
         <div className={`${SF_STATE_BOX} border-red-200`}>
           <h3 className="text-base font-bold text-ink-storefront">
@@ -63,9 +67,11 @@ export function CatalogResultsSection({
         <ProductCardGrid
           items={filteredItems}
           multiSkuKeys={multiSkuKeys}
+          favoriteIds={favoriteIds}
           onSelectProduct={onSelectProduct}
           onOpenShop={onOpenShop}
           onQuickAddToCart={onQuickAddToCart}
+          onToggleFavorite={onToggleFavorite}
         />
       )}
     </section>

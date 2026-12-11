@@ -1,410 +1,739 @@
 import {
-  ArrowRight,
-  LayoutGrid,
+  Box,
+  Camera,
+  ChevronRight,
+  FileCheck2,
+  FileText,
+  Flame,
+  Footprints,
+  Handshake,
+  HardHat,
+  Laptop,
+  Layers,
   MapPin,
-  Receipt,
+  Monitor,
+  Package,
   ShieldCheck,
+  Shirt,
+  ShoppingBag,
+  Smile,
+  Sparkles,
+  Star,
   Store,
+  Tag,
+  Truck,
+  UtensilsCrossed,
+  Warehouse,
+  Wrench,
 } from "lucide-react";
 import { resolveMerchantEntry } from "../../../domain/merchantEntry";
-import type { CategoryOption, LiveUser } from "../../../types";
+import type { LiveUser } from "../../../types";
 import {
-  CategoryLucideIcon,
+  PriceDisplay,
   ProductPhoto,
-  SF_BTN_OUTLINE_SM,
-  SF_BTN_PRIMARY_SM,
   SF_CONTAINER,
 } from "../StorefrontPrimitives";
-import {
-  DEFAULT_STOREFRONT_CAPABILITIES,
-  type StorefrontCapabilities,
-} from "../app/storefrontCatalogRules";
-import {
-  catalogImageIds,
-  categoryNameOf,
-  formatYuan,
-  lowestUnitPriceCents,
-} from "../storefrontFormat";
+import { catalogImageIds, lowestUnitPriceCents } from "../storefrontFormat";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
   BuyerLiveStats,
   BuyerOrderBucket,
   CatalogItem,
+  StorefrontCapabilities,
   StorefrontScene,
 } from "../storefrontTypes";
-import { shouldShowOpenShopBanner } from "./catalogGridModel";
+import {
+  HERO_CATEGORY_SHORTCUTS,
+  resolveClearanceTrustTag,
+  resolveConsumableTag,
+  resolveHotWholesaleTag,
+  type HeroCategoryShortcut,
+  type HeroSceneCardData,
+} from "./catalogGridModel";
+
+function renderHeroCategoryIcon(iconKey: HeroCategoryShortcut["iconKey"]) {
+  const props = {
+    size: 15,
+    strokeWidth: 1.75,
+    className:
+      "shrink-0 text-[#4B5563] transition-colors group-hover:text-[#FF5500]",
+    "aria-hidden": true as const,
+  };
+  switch (iconKey) {
+    case "GENERAL":
+      return <ShoppingBag {...props} />;
+    case "CLEANING":
+      return <Sparkles {...props} />;
+    case "HARDWARE":
+      return <Wrench {...props} />;
+    case "SAFETY":
+      return <HardHat {...props} />;
+    case "APPAREL":
+      return <Shirt {...props} />;
+    case "WORKWEAR":
+      return <ShieldCheck {...props} />;
+    case "OFFICE":
+      return <FileText {...props} />;
+    case "STORE_SUPPLY":
+      return <Store {...props} />;
+    case "PACKAGING":
+      return <Package {...props} />;
+    case "CRATE":
+      return <Box {...props} />;
+    case "EQUIPMENT":
+      return <Monitor {...props} />;
+    case "KITCHEN":
+      return <UtensilsCrossed {...props} />;
+    case "DISPLAY":
+      return <Layers {...props} />;
+    case "RACK":
+      return <Warehouse {...props} />;
+    case "SECURITY":
+      return <Camera {...props} />;
+    case "DIGITAL_OFFICE":
+      return <Laptop {...props} />;
+  }
+}
 
 export function CatalogHeroSection({
   user,
-  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
-  buyerStats,
-  enabledCategories,
-  countByCategory,
-  totalItemCount,
+  capabilities,
   selectedCategory,
-  pickupOnly,
-  wholesaleCount,
-  clearanceCount,
-  wholesaleHighlights,
-  clearanceHighlights,
+  heroSceneCards,
+  hotWholesaleItems,
+  clearanceBentoItems,
+  fastConsumableItems,
+  buyerStats,
+  favoriteCount,
+  footprintCount,
+  onSelectCategory,
   onSceneChange,
-  onCategoryChange,
-  onPickupOnlyChange,
+  onTogglePickupOnly,
+  onScrollToCatalog,
   onSelectProduct,
   onOpenAuth,
-  onOpenShopApply,
   onOpenBuyerCenter,
+  onSwitchMerchant,
+  onOpenFavorites,
+  onOpenFootprints,
 }: {
   user: LiveUser | null;
-  capabilities?: StorefrontCapabilities;
-  buyerStats: BuyerLiveStats;
-  enabledCategories: CategoryOption[];
-  countByCategory: Map<string, number>;
-  totalItemCount: number;
+  capabilities: StorefrontCapabilities;
   selectedCategory: string;
-  pickupOnly: boolean;
-  wholesaleCount: number;
-  clearanceCount: number;
-  wholesaleHighlights: CatalogItem[];
-  clearanceHighlights: CatalogItem[];
-  onSceneChange: (next: StorefrontScene) => void;
-  onCategoryChange: (code: string) => void;
-  onPickupOnlyChange: (next: boolean) => void;
-  onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
+  heroSceneCards: HeroSceneCardData[];
+  hotWholesaleItems: CatalogItem[];
+  clearanceBentoItems: CatalogItem[];
+  fastConsumableItems: CatalogItem[];
+  buyerStats: BuyerLiveStats;
+  favoriteCount: number;
+  footprintCount: number;
+  onSelectCategory: (code: string) => void;
+  onSceneChange: (scene: StorefrontScene) => void;
+  onTogglePickupOnly: (val: boolean) => void;
+  onScrollToCatalog: () => void;
+  onSelectProduct: (item: CatalogItem) => void;
   onOpenAuth: (mode: "login" | "register") => void;
-  onOpenShopApply: () => void;
   onOpenBuyerCenter: (
     tab: BuyerCenterTab,
     orderBucket?: BuyerOrderBucket,
     inquirySub?: BuyerInquirySubTab,
   ) => void;
+  onOpenShopApply?: () => void;
+  onSwitchMerchant: () => void;
+  onOpenFavorites: () => void;
+  onOpenFootprints: () => void;
 }) {
-  const { ownerRejectedMerchant } = resolveMerchantEntry(user);
-  const singleHeroChannel =
-    Number(capabilities.wholesaleEnabled) +
-      Number(capabilities.clearanceEnabled) ===
-    1;
+  const { hasMerchantCenter, ownerRejectedMerchant } = resolveMerchantEntry(user);
+
+  const bannerTitle =
+    capabilities.wholesaleEnabled && capabilities.clearanceEnabled
+      ? "源头厂货 & 企业撤场清仓"
+      : capabilities.wholesaleEnabled
+        ? "源头厂货 & 自营直采"
+        : "企业撤场清仓 & 尾货特卖";
+
+  const handleSceneCardClick = (card: HeroSceneCardData) => {
+    if (card.id === "factory") {
+      if (capabilities.wholesaleEnabled) onSceneChange("WHOLESALE");
+      else onScrollToCatalog();
+      return;
+    }
+    if (card.id === "equipment") {
+      onSelectCategory("EQUIPMENT");
+      onScrollToCatalog();
+      return;
+    }
+    if (card.id === "clearance") {
+      if (capabilities.clearanceEnabled) onSceneChange("CLEARANCE");
+      else onScrollToCatalog();
+      return;
+    }
+    if (card.id === "consumable") {
+      onSelectCategory("PACKAGING");
+      onScrollToCatalog();
+      return;
+    }
+    onTogglePickupOnly(true);
+    onScrollToCatalog();
+  };
 
   return (
     <section
-      className={`${SF_CONTAINER} grid grid-cols-1 gap-4 lg:grid-cols-[216px_minmax(0,1fr)_256px]`}
-      aria-label="核心货源导览"
+      aria-label="商城首屏精选导购"
+      className={`${SF_CONTAINER} flex flex-col gap-3`}
     >
-      <aside className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card">
-        <div className="flex items-center gap-2 border-b border-line bg-canvas-subtle px-3.5 py-2.5 text-console font-bold text-ink-storefront">
-          <LayoutGrid size={15} className="text-brand-storefront" />
-          <span>全部分类</span>
-        </div>
-        <ul className="flex-1 divide-y divide-line/60 p-1.5">
-          <li>
-            <button
-              type="button"
-              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-dense transition-colors ${
-                selectedCategory === "ALL"
-                  ? "bg-brand-storefront-soft font-bold text-brand-storefront"
-                  : "text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
-              }`}
-              onClick={() => onCategoryChange("ALL")}
-            >
-              <span className="flex items-center gap-2">
-                <LayoutGrid size={14} />
-                <span>全部货源</span>
-              </span>
-              <small className="text-2xs text-ink-muted">
-                {totalItemCount}款
-              </small>
-            </button>
-          </li>
-          {enabledCategories.map((cat) => {
-            const label = categoryNameOf(cat.code, enabledCategories);
-            const itemCount = countByCategory.get(cat.code) ?? 0;
-            const active = selectedCategory === cat.code;
-            return (
-              <li key={cat.code}>
-                <button
-                  type="button"
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-dense transition-colors ${
-                    active
-                      ? "bg-brand-storefront-soft font-bold text-brand-storefront"
-                      : "text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
-                  }`}
-                  onClick={() => onCategoryChange(cat.code)}
-                >
-                  <span className="flex items-center gap-2">
-                    <CategoryLucideIcon code={cat.code} size={14} />
-                    <span>{label}</span>
-                  </span>
-                  <small className="text-2xs text-ink-muted">
-                    {itemCount}款
-                  </small>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </aside>
-
+      {/* 上层：100% 全宽置顶暖橙活动主横幅 + 5 张白底垂类场景方卡 */}
       <div
-        className={`grid gap-3.5 ${
-          singleHeroChannel ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"
-        }`}
+        data-testid="hero-fullwidth-banner"
+        className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#FF5405] via-[#FF6E1A] to-[#FF923E] px-6 py-4 shadow-[0_10px_28px_rgba(255,80,0,0.16)]"
       >
-        {capabilities.wholesaleEnabled && (
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-brand-storefront-border bg-gradient-to-br from-[#fff5ef] via-white to-[#ffe8dc] p-5 shadow-card">
-            <div className="space-y-1.5">
-              <span className="inline-block rounded-full bg-brand-storefront px-2.5 py-0.5 text-2xs font-bold text-white">
-                源头厂货 · 阶梯批价
-              </span>
-              <h2 className="text-xl font-extrabold text-ink-storefront">
-                {capabilities.externalMerchantEntryEnabled
-                  ? "工厂与自营仓直采"
-                  : "平台自营仓直采"}
-              </h2>
-              <p className="text-dense text-ink-secondary">
-                多规格批量采购 · 阶梯批价 · 同店混批
-              </p>
-              <button
-                type="button"
-                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-brand-storefront px-3.5 py-1.5 text-dense font-bold text-white shadow-xs transition-colors hover:bg-brand-storefront-hover"
-                onClick={() => onSceneChange("WHOLESALE")}
-              >
-                进入源头批发 ({wholesaleCount})
-                <ArrowRight size={14} />
-              </button>
-            </div>
-            {wholesaleHighlights.length > 0 && (
-              <div className="grid grid-cols-3 gap-2">
-                {wholesaleHighlights.map((item) => {
-                  const imgs = catalogImageIds(item);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="group flex flex-col items-center gap-1 rounded-lg border border-white/80 bg-white/90 p-1.5 text-center shadow-2xs transition-transform hover:-translate-y-0.5"
-                      onClick={() => onSelectProduct(item)}
-                    >
-                      <ProductPhoto
-                        listingId={item.id}
-                        imageId={imgs[0]}
-                        publicUrl={item.publicUrl}
-                        fallbackImageId={item.images?.[0]}
-                        category={item.category}
-                        title={item.title}
-                        className="aspect-square w-full rounded-md"
-                      />
-                      <span className="text-caption font-bold text-brand-storefront">
-                        ¥{formatYuan(lowestUnitPriceCents(item))}起
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {capabilities.clearanceEnabled && (
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-rose-200 bg-gradient-to-br from-status-crimson-soft via-white to-rose-100/70 p-5 shadow-card">
-            <div className="space-y-1.5">
-              <span className="inline-block rounded-full bg-status-crimson px-2.5 py-0.5 text-2xs font-bold text-white">
-                撤场设备 · 尾货特卖
-              </span>
-              <h2 className="text-xl font-extrabold text-ink-storefront">
-                企业闲置与尾货清仓
-              </h2>
-              <p className="text-dense text-ink-secondary">
-                实拍成色 · 支持议价与现场看货
-              </p>
-              <button
-                type="button"
-                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-status-crimson px-3.5 py-1.5 text-dense font-bold text-white shadow-xs transition-colors hover:bg-rose-700"
-                onClick={() => onSceneChange("CLEARANCE")}
-              >
-                进入清仓频道 ({clearanceCount})
-                <ArrowRight size={14} />
-              </button>
-            </div>
-            {clearanceHighlights.length > 0 && (
-              <div className="grid grid-cols-3 gap-2">
-                {clearanceHighlights.map((item) => {
-                  const imgs = catalogImageIds(item);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="group flex flex-col items-center gap-1 rounded-lg border border-white/80 bg-white/90 p-1.5 text-center shadow-2xs transition-transform hover:-translate-y-0.5"
-                      onClick={() => onSelectProduct(item)}
-                    >
-                      <ProductPhoto
-                        listingId={item.id}
-                        imageId={imgs[0]}
-                        publicUrl={item.publicUrl}
-                        fallbackImageId={item.disclosure?.images?.[0]}
-                        category={item.category}
-                        title={item.title}
-                        className="aspect-square w-full rounded-md"
-                      />
-                      <span className="text-caption font-bold text-status-crimson">
-                        ¥{formatYuan(item.priceCents)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <aside className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-4 shadow-card">
-        <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-storefront text-sm font-extrabold text-white">
-              {user ? user.login.slice(0, 1).toUpperCase() : "采"}
-            </div>
-            <div className="min-w-0">
-              <strong className="block truncate text-console font-bold text-ink-storefront">
-                {user ? `Hi，${user.login}` : "采购中心"}
-              </strong>
-              <small className="text-caption text-ink-muted">
-                {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
-                  ? "批发 · 清仓 · 自提"
-                  : capabilities.clearanceEnabled
-                    ? "企业清仓 · 自提"
-                    : "源头批发 · 自提"}
-              </small>
-            </div>
-          </div>
-
-          {user ? (
-            <div
-              className={`grid gap-1.5 rounded-lg bg-canvas-subtle p-2 text-center ${
-                capabilities.clearanceEnabled ? "grid-cols-4" : "grid-cols-3"
-              }`}
-            >
-              <button
-                type="button"
-                className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-surface"
-                onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
-              >
-                <b className="text-sm font-extrabold text-brand-storefront">
-                  {buyerStats.pendingPay}
-                </b>
-                <span className="text-2xs text-ink-muted">待付款</span>
-              </button>
-              <button
-                type="button"
-                className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-surface"
-                onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
-              >
-                <b className="text-sm font-extrabold text-ink-storefront">
-                  {buyerStats.pendingReceive}
-                </b>
-                <span className="text-2xs text-ink-muted">待收货</span>
-              </button>
-              <button
-                type="button"
-                className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-surface"
-                onClick={() => onOpenBuyerCenter("orders", "PENDING_PICKUP")}
-              >
-                <b className="text-sm font-extrabold text-ink-storefront">
-                  {buyerStats.pendingPickup}
-                </b>
-                <span className="text-2xs text-ink-muted">待自提</span>
-              </button>
-              {capabilities.clearanceEnabled && (
-                <button
-                  type="button"
-                  className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-surface"
-                  onClick={() =>
-                    onOpenBuyerCenter(
-                      "quotes",
-                      "ALL",
-                      (buyerStats.pendingQuoteCount ?? 0) === 0 &&
-                        (buyerStats.pendingAppointmentCount ?? 0) > 0
-                        ? "appointments"
-                        : "quotes",
-                    )
-                  }
-                >
-                  <b className="text-sm font-extrabold text-ink-storefront">
-                    {buyerStats.activeInquiries}
-                  </b>
-                  <span className="text-2xs text-ink-muted">议价看货</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                className={SF_BTN_PRIMARY_SM}
-                onClick={() => onOpenAuth("login")}
-              >
-                会员登录
-              </button>
-              <button
-                type="button"
-                className={SF_BTN_OUTLINE_SM}
-                onClick={() => onOpenAuth("register")}
-              >
-                免费注册
-              </button>
-            </div>
-          )}
-
-          <div className="rounded-lg border border-emerald-200 bg-status-success-soft/70 p-2.5">
-            <div className="flex items-center gap-1.5 text-dense font-bold text-status-success-ink">
-              <MapPin size={14} />
-              <b>支持到店自提免运费</b>
-            </div>
-            <p className="mt-0.5 text-caption text-status-success-ink/85">
-              下单后凭 8 位提货码到店取货
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-14 -right-8 h-48 w-48 rounded-full bg-white/14 blur-2xl"
+        />
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="shrink-0 space-y-2 text-white lg:max-w-[380px]">
+            <h1 className="text-[26px] leading-tight font-extrabold tracking-tight text-white xl:text-[29px]">
+              {bannerTitle}
+            </h1>
+            <p className="text-[14px] font-medium text-white/90">
+              · 阶梯批价 · 到店自提免运费
             </p>
-            <button
-              type="button"
-              className="mt-1 text-caption font-semibold text-status-success-emerald hover:underline"
-              onClick={() => onPickupOnlyChange(!pickupOnly)}
-            >
-              {pickupOnly ? "查看全部商品" : "只看到店自提 >"}
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <ul className="space-y-1.5 border-t border-line pt-2.5 text-caption text-ink-muted">
-            <li className="flex items-center gap-1.5">
-              <ShieldCheck size={13} className="shrink-0 text-brand-storefront" />
-              <span>
-                {capabilities.externalMerchantEntryEnabled
-                  ? "实名核验源头工厂与商行"
-                  : "平台直营主体 · 实名核验直供"}
-              </span>
-            </li>
-            <li className="flex items-center gap-1.5">
-              <Receipt size={13} className="shrink-0 text-brand-storefront" />
-              <span>自营订单支持电子普票与专票</span>
-            </li>
-          </ul>
-
-          {capabilities.externalMerchantEntryEnabled &&
-            shouldShowOpenShopBanner(user) && (
+            <div className="pt-1.5">
               <button
                 type="button"
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-brand-storefront-border bg-brand-storefront-soft px-3 py-1.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
-                onClick={onOpenShopApply}
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-white px-5 text-[14px] font-bold text-[#FF5500] shadow-[0_4px_14px_rgba(180,45,0,0.18)] transition-all hover:bg-[#FFF8F4] hover:shadow-[0_6px_18px_rgba(180,45,0,0.24)]"
+                onClick={onScrollToCatalog}
               >
-                <Store size={14} />
-                <span>
-                  {ownerRejectedMerchant
-                    ? "入驻申请已驳回 · 点击整改重提 >"
-                    : "工厂/批发商免费入驻 >"}
+                立即选品
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* 5 张白底垂类场景方卡 */}
+          <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5 lg:max-w-[740px]">
+            {heroSceneCards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                className="group flex flex-col items-center rounded-xl bg-white p-1.5 text-center shadow-[0_6px_16px_rgba(155,40,0,0.14)] transition-transform duration-150 hover:-translate-y-0.5"
+                onClick={() => handleSceneCardClick(card)}
+              >
+                <div className="aspect-[1/0.88] w-full overflow-hidden rounded-lg bg-[#F8F9FB]">
+                  {card.item ? (
+                    <ProductPhoto
+                      listingId={card.item.id}
+                      imageId={catalogImageIds(card.item)[0]}
+                      publicUrl={card.item.publicUrl}
+                      category={card.item.category}
+                      title={card.item.title}
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-brand-storefront/40">
+                      <Package size={24} />
+                    </div>
+                  )}
+                </div>
+                <span className="mt-1.5 w-full truncate text-[13px] font-bold text-[#1F2937] transition-colors group-hover:text-[#FF5500]">
+                  {card.label}
                 </span>
               </button>
-            )}
+            ))}
+          </div>
         </div>
-      </aside>
+      </div>
+
+      {/* 下层：5 列严格等高黄金首屏行（高度锁定 332px：左分类 8 行 + 中间 3 列榜单 + 右采购工作台） */}
+      <div
+        data-testid="hero-bento-row"
+        className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-2 lg:grid-cols-[206px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_248px] xl:grid-cols-[224px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_268px]"
+      >
+        {/* ③ 左侧紧凑 8 行双列分类卡片（删掉多余「全部分类」标题行，行高 36px，14px font-medium #1F2937，锁定 ~332px 等高） */}
+        <aside
+          aria-label="全部分类导航"
+          className="flex flex-col justify-center rounded-2xl border border-[#FFE8DB] bg-white px-2.5 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]"
+        >
+          <div className="grid grid-cols-2 grid-rows-8 gap-x-1 gap-y-[3px]">
+            {HERO_CATEGORY_SHORTCUTS.map((entry) => {
+              const active =
+                selectedCategory === entry.categoryCode &&
+                entry.id === entry.categoryCode.toLowerCase();
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`group flex h-[36px] items-center gap-1.5 rounded-lg px-2 text-left text-[14px] leading-none font-medium transition-colors ${
+                    active
+                      ? "bg-[#FFF5EE] font-semibold text-[#FF5500]"
+                      : "text-[#1F2937] hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                  }`}
+                  onClick={() => {
+                    onSelectCategory(entry.categoryCode);
+                    onScrollToCatalog();
+                  }}
+                >
+                  {renderHeroCategoryIcon(entry.iconKey)}
+                  <span className="truncate">{entry.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* 中部第 1 列：源头直采热榜（3 行横向商品卡，与左右严格等高 332px） */}
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]">
+          <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#FF5500] text-white">
+                <Flame size={12} aria-hidden="true" />
+              </span>
+              <h2 className="text-[14px] font-extrabold text-[#1F2937]">
+                源头直采热榜
+              </h2>
+            </div>
+            {capabilities.wholesaleEnabled && (
+              <button
+                type="button"
+                className="inline-flex items-center text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+                onClick={() => onSceneChange("WHOLESALE")}
+              >
+                更多
+                <ChevronRight size={12} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
+            {hotWholesaleItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="group flex min-h-0 flex-1 items-center gap-2.5 rounded-xl border border-transparent bg-[#FAFBFC] px-2 py-1.5 text-left transition-all hover:border-[#FFD2B8] hover:bg-[#FFF8F4]"
+                onClick={() => onSelectProduct(item)}
+              >
+                <div className="h-[64px] w-[64px] shrink-0 overflow-hidden rounded-lg bg-white ring-1 ring-black/5">
+                  <ProductPhoto
+                    listingId={item.id}
+                    imageId={catalogImageIds(item)[0]}
+                    publicUrl={item.publicUrl}
+                    category={item.category}
+                    title={item.title}
+                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="truncate text-[13px] font-semibold text-[#1F2937] group-hover:text-[#FF5500]">
+                    {item.title}
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-1.5">
+                    <PriceDisplay
+                      cents={lowestUnitPriceCents(item)}
+                      size="sm"
+                      suffix={item.scene === "WHOLESALE" ? "起" : undefined}
+                    />
+                    <span className="rounded bg-[#FFF1E8] px-1.5 py-0.5 text-[10px] leading-none font-semibold text-[#E64A00]">
+                      {resolveHotWholesaleTag(item)}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            ))}
+            {hotWholesaleItems.length === 0 && (
+              <div className="flex flex-1 items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
+                源头热榜商品上新中
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 中部第 2 列：企业撤场清仓（2×2 高密度方卡，与左右严格等高 332px） */}
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]">
+          <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#FF6A1A] text-white">
+                <Tag size={12} aria-hidden="true" />
+              </span>
+              <h2 className="text-[14px] font-extrabold text-[#1F2937]">
+                {capabilities.clearanceEnabled ? "企业撤场清仓" : "阶梯批价优选"}
+              </h2>
+            </div>
+            {capabilities.clearanceEnabled && (
+              <button
+                type="button"
+                className="inline-flex items-center text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+                onClick={() => onSceneChange("CLEARANCE")}
+              >
+                更多
+                <ChevronRight size={12} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2">
+            {clearanceBentoItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="group flex min-h-0 flex-col overflow-hidden rounded-xl border border-transparent bg-[#FAFBFC] p-1.5 text-left transition-all hover:border-[#FFD2B8] hover:bg-[#FFF8F4]"
+                onClick={() => onSelectProduct(item)}
+              >
+                <div className="relative min-h-[70px] w-full flex-1 overflow-hidden rounded-lg bg-white ring-1 ring-black/5">
+                  <ProductPhoto
+                    listingId={item.id}
+                    imageId={catalogImageIds(item)[0]}
+                    publicUrl={item.publicUrl}
+                    category={item.category}
+                    title={item.title}
+                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                  />
+                  <span className="absolute top-0 left-0 max-w-full truncate rounded-br-lg bg-[#FF6B22]/90 px-1.5 py-0.5 text-[10px] leading-tight font-semibold text-white">
+                    {resolveClearanceTrustTag(item)}
+                  </span>
+                </div>
+                <div className="mt-1 shrink-0 truncate text-[12px] font-semibold text-[#1F2937] group-hover:text-[#FF5500]">
+                  {item.title}
+                </div>
+                <div className="shrink-0">
+                  <PriceDisplay
+                    cents={lowestUnitPriceCents(item)}
+                    size="sm"
+                  />
+                </div>
+              </button>
+            ))}
+            {clearanceBentoItems.length === 0 && (
+              <div className="col-span-2 row-span-2 flex items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
+                清仓专场货源上新中
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 中部第 3 列：爆款快消耗材（2×2 高密度方卡，与左右严格等高 332px） */}
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]">
+          <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#FF7A1F] text-white">
+                <Sparkles size={12} aria-hidden="true" />
+              </span>
+              <h2 className="text-[14px] font-extrabold text-[#1F2937]">
+                爆款快消耗材
+              </h2>
+            </div>
+            <button
+              type="button"
+              className="inline-flex items-center text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+              onClick={() => {
+                onSelectCategory("PACKAGING");
+                onScrollToCatalog();
+              }}
+            >
+              更多
+              <ChevronRight size={12} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2">
+            {fastConsumableItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="group flex min-h-0 flex-col overflow-hidden rounded-xl border border-transparent bg-[#FAFBFC] p-1.5 text-left transition-all hover:border-[#FFD2B8] hover:bg-[#FFF8F4]"
+                onClick={() => onSelectProduct(item)}
+              >
+                <div className="relative min-h-[70px] w-full flex-1 overflow-hidden rounded-lg bg-white ring-1 ring-black/5">
+                  <ProductPhoto
+                    listingId={item.id}
+                    imageId={catalogImageIds(item)[0]}
+                    publicUrl={item.publicUrl}
+                    category={item.category}
+                    title={item.title}
+                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                  />
+                  <span className="absolute top-0 left-0 max-w-full truncate rounded-br-lg bg-[#FF7D2E]/90 px-1.5 py-0.5 text-[10px] leading-tight font-semibold text-white">
+                    {resolveConsumableTag(item)}
+                  </span>
+                </div>
+                <div className="mt-1 shrink-0 truncate text-[12px] font-semibold text-[#1F2937] group-hover:text-[#FF5500]">
+                  {item.title}
+                </div>
+                <div className="shrink-0">
+                  <PriceDisplay
+                    cents={lowestUnitPriceCents(item)}
+                    size="sm"
+                    suffix={item.scene === "WHOLESALE" ? "起" : undefined}
+                  />
+                </div>
+              </button>
+            ))}
+            {fastConsumableItems.length === 0 && (
+              <div className="col-span-2 row-span-2 flex items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
+                爆款耗材货源上新中
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ④ 右侧采购工作台（高度收回 332px 消除空白断层；未登录态无 0 无双橙按钮，唯一实心橙主按钮「立即登录」） */}
+        <aside
+          aria-label="买家快捷工作台"
+          className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#FFE8DB] bg-white px-4 py-4 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]"
+        >
+          {user ? (
+            <>
+              {/* 已登录顶部身份区 */}
+              <div className="flex items-center gap-2.5">
+                <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#FF7A29] to-[#FF4D00] text-[15px] font-extrabold text-white shadow-xs">
+                  {(user.login[0] || "U").toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <strong className="block truncate text-[15px] leading-snug font-bold text-[#1F2937]">
+                    Hi, {user.login}
+                  </strong>
+                  <button
+                    type="button"
+                    className="mt-0.5 text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+                    onClick={() => onOpenBuyerCenter("orders")}
+                  >
+                    买家中心 · 查看采购进度
+                  </button>
+                </div>
+              </div>
+
+              {/* 已登录中部 #FFF7F2 真实 4 项采购状态 */}
+              <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#FFF7F2] px-1.5 py-3">
+                <button
+                  type="button"
+                  className="flex flex-col items-center rounded-lg py-1 transition-colors hover:bg-white/80"
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
+                >
+                  <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
+                    {buyerStats.pendingPay}
+                  </strong>
+                  <span className="mt-1 text-[11px] font-medium text-[#64748B]">
+                    待付款
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="flex flex-col items-center rounded-lg py-1 transition-colors hover:bg-white/80"
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_PICKUP")}
+                >
+                  <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
+                    {buyerStats.pendingPickup}
+                  </strong>
+                  <span className="mt-1 text-[11px] font-medium text-[#64748B]">
+                    待自提
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="flex flex-col items-center rounded-lg py-1 transition-colors hover:bg-white/80"
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
+                >
+                  <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
+                    {buyerStats.pendingReceive}
+                  </strong>
+                  <span className="mt-1 text-[11px] font-medium text-[#64748B]">
+                    待收货
+                  </span>
+                </button>
+                {capabilities.clearanceEnabled ? (
+                  <button
+                    type="button"
+                    className="flex flex-col items-center rounded-lg py-1 transition-colors hover:bg-white/80"
+                    onClick={() => onOpenBuyerCenter("quotes", "ALL", "quotes")}
+                  >
+                    <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
+                      {buyerStats.activeInquiries}
+                    </strong>
+                    <span className="mt-1 text-[11px] font-medium text-[#64748B]">
+                      议价看货
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="flex flex-col items-center rounded-lg py-1 transition-colors hover:bg-white/80"
+                    onClick={() => onOpenBuyerCenter("invoices")}
+                  >
+                    <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
+                      {buyerStats.pendingPay + buyerStats.pendingReceive}
+                    </strong>
+                    <span className="mt-1 text-[11px] font-medium text-[#64748B]">
+                      开票记录
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* 全卡唯一实心橙主按钮（商家入驻已移至顶栏） */}
+              {hasMerchantCenter && !ownerRejectedMerchant ? (
+                <button
+                  type="button"
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#FF6A00] to-[#FF4B00] px-4 text-[14px] font-bold text-white shadow-[0_6px_16px_rgba(255,80,0,0.24)] transition-opacity hover:opacity-95"
+                  onClick={onSwitchMerchant}
+                >
+                  <Store size={15} aria-hidden="true" />
+                  进入商家工作台
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#FF6A00] to-[#FF4B00] px-4 text-[14px] font-bold text-white shadow-[0_6px_16px_rgba(255,80,0,0.24)] transition-opacity hover:opacity-95"
+                  onClick={() => onOpenBuyerCenter("orders")}
+                >
+                  进入买家中心
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {/* 未登录顶部：品牌小头像 + 15px 加粗欢迎语 */}
+              <div className="flex items-center gap-2.5">
+                <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#FF8A3D] to-[#FF5500] text-white shadow-[0_4px_12px_rgba(255,85,0,0.22)]">
+                  <Smile size={21} strokeWidth={2} aria-hidden="true" />
+                </div>
+                <strong className="min-w-0 truncate text-[15px] leading-snug font-bold text-[#1F2937]">
+                  欢迎来到易富路采购工作台
+                </strong>
+              </div>
+
+              {/* 未登录中部：#FFF7F2 浅暖杏色内嵌框排 3 列核心价值点 */}
+              <div
+                data-testid="workbench-value-props"
+                className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#FFF7F2] px-2 py-4 text-center"
+              >
+                <div className="flex flex-col items-center">
+                  <FileText
+                    size={19}
+                    strokeWidth={1.75}
+                    className="mb-1.5 text-[#FF5500]"
+                    aria-hidden="true"
+                  />
+                  <strong className="text-[14px] leading-tight font-bold text-[#1F2937]">
+                    阶梯批价
+                  </strong>
+                  <span className="mt-1 text-[12px] leading-tight text-[#64748B]">
+                    源头厂货直采
+                  </span>
+                </div>
+
+                {capabilities.clearanceEnabled ? (
+                  <div className="flex flex-col items-center">
+                    <Handshake
+                      size={19}
+                      strokeWidth={1.75}
+                      className="mb-1.5 text-[#FF5500]"
+                      aria-hidden="true"
+                    />
+                    <strong className="text-[14px] leading-tight font-bold text-[#1F2937]">
+                      议价看货
+                    </strong>
+                    <span className="mt-1 text-[12px] leading-tight text-[#64748B]">
+                      现场实拍验货
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center">
+                    <FileCheck2
+                      size={19}
+                      strokeWidth={1.75}
+                      className="mb-1.5 text-[#FF5500]"
+                      aria-hidden="true"
+                    />
+                    <strong className="text-[14px] leading-tight font-bold text-[#1F2937]">
+                      企业专票
+                    </strong>
+                    <span className="mt-1 text-[12px] leading-tight text-[#64748B]">
+                      合规直开到账
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-col items-center">
+                  <Truck
+                    size={19}
+                    strokeWidth={1.75}
+                    className="mb-1.5 text-[#FF5500]"
+                    aria-hidden="true"
+                  />
+                  <strong className="text-[14px] leading-tight font-bold text-[#1F2937]">
+                    免邮自提
+                  </strong>
+                  <span className="mt-1 text-[12px] leading-tight text-[#64748B]">
+                    8位码到店取
+                  </span>
+                </div>
+              </div>
+
+              {/* 全卡唯一实心橙主按钮「立即登录」（商家入驻已移至顶栏） */}
+              <button
+                type="button"
+                className="inline-flex h-10 w-full items-center justify-center rounded-full bg-gradient-to-r from-[#FF6A00] to-[#FF4B00] px-4 text-[14px] font-bold text-white shadow-[0_6px_16px_rgba(255,80,0,0.24)] transition-opacity hover:opacity-95"
+                onClick={() => onOpenAuth("login")}
+              >
+                立即登录
+              </button>
+            </>
+          )}
+
+          {/* 底部 4 个 #F8FAFC 浅灰圆角小胶囊（收藏 / 足迹 / 自提点 / 专票） */}
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              className="relative inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              onClick={onOpenFavorites}
+            >
+              <Star size={12} strokeWidth={1.9} aria-hidden="true" />
+              <span className="truncate">收藏</span>
+              {favoriteCount > 0 && (
+                <span className="absolute -top-1 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#FF5500] px-1 text-[9px] leading-none font-bold text-white">
+                  {favoriteCount > 99 ? "99+" : favoriteCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="relative inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              onClick={onOpenFootprints}
+            >
+              <Footprints size={12} strokeWidth={1.9} aria-hidden="true" />
+              <span className="truncate">足迹</span>
+              {footprintCount > 0 && (
+                <span className="absolute -top-1 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#FF8A4C] px-1 text-[9px] leading-none font-bold text-white">
+                  {footprintCount > 99 ? "99+" : footprintCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              onClick={() => {
+                onTogglePickupOnly(true);
+                onScrollToCatalog();
+              }}
+            >
+              <MapPin size={12} strokeWidth={1.9} aria-hidden="true" />
+              <span className="truncate">自提点</span>
+            </button>
+
+            <button
+              type="button"
+              className="inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              onClick={() => onOpenBuyerCenter("invoices")}
+            >
+              <FileCheck2 size={12} strokeWidth={1.9} aria-hidden="true" />
+              <span className="truncate">专票</span>
+            </button>
+          </div>
+        </aside>
+      </div>
     </section>
   );
 }

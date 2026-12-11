@@ -1,320 +1,260 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { X } from "lucide-react";
-import type { CategoryOption } from "../../../types";
+import { ArrowUpDown, RotateCcw, X } from "lucide-react";
+import type { CategoryOption, SellerType } from "../../../types";
+import type { SceneCounts } from "../app/storefrontCatalogRules";
+import type { StorefrontSellerFilter } from "../app/storefrontFilterReducer";
 import { SF_CONTAINER, StorefrontCheckbox } from "../StorefrontPrimitives";
-import {
-  DEFAULT_STOREFRONT_CAPABILITIES,
-  resolveVisibleSellerFilterOptions,
-  type StorefrontCapabilities,
-} from "../app/storefrontCatalogRules";
-import { categoryNameOf, sellerBadgeInfo } from "../storefrontFormat";
-import type { StorefrontScene, StorefrontSort } from "../storefrontTypes";
-import {
-  SORT_FILTER_OPTIONS,
-  type CatalogSellerFilter,
-} from "./catalogGridModel";
+import type {
+  StorefrontCapabilities,
+  StorefrontScene,
+  StorefrontSort,
+} from "../storefrontTypes";
+
+const SORT_OPTIONS: Array<[StorefrontSort, string]> = [
+  ["RECOMMENDED", "综合推荐"],
+  ["PRICE_ASC", "价格从低到高"],
+  ["PRICE_DESC", "价格从高到低"],
+  ["MOQ_ASC", "起批量最低"],
+];
 
 export function CatalogFilterBar({
-  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
-  enabledCategories,
-  totalItemCount,
-  filteredItemCount,
-  wholesaleCount,
-  clearanceCount,
-  hasAnyFilter,
+  capabilities,
+  visibleCategories,
+  sellerFilterOptions,
   scene,
+  sceneCounts,
   selectedCategory,
   sellerFilter,
+  appliedKeyword,
   pickupOnly,
   sortBy,
-  keyword,
+  filteredCount,
+  hasAnyFilter,
   onSceneChange,
-  onCategoryChange,
+  onSelectCategory,
   onSellerFilterChange,
-  onPickupOnlyChange,
-  onSortChange,
   onClearKeyword,
+  onTogglePickupOnly,
+  onSortChange,
   onResetFilters,
 }: {
-  capabilities?: StorefrontCapabilities;
-  enabledCategories: CategoryOption[];
-  totalItemCount: number;
-  filteredItemCount: number;
-  wholesaleCount: number;
-  clearanceCount: number;
-  heroCollapsed?: boolean;
-  hasAnyFilter: boolean;
+  capabilities: StorefrontCapabilities;
+  visibleCategories: CategoryOption[];
+  sellerFilterOptions: ReadonlyArray<readonly [SellerType, string]>;
   scene: StorefrontScene;
+  sceneCounts: SceneCounts;
   selectedCategory: string;
-  sellerFilter: CatalogSellerFilter;
+  sellerFilter: StorefrontSellerFilter;
+  appliedKeyword: string;
   pickupOnly: boolean;
   sortBy: StorefrontSort;
-  keyword: string;
-  onSceneChange: (next: StorefrontScene) => void;
-  onCategoryChange: (code: string) => void;
-  onSellerFilterChange: (next: CatalogSellerFilter) => void;
-  onPickupOnlyChange: (next: boolean) => void;
-  onSortChange: (next: StorefrontSort) => void;
+  filteredCount: number;
+  hasAnyFilter: boolean;
+  onSceneChange: (scene: StorefrontScene) => void;
+  onSelectCategory: (code: string) => void;
+  onSellerFilterChange: (next: StorefrontSellerFilter) => void;
   onClearKeyword: () => void;
+  onTogglePickupOnly: (val: boolean) => void;
+  onSortChange: (sort: StorefrontSort) => void;
   onResetFilters: () => void;
 }) {
-  const trimmedKeyword = keyword.trim();
-  const visibleSellerOptions = resolveVisibleSellerFilterOptions(capabilities);
+  const activeCategoryName =
+    visibleCategories.find((c) => c.code === selectedCategory)?.name ??
+    selectedCategory;
+  const activeSellerName =
+    sellerFilterOptions.find(([code]) => code === sellerFilter)?.[1] ??
+    sellerFilter;
 
   return (
     <section
-      className={SF_CONTAINER}
-      aria-label="商品筛选与排序"
+      id="catalog-feed-anchor"
+      aria-label="精选货源筛选导航"
+      className="sticky top-[var(--sf-header-height,60px)] z-30 border-y border-line/80 bg-white/95 backdrop-blur-sm"
     >
-      <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
-        {hasAnyFilter && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5 text-dense">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                className="font-medium text-ink-secondary hover:text-brand-storefront"
-                onClick={onResetFilters}
-              >
-                全部货源
-              </button>
-              <span className="text-ink-placeholder">&gt;</span>
+      <div className={SF_CONTAINER}>
+        {/* ⑤ 单行轻量吸顶文字栏：精选货源 | 频道 Tab + 垂类文本 Tab | 右侧自提勾选与轻量排序 */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+            <h2 className="shrink-0 text-[16px] font-extrabold tracking-tight text-ink-storefront">
+              精选货源
+            </h2>
 
-              {scene !== "ALL" && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2 py-0.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
-                  onClick={() => onSceneChange("ALL")}
-                >
-                  <span>
-                    频道：{scene === "WHOLESALE" ? "源头批发" : "企业清仓"}
-                  </span>
-                  <X size={12} />
-                </button>
-              )}
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px bg-line-strong sm:inline-block"
+            />
 
-              {selectedCategory !== "ALL" && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2 py-0.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
-                  onClick={() => onCategoryChange("ALL")}
-                >
-                  <span>
-                    类目：{categoryNameOf(selectedCategory, enabledCategories)}
-                  </span>
-                  <X size={12} />
-                </button>
-              )}
-
-              {sellerFilter !== "ALL" && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2 py-0.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
-                  onClick={() => onSellerFilterChange("ALL")}
-                >
-                  <span>
-                    卖家：{sellerBadgeInfo(sellerFilter)?.label ?? "指定类型"}
-                  </span>
-                  <X size={12} />
-                </button>
-              )}
-
-              {pickupOnly && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2 py-0.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
-                  onClick={() => onPickupOnlyChange(false)}
-                >
-                  <span>仅看到店自提</span>
-                  <X size={12} />
-                </button>
-              )}
-
-              {trimmedKeyword !== "" && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2 py-0.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
-                  onClick={onClearKeyword}
-                >
-                  <span>搜索：“{trimmedKeyword}”</span>
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="text-caption font-medium text-ink-muted hover:text-brand-storefront"
-              onClick={onResetFilters}
+            {/* 保留 @base-ui/react/tabs (role="tab") 语义，轻量化为纯文字+橙色底线 */}
+            <Tabs.Root
+              value={scene}
+              onValueChange={(value) => onSceneChange(value as StorefrontScene)}
             >
-              清空筛选
-            </button>
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-line/70 px-4 py-2.5 text-dense">
-          <span className="w-20 shrink-0 font-medium text-ink-muted">
-            货源类目：
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              className={`rounded-md px-2.5 py-1 text-dense transition-colors ${
-                selectedCategory === "ALL"
-                  ? "bg-brand-storefront font-semibold text-white"
-                  : "text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
-              }`}
-              onClick={() => onCategoryChange("ALL")}
-            >
-              全部
-            </button>
-            {enabledCategories.map((cat) => (
-              <button
-                key={cat.code}
-                type="button"
-                className={`rounded-md px-2.5 py-1 text-dense transition-colors ${
-                  selectedCategory === cat.code
-                    ? "bg-brand-storefront font-semibold text-white"
-                    : "text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
-                }`}
-                onClick={() => onCategoryChange(cat.code)}
+              <Tabs.List
+                aria-label="交易频道"
+                className="flex flex-wrap items-center gap-4"
               >
-                {categoryNameOf(cat.code, enabledCategories)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {visibleSellerOptions.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-line/70 px-4 py-2.5 text-dense">
-            <span className="w-20 shrink-0 font-medium text-ink-muted">
-              卖家类型：
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                className={`rounded-md px-2.5 py-1 text-dense transition-colors ${
-                  sellerFilter === "ALL"
-                    ? "bg-brand-storefront font-semibold text-white"
-                    : "text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
-                }`}
-                onClick={() => onSellerFilterChange("ALL")}
-              >
-                全部
-              </button>
-              {visibleSellerOptions.map(([code, text]) => (
-                <button
-                  key={code}
-                  type="button"
-                  className={`rounded-md px-2.5 py-1 text-dense transition-colors ${
-                    sellerFilter === code
-                      ? "bg-brand-storefront font-semibold text-white"
-                      : "text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
-                  }`}
-                  onClick={() => onSellerFilterChange(code)}
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-canvas-subtle/60 px-4 py-2.5">
-          <Tabs.Root
-            value={scene}
-            onValueChange={(val) => {
-              if (
-                val === "ALL" ||
-                val === "WHOLESALE" ||
-                val === "CLEARANCE"
-              ) {
-                onSceneChange(val);
-              }
-            }}
-          >
-            <Tabs.List className="flex items-center gap-1.5">
-              <Tabs.Tab
-                value="ALL"
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-dense font-semibold transition-colors ${
-                  scene === "ALL"
-                    ? "bg-brand-storefront text-white shadow-2xs"
-                    : "bg-surface text-ink-secondary hover:text-brand-storefront"
-                }`}
-              >
-                全部{" "}
-                <em className="text-caption not-italic opacity-85">
-                  {totalItemCount}
-                </em>
-              </Tabs.Tab>
-              {capabilities.wholesaleEnabled && (
                 <Tabs.Tab
-                  value="WHOLESALE"
-                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-dense font-semibold transition-colors ${
-                    scene === "WHOLESALE"
-                      ? "bg-brand-storefront text-white shadow-2xs"
-                      : "bg-surface text-ink-secondary hover:text-brand-storefront"
-                  }`}
+                  value="ALL"
+                  className="relative py-1 text-console font-medium text-ink-secondary transition-colors hover:text-brand-storefront data-[active]:font-bold data-[active]:text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-transparent data-[active]:after:bg-brand-storefront"
                 >
-                  源头批发{" "}
-                  <em className="text-caption not-italic opacity-85">
-                    {wholesaleCount}
-                  </em>
+                  全部
                 </Tabs.Tab>
-              )}
-              {capabilities.clearanceEnabled && (
-                <Tabs.Tab
-                  value="CLEARANCE"
-                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-dense font-semibold transition-colors ${
-                    scene === "CLEARANCE"
-                      ? "bg-status-crimson text-white shadow-2xs"
-                      : "bg-surface text-ink-secondary hover:text-status-crimson"
-                  }`}
-                >
-                  企业清仓{" "}
-                  <em className="text-caption not-italic opacity-85">
-                    {clearanceCount}
-                  </em>
-                </Tabs.Tab>
-              )}
-            </Tabs.List>
-          </Tabs.Root>
+                {capabilities.wholesaleEnabled && (
+                  <Tabs.Tab
+                    value="WHOLESALE"
+                    className="relative py-1 text-console font-medium text-ink-secondary transition-colors hover:text-brand-storefront data-[active]:font-bold data-[active]:text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-transparent data-[active]:after:bg-brand-storefront"
+                  >
+                    源头批发
+                  </Tabs.Tab>
+                )}
+                {capabilities.clearanceEnabled && (
+                  <Tabs.Tab
+                    value="CLEARANCE"
+                    className="relative py-1 text-console font-medium text-ink-secondary transition-colors hover:text-brand-storefront data-[active]:font-bold data-[active]:text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-transparent data-[active]:after:bg-brand-storefront"
+                  >
+                    企业清仓
+                  </Tabs.Tab>
+                )}
+              </Tabs.List>
+            </Tabs.Root>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div
-              className="inline-flex overflow-hidden rounded-lg border border-line bg-surface"
-              role="group"
-              aria-label="排序方式"
-            >
-              {SORT_FILTER_OPTIONS.map(([code, label]) => (
-                <button
-                  key={code}
-                  type="button"
-                  className={`border-r border-line px-2.5 py-1 text-caption font-medium transition-colors last:border-r-0 ${
-                    sortBy === code
-                      ? "bg-brand-storefront-soft font-bold text-brand-storefront"
-                      : "text-ink-secondary hover:bg-canvas-subtle"
-                  }`}
-                  onClick={() => onSortChange(code)}
+            {visibleCategories.length > 0 && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-3.5 w-px bg-line md:inline-block"
+                />
+                <div
+                  role="group"
+                  aria-label="垂类快捷切换"
+                  className="hidden flex-wrap items-center gap-x-4 gap-y-1 md:flex"
                 >
-                  {label}
-                </button>
-              ))}
-            </div>
+                  {visibleCategories.slice(0, 7).map((cat) => {
+                    const active = selectedCategory === cat.code;
+                    return (
+                      <button
+                        key={cat.code}
+                        type="button"
+                        className={`relative py-1 text-console transition-colors ${
+                          active
+                            ? "font-bold text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-brand-storefront"
+                            : "font-medium text-ink-body hover:text-brand-storefront"
+                        }`}
+                        onClick={() =>
+                          onSelectCategory(active ? "ALL" : cat.code)
+                        }
+                      >
+                        {cat.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-dense text-ink-secondary select-none">
+          {/* 右侧轻量控制区：支持到店自提 + 轻量排序 */}
+          <div className="flex shrink-0 items-center gap-3 text-dense">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-dense font-medium text-ink-secondary select-none hover:text-brand-storefront">
               <StorefrontCheckbox
                 checked={pickupOnly}
-                onCheckedChange={onPickupOnlyChange}
+                onCheckedChange={onTogglePickupOnly}
                 ariaLabel="支持到店自提"
               />
               <span>支持到店自提</span>
             </label>
 
-            <span className="text-caption font-medium text-ink-muted">
-              共 {filteredItemCount} 款
-            </span>
+            <label className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas-subtle px-2.5 py-1 text-dense text-ink-secondary transition-colors hover:border-brand-storefront-border">
+              <ArrowUpDown size={13} className="text-ink-muted" />
+              <select
+                aria-label="商品排序方式"
+                value={sortBy}
+                onChange={(e) => onSortChange(e.target.value as StorefrontSort)}
+                className="cursor-pointer bg-transparent pr-1 text-dense font-medium text-ink-storefront outline-none"
+              >
+                {SORT_OPTIONS.map(([code, label]) => (
+                  <option key={code} value={code}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
+
+        {/* 仅在有筛选或搜索条件时展示轻量已选条件条（避免未筛选时制造多余白条） */}
+        {hasAnyFilter && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 py-2 text-caption">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-ink-muted">已选条件：</span>
+              {scene !== "ALL" && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onSceneChange("ALL")}
+                >
+                  频道：{scene === "WHOLESALE" ? "源头批发" : "企业清仓"}
+                  <X size={11} />
+                </button>
+              )}
+              {selectedCategory !== "ALL" && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onSelectCategory("ALL")}
+                >
+                  类目：{activeCategoryName}
+                  <X size={11} />
+                </button>
+              )}
+              {sellerFilter !== "ALL" && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onSellerFilterChange("ALL")}
+                >
+                  卖家：{activeSellerName}
+                  <X size={11} />
+                </button>
+              )}
+              {appliedKeyword && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={onClearKeyword}
+                >
+                  搜索：{appliedKeyword}
+                  <X size={11} />
+                </button>
+              )}
+              {pickupOnly && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onTogglePickupOnly(false)}
+                >
+                  支持到店自提
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 text-ink-muted">
+              <span>
+                共 <strong className="text-ink-storefront">{filteredCount}</strong>{" "}
+                款{scene === "ALL" && sceneCounts.all !== filteredCount ? "" : ""}
+              </span>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 font-semibold text-brand-storefront hover:underline"
+                onClick={onResetFilters}
+              >
+                <RotateCcw size={11} />
+                清空筛选
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

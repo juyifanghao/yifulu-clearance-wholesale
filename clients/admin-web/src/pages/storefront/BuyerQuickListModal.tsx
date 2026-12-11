@@ -1,0 +1,133 @@
+import { Footprints, Star, Trash2 } from "lucide-react";
+import {
+  PriceDisplay,
+  ProductPhoto,
+  SF_BTN_GHOST_SM,
+  StorefrontDialog,
+} from "./StorefrontPrimitives";
+import { catalogImageIds, lowestUnitPriceCents } from "./storefrontFormat";
+import type { CatalogItem } from "./storefrontTypes";
+
+export type BuyerQuickListMode = "favorites" | "footprints";
+
+export function BuyerQuickListModal({
+  open,
+  mode,
+  items,
+  onClose,
+  onSelectProduct,
+  onRemoveFavorite,
+  onClearFootprints,
+}: {
+  open: boolean;
+  mode: BuyerQuickListMode;
+  items: CatalogItem[];
+  onClose: () => void;
+  onSelectProduct: (item: CatalogItem) => void;
+  onRemoveFavorite: (listingId: string) => void;
+  onClearFootprints: () => void;
+}) {
+  const isFav = mode === "favorites";
+  const dialogTitle = isFav
+    ? `我的收藏（${items.length}）`
+    : `最近浏览足迹（${items.length}）`;
+
+  return (
+    <StorefrontDialog
+      open={open}
+      onClose={onClose}
+      ariaLabel={dialogTitle}
+      title={dialogTitle}
+      maxWidthClass="max-w-xl"
+    >
+      <div className="space-y-3">
+        {!isFav && items.length > 0 && (
+          <div className="flex items-center justify-between text-caption text-ink-muted">
+            <span>仅保存在当前浏览器本地，点击货源可快速回到详情页</span>
+            <button
+              type="button"
+              className={`${SF_BTN_GHOST_SM} text-status-danger hover:bg-status-danger-soft`}
+              onClick={onClearFootprints}
+            >
+              <Trash2 size={12} />
+              清空足迹
+            </button>
+          </div>
+        )}
+
+        {items.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-canvas-subtle py-10 text-center">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-brand-storefront-soft text-brand-storefront">
+              {isFav ? <Star size={18} /> : <Footprints size={18} />}
+            </span>
+            <p className="text-console font-semibold text-ink-storefront">
+              {isFav ? "暂无收藏货源" : "暂无浏览足迹"}
+            </p>
+            <p className="text-dense text-ink-muted">
+              {isFav
+                ? "在下方货源卡片右上角点击星标即可收藏常购货源，方便下次快速复购"
+                : "点击任意商品查看详情后，会自动记录到这里方便对比与回访"}
+            </p>
+          </div>
+        ) : (
+          <div className="grid max-h-[420px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+            {items.map((item) => {
+              const imageId = catalogImageIds(item)[0];
+              return (
+                <div
+                  key={item.id}
+                  className="group flex items-center gap-3 rounded-xl border border-line bg-surface p-2.5 transition-colors hover:border-brand-storefront-border hover:bg-brand-storefront-soft/30"
+                >
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => {
+                      onClose();
+                      onSelectProduct(item);
+                    }}
+                  >
+                    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#f8f9fb]">
+                      <ProductPhoto
+                        listingId={item.id}
+                        imageId={imageId}
+                        publicUrl={item.publicUrl}
+                        category={item.category}
+                        title={item.title}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="truncate text-dense font-semibold text-ink-storefront group-hover:text-brand-storefront">
+                        {item.title}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <PriceDisplay
+                          cents={lowestUnitPriceCents(item)}
+                          size="sm"
+                          suffix={item.scene === "WHOLESALE" ? "起" : undefined}
+                        />
+                      </div>
+                      <div className="truncate text-2xs text-ink-muted">
+                        {item.merchantName}
+                      </div>
+                    </div>
+                  </button>
+                  {isFav && (
+                    <button
+                      type="button"
+                      aria-label={`取消收藏 ${item.title}`}
+                      className="shrink-0 rounded-md p-1.5 text-ink-placeholder transition-colors hover:bg-status-danger-soft hover:text-status-danger"
+                      onClick={() => onRemoveFavorite(item.id)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </StorefrontDialog>
+  );
+}

@@ -2,9 +2,9 @@ import { useMemo } from "react";
 import type { CategoryOption, LiveUser } from "../../types";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
-  computeSceneCounts,
   type StorefrontCapabilities,
 } from "./app/storefrontCatalogRules";
+import type { StorefrontSellerFilter } from "./app/storefrontFilterReducer";
 import { CatalogFilterBar } from "./catalog/CatalogFilterBar";
 import { CatalogHeroSection } from "./catalog/CatalogHeroSection";
 import { CatalogResultsSection } from "./catalog/CatalogResultsSection";
@@ -12,8 +12,6 @@ import { ProductCardGrid } from "./catalog/ProductCardGrid";
 import {
   buildCatalogSummary,
   buildMultiSkuSpuSet,
-  resolveCatalogFilterFlags,
-  type CatalogSellerFilter,
 } from "./catalog/catalogGridModel";
 import type {
   BuyerCenterTab,
@@ -30,7 +28,6 @@ export { buildMultiSkuSpuSet, ProductCardGrid };
 export function CatalogGrid({
   user,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
-  buyerStats,
   categories,
   allItems,
   filteredItems,
@@ -39,27 +36,33 @@ export function CatalogGrid({
   scene,
   selectedCategory,
   sellerFilter,
+  appliedKeyword,
   pickupOnly,
   sortBy,
-  keyword,
+  buyerStats,
+  favoriteIds,
+  footprintCount,
   onSceneChange,
-  onCategoryChange,
+  onSelectCategory,
   onSellerFilterChange,
-  onPickupOnlyChange,
-  onSortChange,
   onClearKeyword,
+  onTogglePickupOnly,
+  onSortChange,
   onResetFilters,
   onSelectProduct,
   onQuickAddToCart,
+  onToggleFavorite,
   onOpenShop,
   onOpenAuth,
-  onOpenShopApply,
   onOpenBuyerCenter,
+  onOpenShopApply,
+  onSwitchMerchant,
+  onOpenFavorites,
+  onOpenFootprints,
   onRetry,
 }: {
   user: LiveUser | null;
   capabilities?: StorefrontCapabilities;
-  buyerStats: BuyerLiveStats;
   categories: CategoryOption[];
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
@@ -67,113 +70,137 @@ export function CatalogGrid({
   error: string;
   scene: StorefrontScene;
   selectedCategory: string;
-  sellerFilter: CatalogSellerFilter;
+  sellerFilter: StorefrontSellerFilter;
+  appliedKeyword: string;
   pickupOnly: boolean;
   sortBy: StorefrontSort;
-  keyword: string;
-  onSceneChange: (next: StorefrontScene) => void;
-  onCategoryChange: (code: string) => void;
-  onSellerFilterChange: (next: CatalogSellerFilter) => void;
-  onPickupOnlyChange: (next: boolean) => void;
-  onSortChange: (next: StorefrontSort) => void;
+  buyerStats: BuyerLiveStats;
+  favoriteIds: Set<string>;
+  footprintCount: number;
+  onSceneChange: (scene: StorefrontScene) => void;
+  onSelectCategory: (code: string) => void;
+  onSellerFilterChange: (next: StorefrontSellerFilter) => void;
   onClearKeyword: () => void;
+  onTogglePickupOnly: (val: boolean) => void;
+  onSortChange: (sort: StorefrontSort) => void;
   onResetFilters: () => void;
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
   onQuickAddToCart: (item: CatalogItem) => Promise<void>;
+  onToggleFavorite: (item: CatalogItem) => void;
   onOpenShop: (merchantId: string) => void;
   onOpenAuth: (mode: "login" | "register") => void;
-  onOpenShopApply: () => void;
   onOpenBuyerCenter: (
     tab: BuyerCenterTab,
     orderBucket?: BuyerOrderBucket,
     inquirySub?: BuyerInquirySubTab,
   ) => void;
+  onOpenShopApply: () => void;
+  onSwitchMerchant: () => void;
+  onOpenFavorites: () => void;
+  onOpenFootprints: () => void;
   onRetry: () => void;
 }) {
   const summary = useMemo(
-    () => buildCatalogSummary(allItems, categories),
-    [allItems, categories],
-  );
-  const sceneCounts = useMemo(
     () =>
-      computeSceneCounts(allItems, {
+      buildCatalogSummary({
+        allItems,
+        categories,
+        capabilities,
+        scene,
         selectedCategory,
         sellerFilter,
-        appliedKeyword: keyword,
+        appliedKeyword,
         pickupOnly,
       }),
-    [allItems, keyword, pickupOnly, selectedCategory, sellerFilter],
+    [
+      allItems,
+      appliedKeyword,
+      capabilities,
+      categories,
+      pickupOnly,
+      scene,
+      selectedCategory,
+      sellerFilter,
+    ],
   );
 
-  const { heroCollapsed, hasAnyFilter } = resolveCatalogFilterFlags({
-    keyword,
-    selectedCategory,
-    scene,
-    sellerFilter,
-    pickupOnly,
-  });
+  const handleScrollToCatalog = () => {
+    const anchor = document.getElementById("catalog-feed-anchor");
+    if (anchor && typeof anchor.scrollIntoView === "function") {
+      anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   return (
-    <div className="space-y-4 pt-4">
-      {!heroCollapsed && (
-        <CatalogHeroSection
-          user={user}
-          capabilities={capabilities}
-          buyerStats={buyerStats}
-          enabledCategories={summary.enabledCategories}
-          countByCategory={summary.countByCategory}
-          totalItemCount={allItems.length}
-          selectedCategory={selectedCategory}
-          pickupOnly={pickupOnly}
-          wholesaleCount={sceneCounts.wholesale}
-          clearanceCount={sceneCounts.clearance}
-          wholesaleHighlights={summary.wholesaleHighlights}
-          clearanceHighlights={summary.clearanceHighlights}
-          onSceneChange={onSceneChange}
-          onCategoryChange={onCategoryChange}
-          onPickupOnlyChange={onPickupOnlyChange}
-          onSelectProduct={onSelectProduct}
-          onOpenAuth={onOpenAuth}
-          onOpenShopApply={onOpenShopApply}
-          onOpenBuyerCenter={onOpenBuyerCenter}
-        />
+    <div className="pb-10">
+      {/* 1688 风格：由外层共同容器铺设无缝多色标暖橙渐变，首屏直接浮于其上零接缝 */}
+      {!summary.heroCollapsed && (
+        <div className="pb-4">
+          <CatalogHeroSection
+            user={user}
+            capabilities={capabilities}
+            selectedCategory={selectedCategory}
+            heroSceneCards={summary.heroSceneCards}
+            hotWholesaleItems={summary.hotWholesaleItems}
+            clearanceBentoItems={summary.clearanceBentoItems}
+            fastConsumableItems={summary.fastConsumableItems}
+            buyerStats={buyerStats}
+            favoriteCount={favoriteIds.size}
+            footprintCount={footprintCount}
+            onSelectCategory={onSelectCategory}
+            onSceneChange={onSceneChange}
+            onTogglePickupOnly={onTogglePickupOnly}
+            onScrollToCatalog={handleScrollToCatalog}
+            onSelectProduct={(item) => onSelectProduct(item)}
+            onOpenAuth={onOpenAuth}
+            onOpenBuyerCenter={onOpenBuyerCenter}
+            onOpenShopApply={onOpenShopApply}
+            onSwitchMerchant={onSwitchMerchant}
+            onOpenFavorites={onOpenFavorites}
+            onOpenFootprints={onOpenFootprints}
+          />
+        </div>
       )}
 
+      {/* ⑤ 单行轻量吸顶精选货源切换栏 */}
       <CatalogFilterBar
         capabilities={capabilities}
-        enabledCategories={summary.enabledCategories}
-        totalItemCount={sceneCounts.all}
-        filteredItemCount={filteredItems.length}
-        wholesaleCount={sceneCounts.wholesale}
-        clearanceCount={sceneCounts.clearance}
-        heroCollapsed={heroCollapsed}
-        hasAnyFilter={hasAnyFilter}
+        visibleCategories={summary.visibleCategories}
+        sellerFilterOptions={summary.sellerFilterOptions}
         scene={scene}
+        sceneCounts={summary.sceneCounts}
         selectedCategory={selectedCategory}
         sellerFilter={sellerFilter}
+        appliedKeyword={appliedKeyword}
         pickupOnly={pickupOnly}
         sortBy={sortBy}
-        keyword={keyword}
+        filteredCount={filteredItems.length}
+        hasAnyFilter={summary.hasAnyFilter}
         onSceneChange={onSceneChange}
-        onCategoryChange={onCategoryChange}
+        onSelectCategory={onSelectCategory}
         onSellerFilterChange={onSellerFilterChange}
-        onPickupOnlyChange={onPickupOnlyChange}
-        onSortChange={onSortChange}
         onClearKeyword={onClearKeyword}
+        onTogglePickupOnly={onTogglePickupOnly}
+        onSortChange={onSortChange}
         onResetFilters={onResetFilters}
       />
 
-      <CatalogResultsSection
-        filteredItems={filteredItems}
-        multiSkuKeys={summary.multiSkuKeys}
-        loading={loading}
-        error={error}
-        onResetFilters={onResetFilters}
-        onSelectProduct={onSelectProduct}
-        onQuickAddToCart={onQuickAddToCart}
-        onOpenShop={onOpenShop}
-        onRetry={onRetry}
-      />
+      {/* ⑥ 高密度 6 列精选货源商品流 */}
+      <div className="pt-4">
+        <CatalogResultsSection
+          filteredItems={filteredItems}
+          multiSkuKeys={summary.multiSkuKeys}
+          favoriteIds={favoriteIds}
+          loading={loading}
+          error={error}
+          onResetFilters={onResetFilters}
+          onSelectProduct={onSelectProduct}
+          onQuickAddToCart={onQuickAddToCart}
+          onToggleFavorite={onToggleFavorite}
+          onOpenShop={onOpenShop}
+          onRetry={onRetry}
+        />
+      </div>
     </div>
   );
 }

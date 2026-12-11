@@ -1,271 +1,272 @@
 import { useMemo, useState } from "react";
-import { Plus, Store } from "lucide-react";
-import { PriceDisplay, ProductPhoto, SellerBadge } from "../StorefrontPrimitives";
+import { Handshake, ShoppingCart, Star, Store } from "lucide-react";
+import { resolveCatalogItemSellability } from "../app/storefrontCatalogRules";
+import { PriceDisplay, ProductPhoto } from "../StorefrontPrimitives";
 import {
+  catalogImageIds,
   conditionLabelOf,
-  formatYuan,
-  saleModeLabelOf,
+  itemUnitLabel,
+  lowestUnitPriceCents,
+  supportsPickup,
 } from "../storefrontFormat";
 import type { CatalogItem } from "../storefrontTypes";
-import {
-  buildMultiSkuSpuSet,
-  buildProductCardDisplayState,
-} from "./catalogGridModel";
+import { buildMultiSkuSpuSet } from "./catalogGridModel";
+
+function resolveCompactCornerBadge(item: CatalogItem): {
+  label: string;
+  className: string;
+} {
+  if (item.scene === "CLEARANCE") {
+    return {
+      label: item.saleMode === "TAKE_ALL" ? "尾货特卖" : "企业清仓",
+      className: "bg-[#ea580c]/88 text-white",
+    };
+  }
+  if (item.sellerType === "SELF_OPERATED") {
+    return {
+      label: "源头直采",
+      className: "bg-[#ff5a14]/88 text-white",
+    };
+  }
+  if (item.sellerType === "FACTORY") {
+    return {
+      label: "源头厂货",
+      className: "bg-[#ff6a1a]/88 text-white",
+    };
+  }
+  if (item.category === "PACKAGING") {
+    return {
+      label: "爆款耗材",
+      className: "bg-[#f97316]/88 text-white",
+    };
+  }
+  return {
+    label: "源头批发",
+    className: "bg-[#ff6614]/88 text-white",
+  };
+}
 
 export function ProductCardGrid({
   items,
   multiSkuKeys,
+  favoriteIds,
   onSelectProduct,
   onOpenShop,
   onQuickAddToCart,
+  onToggleFavorite,
 }: {
   items: CatalogItem[];
   multiSkuKeys?: Set<string>;
+  favoriteIds?: Set<string>;
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
   onOpenShop?: (merchantId: string) => void;
   onQuickAddToCart?: (item: CatalogItem) => Promise<void>;
+  onToggleFavorite?: (item: CatalogItem) => void;
 }) {
-  const [addingId, setAddingId] = useState("");
-
+  const [addingId, setAddingId] = useState<string | null>(null);
   const resolvedMultiSet = useMemo(
     () => multiSkuKeys ?? buildMultiSkuSpuSet(items),
     [items, multiSkuKeys],
   );
 
   return (
-    <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+    <div
+      data-testid="storefront-product-grid"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+    >
       {items.map((item) => {
-        const {
-          imageId,
-          unit,
-          isClearance,
-          isTakeAll,
-          displayTiers,
-          hasPickup,
-          soldOut,
-          insufficientForMoq,
-          badgeLabel,
-          isMultiSku,
-        } = buildProductCardDisplayState(item, resolvedMultiSet);
+        const isWholesale = item.scene === "WHOLESALE";
+        const sellability = resolveCatalogItemSellability(item);
+        const lowest = lowestUnitPriceCents(item);
+        const unit = itemUnitLabel(item);
+        const hasPickup = supportsPickup(item);
+        const hasMultiSku =
+          isWholesale &&
+          Boolean(item.spuId) &&
+          resolvedMultiSet.has(`${item.merchantId}:${item.spuId}`);
+        const condText = conditionLabelOf(item.disclosure?.condition);
+        const cornerBadge = resolveCompactCornerBadge(item);
+        const isFavorited = Boolean(favoriteIds?.has(item.id));
+        const imageId = catalogImageIds(item)[0];
 
-        const rawFallbackId = isClearance
-          ? item.disclosure?.images?.[0]
-          : item.images?.[0];
+        const subHighlight = isWholesale
+          ? item.minOrderQty && item.minOrderQty > 1
+            ? `起批${item.minOrderQty}${unit}`
+            : hasPickup
+              ? "到店自提免运费"
+              : "1件起批 · 源头直发"
+          : hasPickup
+            ? "到店自提免运费"
+            : item.negotiable
+              ? "支持在线议价看货"
+              : condText
+                ? `${condText}实拍`
+                : "企业清仓直出";
 
         return (
           <article
             key={item.id}
-            className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card transition-all hover:-translate-y-0.5 hover:border-brand-storefront-border hover:shadow-brand-hover ${
-              soldOut ? "opacity-80" : ""
-            }`}
-            onClick={() => onSelectProduct(item)}
+            className="group flex flex-col overflow-hidden rounded-xl border border-[#eceef2] bg-white shadow-[0_2px_8px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#ffc4a3] hover:shadow-[0_10px_24px_rgba(255,80,0,0.10)]"
           >
-            <div className="relative aspect-square w-full overflow-hidden bg-canvas-subtle">
-              <ProductPhoto
-                listingId={item.id}
-                imageId={imageId}
-                publicUrl={item.publicUrl}
-                fallbackImageId={rawFallbackId}
-                category={item.category}
-                title={item.title}
-                className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
-              />
-              <span
-                className={`absolute top-2 left-2 rounded-md px-2 py-0.5 text-2xs font-bold text-white shadow-2xs ${
-                  isClearance ? "bg-status-crimson" : "bg-brand-storefront"
-                }`}
+            {/* ⑥ 明亮干净主图区 + 克制小角标 + 收藏星标 */}
+            <div className="relative aspect-square w-full overflow-hidden border-b border-[#f3f4f6] bg-[#f8f9fb]">
+              <button
+                type="button"
+                aria-label={`查看 ${item.title}`}
+                className="block h-full w-full text-left"
+                onClick={() => onSelectProduct(item)}
               >
-                {isClearance ? saleModeLabelOf(item.saleMode) : "源头批发"}
+                <ProductPhoto
+                  listingId={item.id}
+                  imageId={imageId}
+                  publicUrl={item.publicUrl}
+                  category={item.category}
+                  title={item.title}
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                />
+              </button>
+
+              {/* 左上角克制小角标（不遮挡主体） */}
+              <span
+                className={`pointer-events-none absolute top-2 left-2 rounded px-1.5 py-0.5 text-[10px] leading-tight font-bold shadow-2xs ${cornerBadge.className}`}
+              >
+                {cornerBadge.label}
               </span>
 
-              {soldOut && (
-                <span
-                  className={`absolute inset-x-3 bottom-3 rounded-lg px-2.5 py-1.5 text-center text-caption font-bold text-white backdrop-blur-[2px] ${
-                    insufficientForMoq ? "bg-amber-700/85" : "bg-slate-900/75"
+              {/* 右上角收藏星标 */}
+              {onToggleFavorite && (
+                <button
+                  type="button"
+                  aria-label={
+                    isFavorited ? `取消收藏 ${item.title}` : `收藏 ${item.title}`
+                  }
+                  className={`absolute top-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full border backdrop-blur-xs transition-all ${
+                    isFavorited
+                      ? "border-[#ffd0b5] bg-white/95 text-[#ff5000] shadow-xs"
+                      : "border-black/5 bg-white/80 text-ink-muted opacity-0 group-hover:opacity-100 hover:bg-white hover:text-[#ff5000]"
                   }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavorite(item);
+                  }}
                 >
-                  {badgeLabel}
-                </span>
+                  <Star size={13} fill={isFavorited ? "currentColor" : "none"} />
+                </button>
               )}
 
-              {!soldOut && (
-                <div className="absolute right-2 bottom-2 opacity-95 transition-opacity group-hover:opacity-100">
-                  {isClearance ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-full bg-status-crimson px-3 py-1 text-caption font-bold text-white shadow-md hover:bg-rose-700"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onSelectProduct(
-                          item,
-                          item.negotiable ? "bid" : undefined,
-                        );
-                      }}
-                    >
-                      {item.negotiable ? "去议价" : "立即抢购"}
-                    </button>
-                  ) : isMultiSku || !onQuickAddToCart ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-full bg-brand-storefront px-3 py-1 text-caption font-bold text-white shadow-md hover:bg-brand-storefront-hover"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onSelectProduct(item);
-                      }}
-                    >
-                      选规格
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={addingId === item.id}
-                      className="inline-flex items-center gap-1 rounded-full bg-brand-storefront px-3 py-1 text-caption font-bold text-white shadow-md hover:bg-brand-storefront-hover disabled:opacity-60"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setAddingId(item.id);
-                        void onQuickAddToCart(item).finally(() =>
-                          setAddingId(""),
-                        );
-                      }}
-                    >
-                      <Plus size={12} strokeWidth={2.5} />
-                      <span>
-                        {addingId === item.id ? "加入中…" : "进货单"}
-                      </span>
-                    </button>
-                  )}
-                </div>
+              {sellability.unpurchasable && (
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/60 py-1 text-center text-caption font-semibold text-white">
+                  {sellability.badgeLabel}
+                </span>
               )}
             </div>
 
-            <div className="flex flex-1 flex-col justify-between gap-2 p-3">
-              <div className="space-y-2">
-                <h3
-                  className="line-clamp-2 min-h-[36px] text-console leading-[18px] font-medium text-ink-storefront"
+            {/* 底部清晰层级：完整品名 + 醒目批价 + 起批量/自提轻标签 */}
+            <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+              <div className="space-y-1.5">
+                <button
+                  type="button"
                   title={item.title}
+                  className="line-clamp-2 min-h-[36px] w-full text-left text-[13px] leading-[18px] font-medium text-ink-storefront transition-colors group-hover:text-brand-storefront"
+                  onClick={() => onSelectProduct(item)}
                 >
-                  <span className="mr-1 inline-block align-middle">
-                    <SellerBadge sellerType={item.sellerType} short />
-                  </span>
-                  <span className="align-middle">{item.title}</span>
-                </h3>
+                  {item.title}
+                </button>
 
-                {isClearance ? (
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <PriceDisplay
-                        cents={item.priceCents}
-                        suffix={isTakeAll ? "整批一口价" : `/${unit}`}
-                        size="md"
-                      />
-                      {item.negotiable && (
-                        <span className="rounded border border-rose-200 bg-status-crimson-soft px-1.5 py-0.5 text-2xs font-bold text-status-crimson">
-                          可议价
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between text-caption text-ink-muted">
-                      <span>{conditionLabelOf(item.disclosure?.condition)}</span>
-                      {Array.isArray(item.assets) && item.assets.length > 1 ? (
-                        <span>共 {item.assets.length} 项打包</span>
-                      ) : (
-                        <span>
-                          现货 {item.available} {unit}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ) : displayTiers.length >= 2 ? (
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-brand-storefront-soft/70 px-2 py-1.5">
-                    <div className="flex flex-col">
-                      <b className="text-dense font-bold text-ink-secondary tabular-nums">
-                        ¥{formatYuan(displayTiers[0].priceCents)}
-                      </b>
-                      <small className="text-2xs text-ink-muted">
-                        {displayTiers[0].rangeLabel}
-                      </small>
-                    </div>
-                    <div className="flex flex-col border-l border-brand-storefront-border/60 pl-1.5">
-                      <PriceDisplay
-                        cents={displayTiers[displayTiers.length - 1].priceCents}
-                        size="sm"
-                      />
-                      <small className="text-2xs font-medium text-brand-storefront">
-                        {displayTiers[displayTiers.length - 1].rangeLabel}
-                      </small>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-baseline justify-between gap-1">
-                    <PriceDisplay
-                      cents={item.priceCents}
-                      suffix={`/${unit}`}
-                      size="md"
-                    />
-                    <span className="text-caption text-ink-muted">
-                      {item.minOrderQty || 1}
-                      {unit}起批
+                <div className="flex items-baseline justify-between gap-1">
+                  <PriceDisplay
+                    cents={lowest}
+                    size="md"
+                    suffix={
+                      isWholesale && (item.tiers?.length ?? 0) > 1
+                        ? "起"
+                        : undefined
+                    }
+                  />
+                  {hasMultiSku && (
+                    <span className="shrink-0 rounded bg-[#fff4ee] px-1.5 py-0.5 text-[10px] font-medium text-[#e64a00]">
+                      多规格
                     </span>
-                  </div>
-                )}
+                  )}
+                </div>
 
-                <div className="flex flex-wrap gap-1">
-                  {hasPickup && (
-                    <span className="rounded bg-status-success-soft px-1.5 py-0.5 text-2xs font-semibold text-status-success-emerald">
-                      免费自提
-                    </span>
-                  )}
-                  {!isClearance && Boolean(item.mixedGroupId) && (
-                    <span className="rounded bg-brand-storefront-soft px-1.5 py-0.5 text-2xs font-semibold text-brand-storefront">
-                      同店混批
-                    </span>
-                  )}
-                  {!isClearance && isMultiSku && (
-                    <span className="rounded bg-canvas-muted px-1.5 py-0.5 text-2xs font-medium text-ink-secondary">
-                      多规格可选
-                    </span>
-                  )}
-                  {!isClearance &&
-                    !isMultiSku &&
-                    displayTiers.length >= 2 &&
-                    (item.minOrderQty ?? 0) > 0 && (
-                      <span className="rounded bg-canvas-muted px-1.5 py-0.5 text-2xs font-medium text-ink-secondary">
-                        {item.minOrderQty}
-                        {unit}起批
+                {/* 标题/价格下方克制轻属性行 */}
+                <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight text-ink-muted">
+                  <span className="truncate">{subHighlight}</span>
+                  {isWholesale &&
+                    hasPickup &&
+                    item.minOrderQty &&
+                    item.minOrderQty > 1 && (
+                      <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
+                        自提免邮
                       </span>
                     )}
-                  {isClearance && isTakeAll && (
-                    <span className="rounded bg-status-crimson-soft px-1.5 py-0.5 text-2xs font-semibold text-status-crimson">
-                      整批买断
+                  {!isWholesale && item.negotiable && (
+                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
+                      可议价
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="border-t border-line/80 pt-2">
+              {/* 商家入口 + 轻量快捷操作 */}
+              <div className="flex items-center justify-between gap-1.5 border-t border-[#f3f4f6] pt-2">
                 {onOpenShop ? (
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-1.5 text-caption text-ink-muted transition-colors hover:text-brand-storefront"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenShop(item.merchantId);
-                    }}
+                    title={item.merchantName}
+                    className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] text-ink-muted transition-colors hover:text-brand-storefront"
+                    onClick={() => onOpenShop(item.merchantId)}
                   >
-                    <span className="flex min-w-0 items-center gap-1">
-                      <Store size={12} className="shrink-0" />
-                      <span className="truncate">{item.merchantName}</span>
-                    </span>
-                    <span className="shrink-0 font-medium">进店 &gt;</span>
+                    <Store size={11} className="shrink-0" />
+                    <span className="truncate">{item.merchantName}</span>
                   </button>
                 ) : (
-                  <div className="flex items-center justify-between text-caption text-ink-muted">
-                    <span>
-                      现货 {item.available} {unit}
-                    </span>
-                    <span>{hasPickup ? "支持自提/物流" : "现货速发"}</span>
-                  </div>
+                  <span
+                    title={item.merchantName}
+                    className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] text-ink-muted"
+                  >
+                    <Store size={11} className="shrink-0" />
+                    <span className="truncate">{item.merchantName}</span>
+                  </span>
                 )}
+
+                {isWholesale && onQuickAddToCart ? (
+                  <button
+                    type="button"
+                    disabled={sellability.unpurchasable || addingId === item.id}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[#ffd2b8] bg-[#fff5ee] px-2 py-0.5 text-[11px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                    onClick={() => {
+                      if (hasMultiSku) {
+                        onSelectProduct(item);
+                        return;
+                      }
+                      setAddingId(item.id);
+                      void onQuickAddToCart(item).finally(() =>
+                        setAddingId(null),
+                      );
+                    }}
+                  >
+                    <ShoppingCart size={11} />
+                    {addingId === item.id
+                      ? "加入中"
+                      : hasMultiSku
+                        ? "选规格"
+                        : "进货单"}
+                  </button>
+                ) : !isWholesale ? (
+                  <button
+                    type="button"
+                    disabled={sellability.unpurchasable}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[#ffd2b8] bg-[#fff5ee] px-2 py-0.5 text-[11px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                    onClick={() =>
+                      onSelectProduct(item, item.negotiable ? "bid" : undefined)
+                    }
+                  >
+                    <Handshake size={11} />
+                    {item.negotiable ? "议价" : "看货"}
+                  </button>
+                ) : null}
               </div>
             </div>
           </article>

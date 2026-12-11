@@ -1,200 +1,392 @@
-import { resolveMerchantEntry } from "../../../domain/merchantEntry";
-import type { CategoryOption, LiveUser } from "../../../types";
-import type {
-  CatalogItem,
-  StorefrontScene,
-  StorefrontSort,
-} from "../storefrontTypes";
+import type { CategoryOption, SellerType } from "../../../types";
 import {
-  catalogImageIds,
-  formatTierColumns,
+  computeSceneCounts,
+  resolveVisibleSellerFilterOptions,
+  type SceneCounts,
+} from "../app/storefrontCatalogRules";
+import type { StorefrontSellerFilter } from "../app/storefrontFilterReducer";
+import {
+  conditionLabelOf,
   itemUnitLabel,
+  lowestUnitPriceCents,
   supportsPickup,
 } from "../storefrontFormat";
-import { resolveCatalogItemSellability } from "../app/storefrontCatalogRules";
+import type {
+  CatalogItem,
+  StorefrontCapabilities,
+  StorefrontScene,
+} from "../storefrontTypes";
 
-/** 商城目录支持的卖家身份筛选维度。 */
-export type CatalogSellerFilter = "ALL" | "SELF_OPERATED" | "FACTORY" | "MERCHANT";
+export type CatalogSellerFilter = StorefrontSellerFilter;
 
-/** 卖家类型筛选选项（严格保持展示顺序与文案）。 */
-export const SELLER_FILTER_OPTIONS: ReadonlyArray<
-  readonly [CatalogSellerFilter, string]
-> = [
-  ["ALL", "全部"],
-  ["SELF_OPERATED", "易富路自营"],
-  ["FACTORY", "源头工厂"],
-  ["MERCHANT", "实力商家"],
+export interface HeroCategoryShortcut {
+  id: string;
+  label: string;
+  categoryCode: string;
+  iconKey:
+    | "GENERAL"
+    | "CLEANING"
+    | "HARDWARE"
+    | "SAFETY"
+    | "APPAREL"
+    | "WORKWEAR"
+    | "OFFICE"
+    | "STORE_SUPPLY"
+    | "PACKAGING"
+    | "CRATE"
+    | "EQUIPMENT"
+    | "KITCHEN"
+    | "DISPLAY"
+    | "RACK"
+    | "SECURITY"
+    | "DIGITAL_OFFICE";
+}
+
+/** 首页左侧双列 8 行紧凑分类导航（16 项、36px 行高、零 SKU 计数，锁定 330px 与右侧榜单严丝合缝等高） */
+export const HERO_CATEGORY_SHORTCUTS: readonly HeroCategoryShortcut[] = [
+  { id: "general", label: "日用百货", categoryCode: "GENERAL", iconKey: "GENERAL" },
+  { id: "cleaning", label: "清洁收纳", categoryCode: "GENERAL", iconKey: "CLEANING" },
+  { id: "hardware", label: "五金工具", categoryCode: "HARDWARE", iconKey: "HARDWARE" },
+  { id: "safety", label: "劳保安防", categoryCode: "APPAREL", iconKey: "SAFETY" },
+  { id: "apparel", label: "服装鞋帽", categoryCode: "APPAREL", iconKey: "APPAREL" },
+  { id: "workwear", label: "工装定制", categoryCode: "APPAREL", iconKey: "WORKWEAR" },
+  { id: "office", label: "办公文具", categoryCode: "OFFICE", iconKey: "OFFICE" },
+  { id: "store_supply", label: "门店耗材", categoryCode: "PACKAGING", iconKey: "STORE_SUPPLY" },
+  { id: "packaging", label: "包装耗材", categoryCode: "PACKAGING", iconKey: "PACKAGING" },
+  { id: "crate", label: "周转箱袋", categoryCode: "PACKAGING", iconKey: "CRATE" },
+  { id: "equipment", label: "商用设备", categoryCode: "EQUIPMENT", iconKey: "EQUIPMENT" },
+  { id: "kitchen", label: "餐饮厨具", categoryCode: "EQUIPMENT", iconKey: "KITCHEN" },
+  { id: "display", label: "展示陈列", categoryCode: "DISPLAY", iconKey: "DISPLAY" },
+  { id: "rack", label: "仓储货架", categoryCode: "DISPLAY", iconKey: "RACK" },
+  { id: "security", label: "安防监控", categoryCode: "HARDWARE", iconKey: "SECURITY" },
+  { id: "digital_office", label: "数码办公", categoryCode: "OFFICE", iconKey: "DIGITAL_OFFICE" },
 ];
 
-/** 商品列表排序选项（严格保持展示顺序与文案）。 */
-export const SORT_FILTER_OPTIONS: ReadonlyArray<
-  readonly [StorefrontSort, string]
-> = [
-  ["RECOMMENDED", "综合"],
-  ["PRICE_ASC", "低价优先"],
-  ["PRICE_DESC", "高价优先"],
-  ["MOQ_ASC", "起批量低"],
-];
+export interface HeroSceneCardData {
+  id: "factory" | "equipment" | "clearance" | "pickup" | "consumable";
+  label: string;
+  item: CatalogItem | null;
+}
 
-/** 商城目录聚合摘要，供首屏导览与筛选工具栏共用。 */
 export interface CatalogSummary {
-  enabledCategories: CategoryOption[];
-  countByCategory: Map<string, number>;
-  multiSkuKeys: Set<string>;
-  wholesaleHighlights: CatalogItem[];
-  clearanceHighlights: CatalogItem[];
+  totalCount: number;
   wholesaleCount: number;
   clearanceCount: number;
-}
-
-/** 商城筛选折叠与激活态标记。 */
-export interface CatalogFilterFlags {
-  heroCollapsed: boolean;
+  sceneCounts: SceneCounts;
+  categoryCounts: Map<string, number>;
+  multiSkuKeys: Set<string>;
   hasAnyFilter: boolean;
+  heroCollapsed: boolean;
+  wholesaleHighlights: CatalogItem[];
+  clearanceHighlights: CatalogItem[];
+  heroSceneCards: HeroSceneCardData[];
+  hotWholesaleItems: CatalogItem[];
+  clearanceBentoItems: CatalogItem[];
+  fastConsumableItems: CatalogItem[];
+  visibleCategories: CategoryOption[];
+  sellerFilterOptions: ReadonlyArray<readonly [SellerType, string]>;
 }
 
-/** 单个商品卡片的衍生展示模型。 */
-export interface ProductCardDisplayState {
-  imageId: string | undefined;
-  unit: string;
-  isClearance: boolean;
-  isTakeAll: boolean;
-  displayTiers: Array<{ rangeLabel: string; priceCents: number; threshold: number }>;
-  hasPickup: boolean;
-  soldOut: boolean;
-  insufficientForMoq: boolean;
-  badgeLabel: string;
-  isMultiSku: boolean;
-}
-
-/**
- * 统计同一商家下包含 2 个及以上批发 SKU 的 SPU 集合。
- * 键值格式固定为 `${merchantId}::${spuId}`，供商城目录与店铺页共同复用。
- */
-export function buildMultiSkuSpuSet(sourceItems: CatalogItem[]): Set<string> {
-  const counts = new Map<string, number>();
-  for (const item of sourceItems) {
+export function buildMultiSkuSpuSet(items: CatalogItem[]): Set<string> {
+  const spuCounts = new Map<string, number>();
+  for (const item of items) {
     if (item.scene === "WHOLESALE" && item.spuId) {
-      const key = `${item.merchantId}::${item.spuId}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const key = `${item.merchantId}:${item.spuId}`;
+      spuCounts.set(key, (spuCounts.get(key) ?? 0) + 1);
     }
   }
-  const result = new Set<string>();
-  for (const [key, cnt] of counts.entries()) {
-    if (cnt >= 2) result.add(key);
+  const multiSkuKeys = new Set<string>();
+  for (const [key, count] of spuCounts.entries()) {
+    if (count > 1) multiSkuKeys.add(key);
+  }
+  return multiSkuKeys;
+}
+
+function pickUnique(
+  candidates: CatalogItem[],
+  usedIds: Set<string>,
+  predicate?: (item: CatalogItem) => boolean,
+): CatalogItem | null {
+  const matched = candidates.find(
+    (item) => !usedIds.has(item.id) && (!predicate || predicate(item)),
+  );
+  if (matched) {
+    usedIds.add(matched.id);
+    return matched;
+  }
+  return null;
+}
+
+function collectUpTo(
+  primary: CatalogItem[],
+  fallback: CatalogItem[],
+  count: number,
+  excludeIds?: Set<string>,
+): CatalogItem[] {
+  const result: CatalogItem[] = [];
+  const seen = new Set<string>(excludeIds ? Array.from(excludeIds) : []);
+  const pushFrom = (pool: CatalogItem[]) => {
+    for (const item of pool) {
+      if (result.length >= count) break;
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      result.push(item);
+    }
+  };
+  pushFrom(primary);
+  if (result.length < count) {
+    pushFrom(fallback);
   }
   return result;
 }
 
-/** 统计每个类目编码对应的全量在售货源数。 */
-export function countItemsByCategory(
-  sourceItems: CatalogItem[],
-): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const item of sourceItems) {
-    map.set(item.category, (map.get(item.category) ?? 0) + 1);
-  }
-  return map;
+export function isCatalogHeroCollapsed(params: {
+  scene: StorefrontScene;
+  selectedCategory: string;
+  sellerFilter: StorefrontSellerFilter;
+  appliedKeyword: string;
+  pickupOnly: boolean;
+}): boolean {
+  return (
+    params.scene !== "ALL" ||
+    params.selectedCategory !== "ALL" ||
+    params.sellerFilter !== "ALL" ||
+    Boolean(params.appliedKeyword) ||
+    params.pickupOnly
+  );
 }
 
-/** 计算目录首屏与筛选栏所需的类目计数、频道数量、精选货源及多规格 SPU 集合。 */
-export function buildCatalogSummary(
-  allItems: CatalogItem[],
-  categories: CategoryOption[],
-): CatalogSummary {
-  const enabledCategories = categories.filter((c) => c.enabled !== false);
-  const countByCategory = countItemsByCategory(allItems);
-  const multiSkuKeys = buildMultiSkuSpuSet(allItems);
-  const wholesaleHighlights: CatalogItem[] = [];
-  const clearanceHighlights: CatalogItem[] = [];
+export function buildCatalogSummary({
+  allItems,
+  categories,
+  capabilities,
+  scene,
+  selectedCategory,
+  sellerFilter,
+  appliedKeyword,
+  pickupOnly,
+}: {
+  allItems: CatalogItem[];
+  categories: CategoryOption[];
+  capabilities: StorefrontCapabilities;
+  scene: StorefrontScene;
+  selectedCategory: string;
+  sellerFilter: StorefrontSellerFilter;
+  appliedKeyword: string;
+  pickupOnly: boolean;
+}): CatalogSummary {
+  const totalCount = allItems.length;
   let wholesaleCount = 0;
   let clearanceCount = 0;
+  const categoryCounts = new Map<string, number>();
 
   for (const item of allItems) {
-    if (item.scene === "WHOLESALE") {
-      wholesaleCount += 1;
-      if (wholesaleHighlights.length < 2) {
-        wholesaleHighlights.push(item);
-      }
-    } else if (item.scene === "CLEARANCE") {
-      clearanceCount += 1;
-      if (clearanceHighlights.length < 2) {
-        clearanceHighlights.push(item);
-      }
+    if (item.scene === "WHOLESALE") wholesaleCount += 1;
+    else if (item.scene === "CLEARANCE") clearanceCount += 1;
+    if (item.category) {
+      categoryCounts.set(
+        item.category,
+        (categoryCounts.get(item.category) ?? 0) + 1,
+      );
     }
   }
 
+  const multiSkuKeys = buildMultiSkuSpuSet(allItems);
+
+  const hasAnyFilter = isCatalogHeroCollapsed({
+    scene,
+    selectedCategory,
+    sellerFilter,
+    appliedKeyword,
+    pickupOnly,
+  });
+  const heroCollapsed = hasAnyFilter;
+
+  const sceneCounts = computeSceneCounts(allItems, {
+    selectedCategory,
+    sellerFilter,
+    appliedKeyword,
+    pickupOnly,
+  });
+
+  const availableFirst = [
+    ...allItems.filter(
+      (item) => item.availability === "AVAILABLE" && item.available > 0,
+    ),
+    ...allItems.filter(
+      (item) => item.availability !== "AVAILABLE" || item.available <= 0,
+    ),
+  ];
+  const wholesalePool = availableFirst.filter((item) => item.scene === "WHOLESALE");
+  const clearancePool = availableFirst.filter((item) => item.scene === "CLEARANCE");
+
+  const wholesaleHighlights = wholesalePool.slice(0, 4);
+  const clearanceHighlights = clearancePool.slice(0, 4);
+
+  const sceneCardUsed = new Set<string>();
+  const factoryCardItem =
+    pickUnique(
+      wholesalePool,
+      sceneCardUsed,
+      (it) => it.sellerType === "FACTORY" || it.category === "HARDWARE",
+    ) ??
+    pickUnique(wholesalePool, sceneCardUsed) ??
+    pickUnique(availableFirst, sceneCardUsed);
+
+  const equipmentCardItem =
+    pickUnique(
+      clearancePool,
+      sceneCardUsed,
+      (it) => it.category === "EQUIPMENT",
+    ) ??
+    pickUnique(availableFirst, sceneCardUsed, (it) => it.category === "EQUIPMENT") ??
+    pickUnique(clearancePool, sceneCardUsed) ??
+    pickUnique(availableFirst, sceneCardUsed);
+
+  const clearanceCardItem =
+    pickUnique(
+      clearancePool,
+      sceneCardUsed,
+      (it) => it.category === "APPAREL" || Boolean(it.negotiable),
+    ) ??
+    pickUnique(clearancePool, sceneCardUsed) ??
+    pickUnique(wholesalePool, sceneCardUsed, (it) => it.category === "APPAREL") ??
+    pickUnique(availableFirst, sceneCardUsed);
+
+  const pickupCardItem =
+    pickUnique(
+      availableFirst,
+      sceneCardUsed,
+      (it) =>
+        supportsPickup(it) &&
+        (it.category === "DISPLAY" || it.category === "PACKAGING"),
+    ) ??
+    pickUnique(availableFirst, sceneCardUsed, (it) => supportsPickup(it)) ??
+    pickUnique(availableFirst, sceneCardUsed);
+
+  const consumableCardItem =
+    pickUnique(
+      wholesalePool,
+      sceneCardUsed,
+      (it) =>
+        it.category === "PACKAGING" ||
+        it.category === "OFFICE" ||
+        it.category === "GENERAL",
+    ) ??
+    pickUnique(wholesalePool, sceneCardUsed) ??
+    pickUnique(availableFirst, sceneCardUsed);
+
+  const heroSceneCards: HeroSceneCardData[] = [
+    { id: "factory", label: "源头厂货", item: factoryCardItem },
+    { id: "equipment", label: "撤场设备", item: equipmentCardItem },
+    {
+      id: "clearance",
+      label: capabilities.clearanceEnabled ? "尾货特卖" : "特惠热批",
+      item: clearanceCardItem,
+    },
+    { id: "pickup", label: "同城自提", item: pickupCardItem },
+    { id: "consumable", label: "爆款耗材", item: consumableCardItem },
+  ];
+
+  const hotWholesaleItems = collectUpTo(
+    [
+      ...wholesalePool.filter(
+        (it) => (it.tiers?.length ?? 0) > 1 || it.sellerType === "FACTORY",
+      ),
+      ...wholesalePool,
+    ],
+    availableFirst,
+    3,
+  );
+
+  const hotIds = new Set(hotWholesaleItems.map((it) => it.id));
+
+  const clearanceBentoItems = capabilities.clearanceEnabled
+    ? collectUpTo(
+        clearancePool,
+        wholesalePool.filter((it) => !hotIds.has(it.id)),
+        4,
+      )
+    : collectUpTo(
+        wholesalePool.filter(
+          (it) => !hotIds.has(it.id) && (it.tiers?.length ?? 0) > 1,
+        ),
+        wholesalePool,
+        4,
+      );
+
+  const usedInFirstTwo = new Set<string>([
+    ...hotWholesaleItems.map((it) => it.id),
+    ...clearanceBentoItems.map((it) => it.id),
+  ]);
+
+  const consumablePreferred = wholesalePool.filter(
+    (it) =>
+      it.category === "PACKAGING" ||
+      it.category === "GENERAL" ||
+      it.category === "OFFICE",
+  );
+  const fastConsumableItems = collectUpTo(
+    [
+      ...consumablePreferred.filter((it) => !usedInFirstTwo.has(it.id)),
+      ...wholesalePool.filter((it) => !usedInFirstTwo.has(it.id)),
+    ],
+    [...consumablePreferred, ...wholesalePool, ...availableFirst],
+    4,
+  );
+
+  const visibleCategories = categories.filter((cat) => cat.enabled !== false);
+  const sellerFilterOptions = resolveVisibleSellerFilterOptions(capabilities);
+
   return {
-    enabledCategories,
-    countByCategory,
-    multiSkuKeys,
-    wholesaleHighlights,
-    clearanceHighlights,
+    totalCount,
     wholesaleCount,
     clearanceCount,
+    sceneCounts,
+    categoryCounts,
+    multiSkuKeys,
+    hasAnyFilter,
+    heroCollapsed,
+    wholesaleHighlights,
+    clearanceHighlights,
+    heroSceneCards,
+    hotWholesaleItems,
+    clearanceBentoItems,
+    fastConsumableItems,
+    visibleCategories,
+    sellerFilterOptions,
   };
 }
 
-/** 判定首屏导览区是否应折叠以及当前是否存在任何激活筛选条件。 */
-export function resolveCatalogFilterFlags({
-  keyword,
-  selectedCategory,
-  scene,
-  sellerFilter,
-  pickupOnly,
-}: {
-  keyword: string;
-  selectedCategory: string;
-  scene: StorefrontScene;
-  sellerFilter: CatalogSellerFilter;
-  pickupOnly: boolean;
-}): CatalogFilterFlags {
-  const heroCollapsed =
-    keyword.trim() !== "" || selectedCategory !== "ALL" || scene !== "ALL";
-  const hasAnyFilter = heroCollapsed || sellerFilter !== "ALL" || pickupOnly;
-  return { heroCollapsed, hasAnyFilter };
+export function resolveClearanceTrustTag(item: CatalogItem): string {
+  if (item.scene === "CLEARANCE") {
+    const cond = conditionLabelOf(item.disclosure?.condition);
+    if (cond) return cond.length <= 3 ? `${cond}实拍` : cond;
+    if (item.negotiable) return "可议价看货";
+    if (item.saleMode === "TAKE_ALL") return "整批特惠";
+    return "企业清仓";
+  }
+  if (supportsPickup(item)) return "自提免邮";
+  return "源头直供";
 }
 
-/** 计算单张商品卡片的阶梯价列、自提标识、售罄态与多规格标记。 */
-export function buildProductCardDisplayState(
-  item: CatalogItem,
-  resolvedMultiSet: Set<string>,
-): ProductCardDisplayState {
-  const imgs = catalogImageIds(item);
-  const unit = itemUnitLabel(item);
-  const isClearance = item.scene === "CLEARANCE";
-  const isTakeAll = isClearance && item.saleMode === "TAKE_ALL";
-  const tiers =
-    !isClearance && item.tiers
-      ? formatTierColumns(item.tiers, item.minOrderQty, unit)
-      : [];
-  const hasPickup = supportsPickup(item);
-  const sellability = resolveCatalogItemSellability(item);
-  const soldOut = sellability.unpurchasable;
-  const isMultiSku =
-    !isClearance &&
-    Boolean(
-      item.spuId && resolvedMultiSet.has(`${item.merchantId}::${item.spuId}`),
-    );
-  const displayTiers =
-    tiers.length <= 2 ? tiers : [tiers[0], tiers[tiers.length - 1]];
-
-  return {
-    imageId: imgs[0],
-    unit,
-    isClearance,
-    isTakeAll,
-    displayTiers,
-    hasPickup,
-    soldOut,
-    insufficientForMoq: sellability.insufficientForMoq,
-    badgeLabel: sellability.badgeLabel,
-    isMultiSku,
-  };
+export function resolveConsumableTag(item: CatalogItem): string {
+  if (item.scene === "WHOLESALE") {
+    const unit = itemUnitLabel(item);
+    if (item.minOrderQty && item.minOrderQty > 1) {
+      return `起批${item.minOrderQty}${unit}`;
+    }
+    if ((item.tiers?.length ?? 0) > 1) return "多档阶梯价";
+    if (item.mixedPolicy?.enabled) return "支持混批";
+  }
+  if (supportsPickup(item)) return "自提免运费";
+  return "源头直发";
 }
 
-/** 未开店或主账号入驻申请被驳回的用户可看到免费入驻/整改重提引导横幅 (#347)。 */
-export function shouldShowOpenShopBanner(user: LiveUser | null): boolean {
-  const { ownerRejectedMerchant } = resolveMerchantEntry(user);
-  return Boolean(ownerRejectedMerchant) || !user?.merchants?.length;
+export function resolveHotWholesaleTag(item: CatalogItem): string {
+  if ((item.tiers?.length ?? 0) > 1) return "阶梯批价";
+  if (item.sellerType === "FACTORY") return "源头厂价";
+  if (item.sellerType === "SELF_OPERATED") return "自营直发";
+  if (lowestUnitPriceCents(item) > 0) return "批发特惠";
+  return "热销推荐";
 }
