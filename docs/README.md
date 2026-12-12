@@ -15,7 +15,7 @@
 | **配置本地环境、一键启动与执行三层测试金字塔 / OpenAPI 同步** | [本地开发与三层测试金字塔](development/01-local-dev-and-testing.md) |
 | **准备生产部署、环境变量核查、OSS 公私分桶、PII 轮换与日常运维** | [生产部署与运维手册](operations/01-production-deployment-and-runbook.md) + [微信接入与资金边界](微信接入与资金边界.md) |
 | **查询已上线的 75 个写命令与 113 条 HTTP 契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
-| **了解产品现状、未拍板边界与第一阶段试点方案** | [产品现状与规划](product/00-产品现状与规划.md) → [老板需求确认清单](product/01-老板需求确认清单.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) |
+| **了解产品现状、未拍板边界、第一阶段试点与二/三阶段市场演进** | [产品现状与规划](product/00-产品现状与规划.md) → [老板需求确认清单](product/01-老板需求确认清单.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) → [第二阶段市场能力与差异化演进规划](product/03-第二阶段市场能力与差异化演进规划.md) |
 | **演示四端完整闭环** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) |
 
 ---
@@ -38,8 +38,9 @@
 | 5 | [product/00-产品现状与规划.md](product/00-产品现状与规划.md) | 产品方向、能力盘点与试点推进路线（尚未由业务方书面签收） |
 | 6 | [product/01-老板需求确认清单.md](product/01-老板需求确认清单.md) | 业务拍板会待确认问题（Q1–Q5、P1–P9），结论须记确认人与日期 |
 | 7 | [product/02-第一阶段试点方案草案.md](product/02-第一阶段试点方案草案.md) | 公司自营试点（Mode-A）范围拆解与决策台账（D1–D9） |
-| 8 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 `DIRECT`/`PARTNER` 候选适配、模拟器护栏与非收付通资金红线 |
-| 9 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕剧本 |
+| 8 | [product/03-第二阶段市场能力与差异化演进规划.md](product/03-第二阶段市场能力与差异化演进规划.md) | **二/三阶段产品路线图（01–26）**：第一阶段交易可信加固、整批清仓部分赔付、六模运费、多商家开票、个人购买消保边界与“我要清仓”库存处置中心 |
+| 9 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 `DIRECT`/`PARTNER` 候选适配、模拟器护栏与非收付通资金红线 |
+| 10 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕剧本 |
 
 ### 3. 领域基线与 SDD 索引
 
@@ -57,7 +58,7 @@
 以下目录受仓库自动化脚本与 CI 门禁校验保护，严禁手工改写或破坏相对路径：
 
 - **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)（75 个写命令 / 113 条路径 / 195 个 Schema）、[api/command-registry.json](api/command-registry.json)（75 个写命令）、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)。由 Maven `OpenApiExportRunnerTest` 自动导出，禁止手工编辑 JSON。
-- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-016`）**：共 17 份连续编号规范。其中 `SDD-000`～`014` 为核心工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md) 与 [SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 为未签收的长期候选设计稿，禁止擅自实现。
+- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-017`）**：共 18 份连续编号规范。其中 `SDD-000`～`014` 为核心已落地工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 与 [SDD-017](sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md) 为二/三阶段候选与演进规范，须按拍板切片推进。
 - **只读引用保留的 vNext 候选设计（`docs/baseline/06`～`07`）**：[06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md) 因 `docs/api/README.md` 存在直接相对链接而原位保留，顶部已标注历史快照。
 
 ---
