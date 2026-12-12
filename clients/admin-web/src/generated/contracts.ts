@@ -221,6 +221,36 @@ export interface BankVerifyRequestDTO {
   voucherId: string;
 }
 
+export interface BulkListingImportRequestDTO {
+  clearanceRows?: Array<ClearanceImportRowDTO> | null;
+  dryRun: boolean;
+  merchantId: string;
+  scene: string;
+  wholesaleRows?: Array<WholesaleImportRowDTO> | null;
+}
+
+export interface BulkListingImportResponseDTO {
+  batchId: string;
+  createdCount: number;
+  createdListingIds: Array<string>;
+  dryRun: boolean;
+  merchantId: string;
+  results: Array<BulkListingImportRowResultDTO>;
+  scene: string;
+  totalRows: number;
+  validRows: number;
+}
+
+export interface BulkListingImportRowResultDTO {
+  errorCode: string;
+  errorMessage: string;
+  listingId: string;
+  rowIndex: number;
+  skuOrAssetRef: string;
+  title: string;
+  valid: boolean;
+}
+
 export interface BuyerOrderLineResponseDTO {
   contentVersion: number;
   disclosureSnapshot: string;
@@ -448,6 +478,19 @@ export interface ClearanceCreateRequestDTO {
   supplierCostCents?: number | null;
   supplierId?: string | null;
   supplierSkuCode?: string | null;
+  title: string;
+}
+
+export interface ClearanceImportRowDTO {
+  assets: Array<AssetLineRequestDTO>;
+  category: string;
+  deliveryFeeCents: number;
+  deliveryMethods: Array<"SHIP" | "PICKUP">;
+  disclosure: DisclosureRequestDTO;
+  expiresAt: string;
+  negotiable: boolean;
+  priceCents: number;
+  saleMode: string;
   title: string;
 }
 
@@ -1054,6 +1097,31 @@ export interface FinanceOrderResponseDTO {
   state: string;
   totalCents: number;
   version: number;
+}
+
+export interface FrequentPurchaseItemResponseDTO {
+  available: number;
+  currentPriceCents: number;
+  image: string;
+  lastPurchasedAt: string;
+  lastUnitPriceCents: number;
+  listingId: string;
+  merchantId: string;
+  merchantName: string;
+  minOrderQty: number;
+  orderCount: number;
+  purchasable: boolean;
+  purchaseStep: number;
+  scene: string;
+  title: string;
+  totalPurchasedQty: number;
+  unit: string;
+}
+
+export interface FrequentPurchaseListResponseDTO {
+  generatedAt: string;
+  items: Array<FrequentPurchaseItemResponseDTO>;
+  totalCount: number;
 }
 
 export interface FulfillmentDispatchResponseDTO {
@@ -2102,6 +2170,24 @@ export interface WholesaleCreateRequestDTO {
   unit: string;
 }
 
+export interface WholesaleImportRowDTO {
+  category: string;
+  deliveryFeeCents: number;
+  deliveryMethods: Array<"SHIP" | "PICKUP">;
+  description: string;
+  images: Array<string>;
+  minOrderQty: number;
+  mixedGroupId?: string | null;
+  purchaseStep: number;
+  skuCode: string;
+  specs?: Record<string, string> | null;
+  spuId?: string | null;
+  stock: number;
+  tiers: Array<TierRequestDTO>;
+  title: string;
+  unit: string;
+}
+
 export interface WholesaleOfferResponseDTO {
   category: string;
   deliveryFeeCents: number;
@@ -2174,6 +2260,7 @@ export const COMMAND_NAMES = [
   "invoice.profileSave",
   "invoice.reject",
   "invoice.request",
+  "listing.batchImport",
   "listing.resubmit",
   "listing.review",
   "listing.suspend",
@@ -2255,6 +2342,7 @@ export interface CommandPayloads {
   "invoice.profileSave": InvoiceProfileSaveRequestDTO;
   "invoice.reject": InvoiceRejectRequestDTO;
   "invoice.request": InvoiceRequestCreateRequestDTO;
+  "listing.batchImport": BulkListingImportRequestDTO;
   "listing.resubmit": ListingResubmitRequestDTO;
   "listing.review": ListingReviewRequestDTO;
   "listing.suspend": ListingSuspendRequestDTO;
@@ -2334,6 +2422,7 @@ export interface CommandResultMap {
   "invoice.profileSave": InvoiceProfileResponseDTO;
   "invoice.reject": InvoiceRequestResponseDTO;
   "invoice.request": InvoiceRequestResponseDTO;
+  "listing.batchImport": BulkListingImportResponseDTO;
   "listing.resubmit": ListingResponseDTO;
   "listing.review": ListingResponseDTO;
   "listing.suspend": ListingResponseDTO;
@@ -2427,6 +2516,7 @@ export interface ApiPathResponses {
   "/api/commands/invoice.profileSave": InvoiceProfileResponseDTO;
   "/api/commands/invoice.reject": InvoiceRequestResponseDTO;
   "/api/commands/invoice.request": InvoiceRequestResponseDTO;
+  "/api/commands/listing.batchImport": BulkListingImportResponseDTO;
   "/api/commands/listing.resubmit": ListingResponseDTO;
   "/api/commands/listing.review": ListingResponseDTO;
   "/api/commands/listing.suspend": ListingResponseDTO;
@@ -2477,6 +2567,7 @@ export interface ApiPathResponses {
   "/api/commands/wholesale.revise": WholesaleOfferResponseDTO;
   "/api/dashboard": DashboardResponseDTO;
   "/api/evidence/upload": EvidenceResponseDTO;
+  "/api/frequent-items": FrequentPurchaseListResponseDTO;
   "/api/health": HealthResponseDTO;
   "/api/me": IdentityMeResponseDTO;
   "/api/orders/{orderId}/aftersales-pools": AfterSalesPoolsResponseDTO;

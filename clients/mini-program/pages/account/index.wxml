@@ -9,7 +9,7 @@
 
   <view wx:if="{{!current}}" class="card">
     <view class="card-title">当前未登录</view>
-    <view class="subtext account-gap">登录后可管理当前采购会话、查阅隐私授权与申请账号注销。</view>
+    <view class="subtext account-gap">登录后可管理当前采购会话、查看常购补货清单、查阅隐私授权与申请账号注销。</view>
     <button class="primary" bindtap="goLogin">前往登录</button>
   </view>
 
@@ -22,6 +22,56 @@
       <text class="v">{{accountText || '买家账号'}}</text>
     </view>
     <button class="subtle" bindtap="logout" disabled="{{busy}}">退出当前登录</button>
+  </view>
+
+  <view wx:if="{{current}}" class="card">
+    <view class="card-head">
+      <text class="card-title">常购清单 / 快速补货</text>
+      <text class="text-link" bindtap="loadFrequentItems">刷新</text>
+    </view>
+    <view class="frequent-tabs">
+      <view class="frequent-tab {{frequentScene === '' ? 'active' : ''}}" data-scene="" bindtap="pickFrequentScene">全部</view>
+      <view class="frequent-tab {{frequentScene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickFrequentScene">源头批发</view>
+      <view class="frequent-tab {{frequentScene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickFrequentScene">企业清仓</view>
+    </view>
+    <view wx:if="{{purchasableWholesaleCount > 1}}" class="frequent-batch-bar">
+      <text class="muted">可一键补货批发款：{{purchasableWholesaleCount}} 款</text>
+      <view class="btn btn-sm btn-primary" bindtap="quickAddAllFrequent">一键全加进货车</view>
+    </view>
+    <view wx:if="{{frequentLoading}}" class="muted account-gap">正在同步常购清单…</view>
+    <view wx:elif="{{frequentError}}" class="subtext account-gap">{{frequentError}}</view>
+    <view wx:elif="{{frequentLoaded && !frequentItems.length}}" class="muted account-gap">暂无已付款历史采购记录，完成首单后将自动生成常购清单。</view>
+    <view wx:else="" class="frequent-list">
+      <view wx:for="{{frequentItems}}" wx:key="listingId" class="frequent-item">
+        <view class="frequent-item-top" data-listing-id="{{item.listingId}}" bindtap="openFrequentDetail">
+          <image wx:if="{{item.imageSrc}}" class="frequent-thumb" src="{{item.imageSrc}}" mode="aspectFill"/>
+          <view wx:else="" class="frequent-thumb frequent-thumb-empty">货源</view>
+          <view class="frequent-body">
+            <view class="frequent-title">{{item.title}}</view>
+            <view class="frequent-meta">
+              <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneLabel}}</text>
+              <text wx:if="{{item.merchantName}}" class="muted">{{item.merchantName}}</text>
+            </view>
+            <view class="frequent-meta">
+              <text>已购 {{item.orderCount}} 单 · 共 {{item.totalPurchasedQty}}{{item.unit}}</text>
+            </view>
+            <view class="frequent-price-row">
+              <text class="frequent-price">现价 ¥{{item.currentPriceText}}/{{item.unit}}</text>
+              <text class="muted">上次 ¥{{item.lastUnitPriceText}}</text>
+            </view>
+          </view>
+        </view>
+        <view class="frequent-item-actions">
+          <text class="{{item.purchasable ? 'frequent-status-ok' : 'frequent-status-off'}}">
+            {{item.purchasable ? ('在售 · 库存 ' + item.available + item.unit) : '暂不可售或库存不足'}}
+          </text>
+          <view class="frequent-btns">
+            <view class="btn btn-sm btn-ghost" data-listing-id="{{item.listingId}}" bindtap="openFrequentDetail">查看详情</view>
+            <view wx:if="{{item.canQuickCart}}" class="btn btn-sm btn-primary" data-listing-id="{{item.listingId}}" data-qty="{{item.minOrderQty}}" bindtap="quickAddFrequent">按{{item.minOrderQty}}{{item.unit}}加车</view>
+          </view>
+        </view>
+      </view>
+    </view>
   </view>
 
   <view class="card">

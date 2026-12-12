@@ -17,6 +17,7 @@ const {
   resolveAppointmentIso,
 } = require("../../utils/detailModel");
 const { addDetailListingToCart } = require("../../utils/cartBadge");
+const { buildProductSharePayload } = require("../../utils/shareCard");
 const { api, run, form } = ui;
 
 Page({
@@ -443,5 +444,19 @@ Page({
       }
       ui.go("/pages/quotes/index?tab=appointments");
     });
+  },
+  onShareAppMessage() {
+    const item = this.data.item || {};
+    const firstImage =
+      Array.isArray(this.data.images) && this.data.images.length > 0
+        ? this.data.images[0]
+        : "";
+    return buildProductSharePayload(
+      Object.assign({}, item, {
+        id: this.data.id || item.id || "",
+        unitText: this.data.unitText || item.unitText || item.unit || "",
+        imageUrl: firstImage,
+      }),
+    );
   },
 });

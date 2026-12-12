@@ -17,9 +17,11 @@ import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.operations.EvidenceCases;
 import com.yifulu.market.cases.fulfillment.FulfillmentCases;
 import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
 import com.yifulu.market.cases.catalog.InventoryCases;
 import com.yifulu.market.cases.invoice.InvoiceCases;
 import com.yifulu.market.cases.catalog.ListingLifecycleCases;
+import com.yifulu.market.cases.commerce.FrequentPurchaseQueryService;
 import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
 import com.yifulu.market.cases.merchant.MerchantOnboardingCases;
 import com.yifulu.market.cases.payment.PaymentCases;
@@ -55,6 +57,7 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
+import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
@@ -135,11 +138,13 @@ public final class MarketTestWorld implements AutoCloseable {
     public final AuthorizationCases authorization;
     public final MerchantOnboardingCases merchantCases;
     public final ListingLifecycleCases listings;
+    public final BulkCatalogImportCases bulkImport;
     public final InventoryCases inventory;
     public final CartCases cart;
     public final QuotationCases quotations;
     public final AppointmentCases appointments;
     public final CheckoutCases checkout;
+    public final FrequentPurchaseQueryService frequentPurchases;
     public final PaymentCases pay;
     public final SupplierCases suppliers;
     public final FulfillmentCases fulfill;
@@ -148,6 +153,7 @@ public final class MarketTestWorld implements AutoCloseable {
     public final ReconciliationCases reconciliation;
     public final InvoiceCases invoices;
     public final WechatShippingSyncCases wechatShipping;
+    public final ConfigurableWechatSubscriptionNotifier wechatSubscriptionNotifier;
     public final LogisticsQueryCases logistics;
     public final QueryFacade query;
     public final ReliabilityJobs jobs;
@@ -180,11 +186,13 @@ public final class MarketTestWorld implements AutoCloseable {
         }, authorization);
         merchantCases = new MerchantOnboardingCases(s, authorization);
         listings = new ListingLifecycleCases(s);
+        bulkImport = new BulkCatalogImportCases(s);
         inventory = new InventoryCases(s);
         cart = new CartCases(s);
         quotations = new QuotationCases(s);
         appointments = new AppointmentCases(s);
         checkout = new CheckoutCases(s, wechatPay, TransactionalCheckoutStockRepository::new);
+        frequentPurchases = new FrequentPurchaseQueryService(s);
         pay = new PaymentCases(s, wechatPay, TransactionalPaymentReservationRepository::new);
         suppliers = new SupplierCases(s);
         fulfill = new FulfillmentCases(s, TransactionalShipmentRecordingRepository::new);
@@ -232,6 +240,8 @@ public final class MarketTestWorld implements AutoCloseable {
         invoices = new InvoiceCases(s);
         wechatShipping = new WechatShippingSyncCases(s,
                 new WechatShippingAdapter(false, "", "", json, this.clock, null));
+        wechatSubscriptionNotifier = ConfigurableWechatSubscriptionNotifier.disabled(this.clock);
+        s.attachWechatSubscriptionNotifier(wechatSubscriptionNotifier);
         logistics = new LogisticsQueryCases(s,
                 LogisticsAdapterFactory.unconfiguredTracking(),
                 LogisticsAdapterFactory.unconfiguredWaybill());

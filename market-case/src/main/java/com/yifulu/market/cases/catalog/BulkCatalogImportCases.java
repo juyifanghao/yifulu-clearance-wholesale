@@ -1,0 +1,625 @@
+package com.yifulu.market.cases.catalog;
+
+import com.yifulu.market.api.dto.catalog.AssetLineRequestDTO;
+import com.yifulu.market.api.dto.catalog.BulkListingImportRequestDTO;
+import com.yifulu.market.api.dto.catalog.BulkListingImportRowResultDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceImportRowDTO;
+import com.yifulu.market.api.dto.catalog.DisclosureRequestDTO;
+import com.yifulu.market.api.dto.catalog.TierRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleImportRowDTO;
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.shared.CaseRuntime;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.CommandValidation;
+import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import static com.yifulu.market.types.BusinessException.require;
+
+/**
+ * 商品与清仓资产清单批量导入用例服务（{@code listing.batchImport}）。
+ *
+ * <ul>
+ *   <li>单次导入严格限制 {@code 1..50} 行，全面防御 null 列表/元素/字段（绝不抛 500 NPE）；</li>
+ *   <li>{@code dryRun=true} 仅在只读事务内完成商家激活态、类目白名单、店内 SKU/资产编号唯一性、图片凭证归属与领域不变式预检，不落库；</li>
+ *   <li>{@code dryRun=false} 在单事务内全量校验并原子创建 {@code PENDING_REVIEW} 状态的挂牌与库存记录，任何一行失败整批回滚。</li>
+ * </ul>
+ */
+@Service
+public class BulkCatalogImportCases {
+    public static final int MAX_BATCH_ROWS = 50;
+    private static final int EXISTING_SCAN_PAGE_SIZE = 500;
+
+    @AggregateCode("BulkListingImport")
+    public record BulkListingImportResult(
+            String id,
+            String merchantId,
+            String scene,
+            boolean dryRun,
+            int totalRows,
+            int validRows,
+            int createdCount,
+            List<String> createdListingIds,
+            List<BulkListingImportRowResultDTO> results) {}
+
+    private record PreparedWholesale(WholesaleOffer offer, int stock, int rowIndex) {}
+
+    private record PreparedClearance(ClearanceLot lot, int rowIndex) {}
+
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
+
+    public BulkCatalogImportCases(CaseSupport support) {
+        this(support, support, support, support);
+    }
+
+    @Autowired
+    public BulkCatalogImportCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+    }
+
+    public BulkListingImportResult batchImport(Actor actor, String key, BulkListingImportRequestDTO command) {
+        Checks.notNull(command, "COMMAND");
+        String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
+        MarketScene scene = MarketScene.parse(command.scene());
+        validateRowListsEnvelope(scene, command);
+
+        String requiredPermission = scene == MarketScene.WHOLESALE
+                ? PermissionCatalog.MERCHANT_WHOLESALE_CREATE
+                : PermissionCatalog.MERCHANT_CLEARANCE_CREATE;
+
+        if (command.dryRun()) {
+            return runtime.readOnly(tx -> {
+                Merchant merchant = authorizeAndCheckMerchant(tx, actor, merchantId, scene, requiredPermission);
+                if (scene == MarketScene.WHOLESALE) {
+                    return dryRunWholesale(tx, actor, merchant, command.wholesaleRows());
+                }
+                return dryRunClearance(tx, actor, merchant, command.clearanceRows());
+            });
+        }
+
+        return commandKernel.write(
+                actor,
+                CommandId.LISTING_BATCH_IMPORT,
+                key,
+                command,
+                BulkListingImportResult.class,
+                BulkListingImportResult::id,
+                BulkListingImportResult::merchantId,
+                tx -> authorizeAndCheckMerchant(tx, actor, merchantId, scene, requiredPermission),
+                tx -> executeFormalImport(tx, actor, merchantId, scene, command),
+                null);
+    }
+
+    private void validateRowListsEnvelope(MarketScene scene, BulkListingImportRequestDTO command) {
+        if (command.wholesaleRows() != null) {
+            for (WholesaleImportRowDTO row : command.wholesaleRows()) {
+                require(row != null, CatalogErrorCode.INVALID_BULK_IMPORT);
+            }
+        }
+        if (command.clearanceRows() != null) {
+            for (ClearanceImportRowDTO row : command.clearanceRows()) {
+                require(row != null, CatalogErrorCode.INVALID_BULK_IMPORT);
+            }
+        }
+        if (scene == MarketScene.WHOLESALE) {
+            List<WholesaleImportRowDTO> rows = command.wholesaleRows();
+            require(rows != null && !rows.isEmpty(), CatalogErrorCode.INVALID_BULK_IMPORT);
+            require(rows.size() <= MAX_BATCH_ROWS, CatalogErrorCode.BULK_IMPORT_LIMIT_EXCEEDED);
+        } else {
+            List<ClearanceImportRowDTO> rows = command.clearanceRows();
+            require(rows != null && !rows.isEmpty(), CatalogErrorCode.INVALID_BULK_IMPORT);
+            require(rows.size() <= MAX_BATCH_ROWS, CatalogErrorCode.BULK_IMPORT_LIMIT_EXCEEDED);
+        }
+    }
+
+    private Merchant authorizeAndCheckMerchant(
+            ReadRepository tx,
+            Actor actor,
+            String merchantId,
+            MarketScene scene,
+            String requiredPermission) {
+        Merchant merchant = authorization.merchant(tx, actor, merchantId, requiredPermission);
+        CommandValidation validation = runtime.validation();
+        validation.requireSceneEnabled(scene.name());
+        require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+        validation.requireSellerTypeAllowed(merchant.sellerType());
+        return merchant;
+    }
+
+    private BulkListingImportResult dryRunWholesale(
+            ReadRepository tx, Actor actor, Merchant merchant, List<WholesaleImportRowDTO> rows) {
+        Set<String> existingSkus = loadExistingNormalizedSkus(tx, merchant.id());
+        Set<String> seenInBatch = new HashSet<>();
+        var results = new ArrayList<BulkListingImportRowResultDTO>(rows.size());
+        int validCount = 0;
+
+        for (int i = 0; i < rows.size(); i++) {
+            int rowIndex = i + 1;
+            WholesaleImportRowDTO row = rows.get(i);
+            String rawSku = safeTrim(row.skuCode());
+            String rawTitle = safeTrim(row.title());
+            try {
+                WholesaleOffer offer = validateAndBuildWholesale(
+                        tx, actor, merchant, row, "preview-" + rowIndex, existingSkus, seenInBatch);
+                seenInBatch.add(normalizeCode(offer.skuCode()));
+                validCount++;
+                results.add(new BulkListingImportRowResultDTO(
+                        rowIndex, true, "", offer.skuCode(), offer.title(), "", ""));
+            } catch (BusinessException ex) {
+                results.add(new BulkListingImportRowResultDTO(
+                        rowIndex, false, "", rawSku, rawTitle, ex.code(), describeError(ex.code())));
+            }
+        }
+        return new BulkListingImportResult(
+                "",
+                merchant.id(),
+                MarketScene.WHOLESALE.name(),
+                true,
+                rows.size(),
+                validCount,
+                0,
+                List.of(),
+                List.copyOf(results));
+    }
+
+    private BulkListingImportResult dryRunClearance(
+            ReadRepository tx, Actor actor, Merchant merchant, List<ClearanceImportRowDTO> rows) {
+        Set<String> existingAssets = loadExistingNormalizedAssetRefs(tx, merchant.id());
+        Set<String> seenInBatch = new HashSet<>();
+        var results = new ArrayList<BulkListingImportRowResultDTO>(rows.size());
+        int validCount = 0;
+
+        for (int i = 0; i < rows.size(); i++) {
+            int rowIndex = i + 1;
+            ClearanceImportRowDTO row = rows.get(i);
+            String primaryAssetRef = firstAssetRef(row);
+            String rawTitle = safeTrim(row.title());
+            try {
+                ClearanceLot lot = validateAndBuildClearance(
+                        tx, actor, merchant, row, "preview-" + rowIndex, existingAssets, seenInBatch);
+                for (ClearanceLot.AssetLine asset : lot.assets()) {
+                    seenInBatch.add(normalizeCode(asset.assetRef()));
+                }
+                validCount++;
+                results.add(new BulkListingImportRowResultDTO(
+                        rowIndex, true, "", primaryAssetRef, lot.title(), "", ""));
+            } catch (BusinessException ex) {
+                results.add(new BulkListingImportRowResultDTO(
+                        rowIndex, false, "", primaryAssetRef, rawTitle, ex.code(), describeError(ex.code())));
+            }
+        }
+        return new BulkListingImportResult(
+                "",
+                merchant.id(),
+                MarketScene.CLEARANCE.name(),
+                true,
+                rows.size(),
+                validCount,
+                0,
+                List.of(),
+                List.copyOf(results));
+    }
+
+    private BulkListingImportResult executeFormalImport(
+            Repository tx,
+            Actor actor,
+            String merchantId,
+            MarketScene scene,
+            BulkListingImportRequestDTO command) {
+        runtime.validation().requireSceneEnabled(scene.name());
+        Merchant merchant = tx.getForUpdate(Merchant.class, merchantId);
+        require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+        runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+
+        String batchId = runtime.id("imp");
+        if (scene == MarketScene.WHOLESALE) {
+            return commitWholesaleBatch(tx, actor, merchant, batchId, command.wholesaleRows());
+        }
+        return commitClearanceBatch(tx, actor, merchant, batchId, command.clearanceRows());
+    }
+
+    private BulkListingImportResult commitWholesaleBatch(
+            Repository tx,
+            Actor actor,
+            Merchant merchant,
+            String batchId,
+            List<WholesaleImportRowDTO> rows) {
+        Set<String> existingSkus = loadExistingNormalizedSkus(tx, merchant.id());
+        Set<String> seenInBatch = new HashSet<>();
+        var prepared = new ArrayList<PreparedWholesale>(rows.size());
+
+        for (int i = 0; i < rows.size(); i++) {
+            int rowIndex = i + 1;
+            WholesaleImportRowDTO row = rows.get(i);
+            WholesaleOffer offer = validateAndBuildWholesale(
+                    tx, actor, merchant, row, runtime.id("off"), existingSkus, seenInBatch);
+            seenInBatch.add(normalizeCode(offer.skuCode()));
+            prepared.add(new PreparedWholesale(offer, row.stock(), rowIndex));
+        }
+
+        var createdIds = new ArrayList<String>(prepared.size());
+        var results = new ArrayList<BulkListingImportRowResultDTO>(prepared.size());
+        for (PreparedWholesale item : prepared) {
+            WholesaleOffer offer = item.offer();
+            tx.save(new InventoryItem(offer.id(), 0, offer.merchantId(), item.stock(), 0, 0, true), -1);
+            tx.save(offer, -1);
+            eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, offer);
+            createdIds.add(offer.id());
+            results.add(new BulkListingImportRowResultDTO(
+                    item.rowIndex(), true, offer.id(), offer.skuCode(), offer.title(), "", ""));
+        }
+        return new BulkListingImportResult(
+                batchId,
+                merchant.id(),
+                MarketScene.WHOLESALE.name(),
+                false,
+                rows.size(),
+                prepared.size(),
+                createdIds.size(),
+                List.copyOf(createdIds),
+                List.copyOf(results));
+    }
+
+    private BulkListingImportResult commitClearanceBatch(
+            Repository tx,
+            Actor actor,
+            Merchant merchant,
+            String batchId,
+            List<ClearanceImportRowDTO> rows) {
+        Set<String> existingAssets = loadExistingNormalizedAssetRefs(tx, merchant.id());
+        Set<String> seenInBatch = new HashSet<>();
+        var prepared = new ArrayList<PreparedClearance>(rows.size());
+
+        for (int i = 0; i < rows.size(); i++) {
+            int rowIndex = i + 1;
+            ClearanceImportRowDTO row = rows.get(i);
+            ClearanceLot lot = validateAndBuildClearance(
+                    tx, actor, merchant, row, runtime.id("lot"), existingAssets, seenInBatch);
+            for (ClearanceLot.AssetLine asset : lot.assets()) {
+                seenInBatch.add(normalizeCode(asset.assetRef()));
+            }
+            prepared.add(new PreparedClearance(lot, rowIndex));
+        }
+
+        var createdIds = new ArrayList<String>(prepared.size());
+        var results = new ArrayList<BulkListingImportRowResultDTO>(prepared.size());
+        for (PreparedClearance item : prepared) {
+            ClearanceLot lot = item.lot();
+            tx.save(new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false), -1);
+            tx.save(lot, -1);
+            eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, lot);
+            createdIds.add(lot.id());
+            String primaryRef = lot.assets().get(0).assetRef();
+            results.add(new BulkListingImportRowResultDTO(
+                    item.rowIndex(), true, lot.id(), primaryRef, lot.title(), "", ""));
+        }
+        return new BulkListingImportResult(
+                batchId,
+                merchant.id(),
+                MarketScene.CLEARANCE.name(),
+                false,
+                rows.size(),
+                prepared.size(),
+                createdIds.size(),
+                List.copyOf(createdIds),
+                List.copyOf(results));
+    }
+
+    private WholesaleOffer validateAndBuildWholesale(
+            ReadRepository tx,
+            Actor actor,
+            Merchant merchant,
+            WholesaleImportRowDTO row,
+            String offerId,
+            Set<String> existingSkus,
+            Set<String> seenInBatch) {
+        require(row != null, CatalogErrorCode.INVALID_BULK_IMPORT);
+        String skuCode = Checks.text(row.skuCode(), "SKU", 80);
+        String normalizedSku = normalizeCode(skuCode);
+        require(!existingSkus.contains(normalizedSku) && !seenInBatch.contains(normalizedSku),
+                WholesaleErrorCode.DUPLICATE_SKU);
+
+        String spuId = (row.spuId() == null || row.spuId().isBlank())
+                ? skuCode
+                : Checks.text(row.spuId(), "SPU", 80);
+        String title = Checks.text(row.title(), "TITLE", 160);
+        String category = Checks.text(row.category(), "CATEGORY", 80);
+        String unit = Checks.text(row.unit(), "UNIT", 30);
+        Checks.qty(row.minOrderQty());
+        Checks.qty(row.purchaseStep());
+
+        merchant.sell(category);
+        runtime.validation().requireCategory(tx, category, MarketScene.WHOLESALE.name());
+        require(row.stock() >= 0 && row.stock() <= 1_000_000, TradeErrorCode.INVALID_STOCK);
+
+        List<WholesaleOffer.Tier> tiers = mapTiers(row.tiers());
+        Set<DeliveryMethod> methods = mapDeliveryMethods(row.deliveryMethods());
+        Checks.amount(row.deliveryFeeCents());
+        String description = Checks.text(row.description(), "DESCRIPTION", 3000);
+        List<String> images = validateImageIds(tx, actor, merchant.id(), row.images());
+        Map<String, String> specs = sanitizeSpecs(row.specs());
+        String mixedGroupId = row.mixedGroupId() == null ? "" : row.mixedGroupId().strip();
+        if (!mixedGroupId.isEmpty()) {
+            var policy = tx.get(MixedBatchPolicy.class, mixedGroupId);
+            require(policy.merchantId().equals(merchant.id()), WholesaleErrorCode.MIXED_GROUP_MISMATCH);
+            if (policy.thresholdTypeEnum().isQuantity()) {
+                require(policy.quantityUnit().equals(unit), WholesaleErrorCode.MIXED_UNIT_MISMATCH);
+            }
+        }
+
+        return new WholesaleOffer(
+                offerId,
+                0,
+                merchant.id(),
+                spuId,
+                skuCode,
+                title,
+                category,
+                unit,
+                row.minOrderQty(),
+                row.purchaseStep(),
+                tiers,
+                mixedGroupId,
+                methods,
+                row.deliveryFeeCents(),
+                description,
+                images,
+                specs,
+                FulfillmentMode.COMPANY_WAREHOUSE,
+                "",
+                "",
+                null);
+    }
+
+    private ClearanceLot validateAndBuildClearance(
+            ReadRepository tx,
+            Actor actor,
+            Merchant merchant,
+            ClearanceImportRowDTO row,
+            String lotId,
+            Set<String> existingAssets,
+            Set<String> seenInBatch) {
+        require(row != null, CatalogErrorCode.INVALID_BULK_IMPORT);
+        String title = Checks.text(row.title(), "TITLE", 160);
+        String category = Checks.text(row.category(), "CATEGORY", 80);
+        ClearanceSaleMode saleMode = ClearanceSaleMode.parse(row.saleMode());
+
+        merchant.sell(category);
+        runtime.validation().requireCategory(tx, category, MarketScene.CLEARANCE.name());
+
+        List<ClearanceLot.AssetLine> assets = mapAssetLines(row.assets());
+        for (ClearanceLot.AssetLine asset : assets) {
+            String normalizedRef = normalizeCode(asset.assetRef());
+            require(!existingAssets.contains(normalizedRef) && !seenInBatch.contains(normalizedRef),
+                    CatalogErrorCode.DUPLICATE_ASSET);
+        }
+
+        Checks.amount(row.priceCents());
+        require(row.priceCents() > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
+        require(row.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
+        require(runtime.now().isBefore(row.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+
+        Disclosure disclosure = buildDisclosure(tx, actor, merchant.id(), row.disclosure());
+        Set<DeliveryMethod> methods = mapDeliveryMethods(row.deliveryMethods());
+        Checks.amount(row.deliveryFeeCents());
+
+        return new ClearanceLot(
+                lotId,
+                0,
+                merchant.id(),
+                title,
+                category,
+                saleMode.name(),
+                assets,
+                row.priceCents(),
+                row.negotiable(),
+                disclosure,
+                methods,
+                row.deliveryFeeCents(),
+                row.expiresAt(),
+                FulfillmentMode.COMPANY_WAREHOUSE,
+                "",
+                "",
+                null);
+    }
+
+    private List<WholesaleOffer.Tier> mapTiers(List<TierRequestDTO> rawTiers) {
+        require(rawTiers != null && !rawTiers.isEmpty() && rawTiers.size() <= 30, WholesaleErrorCode.INVALID_TIERS);
+        var mapped = new ArrayList<WholesaleOffer.Tier>(rawTiers.size());
+        for (TierRequestDTO tier : rawTiers) {
+            require(tier != null, WholesaleErrorCode.INVALID_TIERS);
+            mapped.add(new WholesaleOffer.Tier(tier.threshold(), tier.unitPriceCents()));
+        }
+        return mapped;
+    }
+
+    private List<ClearanceLot.AssetLine> mapAssetLines(List<AssetLineRequestDTO> rawAssets) {
+        require(rawAssets != null && !rawAssets.isEmpty() && rawAssets.size() <= 100,
+                CatalogErrorCode.INVALID_ASSET_LINES);
+        var mapped = new ArrayList<ClearanceLot.AssetLine>(rawAssets.size());
+        for (AssetLineRequestDTO asset : rawAssets) {
+            require(asset != null, CatalogErrorCode.INVALID_ASSET_LINES);
+            mapped.add(new ClearanceLot.AssetLine(asset.assetRef(), asset.name(), asset.quantity(), asset.unit()));
+        }
+        return mapped;
+    }
+
+    private Disclosure buildDisclosure(
+            ReadRepository tx, Actor actor, String merchantId, DisclosureRequestDTO raw) {
+        require(raw != null, CatalogErrorCode.INVALID_CONDITION);
+        List<String> images = validateImageIds(tx, actor, merchantId, raw.images());
+        try {
+            return new Disclosure(
+                    raw.condition(),
+                    raw.defects(),
+                    raw.manufactureYear(),
+                    raw.publicLocation(),
+                    images,
+                    raw.handoverTerms(),
+                    raw.afterSalesTerms(),
+                    raw.policyVersion(),
+                    raw.ownershipDeclaration());
+        } catch (NullPointerException ex) {
+            throw new BusinessException(CatalogErrorCode.INVALID_CONDITION);
+        }
+    }
+
+    private Set<DeliveryMethod> mapDeliveryMethods(Set<com.yifulu.market.api.dto.common.DeliveryMethod> rawMethods) {
+        require(rawMethods != null && !rawMethods.isEmpty(), CommonErrorCode.INVALID_DELIVERY);
+        var mapped = new LinkedHashSet<DeliveryMethod>(rawMethods.size());
+        for (com.yifulu.market.api.dto.common.DeliveryMethod method : rawMethods) {
+            require(method != null, CommonErrorCode.INVALID_DELIVERY);
+            mapped.add(DeliveryMethod.valueOf(method.name()));
+        }
+        return mapped;
+    }
+
+    private List<String> validateImageIds(ReadRepository tx, Actor actor, String merchantId, List<String> rawImages) {
+        require(rawImages != null && !rawImages.isEmpty() && rawImages.size() <= 12,
+                SharedDomainErrorCode.IMAGES_REQUIRED);
+        var cleaned = new ArrayList<String>(rawImages.size());
+        for (String img : rawImages) {
+            cleaned.add(Checks.text(img, "IMAGE_ID", 100));
+        }
+        runtime.validation().productImages(tx, actor, merchantId, cleaned);
+        return cleaned;
+    }
+
+    private static Map<String, String> sanitizeSpecs(Map<String, String> rawSpecs) {
+        if (rawSpecs == null || rawSpecs.isEmpty()) {
+            return Map.of();
+        }
+        require(rawSpecs.size() <= 10, WholesaleErrorCode.TOO_MANY_SPECS);
+        var normalized = new TreeMap<String, String>();
+        rawSpecs.forEach((k, v) -> normalized.put(
+                Checks.text(k, "SPEC_NAME", 40),
+                Checks.text(v, "SPEC_VALUE", 80)));
+        return Collections.unmodifiableMap(normalized);
+    }
+
+    private static Set<String> loadExistingNormalizedSkus(ReadRepository tx, String merchantId) {
+        var existing = new HashSet<String>();
+        String cursor = null;
+        while (true) {
+            List<WholesaleOffer> page = tx.query(
+                    WholesaleOffer.class,
+                    new Repository.Query(null, merchantId, null, cursor, EXISTING_SCAN_PAGE_SIZE));
+            for (WholesaleOffer offer : page) {
+                existing.add(normalizeCode(offer.skuCode()));
+            }
+            if (page.size() < EXISTING_SCAN_PAGE_SIZE) {
+                break;
+            }
+            String nextCursor = page.get(page.size() - 1).id();
+            if (nextCursor.equals(cursor)) {
+                break;
+            }
+            cursor = nextCursor;
+        }
+        return existing;
+    }
+
+    private static Set<String> loadExistingNormalizedAssetRefs(ReadRepository tx, String merchantId) {
+        var existing = new HashSet<String>();
+        String cursor = null;
+        while (true) {
+            List<ClearanceLot> page = tx.query(
+                    ClearanceLot.class,
+                    new Repository.Query(null, merchantId, null, cursor, EXISTING_SCAN_PAGE_SIZE));
+            for (ClearanceLot lot : page) {
+                for (ClearanceLot.AssetLine asset : lot.assets()) {
+                    existing.add(normalizeCode(asset.assetRef()));
+                }
+            }
+            if (page.size() < EXISTING_SCAN_PAGE_SIZE) {
+                break;
+            }
+            String nextCursor = page.get(page.size() - 1).id();
+            if (nextCursor.equals(cursor)) {
+                break;
+            }
+            cursor = nextCursor;
+        }
+        return existing;
+    }
+
+    private static String firstAssetRef(ClearanceImportRowDTO row) {
+        if (row == null || row.assets() == null || row.assets().isEmpty() || row.assets().get(0) == null) {
+            return "";
+        }
+        return safeTrim(row.assets().get(0).assetRef());
+    }
+
+    private static String normalizeCode(String raw) {
+        return raw == null ? "" : raw.strip().toUpperCase(Locale.ROOT);
+    }
+
+    private static String safeTrim(String raw) {
+        return raw == null ? "" : raw.strip();
+    }
+
+    private static String describeError(String code) {
+        if (code == null || code.isBlank()) {
+            return "字段校验失败";
+        }
+        return switch (code) {
+            case "DUPLICATE_SKU" -> "店内 SKU 编码已存在或批次内重复";
+            case "DUPLICATE_ASSET" -> "店内清仓资产编号已存在或批次内重复";
+            case "CATEGORY_NOT_APPROVED", "CATEGORY_NOT_ENABLED", "INVALID_CATEGORY_CODE" -> "类目未开通或不在商家经营白名单内";
+            case "IMAGES_REQUIRED", "EVIDENCE_NOT_FOUND", "INVALID_EVIDENCE_PURPOSE", "EVIDENCE_NOT_OWNED" ->
+                "商品图片凭证缺失、无权使用或非 PRODUCT 类型";
+            case "FIRST_TIER_MUST_START_AT_ONE", "TIERS_NOT_STRICTLY_INCREASING", "TIER_PRICE_INCREASE",
+                    "INVALID_TIERS" ->
+                "阶梯价格配置不合法（首档须从 1 开始，数量递增且单价不升）";
+            case "LISTING_EXPIRED" -> "清仓截止有效期必须晚于当前时间";
+            case "PIECE_REQUIRES_HOMOGENEOUS_ASSET" -> "按件清仓模式仅允许包含 1 条同质资产明细";
+            default -> "校验未通过（" + code + "）";
+        };
+    }
+}

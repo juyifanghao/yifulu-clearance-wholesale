@@ -54,11 +54,14 @@
     </view>
 
     <view class="price-panel">
-      <view class="row-inline">
-        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneText}}</text>
-        <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
-        <text wx:if="{{item.negotiable}}" class="tag tag-red">可议价</text>
-        <text wx:if="{{mixedText}}" class="tag tag-orange">{{mixedText}}</text>
+      <view class="row-between">
+        <view class="row-inline">
+          <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneText}}</text>
+          <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
+          <text wx:if="{{item.negotiable}}" class="tag tag-red">可议价</text>
+          <text wx:if="{{mixedText}}" class="tag tag-orange">{{mixedText}}</text>
+        </view>
+        <button class="btn btn-sm btn-ghost detail-share-btn" open-type="share">分享</button>
       </view>
       <view class="card-title" style="font-size:32rpx;margin-top:8rpx;line-height:1.4">{{item.title}}</view>
 

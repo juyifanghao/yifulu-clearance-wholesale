@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { PlusOutlined, ReloadOutlined, UploadOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
@@ -40,6 +40,7 @@ import {
 } from "../../queries/merchantQueries";
 import type { Product, ToastMessage } from "../../types";
 import { formatCategory } from "../../utils/format";
+import { BulkListingImportDrawer } from "./BulkListingImportDrawer";
 import { ClearanceCreateDrawer } from "./clearance/ClearanceCreateDrawer";
 import { ClearanceReviseDrawer } from "./clearance/ClearanceReviseDrawer";
 import {
@@ -113,10 +114,12 @@ export function ClearanceLotsPage({
   const [drawer, setDrawer] = useState<ClearanceDrawerState>(
     CLOSED_CLEARANCE_DRAWER,
   );
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [lotNowMs, setLotNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     setDrawer(CLOSED_CLEARANCE_DRAWER);
+    setBulkImportOpen(false);
   }, [effectiveMerchantId]);
 
   const lotsQuery = useMerchantClearanceLotsQuery(
@@ -564,6 +567,20 @@ export function ClearanceLotsPage({
             刷新
           </Button>
           <Button
+            icon={<UploadOutlined />}
+            disabled={!canCreate || !isMerchantActive}
+            title={
+              !canCreate
+                ? "当前岗位无批量导入清仓批次权限"
+                : !isMerchantActive
+                  ? "店铺激活后即可批量导入清仓资产"
+                  : undefined
+            }
+            onClick={() => setBulkImportOpen(true)}
+          >
+            批量导入清仓
+          </Button>
+          <Button
             type="primary"
             icon={<PlusOutlined />}
             disabled={!canCreate || !isMerchantActive}
@@ -859,6 +876,24 @@ export function ClearanceLotsPage({
           }}
         />
       )}
+
+      <BulkListingImportDrawer
+        open={bulkImportOpen}
+        merchantId={effectiveMerchantId}
+        initialScene="CLEARANCE"
+        defaultCategory={approvedCategories[0] || "GENERAL"}
+        canImport={canCreate && isMerchantActive}
+        onClose={() => setBulkImportOpen(false)}
+        onImported={async (res) => {
+          setBulkImportOpen(false);
+          handleReload();
+          await onRefreshProducts?.();
+          onNotify(
+            `已批量导入 ${res.createdCount} 个清仓批次并提交平台审核`,
+            "success",
+          );
+        }}
+      />
     </div>
   );
 }

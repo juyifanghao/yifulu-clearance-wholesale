@@ -4,6 +4,7 @@ import {
   AppstoreOutlined,
   PlusOutlined,
   ReloadOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -48,6 +49,7 @@ import {
 } from "../../queries/merchantQueries";
 import type { Product, ProductStatus, ToastMessage } from "../../types";
 import { formatCategory } from "../../utils/format";
+import { BulkListingImportDrawer } from "./BulkListingImportDrawer";
 import { MixedBatchPolicyDrawer } from "./offers/MixedBatchPolicyDrawer";
 import { QuoteEditor } from "./offers/QuoteEditor";
 import { StockAdjustDrawer } from "./offers/StockAdjustDrawer";
@@ -133,6 +135,7 @@ export function OffersPage({
   const [overlay, setOverlay] = useState<OffersOverlayState>(
     CLOSED_OFFERS_OVERLAY,
   );
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
 
   const effectiveMerchantId =
     merchantId || propProducts[0]?.merchantId || "m-001";
@@ -149,6 +152,7 @@ export function OffersPage({
   useEffect(() => {
     setSelectedRowKeys([]);
     setOverlay(CLOSED_OFFERS_OVERLAY);
+    setBulkImportOpen(false);
     setFilters((prev) => ({ ...prev, page: 1 }));
   }, [effectiveMerchantId]);
 
@@ -889,6 +893,20 @@ export function OffersPage({
             {mixedPolicies.length > 0 ? ` (${mixedPolicies.length})` : ""}
           </Button>
           <Button
+            icon={<UploadOutlined />}
+            disabled={!canCreateEffective}
+            title={
+              !canCreate
+                ? "当前岗位无批量导入批发商品权限"
+                : !isMerchantActive
+                  ? "店铺审核通过并处于营业状态后即可批量导入商品"
+                  : undefined
+            }
+            onClick={() => setBulkImportOpen(true)}
+          >
+            批量导入
+          </Button>
+          <Button
             type="primary"
             icon={<PlusOutlined />}
             disabled={!canCreateEffective}
@@ -1281,6 +1299,25 @@ export function OffersPage({
           onNotify={onNotify}
         />
       )}
+
+      <BulkListingImportDrawer
+        open={bulkImportOpen}
+        merchantId={effectiveMerchantId}
+        initialScene="WHOLESALE"
+        defaultCategory={approvedCategories[0] || "GENERAL"}
+        canImport={canCreateEffective}
+        onClose={() => setBulkImportOpen(false)}
+        onImported={async (res) => {
+          setBulkImportOpen(false);
+          setFilters((prev) => ({ ...prev, tab: "all", page: 1 }));
+          await handleRefresh();
+          await onRefreshProducts?.();
+          onNotify(
+            `已批量导入 ${res.createdCount} 款批发商品并提交平台审核`,
+            "success",
+          );
+        }}
+      />
     </div>
   );
 }

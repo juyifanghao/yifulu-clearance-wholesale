@@ -29,6 +29,7 @@ const ALL = Object.freeze([
   "invoice.profileSave",
   "invoice.reject",
   "invoice.request",
+  "listing.batchImport",
   "listing.resubmit",
   "listing.review",
   "listing.suspend",

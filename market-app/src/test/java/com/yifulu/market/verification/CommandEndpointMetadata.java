@@ -13,6 +13,8 @@ import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.AuthController;
+import com.yifulu.market.trigger.http.BulkCatalogImportController;
+import com.yifulu.market.trigger.http.BuyerFrequentItemsController;
 import com.yifulu.market.trigger.http.CommandEndpoint;
 import com.yifulu.market.trigger.http.CommerceCommandController;
 import com.yifulu.market.trigger.http.FulfillmentCommandController;
@@ -43,6 +45,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 public final class CommandEndpointMetadata {
     public static final List<Class<?>> COMMAND_CONTROLLERS = List.of(
             AfterSalesCommandController.class,
+            BulkCatalogImportController.class,
             CommerceCommandController.class,
             FulfillmentCommandController.class,
             GovernanceCommandController.class,
@@ -54,6 +57,7 @@ public final class CommandEndpointMetadata {
 
     public static final List<Class<?>> DEDICATED_CONTROLLERS = List.of(
             AuthController.class,
+            BuyerFrequentItemsController.class,
             PublicCatalogController.class,
             QueryResourceController.class,
             WechatLogisticsController.class,

@@ -25,6 +25,7 @@ import type {
   CommandName,
   CommandPayloads,
   CommandResultMap,
+  FrequentPurchaseListResponseDTO,
   KnownApiPath,
   ResolveApiPathResponse,
 } from "../generated/contracts";
@@ -218,6 +219,21 @@ export const buyerClient = {
 
   loadCart(signal?: AbortSignal): Promise<CartView> {
     return buyerRequest<CartView>("/api/cart", { signal });
+  },
+
+  loadFrequentItems(params?: {
+    scene?: string;
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<FrequentPurchaseListResponseDTO> {
+    const qs = new URLSearchParams();
+    if (params?.scene) qs.set("scene", params.scene);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const queryStr = qs.toString();
+    return buyerRequest<FrequentPurchaseListResponseDTO>(
+      `/api/frequent-items${queryStr ? `?${queryStr}` : ""}`,
+      { signal: params?.signal },
+    );
   },
 
   loadBuyerPage<T>(

@@ -30,6 +30,8 @@ import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.verification.CommandEndpointMetadata;
 import com.yifulu.market.trigger.http.AuthController;
+import com.yifulu.market.trigger.http.BulkCatalogImportController;
+import com.yifulu.market.trigger.http.BuyerFrequentItemsController;
 import com.yifulu.market.trigger.http.CommandEndpoint;
 import com.yifulu.market.trigger.http.CommerceCommandController;
 import com.yifulu.market.trigger.http.FulfillmentCommandController;
@@ -97,6 +99,7 @@ class MarketSpringMvcControllersTest {
             "/api/me",
             "/api/dashboard",
             "/api/cart",
+            "/api/frequent-items",
             "/api/command-receipts",
             "/api/query",
             "/api/reports/supplier-reconciliation",
@@ -124,6 +127,7 @@ class MarketSpringMvcControllersTest {
 
     private static final Set<Class<?>> EXPECTED_14_CONTROLLERS = Set.of(
             AuthController.class,
+            BuyerFrequentItemsController.class,
             PublicCatalogController.class,
             QueryResourceController.class,
             WechatLogisticsController.class,
@@ -131,6 +135,7 @@ class MarketSpringMvcControllersTest {
             MerchantCommandController.class,
             SupplierCommandController.class,
             ListingCommandController.class,
+            BulkCatalogImportController.class,
             CommerceCommandController.class,
             PaymentCommandController.class,
             FulfillmentCommandController.class,
@@ -239,27 +244,27 @@ class MarketSpringMvcControllersTest {
                         "Command endpoint must be registered in CommandId: " + spec.name()))
                 .map(spec -> "/api/commands/" + spec.name())
                 .collect(Collectors.toSet());
-        assertEquals(76, expectedCommandPatterns.size(),
-                "Native command controllers must contain exactly 76 commands");
-        assertEquals(38, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 38");
+        assertEquals(77, expectedCommandPatterns.size(),
+                "Native command controllers must contain exactly 77 commands");
+        assertEquals(39, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 39");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
-        Set<String> expectedAll114 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
-        expectedAll114.addAll(expectedCommandPatterns);
-        assertEquals(114, expectedAll114.size(), "Total expected explicit /api/* endpoints must be 114");
-        assertEquals(expectedAll114, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 114 explicit endpoints");
+        Set<String> expectedAll116 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
+        expectedAll116.addAll(expectedCommandPatterns);
+        assertEquals(116, expectedAll116.size(), "Total expected explicit /api/* endpoints must be 116");
+        assertEquals(expectedAll116, allApiPatterns,
+                "Registered Spring MVC /api/* patterns must exactly match the 116 explicit endpoints");
 
-        // 3. 验证 14 个领域控制器全部注册且全部 80 条写命令端点标注 @CommandEndpoint
+        // 3. 验证 16 个领域控制器全部注册且全部 80 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()
                 .filter(e -> e.getKey().getPatternValues().stream()
                         .anyMatch(p -> p.equals("/api") || p.startsWith("/api/")))
                 .map(e -> e.getValue().getBeanType())
                 .collect(Collectors.toSet());
         assertEquals(EXPECTED_14_CONTROLLERS, apiControllerClasses,
-                "Exactly the 14 native domain @RestController classes must own /api/* routes");
+                "Exactly the 16 native domain @RestController classes must own /api/* routes");
 
         Set<String> commandAnnotatedPatterns = new LinkedHashSet<>();
         for (var entry : mappings.entrySet()) {
@@ -275,8 +280,8 @@ class MarketSpringMvcControllersTest {
                 }
             }
         }
-        assertEquals(79, commandAnnotatedPatterns.size(),
-                "All 79 command write endpoints (76 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
+        assertEquals(80, commandAnnotatedPatterns.size(),
+                "All 80 command write endpoints (77 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
     }
 
     @Test

@@ -1,6 +1,26 @@
 const ui = require("../../utils/ui");
 const { api, run, form } = ui;
 
+function decorateFrequentItem(raw) {
+  const item = raw && typeof raw === "object" ? raw : {};
+  const minOrderQty = Math.max(1, Number(item.minOrderQty || 1));
+  const unit = String(item.unit || "件").trim() || "件";
+  const imageSrc =
+    item.listingId && item.image ? ui.mediaUrl(item.listingId, item.image) : "";
+  return Object.assign({}, item, {
+    minOrderQty,
+    unit,
+    imageSrc,
+    sceneLabel: item.scene === "CLEARANCE" ? "企业清仓" : "源头批发",
+    currentPriceText: ui.money(item.currentPriceCents),
+    lastUnitPriceText: ui.money(item.lastUnitPriceCents),
+    lastPurchasedText: item.lastPurchasedAt
+      ? ui.timeText(item.lastPurchasedAt)
+      : "",
+    canQuickCart: Boolean(item.purchasable) && item.scene === "WHOLESALE",
+  });
+}
+
 Page({
   data: {
     busy: false,
@@ -9,6 +29,12 @@ Page({
     authState: "",
     current: null,
     accountText: "",
+    frequentScene: "",
+    frequentItems: [],
+    frequentLoading: false,
+    frequentLoaded: false,
+    frequentError: "",
+    purchasableWholesaleCount: 0,
     confirmingDelete: false,
     confirmation: "",
     deletedNotice: "",
@@ -18,6 +44,110 @@ Page({
     this.setData({
       current: s,
       accountText: s && s.userId ? ui.accountLabel(s.userId) : "",
+    });
+    if (s && s.token) {
+      this.loadFrequentItems();
+    } else {
+      this.setData({
+        frequentItems: [],
+        frequentLoaded: false,
+        frequentError: "",
+        purchasableWholesaleCount: 0,
+      });
+    }
+  },
+  loadFrequentItems() {
+    const s = api.session();
+    if (!s || !s.token) {
+      this.setData({
+        frequentItems: [],
+        frequentLoading: false,
+        frequentLoaded: true,
+        frequentError: "",
+        purchasableWholesaleCount: 0,
+      });
+      return Promise.resolve();
+    }
+    this.setData({ frequentLoading: true, frequentError: "" });
+    const qs = ui.query({
+      scene: this.data.frequentScene || "",
+      limit: 20,
+    });
+    return api
+      .request("/api/frequent-items" + (qs ? "?" + qs : ""))
+      .then((res) => {
+        const rawList = res && Array.isArray(res.items) ? res.items : [];
+        const items = rawList.map(decorateFrequentItem);
+        const purchasableWholesaleCount = items.filter(
+          (i) => i.canQuickCart,
+        ).length;
+        this.setData({
+          frequentItems: items,
+          frequentLoading: false,
+          frequentLoaded: true,
+          frequentError: "",
+          purchasableWholesaleCount,
+        });
+      })
+      .catch((err) => {
+        this.setData({
+          frequentLoading: false,
+          frequentLoaded: true,
+          frequentError:
+            (err && err.message) || "常购清单加载失败，请点击刷新重试",
+        });
+      });
+  },
+  pickFrequentScene(e) {
+    const nextScene =
+      (e && e.currentTarget && e.currentTarget.dataset.scene) || "";
+    if (nextScene === this.data.frequentScene) {
+      return Promise.resolve();
+    }
+    this.setData({ frequentScene: nextScene });
+    return this.loadFrequentItems();
+  },
+  openFrequentDetail(e) {
+    const listingId =
+      (e && e.currentTarget && e.currentTarget.dataset.listingId) || "";
+    if (!listingId) return;
+    ui.go("/pages/detail/index?id=" + encodeURIComponent(listingId));
+  },
+  quickAddFrequent(e) {
+    const listingId =
+      (e && e.currentTarget && e.currentTarget.dataset.listingId) || "";
+    const qty = Math.max(
+      1,
+      Number((e && e.currentTarget && e.currentTarget.dataset.qty) || 1),
+    );
+    if (!listingId) return Promise.resolve();
+    return run(this, async () => {
+      await api.command("cart.change", { listingId, delta: qty });
+      await ui.refreshCartBadge();
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "已按起批量加入进货车", icon: "success" });
+      }
+    });
+  },
+  quickAddAllFrequent() {
+    const candidates = (this.data.frequentItems || []).filter(
+      (i) => i.canQuickCart && i.listingId,
+    );
+    if (!candidates.length) return Promise.resolve();
+    return run(this, async () => {
+      await api.command("cart.batchChange", {
+        items: candidates.map((item) => ({
+          listingId: item.listingId,
+          delta: item.minOrderQty,
+        })),
+      });
+      await ui.refreshCartBadge();
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: `已将 ${candidates.length} 款常购货源加入进货车`,
+          icon: "success",
+        });
+      }
     });
   },
   input(e) {
@@ -48,6 +178,10 @@ Page({
         this.setData({
           current: null,
           accountText: "",
+          frequentItems: [],
+          frequentLoaded: false,
+          frequentError: "",
+          purchasableWholesaleCount: 0,
           confirmingDelete: false,
           confirmation: "",
         });
@@ -107,6 +241,10 @@ Page({
       this.setData({
         current: null,
         accountText: "",
+        frequentItems: [],
+        frequentLoaded: false,
+        frequentError: "",
+        purchasableWholesaleCount: 0,
         confirmingDelete: false,
         confirmation: "",
         deletedNotice: "账号已注销，个人登录凭证、微信绑定与进货车已清除",
