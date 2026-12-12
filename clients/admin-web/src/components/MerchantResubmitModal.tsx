@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Modal, Skeleton } from "antd";
 import { ConsoleThemeProvider } from "./theme/ConsoleThemeProvider";
 import type { LiveUser, ToastMessage } from "../types";
@@ -25,13 +25,25 @@ export function MerchantResubmitModal({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const active = Boolean(open && merchantId);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!active) {
+      setSubmitting(false);
+    }
+  }, [active]);
 
   return (
     <ConsoleThemeProvider surface="merchant">
       <Modal
         open={active}
         title="修改并重新提交开店申请"
-        onCancel={onClose}
+        closable={!submitting}
+        mask={{ closable: !submitting }}
+        keyboard={!submitting}
+        onCancel={() => {
+          if (!submitting) onClose();
+        }}
         footer={null}
         destroyOnHidden
       >
@@ -41,6 +53,7 @@ export function MerchantResubmitModal({
             initialMerchantName={merchantName}
             onApplied={onApplied}
             onNotify={onNotify}
+            onSubmittingChange={setSubmitting}
           />
         </Suspense>
       </Modal>

@@ -89,7 +89,7 @@ test("owners and authenticated accounts stay within their scope", () => {
 });
 
 test("resource reads distinguish section visibility, role, owner and explicit grants", () => {
-  const dashboardOnly = resolve("platform", { liveUser: { ...user, platformRoles: [], permissions: [] } });
+  const dashboardOnly = resolve("platform", { liveUser: { ...user, platformRoles: ["VIEWER"], permissions: [] } });
   assert.equal(canSeeSection("platform", "dashboard", dashboardOnly), true);
   for (const [access, allowed] of [
     [dashboardOnly, []],
@@ -106,6 +106,34 @@ test("resource reads distinguish section visibility, role, owner and explicit gr
   ]) {
     for (const key of resources) assert.equal(canReadWorkspaceResource(access, key), allowed.includes(key), key);
   }
+});
+
+test("non-platform users cannot resolve platform access or view platform dashboard/settings (#559)", () => {
+  const nonPlatformResolved = resolve("platform", {
+    liveUser: { ...user, platformRoles: [], permissions: [] },
+  });
+  assert.equal(nonPlatformResolved, ANONYMOUS_ACCESS);
+  assert.equal(canSeeSection("platform", "dashboard", nonPlatformResolved), false);
+  assert.equal(canSeeSection("platform", "settings", nonPlatformResolved), false);
+
+  const syntheticEmptyPlatform = {
+    kind: "authenticated",
+    scope: "platform",
+    userId: user.id,
+    platformRoles: [],
+    permissions: [],
+    memberMerchantIds: [member.id],
+  };
+  assert.equal(canSeeSection("platform", "dashboard", syntheticEmptyPlatform), false);
+  assert.equal(canSeeSection("platform", "settings", syntheticEmptyPlatform), false);
+
+  const permissionOnlyPlatform = resolve("platform", {
+    liveUser: { ...user, platformRoles: [], permissions: ["platform.payment.verify"] },
+  });
+  assert.equal(permissionOnlyPlatform.kind, "authenticated");
+  assert.equal(canSeeSection("platform", "dashboard", permissionOnlyPlatform), true);
+  assert.equal(canSeeSection("platform", "settings", permissionOnlyPlatform), true);
+  assert.equal(canSeeSection("platform", "finance", permissionOnlyPlatform), true);
 });
 
 test("only finance grants expose the platform finance section", () => {

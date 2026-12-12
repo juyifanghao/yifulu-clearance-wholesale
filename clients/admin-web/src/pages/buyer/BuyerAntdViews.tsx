@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CopyOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Modal, Space } from "antd";
 import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvider";
@@ -24,12 +24,23 @@ export function StorefrontAuthModalView({
   onClose: () => void;
   onLoggedIn: (user: LiveUser, registered?: boolean) => void;
 }) {
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) setSubmitting(false);
+  }, [open]);
+
   return (
     <ConsoleThemeProvider surface="merchant">
       <Modal
         open={open}
         title="会员登录与注册"
-        onCancel={onClose}
+        closable={!submitting}
+        mask={{ closable: !submitting }}
+        keyboard={!submitting}
+        onCancel={() => {
+          if (!submitting) onClose();
+        }}
         footer={null}
         width={440}
         destroyOnHidden
@@ -40,6 +51,7 @@ export function StorefrontAuthModalView({
             initialMode={initialMode}
             headingContext="storefront"
             onLoggedIn={onLoggedIn}
+            onSubmittingChange={setSubmitting}
           />
         </div>
       </Modal>
@@ -60,7 +72,12 @@ export function StorefrontOpenShopModalView({
   onApplied: (updatedUser: LiveUser) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [submitting, setSubmitting] = useState(false);
   const rejectedMerchant = resolveMerchantEntry(user).ownerRejectedMerchant;
+
+  useEffect(() => {
+    if (!open) setSubmitting(false);
+  }, [open]);
 
   return (
     <ConsoleThemeProvider surface="merchant">
@@ -71,7 +88,12 @@ export function StorefrontOpenShopModalView({
             ? "修改并重新提交开店申请"
             : "源头工厂 / 批发商家免费入驻"
         }
-        onCancel={onClose}
+        closable={!submitting}
+        mask={{ closable: !submitting }}
+        keyboard={!submitting}
+        onCancel={() => {
+          if (!submitting) onClose();
+        }}
         footer={null}
         width={520}
         destroyOnHidden
@@ -82,6 +104,7 @@ export function StorefrontOpenShopModalView({
             initialMerchantName={rejectedMerchant?.name}
             onApplied={onApplied}
             onNotify={onNotify}
+            onSubmittingChange={setSubmitting}
           />
         </div>
       </Modal>

@@ -166,25 +166,49 @@ export function StorefrontOpenShopModal({
       title={title}
       closeLabel="关闭开店申请窗口"
       maxWidthClass="max-w-lg"
+      disableDismiss={submitOnboardingMutation.isPending}
     >
       <form
         className="space-y-4 overflow-y-auto p-5"
         onSubmit={(e) => void handleSubmit(e)}
       >
-        {isResubmit && (
-          <div className={SF_ALERT_NOTICE} role="status">
-            <strong className="block font-semibold text-ink-storefront">
-              上次入驻申请未通过审核，请核对修改后重新提交
-            </strong>
-            <span className="mt-0.5 block text-caption text-ink-secondary">
-              {qualificationQuery.isPending
-                ? "正在同步审核意见…"
-                : rejectionReason
-                  ? `审核意见：${rejectionReason}`
-                  : "请补充或更换清晰的营业执照资质并确认经营类目。"}
-            </span>
-          </div>
-        )}
+        {isResubmit &&
+          (qualificationQuery.isError ? (
+            <div className={`${SF_ALERT_ERROR} space-y-2`} role="alert">
+              <div>
+                <strong className="block font-semibold">
+                  原入驻资质与审核意见加载失败，暂时无法沿用原营业执照，请点击重试或重新上传营业执照。
+                </strong>
+                <span className="mt-0.5 block text-caption opacity-90">
+                  {translateStorefrontError(
+                    qualificationQuery.error,
+                    "服务暂时不可用，请稍后重试",
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={qualificationQuery.isFetching}
+                onClick={() => void qualificationQuery.refetch()}
+                className="inline-flex h-7 items-center rounded-md border border-red-300 bg-white px-2.5 text-caption font-semibold text-status-danger transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {qualificationQuery.isFetching ? "正在重试…" : "重试加载"}
+              </button>
+            </div>
+          ) : (
+            <div className={SF_ALERT_NOTICE} role="status">
+              <strong className="block font-semibold text-ink-storefront">
+                上次入驻申请未通过审核，请核对修改后重新提交
+              </strong>
+              <span className="mt-0.5 block text-caption text-ink-secondary">
+                {qualificationQuery.isPending
+                  ? "正在同步审核意见…"
+                  : rejectionReason
+                    ? `审核意见：${rejectionReason}`
+                    : "请补充或更换清晰的营业执照资质并确认经营类目。"}
+              </span>
+            </div>
+          ))}
 
         <label className="block space-y-1">
           <span className="text-dense font-medium text-ink-secondary">
@@ -193,7 +217,7 @@ export function StorefrontOpenShopModal({
           <input
             type="text"
             maxLength={120}
-            disabled={isResubmit}
+            disabled={isResubmit || submitOnboardingMutation.isPending}
             aria-label="企业或个体名称"
             value={legalName}
             onChange={(e) => {
@@ -221,8 +245,9 @@ export function StorefrontOpenShopModal({
                 <button
                   key={cat.code}
                   type="button"
+                  disabled={submitOnboardingMutation.isPending}
                   aria-pressed={active}
-                  className={`rounded-lg border px-3 py-1.5 text-dense font-medium transition-colors ${
+                  className={`rounded-lg border px-3 py-1.5 text-dense font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                     active
                       ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
                       : "border-line-strong bg-surface text-ink-secondary hover:border-brand-storefront"
@@ -238,9 +263,13 @@ export function StorefrontOpenShopModal({
 
         <div className="space-y-1.5">
           <span className="block text-dense font-medium text-ink-secondary">
-            {isResubmit
-              ? "营业执照照片（选填，不上传沿用原件）"
-              : "营业执照照片 *"}
+            {!isResubmit
+              ? "营业执照照片 *"
+              : qualificationQuery.isError
+                ? "营业执照照片（原件读取失败，请重试加载或重新上传）"
+                : qualificationQuery.isPending || existingQualificationRef
+                  ? "营业执照照片（选填，不上传沿用原件）"
+                  : "营业执照照片 *"}
           </span>
           <SingleImageUploadCard
             file={qualificationFile}
@@ -250,11 +279,14 @@ export function StorefrontOpenShopModal({
                 : "点击或拖拽上传营业执照照片"
             }
             hint={
-              isResubmit && existingQualificationRef
-                ? "支持 JPG / PNG / WebP（不超过 2MB），不上传将沿用原照片"
-                : "支持 JPG / PNG / WebP，单个文件不超过 2MB"
+              isResubmit && qualificationQuery.isError
+                ? "原营业执照读取失败，请先点击上方“重试加载”，或直接上传新的营业执照照片（JPG / PNG / WebP，不超过 2MB）"
+                : isResubmit && existingQualificationRef
+                  ? "支持 JPG / PNG / WebP（不超过 2MB），不上传将沿用原照片"
+                  : "支持 JPG / PNG / WebP，单个文件不超过 2MB"
             }
             onFileChange={(next) => {
+              if (submitOnboardingMutation.isPending) return;
               setQualificationFile(next);
               setError("");
             }}

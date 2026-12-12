@@ -59,7 +59,7 @@ function isCyclicStepOne(value: string, baseCode: number, mod: number): boolean 
 }
 
 export function isWeakPassword(raw: string): boolean {
-  if (!raw || new Set(raw).size <= 1) return true;
+  if (!raw || !raw.trim() || new Set(raw).size <= 1) return true;
   let asciiAsc = true;
   let asciiDesc = true;
   for (let i = 1; i < raw.length; i += 1) {
@@ -85,12 +85,14 @@ export function AuthFormCore({
   allowRegister = true,
   onLoggedIn,
   onGoStorefront,
+  onSubmittingChange,
 }: {
   initialMode?: "login" | "register";
   headingContext?: "storefront" | "workspace";
   allowRegister?: boolean;
   onLoggedIn: (user: LiveUser, registered?: boolean) => void;
   onGoStorefront?: () => void;
+  onSubmittingChange?: (submitting: boolean) => void;
 }) {
   const [form] = Form.useForm<AuthAntdFormValues>();
   const [mode, setMode] = useState<"login" | "register">(initialMode);
@@ -103,6 +105,14 @@ export function AuthFormCore({
 
   const busy = submitMode === "form";
   const instantBusy = submitMode === "instant";
+  const submitting = busy || instantBusy;
+
+  useEffect(() => {
+    onSubmittingChange?.(submitting);
+    return () => {
+      onSubmittingChange?.(false);
+    };
+  }, [onSubmittingChange, submitting]);
 
   const storefrontDisabledOnWorkspace =
     headingContext === "workspace" && !onGoStorefront;
@@ -130,6 +140,7 @@ export function AuthFormCore({
   const watchedLogin = Form.useWatch("login", form) ?? "";
 
   const switchMode = (next: "login" | "register") => {
+    if (submitting) return;
     if (next === "register" && !registrationAllowed) return;
     setMode(next);
     setError("");
@@ -183,6 +194,10 @@ export function AuthFormCore({
         setError(
           "账号名请使用 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头）",
         );
+        return;
+      }
+      if (!password.trim()) {
+        setError("密码不能全为空白字符");
         return;
       }
       if (password.length < 12) {
@@ -265,6 +280,7 @@ export function AuthFormCore({
         {registrationAllowed ? (
           <Segmented<"login" | "register">
             block
+            disabled={submitting}
             value={effectiveMode}
             aria-label="登录与注册切换"
             options={[

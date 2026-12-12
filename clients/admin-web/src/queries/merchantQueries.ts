@@ -1144,7 +1144,7 @@ export async function fetchMerchantQualification(
     ) {
       return null;
     }
-    return null;
+    throw cause;
   }
 }
 

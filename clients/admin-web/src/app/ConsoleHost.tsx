@@ -1,7 +1,10 @@
-import { Suspense, lazy, useMemo } from "react";
+import { Suspense, lazy, useEffect, useMemo } from "react";
 import { Route, Routes } from "react-router-dom";
 import { Toasts } from "../components/ui";
-import { resolveAccessContext } from "../domain/accessControl";
+import {
+  backofficeWorkspacesForUser,
+  resolveAccessContext,
+} from "../domain/accessControl";
 import type {
   LiveUser,
   MarketScene,
@@ -10,6 +13,7 @@ import type {
   Workspace,
 } from "../types";
 import { AppAuthGate, needsBackofficeOnboarding } from "./AppAuthGate";
+import { resolveBackofficeFallbackWorkspace } from "./AppWorkspaceHelpers";
 import type { AllowedSellerType } from "./useRuntimeHealth";
 import {
   ConsoleThemeProvider,
@@ -90,6 +94,39 @@ export function ConsoleHost({
     [sessionChecking, workspace, liveUser, currentMerchant],
   );
 
+  const allowedBackoffice = useMemo(
+    () => backofficeWorkspacesForUser(liveUser),
+    [liveUser],
+  );
+  const workspaceAuthorized = Boolean(
+    liveUser &&
+      availableWorkspaces.includes(workspace) &&
+      allowedBackoffice.includes(workspace),
+  );
+  const fallbackWorkspace = liveUser
+    ? resolveBackofficeFallbackWorkspace(liveUser)
+    : null;
+
+  useEffect(() => {
+    if (
+      !sessionChecking &&
+      liveUser &&
+      !needsBackofficeOnboarding(liveUser) &&
+      !workspaceAuthorized &&
+      fallbackWorkspace &&
+      fallbackWorkspace !== workspace
+    ) {
+      onWorkspaceChange(fallbackWorkspace);
+    }
+  }, [
+    sessionChecking,
+    liveUser,
+    workspaceAuthorized,
+    fallbackWorkspace,
+    workspace,
+    onWorkspaceChange,
+  ]);
+
   if (sessionChecking) {
     return <WorkspaceLoadingFallback />;
   }
@@ -109,6 +146,10 @@ export function ConsoleHost({
         onNotify={onNotify}
       />
     );
+  }
+
+  if (!workspaceAuthorized) {
+    return <WorkspaceLoadingFallback />;
   }
 
   const workspaceScopeKey = `${liveUser.id}:${workspace}:${
@@ -165,6 +206,7 @@ export function ConsoleHost({
                     workspaceScopeKey={workspaceScopeKey}
                     section={section}
                     access={access}
+                    allowedSellerTypes={allowedSellerTypes}
                     enabledScenes={enabledScenes}
                     liveUser={liveUser}
                     currentMerchant={currentMerchant}

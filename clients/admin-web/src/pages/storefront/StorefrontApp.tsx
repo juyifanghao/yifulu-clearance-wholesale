@@ -363,6 +363,20 @@ export function StorefrontApp({
   }, [nav.route.pageView, redirectGuestToMarket, user]);
 
   const handleOpenShopApply = () => {
+    if (!data.capabilities.externalMerchantEntryEnabled) {
+      if (user) {
+        const entry = resolveMerchantEntry(user);
+        if (entry.hasMerchantCenter) {
+          onSwitchWorkspace("merchant", user);
+          return;
+        }
+      }
+      onNotify(
+        "当前环境仅开放平台自营供货模式，暂未开放外部商家入驻或重提申请",
+        "warning",
+      );
+      return;
+    }
     requireLogin((loggedUser) => {
       const entry = resolveMerchantEntry(loggedUser);
       if (!entry.ownerRejectedMerchant && entry.hasMerchantCenter) {

@@ -65,8 +65,8 @@ function isCyclicStepOne(value: string, baseCode: number, mod: number): boolean 
   return asc || desc;
 }
 
-function isWeakPassword(raw: string): boolean {
-  if (!raw || new Set(raw).size <= 1) return true;
+export function isWeakPassword(raw: string): boolean {
+  if (!raw || !raw.trim() || new Set(raw).size <= 1) return true;
   let asciiAsc = true;
   let asciiDesc = true;
   for (let i = 1; i < raw.length; i += 1) {
@@ -114,6 +114,7 @@ export function StorefrontAuthModal({
     : "login";
   const busy = submitMode === "form";
   const instantBusy = submitMode === "instant";
+  const submitting = busy || instantBusy;
 
   useEffect(() => {
     if (!open) return;
@@ -167,6 +168,10 @@ export function StorefrontAuthModal({
         );
         return;
       }
+      if (!password.trim()) {
+        setError("密码不能全为空白字符");
+        return;
+      }
       if (password.length < 12) {
         setError("密码请至少设置 12 位字符");
         return;
@@ -215,6 +220,7 @@ export function StorefrontAuthModal({
     <StorefrontDialog
       open={open}
       onClose={onClose}
+      disableDismiss={submitting}
       ariaLabel="会员登录与注册"
       title="会员登录与注册"
       closeLabel="关闭登录窗口"
@@ -255,6 +261,7 @@ export function StorefrontAuthModal({
           <Tabs.Root
             value={effectiveMode}
             onValueChange={(val) => {
+              if (submitting) return;
               if (val === "login" || val === "register") {
                 setMode(val);
                 setError("");
@@ -267,6 +274,7 @@ export function StorefrontAuthModal({
             >
               <Tabs.Tab
                 value="login"
+                disabled={submitting}
                 className={`h-8 rounded-lg text-dense font-semibold transition-colors ${
                   effectiveMode === "login"
                     ? "bg-surface text-brand-storefront shadow-xs"
@@ -277,6 +285,7 @@ export function StorefrontAuthModal({
               </Tabs.Tab>
               <Tabs.Tab
                 value="register"
+                disabled={submitting}
                 className={`h-8 rounded-lg text-dense font-semibold transition-colors ${
                   effectiveMode === "register"
                     ? "bg-surface text-brand-storefront shadow-xs"
