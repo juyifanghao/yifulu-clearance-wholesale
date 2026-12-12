@@ -367,4 +367,58 @@ public interface DashboardQueryMapper {
     long countActionablePendingAppointments(
             @Param("merchantId") String merchantId,
             @Param("activeAt") LocalDateTime activeAt);
+
+    /** 买家个人中心看板：按订单状态汇总买家在窗口内的订单数量（覆盖索引 ix_trade_order_owner_state_created）。 */
+    @Select("""
+            SELECT state AS state_key, COUNT(*) AS row_count
+            FROM trade_order FORCE INDEX (ix_trade_order_owner_state_created)
+            WHERE owner_id = #{buyerId}
+              AND state IN (
+                  'PENDING_PAYMENT', 'CLOSING', 'ACTIVE', 'COMPLETED', 'CLOSED', 'CANCELLED', 'PAYMENT_EXCEPTION'
+              )
+              AND created_at BETWEEN #{windowStart} AND #{windowEnd}
+            GROUP BY state
+            """)
+    List<StateCountRow> countOrdersByStateByBuyer(
+            @Param("buyerId") String buyerId,
+            @Param("windowStart") LocalDateTime windowStart,
+            @Param("windowEnd") LocalDateTime windowEnd);
+
+    /** 买家个人中心看板：统计买家待响应/已报价/已确认且仍有效的清仓议价单数（命中 ix_quotation_owner_state 与主键，对齐 countsAsPendingInquiry）。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM quotation q FORCE INDEX (ix_quotation_owner_state)
+            STRAIGHT_JOIN clearance_lot cl
+                    ON cl.id = q.lot_id
+                   AND cl.version = q.lot_version
+                   AND cl.state = 'PUBLISHED'
+                   AND cl.expires_at > #{activeAt}
+            STRAIGHT_JOIN inventory_item inv
+                    ON inv.id = cl.stock_id
+                   AND (inv.on_hand - inv.reserved) >= q.quantity
+            WHERE q.owner_id = #{buyerId}
+              AND q.state IN ('REQUESTED', 'ISSUED', 'ACCEPTED')
+              AND (q.expires_at IS NULL OR q.expires_at > #{activeAt})
+            """)
+    long countBuyerPendingQuotes(
+            @Param("buyerId") String buyerId,
+            @Param("activeAt") LocalDateTime activeAt);
+
+    /** 买家个人中心看板：统计买家状态为 REQUESTED 或 ACCEPTED 的看货预约数（覆盖索引 ix_appointment_owner_state）。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM appointment FORCE INDEX (ix_appointment_owner_state)
+            WHERE owner_id = #{buyerId}
+              AND state IN ('REQUESTED', 'ACCEPTED')
+            """)
+    long countBuyerPendingAppointments(@Param("buyerId") String buyerId);
+
+    /** 买家个人中心看板：统计买家进行中售后工单数（覆盖索引 ix_after_sales_owner_state_created，排除 REFUNDED/CLOSED/WITHDRAWN/REJECTED）。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM after_sales_case FORCE INDEX (ix_after_sales_owner_state_created)
+            WHERE owner_id = #{buyerId}
+              AND state NOT IN ('REFUNDED', 'CLOSED', 'WITHDRAWN', 'REJECTED')
+            """)
+    long countBuyerPendingAfterSales(@Param("buyerId") String buyerId);
 }

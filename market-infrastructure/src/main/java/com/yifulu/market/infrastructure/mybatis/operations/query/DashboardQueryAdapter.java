@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.operations.query;
 
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository.BuyerDashboardSummary;
 import com.yifulu.market.domain.shared.ReadRepository.CatalogDashboardSummary;
 import com.yifulu.market.domain.shared.ReadRepository.DailyPaidTotal;
 import com.yifulu.market.domain.shared.ReadRepository.TradeDashboardSummary;
@@ -163,6 +164,36 @@ public final class DashboardQueryAdapter {
         long count = session.getMapper(DashboardQueryMapper.class)
                 .countActionablePendingAppointments(merchantId, CatalogQueryAdapter.toUtcDateTime(activeAt));
         return Optional.of(count);
+    }
+
+    public Optional<BuyerDashboardSummary> summarizeBuyerDashboard(
+            SqlSession session, String buyerId, Instant windowStart, Instant activeAt) {
+        if (buyerId == null || buyerId.isBlank()) {
+            return Optional.empty();
+        }
+        Objects.requireNonNull(windowStart, "windowStart");
+        Objects.requireNonNull(activeAt, "activeAt");
+        DashboardQueryMapper mapper = session.getMapper(DashboardQueryMapper.class);
+        LocalDateTime startUtc = CatalogQueryAdapter.toUtcDateTime(windowStart);
+        LocalDateTime activeAtUtc = CatalogQueryAdapter.toUtcDateTime(activeAt);
+
+        long ordersCreated = 0L;
+        var ordersByState = new TreeMap<String, Long>();
+        for (StateCountRow row : mapper.countOrdersByStateByBuyer(buyerId, startUtc, activeAtUtc)) {
+            if (row.rowCount() > 0L) {
+                ordersByState.put(row.stateKey(), row.rowCount());
+                ordersCreated = Math.addExact(ordersCreated, row.rowCount());
+            }
+        }
+        long pendingQuotes = mapper.countBuyerPendingQuotes(buyerId, activeAtUtc);
+        long pendingAppointments = mapper.countBuyerPendingAppointments(buyerId);
+        long pendingAfterSales = mapper.countBuyerPendingAfterSales(buyerId);
+        return Optional.of(new BuyerDashboardSummary(
+                ordersCreated,
+                Map.copyOf(ordersByState),
+                pendingQuotes,
+                pendingAppointments,
+                pendingAfterSales));
     }
 
     private TradeDashboardSummary buildTradeDashboardSummary(

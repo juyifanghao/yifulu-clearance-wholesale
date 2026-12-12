@@ -3,6 +3,7 @@ package com.yifulu.market.app.mybatis;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.app.mybatis.catalog.CatalogInventoryMysqlFixture;
 import com.yifulu.market.app.mybatis.engine.RelationalEngineExplainFixtures;
@@ -13,6 +14,7 @@ import com.yifulu.market.infrastructure.mybatis.catalog.CatalogInventoryMappers;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.merchant.MerchantMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.operations.OperationsMyBatisMappers;
+import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
 import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
 import java.lang.reflect.Proxy;
@@ -48,13 +50,14 @@ class ExplainFixtureStatementParityTest {
         SqlSessionFactory allFactory = MyBatisMapperRegistry.buildSpringSessionFactory(stubDs);
         MyBatisConfigurationGuard.verify(allFactory);
 
-        // 2) Core Query/Cursor/Batch/PII Mappers (62 explainable statements)
+        // 2) Core Query/Cursor/Batch/PII Mappers (66 explainable statements)
         SqlSessionFactory coreFactory = MyBatisMapperRegistry.buildCoreOnlySessionFactory(stubDs);
         Map<String, MappedStatement> coreStmts = explainableStatements(coreFactory);
         Map<String, Object> coreParams = RelationalEngineExplainFixtures.buildSampleParameters(
                 "m_1", "ord_1", "off_1", "u_1", NOW_UTC.minusHours(1), NOW_UTC.plusHours(1));
-        assertEquals(62, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 62 explainable SQLs");
+        assertEquals(66, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 66 explainable SQLs");
         assertExactKeysAndBoundSql(coreStmts, coreParams);
+        assertBuyerDashboardSqlForcesOwnerIndexes(coreStmts, coreParams);
 
         // 3) Catalog & Inventory Mappers (27 explainable statements after ClearanceLot diff upgrade)
         SqlSessionFactory catalogFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
@@ -97,6 +100,24 @@ class ExplainFixtureStatementParityTest {
                 stubDs, OperationsMyBatisMappers.allMappers());
         assertEquals(27, explainableStatements(opsFactory).size(),
                 "Operations mappers must have exactly 27 explainable SQLs");
+    }
+
+    private static void assertBuyerDashboardSqlForcesOwnerIndexes(
+            Map<String, MappedStatement> coreStmts, Map<String, Object> coreParams) {
+        String prefix = DashboardQueryMapper.class.getName() + ".";
+        Map<String, String> expectedIndexes = Map.of(
+                prefix + "countOrdersByStateByBuyer", "ix_trade_order_owner_state_created",
+                prefix + "countBuyerPendingQuotes", "ix_quotation_owner_state",
+                prefix + "countBuyerPendingAppointments", "ix_appointment_owner_state",
+                prefix + "countBuyerPendingAfterSales", "ix_after_sales_owner_state_created");
+        for (Map.Entry<String, String> entry : expectedIndexes.entrySet()) {
+            MappedStatement stmt = coreStmts.get(entry.getKey());
+            assertNotNull(stmt, "Missing buyer dashboard MappedStatement: " + entry.getKey());
+            String sql = stmt.getBoundSql(coreParams.get(entry.getKey())).getSql();
+            assertTrue(
+                    sql.contains(entry.getValue()),
+                    () -> entry.getKey() + " must force buyer index " + entry.getValue() + ", actual SQL: " + sql);
+        }
     }
 
     private static void assertExactKeysAndBoundSql(

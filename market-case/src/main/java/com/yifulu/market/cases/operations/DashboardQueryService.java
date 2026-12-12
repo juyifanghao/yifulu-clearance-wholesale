@@ -45,11 +45,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 平台和商家经营看板的只读聚合（纯 CQRS 读投影路径，严禁静默回退全表内存扫描）。 */
+/** 平台、商家与买家个人中心看板的只读聚合（纯 CQRS 读投影路径，严禁静默回退全表内存扫描）。 */
 @Service
 @Transactional(readOnly = true)
 public class DashboardQueryService {
-    private static final Set<String> DASHBOARD_SCOPES = Set.of("platform", "merchant");
+    private static final Set<String> DASHBOARD_SCOPES = Set.of("platform", "merchant", "buyer");
     private static final Set<String> MERCHANT_CATALOG_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_INVENTORY_READ,
             PermissionCatalog.MERCHANT_CLEARANCE_CREATE,
@@ -86,7 +86,17 @@ public class DashboardQueryService {
      */
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
         return runtime.readOnly(tx -> {
-            var context = initializeDashboardContext(tx, actor, scope, merchantId, window);
+            authorization.user(tx, actor);
+            String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
+            require(DASHBOARD_SCOPES.contains(selectedScope), OperationsErrorCode.INVALID_DASHBOARD_SCOPE);
+            String selectedWindow = window == null || window.isBlank() ? "7d" : window;
+            Instant now = runtime.now();
+            Instant windowStart = resolveWindowStart(selectedWindow, now);
+            if ("buyer".equals(selectedScope)) {
+                return buildBuyerDashboard(tx, actor, selectedWindow, windowStart, now);
+            }
+            var context = initializeDashboardContext(tx, actor, selectedScope, merchantId, selectedWindow, windowStart,
+                    now);
             populateTradeAndFinanceMetrics(context);
             if (context.platform()) {
                 populatePlatformReconciliationMetrics(context);
@@ -102,18 +112,40 @@ public class DashboardQueryService {
         });
     }
 
+    private static Map<String, Object> buildBuyerDashboard(
+            ReadRepository tx,
+            Actor actor,
+            String selectedWindow,
+            Instant windowStart,
+            Instant now) {
+        var summary = tx.summarizeBuyerDashboard(actor.userId(), windowStart, now)
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.summarizeBuyerDashboard projection is unavailable"));
+        var result = new LinkedHashMap<String, Object>();
+        result.put("scope", "buyer");
+        result.put("merchantId", "");
+        result.put("window", selectedWindow);
+        result.put("windowStart", windowStart);
+        result.put("generatedAt", now);
+        var definitions = new LinkedHashMap<String, String>();
+        definitions.put("ordersCreated", "窗口内创建的订单笔数");
+        result.put("metricDefinitions", definitions);
+        result.put("ordersCreated", summary.ordersCreated());
+        result.put("ordersByState", new TreeMap<>(summary.ordersByState()));
+        result.put("pendingQuotes", summary.pendingQuotes());
+        result.put("pendingAppointments", summary.pendingAppointments());
+        result.put("pendingAfterSales", summary.pendingAfterSales());
+        return result;
+    }
+
     private DashboardContext initializeDashboardContext(
             ReadRepository tx,
             Actor actor,
-            String scope,
+            String selectedScope,
             String merchantId,
-            String window) {
-        authorization.user(tx, actor);
-        String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
-        require(DASHBOARD_SCOPES.contains(selectedScope), OperationsErrorCode.INVALID_DASHBOARD_SCOPE);
-        String selectedWindow = window == null || window.isBlank() ? "7d" : window;
-        Instant now = runtime.now();
-        Instant windowStart = resolveWindowStart(selectedWindow, now);
+            String selectedWindow,
+            Instant windowStart,
+            Instant now) {
         boolean platform = selectedScope.equals("platform");
         String merchant = platform ? null : Checks.text(merchantId, "MERCHANT", 80);
         var permissions = platform

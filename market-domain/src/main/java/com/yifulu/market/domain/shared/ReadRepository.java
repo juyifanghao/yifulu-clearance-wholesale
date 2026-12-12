@@ -37,6 +37,13 @@ public interface ReadRepository {
             long publishedWholesale,
             long suspendedWholesale,
             Long lowStockItems) {}
+
+    record BuyerDashboardSummary(
+            long ordersCreated,
+            Map<String, Long> ordersByState,
+            long pendingQuotes,
+            long pendingAppointments,
+            long pendingAfterSales) {}
     <T extends Aggregate> Optional<T> find(Class<T> type, String id);
 
     default <T extends Aggregate> T get(Class<T> type, String id) {
@@ -202,6 +209,16 @@ public interface ReadRepository {
      * 经营看板商品目录与商家低库存无 PII 投影汇总（无投影或状态计数失配时返回 empty 回退快照扫描）。
      */
     default Optional<CatalogDashboardSummary> summarizeCatalogDashboard(String merchantId, Instant activeAt) {
+        return Optional.empty();
+    }
+
+    /**
+     * 买家个人中心看板汇总投影（命中买家外键覆盖/二级索引单次聚合统计订单、待处理清仓议价、预约看货与进行中售后；无投影实现时返回 empty）。
+     */
+    default Optional<BuyerDashboardSummary> summarizeBuyerDashboard(
+            String buyerId,
+            Instant windowStart,
+            Instant activeAt) {
         return Optional.empty();
     }
 

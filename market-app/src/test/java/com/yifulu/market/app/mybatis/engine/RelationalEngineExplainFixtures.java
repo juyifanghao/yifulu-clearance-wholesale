@@ -99,9 +99,13 @@ public final class RelationalEngineExplainFixtures {
                                     + " VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 1, 1000, 'Seed msg', ?, ?)");
                     PreparedStatement insertAppointment = conn.prepareStatement(
                             "INSERT INTO appointment (id, version, owner_id, merchant_id, lot_id, requested_at, message, state, reply)"
-                                    + " VALUES (?, 0, ?, ?, ?, ?, 'Seed apt', ?, '')")) {
+                                    + " VALUES (?, 0, ?, ?, ?, ?, 'Seed apt', ?, '')");
+                    PreparedStatement insertAfterSales = conn.prepareStatement(
+                            "INSERT INTO after_sales_case (id, version, owner_id, merchant_id, order_id, type, freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json, state, decision_reason, created_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, 'REFUND_ONLY', 0, 500, 'Seed reason', '[\"ev_seed\"]', '[]', ?, '', ?)")) {
                 String[] orderStates = {"PENDING_PAYMENT", "ACTIVE", "COMPLETED", "CANCELLED", "CLOSED"};
                 String[] listingStates = {"PENDING_REVIEW", "PUBLISHED", "REJECTED", "SUSPENDED"};
+                String[] afterSalesStates = {"APPLIED", "APPROVED", "DISPUTED", "REFUNDED", "CLOSED", "REJECTED"};
                 for (int index = 0; index < 80; index++) {
                     String otherUser = "usr_exp_" + index;
                     String otherMerchant = "mch_exp_" + index;
@@ -189,7 +193,7 @@ public final class RelationalEngineExplainFixtures {
                     insertLot.addBatch();
 
                     insertQuote.setString(1, "quo_exp_" + index);
-                    insertQuote.setString(2, otherUser);
+                    insertQuote.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
                     insertQuote.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
                     insertQuote.setString(4, lotId);
                     insertQuote.setString(5, index % 2 == 0 ? "REQUESTED" : "ISSUED");
@@ -197,12 +201,20 @@ public final class RelationalEngineExplainFixtures {
                     insertQuote.addBatch();
 
                     insertAppointment.setString(1, "apt_exp_" + index);
-                    insertAppointment.setString(2, otherUser);
+                    insertAppointment.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
                     insertAppointment.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
                     insertAppointment.setString(4, lotId);
                     insertAppointment.setObject(5, index % 3 == 0 ? oldTime : windowStart.plusDays(5));
                     insertAppointment.setString(6, index % 2 == 0 ? "REQUESTED" : "ACCEPTED");
                     insertAppointment.addBatch();
+
+                    insertAfterSales.setString(1, "as_exp_" + index);
+                    insertAfterSales.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
+                    insertAfterSales.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertAfterSales.setString(4, orderId);
+                    insertAfterSales.setString(5, afterSalesStates[index % afterSalesStates.length]);
+                    insertAfterSales.setObject(6, oldTime.minusHours(index));
+                    insertAfterSales.addBatch();
                 }
                 insertUser.executeBatch();
                 insertMerchant.executeBatch();
@@ -217,6 +229,7 @@ public final class RelationalEngineExplainFixtures {
                 insertLot.executeBatch();
                 insertQuote.executeBatch();
                 insertAppointment.executeBatch();
+                insertAfterSales.executeBatch();
                 conn.commit();
             }
             try (Statement stmt = conn.createStatement()) {
@@ -224,7 +237,7 @@ public final class RelationalEngineExplainFixtures {
                         "user_account", "merchant", "inventory_item", "wholesale_offer",
                         "trade_order", "trade_order_line", "payment_order", "refund_order",
                         "supplier", "fulfillment_dispatch", "shipment", "clearance_lot", "quotation",
-                        "appointment")) {
+                        "appointment", "after_sales_case")) {
                     stmt.execute("ANALYZE TABLE `" + tbl + "`");
                 }
             }
@@ -358,6 +371,14 @@ public final class RelationalEngineExplainFixtures {
                 "merchantId", merchantId, "activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "countActionablePendingAppointments", Map.of(
                 "merchantId", merchantId, "activeAt", windowStart));
+        params.put(DASHBOARD_QUERY_PREFIX + "countOrdersByStateByBuyer", Map.of(
+                "buyerId", userId, "windowStart", windowStart, "windowEnd", windowEnd));
+        params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingQuotes", Map.of(
+                "buyerId", userId, "activeAt", windowStart));
+        params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingAppointments", Map.of(
+                "buyerId", userId));
+        params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingAfterSales", Map.of(
+                "buyerId", userId));
 
         params.put(RECON_QUERY_PREFIX + "selectSucceededPaymentIdsInWindow", Map.of(
                 "merchantId", merchantId, "periodStart", windowStart, "periodEnd", windowEnd));
