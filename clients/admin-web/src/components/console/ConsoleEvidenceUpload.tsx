@@ -7,8 +7,8 @@ import { CopyId } from "../primitives";
 export const MAX_EVIDENCE_FILE_BYTES = 2 * 1024 * 1024;
 export type EvidenceAcceptMode = "pdf" | "image" | "image-or-pdf";
 
-const SAFE_RASTER_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const SAFE_RASTER_EXT_RE = /\.(?:jpe?g|png|webp|gif)$/i;
+const SAFE_RASTER_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const SAFE_RASTER_EXT_RE = /\.(?:jpe?g|png|webp)$/i;
 const PDF_EXT_RE = /\.pdf$/i;
 
 export function isPdfEvidenceFile(file: Pick<File, "type" | "name">): boolean {
@@ -45,9 +45,9 @@ export function validateEvidenceFile(
 
 const ACCEPT_ATTR: Readonly<Record<EvidenceAcceptMode, string>> = {
   pdf: "application/pdf,.pdf",
-  image: "image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif",
+  image: "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp",
   "image-or-pdf":
-    "image/jpeg,image/png,image/webp,image/gif,application/pdf,.jpg,.jpeg,.png,.webp,.gif,.pdf",
+    "image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf",
 };
 
 export interface ConsoleEvidenceUploadProps {
@@ -93,7 +93,9 @@ export function ConsoleEvidenceUpload({
     hint ??
     (acceptMode === "pdf"
       ? "支持标准电子发票 PDF，单个文件不超过 2MB"
-      : "支持 JPG / PNG / WebP 或标准 PDF，单个文件不超过 2MB");
+      : acceptMode === "image"
+        ? "支持 JPG / PNG / WebP，单个文件不超过 2MB"
+        : "支持 JPG / PNG / WebP 或标准 PDF，单个文件不超过 2MB");
   const isSelectedPdf = useMemo(
     () => Boolean(value && (isPdfEvidenceFile(value) || PDF_EXT_RE.test(value.name))),
     [value],

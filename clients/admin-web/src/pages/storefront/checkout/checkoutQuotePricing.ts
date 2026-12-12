@@ -7,6 +7,7 @@ import type {
   CheckoutQuoteView,
   CheckoutSelection,
 } from "../storefrontTypes";
+import { isValidContactPhone } from "../address-book/addressBookFormModel";
 import { matchWholesaleTier } from "../storefrontFormat";
 
 export type CheckoutDeliveryMethod = "SHIP" | "PICKUP";
@@ -84,6 +85,13 @@ export function validateCheckoutDeliveryInput(params: {
     return {
       ok: false,
       message: "请填写有效的联系手机或固话号码（1-40 个字符）",
+    };
+  }
+  if (!isValidContactPhone(cleanPhone)) {
+    return {
+      ok: false,
+      message:
+        "请填写有效的联系手机或固话号码（至少 7 位数字，仅支持数字及 + - ( ) 空格）",
     };
   }
   if (params.method === "SHIP" && !cleanAddress) {

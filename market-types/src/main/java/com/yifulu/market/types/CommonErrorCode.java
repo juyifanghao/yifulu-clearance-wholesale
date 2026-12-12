@@ -7,7 +7,7 @@ public enum CommonErrorCode implements ErrorCode {
                     ErrorCategory.FORBIDDEN), IDEMPOTENCY_CONFLICT(ErrorCategory.CONFLICT), IDEMPOTENCY_TYPE_CONFLICT(
                             ErrorCategory.CONFLICT), INVALID_AMOUNT, INVALID_ARGUMENT(ErrorCategory.BAD_REQUEST,
                                     true), INVALID_CREDENTIALS(ErrorCategory.UNAUTHORIZED,
-                                            true), INVALID_DELIVERY, INVALID_FULFILLMENT_MODE, INVALID_INSTANT, INVALID_QUANTITY, INVALID_SCENE, INVALID_SELLER_TYPE, INVALID_SIMULATED_OUTCOME, INVALID_TIME_RANGE, MAKER_CHECKER_REQUIRED(
+                                            true), INVALID_DELIVERY, INVALID_FULFILLMENT_MODE, INVALID_INSTANT, INVALID_PHONE, INVALID_QUANTITY, INVALID_SCENE, INVALID_SELLER_TYPE, INVALID_SIMULATED_OUTCOME, INVALID_TIME_RANGE, MAKER_CHECKER_REQUIRED(
                                                     ErrorCategory.FORBIDDEN), NOT_FOUND(
                                                             ErrorCategory.NOT_FOUND), NOT_TEST_PAYMENT, PC_STOREFRONT_DISABLED(
                                                                     ErrorCategory.FORBIDDEN,

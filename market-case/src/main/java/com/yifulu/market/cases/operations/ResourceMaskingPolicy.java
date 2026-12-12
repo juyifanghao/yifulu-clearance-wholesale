@@ -121,15 +121,10 @@ public final class ResourceMaskingPolicy {
                         ? line.withoutSupplierCost()
                         : maskSupplierReference(line)).toList()
                 : order.lines();
-        var maskedDelivery = new Delivery(
-                delivery.method(),
+        var maskedDelivery = delivery.withMaskedPii(
                 orderOperations ? delivery.receiver() : "***",
                 maskPhone(delivery.phone()),
-                orderOperations ? delivery.address() : "***",
-                delivery.pickupPointId(),
-                delivery.pickupPointName(),
-                delivery.pickupPointPhone(),
-                delivery.pickupPointHours());
+                orderOperations ? delivery.address() : "***");
         return rebuildOrder(order, maskedLines, maskedDelivery);
     }
 

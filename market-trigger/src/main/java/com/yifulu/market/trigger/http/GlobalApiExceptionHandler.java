@@ -4,12 +4,14 @@ import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
 import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
 import com.yifulu.market.api.dto.common.HttpData;
 import com.yifulu.market.cases.shared.CommandExecutionOutcome;
+import com.yifulu.market.cases.shared.KernelOutcomeScope;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.shared.TxOutcome;
 import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.DatabaseRetryableConflict;
 import com.yifulu.market.types.ErrorCodeRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -59,9 +61,7 @@ public class GlobalApiExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<HttpData> handleBusinessException(BusinessException ex, HttpServletRequest request)
             throws Exception {
-        TxOutcome outcome = isPreControllerJsonDeserializationFailure(ex)
-                ? TxOutcome.REJECTED
-                : resolveTxOutcome(request);
+        TxOutcome outcome = resolveBusinessExceptionTxOutcome(ex, request);
         return handleBusinessExceptionWithOutcome(ex, request, outcome);
     }
 
@@ -150,7 +150,7 @@ public class GlobalApiExceptionHandler {
                 code,
                 RequestContext.getStartNanos(request)));
         RequestContext.markAccessLogHandled(request);
-        return buildErrorResponse(request, requestId, 413, code, TxOutcome.UNKNOWN);
+        return buildErrorResponse(request, requestId, 413, code, TxOutcome.REJECTED);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -226,7 +226,7 @@ public class GlobalApiExceptionHandler {
                 code,
                 RequestContext.getStartNanos(request)));
         RequestContext.markAccessLogHandled(request);
-        return buildErrorResponse(request, requestId, 400, code, TxOutcome.UNKNOWN);
+        return buildErrorResponse(request, requestId, 400, code, resolveBadRequestTxOutcome());
     }
 
     @ExceptionHandler({
@@ -293,9 +293,43 @@ public class GlobalApiExceptionHandler {
                 .body(body);
     }
 
-    private static TxOutcome resolveTxOutcome(HttpServletRequest request) {
+    private static TxOutcome resolveBusinessExceptionTxOutcome(BusinessException ex, HttpServletRequest request) {
+        if (isPreControllerJsonDeserializationFailure(ex)) {
+            return TxOutcome.REJECTED;
+        }
+        KernelOutcomeScope activeScope = KernelOutcomeScope.current();
+        if (activeScope != null) {
+            if (activeScope.isOutcomeRecorded()) {
+                return activeScope.txOutcome();
+            }
+            if (!activeScope.isTransactionEntered() && isDefinitePreTransactionStatus(ex)) {
+                return TxOutcome.REJECTED;
+            }
+            return TxOutcome.UNKNOWN;
+        }
         CommandExecutionOutcome outcome = RequestContext.getCommandOutcome(request);
         return outcome != null ? outcome.txOutcome() : TxOutcome.UNKNOWN;
+    }
+
+    private static TxOutcome resolveBadRequestTxOutcome() {
+        KernelOutcomeScope activeScope = KernelOutcomeScope.current();
+        if (activeScope != null && activeScope.isTransactionEntered()) {
+            return activeScope.isOutcomeRecorded() ? activeScope.txOutcome() : TxOutcome.UNKNOWN;
+        }
+        return TxOutcome.REJECTED;
+    }
+
+    private static boolean isDefinitePreTransactionStatus(BusinessException ex) {
+        if (ex == null || ex instanceof DatabaseRetryableConflict) {
+            return false;
+        }
+        int status = HttpStatusMapper.httpStatus(ex);
+        return status == 400
+                || status == 401
+                || status == 413
+                || status == 415
+                || status == 422
+                || status == 429;
     }
 
     private static String resolveValidationErrorCode(MethodArgumentNotValidException ex) {

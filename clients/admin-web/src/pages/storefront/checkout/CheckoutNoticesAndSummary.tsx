@@ -49,6 +49,7 @@ export interface CheckoutNoticesAndSummaryProps {
   priceDiffNotice: CheckoutPriceDiffNotice | null;
   pendingHandle: TxRecoveryHandle | null;
   canReplayActiveHandle: boolean;
+  canUnlockActiveHandle?: boolean;
   error: string;
   displayGoodsCents: number;
   displayFreightCents: number;
@@ -57,6 +58,7 @@ export interface CheckoutNoticesAndSummaryProps {
   onReturnToCart?: (message: string) => void;
   onVerifyPendingOrder: () => void;
   onReplayActiveHandle: () => void;
+  onUnlockPendingHandle?: () => void;
   onFallbackToListingPrice: () => void;
   onPlaceOrder: () => void;
   onClose: () => void;
@@ -80,6 +82,7 @@ export function CheckoutNoticesAndSummary({
   priceDiffNotice,
   pendingHandle,
   canReplayActiveHandle,
+  canUnlockActiveHandle = false,
   error,
   displayGoodsCents,
   displayFreightCents,
@@ -88,6 +91,7 @@ export function CheckoutNoticesAndSummary({
   onReturnToCart,
   onVerifyPendingOrder,
   onReplayActiveHandle,
+  onUnlockPendingHandle,
   onFallbackToListingPrice,
   onPlaceOrder,
   onClose,
@@ -308,10 +312,10 @@ export function CheckoutNoticesAndSummary({
         >
           <div className="space-y-1">
             <strong className="block text-console font-bold text-status-warning-ink">
-              订单提交结果待确认（已启用防重复下单保护）
+              订单提交结果待确认（防重复下单保护中）
             </strong>
             <span className="block text-dense text-status-warning-ink">
-              为避免重复锁库存与重复下单，请先向服务端只读核对原幂等凭证状态。
+              为避免重复下单，请先查询该笔订单是否已提交成功。
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -322,9 +326,9 @@ export function CheckoutNoticesAndSummary({
               disabled={verifyingPending || submitting}
               onClick={onVerifyPendingOrder}
             >
-              {verifyingPending ? "核对中…" : "只读核对提交结果"}
+              {verifyingPending ? "查询中…" : "查询提交结果"}
             </button>
-            {canReplayActiveHandle && pendingHandle.quoteId && (
+            {canReplayActiveHandle && Boolean(quote) && (
               <button
                 type="button"
                 className={SF_BTN_GHOST}
@@ -332,7 +336,18 @@ export function CheckoutNoticesAndSummary({
                 disabled={verifyingPending || submitting}
                 onClick={onReplayActiveHandle}
               >
-                按原结算单重试提交
+                重新提交订单
+              </button>
+            )}
+            {canUnlockActiveHandle && (
+              <button
+                type="button"
+                className={SF_BTN_GHOST}
+                data-testid="checkout-unlock-btn"
+                disabled={verifyingPending || submitting}
+                onClick={onUnlockPendingHandle}
+              >
+                解除锁定，重新结算
               </button>
             )}
             <button

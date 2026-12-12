@@ -65,8 +65,8 @@
   },
   {
     "route": "checkout.preview",
-    "body": {"fromCart":"yes","delivery":{"method":"SHIP","receiver":"buyer","phone":"123","address":""}},
-    "repairFirst": {"delivery":{"method":"SHIP","receiver":"buyer","phone":"123","address":"road"}},
+    "body": {"fromCart":"yes","delivery":{"method":"SHIP","receiver":"buyer","phone":"13800138000","address":""}},
+    "repairFirst": {"delivery":{"method":"SHIP","receiver":"buyer","phone":"13800138000","address":"road"}},
     "repairSecond": {"fromCart":true},
     "firstCode": "INVALID_ADDRESS",
     "secondCode": "JSON_EXPECTED_BOOLEAN"

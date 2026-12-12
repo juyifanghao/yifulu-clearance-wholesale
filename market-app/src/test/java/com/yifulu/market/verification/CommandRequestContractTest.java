@@ -176,7 +176,7 @@ class CommandRequestContractTest {
             String wire = f.json.encode(Map.of(
                     "selections", List.of(Map.of("listingId", id, "quantity", 2)),
                     "delivery",
-                    Map.of("method", " SHIP ", "receiver", " buyer ", "phone", "123", "address", " road ")));
+                    Map.of("method", " SHIP ", "receiver", " buyer ", "phone", "13800138000", "address", " road ")));
             String key = f.key();
             long receipts = f.count(CommandReceipt.class);
             var body = http.post("checkout.preview", BUYER, key, wire, 200);
@@ -305,7 +305,8 @@ class CommandRequestContractTest {
             h.rejected("category.save", "{\"scenes\":[\"CLEARANCE\",\" CLEARANCE \"]}", "DUPLICATE_SET_VALUE");
             h.rejected("category.save", "{\"scenes\":[\"OTHER\"]}", "INVALID_SCENE");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"DRONE\"}}", "INVALID_DELIVERY");
-            h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"b\"}}",
+            h.rejected("checkout.preview",
+                    "{\"delivery\":{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"13800138000\"}}",
                     "INVALID_ADDRESS");
             h.rejected("checkout.preview", "{\"selections\":[{\"quantity\":1.5}]}", "JSON_INTEGER_REQUIRED");
             h.rejected("clearance.create", "{\"assets\":[{\"surplus\":true}]}", "UNKNOWN_FIELD_surplus");

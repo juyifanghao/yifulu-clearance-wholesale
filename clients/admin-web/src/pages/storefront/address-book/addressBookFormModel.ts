@@ -77,6 +77,19 @@ export const ADDRESS_DETAIL_MAX_LENGTH = 500;
 const PHONE_CHAR_PATTERN = /^[0-9+\-\s()]{7,40}$/;
 
 /**
+ * 统一联系电话格式校验（#474 / #554）：
+ * 去首尾空格后长度 7-40，仅允许数字、+、-、空格与括号，且数字位数不少于 7 位。
+ */
+export function isValidContactPhone(rawPhone: string): boolean {
+  const cleanPhone = rawPhone.trim();
+  if (!PHONE_CHAR_PATTERN.test(cleanPhone)) {
+    return false;
+  }
+  const phoneDigits = cleanPhone.replace(/\D/g, "");
+  return phoneDigits.length >= 7;
+}
+
+/**
  * 构造地址簿面板的初始结构化状态（收敛原 12 个分散 useState）。
  */
 export function createInitialAddressBookState(
@@ -116,8 +129,7 @@ export function validateAddressDraft(draft: {
       error: `联系电话不能超过 ${ADDRESS_PHONE_MAX_LENGTH} 个字符`,
     };
   }
-  const phoneDigits = cleanPhone.replace(/\D/g, "");
-  if (!PHONE_CHAR_PATTERN.test(cleanPhone) || phoneDigits.length < 7) {
+  if (!isValidContactPhone(cleanPhone)) {
     return { ok: false, error: "请填写有效的收货人联系电话" };
   }
   if (cleanAddress.length < 5) {

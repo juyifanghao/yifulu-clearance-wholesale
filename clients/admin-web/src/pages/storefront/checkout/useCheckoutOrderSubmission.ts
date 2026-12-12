@@ -16,6 +16,7 @@ import { executeCheckoutSubmit } from "../checkoutTxController";
 import {
   readPendingCheckoutHandle,
   reconcilePendingCheckoutHandle,
+  removeTxHandle,
   subscribeTxHandles,
   type TxRecoveryHandle,
 } from "../../../services/txRecoveryStore";
@@ -32,6 +33,7 @@ import type { PriceDiffDetectionMode } from "./useCheckoutQuotePreview";
 interface PendingTxState {
   handle: TxRecoveryHandle | null;
   canReplay: boolean;
+  canUnlock: boolean;
 }
 
 function buildPlaceOrderPayload(
@@ -122,6 +124,7 @@ export function useCheckoutOrderSubmission({
   const [pendingTx, setPendingTx] = useState<PendingTxState>(() => ({
     handle: readPendingCheckoutHandle(user?.id),
     canReplay: false,
+    canUnlock: false,
   }));
 
   const submittingRef = useRef(false);
@@ -138,10 +141,17 @@ export function useCheckoutOrderSubmission({
   useEffect(() => {
     const syncPending = () => {
       const next = readPendingCheckoutHandle(user?.id);
-      setPendingTx((prev) => ({
-        handle: next,
-        canReplay: next ? prev.canReplay : false,
-      }));
+      setPendingTx((prev) => {
+        if (!next) {
+          return { handle: null, canReplay: false, canUnlock: false };
+        }
+        const sameKey = prev.handle?.key === next.key;
+        return {
+          handle: next,
+          canReplay: sameKey ? prev.canReplay : false,
+          canUnlock: sameKey ? prev.canUnlock : false,
+        };
+      });
     };
     syncPending();
     return subscribeTxHandles(user?.id, syncPending);
@@ -198,31 +208,42 @@ export function useCheckoutOrderSubmission({
       );
       if (!mountedRef.current) return;
       if (result.outcome === "COMMITTED") {
-        setPendingTx({ handle: null, canReplay: false });
+        setPendingTx({ handle: null, canReplay: false, canUnlock: false });
         const removedIds = activeHandle.fromCart
           ? activeSelectionsRef.current.map((s) => s.listingId)
           : [];
         onNotify("已核对确认：订单已创建成功", "success");
         onOrderCommitted(result.order, removedIds);
       } else if (result.outcome === "EXPIRED_UNCLAIMED") {
-        setPendingTx({ handle: null, canReplay: false });
-        onNotify("服务端已确认原结算单过期且未生成订单，已解除锁定", "info");
+        setPendingTx({ handle: null, canReplay: false, canUnlock: false });
+        onNotify("原结算单已过期且未生成订单，已解除锁定", "info");
         void requestServerPreview(undefined, true, true);
       } else if (result.outcome === "CLAIMED_OTHER") {
-        setPendingTx({ handle: null, canReplay: false });
+        setPendingTx({ handle: null, canReplay: false, canUnlock: false });
         onNotify("原结算单已生成订单，请前往订单中心核对", "warning");
         onViewOrderInCenter("");
-      } else if (result.outcome === "ACTIVE_UNCOMMITTED") {
-        setPendingTx({ handle: result.handle, canReplay: true });
+      } else if (
+        result.outcome === "NOT_FOUND_UNCOMMITTED" ||
+        result.outcome === "ACTIVE_UNCOMMITTED"
+      ) {
+        setPendingTx({
+          handle: result.handle,
+          canReplay: true,
+          canUnlock: true,
+        });
         setError(
-          "服务端暂未查到该次提交的成交记录，且原结算单仍在有效期内；可点击「按原结算单重试提交」或稍后再核对。",
+          "暂未查到该笔订单的提交记录，您可以直接重新提交，或解除锁定后重新确认价格下单。",
         );
       } else {
-        setPendingTx((prev) => ({ handle: result.handle, canReplay: prev.canReplay }));
+        setPendingTx((prev) => ({
+          handle: result.handle,
+          canReplay: prev.canReplay,
+          canUnlock: prev.canUnlock,
+        }));
         setError(
           result.error
-            ? translateStorefrontError(result.error, "核对提交结果失败，请稍后重试")
-            : "暂无法确认提交结果，请稍后再次核对（请勿重复下单）",
+            ? translateStorefrontError(result.error, "查询提交结果失败，请稍后重试")
+            : "暂无法确认提交结果，请稍后再次查询（请勿重复下单）",
         );
       }
     } finally {
@@ -231,18 +252,35 @@ export function useCheckoutOrderSubmission({
     }
   };
 
+  const handleUnlockPendingHandle = () => {
+    const activeHandle = pendingTx.handle;
+    if (
+      !user?.id ||
+      !activeHandle ||
+      submittingRef.current ||
+      verifyingPendingRef.current
+    ) {
+      return;
+    }
+    removeTxHandle(user.id, activeHandle.key);
+    setPendingTx({ handle: null, canReplay: false, canUnlock: false });
+    setError("");
+    onNotify("已解除锁定，请确认价格后重新下单", "info");
+    void requestServerPreview(undefined, true, true);
+  };
+
   const handleReplayActiveHandle = async () => {
     const activeHandle = pendingTx.handle;
     if (
       !user?.id ||
-      !activeHandle?.quoteId ||
+      !activeHandle ||
       submittingRef.current ||
       verifyingPendingRef.current
     ) {
       return;
     }
     if (!quote) {
-      setError("原试算快照已失效，请重新试算并确认最新价格后下单");
+      setError("当前价格试算已失效，请点击「解除锁定，重新结算」重新核价后下单");
       return;
     }
     const replayPayload = buildPlaceOrderPayload(
@@ -255,7 +293,7 @@ export function useCheckoutOrderSubmission({
     try {
       const outcome = await executeCheckoutSubmit({
         userId: user.id,
-        quoteId: activeHandle.quoteId,
+        quoteId: activeHandle.quoteId || quote.id,
         quoteExpiresAt: activeHandle.quoteExpiresAt,
         fromCart: activeHandle.fromCart,
         summary: activeHandle.summary,
@@ -265,22 +303,26 @@ export function useCheckoutOrderSubmission({
       });
       if (!mountedRef.current) return;
       if (outcome.outcome === "COMMITTED") {
-        setPendingTx({ handle: null, canReplay: false });
+        setPendingTx({ handle: null, canReplay: false, canUnlock: false });
         const removedIds = activeHandle.fromCart
           ? activeSelectionsRef.current.map((s) => s.listingId)
           : [];
         onOrderCommitted(outcome.order, removedIds);
       } else if (outcome.outcome === "REJECTED") {
-        setPendingTx({ handle: null, canReplay: false });
+        setPendingTx({ handle: null, canReplay: false, canUnlock: false });
         await handleOrderRejected(outcome.error, {
           receiver: contact.receiver.trim(),
           phone: contact.phone.trim(),
           address: contact.address.trim(),
         });
       } else if (outcome.outcome === "UNKNOWN") {
-        setPendingTx({ handle: outcome.handle, canReplay: false });
+        setPendingTx({
+          handle: outcome.handle,
+          canReplay: false,
+          canUnlock: false,
+        });
         setError(
-          "网络或服务响应异常，订单提交结果尚待确认，请点击「只读核对提交结果」确认状态。",
+          "网络或服务响应异常，订单提交结果尚待确认，请点击「查询提交结果」确认状态。",
         );
       }
     } finally {
@@ -292,7 +334,7 @@ export function useCheckoutOrderSubmission({
   const handlePlaceOrder = async () => {
     if (pendingTx.handle) {
       setError(
-        "存在尚未确认结果的订单提交，请先点击「只读核对提交结果」，切勿重复下单",
+        "存在尚未确认结果的订单提交，请先点击「查询提交结果」，切勿重复下单",
       );
       return;
     }
@@ -348,15 +390,19 @@ export function useCheckoutOrderSubmission({
 
       if (!mountedRef.current) return;
       if (outcome.outcome === "BLOCKED_BY_PENDING") {
-        setPendingTx({ handle: outcome.pendingHandle, canReplay: false });
+        setPendingTx({
+          handle: outcome.pendingHandle,
+          canReplay: false,
+          canUnlock: false,
+        });
         setError(
-          "存在尚未确认结果的订单提交，请先点击「只读核对提交结果」，切勿重复下单",
+          "存在尚未确认结果的订单提交，请先点击「查询提交结果」，切勿重复下单",
         );
         return;
       }
       if (outcome.outcome === "COMMITTED") {
         if (method === "SHIP") onPersistShipAddress(cleanContact);
-        setPendingTx({ handle: null, canReplay: false });
+        setPendingTx({ handle: null, canReplay: false, canUnlock: false });
         const removedIds = fromCart
           ? activeSelectionsRef.current.map((s) => s.listingId)
           : [];
@@ -369,9 +415,13 @@ export function useCheckoutOrderSubmission({
         return;
       }
       // UNKNOWN: keep persisted handle locked and require server-side verification
-      setPendingTx({ handle: outcome.handle, canReplay: false });
+      setPendingTx({
+        handle: outcome.handle,
+        canReplay: false,
+        canUnlock: false,
+      });
       setError(
-        "网络或服务响应异常，本次下单结果尚未确认。系统已暂停重复提交，请点击「只读核对提交结果」。",
+        "网络或服务响应异常，本次下单结果尚未确认。系统已暂停重复提交，请点击「查询提交结果」。",
       );
     } finally {
       submittingRef.current = false;
@@ -384,8 +434,10 @@ export function useCheckoutOrderSubmission({
     verifyingPending,
     pendingHandle: pendingTx.handle,
     canReplayActiveHandle: pendingTx.canReplay,
+    canUnlockActiveHandle: pendingTx.canUnlock,
     handleVerifyPendingOrder,
     handleReplayActiveHandle,
+    handleUnlockPendingHandle,
     handlePlaceOrder,
   };
 }

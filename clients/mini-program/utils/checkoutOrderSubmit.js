@@ -7,6 +7,7 @@ const { isListingUnavailableError } = require("./listingAvailability");
 const {
   CHECKOUT_SELECTIONS_KEY,
   clearCheckoutDraftStorage,
+  isValidContactPhone,
   buildCheckoutPreviewPayload,
   buildPlaceOrderPayload,
   persistContactDraft,
@@ -181,6 +182,14 @@ async function runCheckoutPreview(page, options, deps) {
   if (page._previewTimer && typeof clearTimeout === "function") {
     clearTimeout(page._previewTimer);
     page._previewTimer = null;
+  }
+  if (!isValidContactPhone(page.data.phone)) {
+    page.setData({
+      error: "请填写有效的联系手机或固话号码（至少 7 位数字）",
+      errorRef: "",
+      authState: "",
+    });
+    return false;
   }
   const opts = options && typeof options === "object" ? options : {};
   const preserveCartNotice = Boolean(opts.preserveCartNotice);
@@ -458,6 +467,16 @@ async function runCheckoutSubmit(page, deps) {
     page.setData({
       error: (err && err.message) || "试算金额异常，请刷新价格后重试",
       errorRef: "",
+    });
+    return;
+  }
+  const deliveryPhone =
+    placePayload && placePayload.delivery ? placePayload.delivery.phone : "";
+  if (!isValidContactPhone(deliveryPhone)) {
+    page.setData({
+      error: "请填写有效的联系手机或固话号码（至少 7 位数字）",
+      errorRef: "",
+      authState: "",
     });
     return;
   }

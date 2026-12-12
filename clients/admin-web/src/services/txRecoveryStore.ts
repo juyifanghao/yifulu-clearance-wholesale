@@ -40,6 +40,7 @@ export type ReconcileCheckoutOutcome<TOrder> =
   | { outcome: "EXPIRED_UNCLAIMED"; receipt: CommandReceiptResult }
   | { outcome: "CLAIMED_OTHER"; receipt: CommandReceiptResult }
   | { outcome: "ACTIVE_UNCOMMITTED"; handle: TxRecoveryHandle; receipt: CommandReceiptResult }
+  | { outcome: "NOT_FOUND_UNCOMMITTED"; handle: TxRecoveryHandle; receipt: CommandReceiptResult }
   | { outcome: "UNKNOWN"; handle: TxRecoveryHandle; error?: unknown };
 
 const STORAGE_PREFIX = "yifulu.market.txHandle.v2.";
@@ -320,6 +321,9 @@ export async function reconcilePendingCheckoutHandle<TOrder>(
     }
     if (receipt.status === "NOT_FOUND" && receipt.quoteStatus === "ACTIVE") {
       return { outcome: "ACTIVE_UNCOMMITTED", handle, receipt };
+    }
+    if (receipt.status === "NOT_FOUND") {
+      return { outcome: "NOT_FOUND_UNCOMMITTED", handle, receipt };
     }
     return { outcome: "UNKNOWN", handle };
   } catch (error) {

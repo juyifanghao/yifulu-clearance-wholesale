@@ -6,6 +6,16 @@ const {
 
 const CHECKOUT_SELECTIONS_KEY = "market.checkout.selections";
 const CHECKOUT_FROM_CART_KEY = "market.checkout.fromCart";
+const PHONE_CHAR_PATTERN = /^[0-9+\-\s()]{7,40}$/;
+
+function isValidContactPhone(rawPhone) {
+  const cleanPhone = String(rawPhone == null ? "" : rawPhone).trim();
+  if (!PHONE_CHAR_PATTERN.test(cleanPhone)) {
+    return false;
+  }
+  const phoneDigits = cleanPhone.replace(/\D/g, "");
+  return phoneDigits.length >= 7;
+}
 
 function clearCheckoutDraftStorage() {
   wx.removeStorageSync(CHECKOUT_SELECTIONS_KEY);
@@ -162,7 +172,7 @@ function canAutoPreviewCheckout(data) {
   const hasSelections =
     Array.isArray(data.selections) && data.selections.length > 0;
   const hasReceiver = Boolean(String(data.receiver || "").trim());
-  const hasPhone = String(data.phone || "").trim().length >= 7;
+  const hasPhone = isValidContactPhone(data.phone);
   if (!hasSelections || !hasReceiver || !hasPhone) return false;
   if (data.method === "PICKUP") {
     return (data.pickupPoints || []).length > 0
@@ -608,6 +618,7 @@ module.exports = {
   persistContactDraft,
   buildQuoteInvalidationPatch,
   buildUnavailableStatePatch,
+  isValidContactPhone,
   canAutoPreviewCheckout,
   buildWechatAddressDraft,
   buildFallbackToListingPatch,

@@ -1,4 +1,4 @@
-import { classifyCommandOutcome } from "../../services/apiBoundary";
+import { classifyCommandOutcome, isRecord } from "../../services/apiBoundary";
 import {
   generateTxKey,
   readPendingCheckoutHandle,
@@ -64,6 +64,12 @@ export async function executeCheckoutSubmit<TOrder>(params: {
     removeTxHandle(userId, key);
     return { outcome: "COMMITTED", order, key };
   } catch (error) {
+    const isUnauthorized =
+      isRecord(error) &&
+      (error.status === 401 || error.code === "UNAUTHORIZED");
+    if (existingHandle && isUnauthorized) {
+      return { outcome: "UNKNOWN", handle: persisted, error };
+    }
     if (classifyCommandOutcome(error) === "REJECTED") {
       removeTxHandle(userId, key);
       return { outcome: "REJECTED", error, key };

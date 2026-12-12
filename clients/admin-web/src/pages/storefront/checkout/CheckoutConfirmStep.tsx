@@ -616,6 +616,7 @@ export function CheckoutConfirmStep({
         priceDiffNotice={preview.priceDiffNotice}
         pendingHandle={submission.pendingHandle}
         canReplayActiveHandle={submission.canReplayActiveHandle}
+        canUnlockActiveHandle={submission.canUnlockActiveHandle}
         error={error}
         displayGoodsCents={preview.displayGoodsCents}
         displayFreightCents={preview.displayFreightCents}
@@ -624,6 +625,7 @@ export function CheckoutConfirmStep({
         onReturnToCart={onReturnToCart}
         onVerifyPendingOrder={() => void submission.handleVerifyPendingOrder()}
         onReplayActiveHandle={() => void submission.handleReplayActiveHandle()}
+        onUnlockPendingHandle={submission.handleUnlockPendingHandle}
         onFallbackToListingPrice={() => void handleFallbackToListingPrice()}
         onPlaceOrder={() => {
           if (!deliveryConflict) void submission.handlePlaceOrder();
