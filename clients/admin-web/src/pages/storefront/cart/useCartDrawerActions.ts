@@ -106,6 +106,15 @@ export function useCartDrawerActions({
         onNotify("已从进货单移除", "info");
       }
     } catch (cause) {
+      const serverLine = latestCartRef.current?.merchantGroups
+        .flatMap((g) => g.lines)
+        .find((l) => l.listingId === listingId);
+      if (serverLine) {
+        setDraftQtys((prev) => ({
+          ...prev,
+          [listingId]: String(serverLine.quantity),
+        }));
+      }
       await handleWriteError(cause, "更新进货单数量失败");
     } finally {
       setBusyListingId("");

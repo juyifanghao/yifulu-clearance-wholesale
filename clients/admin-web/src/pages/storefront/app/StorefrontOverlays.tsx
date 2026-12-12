@@ -42,6 +42,8 @@ export interface StorefrontOverlaysProps {
   cartOpen: boolean;
   cart: CartView | null;
   cartLoading: boolean;
+  cartFetching?: boolean;
+  cartError?: string;
   checkoutState: StorefrontCheckoutState | null;
   authModal: StorefrontAuthModalState;
   openShopModal: boolean;
@@ -72,6 +74,8 @@ export function StorefrontOverlays({
   cartOpen,
   cart,
   cartLoading,
+  cartFetching = false,
+  cartError = "",
   checkoutState,
   authModal,
   openShopModal,
@@ -115,6 +119,8 @@ export function StorefrontOverlays({
             capabilities={capabilities}
             cart={cart}
             loading={cartLoading}
+            retrying={cartFetching}
+            cartError={cartError}
             onClose={onCloseCart}
             onCartUpdated={onScopedCartUpdate}
             onReloadCart={onReloadCart}

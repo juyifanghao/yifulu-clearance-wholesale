@@ -285,6 +285,7 @@ export interface CartViewResponseDTOCartLineDTO {
   unit: string;
   unitPriceCents: number | null;
   versionChanged: boolean | null;
+  waiveSkuMinimum: boolean | null;
 }
 
 export interface CartViewResponseDTOCartMerchantGroupDTO {

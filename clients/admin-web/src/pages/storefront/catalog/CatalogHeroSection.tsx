@@ -105,6 +105,8 @@ export function CatalogHeroSection({
   clearanceBentoItems,
   fastConsumableItems,
   buyerStats,
+  buyerStatsError = "",
+  onRetryBuyerStats,
   favoriteCount,
   footprintCount,
   onSelectCategory,
@@ -126,6 +128,8 @@ export function CatalogHeroSection({
   clearanceBentoItems: CatalogItem[];
   fastConsumableItems: CatalogItem[];
   buyerStats: BuyerLiveStats;
+  buyerStatsError?: string;
+  onRetryBuyerStats?: () => void;
   favoriteCount: number;
   footprintCount: number;
   onSelectCategory: (code: string) => void;
@@ -511,7 +515,7 @@ export function CatalogHeroSection({
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
                 >
                   <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                    {buyerStats.pendingPay}
+                    {buyerStatsError ? "--" : buyerStats.pendingPay}
                   </strong>
                   <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                     待付款
@@ -523,7 +527,7 @@ export function CatalogHeroSection({
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_PICKUP")}
                 >
                   <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                    {buyerStats.pendingPickup}
+                    {buyerStatsError ? "--" : buyerStats.pendingPickup}
                   </strong>
                   <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                     待自提
@@ -535,7 +539,7 @@ export function CatalogHeroSection({
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
                 >
                   <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                    {buyerStats.pendingReceive}
+                    {buyerStatsError ? "--" : buyerStats.pendingReceive}
                   </strong>
                   <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                     待收货
@@ -548,7 +552,7 @@ export function CatalogHeroSection({
                     onClick={() => onOpenBuyerCenter("quotes", "ALL", "quotes")}
                   >
                     <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                      {buyerStats.activeInquiries}
+                      {buyerStatsError ? "--" : buyerStats.activeInquiries}
                     </strong>
                     <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                       议价看货
@@ -561,7 +565,9 @@ export function CatalogHeroSection({
                     onClick={() => onOpenBuyerCenter("invoices")}
                   >
                     <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                      {buyerStats.pendingPay + buyerStats.pendingReceive}
+                      {buyerStatsError
+                        ? "--"
+                        : buyerStats.pendingPay + buyerStats.pendingReceive}
                     </strong>
                     <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                       开票记录
@@ -569,6 +575,23 @@ export function CatalogHeroSection({
                   </button>
                 )}
               </div>
+              {buyerStatsError && (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700"
+                >
+                  <span className="truncate">{buyerStatsError}</span>
+                  {onRetryBuyerStats && (
+                    <button
+                      type="button"
+                      className="shrink-0 font-semibold text-[#FF5500] hover:underline"
+                      onClick={onRetryBuyerStats}
+                    >
+                      重试
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* 全卡唯一实心橙主按钮（商家入驻已移至顶栏） */}
               {hasMerchantCenter && !ownerRejectedMerchant ? (

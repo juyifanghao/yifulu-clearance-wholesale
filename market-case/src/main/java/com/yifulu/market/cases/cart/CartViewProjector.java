@@ -52,7 +52,8 @@ public final class CartViewProjector {
     private record MixedBatchEvaluation(
             List<CatalogQueryService.MixedBatchProgressView> mixedProgress,
             Map<String, MixedBatchPolicy> satisfiedPolicies,
-            Map<String, List<WholesaleOffer>> selectedGroupOffers) {
+            Map<String, List<WholesaleOffer>> selectedGroupOffers,
+            Map<String, MixedBatchPolicy> allPolicies) {
         boolean waivesSkuMinimum(WholesaleOffer offer, boolean selected) {
             if (offer.mixedGroupId().isBlank() || !selected) {
                 return false;
@@ -63,6 +64,20 @@ public final class CartViewProjector {
             }
             int selectedSkuCount = selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size();
             return policy.waivesSkuMinimumFor(selectedSkuCount);
+        }
+
+        boolean policyAllowsWaiveSkuMinimum(WholesaleOffer offer) {
+            if (offer.mixedGroupId().isBlank()) {
+                return false;
+            }
+            MixedBatchPolicy policy = allPolicies.get(offer.mixedGroupId());
+            if (policy == null || !policy.enabled()) {
+                return false;
+            }
+            return policy.merchantId().equals(offer.merchantId())
+                    && policy.waiveSkuMinimum()
+                    && (!policy.thresholdTypeEnum().isQuantity()
+                            || policy.quantityUnit().equals(offer.unit()));
         }
     }
 
@@ -209,7 +224,11 @@ public final class CartViewProjector {
     private MixedBatchEvaluation evaluateMixedGroups(ReadRepository tx, List<ResolvedCartItem> resolvedItems) {
         var selectedGroupOffers = new LinkedHashMap<String, List<WholesaleOffer>>();
         var selectedQuantity = new HashMap<String, Integer>();
+        var allGroupIds = new LinkedHashSet<String>();
         for (var resolved : resolvedItems) {
+            if (resolved.offer() != null && !resolved.offer().mixedGroupId().isBlank()) {
+                allGroupIds.add(resolved.offer().mixedGroupId());
+            }
             if (!Boolean.TRUE.equals(resolved.item().selected()) || !resolved.eligibleForMixedGroup()) {
                 continue;
             }
@@ -221,14 +240,17 @@ public final class CartViewProjector {
                         .add(offer);
             }
         }
+        var allPolicies = new HashMap<String, MixedBatchPolicy>();
+        for (String groupId : allGroupIds) {
+            tx.find(MixedBatchPolicy.class, groupId).ifPresent(policy -> allPolicies.put(groupId, policy));
+        }
         var mixedProgress = new ArrayList<CatalogQueryService.MixedBatchProgressView>();
         var satisfiedPolicies = new HashMap<String, MixedBatchPolicy>();
         for (var group : selectedGroupOffers.entrySet()) {
-            Optional<MixedBatchPolicy> policyOptional = tx.find(MixedBatchPolicy.class, group.getKey());
-            if (policyOptional.isEmpty() || !policyOptional.get().enabled()) {
+            MixedBatchPolicy policy = allPolicies.get(group.getKey());
+            if (policy == null || !policy.enabled()) {
                 continue;
             }
-            MixedBatchPolicy policy = policyOptional.get();
             CatalogQueryService.MixedBatchProgressView progress = evaluateMixedPolicy(
                     policy, group.getValue(), selectedQuantity);
             if (progress.satisfied()) {
@@ -236,7 +258,7 @@ public final class CartViewProjector {
             }
             mixedProgress.add(progress);
         }
-        return new MixedBatchEvaluation(mixedProgress, satisfiedPolicies, selectedGroupOffers);
+        return new MixedBatchEvaluation(mixedProgress, satisfiedPolicies, selectedGroupOffers, allPolicies);
     }
 
     private static CatalogQueryService.MixedBatchProgressView evaluateMixedPolicy(
@@ -314,7 +336,8 @@ public final class CartViewProjector {
                 item.listingId(), merchantId, item.quantity(), item.seenVersion(), selected,
                 offer.title(), offer.skuCode(), offer.spuId(), offer.specs(), offer.unit(),
                 offer.minOrderQty(), offer.purchaseStep(), matchedTier.threshold(), unitCents, subtotal,
-                stock.available(), offer.mixedGroupId(), purchasable, offer.version() != item.seenVersion(),
+                stock.available(), offer.mixedGroupId(), mixedEvaluation.policyAllowsWaiveSkuMinimum(offer),
+                purchasable, offer.version() != item.seenVersion(),
                 status.name(), sortedDeliveryMethods(offer));
     }
 

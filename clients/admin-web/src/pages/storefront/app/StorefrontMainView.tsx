@@ -62,6 +62,8 @@ export interface StorefrontMainViewProps {
   catalogLoading: boolean;
   catalogError: string;
   buyerStats: BuyerLiveStats;
+  buyerStatsError?: string;
+  onRetryBuyerStats?: () => void;
   buyerCenterRefreshKey: number;
   cartItemCount: number;
   favoriteIds: Set<string>;
@@ -119,6 +121,8 @@ export function StorefrontMainView({
   catalogLoading,
   catalogError,
   buyerStats,
+  buyerStatsError = "",
+  onRetryBuyerStats,
   buyerCenterRefreshKey,
   cartItemCount,
   favoriteIds,
@@ -267,6 +271,8 @@ export function StorefrontMainView({
             pickupOnly={filters.pickupOnly}
             sortBy={filters.sortBy}
             buyerStats={buyerStats}
+            buyerStatsError={buyerStatsError}
+            onRetryBuyerStats={onRetryBuyerStats}
             favoriteIds={favoriteIds}
             footprintCount={footprintCount}
             onSceneChange={(next) =>

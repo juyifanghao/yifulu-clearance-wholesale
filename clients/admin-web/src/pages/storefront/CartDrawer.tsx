@@ -23,6 +23,8 @@ export interface CartDrawerProps {
   capabilities?: StorefrontCapabilities;
   cart: CartView | null;
   loading: boolean;
+  retrying?: boolean;
+  cartError?: string;
   onClose: () => void;
   onCartUpdated: (next: CartView) => void;
   onReloadCart: () => Promise<void>;
@@ -42,6 +44,8 @@ export function CartDrawer({
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   cart,
   loading,
+  retrying = false,
+  cartError = "",
   onClose,
   onCartUpdated,
   onReloadCart,
@@ -78,19 +82,28 @@ export function CartDrawer({
   if (!open) return null;
 
   const groups = cart?.merchantGroups ?? [];
+  const writeBusy = batchBusy || Boolean(busyListingId);
+  const reloadBusy = loading || retrying;
 
   const handleOpenShopAndClose = (merchantId: string) => {
+    if (writeBusy) return;
     onClose();
     onOpenShop(merchantId);
   };
 
   const handleOpenProductAndClose = (listingId: string) => {
+    if (writeBusy) return;
     onClose();
     onOpenProductById(listingId);
   };
 
   return (
-    <StorefrontDrawer open={open} onClose={onClose} ariaLabel="进货单">
+    <StorefrontDrawer
+      open={open}
+      onClose={onClose}
+      ariaLabel="进货单"
+      disableDismiss={writeBusy}
+    >
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <ShoppingCart size={19} className="shrink-0 text-brand-storefront" />
@@ -108,7 +121,7 @@ export function CartDrawer({
             <button
               type="button"
               className={`${SF_BTN_GHOST_SM} whitespace-nowrap`}
-              disabled={batchBusy}
+              disabled={writeBusy}
               onClick={() => void handleClearInvalidLines()}
             >
               <Trash2 size={13} />
@@ -116,8 +129,9 @@ export function CartDrawer({
             </button>
           )}
           <Dialog.Close
+            disabled={writeBusy}
             aria-label="关闭进货单"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-canvas-storefront hover:text-ink-storefront"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-canvas-storefront hover:text-ink-storefront disabled:cursor-not-allowed disabled:opacity-40"
           >
             <X size={18} />
           </Dialog.Close>
@@ -127,6 +141,23 @@ export function CartDrawer({
       {drawerError && (
         <div className={`mx-4 mt-3 ${SF_ALERT_ERROR}`} role="alert">
           {drawerError}
+        </div>
+      )}
+
+      {isLoggedIn && cartError && cart && (
+        <div
+          className={`mx-4 mt-3 flex items-center justify-between gap-2 ${SF_ALERT_ERROR}`}
+          role="alert"
+        >
+          <span>{cartError}</span>
+          <button
+            type="button"
+            disabled={reloadBusy}
+            className="shrink-0 rounded border border-current px-2 py-0.5 text-caption font-semibold hover:opacity-80 disabled:opacity-50"
+            onClick={() => void onReloadCart()}
+          >
+            {reloadBusy ? "重试中…" : "重试加载"}
+          </button>
         </div>
       )}
 
@@ -151,6 +182,21 @@ export function CartDrawer({
           <div className={SF_STATE_BOX}>
             <div className={SF_SPINNER} />
             <p className="text-dense text-ink-muted">正在同步进货单…</p>
+          </div>
+        ) : cartError && !cart ? (
+          <div className={SF_STATE_BOX} role="alert">
+            <h3 className="text-base font-bold text-ink-storefront">
+              进货单加载失败
+            </h3>
+            <p className="text-dense text-ink-muted">{cartError}</p>
+            <button
+              type="button"
+              disabled={reloadBusy}
+              className={SF_BTN_PRIMARY}
+              onClick={() => void onReloadCart()}
+            >
+              {reloadBusy ? "正在重新加载…" : "重新加载"}
+            </button>
           </div>
         ) : groups.length === 0 ? (
           <div className={SF_STATE_BOX}>

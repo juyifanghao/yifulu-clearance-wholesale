@@ -313,6 +313,14 @@ export function useStorefrontCatalogAndBuyerData({
   const catalogError = catalogQuery.error
     ? translateStorefrontError(catalogQuery.error, "货源目录读取失败")
     : "";
+  const cartError =
+    user && cartQuery.isError
+      ? translateStorefrontError(cartQuery.error, "进货单加载失败，请稍后重试")
+      : "";
+  const buyerStatsError =
+    user && statsQuery.isError
+      ? translateStorefrontError(statsQuery.error, "采购统计读取失败")
+      : "";
 
   const cartItemCount = cart ? cart.items.length : 0;
 
@@ -323,8 +331,11 @@ export function useStorefrontCatalogAndBuyerData({
     catalogError,
     cart,
     cartLoading: Boolean(user?.id) && cartQuery.isPending,
+    cartFetching: Boolean(user?.id) && cartQuery.isFetching,
+    cartError,
     cartItemCount,
     buyerStats,
+    buyerStatsError,
     capabilities,
     buyerCenterRefreshKey,
     resetBuyerData,

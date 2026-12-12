@@ -12,6 +12,7 @@ import {
 import type { CartLineView, CartMerchantGroup } from "../storefrontTypes";
 import {
   computeLineFixQty,
+  computeNextSteppedQty,
   isLineUnavailable,
   minAllowedForLine,
 } from "./cartDrawerModel";
@@ -59,6 +60,8 @@ export function CartLineRow({
   const numDraft = Number(draftVal) || line.quantity;
   const minAllowed = minAllowedForLine(group, line);
   const stepQty = Math.max(1, line.purchaseStep || 1);
+  const canStepUp =
+    computeNextSteppedQty(group, line, draftVal, 1) > numDraft;
   const fixQty = computeLineFixQty(line, group);
   const specSummary = formatSpecSummary(line.specs);
   const metaParts: string[] = [];
@@ -176,6 +179,7 @@ export function CartLineRow({
               disabled={
                 busy ||
                 unavailable ||
+                !canStepUp ||
                 numDraft + stepQty > (line.available ?? 9999)
               }
               onClick={() => onStepQty(group, line, 1)}

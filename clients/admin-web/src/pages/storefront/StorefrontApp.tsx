@@ -527,6 +527,8 @@ export function StorefrontApp({
         catalogLoading={data.catalogLoading}
         catalogError={data.catalogError}
         buyerStats={data.buyerStats}
+        buyerStatsError={data.buyerStatsError}
+        onRetryBuyerStats={() => void data.refreshBuyerStats()}
         buyerCenterRefreshKey={data.buyerCenterRefreshKey}
         cartItemCount={data.cartItemCount}
         favoriteIds={favoriteIdSet}
@@ -599,6 +601,8 @@ export function StorefrontApp({
         cartOpen={cartOpen}
         cart={data.cart}
         cartLoading={data.cartLoading}
+        cartFetching={data.cartFetching}
+        cartError={data.cartError}
         checkoutState={checkoutState}
         authModal={authModal}
         openShopModal={openShopModal}
