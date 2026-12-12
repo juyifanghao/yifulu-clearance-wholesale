@@ -13,6 +13,17 @@ const {
   persistContactDraft,
   projectServerPreviewPatch,
 } = require("./checkoutContext");
+const {
+  PENDING_ORDER_CONFIRM_MESSAGE,
+  generateTxKey,
+  classifyCommandOutcome,
+  resolveSessionUserId,
+  computeOrderPlaceFingerprint,
+  saveOrderPlaceHandle,
+  readOrderPlaceHandle,
+  removeOrderPlaceHandle,
+  reconcilePendingOrderPlace,
+} = require("./txRecovery");
 
 function collectCartTitleMap(previewItems, latestCart) {
   const titleById = Object.create(null);
@@ -89,13 +100,32 @@ function showNoticeToast(title) {
 }
 
 /**
- * Notify buyer clearly when server rejects `order.place` due to `PRICE_CHANGED`
- * (or checkout changes) and the latest authoritative `checkout.preview` has been refreshed.
- * @param {{ prevTotalText?: string, nextTotalText: string, isPriceChanged: boolean }} params
+ * Notify buyer clearly when server rejects `order.place` due to `PRICE_CHANGED`,
+ * `CHECKOUT_CHANGED_REPREVIEW`, or `CHECKOUT_QUOTE_EXPIRED` and the latest authoritative
+ * `checkout.preview` has been refreshed.
+ * @param {{ prevTotalText?: string, nextTotalText: string, isPriceChanged: boolean, isCheckoutChanged?: boolean }} params
  */
 function notifyPriceChangedModal(params) {
-  const { prevTotalText, nextTotalText, isPriceChanged } = params;
+  const { prevTotalText, nextTotalText, isPriceChanged, isCheckoutChanged } =
+    params;
   const changed = Boolean(prevTotalText && prevTotalText !== nextTotalText);
+  if (isCheckoutChanged) {
+    const title = "商品信息已更新";
+    const content = changed
+      ? `商品披露或交易条件已更新，请核对最新内容后重新提交（应付金额已由 ¥${prevTotalText} 更新为 ¥${nextTotalText}）。`
+      : `商品披露或交易条件已更新，请核对最新内容后重新提交（当前应付金额 ¥${nextTotalText}）。`;
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      wx.showModal({
+        title,
+        content,
+        showCancel: false,
+        confirmText: "我知道了",
+      });
+      return;
+    }
+    showNoticeToast("商品披露或交易条件已更新，请核对最新内容后重新提交");
+    return;
+  }
   const title = isPriceChanged ? "商品价格已变动" : "结算金额已刷新";
   const content = changed
     ? `应付金额已由 ¥${prevTotalText} 更新为 ¥${nextTotalText}，请核对最新价格后重新点击提交订单。`
@@ -117,12 +147,12 @@ function notifyPriceChangedModal(params) {
 }
 
 /**
- * Decide recovery path after `order.place` fails.
- * Priority: listing unavailable -> CART_CHANGED_REPREVIEW(fromCart) -> PRICE_CHANGED -> CHECKOUT_CHANGED_REPREVIEW/CHECKOUT_QUOTE_EXPIRED -> rethrow.
+ * Decide recovery path after `order.place` fails with `REJECTED`.
+ * Priority: listing unavailable -> CART_CHANGED_REPREVIEW(fromCart) -> PRICE_CHANGED -> CHECKOUT_CHANGED_REPREVIEW -> CHECKOUT_QUOTE_EXPIRED -> rethrow.
  * @param {{ err: any, fromCart: boolean, hasSelections: boolean }} params
  * @returns {{
- *   outcome: "LISTING_UNAVAILABLE" | "CART_CHANGED" | "PRICE_CHANGED" | "STALE_QUOTE" | "REJECTED",
- *   recovery: "UNAVAILABLE" | "SYNC_CART" | "REPREVIEW_PRICE_CHANGED" | "REPREVIEW" | "NONE",
+ *   outcome: "LISTING_UNAVAILABLE" | "CART_CHANGED" | "PRICE_CHANGED" | "CHECKOUT_CHANGED" | "STALE_QUOTE" | "REJECTED",
+ *   recovery: "UNAVAILABLE" | "SYNC_CART" | "REPREVIEW_PRICE_CHANGED" | "REPREVIEW_CHECKOUT_CHANGED" | "REPREVIEW" | "NONE",
  *   rethrow: boolean,
  * }}
  */
@@ -149,12 +179,14 @@ function decideSubmitOrderFailure(params) {
       rethrow: false,
     };
   }
-  if (
-    err &&
-    (err.code === "CHECKOUT_QUOTE_EXPIRED" ||
-      err.code === "CHECKOUT_CHANGED_REPREVIEW") &&
-    hasSelections
-  ) {
+  if (err && err.code === "CHECKOUT_CHANGED_REPREVIEW" && hasSelections) {
+    return {
+      outcome: "CHECKOUT_CHANGED",
+      recovery: "REPREVIEW_CHECKOUT_CHANGED",
+      rethrow: false,
+    };
+  }
+  if (err && err.code === "CHECKOUT_QUOTE_EXPIRED" && hasSelections) {
     return {
       outcome: "STALE_QUOTE",
       recovery: "REPREVIEW",
@@ -421,6 +453,57 @@ async function runCheckoutSubmit(page, deps) {
   ) {
     return;
   }
+  if (page._reconcilePromise) {
+    try {
+      const inflight = await page._reconcilePromise;
+      if (page._unloaded || (inflight && inflight.outcome === "COMMITTED")) {
+        return;
+      }
+    } catch (ignored) {}
+  }
+  const initialUserId = resolveSessionUserId(api);
+  if (!page.data.quote && initialUserId && readOrderPlaceHandle(initialUserId)) {
+    let stopAfterReconcile = false;
+    page._submitting = true;
+    try {
+      await run(page, async () => {
+        const recon = await reconcilePendingOrderPlace(api, initialUserId, {
+          ui,
+          clearOnNotFound: true,
+          onClearDraft: clearCheckoutDraftStorage,
+          shouldNavigate: () => !page._unloaded,
+          onCommitted: () => {
+            if (!page._unloaded) {
+              page.setData({ priceDiffNotice: null, cartChangeNotice: null });
+            }
+          },
+        });
+        if (recon.outcome === "COMMITTED") {
+          stopAfterReconcile = true;
+          return;
+        }
+        if (recon.outcome === "UNKNOWN") {
+          stopAfterReconcile = true;
+          if (
+            recon.error &&
+            (recon.error.loginRequired ||
+              recon.error.status === 401 ||
+              recon.error.code === "LOGIN_REQUIRED" ||
+              recon.error.code === "UNAUTHORIZED")
+          ) {
+            throw recon.error;
+          }
+          showNoticeToast(PENDING_ORDER_CONFIRM_MESSAGE);
+          throw new Error(PENDING_ORDER_CONFIRM_MESSAGE);
+        }
+      });
+    } finally {
+      page._submitting = false;
+    }
+    if (stopAfterReconcile || page._unloaded) {
+      return;
+    }
+  }
   if (!page.data.quote) {
     if (
       !page.data.selections ||
@@ -456,6 +539,7 @@ async function runCheckoutSubmit(page, deps) {
     freightCents: Number(activeQuote.freightCents || 0),
     totalCents: Number(activeQuote.totalCents || 0),
   };
+  /** @type {any} */
   let placePayload;
   try {
     placePayload = buildPlaceOrderPayload(
@@ -469,6 +553,13 @@ async function runCheckoutSubmit(page, deps) {
       errorRef: "",
     });
     return;
+  }
+  if (
+    activeQuote &&
+    typeof activeQuote.id === "string" &&
+    activeQuote.id.trim()
+  ) {
+    placePayload.expectedPreviewId = activeQuote.id.trim();
   }
   const deliveryPhone =
     placePayload && placePayload.delivery ? placePayload.delivery.phone : "";
@@ -485,8 +576,74 @@ async function runCheckoutSubmit(page, deps) {
   page._submitting = true;
   try {
     await run(page, async () => {
+      const userId = resolveSessionUserId(api);
+      const payloadFingerprint = computeOrderPlaceFingerprint(placePayload);
+      let idemKey = "";
+      let handleCreatedAt = Date.now();
+      if (userId && readOrderPlaceHandle(userId)) {
+        const recon = await reconcilePendingOrderPlace(api, userId, {
+          ui,
+          currentPayloadFingerprint: payloadFingerprint,
+          onClearDraft: clearCheckoutDraftStorage,
+          shouldNavigate: () => !page._unloaded,
+          onCommitted: () => {
+            if (!page._unloaded) {
+              page.setData({
+                priceDiffNotice: null,
+                cartChangeNotice: null,
+              });
+            }
+          },
+        });
+        if (recon.outcome === "COMMITTED") {
+          return;
+        }
+        if (recon.outcome === "UNKNOWN") {
+          if (
+            recon.error &&
+            (recon.error.loginRequired ||
+              recon.error.status === 401 ||
+              recon.error.code === "LOGIN_REQUIRED" ||
+              recon.error.code === "UNAUTHORIZED")
+          ) {
+            throw recon.error;
+          }
+          showNoticeToast(PENDING_ORDER_CONFIRM_MESSAGE);
+          throw new Error(PENDING_ORDER_CONFIRM_MESSAGE);
+        }
+        if (recon.outcome === "NOT_FOUND" && recon.reusableKey) {
+          idemKey = recon.reusableKey;
+          if (recon.handle && typeof recon.handle.createdAt === "number") {
+            handleCreatedAt = recon.handle.createdAt;
+          }
+        }
+      }
+      if (!idemKey) {
+        idemKey =
+          api && typeof api.uid === "function" ? api.uid() : generateTxKey();
+      }
+      if (userId) {
+        saveOrderPlaceHandle({
+          userId,
+          command: "order.place",
+          key: idemKey,
+          quoteId: placePayload.expectedPreviewId || "",
+          payloadFingerprint,
+          fromCart: Boolean(page.data.fromCart),
+          expectedTotalCents: placePayload.expectedTotalCents,
+          createdAt: handleCreatedAt,
+        });
+      }
       try {
-        const result = await api.command("order.place", placePayload, "place");
+        const result = await api.command(
+          "order.place",
+          placePayload,
+          "place",
+          idemKey,
+        );
+        if (userId) {
+          removeOrderPlaceHandle(userId, idemKey);
+        }
         const placedFromCart = Boolean(page.data.fromCart);
         clearCheckoutDraftStorage();
         if (placedFromCart && api && typeof api.request === "function") {
@@ -508,6 +665,17 @@ async function runCheckoutSubmit(page, deps) {
           redirect: true,
         });
       } catch (e) {
+        const txOutcome =
+          api && typeof api.classifyCommandOutcome === "function"
+            ? api.classifyCommandOutcome(e)
+            : classifyCommandOutcome(e);
+        if (txOutcome === "REJECTED") {
+          if (userId) {
+            removeOrderPlaceHandle(userId, idemKey);
+          }
+        } else {
+          throw e;
+        }
         const decision = decideSubmitOrderFailure({
           err: e,
           fromCart: Boolean(page.data.fromCart),
@@ -528,6 +696,7 @@ async function runCheckoutSubmit(page, deps) {
         }
         if (
           decision.recovery === "REPREVIEW_PRICE_CHANGED" ||
+          decision.recovery === "REPREVIEW_CHECKOUT_CHANGED" ||
           decision.recovery === "REPREVIEW"
         ) {
           repreviewMode = decision.recovery;
@@ -562,6 +731,7 @@ async function runCheckoutSubmit(page, deps) {
         prevTotalText,
         nextTotalText,
         isPriceChanged: repreviewMode === "REPREVIEW_PRICE_CHANGED",
+        isCheckoutChanged: repreviewMode === "REPREVIEW_CHECKOUT_CHANGED",
       });
     }
   }

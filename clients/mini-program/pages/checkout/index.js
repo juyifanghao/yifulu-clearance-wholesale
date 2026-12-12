@@ -6,6 +6,7 @@ const {
 const {
   CHECKOUT_SELECTIONS_KEY,
   CHECKOUT_FROM_CART_KEY,
+  clearCheckoutDraftStorage,
   createInitialCheckoutData,
   normalizePickupPoints,
   readContactDraft,
@@ -23,30 +24,91 @@ const {
   runSyncCartAndRePreview,
   runCheckoutSubmit,
 } = require("../../utils/checkoutOrderSubmit");
+const {
+  resolveSessionUserId,
+  readOrderPlaceHandle,
+  reconcilePendingOrderPlace,
+} = require("../../utils/txRecovery");
 const { api, run, form } = ui;
 
 Page({
   /** @type {number | null} */
   _previewTimer: null,
+  /** @type {Promise<any> | null} */
+  _reconcilePromise: null,
   _unloaded: false,
   _contextSeq: 0,
   _previewSeq: 0,
   _activePreviewSeq: 0,
   _submitting: false,
   data: createInitialCheckoutData(typeof wx.chooseAddress === "function"),
+  reconcilePendingOrder() {
+    if (this._unloaded || this._submitting) {
+      return Promise.resolve(null);
+    }
+    if (this._reconcilePromise) {
+      return this._reconcilePromise;
+    }
+    const userId = resolveSessionUserId(api);
+    if (!userId || !readOrderPlaceHandle(userId)) {
+      return Promise.resolve(null);
+    }
+    this._reconcilePromise = reconcilePendingOrderPlace(api, userId, {
+      ui,
+      clearOnNotFound: true,
+      onClearDraft: clearCheckoutDraftStorage,
+      shouldNavigate: () => !this._unloaded,
+      onCommitted: () => {
+        if (this._unloaded) return;
+        this._contextSeq = (this._contextSeq || 0) + 1;
+        const resetPatch = {
+          selections: [],
+          previewItems: [],
+          contextLoading: false,
+          quote: null,
+          lastShownQuote: null,
+          priceDiffNotice: null,
+          cartChangeNotice: null,
+        };
+        this._invalidatePreview(resetPatch);
+        this.setData(resetPatch);
+      },
+    }).finally(() => {
+      this._reconcilePromise = null;
+    });
+    return this._reconcilePromise;
+  },
   onLoad() {
     this._unloaded = false;
+    this._reconcilePromise = null;
     const selections = wx.getStorageSync(CHECKOUT_SELECTIONS_KEY) || [];
     const fromCart = Boolean(wx.getStorageSync(CHECKOUT_FROM_CART_KEY));
+    const userId = resolveSessionUserId(api);
+    const hasPendingTx = Boolean(userId && readOrderPlaceHandle(userId));
     const init = Object.assign(
       {
         selections,
         fromCart,
+        contextLoading: Boolean(hasPendingTx && selections.length),
         canChooseAddress: typeof wx.chooseAddress === "function",
       },
       readContactDraft(api) || {},
     );
     this.setData(init);
+    if (hasPendingTx) {
+      this.reconcilePendingOrder().then((recon) => {
+        if (this._unloaded) return;
+        if (recon && recon.outcome === "COMMITTED") {
+          return;
+        }
+        if (selections.length && api && typeof api.request === "function") {
+          this.loadContext(selections);
+        } else if (this.data.contextLoading) {
+          this.setData({ contextLoading: false });
+        }
+      });
+      return;
+    }
     if (selections.length && api && typeof api.request === "function") {
       this.loadContext(selections);
     }
@@ -54,6 +116,22 @@ Page({
   onShow() {
     if (api && typeof api.requireLogin === "function") {
       if (!api.requireLogin()) return;
+    }
+    const userId = resolveSessionUserId(api);
+    if (userId && readOrderPlaceHandle(userId)) {
+      this.reconcilePendingOrder().then((recon) => {
+        if (this._unloaded || (recon && recon.outcome === "COMMITTED")) {
+          return;
+        }
+        if (!this.data.receiver && !this.data.phone && !this.data.address) {
+          const contactPatch = readContactDraft(api);
+          if (contactPatch) {
+            this.setData(contactPatch);
+            this.autoPreview();
+          }
+        }
+      });
+      return;
     }
     if (!this.data.receiver && !this.data.phone && !this.data.address) {
       const contactPatch = readContactDraft(api);
