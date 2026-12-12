@@ -102,7 +102,7 @@ class DashboardAndCartCharacterizationTest {
             "listingId merchantId quantity seenVersion selected title purchasable statusCode");
     private static final Set<String> PRICED_LINE_KEYS = keys(
             "listingId merchantId quantity seenVersion selected title skuCode spuId specs unit minOrderQty purchaseStep "
-                    + "matchedTierThreshold unitPriceCents lineSubtotalCents available mixedGroupId purchasable versionChanged statusCode deliveryMethods");
+                    + "matchedTierThreshold unitPriceCents lineSubtotalCents available mixedGroupId waiveSkuMinimum purchasable versionChanged statusCode deliveryMethods");
     private static final Set<String> MIXED_PROGRESS_KEYS = keys(
             "mixedGroupId thresholdType minimum current shortfall satisfied waiveSkuMinimum skuMinimumWaived quantityUnit unitConflict");
 

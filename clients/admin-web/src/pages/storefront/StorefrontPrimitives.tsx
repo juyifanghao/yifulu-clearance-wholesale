@@ -465,6 +465,7 @@ export function StorefrontDrawer({
   return (
     <Dialog.Root
       open={open}
+      disablePointerDismissal={disableDismiss}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !disableDismiss) onClose();
       }}

@@ -40,6 +40,8 @@ export function CatalogGrid({
   pickupOnly,
   sortBy,
   buyerStats,
+  buyerStatsError = "",
+  onRetryBuyerStats,
   favoriteIds,
   footprintCount,
   onSceneChange,
@@ -75,6 +77,8 @@ export function CatalogGrid({
   pickupOnly: boolean;
   sortBy: StorefrontSort;
   buyerStats: BuyerLiveStats;
+  buyerStatsError?: string;
+  onRetryBuyerStats?: () => void;
   favoriteIds: Set<string>;
   footprintCount: number;
   onSceneChange: (scene: StorefrontScene) => void;
@@ -145,6 +149,8 @@ export function CatalogGrid({
             clearanceBentoItems={summary.clearanceBentoItems}
             fastConsumableItems={summary.fastConsumableItems}
             buyerStats={buyerStats}
+            buyerStatsError={buyerStatsError}
+            onRetryBuyerStats={onRetryBuyerStats}
             favoriteCount={favoriteIds.size}
             footprintCount={footprintCount}
             onSelectCategory={onSelectCategory}

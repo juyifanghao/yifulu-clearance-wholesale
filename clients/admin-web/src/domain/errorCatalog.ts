@@ -144,7 +144,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_MERCHANT_ROLE: "所选店铺岗位角色无效",
   INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
   INVALID_MESSAGE: "留言备注不能为空且长度不能超过 1000 字",
-  INVALID_MIXED_MINIMUM: "混批最低门槛必须大于 0",
+  INVALID_MIXED_MINIMUM: "混批最低门槛无效（按件数须至少为 2，按金额须大于 0）",
   INVALID_MIXED_THRESHOLD: "请选择有效的混批门槛类型（按件数或按金额）",
   INVALID_MIXED_UNIT: "请填写有效的混批计价单位（1-30 个字符）",
   INVALID_NAME: "名称不能为空且长度不能超过 120 个字符",

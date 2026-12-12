@@ -134,11 +134,12 @@ function decorateGroup(group) {
       : null;
     const linePolicyWaived = Boolean(
       line.mixedGroupId &&
-        ((progress &&
-          !progress.unitConflict &&
-          (progress.waiveSkuMinimum || progress.skuMinimumWaived)) ||
-          line.waiveSkuMinimum ||
-          line.skuMinimumWaived),
+        (typeof line.waiveSkuMinimum === "boolean"
+          ? line.waiveSkuMinimum
+          : (progress &&
+              !progress.unitConflict &&
+              (progress.waiveSkuMinimum || progress.skuMinimumWaived)) ||
+            line.skuMinimumWaived),
     );
     const lineEffectiveWaived = Boolean(
       line.selected &&
@@ -220,7 +221,7 @@ function decorateGroup(group) {
     } else if (group.selectedCount > 50) {
       checkoutHint = "单笔订单最多支持结算 50 款商品，请分批结算";
     } else {
-      const problem = lines.find((l) => l.selected && l.statusText);
+      const problem = lines.find((l) => l.selected && l.openable && l.statusText);
       checkoutHint = (problem && problem.statusText) || "请先调整商品数量";
     }
   }
@@ -433,12 +434,19 @@ Page({
       return;
     }
     const selections = group.lines
-      .filter((x) => x.selected)
+      .filter((x) => x.selected && x.openable && x.statusCode === "OK")
       .map((x) => ({
         listingId: x.listingId,
         quantity: x.quantity,
         quotationId: "",
       }));
+    if (!selections.length) {
+      this.setData({
+        error: group.checkoutHint || "当前没有可结算的有效商品",
+        errorRef: "",
+      });
+      return;
+    }
     wx.setStorageSync("market.checkout.fromCart", true);
     wx.setStorageSync("market.checkout.selections", selections);
     ui.go("/pages/checkout/index");

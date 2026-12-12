@@ -99,6 +99,7 @@ public class CatalogQueryService {
             long lineSubtotalCents,
             int available,
             String mixedGroupId,
+            boolean waiveSkuMinimum,
             boolean purchasable,
             boolean versionChanged,
             String statusCode,

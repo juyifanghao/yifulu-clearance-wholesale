@@ -225,6 +225,7 @@ export interface CartLineView {
   lineSubtotalCents?: number;
   available?: number;
   mixedGroupId?: string;
+  waiveSkuMinimum?: boolean;
   purchasable?: boolean;
   versionChanged?: boolean;
   statusCode: string;

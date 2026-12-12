@@ -29,6 +29,7 @@ public record CartViewResponseDTO(
             Long lineSubtotalCents,
             Integer available,
             String mixedGroupId,
+            Boolean waiveSkuMinimum,
             boolean purchasable,
             Boolean versionChanged,
             String statusCode,

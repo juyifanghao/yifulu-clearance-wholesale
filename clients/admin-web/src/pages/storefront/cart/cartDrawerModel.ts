@@ -89,7 +89,11 @@ export function isLineWaiveEligibleInGroup(
   group: CartMerchantGroup | undefined,
   line: CartLineView,
 ): boolean {
-  if (!group || !line.mixedGroupId) return false;
+  if (!line.mixedGroupId) return false;
+  if (typeof line.waiveSkuMinimum === "boolean") {
+    return line.waiveSkuMinimum;
+  }
+  if (!group) return false;
   return group.mixedProgress.some(
     (p) =>
       p.mixedGroupId === line.mixedGroupId &&
@@ -222,9 +226,20 @@ export function computeNextSteppedQty(
   const minQty = Math.max(1, line.minOrderQty || 1);
   const waiveAllowed = isLineWaiveEligibleInGroup(group, line);
   const minAllowed = minAllowedForLine(group, line);
-  const maxAllowed = Math.max(minAllowed, line.available ?? 9999);
+  const hasStockCap =
+    typeof line.available === "number" && Number.isFinite(line.available);
+  const stockCap = hasStockCap
+    ? Math.max(0, Math.floor(line.available as number))
+    : 9999;
   const baseQty = Number(rawDraft ?? line.quantity);
   const safeBase = Number.isFinite(baseQty) ? baseQty : line.quantity;
+  if (stockCap < minAllowed) {
+    if (delta > 0) {
+      return safeBase;
+    }
+    return Math.max(1, Math.min(safeBase, Math.max(1, stockCap)));
+  }
+  const maxAllowed = stockCap;
   const candidate = Math.min(
     maxAllowed,
     Math.max(minAllowed, safeBase + delta * step),
@@ -245,8 +260,17 @@ export function computeSnappedDraftQty(
   const step = Math.max(1, line.purchaseStep || 1);
   const waiveAllowed = isLineWaiveEligibleInGroup(group, line);
   const minAllowed = minAllowedForLine(group, line);
-  const maxAllowed = Math.max(minAllowed, line.available ?? 9999);
-  return snapCartLineQty(raw, minQty, step, maxAllowed, waiveAllowed);
+  const hasStockCap =
+    typeof line.available === "number" && Number.isFinite(line.available);
+  const stockCap = hasStockCap
+    ? Math.max(0, Math.floor(line.available as number))
+    : 9999;
+  if (stockCap < minAllowed) {
+    if (stockCap <= 0) return line.quantity;
+    const safeRaw = Number.isFinite(raw) ? Math.floor(raw) : line.quantity;
+    return Math.min(stockCap, Math.max(1, safeRaw));
+  }
+  return snapCartLineQty(raw, minQty, step, stockCap, waiveAllowed);
 }
 
 /**

@@ -262,6 +262,13 @@ export function useStorefrontBuyerStatsQuery(userId: string | null | undefined) 
           buyerClient.loadBuyerQuotes(signal),
           buyerClient.loadBuyerAppointments(signal),
         ]);
+        if (
+          ordRes.status === "rejected" &&
+          quoRes.status === "rejected" &&
+          aptRes.status === "rejected"
+        ) {
+          throw ordRes.reason;
+        }
         const ords = ordRes.status === "fulfilled" ? ordRes.value : [];
         const quos = quoRes.status === "fulfilled" ? quoRes.value : [];
         const apts = aptRes.status === "fulfilled" ? aptRes.value : [];

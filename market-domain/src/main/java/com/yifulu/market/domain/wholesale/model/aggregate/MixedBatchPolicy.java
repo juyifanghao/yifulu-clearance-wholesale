@@ -14,10 +14,14 @@ public record MixedBatchPolicy(String id, long version, String merchantId, Strin
     public MixedBatchPolicy {
         MixedThresholdType parsedType = MixedThresholdType.parse(thresholdType);
         thresholdType = parsedType.name();
-        require(minimum > 0, WholesaleErrorCode.INVALID_MIXED_MINIMUM);
-        Checks.amount(minimum);
-        if (parsedType.isQuantity())
+        if (parsedType.isQuantity()) {
+            require(minimum >= 2, WholesaleErrorCode.INVALID_MIXED_MINIMUM);
+            Checks.amount(minimum);
             Checks.text(quantityUnit, "MIXED_UNIT", 30);
+        } else {
+            require(minimum > 0, WholesaleErrorCode.INVALID_MIXED_MINIMUM);
+            Checks.amount(minimum);
+        }
     }
 
     public MixedThresholdType thresholdTypeEnum() {

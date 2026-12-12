@@ -103,7 +103,16 @@ export function MixedBatchPolicyDrawer({
       }
       minimumValue = parsed;
     } else {
-      const cents = parseYuanToCents(values.minimumAmountYuan);
+      const rawAmount = String(values.minimumAmountYuan ?? "").trim();
+      if (/^\d+\.\d{3,}$/.test(rawAmount)) {
+        setError("按金额混批的最低货款金额最多支持两位小数");
+        return;
+      }
+      if (!/^\d+(?:\.\d{1,2})?$/.test(rawAmount)) {
+        setError("按金额混批的最低货款金额须大于 0 元，且最多两位小数");
+        return;
+      }
+      const cents = parseYuanToCents(rawAmount);
       if (cents === null || cents <= 0) {
         setError("按金额混批的最低货款金额须大于 0 元");
         return;
@@ -211,8 +220,16 @@ export function MixedBatchPolicyDrawer({
                     precision={0}
                     disabled={!canCreate}
                     className="w-full"
+                    style={{ width: "100%" }}
                     aria-label="混批最低总数量"
-                    suffix={quantityUnit || "件"}
+                    suffix={
+                      <span
+                        className="inline-block max-w-[5.5rem] truncate align-bottom"
+                        title={quantityUnit || "件"}
+                      >
+                        {quantityUnit || "件"}
+                      </span>
+                    }
                   />
                 </Form.Item>
 
@@ -263,6 +280,7 @@ export function MixedBatchPolicyDrawer({
               >
                 <Input
                   prefix="¥"
+                  maxLength={14}
                   disabled={!canCreate}
                   inputMode="decimal"
                   placeholder="例如：1000"
