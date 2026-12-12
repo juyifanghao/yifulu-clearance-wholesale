@@ -1529,6 +1529,7 @@ export interface PiiEncryptionStatusResponseDTO {
 
 export interface PlaceOrderRequestDTO {
   delivery: DeliveryRequestDTO;
+  expectedPreviewId?: string | null;
   expectedTotalCents: number;
   fromCart?: boolean | null;
   pickupPointId?: string | null;

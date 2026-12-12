@@ -11,4 +11,14 @@ public record PlaceOrderRequestDTO(
         @NotNull @Valid DeliveryRequestDTO delivery,
         String pickupPointId,
         Boolean fromCart,
-        @Positive long expectedTotalCents) {}
+        @Positive long expectedTotalCents,
+        String expectedPreviewId) {
+    public PlaceOrderRequestDTO(
+            List<SelectionRequestDTO> selections,
+            DeliveryRequestDTO delivery,
+            String pickupPointId,
+            Boolean fromCart,
+            long expectedTotalCents) {
+        this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, null);
+    }
+}

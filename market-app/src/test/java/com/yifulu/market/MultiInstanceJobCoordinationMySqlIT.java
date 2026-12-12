@@ -446,7 +446,7 @@ class MultiInstanceJobCoordinationMySqlIT {
         var merchants = new MerchantOnboardingCases(support, auth);
         var listings = new ListingLifecycleCases(support);
         new InventoryCases(support);
-        var checkout = new CheckoutCases(support, TransactionalCheckoutStockRepository::new);
+        var checkout = new CheckoutCases(support, wechatPayPort, TransactionalCheckoutStockRepository::new);
         var payments = new PaymentCases(support, wechatPayPort, TransactionalPaymentReservationRepository::new);
         var fulfillment = new FulfillmentCases(support, TransactionalShipmentRecordingRepository::new);
         var afterSales = new AfterSalesCases(support, TransactionalPaymentReservationRepository::new);

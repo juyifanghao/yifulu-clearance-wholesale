@@ -188,10 +188,20 @@ class CheckoutCasesComplexityBehaviorTest {
             assertEquals("总仓自提地址", fallbackQuote.delivery().address());
             assertTrue(fallbackQuote.boundVersions().containsKey("storefront:" + f.merchant.id()));
 
-            // 下单前修改门店地址 -> 单事务比价下单以最新权威门店地址为准落单（不采信过期客户端地址）
+            // 下单前修改门店地址导致已确认试算摘要与门店版本漂移 -> 携原 expectedPreviewId 下单必须拒绝且零预占，重试算后按新权威地址落单
             f.merchantCases.saveStorefront(SELLER, f.key(),
                     new StorefrontSaveRequestDTO(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "新自提地址"));
-            TradeOrder fallbackOrder = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(fallbackQuote));
+            BusinessException storefrontDrifted = assertThrows(BusinessException.class,
+                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(fallbackQuote)));
+            assertEquals("CHECKOUT_CHANGED_REPREVIEW", storefrontDrifted.code());
+            assertEquals(0, f.count(TradeOrder.class));
+            assertEquals(0, f.count(StockReservation.class));
+
+            CheckoutQuote refreshedFallbackQuote = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
+                            new Delivery("PICKUP", "买家", "13800000000", ""), null, false));
+            TradeOrder fallbackOrder = f.checkout.place(
+                    BUYER, f.key(), Commands.PlaceOrder.fromQuote(refreshedFallbackQuote));
             assertEquals("新自提地址", fallbackOrder.delivery().address());
             assertEquals(fallbackQuote.totalCents(), fallbackOrder.totalCents());
         }

@@ -516,6 +516,7 @@ describe("Phase E-2: CheckoutModal expectedTotalCents & PRICE_CHANGED Auto-Refre
       await screen.findByText(/应付总额由 ¥120\.00 变更为 ¥135\.00/),
     ).toBeTruthy();
     expect(placePayloads[0]?.expectedTotalCents).toBe(12000);
+    expect(placePayloads[0]?.expectedPreviewId).toBe("chk_quote_1");
     expect(previewCalls).toBe(2);
 
     const confirmNewPriceBtn = screen.getByRole("button", {
@@ -525,6 +526,7 @@ describe("Phase E-2: CheckoutModal expectedTotalCents & PRICE_CHANGED Auto-Refre
 
     expect(await screen.findByText("订单已生成，请完成付款")).toBeTruthy();
     expect(placePayloads[1]?.expectedTotalCents).toBe(13500);
+    expect(placePayloads[1]?.expectedPreviewId).toBe("chk_quote_2");
     expect(createdOrders).toEqual(["ord_placed_e2"]);
   });
 });
