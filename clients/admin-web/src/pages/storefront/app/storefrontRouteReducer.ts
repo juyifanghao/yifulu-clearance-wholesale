@@ -21,6 +21,8 @@ export interface StorefrontRouteState {
   detailItem: CatalogItem | null;
   coldProductId: string;
   coldProductLoading: boolean;
+  coldProductError: string;
+  coldProductRetrySeq: number;
   detailInitialAction: "bid" | undefined;
 }
 
@@ -40,6 +42,8 @@ export function createInitialStorefrontRouteState(): StorefrontRouteState {
     detailItem: null,
     coldProductId: bootRoute.view === "product" ? bootRoute.listingId : "",
     coldProductLoading: bootRoute.view === "product",
+    coldProductError: "",
+    coldProductRetrySeq: 0,
     detailInitialAction: undefined,
   };
 }
@@ -65,6 +69,8 @@ export type StorefrontRouteAction =
   | { type: "VIEW_ORDER_IN_CENTER"; orderId: string }
   | { type: "COLD_PRODUCT_START" }
   | { type: "COLD_PRODUCT_LOADED"; item?: CatalogItem }
+  | { type: "COLD_PRODUCT_ERROR"; error: string }
+  | { type: "COLD_PRODUCT_RETRY" }
   | { type: "COLD_PRODUCT_FAILED" };
 
 export function storefrontRouteReducer(
@@ -81,6 +87,7 @@ export function storefrontRouteReducer(
           activeShopId: "",
           coldProductId: "",
           coldProductLoading: false,
+          coldProductError: "",
         };
       }
       if (parsed.view === "product") {
@@ -93,6 +100,7 @@ export function storefrontRouteReducer(
               ? state.detailItem
               : null,
           coldProductId: parsed.listingId,
+          coldProductError: "",
         };
       }
       if (parsed.view === "shop") {
@@ -102,6 +110,7 @@ export function storefrontRouteReducer(
           pageView: "shop",
           coldProductId: "",
           coldProductLoading: false,
+          coldProductError: "",
         };
       }
       return {
@@ -110,6 +119,7 @@ export function storefrontRouteReducer(
         pageView: "buyer-center",
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
       };
     }
     case "NAVIGATE_MARKET":
@@ -120,6 +130,7 @@ export function storefrontRouteReducer(
         highlightOrderId: "",
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
       };
     case "OPEN_SHOP":
       return {
@@ -128,6 +139,7 @@ export function storefrontRouteReducer(
         pageView: "shop",
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
       };
     case "OPEN_PRODUCT_DETAIL":
       return {
@@ -138,6 +150,7 @@ export function storefrontRouteReducer(
             : state.productReturnView,
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
         detailItem: action.item,
         detailInitialAction: action.initialAction,
         pageView: "product",
@@ -152,6 +165,8 @@ export function storefrontRouteReducer(
           action.pageView === "product" ? state.coldProductId : "",
         coldProductLoading:
           action.pageView === "product" ? state.coldProductLoading : false,
+        coldProductError:
+          action.pageView === "product" ? state.coldProductError : "",
       };
     case "OPEN_BUYER_CENTER":
       return {
@@ -162,6 +177,7 @@ export function storefrontRouteReducer(
         pageView: "buyer-center",
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
       };
     case "SET_BUYER_TAB":
       return { ...state, buyerTab: action.tab };
@@ -174,21 +190,36 @@ export function storefrontRouteReducer(
         pageView: "buyer-center",
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
       };
     case "COLD_PRODUCT_START":
-      return { ...state, coldProductLoading: true };
+      return { ...state, coldProductLoading: true, coldProductError: "" };
     case "COLD_PRODUCT_LOADED":
       return {
         ...state,
         detailItem: action.item ?? state.detailItem,
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
+      };
+    case "COLD_PRODUCT_ERROR":
+      return {
+        ...state,
+        coldProductLoading: false,
+        coldProductError: action.error,
+      };
+    case "COLD_PRODUCT_RETRY":
+      return {
+        ...state,
+        coldProductError: "",
+        coldProductRetrySeq: state.coldProductRetrySeq + 1,
       };
     case "COLD_PRODUCT_FAILED":
       return {
         ...state,
         coldProductId: "",
         coldProductLoading: false,
+        coldProductError: "",
         detailItem: null,
         pageView: "market",
       };

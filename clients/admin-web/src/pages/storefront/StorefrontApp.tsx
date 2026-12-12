@@ -530,10 +530,12 @@ export function StorefrontApp({
         buyerStatsError={data.buyerStatsError}
         onRetryBuyerStats={() => void data.refreshBuyerStats()}
         buyerCenterRefreshKey={data.buyerCenterRefreshKey}
+        cart={data.cart}
         cartItemCount={data.cartItemCount}
         favoriteIds={favoriteIdSet}
         footprintCount={footprintItems.length}
         onCloseProductDetail={nav.handleCloseProductDetail}
+        onRetryColdProduct={nav.retryColdProduct}
         onGoHome={handleGoHome}
         onNavigateToMarket={nav.navigateToMarketHome}
         onBackToCatalogFromShop={nav.backToCatalogFromShop}

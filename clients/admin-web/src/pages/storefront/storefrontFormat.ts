@@ -290,11 +290,31 @@ export function lowestUnitPriceCents(item: CatalogItem): number {
   return item.priceCents;
 }
 
-export function itemUnitLabel(item: CatalogItem): string {
-  if (item.scene === "CLEARANCE") {
-    return item.saleMode === "TAKE_ALL" ? "批" : "件";
+export function resolveClearancePieceUnit(
+  assets?: Array<{ unit?: string | null }> | null,
+  fallbackUnit?: string | null,
+): string {
+  const units = (assets ?? [])
+    .map((asset) => asset?.unit?.trim() ?? "")
+    .filter(Boolean);
+  if (units.length > 0) {
+    const first = units[0];
+    return units.every((u) => u === first) ? first : "件";
   }
-  return item.unit || "件";
+  return fallbackUnit?.trim() || "件";
+}
+
+export function itemUnitLabel(
+  item: Pick<CatalogItem, "scene" | "saleMode" | "unit"> & {
+    assets?: Array<{ unit?: string | null }>;
+  },
+): string {
+  if (item.scene === "CLEARANCE") {
+    return item.saleMode === "TAKE_ALL"
+      ? "批"
+      : resolveClearancePieceUnit(item.assets, item.unit);
+  }
+  return item.unit?.trim() || "件";
 }
 
 export interface WholesaleTierColumn { rangeLabel: string; priceCents: number; threshold: number; clickQty: number; }
@@ -394,11 +414,14 @@ export function snapQuantity(
   minOrderQty: number,
   purchaseStep: number,
   available: number,
+  waiveSkuMinimum = false,
 ): number {
   const min = Math.max(1, Math.floor(minOrderQty || 1));
   const step = Math.max(1, Math.floor(purchaseStep || 1));
   const max = Math.max(0, Math.floor(available || 0));
-  if (max > 0 && max < min) return max;
+  if (max > 0 && max < min) {
+    return waiveSkuMinimum ? Math.floor(max / step) * step : max;
+  }
   let next = Math.floor(Number.isFinite(rawQty) ? rawQty : min);
   if (next < min) next = min;
   const rem = (next - min) % step;

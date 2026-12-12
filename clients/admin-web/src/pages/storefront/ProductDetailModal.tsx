@@ -34,6 +34,7 @@ import {
 } from "./storefrontFormat";
 import type {
   BuyerInquirySubTab,
+  CartView,
   CatalogDetail,
   CatalogItem,
   CheckoutSelection,
@@ -44,6 +45,7 @@ export function ProductDetailModal({
   initialAction,
   categories,
   isLoggedIn,
+  cart,
   onClose,
   onGoHome,
   onSelectCategory,
@@ -60,6 +62,7 @@ export function ProductDetailModal({
   initialAction?: "bid";
   categories: CategoryOption[];
   isLoggedIn: boolean;
+  cart?: CartView | null;
   onClose: () => void;
   onGoHome: () => void;
   onSelectCategory: (code: string) => void;
@@ -118,6 +121,7 @@ export function ProductDetailModal({
     () => new Set(),
   );
   const [siblingNotice, setSiblingNotice] = useState("");
+  const [retrySeq, setRetrySeq] = useState(0);
   const [qtyText, setQtyText] = useState(() =>
     String(defaultInitialQty(initialItem)),
   );
@@ -153,6 +157,13 @@ export function ProductDetailModal({
     setDetailView((prev) =>
       prev.loadError ? { ...prev, loadError: "" } : prev,
     );
+  }, []);
+
+  const retryLoadDetail = useCallback(() => {
+    loadSourceRef.current = "initial";
+    setSiblingNotice("");
+    setDetailView((prev) => ({ ...prev, loadError: "" }));
+    setRetrySeq((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -243,9 +254,17 @@ export function ProductDetailModal({
           onListingUnavailableRef.current?.(targetId);
           return;
         }
+        if (isSiblingSwitch && rollbackId && rollbackId !== targetId) {
+          loadSourceRef.current = "initial";
+          skipFetchIdRef.current = rollbackId;
+          activeIdRef.current = rollbackId;
+          setActiveId(rollbackId);
+          setSiblingNotice("规格详情加载失败，请重试");
+          return;
+        }
         setDetailView((prev) => ({
           ...prev,
-          loadError: translateStorefrontError(err, "商品详情加载失败"),
+          loadError: translateStorefrontError(err, "商品详情加载失败，请重试"),
         }));
       })
       .finally(() => {
@@ -256,7 +275,7 @@ export function ProductDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [activeId]);
+  }, [activeId, retrySeq]);
 
   const shopLogoRef = useShopLogoRef(detail.merchantId);
   const images = useMemo(() => catalogImageIds(detail), [detail]);
@@ -393,6 +412,7 @@ export function ProductDetailModal({
               deadlineInfo={deadlineInfo}
               pickupStores={pickupStores}
               isLoggedIn={isLoggedIn}
+              cart={cart}
               onQtyTextChange={setQtyText}
               onSelectActiveSku={(listingId) => {
                 if (delistedSiblingIds.has(listingId)) {
@@ -407,6 +427,7 @@ export function ProductDetailModal({
                 }
               }}
               onClearLoadError={clearLoadError}
+              onRetryLoadDetail={retryLoadDetail}
               onBuyNow={onBuyNow}
               onAddBatchToCart={onAddBatchToCart}
               onListingUnavailable={handleUnavailableFromChild}

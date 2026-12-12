@@ -8,6 +8,7 @@ import {
   stepQuantityByDelta,
 } from "../storefrontFormat";
 import type {
+  CartView,
   CatalogDetail,
   CatalogItem,
   CheckoutSelection,
@@ -28,6 +29,7 @@ import {
   evaluateSingleSkuQty,
   initialSkuDraftsForItem,
   isSkuMinWaived,
+  isSkuMixedWaivedForCart,
   isWholesaleSkuPurchasable,
   resolveBuyNowSelections,
   sanitizeSkuDrafts,
@@ -69,9 +71,11 @@ interface ProductDetailTradePanelProps {
   deadlineInfo: ReturnType<typeof formatClearanceDeadline>;
   pickupStores: PickupPointItem[];
   isLoggedIn: boolean;
+  cart?: CartView | null;
   onQtyTextChange: (value: string) => void;
   onSelectActiveSku: (listingId: string) => void;
   onClearLoadError: () => void;
+  onRetryLoadDetail?: () => void;
   onBuyNow: (selections: CheckoutSelection[]) => void;
   onAddBatchToCart: (
     entries: Array<{ listingId: string; quantity: number }>,
@@ -109,9 +113,11 @@ export function ProductDetailTradePanel({
   deadlineInfo,
   pickupStores,
   isLoggedIn,
+  cart,
   onQtyTextChange,
   onSelectActiveSku,
   onClearLoadError,
+  onRetryLoadDetail,
   onBuyNow,
   onAddBatchToCart,
   onListingUnavailable,
@@ -245,6 +251,7 @@ export function ProductDetailTradePanel({
           targetSku.minOrderQty || 1,
           targetSku.purchaseStep || 1,
           targetSku.available,
+          isSkuMixedWaivedForCart(targetSku, detail.mixedPolicy),
         );
         setSkuDrafts((prev) => ({
           ...prev,
@@ -257,6 +264,7 @@ export function ProductDetailTradePanel({
         minQty,
         stepQty,
         detail.available,
+        singleQtyEval.singleWaiveMin,
       );
       onQtyTextChange(String(snapped));
       clearErrors();
@@ -295,12 +303,17 @@ export function ProductDetailTradePanel({
     );
   };
 
+  const shouldWaiveMatrixSku = (sku: SiblingSkuItem) =>
+    isSkuMinWaived(sku, matrixSummary, detail.mixedPolicy) ||
+    (sku.available < Math.max(1, sku.minOrderQty || 1) &&
+      isSkuMixedWaivedForCart(sku, detail.mixedPolicy));
+
   const stepMatrixSku = (sku: SiblingSkuItem, delta: number) => {
     const next = computeSteppedMatrixQty(
       sku,
       skuDrafts[sku.listingId],
       delta,
-      isSkuMinWaived(sku, matrixSummary, detail.mixedPolicy),
+      shouldWaiveMatrixSku(sku),
     );
     if (next === null) return;
     setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: String(next) }));
@@ -311,7 +324,7 @@ export function ProductDetailTradePanel({
     const snapped = computeSnappedMatrixQty(
       sku,
       skuDrafts[sku.listingId],
-      isSkuMinWaived(sku, matrixSummary, detail.mixedPolicy),
+      shouldWaiveMatrixSku(sku),
     );
     setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: String(snapped) }));
   };
@@ -339,6 +352,7 @@ export function ProductDetailTradePanel({
 
   const { cartBusy, triggerAddCart } = useProductDetailCartAction({
     detail,
+    cart,
     unavailableReason,
     itemResetSeq,
     isMultiSku,
@@ -429,6 +443,8 @@ export function ProductDetailTradePanel({
         estTotalCents={estTotalCents}
         matrixSummary={matrixSummary}
         inlineError={inlineError || loadError}
+        loadError={loadError}
+        onRetryLoadDetail={onRetryLoadDetail}
         qtyValidationMsg={qtyValidationMsg}
         waiveCartHint={isMultiSku ? "" : singleQtyEval.waiveCartHint}
         canBuyNowSingle={singleQtyEval.canBuyNow}

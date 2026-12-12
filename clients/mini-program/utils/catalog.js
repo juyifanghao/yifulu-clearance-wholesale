@@ -72,6 +72,24 @@ function computeAvailabilityMeta(x) {
     availabilityText,
   };
 }
+/**
+ * 解析按件清仓（PIECE）实物清单统一单位；多条清单单位一致且非空时取清单单位，否则回退商品单位或「件」。
+ * @param {any} x
+ * @returns {string}
+ */
+function resolveClearancePieceUnit(x) {
+  const assets = Array.isArray(x && x.assets) ? x.assets : [];
+  const units = assets
+    .map((asset) =>
+      asset && typeof asset.unit === "string" ? asset.unit.trim() : "",
+    )
+    .filter(Boolean);
+  if (units.length > 0) {
+    const first = units[0];
+    return units.every((u) => u === first) ? first : "件";
+  }
+  return (x && typeof x.unit === "string" && x.unit.trim()) || "件";
+}
 function stockText(x) {
   const meta = computeAvailabilityMeta(x);
   if (x.availability !== "AVAILABLE") {
@@ -88,7 +106,7 @@ function stockText(x) {
   }
   return x.saleMode === "TAKE_ALL"
     ? "1 整批现货"
-    : "现货 " + x.available + " 件";
+    : "现货 " + x.available + " " + resolveClearancePieceUnit(x);
 }
 /**
  * @param {CatalogListing} x Catalog listing returned by the API.
@@ -99,18 +117,19 @@ function decorateListing(x, categoryMap) {
   const lowest = tiers.length > 1 ? tiers[tiers.length - 1] : null;
   const imgs = images(x);
   const meta = computeAvailabilityMeta(x);
+  const pieceUnit = resolveClearancePieceUnit(x);
   const unitText =
     x.scene === "CLEARANCE"
       ? x.saleMode === "TAKE_ALL"
         ? "整批"
-        : "件"
+        : pieceUnit
       : x.unit || "件";
   const parts = priceParts(x.priceCents);
   const moqBadge =
     x.scene === "CLEARANCE"
       ? x.saleMode === "TAKE_ALL"
         ? ""
-        : "1件起购"
+        : "1" + pieceUnit + "起购"
       : x.minOrderQty
         ? x.minOrderQty + unitText + "起批"
         : "";
@@ -391,4 +410,5 @@ module.exports = {
   alignPurchaseQuantity,
   isWholesalePolicyWaived,
   resolveCartAddDelta,
+  resolveClearancePieceUnit,
 };
