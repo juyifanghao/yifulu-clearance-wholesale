@@ -164,6 +164,7 @@ export function ProductDetailModal({
     setActiveId(initialItem.id);
     setDelistedSiblingIds(new Set());
     setSiblingNotice("");
+    setQtyText(String(defaultInitialQty(initialItem)));
     setDetailView((prev) => ({
       ...prev,
       detail: initialItem,

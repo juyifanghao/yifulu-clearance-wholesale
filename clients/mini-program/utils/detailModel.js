@@ -74,16 +74,19 @@ function pillsForMode(mode, item) {
 }
 
 /**
- * Whether a single-SKU wholesale listing qualifies for below-MOQ Add-to-Cart
- * under an active store mixed-batch policy with waiveSkuMinimum=true.
+ * Whether a wholesale listing qualifies for below-MOQ Add-to-Cart in Mini-Program
+ * (single-SKU per add interaction) under an active store mixed-batch policy with
+ * waiveSkuMinimum=true.
  * @param {any} x
  * @returns {boolean}
  */
 function isSingleSkuMixedWaived(x) {
   if (!x || x.scene !== "WHOLESALE") return false;
-  if (Array.isArray(x.siblingSkus) && x.siblingSkus.length > 1) return false;
   const policy = x.mixedPolicy;
   if (!policy || !policy.enabled || !policy.waiveSkuMinimum) return false;
+  if (policy.id && x.mixedGroupId !== undefined && x.mixedGroupId !== policy.id) {
+    return false;
+  }
   if (
     policy.thresholdType === "QUANTITY" &&
     policy.quantityUnit &&
@@ -367,11 +370,7 @@ function isPrecheckSoldOut(latest) {
     latest.available !== undefined &&
     latest.available !== null &&
     Number(latest.available) <= 0;
-  const waiveMinimum = Boolean(
-    latest.mixedPolicy &&
-      latest.mixedPolicy.enabled &&
-      latest.mixedPolicy.waiveSkuMinimum,
-  );
+  const waiveMinimum = isSingleSkuMixedWaived(latest);
   const effectiveMinQty = waiveMinimum
     ? Math.max(1, Number(latest.purchaseStep) || 1)
     : Math.max(1, Number(latest.minOrderQty) || 1);
