@@ -1,6 +1,7 @@
 const config = require("../config");
 const commands = require("../generated/commands");
 const errors = require("./errors");
+const { clearOrderPlaceHandle } = require("./txRecovery");
 const SESSION = "market.session.v2";
 const TAB_PAGES = [
   "/pages/home/index",
@@ -63,6 +64,7 @@ function clearSession() {
   pendingCommandKeys.clear();
   orderMediaTempCache.clear();
   if (prev && prev.userId) {
+    clearOrderPlaceHandle(prev.userId);
     for (const userKey of [
       "market.pending.v2." + prev.userId,
       "market.checkout.contact." + prev.userId,
@@ -244,11 +246,6 @@ function command(name, body, scope = name, explicitKey) {
   }
   const s = session();
   if (!s) return Promise.reject(loginRequired());
-  try {
-    if (wx.getStorageSync("market.pending.v2." + s.userId)) {
-      wx.removeStorageSync("market.pending.v2." + s.userId);
-    }
-  } catch (ignored) {}
   const fpKey = s.userId + ":" + scope + ":" + name + ":" + fingerprintHash(body);
   const key =
     (typeof explicitKey === "string" && explicitKey.trim()) ||
