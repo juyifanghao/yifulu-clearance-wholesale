@@ -1,6 +1,18 @@
 const ui = require("../../utils/ui");
-const { resolveQuoteValidity } = require("../../utils/clearanceValidity");
-const { api, run, money, state } = ui;
+const ordersHub = require("../../utils/ordersHub");
+const { api, money, state } = ui;
+
+/** @type {WeakMap<object, ReturnType<typeof ordersHub.createOrdersLoadGuard>>} */
+const pageGuards = new WeakMap();
+
+function ensureGuard(page) {
+  let guard = pageGuards.get(page);
+  if (!guard) {
+    guard = ordersHub.createOrdersLoadGuard();
+    pageGuards.set(page, guard);
+  }
+  return guard;
+}
 
 const STATUS_TABS = [
   { code: "", name: "全部" },
@@ -114,143 +126,192 @@ Page({
     errorRef: "",
     authState: "",
   },
+  onLoad() {
+    pageGuards.set(this, ordersHub.createOrdersLoadGuard());
+  },
   onShow() {
+    const guard = ensureGuard(this);
     const s = api.session();
-    if (!s) {
+    if (!s || !s.userId) {
+      guard.invalidateAll("");
       ui.refreshCartBadge();
-      this.setData({
-        userId: "",
-        accountText: "",
-        items: [],
-        cursor: "",
-        loaded: false,
-        authState: "LOGIN_REQUIRED",
-        error: "",
-        errorRef: "",
-      });
+      this.setData(
+        Object.assign(
+          {
+            userId: "",
+            accountText: "",
+            accountInitial: "买",
+            items: [],
+            cursor: "",
+            loaded: false,
+            busy: false,
+            authState: "LOGIN_REQUIRED",
+            error: "",
+            errorRef: "",
+          },
+          ordersHub.emptyOrdersHubPatch(),
+        ),
+      );
       return;
     }
     const uid = s.userId || "";
+    const switchedAccount =
+      guard.syncActor(uid) || Boolean(this.data.userId && this.data.userId !== uid);
     const label = ui.accountLabel(uid);
-    this.setData({
+    const patch = {
       userId: uid,
       accountText: label,
       accountInitial: String(label || "买").slice(0, 1),
-    });
+    };
+    if (switchedAccount) {
+      Object.assign(
+        patch,
+        {
+          items: [],
+          cursor: "",
+          loaded: false,
+          busy: false,
+          authState: "",
+          error: "",
+          errorRef: "",
+        },
+        ordersHub.emptyOrdersHubPatch(),
+      );
+    }
+    this.setData(patch);
     ui.refreshCartBadge();
     this.loadHubBadges();
     this.load(false);
   },
   loadHubBadges() {
-    if (!api || typeof api.all !== "function") return Promise.resolve();
-    return Promise.all([
-      Promise.resolve()
-        .then(() => api.all("quotes", { enrich: "true" }))
-        .catch(() => []),
-      Promise.resolve()
-        .then(() => api.all("appointments"))
-        .catch(() => []),
-      Promise.resolve()
-        .then(() => api.all("aftersales"))
-        .catch(() => []),
-    ]).then(([quotes, appointments, aftersales]) => {
-      const nowMs = Date.now();
-      const pendingQuotes = (quotes || []).filter(
-        (q) => q && resolveQuoteValidity(q, nowMs).countsAsPendingInquiry,
-      ).length;
-      const pendingAppointments = (appointments || []).filter(
-        (a) => a && (a.state === "REQUESTED" || a.state === "ACCEPTED"),
-      ).length;
-      const quoteBadge = pendingQuotes + pendingAppointments;
-      const quoteTargetUrl =
-        pendingQuotes === 0 && pendingAppointments > 0
-          ? "/pages/quotes/index?tab=appointments"
-          : "/pages/quotes/index";
-      const aftersalesBadge = (aftersales || []).filter(
-        (a) =>
-          a &&
-          a.state !== "REFUNDED" &&
-          a.state !== "CLOSED" &&
-          a.state !== "WITHDRAWN" &&
-          a.state !== "REJECTED",
-      ).length;
-      this.setData({ quoteBadge, quoteTargetUrl, aftersalesBadge });
-    });
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    const uid = (s && s.userId) || "";
+    if (!uid || !api || typeof api.request !== "function") {
+      return Promise.resolve();
+    }
+    const guard = ensureGuard(this);
+    const token = guard.beginSummaryLoad(uid);
+    if (!token) return Promise.resolve();
+    return ordersHub
+      .fetchBuyerOrdersHubSummary(api)
+      .then((hubPatch) => {
+        const live = api.session();
+        if (
+          !guard.isCurrentSummary(token) ||
+          !live ||
+          (live.userId || "") !== token.userId
+        ) {
+          return;
+        }
+        this.setData(hubPatch);
+      })
+      .catch(() => {});
   },
   onPullDownRefresh() {
     if (!api.session()) {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
-      return;
+      return Promise.resolve();
     }
-    this.loadHubBadges();
-    this.load(false).then(() => {
+    return Promise.all([this.loadHubBadges(), this.load(false)]).finally(() => {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
   onReachBottom() {
-    if (this.data.cursor && api.session()) this.load(true);
+    if (this.data.cursor && api.session()) {
+      return this.load(true);
+    }
+    return Promise.resolve();
   },
   pickTab(e) {
-    const code = e.currentTarget.dataset.code || "";
-    this.setData({ stateFilter: code, items: [], cursor: "", loaded: false });
+    const code =
+      (e &&
+        e.currentTarget &&
+        e.currentTarget.dataset &&
+        e.currentTarget.dataset.code) ||
+      "";
+    ensureGuard(this).invalidateList();
+    this.setData({
+      stateFilter: code,
+      items: [],
+      cursor: "",
+      loaded: false,
+      busy: false,
+      error: "",
+      errorRef: "",
+    });
     if (!api.session()) return Promise.resolve();
     return this.load(false);
   },
-  load(more) {
-    return run(this, async () => {
+  async load(more) {
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    const uid = (s && s.userId) || "";
+    if (!uid) return;
+    const guard = ensureGuard(this);
+    const isMore = Boolean(more);
+    const token = guard.beginListLoad({
+      userId: uid,
+      stateFilter: this.data.stateFilter,
+      more: isMore,
+      cursor: isMore ? this.data.cursor : "",
+    });
+    if (!token) return;
+    this.setData({ busy: true, error: "", errorRef: "", authState: "" });
+    try {
       const p = await api.request(
         "/api/query?" +
           ui.query({
             view: "orders",
             scope: "buyer",
-            state: this.data.stateFilter,
-            cursor: more ? this.data.cursor : "",
+            state: token.stateFilter,
+            cursor: token.cursor,
           }),
       );
-      const rawList = p.items || [];
-      const nextItems = (more ? this.data.items : []).concat(
-        rawList.map(decorateOrder),
-      );
-      const patch = {
-        items: nextItems,
-        cursor: p.nextCursor || "",
-        loaded: true,
-      };
-      if (!more && !this.data.stateFilter) {
-        const counts = {
-          PENDING_PAYMENT: 0,
-          ACTIVE: 0,
-        };
-        const tallyPage = (list) => {
-          for (const o of list || []) {
-            if (o && o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
-            else if (o && o.state === "ACTIVE") counts.ACTIVE += 1;
-          }
-        };
-        tallyPage(rawList);
-        let cursor = p.nextCursor || "";
-        for (let page = 0; page < 15 && cursor; page += 1) {
-          try {
-            const extraPage = await api.request(
-              "/api/query?" +
-                ui.query({
-                  view: "orders",
-                  scope: "buyer",
-                  state: "",
-                  cursor,
-                }),
-            );
-            const extraList = (extraPage && extraPage.items) || [];
-            tallyPage(extraList);
-            cursor = (extraPage && extraPage.nextCursor) || "";
-          } catch (_e) {
-            break;
-          }
-        }
-        patch.tabCounts = counts;
+      const live = api.session();
+      if (
+        !guard.isCurrentList(token) ||
+        !live ||
+        (live.userId || "") !== token.userId
+      ) {
+        return;
       }
-      this.setData(patch);
-    });
+      guard.finishListLoad(token);
+      const rawList = (p && p.items) || [];
+      const decorated = rawList.map(decorateOrder);
+      const nextItems = token.more
+        ? ordersHub.appendUniqueOrders(this.data.items, decorated)
+        : decorated;
+      this.setData({
+        items: nextItems,
+        cursor: (p && p.nextCursor) || "",
+        loaded: true,
+        busy: false,
+      });
+    } catch (e) {
+      if (!guard.isCurrentList(token)) {
+        return;
+      }
+      const live = api.session();
+      if (live && (live.userId || "") !== token.userId) {
+        return;
+      }
+      if (!live && !(e && e.loginRequired)) {
+        guard.finishListLoad(token);
+        this.setData({ busy: false });
+        return;
+      }
+      guard.finishListLoad(token);
+      this.setData({
+        busy: false,
+        error: (e && (e.message || e.errMsg)) || "操作失败",
+        errorRef: (e && e.ref) || "",
+        authState:
+          e && e.loginRequired
+            ? "LOGIN_REQUIRED"
+            : e && e.forbidden
+              ? "FORBIDDEN"
+              : "",
+      });
+    }
   },
   refresh() {
     return this.load(false);

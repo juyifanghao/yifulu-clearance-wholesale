@@ -21,6 +21,7 @@ import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -172,6 +173,95 @@ class DashboardQueryServiceScalabilityTest {
                     IllegalStateException.class,
                     () -> new DashboardQueryService(merchantQuoteAuth, emptyProjectionRuntime)
                             .dashboard(new Actor("mer-2"), "merchant", "m-1", "7d"));
+
+            var plainBuyerAuth = new StubAuth(Set.of(), Set.of());
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> new DashboardQueryService(plainBuyerAuth, emptyProjectionRuntime)
+                            .dashboard(new Actor("buyer-1"), "buyer", null, "all"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void buyerScopeAggregatesThousandOrdersIsolatesBuyersAndExcludesExpiredQuotesViaCqrsProjection() throws Exception {
+        try (var uow = new MemoryUnitOfWork()) {
+            seedBuyerIsolationAndThousandOrdersFixtures(uow);
+            var queryLog = new ArrayList<String>();
+            var countLog = new ArrayList<String>();
+            var projectionLog = new ArrayList<String>();
+            var zeroRoleBuyerAuth = new StubAuth(Set.of(), Set.of());
+            var service = new DashboardQueryService(
+                    zeroRoleBuyerAuth, recordingReadOnlyRuntime(uow, queryLog, countLog, projectionLog));
+
+            Map<String, Object> buyerAll = service.dashboard(
+                    new Actor("buyer-scale-a"), "buyer", "spoofed-merchant-id", "all");
+
+            assertEquals(
+                    Set.of(
+                            "scope",
+                            "merchantId",
+                            "window",
+                            "windowStart",
+                            "generatedAt",
+                            "metricDefinitions",
+                            "ordersCreated",
+                            "ordersByState",
+                            "pendingQuotes",
+                            "pendingAppointments",
+                            "pendingAfterSales"),
+                    buyerAll.keySet(),
+                    "Buyer dashboard must expose only buyer summary keys and omit all platform/merchant financial keys");
+            assertEquals("buyer", buyerAll.get("scope"));
+            assertEquals("", buyerAll.get("merchantId"));
+            assertEquals("all", buyerAll.get("window"));
+            assertEquals(800L, buyerAll.get("ordersCreated"));
+            assertEquals(
+                    Map.of(
+                            "ACTIVE", 190L,
+                            "CANCELLED", 120L,
+                            "COMPLETED", 280L,
+                            "PENDING_PAYMENT", 210L),
+                    (Map<String, Long>) buyerAll.get("ordersByState"));
+            // 3 valid quotes (REQUESTED + unexpired ISSUED + unexpired ACCEPTED); excludes expired, consumed, withdrawn, revised lot & buyer-b
+            assertEquals(3L, buyerAll.get("pendingQuotes"));
+            // 2 active appointments (REQUESTED + ACCEPTED); excludes DECLINED, CANCELLED & buyer-b
+            assertEquals(2L, buyerAll.get("pendingAppointments"));
+            // 4 active aftersales (APPLIED + DISPUTED + RETURN_IN_TRANSIT + REFUNDING); excludes REFUNDED, CLOSED, REJECTED & buyer-b
+            assertEquals(4L, buyerAll.get("pendingAfterSales"));
+            assertTrue(queryLog.isEmpty(), "Buyer dashboard must not scan aggregate payloads in DashboardQueryService");
+            assertTrue(countLog.isEmpty(), "Buyer dashboard must use single summarizeBuyerDashboard projection");
+            assertEquals(List.of("summarizeBuyerDashboard:buyer-scale-a"), projectionLog);
+
+            // Window filtering: 280 COMPLETED orders were created 45 days ago, remaining 520 within 7d
+            Map<String, Object> buyer7d = service.dashboard(new Actor("buyer-scale-a"), "buyer", null, "7d");
+            assertEquals(520L, buyer7d.get("ordersCreated"));
+            assertEquals(
+                    Map.of(
+                            "ACTIVE", 190L,
+                            "CANCELLED", 120L,
+                            "PENDING_PAYMENT", 210L),
+                    (Map<String, Long>) buyer7d.get("ordersByState"));
+
+            // Strict isolation: Buyer B only sees Buyer B's 250 orders and pending items
+            Map<String, Object> buyerB = service.dashboard(new Actor("buyer-scale-b"), "buyer", null, "all");
+            assertEquals(250L, buyerB.get("ordersCreated"));
+            assertEquals(
+                    Map.of(
+                            "ACTIVE", 151L,
+                            "PENDING_PAYMENT", 99L),
+                    (Map<String, Long>) buyerB.get("ordersByState"));
+            assertEquals(1L, buyerB.get("pendingQuotes"));
+            assertEquals(1L, buyerB.get("pendingAppointments"));
+            assertEquals(1L, buyerB.get("pendingAfterSales"));
+
+            // Fresh Buyer C sees clean zeros
+            Map<String, Object> buyerC = service.dashboard(new Actor("buyer-scale-c"), "buyer", null, "all");
+            assertEquals(0L, buyerC.get("ordersCreated"));
+            assertEquals(Map.of(), buyerC.get("ordersByState"));
+            assertEquals(0L, buyerC.get("pendingQuotes"));
+            assertEquals(0L, buyerC.get("pendingAppointments"));
+            assertEquals(0L, buyerC.get("pendingAfterSales"));
         }
     }
 
@@ -302,10 +392,120 @@ class DashboardQueryServiceScalabilityTest {
     }
 
     private static AfterSalesCase afterSales(String id, String state) {
-        return new AfterSalesCase(id, 0, "buyer-1", "m-1", "ord-active", "REFUND_ONLY",
+        return afterSalesForOwner("buyer-1", id, state);
+    }
+
+    private static AfterSalesCase afterSalesForOwner(String ownerId, String id, String state) {
+        return new AfterSalesCase(id, 0, ownerId, "m-1", "ord-active", "REFUND_ONLY",
                 new RefundBudget.Allocation(Map.of("line-1", 1), Map.of("line-1", 1000L), 0L), "质量问题",
                 List.of("ev-as-" + id), state, "", "", "", FIXED_NOW, FIXED_NOW.plusSeconds(86400), List.of(),
                 null, Map.of());
+    }
+
+    private static void seedBuyerIsolationAndThousandOrdersFixtures(MemoryUnitOfWork uow) {
+        uow.transact(tx -> {
+            var line = new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金配件", 2, 10000L, "TIER", "{}", "",
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+            var delivery = new Delivery(DeliveryMethod.SHIP, "李四", "13800001111", "杭州市萧山区", "");
+            var disc = new Disclosure("USED_EQUIPMENT", "无明显瑕疵", 2024, "杭州", List.of("ev-lot-b"),
+                    "现场点交", "现状交接", "v1");
+
+            tx.save(new InventoryItem("lot-valid", 0, "m-1", 50, 0, 0, false), -1);
+            tx.save(new ClearanceLot("lot-valid", 0L, "m-1", "有效清仓批", "hardware", "PIECE",
+                    List.of(new ClearanceLot.AssetLine("AST-B-1", "配件箱", 50, "箱")), 10000L, true,
+                    disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400L * 7),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PUBLISHED", "ok", FIXED_NOW, "lot-valid"), -1);
+
+            tx.save(new InventoryItem("lot-revised", 0, "m-1", 50, 0, 0, false), -1);
+            tx.save(new ClearanceLot("lot-revised", 0L, "m-1", "已改版清仓批", "hardware", "PIECE",
+                    List.of(new ClearanceLot.AssetLine("AST-B-2", "配件箱", 50, "箱")), 10000L, true,
+                    disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400L * 7),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PUBLISHED", "ok", FIXED_NOW, "lot-revised"), -1);
+            tx.save(new ClearanceLot("lot-revised", 1L, "m-1", "已改版清仓批", "hardware", "PIECE",
+                    List.of(new ClearanceLot.AssetLine("AST-B-2", "配件箱", 50, "箱")), 12000L, true,
+                    disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400L * 7),
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PUBLISHED", "ok", FIXED_NOW, "lot-revised"), 0L);
+
+            // 800 orders for buyer-scale-a (exceeding 40 pages at 20/page; old 16-page loop would truncate!)
+            for (int i = 0; i < 800; i++) {
+                String state;
+                String payState;
+                Instant createdAt;
+                if (i < 210) {
+                    state = "PENDING_PAYMENT";
+                    payState = "UNPAID";
+                    createdAt = FIXED_NOW.minusSeconds(3600L + i);
+                } else if (i < 400) {
+                    state = "ACTIVE";
+                    payState = "PAID";
+                    createdAt = FIXED_NOW.minusSeconds(7200L + i);
+                } else if (i < 680) {
+                    state = "COMPLETED";
+                    payState = "PAID";
+                    createdAt = FIXED_NOW.minusSeconds(45L * 86400L + i);
+                } else {
+                    state = "CANCELLED";
+                    payState = "UNPAID";
+                    createdAt = FIXED_NOW.minusSeconds(10800L + i);
+                }
+                tx.save(new TradeOrder("ord-a-" + i, 0, "buyer-scale-a", "m-1", "WHOLESALE", List.of(line),
+                        10000L, 0L, 10000L, delivery, "payee-1", state, payState, Map.of(), Map.of(),
+                        RefundBudget.empty(), createdAt, createdAt.plusSeconds(3600L), SellerType.MERCHANT.name()), -1);
+            }
+
+            // 250 orders for buyer-scale-b (total >1,050 orders in table)
+            for (int i = 0; i < 250; i++) {
+                String state = i < 99 ? "PENDING_PAYMENT" : "ACTIVE";
+                String payState = i < 99 ? "UNPAID" : "PAID";
+                Instant createdAt = FIXED_NOW.minusSeconds(1800L + i);
+                tx.save(new TradeOrder("ord-b-" + i, 0, "buyer-scale-b", "m-1", "WHOLESALE", List.of(line),
+                        10000L, 0L, 10000L, delivery, "payee-1", state, payState, Map.of(), Map.of(),
+                        RefundBudget.empty(), createdAt, createdAt.plusSeconds(3600L), SellerType.MERCHANT.name()), -1);
+            }
+
+            // Buyer A quotations: 3 actionable + 4 excluded (expired ISSUED, CONSUMED, WITHDRAWN, lot revised)
+            tx.save(new Quotation("q-a-req", 0, "buyer-scale-a", "m-1", "lot-valid", 0L, "PIECE", 2, 18000L,
+                    "求优惠", "REQUESTED", null, null, FIXED_NOW.minusSeconds(600)), -1);
+            tx.save(new Quotation("q-a-iss-ok", 0, "buyer-scale-a", "m-1", "lot-valid", 0L, "PIECE", 2, 17000L,
+                    "求优惠", "ISSUED", FIXED_NOW.plusSeconds(3600), null, FIXED_NOW.minusSeconds(600)), -1);
+            tx.save(new Quotation("q-a-acc-ok", 0, "buyer-scale-a", "m-1", "lot-valid", 0L, "PIECE", 2, 17000L,
+                    "求优惠", "ACCEPTED", FIXED_NOW.plusSeconds(3600), null, FIXED_NOW.minusSeconds(600)), -1);
+            tx.save(new Quotation("q-a-iss-expired", 0, "buyer-scale-a", "m-1", "lot-valid", 0L, "PIECE", 2, 17000L,
+                    "已过期报价", "ISSUED", FIXED_NOW.minusSeconds(1), null, FIXED_NOW.minusSeconds(7200)), -1);
+            tx.save(new Quotation("q-a-consumed", 0, "buyer-scale-a", "m-1", "lot-valid", 0L, "PIECE", 2, 17000L,
+                    "已下单", "CONSUMED", FIXED_NOW.plusSeconds(3600), "ord-a-1", FIXED_NOW.minusSeconds(7200)), -1);
+            tx.save(new Quotation("q-a-withdrawn", 0, "buyer-scale-a", "m-1", "lot-valid", 0L, "PIECE", 2, 17000L,
+                    "已撤回", "WITHDRAWN", null, null, FIXED_NOW.minusSeconds(7200)), -1);
+            tx.save(new Quotation("q-a-lot-revised", 0, "buyer-scale-a", "m-1", "lot-revised", 0L, "PIECE", 2, 18000L,
+                    "旧版本批次", "REQUESTED", null, null, FIXED_NOW.minusSeconds(7200)), -1);
+
+            // Buyer B quotation
+            tx.save(new Quotation("q-b-req", 0, "buyer-scale-b", "m-1", "lot-valid", 0L, "PIECE", 1, 9000L,
+                    "B买家询价", "REQUESTED", null, null, FIXED_NOW.minusSeconds(300)), -1);
+
+            // Buyer A appointments: 2 active (REQUESTED, ACCEPTED) + 2 terminal (DECLINED, CANCELLED)
+            tx.save(new Appointment("apt-a-req", 0, "buyer-scale-a", "m-1", "lot-valid",
+                    FIXED_NOW.plusSeconds(86400), "预约1", "REQUESTED", ""), -1);
+            tx.save(new Appointment("apt-a-acc", 0, "buyer-scale-a", "m-1", "lot-valid",
+                    FIXED_NOW.plusSeconds(86400), "预约2", "ACCEPTED", "欢迎"), -1);
+            tx.save(new Appointment("apt-a-dec", 0, "buyer-scale-a", "m-1", "lot-valid",
+                    FIXED_NOW.plusSeconds(86400), "预约3", "DECLINED", "不便"), -1);
+            tx.save(new Appointment("apt-a-can", 0, "buyer-scale-a", "m-1", "lot-valid",
+                    FIXED_NOW.plusSeconds(86400), "预约4", "CANCELLED", ""), -1);
+            tx.save(new Appointment("apt-b-req", 0, "buyer-scale-b", "m-1", "lot-valid",
+                    FIXED_NOW.plusSeconds(86400), "B预约", "REQUESTED", ""), -1);
+
+            // Buyer A aftersales: 4 active + 3 inactive
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-1", "APPLIED"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-2", "DISPUTED"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-3", "RETURN_IN_TRANSIT"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-4", "REFUNDING"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-5", "REFUNDED"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-6", "CLOSED"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-a", "as-a-7", "REJECTED"), -1);
+            tx.save(afterSalesForOwner("buyer-scale-b", "as-b-1", "APPLIED"), -1);
+            return null;
+        });
     }
 
     private static ReadOnlyCaseRuntime recordingReadOnlyRuntime(
@@ -414,6 +614,13 @@ class DashboardQueryServiceScalabilityTest {
                     public Optional<Long> countActionablePendingAppointments(String merchantId, Instant activeAt) {
                         projectionLog.add("countActionablePendingAppointments:" + merchantId);
                         return tx.countActionablePendingAppointments(merchantId, activeAt);
+                    }
+
+                    @Override
+                    public Optional<BuyerDashboardSummary> summarizeBuyerDashboard(
+                            String buyerId, Instant windowStart, Instant activeAt) {
+                        projectionLog.add("summarizeBuyerDashboard:" + buyerId);
+                        return tx.summarizeBuyerDashboard(buyerId, windowStart, activeAt);
                     }
                 }));
             }

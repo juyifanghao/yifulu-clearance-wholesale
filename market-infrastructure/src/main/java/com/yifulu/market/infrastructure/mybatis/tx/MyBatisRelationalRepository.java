@@ -191,6 +191,12 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    public Optional<BuyerDashboardSummary> summarizeBuyerDashboard(
+            String buyerId, Instant windowStart, Instant activeAt) {
+        return dashboardQueries.summarizeBuyerDashboard(session, buyerId, windowStart, activeAt);
+    }
+
+    @Override
     public Optional<List<String>> findSucceededPaymentIdsInWindow(
             String merchantId, Instant periodStart, Instant periodEnd) {
         return reconciliationQueries.findSucceededPaymentIdsInWindow(session, merchantId, periodStart, periodEnd);

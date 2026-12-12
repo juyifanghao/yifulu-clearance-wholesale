@@ -1464,6 +1464,62 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             return Optional.of(count);
         }
 
+        private static final Set<String> BUYER_INACTIVE_AFTERSALES_STATES = Set.of(
+                "REFUNDED", "CLOSED", "WITHDRAWN", "REJECTED");
+
+        @Override
+        public Optional<BuyerDashboardSummary> summarizeBuyerDashboard(
+                String buyerId, Instant windowStart, Instant activeAt) {
+            Objects.requireNonNull(windowStart, "windowStart");
+            Objects.requireNonNull(activeAt, "activeAt");
+            if (buyerId == null || buyerId.isBlank()) {
+                return Optional.empty();
+            }
+            long ordersCreated = 0L;
+            var ordersByState = new TreeMap<String, Long>();
+            for (TradeOrder order : allOf(TradeOrder.class)) {
+                if (buyerId.equals(order.ownerId()) && inWindow(order.createdAt(), windowStart, activeAt)) {
+                    ordersCreated++;
+                    ordersByState.merge(order.state(), 1L, Long::sum);
+                }
+            }
+            long pendingQuotes = allOf(Quotation.class).stream()
+                    .filter(q -> buyerId.equals(q.ownerId())
+                            && (QuotationState.REQUESTED.name().equals(q.state())
+                                    || QuotationState.ISSUED.name().equals(q.state())
+                                    || QuotationState.ACCEPTED.name().equals(q.state())))
+                    .filter(quote -> {
+                        ClearanceLot lot = find(ClearanceLot.class, quote.lotId()).orElse(null);
+                        InventoryItem stock = lot != null
+                                ? find(InventoryItem.class, lot.stockId()).orElse(null)
+                                : null;
+                        int availableStock = stock != null ? stock.available() : 0;
+                        return quote.validity(
+                                lot != null,
+                                lot != null ? lot.version() : -1L,
+                                lot != null ? lot.expiresAt() : null,
+                                lot != null && lot.isPublished(),
+                                availableStock,
+                                activeAt).actionable();
+                    })
+                    .count();
+            long pendingAppointments = allOf(Appointment.class).stream()
+                    .filter(a -> buyerId.equals(a.ownerId())
+                            && (AppointmentState.REQUESTED.name().equals(a.state())
+                                    || AppointmentState.ACCEPTED.name().equals(a.state())))
+                    .count();
+            long pendingAfterSales = allOf(AfterSalesCase.class).stream()
+                    .filter(c -> buyerId.equals(c.ownerId())
+                            && !BUYER_INACTIVE_AFTERSALES_STATES.contains(c.state()))
+                    .count();
+            return Optional.of(new BuyerDashboardSummary(
+                    ordersCreated,
+                    Map.copyOf(ordersByState),
+                    pendingQuotes,
+                    pendingAppointments,
+                    pendingAfterSales));
+        }
+
         @Override
         public Optional<Long> countActionablePendingAppointments(String merchantId, Instant activeAt) {
             Objects.requireNonNull(activeAt, "activeAt");
