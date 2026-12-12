@@ -1,4 +1,4 @@
-> **综合 B2B P0 vNext 增量设计（未签收候选）：** [候选 PRD](../baseline/06-b2b-p0-prd-vnext-dev-baseline.md)、[SDD-015 领域边界与数据迁移](SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[SDD-016 付款验收结算](SDD-016-P0付款验收结算与费用契约-vNext.md)、[PR-00 验收矩阵](../baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)。原 SDD-000～014 代表已有核心工程契约和安全不变量，vNext 仍需业务确认，不能自动覆盖当前实现。当前优先级见 [产品现状与规划](../product/00-产品现状与规划.md)。
+> **综合 B2B 与二/三阶段演进增量设计（vNext）：** [第二阶段市场能力与差异化演进规划](../product/03-第二阶段市场能力与差异化演进规划.md)、[SDD-017 清仓部分赔付/多模运费/商家开票/个人购买规范](SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md)、[候选 PRD](../baseline/06-b2b-p0-prd-vnext-dev-baseline.md)、[SDD-015 领域边界与数据迁移](SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[SDD-016 付款验收结算](SDD-016-P0付款验收结算与费用契约-vNext.md)、[PR-00 验收矩阵](../baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)。原 SDD-000～014 代表已有核心工程契约和安全不变量，vNext 按阶段拍板分片实施，不自动覆盖当前基线。当前优先级见 [产品现状与规划](../product/00-产品现状与规划.md)。
 
 # SDD 目录与执行顺序
 
@@ -19,6 +19,9 @@
 - [SDD-012 商家平台Web操作台](SDD-012-商家平台Web操作台.md)
 - [SDD-013 部署验证回滚及上线门槛](SDD-013-部署验证回滚及上线门槛.md)
 - [SDD-014 动态RBAC与数据作用域（实施版）](SDD-014-动态RBAC与数据作用域-实施版.md)
+- [SDD-015 综合B2B领域边界与数据迁移（vNext）](SDD-015-综合B2B领域边界与数据迁移-vNext.md)
+- [SDD-016 P0付款验收结算与费用契约（vNext）](SDD-016-P0付款验收结算与费用契约-vNext.md)
+- [SDD-017 第二阶段清仓部分赔付、多模运费、商家开票与个人购买规范（vNext）](SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md)
 
 > **增量能力说明（2026-11-25）**：PR #14～#41 落地的第一阶段扩展能力（合作代发供应商门户 `#supplier`、自营电子发票与红冲、微信发货同步队列、通用物流轨迹与电子面单取号接口、四大非生产沙箱）已同步体现于 [openapi.json](../api/openapi.json) 与 [产品现状与规划](../product/00-产品现状与规划.md)，待第一阶段业务拍板后按需补写独立 SDD。文档权威层级见 [docs/README.md](../README.md)。
 

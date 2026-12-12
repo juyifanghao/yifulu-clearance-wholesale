@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 配套基线说明：[db/migration-v2/README.md](../../db/migration-v2/README.md) · 本地开发与测试：[本地开发与三层测试金字塔](../development/01-local-dev-and-testing.md) · 生产部署与运维：[生产部署与运维手册](../operations/01-production-deployment-and-runbook.md)
 >
-> **基线说明**：本文档严格对齐当前 `main`（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` / MySQL 8.4 / React 19 / Antd v6 / Tailwind v4），涵盖七模块 DDD 边界与 ArchUnit 强守卫、42 表透明关系基线、真 CQRS 读写分离与六大子表真 Diff 增量更新、7 项 P0/P1 并发与稳定性防线，以及 Web 双宿主零 `antd` 隔离与小程序统一架构。
+> **基线说明**：本文档严格对齐当前 `main`（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` / MySQL 8.4 / React 19 / Antd v6 / Tailwind v4），涵盖七模块 DDD 边界与 ArchUnit 强守卫、42 表透明关系基线、真 CQRS 读写分离与六大子表真 Diff 增量更新、交易可信与并发稳定性防线、Web 双宿主零 `antd` 隔离与小程序统一架构，以及面向第二/三阶段的模块化单体领域演进蓝图（配套 [SDD-017](../sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md)）。
 
 ---
 
@@ -159,8 +159,8 @@ com.yifulu.market.infrastructure
 
 ### 3.1 真 CQRS SQL 投影（零内存全扫兜底）
 
-- **目录读侧（`mybatis/catalog/query/`）**：PC 商城与小程序的分类、价格区间、关键词与分页查询直接下推 MySQL 复合索引执行投影返回，不水合完整领域聚合；
-- **看板与对账读侧（`mybatis/operations/query/`）**：`DashboardQueryAdapter` 与 `ReconciliationQueryAdapter` 通过 SQL 聚合（覆盖索引 `ix_payment_order_state_paid_cover`、`ix_refund_order_state_eff_cover` 等）直接输出指标与对账汇总；
+- **目录读侧（`mybatis/catalog/query/`）**：PC 商城与小程序的分类、关键词、**全局价格排序（`PRICE_ASC` / `PRICE_DESC` 复合游标）与现货筛选（`inStockOnly`）**均下推服务端查询投影与起批可售态校验，输出权威起批单价与统一计量单位，避免客户端仅对单页内存排序引发的空页或价格倒挂；
+- **看板与对账读侧（`mybatis/operations/query/`）**：`DashboardQueryAdapter` 与 `ReconciliationQueryAdapter` 通过 SQL 聚合（覆盖索引 `ix_payment_order_state_paid_cover`、`ix_refund_order_state_eff_cover` 及买家维度状态聚合索引）直接输出平台、商家与买家（`scope=buyer`）汇总计数指标；
 - **ArchUnit 永久红线**：`ArchitectureTest#dashboard_query_service_declares_no_fallback_methods` 强制禁止 `DashboardQueryService` 声明任何内存全扫兜底方法，确保读路径恒为真 CQRS 投影。
 
 ### 3.2 六大子表真 Diff 增量更新
@@ -208,5 +208,55 @@ com.yifulu.market.infrastructure
 ### 5.2 原生微信小程序（`clients/mini-program`）
 
 - 共 **15 个原生页面**（5 个 `tabBar` 首页/清仓/批发/进货车/我的 + 10 个子页），零第三方重框架，经 `tsc --noEmit -p ../mini-program/jsconfig.json` 做静态类型体检；
-- **彻底去重，服务端权威计价**：已移除本地重复计价逻辑与冗余状态持久化，统一在结算前调用服务端无状态只读 `checkout.preview`，并在 `order.place` 中携带 `expectedTotalCents`；遇服务端返回 `PRICE_CHANGED` 或 `CART_CHANGED_REPREVIEW` 时自动重拉试算并弹窗提示买家二次确认；
+- **彻底去重，服务端权威计价与内容摘要校验**：已移除本地重复计价逻辑与冗余状态持久化，统一在结算前调用服务端无状态只读 `checkout.preview`，并在 `order.place` 中同时携带 `expectedTotalCents` 与试算内容摘要 `expectedPreviewId`（覆盖商品版本、清仓瑕疵披露、逐行阶梯价、自提点与混批政策版本，正常库存余量波动不误拦）；遇服务端返回 `PRICE_CHANGED`、`CHECKOUT_CHANGED_REPREVIEW` 或 `CART_CHANGED_REPREVIEW` 时自动重拉试算并弹窗提示买家二次确认；
+- **跨重启持久化交易恢复（对齐 Web `txRecoveryStore`）**：下单发起前将零 PII 恢复句柄持久化至本地存储，遇网络超时或小程序进程被系统回收重启后，优先通过 `GET /api/command-receipts` 权威回执接口对账恢复已成交订单，杜绝异常重试重复建单；订单中心采用 `GET /api/dashboard?scope=buyer` 单次聚合计数配合单调递增请求世代令牌，支持千笔历史订单无截断统计与快速切 Tab 防竞态；
 - **零 Base64 膨胀直传**：凭证与售后图片通过 `wx.uploadFile` 以 `multipart/form-data` 直传 `POST /api/evidence/upload`；全部时间展示经 `utils/format.js` 统一格式化（`check_delivery.py` 机械禁止裸截断 UTC 字符串）。
+
+---
+
+## 6. 第二/三阶段领域与架构演进蓝图（模块化单体原位扩展）
+
+> **架构定力原则**：在真实单库吞吐与团队规模触及物理瓶颈前，**不拆分微服务、不引入分布式事务框架（Seata/TCC）或重型外部消息中间件**。第二阶段市场能力与第三阶段差异化壁垒全部在现有**七模块 DDD 编译边界**内通过新增限界上下文子包、扩展值对象策略及增量 Flyway 迁移（`V2+`，保持 `V1__baseline.sql` 永久只读锁定）演进落地，详尽契约见 [SDD-017](../sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md) 与 [第二阶段市场能力与差异化演进规划](../product/03-第二阶段市场能力与差异化演进规划.md)。
+
+```mermaid
+flowchart TB
+    subgraph Clients["三端薄客户端（仅负责展示交互与持久化回执恢复）"]
+        WebSF["PC 买家商城 StorefrontHost"]
+        MP["微信小程序（15页原生）"]
+        Console["商家 / 代发 / 平台工作台 ConsoleHost"]
+    end
+
+    subgraph Trigger["market-trigger（强类型 @RestController + 复合游标/幂等接入）"]
+        CatCtrl["PublicCatalogController（服务端排序/现货/一件起购/专票筛选）"]
+        CmdCtrl["9 大领域 CommandController（Idempotency-Key + 版本摘要守卫）"]
+        QryCtrl["QueryResourceController（command-receipts + platform/merchant/buyer 看板）"]
+    end
+
+    subgraph Case["market-case（单库事务编排 + 跨端唯一规则输出源）"]
+        ChkCase["CheckoutCases（内容摘要校验 + 收款就绪门禁 + 协商运费前置锁单）"]
+        AfCase["AfterSalesCases（按数量退 + 整批清仓定额折价/部分子资产退赔）"]
+        InvCase["InvoiceCases（Mode-A 自营财务开票 + Mode-C 入驻商家自开票路由）"]
+        ConCase["ConsignmentCases（vNext：我要清仓企业库存轻量委托与撮合转单）"]
+    end
+
+    subgraph Domain["market-domain（纯 JDK 不可变领域内核，零框架依赖）"]
+        UnitRule["ProductUnit / PackagingRule（销售单位与基础单位整数换算）"]
+        FreightPol["FreightPolicy（固定/包邮/按量/按重/运费到付/协商运费6模式）"]
+        RefBudget["RefundBudget v2（销售单位、实物组成与定额赔付预算分离守恒）"]
+        ReadyPol["MerchantReadiness & BuyerDeclaration（收款/税票就绪态 + 瑕疵知情留痕）"]
+    end
+
+    Clients --> Trigger --> Case --> Domain
+```
+
+### 6.1 核心演进子域与既有七模块映射表
+
+| 演进能力（vNext） | 归属模块与子包 | 核心架构约束与不变式 |
+|---|---|---|
+| **统一计量与价格/交易规则收敛** | `market-domain/catalog,wholesale` → `market-case/catalog` | 后端统一计算并输出 `unit`、`PackagingRule`（如 `1 箱 = 24 瓶`）、`moqUnitPriceCents`、`minPurchaseTotalCents` 与混批豁免态，消除 Java / Web / 小程序三端重复公式 |
+| **商家经营就绪态与收款前置门禁** | `market-domain/merchant,payment` → `market-case/commerce,merchant` | 拆分“资质过审”与“收款/税票经营就绪”；未配置有效收款通道时在试算与下单阶段 fail-closed 拦截，绝不锁死清仓库存 |
+| **整批清仓部分折价与定额赔偿** | `market-domain/trade,aftersales`（`RefundBudget` 扩展） | 解耦销售单位（`1 批`）、实物资产明细（`clearance_lot_asset`）与金额赔付（`NEGOTIATED_COMPENSATION`），严守 `heldCents + paidCents <= line.goodsCents` 且金额退款不自动回补可售库存 |
+| **六模式运费与大宗协商运费锁单** | `market-domain/trade`（`FreightPolicy`） | 支持 `FIXED / FREE / PER_UNIT / BY_WEIGHT / FREIGHT_COLLECT / NEGOTIATED_FREIGHT`；协商运费订单经“锁单 → 商家核价 → 买家确认”后才进入 `PENDING_PAYMENT` 开放支付 |
+| **入驻商家开票协同与企采单据** | `market-domain/invoice` → `market-case/invoice` | 坚持“销售主体 = 收款主体 = 开票义务主体”；Mode-A 归平台财务台，开放 Mode-C 直收后按 `merchantId` 路由至 `#merchant` 工作台并统一联动退款红冲 |
+| **个人购买友好筛选与瑕疵知情留痕** | `market-domain/catalog,trade` | 服务端支持“一件起购 / 支持拿样 / 可开专票”索引筛选；明示瑕疵清仓品下单冻结买家 `disclosureAckDigest` 知情确认快照，兼顾法定消保合规与防恶意索赔 |
+| **企业库存处置中心（“我要清仓”）** | 新增 `consignment` 子域包（`V7+` 增量表） | 免开店六步提交企业处置资产清单，支持一键转平台自营托管批次（衔接 Mode-A）或定向认证采购商看货报价撮合 |
