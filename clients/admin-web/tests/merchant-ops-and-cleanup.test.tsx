@@ -497,6 +497,9 @@ describe("Wave F4b: InquiriesPage Quote Reply Mutex & Viewing Appointment Reply"
     const quoteCommands: Array<Record<string, unknown>> = [];
     const appointmentCommands: Array<Record<string, unknown>> = [];
     const notifications: string[] = [];
+    const futureAppointmentIso = new Date(
+      Date.now() + 7 * 24 * 3600 * 1000,
+    ).toISOString();
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -542,7 +545,7 @@ describe("Wave F4b: InquiriesPage Quote Reply Mutex & Viewing Appointment Reply"
                 ownerId: "usr_buyer_99",
                 merchantId: "mer_ops_01",
                 lotId: "lot_ops_01",
-                requestedAt: "2026-12-12T06:00:00Z",
+                requestedAt: futureAppointmentIso,
                 message: "赵工 13700008899 下午两点到仓试机",
                 state: "REQUESTED",
                 reply: "",
@@ -575,7 +578,7 @@ describe("Wave F4b: InquiriesPage Quote Reply Mutex & Viewing Appointment Reply"
             ownerId: "usr_buyer_99",
             merchantId: "mer_ops_01",
             lotId: "lot_ops_01",
-            requestedAt: "2026-12-12T06:00:00Z",
+            requestedAt: futureAppointmentIso,
             message: "赵工 13700008899 下午两点到仓试机",
             state: "CONFIRMED",
             reply: String(body.reply ?? ""),

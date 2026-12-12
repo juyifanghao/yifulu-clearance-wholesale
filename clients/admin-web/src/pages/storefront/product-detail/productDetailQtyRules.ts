@@ -11,12 +11,65 @@ export function defaultVisitDate(): string {
   return formatShanghaiDate(Date.now() + 24 * 3600 * 1000);
 }
 
+function isSingleSkuMixedWaivedItem(
+  item: Pick<CatalogItem, "scene"> &
+    Partial<
+      Pick<
+        CatalogDetail,
+        "unit" | "mixedGroupId" | "mixedPolicy" | "siblingSkus"
+      >
+    >,
+): boolean {
+  if (item.scene !== "WHOLESALE") return false;
+  if (Array.isArray(item.siblingSkus) && item.siblingSkus.length >= 2) {
+    return false;
+  }
+  const policy = item.mixedPolicy;
+  if (!policy?.enabled || !policy.waiveSkuMinimum) return false;
+  const inPolicy =
+    !policy.id ||
+    item.mixedGroupId === undefined ||
+    item.mixedGroupId === policy.id;
+  if (!inPolicy) return false;
+  if (
+    policy.thresholdType === "QUANTITY" &&
+    policy.quantityUnit?.trim() &&
+    item.unit?.trim() &&
+    policy.quantityUnit.trim() !== item.unit.trim()
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function defaultInitialQty(
-  item: Pick<CatalogItem, "scene" | "saleMode" | "minOrderQty">,
+  item: Pick<CatalogItem, "scene" | "saleMode" | "minOrderQty"> &
+    Partial<
+      Pick<
+        CatalogDetail,
+        | "purchaseStep"
+        | "available"
+        | "unit"
+        | "mixedGroupId"
+        | "mixedPolicy"
+        | "siblingSkus"
+      >
+    >,
 ): number {
-  return item.scene === "CLEARANCE" && item.saleMode === "TAKE_ALL"
-    ? 1
-    : Math.max(1, item.minOrderQty || 1);
+  if (item.scene === "CLEARANCE" && item.saleMode === "TAKE_ALL") {
+    return 1;
+  }
+  const minQty = Math.max(1, item.minOrderQty || 1);
+  const stepQty = Math.max(1, item.purchaseStep || 1);
+  const available = Number(item.available ?? 0);
+  if (
+    isSingleSkuMixedWaivedItem(item) &&
+    available >= stepQty &&
+    available < minQty
+  ) {
+    return stepQty;
+  }
+  return minQty;
 }
 
 export function skuLabelOf(sku: SiblingSkuItem): string {
@@ -205,8 +258,17 @@ export function evaluateSingleSkuQty({
     !detail.mixedPolicy?.id ||
     detail.mixedGroupId === undefined ||
     detail.mixedGroupId === detail.mixedPolicy.id;
+  const expectedUnit = detail.mixedPolicy?.quantityUnit?.trim() ?? "";
+  const unitMismatch =
+    detail.mixedPolicy?.thresholdType === "QUANTITY" &&
+    expectedUnit.length > 0 &&
+    unit.trim().length > 0 &&
+    expectedUnit !== unit.trim();
   const singleWaiveMin = Boolean(
-    detail.mixedPolicy?.enabled && detail.mixedPolicy.waiveSkuMinimum && inPolicy,
+    detail.mixedPolicy?.enabled &&
+      detail.mixedPolicy.waiveSkuMinimum &&
+      inPolicy &&
+      !unitMismatch,
   );
   const cartMinQty = singleWaiveMin ? step : buyNowMinQty;
 
