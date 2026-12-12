@@ -1,4 +1,5 @@
 import { isRecord } from "../../services/apiBoundary";
+import { isValidContactPhone } from "./address-book/addressBookFormModel";
 import type { BuyerOrder, SavedBuyerAddress } from "./storefrontTypes";
 
 export const MAX_SAVED_ADDRESSES = 12;
@@ -102,6 +103,14 @@ export function tryPersistUserAddress(
       ok: false,
       reason: "INVALID",
       error: "请填写完整的收货人、联系电话与收货地址",
+      list: savedOnly,
+    };
+  }
+  if (!isValidContactPhone(clean.phone)) {
+    return {
+      ok: false,
+      reason: "INVALID",
+      error: "请填写有效的收货人联系电话",
       list: savedOnly,
     };
   }

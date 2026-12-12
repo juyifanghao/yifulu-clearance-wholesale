@@ -347,7 +347,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             HttpServletResponse response, int status, String code, String requestId, boolean commandWrite)
             throws IOException {
         HttpData envelope = commandWrite
-                ? ApiCommandErrorResponseDTO.of(requestId, code, TxOutcome.UNKNOWN.name())
+                ? ApiCommandErrorResponseDTO.of(requestId, code, preflightTxOutcome(status).name())
                 : ApiErrorResponseDTO.of(requestId, code);
         byte[] encoded = StrictRecordJsonHttpMessageConverter.encodeHttpData(runtime.codec(), envelope);
         response.setStatus(status);
@@ -358,6 +358,13 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         response.setHeader(HttpHeaders.CONNECTION, "close");
         response.setContentLength(encoded.length);
         response.getOutputStream().write(encoded);
+    }
+
+    private static TxOutcome preflightTxOutcome(int status) {
+        return switch (status) {
+            case 400, 401, 413, 415, 429 -> TxOutcome.REJECTED;
+            default -> TxOutcome.UNKNOWN;
+        };
     }
 
     static DatabaseRetryableConflict extractRetryableConflict(BusinessException failure) {

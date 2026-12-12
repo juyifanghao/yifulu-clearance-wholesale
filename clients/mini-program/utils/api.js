@@ -312,7 +312,7 @@ async function all(view, extra = {}) {
   throw new Error("记录较多，仅展示近期记录");
 }
 /**
- * 选择单张本地图片并完成 2MB 与 PNG/JPG 文件头前置校验（不触发任何后端写入命令）。
+ * 选择单张本地图片并完成 2MB 与 JPG/PNG/WebP 文件头前置校验（不触发任何后端写入命令）。
  * 优先走 wx.uploadFile 直传 multipart，仅在无 wx.uploadFile 能力时按需编码 base64。
  * @returns {Promise<{mediaType: string, base64: string, tempFilePath: string}>}
  */
@@ -334,7 +334,23 @@ async function pickImage() {
   let mediaType;
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
   else if (data[0] === 0xff && data[1] === 0xd8) mediaType = "image/jpeg";
-  else throw new Error("仅支持上传 JPG 或 PNG 格式图片");
+  else if (
+    data.length >= 16 &&
+    data[0] === 0x52 &&
+    data[1] === 0x49 &&
+    data[2] === 0x46 &&
+    data[3] === 0x46 &&
+    data[8] === 0x57 &&
+    data[9] === 0x45 &&
+    data[10] === 0x42 &&
+    data[11] === 0x50 &&
+    data[12] === 0x56 &&
+    data[13] === 0x50 &&
+    data[14] === 0x38 &&
+    (data[15] === 0x20 || data[15] === 0x4c || data[15] === 0x58)
+  )
+    mediaType = "image/webp";
+  else throw new Error("仅支持上传 JPG、PNG 或 WebP 格式图片");
   const needsBase64 = typeof wx.uploadFile !== "function";
   return {
     mediaType,

@@ -60,7 +60,7 @@ import org.springframework.web.context.request.async.AsyncRequestNotUsableExcept
  * <ul>
  *   <li>#543：仅持 {@code merchant.pickup.verify} 的商家员工可查询本店发货物流轨迹，且严格隔离跨店与无权员工；</li>
  *   <li>#544：{@link AsyncRequestNotUsableException} 与 {@link ClientAbortException} 不再输出 500 {@code http.internal_error} ERROR 日志且不写坏流；</li>
- *   <li>#550：控制器前 {@code HttpMessageNotReadableException}（如 {@code clearance.create} 传入 {@code condition="GOOD"}）确定性返回 {@code txOutcome="REJECTED"}，同时 404/401 保持 {@code UNKNOWN}。</li>
+ *   <li>#550 / #553：控制器前与事务前确定性拒绝（如 {@code clearance.create} 传入 {@code condition="GOOD"}、401 未鉴权）确定性返回 {@code txOutcome="REJECTED"}，同时 404 保持 {@code UNKNOWN}。</li>
  * </ul>
  */
 class BackendAuthClientAbortAndTxOutcomeFixesTest {
@@ -248,7 +248,7 @@ class BackendAuthClientAbortAndTxOutcomeFixesTest {
             assertEquals("UNKNOWN_FIELD_extraFlag", unknownFieldResp.code(f.json));
             assertEquals("REJECTED", unknownFieldResp.txOutcome(f.json));
 
-            // 4) 对照：404 未知命令与 401 未鉴权仍保持 txOutcome=UNKNOWN
+            // 4) 对照：404 未知命令保持 txOutcome=UNKNOWN；401 未鉴权属于事务前确定性拒绝，返回 txOutcome=REJECTED（#553）
             var notFoundResp = api.command("no.such.command", sellerToken, f.key(), "{}");
             assertEquals(404, notFoundResp.status(), notFoundResp::bodyText);
             assertEquals("NOT_FOUND", notFoundResp.code(f.json));
@@ -257,7 +257,7 @@ class BackendAuthClientAbortAndTxOutcomeFixesTest {
             var unauthResp = api.command("clearance.create", null, f.key(), badConditionBody);
             assertEquals(401, unauthResp.status(), unauthResp::bodyText);
             assertEquals("UNAUTHORIZED", unauthResp.code(f.json));
-            assertEquals("UNKNOWN", unauthResp.txOutcome(f.json));
+            assertEquals("REJECTED", unauthResp.txOutcome(f.json));
 
             assertEquals(receiptsBefore, f.count(CommandReceipt.class),
                     "Pre-controller rejected requests must never persist CommandReceipt");

@@ -11,6 +11,7 @@ import com.yifulu.market.cases.shared.CommandId;
 import com.yifulu.market.cases.shared.CommandKernel;
 import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.DefaultCommandKernel;
+import com.yifulu.market.cases.shared.KernelOutcomeScope;
 import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
@@ -115,6 +116,7 @@ public class EvidenceCases {
         String mediaType = validated.mediaType();
         var receipt = commandKernel.receiptIdentity(actor, CommandId.EVIDENCE_UPLOAD, key,
                 Map.of("hash", validated.checksum(), "purpose", purpose.name(), "mediaType", mediaType));
+        KernelOutcomeScope.markTransactionEntered();
         var prior = runtime.uow().transact(tx -> {
             authorizeUpload(tx, actor, purpose);
             return commandKernel.priorResult(tx, receipt, Evidence.class);
@@ -123,8 +125,10 @@ public class EvidenceCases {
             commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(true));
             return prior.get();
         }
-        require(!purpose.requiresPdf() || (validated.isPdf() && "application/pdf".equals(mediaType)),
-                OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
+        if (purpose.requiresPdf() && (!validated.isPdf() || !"application/pdf".equals(mediaType))) {
+            commandKernel.recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
+            throw new BusinessException(OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
+        }
 
         StorageObjectPurpose storagePurpose = StorageObjectPurpose.parse(purpose.name());
         StorageVisibility visibility = StorageVisibility.forPurpose(storagePurpose);
@@ -183,8 +187,17 @@ public class EvidenceCases {
         boolean png = bytes[0] == (byte) 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 && bytes[4] == 13
                 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10;
         boolean jpeg = bytes[0] == (byte) 255 && bytes[1] == (byte) 216 && bytes[2] == (byte) 255;
+        boolean webp = isWebp(bytes);
         boolean pdf = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 && bytes[4] == 0x2D;
-        String detectedMediaType = png ? "image/png" : jpeg ? "image/jpeg" : pdf ? "application/pdf" : null;
+        String detectedMediaType = png
+                ? "image/png"
+                : jpeg
+                        ? "image/jpeg"
+                        : webp
+                                ? "image/webp"
+                                : pdf
+                                        ? "application/pdf"
+                                        : null;
         require(detectedMediaType != null, OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
         require(!pdf || purpose.allowsPdf(), OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
 
@@ -209,10 +222,28 @@ public class EvidenceCases {
         return trimmed.toLowerCase(Locale.ROOT);
     }
 
+    private static boolean isWebp(byte[] bytes) {
+        if (bytes.length < 16) {
+            return false;
+        }
+        boolean riff = bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46;
+        boolean webp = bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50;
+        if (!riff || !webp) {
+            return false;
+        }
+        boolean vp8Prefix = bytes[12] == 0x56 && bytes[13] == 0x50 && bytes[14] == 0x38;
+        if (!vp8Prefix) {
+            return false;
+        }
+        byte chunkType = bytes[15];
+        return chunkType == 0x20 || chunkType == 0x4C || chunkType == 0x58;
+    }
+
     private static String extensionForMediaType(String mediaType) {
         return switch (mediaType) {
             case "image/png" -> ".png";
             case "image/jpeg" -> ".jpg";
+            case "image/webp" -> ".webp";
             case "application/pdf" -> ".pdf";
             default -> ".bin";
         };

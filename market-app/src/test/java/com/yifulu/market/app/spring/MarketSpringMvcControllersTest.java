@@ -595,7 +595,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(header().string(HttpHeaders.CONNECTION, "close"))
                 .andExpect(header().string("X-Request-Id", "req-mvc-401-001"))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
-                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
 
         // 3. Duplicate query parameter -> 400 INVALID_REQUEST + Connection: close
         mockMvc.perform(get("/api/catalog?category=GENERAL&category=EQUIPMENT")

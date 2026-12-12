@@ -5,6 +5,16 @@ import { SF_BTN_GHOST_SM, SF_BTN_OUTLINE_SM } from "./StorefrontPrimitives";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ALLOWED_IMAGE_EXT_RE = /\.(?:jpe?g|png|webp)$/i;
+const IMAGE_ACCEPT_ATTR = "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp";
+
+export function isSupportedImageFile(file: Pick<File, "type" | "name">): boolean {
+  const mime = (file.type || "").trim().toLowerCase();
+  if (mime) {
+    return ALLOWED_MIME.has(mime);
+  }
+  return ALLOWED_IMAGE_EXT_RE.test(file.name);
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -103,7 +113,7 @@ export function SingleImageUploadCard({
 
   const handleCandidate = (candidate: File | null | undefined) => {
     if (!candidate) return;
-    if (candidate.type && !ALLOWED_MIME.has(candidate.type)) {
+    if (!isSupportedImageFile(candidate)) {
       const msg = "仅支持 JPG、PNG 或 WebP 格式图片";
       setLocalErr(msg);
       onError?.(msg);
@@ -168,7 +178,7 @@ export function SingleImageUploadCard({
             id={inputId}
             type="file"
             className="sr-only"
-            accept="image/png,image/jpeg,image/webp"
+            accept={IMAGE_ACCEPT_ATTR}
             onChange={(e) => {
               handleCandidate(e.target.files?.[0]);
               e.target.value = "";
@@ -203,7 +213,7 @@ export function SingleImageUploadCard({
             id={inputId}
             type="file"
             className="sr-only"
-            accept="image/png,image/jpeg,image/webp"
+            accept={IMAGE_ACCEPT_ATTR}
             onChange={(e) => {
               handleCandidate(e.target.files?.[0]);
               e.target.value = "";
@@ -251,7 +261,7 @@ export function MultiImageUploadGrid({
     const accepted: File[] = [];
     let errMsg = "";
     for (const f of Array.from(incoming)) {
-      if (f.type && !ALLOWED_MIME.has(f.type)) {
+      if (!isSupportedImageFile(f)) {
         errMsg = "仅支持 JPG、PNG 或 WebP 格式图片";
         continue;
       }
@@ -331,7 +341,7 @@ export function MultiImageUploadGrid({
               type="file"
               multiple
               className="sr-only"
-              accept="image/png,image/jpeg,image/webp"
+              accept={IMAGE_ACCEPT_ATTR}
               onChange={(e) => {
                 appendFiles(e.target.files);
                 e.target.value = "";

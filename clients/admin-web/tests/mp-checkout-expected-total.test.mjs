@@ -528,3 +528,116 @@ test("Phase E-3: format.mediaUrl and format.images pass through CDN publicUrl an
     ["https://cdn.example.com/public/b.png"],
   );
 });
+
+test("B05 #554: mini-program isValidContactPhone and canAutoPreviewCheckout enforce unified phone rules", () => {
+  const invalidPhones = ["", "   ", "-------", "abc@@@", "12345", "123456", "+-()   ", "1".repeat(41)];
+  const validPhones = ["13800138000", "+86 138-0013-8000", "(0571) 88886666"];
+
+  for (const phone of invalidPhones) {
+    assert.equal(checkoutContext.isValidContactPhone(phone), false, `should reject ${phone}`);
+    assert.equal(
+      checkoutContext.canAutoPreviewCheckout({
+        selections: [{ listingId: "off_1", quantity: 10 }],
+        method: "SHIP",
+        receiver: "张三",
+        phone,
+        address: "浙江省杭州市上城区四季青市场 1 号",
+      }),
+      false,
+      `canAutoPreviewCheckout should reject ${phone}`,
+    );
+  }
+
+  for (const phone of validPhones) {
+    assert.equal(checkoutContext.isValidContactPhone(phone), true, `should accept ${phone}`);
+    assert.equal(
+      checkoutContext.canAutoPreviewCheckout({
+        selections: [{ listingId: "off_1", quantity: 10 }],
+        method: "SHIP",
+        receiver: "张三",
+        phone,
+        address: "浙江省杭州市上城区四季青市场 1 号",
+      }),
+      true,
+      `canAutoPreviewCheckout should accept ${phone}`,
+    );
+  }
+});
+
+test("B05 #554: mini-program runCheckoutPreview and runCheckoutSubmit block invalid phone before API call", async () => {
+  await withMockWx({}, async () => {
+    const commandCalls = [];
+    const apiStub = {
+      session: () => ({ userId: "usr_1", token: "tok_1" }),
+      command: async (name, body) => {
+        commandCalls.push({ name, body });
+        return {};
+      },
+    };
+
+    const previewPage = makeFakePage(
+      Object.assign(checkoutContext.createInitialCheckoutData(false), {
+        selections: [{ listingId: "off_1", quantity: 10 }],
+        previewItems: [
+          { listingId: "off_1", title: "标准批发商品", quantity: 10, unit: "件" },
+        ],
+        method: "SHIP",
+        receiver: "张三",
+        phone: "-------",
+        address: "浙江省杭州市上城区四季青市场 1 号",
+      }),
+    );
+
+    const previewOk = await checkoutSubmit.runCheckoutPreview(previewPage, {}, {
+      api: apiStub,
+      ui: uiStub,
+      buildDisclosureView,
+    });
+    assert.equal(previewOk, false);
+    assert.equal(
+      previewPage.data.error,
+      "请填写有效的联系手机或固话号码（至少 7 位数字）",
+    );
+    assert.equal(previewPage.data.errorRef, "");
+    assert.equal(previewPage.data.authState, "");
+    assert.equal(commandCalls.length, 0);
+
+    // Defense-in-depth: even if a quote exists with an invalid delivery phone, runCheckoutSubmit blocks order.place
+    const submitPage = makeFakePage(
+      Object.assign(checkoutContext.createInitialCheckoutData(false), {
+        selections: [{ listingId: "off_1", quantity: 10 }],
+        previewItems: [
+          { listingId: "off_1", title: "标准批发商品", quantity: 10, unit: "件" },
+        ],
+        method: "SHIP",
+        receiver: "张三",
+        phone: "abc@@@",
+        address: "浙江省杭州市上城区四季青市场 1 号",
+        quote: {
+          id: "preview_bad_phone",
+          goodsCents: 8000,
+          freightCents: 500,
+          totalCents: 8500,
+          delivery: {
+            method: "SHIP",
+            receiver: "张三",
+            phone: "abc@@@",
+            address: "浙江省杭州市上城区四季青市场 1 号",
+          },
+          lines: [{ lineId: "line_1", listingId: "off_1", quantity: 10, goodsCents: 8000 }],
+        },
+      }),
+    );
+
+    await checkoutSubmit.runCheckoutSubmit(submitPage, {
+      api: apiStub,
+      ui: uiStub,
+      run: runStub,
+    });
+    assert.equal(
+      submitPage.data.error,
+      "请填写有效的联系手机或固话号码（至少 7 位数字）",
+    );
+    assert.equal(commandCalls.length, 0);
+  });
+});

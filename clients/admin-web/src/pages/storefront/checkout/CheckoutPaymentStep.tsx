@@ -165,6 +165,14 @@ export function CheckoutPaymentStep({
       paymentLookupQuery.isPending &&
       !sessionPayment,
   );
+  const paymentLookupFailed = Boolean(
+    initialOrder &&
+      initialOrder.id === placedOrder.id &&
+      paymentLookupQuery.isError &&
+      !sessionPayment,
+  );
+  const paymentChannelUnresolved =
+    loadingExistingPayment || paymentLookupFailed;
   const activePayment =
     sessionPayment && sessionPayment.orderId === placedOrder.id
       ? sessionPayment
@@ -177,9 +185,9 @@ export function CheckoutPaymentStep({
     !activePayment || activePayment.channel === "WECHAT";
   const bankChannelAllowed = !activePayment || activePayment.channel === "BANK";
   const simulatorAllowed =
-    !loadingExistingPayment && simulatorMode && wechatChannelAllowed;
+    !paymentChannelUnresolved && simulatorMode && wechatChannelAllowed;
   const liveWechatEnabled = Boolean(
-    !loadingExistingPayment &&
+    !paymentChannelUnresolved &&
       health?.wechatPayments &&
       !simulatorMode &&
       wechatChannelAllowed,
@@ -190,7 +198,7 @@ export function CheckoutPaymentStep({
     initialShopQuery.data?.sellerType ||
     fallbackSellerType;
   const bankEnabled =
-    !loadingExistingPayment &&
+    !paymentChannelUnresolved &&
     Boolean(health?.bankTransfer) &&
     bankChannelAllowed &&
     (activePayment?.channel === "BANK" ||
@@ -430,6 +438,27 @@ export function CheckoutPaymentStep({
       <div className="space-y-3">
         {loadingExistingPayment ? (
           <div className={SF_ALERT_NOTICE}>正在同步订单已选支付方式…</div>
+        ) : paymentLookupFailed ? (
+          <div
+            className={`${SF_ALERT_ERROR} space-y-2.5`}
+            role="alert"
+            data-testid="cashier-payment-lookup-error"
+          >
+            <p>
+              支付方式状态加载失败，暂无法确认该订单已选支付通道，请重试加载后再付款。
+            </p>
+            <button
+              type="button"
+              data-testid="cashier-payment-lookup-retry-btn"
+              className={SF_BTN_OUTLINE_SM}
+              disabled={paymentLookupQuery.isFetching}
+              onClick={() => void paymentLookupQuery.refetch()}
+            >
+              {paymentLookupQuery.isFetching
+                ? "重新加载中…"
+                : "重新加载支付方式"}
+            </button>
+          </div>
         ) : simulatorAllowed ? (
           <div className="space-y-3 rounded-xl border border-emerald-200 bg-status-success-soft/50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -544,7 +573,7 @@ export function CheckoutPaymentStep({
                   <SingleImageUploadCard
                     file={voucherFile}
                     title="点击或拖拽上传银行转账回单截图"
-                    hint="支持 JPG / PNG，不超过 2MB"
+                    hint="支持 JPG / PNG / WebP，不超过 2MB"
                     onFileChange={(f) => {
                       setVoucherFile(f);
                       setError("");

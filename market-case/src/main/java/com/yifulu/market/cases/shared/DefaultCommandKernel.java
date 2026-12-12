@@ -191,6 +191,7 @@ public class DefaultCommandKernel implements CommandKernel {
         boolean[] enteredAction = {false};
         boolean[] replayedFlag = {false};
         try {
+            KernelOutcomeScope.markTransactionEntered();
             T value = runtime.uow().transact(tx -> {
                 mayRecover[0] = false;
                 enteredAction[0] = false;
