@@ -296,13 +296,33 @@ public final class RelationalEngineExplainFixtures {
                 "category", "GENERAL",
                 "merchantId", merchantId,
                 "saleMode", "PIECE",
+                "inStockOnly", true,
                 "afterId", "",
                 "limit", 20));
         params.put(CATALOG_QUERY_PREFIX + "searchWholesaleCatalogIds", Map.of(
                 "category", "GENERAL",
                 "merchantId", merchantId,
                 "spuId", "SPU-SEED",
+                "inStockOnly", true,
                 "afterId", "",
+                "limit", 20));
+        params.put(CATALOG_QUERY_PREFIX + "searchClearanceCatalogByPrice", Map.of(
+                "activeAt", windowStart,
+                "category", "GENERAL",
+                "saleMode", "PIECE",
+                "inStockOnly", true,
+                "ascending", true,
+                "hasCursor", true,
+                "cursorPrice", 500L,
+                "cursorId", "",
+                "limit", 20));
+        params.put(CATALOG_QUERY_PREFIX + "searchWholesaleCatalogByPrice", Map.of(
+                "category", "GENERAL",
+                "inStockOnly", true,
+                "ascending", true,
+                "hasCursor", true,
+                "cursorPrice", 500L,
+                "cursorId", "",
                 "limit", 20));
 
         Map<String, Object> windowOnly = Map.of("windowStart", windowStart, "windowEnd", windowEnd);

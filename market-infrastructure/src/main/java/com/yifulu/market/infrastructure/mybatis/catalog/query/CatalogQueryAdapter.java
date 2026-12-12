@@ -1,6 +1,9 @@
 package com.yifulu.market.infrastructure.mybatis.catalog.query;
 
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository.CatalogCandidate;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository.CatalogQuery;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository.PriceCursor;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogSort;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository.CompositeCursor;
@@ -18,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +48,11 @@ public final class CatalogQueryAdapter {
 
     public List<String> searchCatalogIds(SqlSession session, CatalogQuery catalogQuery) {
         Objects.requireNonNull(catalogQuery, "catalogQuery");
+        if (catalogQuery.sortBy().isPriceSorted()) {
+            return searchCatalogCandidates(session, catalogQuery).stream()
+                    .map(CatalogCandidate::id)
+                    .toList();
+        }
         String scene = catalogQuery.scene();
         boolean wantClearance = (scene == null || MarketScene.CLEARANCE.name().equals(scene))
                 && catalogQuery.spuId() == null;
@@ -55,6 +64,7 @@ public final class CatalogQueryAdapter {
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
         String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
         String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
+        boolean inStockOnly = catalogQuery.inStockOnly();
         int limit = catalogQuery.limit();
         List<String> clearanceIds = wantClearance
                 ? mapper.searchClearanceCatalogIds(
@@ -63,6 +73,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.merchantId(),
                         catalogQuery.saleMode(),
                         keywordLike,
+                        inStockOnly,
                         afterId,
                         limit)
                 : List.of();
@@ -72,6 +83,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.merchantId(),
                         catalogQuery.spuId(),
                         keywordLike,
+                        inStockOnly,
                         afterId,
                         limit)
                 : List.of();
@@ -85,6 +97,85 @@ public final class CatalogQueryAdapter {
         merged.addAll(clearanceIds);
         merged.addAll(wholesaleIds);
         return merged.stream().limit(limit).toList();
+    }
+
+    public List<CatalogCandidate> searchCatalogCandidates(SqlSession session, CatalogQuery catalogQuery) {
+        Objects.requireNonNull(catalogQuery, "catalogQuery");
+        CatalogSort sortBy = catalogQuery.sortBy();
+        if (!sortBy.isPriceSorted()) {
+            return searchCatalogIds(session, catalogQuery).stream()
+                    .map(id -> new CatalogCandidate(id, 0L))
+                    .toList();
+        }
+        String scene = catalogQuery.scene();
+        boolean wantClearance = (scene == null || MarketScene.CLEARANCE.name().equals(scene))
+                && catalogQuery.spuId() == null;
+        boolean wantWholesale = (scene == null || MarketScene.WHOLESALE.name().equals(scene))
+                && catalogQuery.saleMode() == null;
+        if (!wantClearance && !wantWholesale) {
+            return List.of();
+        }
+        CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
+        String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
+        boolean inStockOnly = catalogQuery.inStockOnly();
+        boolean ascending = sortBy.isAscendingPrice();
+        PriceCursor priceCursor = catalogQuery.afterPriceCursor();
+        boolean hasCursor = priceCursor != null;
+        long cursorPrice = hasCursor ? priceCursor.priceCents() : 0L;
+        String cursorId = hasCursor ? priceCursor.id() : "";
+        int limit = catalogQuery.limit();
+        List<CatalogPriceIdRow> clearanceRows = wantClearance
+                ? mapper.searchClearanceCatalogByPrice(
+                        toUtcDateTime(catalogQuery.activeAt()),
+                        catalogQuery.category(),
+                        catalogQuery.merchantId(),
+                        catalogQuery.saleMode(),
+                        keywordLike,
+                        inStockOnly,
+                        ascending,
+                        hasCursor,
+                        cursorPrice,
+                        cursorId,
+                        limit)
+                : List.of();
+        List<CatalogPriceIdRow> wholesaleRows = wantWholesale
+                ? mapper.searchWholesaleCatalogByPrice(
+                        catalogQuery.category(),
+                        catalogQuery.merchantId(),
+                        catalogQuery.spuId(),
+                        keywordLike,
+                        inStockOnly,
+                        ascending,
+                        hasCursor,
+                        cursorPrice,
+                        cursorId,
+                        limit)
+                : List.of();
+        if (clearanceRows.isEmpty()) {
+            return wholesaleRows.stream()
+                    .map(row -> new CatalogCandidate(row.id(), row.sortPriceCents()))
+                    .toList();
+        }
+        if (wholesaleRows.isEmpty()) {
+            return clearanceRows.stream()
+                    .map(row -> new CatalogCandidate(row.id(), row.sortPriceCents()))
+                    .toList();
+        }
+        Comparator<CatalogCandidate> order = ascending
+                ? Comparator.comparingLong(CatalogCandidate::sortPriceCents)
+                        .thenComparing(CatalogCandidate::id)
+                : Comparator.comparingLong(CatalogCandidate::sortPriceCents)
+                        .reversed()
+                        .thenComparing(CatalogCandidate::id);
+        var merged = new ArrayList<CatalogCandidate>(clearanceRows.size() + wholesaleRows.size());
+        for (CatalogPriceIdRow row : clearanceRows) {
+            merged.add(new CatalogCandidate(row.id(), row.sortPriceCents()));
+        }
+        for (CatalogPriceIdRow row : wholesaleRows) {
+            merged.add(new CatalogCandidate(row.id(), row.sortPriceCents()));
+        }
+        merged.sort(order);
+        return merged.size() <= limit ? List.copyOf(merged) : List.copyOf(merged.subList(0, limit));
     }
 
     @SuppressWarnings("unchecked")

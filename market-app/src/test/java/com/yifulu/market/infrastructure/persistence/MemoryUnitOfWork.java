@@ -5,6 +5,7 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogSort;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -886,44 +887,106 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
 
         @Override
         public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
+            return searchCatalogCandidates(catalogQuery).stream()
+                    .map(CatalogCandidate::id)
+                    .toList();
+        }
+
+        @Override
+        public List<CatalogCandidate> searchCatalogCandidates(CatalogQuery catalogQuery) {
             String kw = catalogQuery.keyword() == null ? null : catalogQuery.keyword().toLowerCase(Locale.ROOT);
+            CatalogSort sortBy = catalogQuery.sortBy();
+            PriceCursor priceCursor = catalogQuery.afterPriceCursor();
+            Comparator<CatalogCandidate> order = switch (sortBy) {
+                case DEFAULT -> Comparator.comparing(CatalogCandidate::id);
+                case PRICE_ASC -> Comparator.comparingLong(CatalogCandidate::sortPriceCents)
+                        .thenComparing(CatalogCandidate::id);
+                case PRICE_DESC -> Comparator.comparingLong(CatalogCandidate::sortPriceCents)
+                        .reversed()
+                        .thenComparing(CatalogCandidate::id);
+            };
             return allOf(Listing.class).stream()
                     .filter(l -> l.state().equals("PUBLISHED"))
-                    .filter(l -> catalogQuery.afterId() == null || l.id().compareTo(catalogQuery.afterId()) > 0)
+                    .filter(l -> sortBy.isPriceSorted()
+                            || catalogQuery.afterId() == null
+                            || l.id().compareTo(catalogQuery.afterId()) > 0)
                     .filter(l -> catalogQuery.scene() == null || l.scene().equals(catalogQuery.scene()))
                     .filter(l -> catalogQuery.merchantId() == null || l.merchantId().equals(catalogQuery.merchantId()))
-                    .filter(listing -> {
+                    .map(listing -> {
                         var m = find(Merchant.class, listing.merchantId()).orElse(null);
-                        if (m == null || !m.state().equals("ACTIVE"))
-                            return false;
-                        if (listing.scene().equals("CLEARANCE")) {
-                            if (catalogQuery.spuId() != null)
-                                return false;
-                            var lot = find(ClearanceLot.class, listing.targetId()).orElse(null);
-                            if (lot == null || !catalogQuery.activeAt().isBefore(lot.expiresAt()))
-                                return false;
-                            if (catalogQuery.category() != null && !lot.category().equals(catalogQuery.category()))
-                                return false;
-                            if (catalogQuery.saleMode() != null && !lot.saleMode().equals(catalogQuery.saleMode()))
-                                return false;
-                            return kw == null || lot.title().toLowerCase(Locale.ROOT).contains(kw);
-                        } else {
-                            if (catalogQuery.saleMode() != null)
-                                return false;
-                            var off = find(WholesaleOffer.class, listing.targetId()).orElse(null);
-                            if (off == null)
-                                return false;
-                            if (catalogQuery.category() != null && !off.category().equals(catalogQuery.category()))
-                                return false;
-                            if (catalogQuery.spuId() != null && !off.spuId().equals(catalogQuery.spuId()))
-                                return false;
-                            return kw == null || off.title().toLowerCase(Locale.ROOT).contains(kw)
-                                    || off.skuCode().toLowerCase(Locale.ROOT).contains(kw);
+                        if (m == null || !m.state().equals("ACTIVE")) {
+                            return null;
                         }
+                        if (listing.scene().equals("CLEARANCE")) {
+                            if (catalogQuery.spuId() != null) {
+                                return null;
+                            }
+                            var lot = find(ClearanceLot.class, listing.targetId()).orElse(null);
+                            if (lot == null || !catalogQuery.activeAt().isBefore(lot.expiresAt())) {
+                                return null;
+                            }
+                            if (catalogQuery.category() != null && !lot.category().equals(catalogQuery.category())) {
+                                return null;
+                            }
+                            if (catalogQuery.saleMode() != null && !lot.saleMode().equals(catalogQuery.saleMode())) {
+                                return null;
+                            }
+                            if (kw != null && !lot.title().toLowerCase(Locale.ROOT).contains(kw)) {
+                                return null;
+                            }
+                            if (catalogQuery.inStockOnly()) {
+                                var stock = find(InventoryItem.class, lot.stockId()).orElse(null);
+                                if (stock == null || stock.available() <= 0) {
+                                    return null;
+                                }
+                            }
+                            return new CatalogCandidate(listing.id(), lot.unitOrLotPriceCents());
+                        }
+                        if (catalogQuery.saleMode() != null) {
+                            return null;
+                        }
+                        var off = find(WholesaleOffer.class, listing.targetId()).orElse(null);
+                        if (off == null) {
+                            return null;
+                        }
+                        if (catalogQuery.category() != null && !off.category().equals(catalogQuery.category())) {
+                            return null;
+                        }
+                        if (catalogQuery.spuId() != null && !off.spuId().equals(catalogQuery.spuId())) {
+                            return null;
+                        }
+                        if (kw != null
+                                && !off.title().toLowerCase(Locale.ROOT).contains(kw)
+                                && !off.skuCode().toLowerCase(Locale.ROOT).contains(kw)) {
+                            return null;
+                        }
+                        if (catalogQuery.inStockOnly()) {
+                            var stock = find(InventoryItem.class, off.stockId()).orElse(null);
+                            if (stock == null || stock.available() <= 0) {
+                                return null;
+                            }
+                            if (off.mixedGroupId().isBlank() && stock.available() < off.minOrderQty()) {
+                                return null;
+                            }
+                        }
+                        return new CatalogCandidate(listing.id(), off.tierPrice(off.minOrderQty()));
                     })
-                    .sorted(Comparator.comparing(Listing::id))
+                    .filter(Objects::nonNull)
+                    .filter(candidate -> {
+                        if (!sortBy.isPriceSorted() || priceCursor == null) {
+                            return true;
+                        }
+                        if (sortBy.isAscendingPrice()) {
+                            return candidate.sortPriceCents() > priceCursor.priceCents()
+                                    || (candidate.sortPriceCents() == priceCursor.priceCents()
+                                            && candidate.id().compareTo(priceCursor.id()) > 0);
+                        }
+                        return candidate.sortPriceCents() < priceCursor.priceCents()
+                                || (candidate.sortPriceCents() == priceCursor.priceCents()
+                                        && candidate.id().compareTo(priceCursor.id()) > 0);
+                    })
+                    .sorted(order)
                     .limit(catalogQuery.limit())
-                    .map(Listing::id)
                     .toList();
         }
 

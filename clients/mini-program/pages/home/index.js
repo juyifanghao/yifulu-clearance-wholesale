@@ -85,6 +85,8 @@ Page({
         scene: effectiveScene,
         q: this.data.q,
         category: this.data.category,
+        sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
+        inStockOnly: this.data.onlyInStock ? true : "",
         cursor,
       });
     });

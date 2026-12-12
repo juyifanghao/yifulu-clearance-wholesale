@@ -3,6 +3,7 @@ const {
   isListingStatusUnavailable,
   resolveListingUnavailableMessage,
 } = require("./listingAvailability");
+const { resolveListingUnit } = require("./catalog");
 
 const CHECKOUT_SELECTIONS_KEY = "market.checkout.selections";
 const CHECKOUT_FROM_CART_KEY = "market.checkout.fromCart";
@@ -270,12 +271,7 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     if (d.fulfillmentMode && !fulfillmentModes.includes(d.fulfillmentMode)) {
       fulfillmentModes.push(d.fulfillmentMode);
     }
-    const unit =
-      d.scene === "CLEARANCE"
-        ? d.saleMode === "TAKE_ALL"
-          ? "整批"
-          : "件"
-        : d.unit || "件";
+    const unit = resolveListingUnit(d);
     const imgs = uiHelper.images(d);
     previewItems.push({
       listingId: s.listingId,
@@ -582,7 +578,7 @@ function projectServerPreviewPatch({
         thumb: ql.thumb || "",
         specSummary: "",
         quantity: ql.quantity,
-        unit: "件",
+        unit: ql.unit || "件",
         lineEstText: ql.goodsText,
         unitPriceText: ql.unitPriceText || "",
         explain: ql.explain || "",

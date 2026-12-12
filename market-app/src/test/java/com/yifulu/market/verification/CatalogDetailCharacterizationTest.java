@@ -29,15 +29,16 @@ import org.junit.jupiter.api.Test;
 class CatalogDetailCharacterizationTest {
     private static final Set<String> CLEARANCE_LIST_KEYS = Set.of(
             "id", "scene", "merchantId", "merchantName", "sellerType", "listingVersion", "available", "availability",
-            "title", "category", "saleMode", "priceCents", "negotiable", "disclosure", "assets",
-            "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion", "expiresAt");
+            "title", "category", "saleMode", "unit", "priceCents", "minPurchaseTotalCents", "negotiable", "disclosure",
+            "assets", "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion", "expiresAt");
 
     private static final Set<String> CLEARANCE_DETAIL_KEYS = union(CLEARANCE_LIST_KEYS, Set.of("pickupPoints"));
 
     private static final Set<String> WHOLESALE_LIST_PLAIN_KEYS = Set.of(
             "id", "scene", "merchantId", "merchantName", "sellerType", "listingVersion", "available", "availability",
             "title", "category", "spuId", "skuCode", "specs", "unit", "minOrderQty", "purchaseStep", "tiers",
-            "priceCents", "mixedGroupId", "description", "images",
+            "priceCents", "moqUnitPriceCents", "minPurchaseTotalCents", "lowestUnitPriceCents", "mixedMoqWaivable",
+            "mixedGroupId", "description", "images",
             "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion");
 
     private static final Set<String> WHOLESALE_LIST_MIXED_KEYS = union(
@@ -56,10 +57,12 @@ class CatalogDetailCharacterizationTest {
 
     private static final Set<String> SIBLING_SKU_KEYS = Set.of(
             "listingId", "offerId", "skuCode", "title", "specs", "unit", "minOrderQty", "purchaseStep",
-            "tiers", "priceCents", "mixedGroupId", "fulfillmentMode", "deliveryFeeCents", "available", "availability");
+            "tiers", "priceCents", "moqUnitPriceCents", "minPurchaseTotalCents", "lowestUnitPriceCents",
+            "mixedMoqWaivable", "mixedGroupId", "fulfillmentMode", "deliveryFeeCents", "available", "availability");
 
     private static final Set<String> WHOLESALE_ONLY_KEYS = Set.of(
-            "spuId", "skuCode", "specs", "unit", "minOrderQty", "purchaseStep", "tiers",
+            "spuId", "skuCode", "specs", "minOrderQty", "purchaseStep", "tiers",
+            "moqUnitPriceCents", "lowestUnitPriceCents", "mixedMoqWaivable",
             "mixedGroupId", "mixedPolicy", "description", "images", "siblingSkus");
 
     private static final Set<String> CLEARANCE_ONLY_KEYS = Set.of(

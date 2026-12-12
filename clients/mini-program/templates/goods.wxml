@@ -14,6 +14,7 @@
         <view class="goods-title">{{item.title}}</view>
         <view class="goods-pills">
           <text wx:if="{{item.moqBadge}}" class="moq-pill">{{item.moqBadge}}</text>
+          <text wx:if="{{item.mixedBadge}}" class="sub-pill">{{item.mixedBadge}}</text>
           <text wx:if="{{item.specBadge}}" class="sub-pill">{{item.specBadge}}</text>
           <text wx:if="{{item.tierHint}}" class="sub-pill">{{item.tierHint}}</text>
           <text wx:if="{{item.conditionText}}" class="sub-pill">{{item.conditionText}}</text>

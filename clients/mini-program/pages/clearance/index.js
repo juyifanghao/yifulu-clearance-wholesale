@@ -63,6 +63,8 @@ Page({
           q: this.data.q,
           category: this.data.category,
           saleMode: this.data.saleMode,
+          sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
+          inStockOnly: this.data.onlyInStock ? true : "",
           cursor,
         }, { sceneDisabled: false });
       } catch (err) {

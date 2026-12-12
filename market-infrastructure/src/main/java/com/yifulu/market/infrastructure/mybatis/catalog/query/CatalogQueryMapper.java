@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.SelectProvider;
  */
 public interface CatalogQueryMapper {
 
-    /** 公开清仓目录直查（clearance_lot + merchant）。 */
+    /** 公开清仓目录按主键升序直查（clearance_lot + merchant [+ inventory_item]）。 */
     @SelectProvider(type = CatalogQuerySqlProvider.class, method = "searchClearanceCatalogIds")
     List<String> searchClearanceCatalogIds(
             @Param("activeAt") LocalDateTime activeAt,
@@ -18,16 +18,47 @@ public interface CatalogQueryMapper {
             @Param("merchantId") String merchantId,
             @Param("saleMode") String saleMode,
             @Param("keywordLike") String keywordLike,
+            @Param("inStockOnly") boolean inStockOnly,
             @Param("afterId") String afterId,
             @Param("limit") int limit);
 
-    /** 公开批发目录直查（wholesale_offer + merchant）。 */
+    /** 公开批发目录按主键升序直查（wholesale_offer + merchant [+ inventory_item]）。 */
     @SelectProvider(type = CatalogQuerySqlProvider.class, method = "searchWholesaleCatalogIds")
     List<String> searchWholesaleCatalogIds(
             @Param("category") String category,
             @Param("merchantId") String merchantId,
             @Param("spuId") String spuId,
             @Param("keywordLike") String keywordLike,
+            @Param("inStockOnly") boolean inStockOnly,
             @Param("afterId") String afterId,
+            @Param("limit") int limit);
+
+    /** 公开清仓目录按有效单价排序与复合游标直查（命中 ix_clearance_lot_public_price / 商家索引 + 主键连接）。 */
+    @SelectProvider(type = CatalogQuerySqlProvider.class, method = "searchClearanceCatalogByPrice")
+    List<CatalogPriceIdRow> searchClearanceCatalogByPrice(
+            @Param("activeAt") LocalDateTime activeAt,
+            @Param("category") String category,
+            @Param("merchantId") String merchantId,
+            @Param("saleMode") String saleMode,
+            @Param("keywordLike") String keywordLike,
+            @Param("inStockOnly") boolean inStockOnly,
+            @Param("ascending") boolean ascending,
+            @Param("hasCursor") boolean hasCursor,
+            @Param("cursorPrice") long cursorPrice,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /** 公开批发目录按起批单价排序与复合游标直查（命中 ix_wholesale_offer_public_price / 商家索引 + 主键连接）。 */
+    @SelectProvider(type = CatalogQuerySqlProvider.class, method = "searchWholesaleCatalogByPrice")
+    List<CatalogPriceIdRow> searchWholesaleCatalogByPrice(
+            @Param("category") String category,
+            @Param("merchantId") String merchantId,
+            @Param("spuId") String spuId,
+            @Param("keywordLike") String keywordLike,
+            @Param("inStockOnly") boolean inStockOnly,
+            @Param("ascending") boolean ascending,
+            @Param("hasCursor") boolean hasCursor,
+            @Param("cursorPrice") long cursorPrice,
+            @Param("cursorId") String cursorId,
             @Param("limit") int limit);
 }

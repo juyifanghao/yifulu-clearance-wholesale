@@ -44,6 +44,8 @@ export interface CatalogQueryParams {
   q?: string;
   merchantId?: string;
   saleMode?: string;
+  sortBy?: string;
+  inStockOnly?: boolean;
   cursor?: string;
   maxPages?: number;
   signal?: AbortSignal;
@@ -178,6 +180,9 @@ export const buyerClient = {
     if (params.q && params.q.trim()) qs.set("q", params.q.trim());
     if (params.merchantId) qs.set("merchantId", params.merchantId);
     if (params.saleMode) qs.set("saleMode", params.saleMode);
+    if (params.sortBy && params.sortBy !== "DEFAULT")
+      qs.set("sortBy", params.sortBy);
+    if (params.inStockOnly) qs.set("inStockOnly", "true");
     if (params.cursor) qs.set("cursor", params.cursor);
     const queryStr = qs.toString();
     const raw = await buyerRequest<unknown>(

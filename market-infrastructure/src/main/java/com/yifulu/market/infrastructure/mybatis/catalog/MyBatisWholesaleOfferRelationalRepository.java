@@ -166,10 +166,7 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
     }
 
     private static long minPriceCents(WholesaleOffer offer) {
-        return offer.tiers().stream()
-                .mapToLong(WholesaleOffer.Tier::unitPriceCents)
-                .min()
-                .orElseThrow();
+        return offer.tierPrice(offer.minOrderQty());
     }
 
     private static String normalizeSkuCode(String skuCode) {

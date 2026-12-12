@@ -267,7 +267,7 @@ Page({
                     detail.scene === "CLEARANCE"
                       ? detail.saleMode === "TAKE_ALL"
                         ? "整批"
-                        : assetUnit || detail.unit || "件"
+                        : detail.unit || assetUnit || "件"
                       : detail.unit || "件";
                   metaMap[lotId] = {
                     title: detail.title,

@@ -38,7 +38,11 @@ public sealed interface CatalogItemView
 
     String category();
 
+    String unit();
+
     long priceCents();
+
+    long minPurchaseTotalCents();
 
     List<String> deliveryMethods();
 
@@ -67,6 +71,10 @@ public sealed interface CatalogItemView
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
             long priceCents,
+            long moqUnitPriceCents,
+            long minPurchaseTotalCents,
+            long lowestUnitPriceCents,
+            boolean mixedMoqWaivable,
             String mixedGroupId,
             String fulfillmentMode,
             long deliveryFeeCents,
@@ -96,13 +104,17 @@ public sealed interface CatalogItemView
 
         Map<String, String> specs();
 
-        String unit();
-
         int minOrderQty();
 
         int purchaseStep();
 
         List<WholesaleOffer.Tier> tiers();
+
+        long moqUnitPriceCents();
+
+        long lowestUnitPriceCents();
+
+        boolean mixedMoqWaivable();
 
         String mixedGroupId();
 
@@ -134,7 +146,9 @@ public sealed interface CatalogItemView
             String title,
             String category,
             String saleMode,
+            String unit,
             long priceCents,
+            long minPurchaseTotalCents,
             boolean negotiable,
             Disclosure disclosure,
             List<PublicAssetView> assets,
@@ -147,7 +161,7 @@ public sealed interface CatalogItemView
         public ClearanceSummaryView withPausedAvailability() {
             return new ClearanceSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, saleMode, priceCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt);
         }
 
@@ -155,7 +169,7 @@ public sealed interface CatalogItemView
         public ClearanceDetailView withPickupPoints(List<CatalogQueryService.PickupPointView> points) {
             return new ClearanceDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, saleMode, priceCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, points);
         }
     }
@@ -172,7 +186,9 @@ public sealed interface CatalogItemView
             String title,
             String category,
             String saleMode,
+            String unit,
             long priceCents,
+            long minPurchaseTotalCents,
             boolean negotiable,
             Disclosure disclosure,
             List<PublicAssetView> assets,
@@ -186,7 +202,7 @@ public sealed interface CatalogItemView
         public ClearanceDetailView withPausedAvailability() {
             return new ClearanceDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, saleMode, priceCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, pickupPoints);
         }
 
@@ -194,7 +210,7 @@ public sealed interface CatalogItemView
         public ClearanceDetailView withPickupPoints(List<CatalogQueryService.PickupPointView> points) {
             return new ClearanceDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, saleMode, priceCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, points);
         }
     }
@@ -218,6 +234,10 @@ public sealed interface CatalogItemView
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
             long priceCents,
+            long moqUnitPriceCents,
+            long minPurchaseTotalCents,
+            long lowestUnitPriceCents,
+            boolean mixedMoqWaivable,
             String mixedGroupId,
             String description,
             List<String> images,
@@ -230,6 +250,7 @@ public sealed interface CatalogItemView
             return new WholesaleSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion);
         }
@@ -238,6 +259,7 @@ public sealed interface CatalogItemView
             return new WholesaleMixedSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion);
         }
@@ -248,6 +270,7 @@ public sealed interface CatalogItemView
             return new WholesaleDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion, points, siblings);
         }
@@ -272,6 +295,10 @@ public sealed interface CatalogItemView
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
             long priceCents,
+            long moqUnitPriceCents,
+            long minPurchaseTotalCents,
+            long lowestUnitPriceCents,
+            boolean mixedMoqWaivable,
             String mixedGroupId,
             MixedBatchPolicy mixedPolicy,
             String description,
@@ -285,6 +312,7 @@ public sealed interface CatalogItemView
             return new WholesaleMixedSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion);
         }
@@ -295,6 +323,7 @@ public sealed interface CatalogItemView
             return new WholesaleMixedDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion, points, siblings);
         }
@@ -319,6 +348,10 @@ public sealed interface CatalogItemView
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
             long priceCents,
+            long moqUnitPriceCents,
+            long minPurchaseTotalCents,
+            long lowestUnitPriceCents,
+            boolean mixedMoqWaivable,
             String mixedGroupId,
             String description,
             List<String> images,
@@ -333,16 +366,9 @@ public sealed interface CatalogItemView
             return new WholesaleDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion, pickupPoints, siblingSkus);
-        }
-
-        WholesaleMixedSummaryView withMixedPolicy(MixedBatchPolicy mixedPolicy) {
-            return new WholesaleMixedSummaryView(
-                    id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
-                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
-                    fulfillmentMode, contentVersion);
         }
 
         @Override
@@ -351,6 +377,7 @@ public sealed interface CatalogItemView
             return new WholesaleDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion, points, siblings);
         }
@@ -375,6 +402,10 @@ public sealed interface CatalogItemView
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
             long priceCents,
+            long moqUnitPriceCents,
+            long minPurchaseTotalCents,
+            long lowestUnitPriceCents,
+            boolean mixedMoqWaivable,
             String mixedGroupId,
             MixedBatchPolicy mixedPolicy,
             String description,
@@ -390,6 +421,7 @@ public sealed interface CatalogItemView
             return new WholesaleMixedDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion, pickupPoints, siblingSkus);
         }
@@ -400,6 +432,7 @@ public sealed interface CatalogItemView
             return new WholesaleMixedDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
                     title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion, points, siblings);
         }

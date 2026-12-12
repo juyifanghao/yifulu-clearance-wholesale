@@ -5,7 +5,7 @@ import {
   SF_BTN_GHOST_SM,
   StorefrontDialog,
 } from "./StorefrontPrimitives";
-import { catalogImageIds, lowestUnitPriceCents } from "./storefrontFormat";
+import { catalogImageIds, itemUnitLabel, moqUnitPriceCentsOf } from "./storefrontFormat";
 import type { CatalogItem } from "./storefrontTypes";
 
 export type BuyerQuickListMode = "favorites" | "footprints";
@@ -102,9 +102,9 @@ export function BuyerQuickListModal({
                       </div>
                       <div className="flex items-center gap-1.5">
                         <PriceDisplay
-                          cents={lowestUnitPriceCents(item)}
+                          cents={moqUnitPriceCentsOf(item)}
                           size="sm"
-                          suffix={item.scene === "WHOLESALE" ? "起" : undefined}
+                          suffix={`/${itemUnitLabel(item)}`}
                         />
                       </div>
                       <div className="truncate text-2xs text-ink-muted">

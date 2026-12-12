@@ -48,12 +48,12 @@ class ExplainFixtureStatementParityTest {
         SqlSessionFactory allFactory = MyBatisMapperRegistry.buildSpringSessionFactory(stubDs);
         MyBatisConfigurationGuard.verify(allFactory);
 
-        // 2) Core Query/Cursor/Batch/PII Mappers (60 explainable statements)
+        // 2) Core Query/Cursor/Batch/PII Mappers (62 explainable statements)
         SqlSessionFactory coreFactory = MyBatisMapperRegistry.buildCoreOnlySessionFactory(stubDs);
         Map<String, MappedStatement> coreStmts = explainableStatements(coreFactory);
         Map<String, Object> coreParams = RelationalEngineExplainFixtures.buildSampleParameters(
                 "m_1", "ord_1", "off_1", "u_1", NOW_UTC.minusHours(1), NOW_UTC.plusHours(1));
-        assertEquals(60, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 60 explainable SQLs");
+        assertEquals(62, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 62 explainable SQLs");
         assertExactKeysAndBoundSql(coreStmts, coreParams);
 
         // 3) Catalog & Inventory Mappers (27 explainable statements after ClearanceLot diff upgrade)

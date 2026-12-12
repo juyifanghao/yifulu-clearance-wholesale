@@ -8,6 +8,10 @@ const { images, label, money, priceParts } = require("./format");
  * @property {string} id
  * @property {string} scene
  * @property {number} priceCents
+ * @property {number | null} [moqUnitPriceCents]
+ * @property {number} [minPurchaseTotalCents]
+ * @property {number | null} [lowestUnitPriceCents]
+ * @property {boolean | null} [mixedMoqWaivable]
  * @property {string} availability
  * @property {string} [category]
  * @property {string} [saleMode]
@@ -15,6 +19,7 @@ const { images, label, money, priceParts } = require("./format");
  * @property {number} [minOrderQty]
  * @property {number} [purchaseStep]
  * @property {number} [available]
+ * @property {{name?: string, quantity?: number, unit?: string}[]} [assets]
  * @property {unknown[]} [siblingSkus]
  * @property {Record<string, string>} [specs]
  * @property {{threshold: number, unitPriceCents: number}[]} [tiers]
@@ -73,11 +78,15 @@ function computeAvailabilityMeta(x) {
   };
 }
 /**
- * 解析按件清仓（PIECE）实物清单统一单位；多条清单单位一致且非空时取清单单位，否则回退商品单位或「件」。
+ * 解析按件清仓（PIECE）实物清单统一单位；优先取顶层商品单位，否则当多条清单单位一致且非空时取清单单位，兜底「件」。
  * @param {any} x
  * @returns {string}
  */
 function resolveClearancePieceUnit(x) {
+  const explicit = x && typeof x.unit === "string" ? x.unit.trim() : "";
+  if (explicit && explicit !== "整批") {
+    return explicit;
+  }
   const assets = Array.isArray(x && x.assets) ? x.assets : [];
   const units = assets
     .map((asset) =>
@@ -87,6 +96,19 @@ function resolveClearancePieceUnit(x) {
   if (units.length > 0) {
     const first = units[0];
     return units.every((u) => u === first) ? first : "件";
+  }
+  return "件";
+}
+/**
+ * 统一解析任意目录商品（清仓整批 / 按件清仓 / 批发）的展示计量单位。
+ * @param {any} x
+ * @returns {string}
+ */
+function resolveListingUnit(x) {
+  if (x && x.scene === "CLEARANCE") {
+    return x.saleMode === "TAKE_ALL"
+      ? "整批"
+      : resolveClearancePieceUnit(x);
   }
   return (x && typeof x.unit === "string" && x.unit.trim()) || "件";
 }
@@ -98,47 +120,118 @@ function stockText(x) {
   if (meta.available <= 0) {
     return "已售罄";
   }
+  const unit = resolveListingUnit(x);
   if (meta.insufficientForMoq) {
-    return "库存不足起批（剩 " + meta.available + (x.unit || "件") + "）";
+    return "库存不足起批（剩 " + meta.available + unit + "）";
   }
   if (x.scene === "WHOLESALE") {
-    return "现货 " + x.available + (x.unit || "件");
+    return "现货 " + x.available + unit;
   }
   return x.saleMode === "TAKE_ALL"
     ? "1 整批现货"
-    : "现货 " + x.available + " " + resolveClearancePieceUnit(x);
+    : "现货 " + x.available + " " + unit;
+}
+/**
+ * 计算批发商品实际可购买起批单价、最低起批总额、更低阶梯及混批豁免元数据。
+ * @param {any} x
+ */
+function resolveWholesalePricing(x) {
+  const tiers = Array.isArray(x && x.tiers) ? x.tiers : [];
+  const minQty = Math.max(1, Number(x && x.minOrderQty) || 1);
+  const mixedMoqWaivable =
+    typeof (x && x.mixedMoqWaivable) === "boolean"
+      ? x.mixedMoqWaivable
+      : isWholesalePolicyWaived(x);
+  const moqTier = tiers.length > 0 ? matchedTier(tiers, minQty) : null;
+  const explicitMoqUnit = Number(x && x.moqUnitPriceCents);
+  const moqUnitPriceCents =
+    Number.isFinite(explicitMoqUnit) && explicitMoqUnit > 0
+      ? explicitMoqUnit
+      : moqTier
+        ? Number(moqTier.unitPriceCents)
+        : Number((x && x.priceCents) || 0);
+  const explicitMinTotal = Number(x && x.minPurchaseTotalCents);
+  const minPurchaseTotalCents =
+    Number.isFinite(explicitMinTotal) && explicitMinTotal > 0
+      ? explicitMinTotal
+      : moqUnitPriceCents * minQty;
+  const lowestTier = tiers.length > 0 ? tiers[tiers.length - 1] : null;
+  const explicitLowest = Number(x && x.lowestUnitPriceCents);
+  const lowestUnitPriceCents =
+    Number.isFinite(explicitLowest) && explicitLowest > 0
+      ? explicitLowest
+      : lowestTier
+        ? Number(lowestTier.unitPriceCents)
+        : moqUnitPriceCents;
+  const lowerTier =
+    lowestTier &&
+    Number(lowestTier.threshold) > minQty &&
+    Number(lowestTier.unitPriceCents) < moqUnitPriceCents
+      ? lowestTier
+      : null;
+  return {
+    minQty,
+    mixedMoqWaivable,
+    moqUnitPriceCents,
+    minPurchaseTotalCents,
+    lowestUnitPriceCents,
+    lowerTier,
+  };
 }
 /**
  * @param {CatalogListing} x Catalog listing returned by the API.
  * @param {Object<string, string>} [categoryMap] Category names indexed by code.
  */
 function decorateListing(x, categoryMap) {
-  const tiers = x.tiers || [];
-  const lowest = tiers.length > 1 ? tiers[tiers.length - 1] : null;
+  const isWholesale = x.scene === "WHOLESALE";
   const imgs = images(x);
   const meta = computeAvailabilityMeta(x);
-  const pieceUnit = resolveClearancePieceUnit(x);
-  const unitText =
-    x.scene === "CLEARANCE"
-      ? x.saleMode === "TAKE_ALL"
-        ? "整批"
-        : pieceUnit
-      : x.unit || "件";
-  const parts = priceParts(x.priceCents);
+  const unitText = resolveListingUnit(x);
+  const wsPricing = isWholesale ? resolveWholesalePricing(x) : null;
+  const displayPriceCents = isWholesale
+    ? wsPricing.moqUnitPriceCents
+    : Number(x.priceCents || 0);
+  const minPurchaseTotalCents = isWholesale
+    ? wsPricing.minPurchaseTotalCents
+    : Number(x.minPurchaseTotalCents || displayPriceCents);
+  const parts = priceParts(displayPriceCents);
+  const hasMixedSupport = Boolean(
+    isWholesale &&
+      ((x.mixedPolicy && x.mixedPolicy.enabled) || wsPricing.mixedMoqWaivable),
+  );
+  const minPurchaseText =
+    isWholesale && wsPricing.minQty > 1 && !wsPricing.mixedMoqWaivable
+      ? "最低 ¥" + money(wsPricing.minPurchaseTotalCents)
+      : "";
   const moqBadge =
     x.scene === "CLEARANCE"
       ? x.saleMode === "TAKE_ALL"
         ? ""
-        : "1" + pieceUnit + "起购"
-      : x.minOrderQty
-        ? x.minOrderQty + unitText + "起批"
-        : "";
+        : "1" + unitText + "起购"
+      : isWholesale
+        ? wsPricing.minQty <= 1
+          ? "1" + unitText + "起购"
+          : wsPricing.minQty +
+            unitText +
+            "起批" +
+            (minPurchaseText ? " · " + minPurchaseText : "")
+        : x.minOrderQty
+          ? x.minOrderQty + unitText + "起批"
+          : "";
+  const mixedBadge = hasMixedSupport ? "支持混批" : "";
   const specValues = Object.keys(x.specs || {}).map((k) => x.specs[k]);
   return Object.assign({}, x, {
+    priceCents: displayPriceCents,
+    moqUnitPriceCents: isWholesale ? wsPricing.moqUnitPriceCents : null,
+    minPurchaseTotalCents,
+    lowestUnitPriceCents: isWholesale ? wsPricing.lowestUnitPriceCents : null,
+    mixedMoqWaivable: isWholesale ? wsPricing.mixedMoqWaivable : false,
     priceText: parts.text,
     priceInt: parts.int,
     priceDec: parts.dec,
     moqBadge,
+    mixedBadge,
+    minPurchaseText,
     specBadge: specValues.join(" / "),
     thumb: imgs[0] || "",
     sceneText: label("sceneShort", x.scene),
@@ -154,19 +247,28 @@ function decorateListing(x, categoryMap) {
         : "",
     location: (x.disclosure && x.disclosure.publicLocation) || "",
     unitText,
-    moqText: x.minOrderQty
-      ? x.minOrderQty +
-        unitText +
-        "起批" +
-        (x.purchaseStep > 1 ? " · +" + x.purchaseStep + unitText : "")
-      : "",
-    tierHint: lowest
-      ? "满" +
-        lowest.threshold +
-        unitText +
-        " ¥" +
-        money(lowest.unitPriceCents)
-      : "",
+    moqText: isWholesale
+      ? wsPricing.minQty <= 1
+        ? "1" + unitText + "起购"
+        : wsPricing.minQty +
+          unitText +
+          "起批" +
+          (minPurchaseText ? " · " + minPurchaseText : "") +
+          (x.purchaseStep > 1 ? " · +" + x.purchaseStep + unitText : "")
+      : x.minOrderQty
+        ? x.minOrderQty +
+          unitText +
+          "起批" +
+          (x.purchaseStep > 1 ? " · +" + x.purchaseStep + unitText : "")
+        : "",
+    tierHint:
+      isWholesale && wsPricing.lowerTier
+        ? "满" +
+          wsPricing.lowerTier.threshold +
+          unitText +
+          " ¥" +
+          money(wsPricing.lowerTier.unitPriceCents)
+        : "",
     deliveryText: (x.deliveryMethods || [])
       .map((m) => label("delivery", m))
       .join(" / "),
@@ -411,4 +513,6 @@ module.exports = {
   isWholesalePolicyWaived,
   resolveCartAddDelta,
   resolveClearancePieceUnit,
+  resolveListingUnit,
+  resolveWholesalePricing,
 };

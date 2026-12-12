@@ -8,6 +8,7 @@ import static com.yifulu.market.types.BusinessException.require;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -432,6 +433,8 @@ public final class CatalogDetailHydrator {
         var publicAssets = lot.assets().stream()
                 .map(asset -> new CatalogItemView.PublicAssetView(asset.name(), asset.quantity(), asset.unit()))
                 .toList();
+        String unit = resolveClearanceUnit(lot);
+        long priceCents = lot.unitOrLotPriceCents();
         return new CatalogItemView.ClearanceSummaryView(
                 base.id(),
                 base.scene(),
@@ -444,7 +447,9 @@ public final class CatalogDetailHydrator {
                 lot.title(),
                 lot.category(),
                 lot.saleMode(),
-                lot.unitOrLotPriceCents(),
+                unit,
+                priceCents,
+                priceCents,
                 lot.negotiable(),
                 lot.disclosure(),
                 publicAssets,
@@ -465,9 +470,12 @@ public final class CatalogDetailHydrator {
         MixedBatchPolicy mixedPolicy = offer.mixedGroupId().isBlank()
                 ? null
                 : tx.get(MixedBatchPolicy.class, offer.mixedGroupId());
-        String availability = wholesaleAvailabilityState(stock, offer, mixedPolicy);
+        boolean mixedMoqWaivable = isMixedMoqWaivable(offer, mixedPolicy);
+        String availability = wholesaleAvailabilityState(stock, offer, mixedMoqWaivable);
         var deliveryMethods = offer.deliveryMethods().stream().map(Enum::name).sorted().toList();
-        long basePriceCents = offer.tiers().get(0).unitPriceCents();
+        long moqUnitPriceCents = offer.tierPrice(offer.minOrderQty());
+        long minPurchaseTotalCents = Math.multiplyExact(moqUnitPriceCents, (long) offer.minOrderQty());
+        long lowestUnitPriceCents = offer.tiers().get(offer.tiers().size() - 1).unitPriceCents();
         var summary = new CatalogItemView.WholesaleSummaryView(
                 base.id(),
                 base.scene(),
@@ -486,7 +494,11 @@ public final class CatalogDetailHydrator {
                 offer.minOrderQty(),
                 offer.purchaseStep(),
                 offer.tiers(),
-                basePriceCents,
+                moqUnitPriceCents,
+                moqUnitPriceCents,
+                minPurchaseTotalCents,
+                lowestUnitPriceCents,
+                mixedMoqWaivable,
                 offer.mixedGroupId(),
                 offer.description(),
                 offer.images(),
@@ -580,6 +592,10 @@ public final class CatalogDetailHydrator {
                 || !dropshipSupplierActive(tx, merchantId, offer.fulfillmentMode(), offer.supplierId())) {
             return null;
         }
+        boolean mixedMoqWaivable = isMixedMoqWaivable(offer, mixedPolicy);
+        long moqUnitPriceCents = offer.tierPrice(offer.minOrderQty());
+        long minPurchaseTotalCents = Math.multiplyExact(moqUnitPriceCents, (long) offer.minOrderQty());
+        long lowestUnitPriceCents = offer.tiers().get(offer.tiers().size() - 1).unitPriceCents();
         return new CatalogItemView.SiblingSkuView(
                 offer.id(),
                 offer.id(),
@@ -590,23 +606,41 @@ public final class CatalogDetailHydrator {
                 offer.minOrderQty(),
                 offer.purchaseStep(),
                 offer.tiers(),
-                offer.tiers().get(0).unitPriceCents(),
+                moqUnitPriceCents,
+                moqUnitPriceCents,
+                minPurchaseTotalCents,
+                lowestUnitPriceCents,
+                mixedMoqWaivable,
                 offer.mixedGroupId(),
                 offer.fulfillmentMode().name(),
                 offer.deliveryFeeCents(),
                 stock.available(),
-                wholesaleAvailabilityState(stock, offer, mixedPolicy));
+                wholesaleAvailabilityState(stock, offer, mixedMoqWaivable));
     }
 
-    private static String wholesaleAvailabilityState(
-            InventoryItem stock, WholesaleOffer offer, MixedBatchPolicy policy) {
-        boolean waiveMinimum = !offer.mixedGroupId().isBlank()
+    private static String resolveClearanceUnit(ClearanceLot lot) {
+        if (ClearanceSaleMode.TAKE_ALL.name().equals(lot.saleMode())) {
+            return "整批";
+        }
+        if (lot.assets() == null || lot.assets().isEmpty()) {
+            return "件";
+        }
+        String assetUnit = lot.assets().get(0).unit();
+        return assetUnit == null || assetUnit.isBlank() ? "件" : assetUnit;
+    }
+
+    static boolean isMixedMoqWaivable(WholesaleOffer offer, MixedBatchPolicy policy) {
+        return !offer.mixedGroupId().isBlank()
                 && policy != null
                 && policy.enabled()
                 && policy.merchantId().equals(offer.merchantId())
                 && policy.waiveSkuMinimum()
                 && (!policy.thresholdTypeEnum().isQuantity()
                         || policy.quantityUnit().equals(offer.unit()));
+    }
+
+    private static String wholesaleAvailabilityState(
+            InventoryItem stock, WholesaleOffer offer, boolean waiveMinimum) {
         int effectiveMinQty = waiveMinimum
                 ? Math.max(1, offer.purchaseStep())
                 : Math.max(1, offer.minOrderQty());
