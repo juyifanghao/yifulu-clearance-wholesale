@@ -238,12 +238,24 @@ export function StorefrontHeader({
     setOpenDropdown((prev) => (prev === key ? null : key));
   };
 
-  const merchantMenuLabel =
-    hasMerchantCenter && !ownerRejectedMerchant
-      ? "商家工作台"
-      : ownerRejectedMerchant
+  const externalEntryEnabled = capabilities.externalMerchantEntryEnabled;
+  const canEnterMerchantCenter =
+    hasMerchantCenter && (!ownerRejectedMerchant || !externalEntryEnabled);
+  const showOpenOrResubmitEntry =
+    !canEnterMerchantCenter && externalEntryEnabled;
+  const showMerchantDropdown =
+    canEnterMerchantCenter ||
+    showOpenOrResubmitEntry ||
+    hasSupplierCenter ||
+    hasPlatformCenter;
+
+  const merchantMenuLabel = canEnterMerchantCenter
+    ? "商家工作台"
+    : showOpenOrResubmitEntry
+      ? ownerRejectedMerchant
         ? "重新申请开店"
-        : "免费入驻";
+        : "免费入驻"
+      : "工作台";
 
   return (
     <>
@@ -410,86 +422,89 @@ export function StorefrontHeader({
                   </div>
                 )}
 
-                <div className="relative">
-                  <button
-                    type="button"
-                    aria-expanded={openDropdown === "merchant"}
-                    className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
-                    onClick={() => toggleDropdown("merchant")}
-                  >
-                    <span>{merchantMenuLabel}</span>
-                    <ChevronDown
-                      size={14}
-                      className={`transition-transform duration-150 ${
-                        openDropdown === "merchant" ? "rotate-180" : ""
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                  {openDropdown === "merchant" && (
-                    <div
-                      role="menu"
-                      aria-label="入驻与工作台菜单"
-                      className="absolute top-[calc(100%+6px)] left-0 z-50 w-44 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+                {showMerchantDropdown && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={openDropdown === "merchant"}
+                      className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
+                      onClick={() => toggleDropdown("merchant")}
                     >
-                      {hasMerchantCenter && !ownerRejectedMerchant ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onSwitchWorkspace("merchant");
-                          }}
-                        >
-                          <Store size={14} aria-hidden="true" />
-                          进入商家工作台
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onOpenShopApply();
-                          }}
-                        >
-                          <Store size={14} aria-hidden="true" />
-                          {ownerRejectedMerchant
-                            ? "重新提交开店申请"
-                            : "工厂/批发商免费入驻"}
-                        </button>
-                      )}
-                      {hasSupplierCenter && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onSwitchWorkspace("supplier");
-                          }}
-                        >
-                          代发工作台
-                        </button>
-                      )}
-                      {hasPlatformCenter && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onSwitchWorkspace("platform");
-                          }}
-                        >
-                          平台后台
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
+                      <span>{merchantMenuLabel}</span>
+                      <ChevronDown
+                        size={14}
+                        className={`transition-transform duration-150 ${
+                          openDropdown === "merchant" ? "rotate-180" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {openDropdown === "merchant" && (
+                      <div
+                        role="menu"
+                        aria-label="入驻与工作台菜单"
+                        className="absolute top-[calc(100%+6px)] left-0 z-50 w-44 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+                      >
+                        {canEnterMerchantCenter && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onSwitchWorkspace("merchant");
+                            }}
+                          >
+                            <Store size={14} aria-hidden="true" />
+                            进入商家工作台
+                          </button>
+                        )}
+                        {showOpenOrResubmitEntry && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onOpenShopApply();
+                            }}
+                          >
+                            <Store size={14} aria-hidden="true" />
+                            {ownerRejectedMerchant
+                              ? "重新提交开店申请"
+                              : "工厂/批发商免费入驻"}
+                          </button>
+                        )}
+                        {hasSupplierCenter && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onSwitchWorkspace("supplier");
+                            }}
+                          >
+                            代发工作台
+                          </button>
+                        )}
+                        {hasPlatformCenter && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onSwitchWorkspace("platform");
+                            }}
+                          >
+                            平台后台
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </nav>
             </div>
 

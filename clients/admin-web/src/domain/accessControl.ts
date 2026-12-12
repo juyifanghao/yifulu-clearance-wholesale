@@ -139,12 +139,15 @@ export function resolveAccessContext({ sessionChecking, workspace, liveUser, cur
 }): AccessContext {
   if (sessionChecking) return LOADING_ACCESS;
   if (!liveUser) return ANONYMOUS_ACCESS;
-  if (workspace === "platform") return {
-    kind: "authenticated", scope: workspace, userId: liveUser.id,
-    platformRoles: Object.freeze([...(liveUser.platformRoles ?? [])]),
-    permissions: Object.freeze([...(liveUser.permissions ?? [])]),
-    memberMerchantIds: Object.freeze((liveUser.merchants ?? []).map(m => m.id)),
-  };
+  if (workspace === "platform") {
+    if (!hasPlatformWorkspace(liveUser)) return ANONYMOUS_ACCESS;
+    return {
+      kind: "authenticated", scope: workspace, userId: liveUser.id,
+      platformRoles: Object.freeze([...(liveUser.platformRoles ?? [])]),
+      permissions: Object.freeze([...(liveUser.permissions ?? [])]),
+      memberMerchantIds: Object.freeze((liveUser.merchants ?? []).map(m => m.id)),
+    };
+  }
   if (workspace !== "merchant" || !currentMerchant?.id) return ANONYMOUS_ACCESS;
   const matched = liveUser.merchants?.find(m => m?.id === currentMerchant.id);
   if (!matched) return ANONYMOUS_ACCESS;
@@ -253,6 +256,13 @@ export function hasAnyPermission(access: MaybeAccess, permissions: readonly Perm
 
 export function canSeeSection(workspace: AccessScope, section: PlatformSection, access: MaybeAccess): boolean {
   if (!hasScope(access) || access.scope !== workspace) return false;
+  if (
+    access.scope === "platform" &&
+    access.platformRoles.length === 0 &&
+    access.permissions.length === 0
+  ) {
+    return false;
+  }
   if (section === "dashboard" || section === "settings") return true;
   const required = SECTION_PERMISSIONS[workspace][section];
   return Array.isArray(required) && hasAnyPermission(access, required);

@@ -69,7 +69,7 @@ Page({
   passwordLogin() {
     if (!this.data.dev) return Promise.resolve();
     const login = String(this.data.login || "").trim();
-    const password = String(this.data.password || "").trim();
+    const password = String(this.data.password || "");
     if (!login || !password) {
       this.setData({ error: "请输入账号和密码", errorRef: "" });
       return Promise.resolve();

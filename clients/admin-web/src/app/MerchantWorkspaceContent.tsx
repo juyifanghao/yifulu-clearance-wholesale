@@ -40,6 +40,7 @@ import {
   createQuickSearchSeed,
   resolveWorkspaceIdentity,
 } from "./AppWorkspaceHelpers";
+import type { AllowedSellerType } from "./useRuntimeHealth";
 import {
   ClearanceLotsPage,
   InquiriesPage,
@@ -80,6 +81,7 @@ export interface MerchantWorkspaceContentProps {
   workspaceScopeKey: string;
   section: PlatformSection;
   access: AccessContext;
+  allowedSellerTypes?: readonly AllowedSellerType[];
   enabledScenes?: readonly MarketScene[];
   liveUser: LiveUser | null;
   currentMerchant: LiveUser["merchants"][number] | undefined;
@@ -101,6 +103,7 @@ export function MerchantWorkspaceContent({
   workspaceScopeKey,
   section,
   access,
+  allowedSellerTypes,
   enabledScenes,
   liveUser,
   currentMerchant,
@@ -125,6 +128,14 @@ export function MerchantWorkspaceContent({
   const merchantState = currentMerchant?.state;
   const merchantOwner = Boolean(currentMerchant?.owner);
   const isRejected = merchantState === "REJECTED";
+  const externalMerchantEntryEnabled =
+    !allowedSellerTypes ||
+    allowedSellerTypes.some((t) => t !== "SELF_OPERATED");
+  const canResubmitMerchant =
+    isRejected &&
+    merchantOwner &&
+    Boolean(currentMerchant?.id) &&
+    externalMerchantEntryEnabled;
 
   const storefrontQuery = useMerchantStorefrontQuery(
     liveUser?.id,
@@ -538,17 +549,21 @@ export function MerchantWorkspaceContent({
         showIcon
         title={stateNotice}
         description={
-          isRejected && (rejectionReason || !merchantOwner) ? (
+          isRejected &&
+          (rejectionReason || !merchantOwner || !externalMerchantEntryEnabled) ? (
             <div className="space-y-1 text-dense">
               {rejectionReason && <div>审核意见：{rejectionReason}</div>}
               {!merchantOwner && (
                 <div>请联系店铺主账号修改并重新提交资料</div>
               )}
+              {merchantOwner && !externalMerchantEntryEnabled && (
+                <div>当前环境仅开放平台自营供货模式，暂未开放外部商家入驻重提申请</div>
+              )}
             </div>
           ) : undefined
         }
         action={
-          isRejected && merchantOwner && currentMerchant?.id ? (
+          canResubmitMerchant ? (
             <Button
               size="small"
               danger
@@ -606,7 +621,7 @@ export function MerchantWorkspaceContent({
         </div>
       </ConsoleLayout>
 
-      {isRejected && merchantOwner && currentMerchant?.id && (
+      {canResubmitMerchant && currentMerchant?.id && (
         <MerchantResubmitModal
           open={resubmitOpen}
           merchantId={currentMerchant.id}

@@ -371,13 +371,15 @@ export function StorefrontMainView({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-caption">
-            <button
-              type="button"
-              className="transition-colors hover:text-brand-storefront"
-              onClick={onOpenShopApply}
-            >
-              工厂 / 批发商入驻
-            </button>
+            {capabilities.externalMerchantEntryEnabled && (
+              <button
+                type="button"
+                className="transition-colors hover:text-brand-storefront"
+                onClick={onOpenShopApply}
+              >
+                工厂 / 批发商入驻
+              </button>
+            )}
             <button
               type="button"
               className="transition-colors hover:text-brand-storefront"

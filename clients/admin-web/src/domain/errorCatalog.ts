@@ -709,7 +709,7 @@ export function formatSurfaceError(cause: unknown, surface: ErrorSurface, fallba
   const { code, status, message } = cause as { code?: string; status?: number; message?: unknown };
   const friendly = friendlyMessage(code, status, surface, rateLimitFallback);
   if (friendly) return friendly;
-  if (typeof status === "number" && status >= 500) return fallback || SERVER_ERROR_FALLBACK_MESSAGE;
+  if (typeof status === "number" && status >= 500) return SERVER_ERROR_FALLBACK_MESSAGE;
   if (typeof message !== "string" || !message.trim()) return fallback;
   const raw = message.trim();
   const mapped = resolveErrorMessage(raw, surface);

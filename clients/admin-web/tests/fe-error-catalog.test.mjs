@@ -377,7 +377,7 @@ test("Wave 1B: HTTP 5xx forces friendly Chinese fallback even when server messag
         surface,
         "服务繁忙，请稍后重试",
       );
-      assert.equal(surfaceMsg, "服务繁忙，请稍后重试");
+      assert.equal(surfaceMsg, SERVER_ERROR_FALLBACK_MESSAGE);
     }
 
     // Known curated 503 business codes still resolve to their specific friendly Chinese guidance
@@ -424,6 +424,40 @@ test("Wave 1B: HTTP 5xx forces friendly Chinese fallback even when server messag
     "物流状态读取失败",
   );
   assert.equal(classified503Known.message, base.LOGISTICS_TRACKING_NOT_CONFIGURED);
+});
+
+test("#561: HTTP 5xx never gets overwritten by caller auth fallback while HTTP 401 preserves credential/fallback guidance", () => {
+  const loginFallback = "账号或密码不正确，请重新输入";
+  for (const surface of ["platform", "merchant", "buyer"]) {
+    for (const status of [500, 502, 503, 504]) {
+      assert.equal(
+        formatSurfaceError(
+          { code: "INTERNAL_ERROR", status, message: "db connection failed" },
+          surface,
+          loginFallback,
+        ),
+        SERVER_ERROR_FALLBACK_MESSAGE,
+      );
+    }
+
+    assert.equal(
+      formatSurfaceError(
+        { code: "INVALID_CREDENTIALS", status: 401, message: "bad password" },
+        surface,
+        loginFallback,
+      ),
+      "账号或密码不正确，请核对后重试",
+    );
+
+    assert.equal(
+      formatSurfaceError(
+        { code: "UNMAPPED_AUTH_FAILURE", status: 401, message: "UNMAPPED_AUTH_FAILURE" },
+        surface,
+        loginFallback,
+      ),
+      loginFallback,
+    );
+  }
 });
 
 

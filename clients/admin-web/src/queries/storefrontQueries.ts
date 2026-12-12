@@ -27,7 +27,7 @@ import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQuer
 import { buyerClient, type CatalogQueryParams } from "../services/buyerClient";
 import { httpClient } from "../services/httpClient";
 import type { CategoryOption, HealthStatus, LiveUser } from "../types";
-import { classifyQueryError, isAbortLikeError, type QueryErrorInfo } from "../utils/queryError";
+import { classifyQueryError, type QueryErrorInfo } from "../utils/queryError";
 import { queryKeys } from "./queryKeys";
 import { useCommandMutation } from "./useCommandMutation";
 
@@ -369,31 +369,27 @@ export function useStorefrontOnboardingQualificationQuery(
       }),
       enabled: Boolean(enabled && targetId),
       queryFn: async ({ signal }) => {
-        try {
-          const raw = await httpClient.request<{
-            legalName?: string;
-            categories?: string[];
-            qualificationRef?: string;
-            reason?: string;
-          }>(
-            `/api/resources/merchants/${encodeURIComponent(targetId)}`,
-            { signal },
-            { surface: "buyer" },
-          );
-          if (!raw) return null;
-          return {
-            legalName: String(raw.legalName ?? ""),
-            categories: Array.isArray(raw.categories)
-              ? raw.categories.map(String)
-              : [],
-            qualificationRef: String(raw.qualificationRef ?? ""),
-            reason: typeof raw.reason === "string" ? raw.reason.trim() : "",
-          };
-        } catch (cause) {
-          if (isAbortLikeError(cause)) throw cause;
-          return null;
-        }
+        const raw = await httpClient.request<{
+          legalName?: string;
+          categories?: string[];
+          qualificationRef?: string;
+          reason?: string;
+        }>(
+          `/api/resources/merchants/${encodeURIComponent(targetId)}`,
+          { signal },
+          { surface: "buyer" },
+        );
+        if (!raw) return null;
+        return {
+          legalName: String(raw.legalName ?? ""),
+          categories: Array.isArray(raw.categories)
+            ? raw.categories.map(String)
+            : [],
+          qualificationRef: String(raw.qualificationRef ?? ""),
+          reason: typeof raw.reason === "string" ? raw.reason.trim() : "",
+        };
       },
+      retry: false,
     },
     queryClient,
   );
