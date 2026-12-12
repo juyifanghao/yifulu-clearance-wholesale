@@ -169,6 +169,11 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    public List<CatalogCandidate> searchCatalogCandidates(CatalogQuery catalogQuery) {
+        return catalogQueries.searchCatalogCandidates(session, catalogQuery);
+    }
+
+    @Override
     public Optional<TradeDashboardSummary> summarizeTradeDashboard(
             String merchantId,
             Instant windowStart,

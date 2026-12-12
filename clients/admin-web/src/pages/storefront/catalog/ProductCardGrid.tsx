@@ -1,12 +1,16 @@
 import { useMemo, useState } from "react";
 import { Handshake, ShoppingCart, Star, Store } from "lucide-react";
+import { formatStorefrontYuan } from "../../../domain/money";
 import { resolveCatalogItemSellability } from "../app/storefrontCatalogRules";
 import { PriceDisplay, ProductPhoto } from "../StorefrontPrimitives";
 import {
   catalogImageIds,
   conditionLabelOf,
+  isWholesaleMoqWaivable,
   itemUnitLabel,
-  lowestUnitPriceCents,
+  lowerWholesaleTierOf,
+  minPurchaseTotalCentsOf,
+  moqUnitPriceCentsOf,
   supportsPickup,
 } from "../storefrontFormat";
 import type { CatalogItem } from "../storefrontTypes";
@@ -77,8 +81,15 @@ export function ProductCardGrid({
       {items.map((item) => {
         const isWholesale = item.scene === "WHOLESALE";
         const sellability = resolveCatalogItemSellability(item);
-        const lowest = lowestUnitPriceCents(item);
+        const displayPrice = moqUnitPriceCentsOf(item);
+        const minPurchaseTotal = minPurchaseTotalCentsOf(item);
+        const lowerTier = lowerWholesaleTierOf(item);
+        const moqWaivable = isWholesaleMoqWaivable(item);
+        const hasMixedSupport = Boolean(
+          isWholesale && (item.mixedPolicy?.enabled || moqWaivable),
+        );
         const unit = itemUnitLabel(item);
+        const moq = Math.max(1, item.minOrderQty ?? 1);
         const hasPickup = supportsPickup(item);
         const hasMultiSku =
           isWholesale &&
@@ -90,11 +101,13 @@ export function ProductCardGrid({
         const imageId = catalogImageIds(item)[0];
 
         const subHighlight = isWholesale
-          ? item.minOrderQty && item.minOrderQty > 1
-            ? `起批${item.minOrderQty}${unit}`
+          ? moq > 1
+            ? moqWaivable
+              ? `${moq}${unit}起批`
+              : `${moq}${unit}起批 · 最低 ¥${formatStorefrontYuan(minPurchaseTotal)}`
             : hasPickup
-              ? "到店自提免运费"
-              : "1件起批 · 源头直发"
+              ? `1${unit}起购 · 到店自提免运费`
+              : `1${unit}起购`
           : hasPickup
             ? "到店自提免运费"
             : item.negotiable
@@ -175,13 +188,9 @@ export function ProductCardGrid({
 
                 <div className="flex items-baseline justify-between gap-1">
                   <PriceDisplay
-                    cents={lowest}
+                    cents={displayPrice}
                     size="md"
-                    suffix={
-                      isWholesale && (item.tiers?.length ?? 0) > 1
-                        ? "起"
-                        : undefined
-                    }
+                    suffix={`/${unit}`}
                   />
                   {hasMultiSku && (
                     <span className="shrink-0 rounded bg-[#fff4ee] px-1.5 py-0.5 text-[10px] font-medium text-[#e64a00]">
@@ -193,14 +202,21 @@ export function ProductCardGrid({
                 {/* 标题/价格下方克制轻属性行 */}
                 <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight text-ink-muted">
                   <span className="truncate">{subHighlight}</span>
-                  {isWholesale &&
-                    hasPickup &&
-                    item.minOrderQty &&
-                    item.minOrderQty > 1 && (
-                      <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
-                        自提免邮
-                      </span>
-                    )}
+                  {lowerTier && (
+                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
+                      {`满${lowerTier.threshold}${unit} ¥${formatStorefrontYuan(lowerTier.unitPriceCents)}`}
+                    </span>
+                  )}
+                  {hasMixedSupport && (
+                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
+                      支持混批
+                    </span>
+                  )}
+                  {isWholesale && hasPickup && moq > 1 && (
+                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
+                      自提免邮
+                    </span>
+                  )}
                   {!isWholesale && item.negotiable && (
                     <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
                       可议价

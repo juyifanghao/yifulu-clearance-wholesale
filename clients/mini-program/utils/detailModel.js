@@ -8,7 +8,7 @@ const {
   specText,
   matchedTier,
   quantityHint,
-  resolveClearancePieceUnit,
+  resolveListingUnit,
 } = require("./catalog");
 const {
   isListingStatusUnavailable,
@@ -133,11 +133,7 @@ function computeQuantityState(rawQty, x) {
   const singleWaived = !isTakeAll && isSingleSkuMixedWaived(x);
   const cartMinQty = singleWaived ? stepQty : minQty;
   const available = Number(x.available || 0);
-  const unitText =
-    x.unitText ||
-    (x.scene === "CLEARANCE" && !isTakeAll
-      ? resolveClearancePieceUnit(x)
-      : x.unit || "件");
+  const unitText = x.unitText || resolveListingUnit(x);
   const qtyText = isTakeAll ? "1" : String(rawQty);
   const qtyNum = Number(qtyText);
   const clearanceBlocked = Boolean(clearanceUnavailableToast(x));
@@ -202,7 +198,13 @@ function computeQuantityState(rawQty, x) {
     x.scene === "WHOLESALE" ? matchedTier(x.rawTiers, qtyNum) : null;
   const unitCents = hitTier ? hitTier.unitPriceCents : x.priceCents;
   const rawTiers = x.rawTiers || [];
-  const tiers = rawTiers.map((t) => ({
+  const visibleTiers = singleWaived
+    ? rawTiers
+    : rawTiers.filter(
+        (_t, idx) =>
+          !(rawTiers[idx + 1] && Number(rawTiers[idx + 1].threshold) <= minQty),
+      );
+  const tiers = visibleTiers.map((t) => ({
     threshold: t.threshold,
     unitPriceCents: t.unitPriceCents,
     priceText: money(t.unitPriceCents),

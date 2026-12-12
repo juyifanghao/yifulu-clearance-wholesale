@@ -19,7 +19,7 @@ export {
 };
 import {
   itemUnitLabel,
-  lowestUnitPriceCents,
+  moqUnitPriceCentsOf,
   supportsPickup,
 } from "../storefrontFormat";
 
@@ -192,7 +192,7 @@ export function compareCatalogByMoqAsc(a: CatalogItem, b: CatalogItem): number {
   if (rankA !== rankB) {
     return rankA - rankB;
   }
-  return lowestUnitPriceCents(a) - lowestUnitPriceCents(b);
+  return moqUnitPriceCentsOf(a) - moqUnitPriceCentsOf(b);
 }
 
 export function sortCatalogItems(
@@ -201,12 +201,12 @@ export function sortCatalogItems(
 ): CatalogItem[] {
   if (sortBy === "PRICE_ASC") {
     return [...items].sort(
-      (a, b) => lowestUnitPriceCents(a) - lowestUnitPriceCents(b),
+      (a, b) => moqUnitPriceCentsOf(a) - moqUnitPriceCentsOf(b),
     );
   }
   if (sortBy === "PRICE_DESC") {
     return [...items].sort(
-      (a, b) => lowestUnitPriceCents(b) - lowestUnitPriceCents(a),
+      (a, b) => moqUnitPriceCentsOf(b) - moqUnitPriceCentsOf(a),
     );
   }
   if (sortBy === "MOQ_ASC") {

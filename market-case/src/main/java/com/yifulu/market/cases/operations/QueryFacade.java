@@ -135,6 +135,19 @@ public class QueryFacade {
         return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor);
     }
 
+    public ReadPage catalog(
+            String scene,
+            String category,
+            String saleMode,
+            String spuId,
+            String search,
+            String merchant,
+            String cursor,
+            String sortBy,
+            Boolean inStockOnly) {
+        return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor, sortBy, inStockOnly);
+    }
+
     public CatalogItemView detail(String id) {
         return catalog.detail(id);
     }

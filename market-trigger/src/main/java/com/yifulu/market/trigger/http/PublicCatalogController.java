@@ -154,9 +154,11 @@ public class PublicCatalogController {
             @RequestParam(required = false) String spuId,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String merchantId,
-            @RequestParam(required = false) String cursor) {
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false) Boolean inStockOnly) {
         return SpecialResponseMapper.toCatalogPage(
-                queries.catalog(scene, category, saleMode, spuId, q, merchantId, cursor));
+                queries.catalog(scene, category, saleMode, spuId, q, merchantId, cursor, sortBy, inStockOnly));
     }
 
     @GetMapping("/api/catalog/{listingId}")

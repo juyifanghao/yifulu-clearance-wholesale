@@ -33,7 +33,7 @@ import {
   ProductPhoto,
   SF_CONTAINER,
 } from "../StorefrontPrimitives";
-import { catalogImageIds, lowestUnitPriceCents } from "../storefrontFormat";
+import { catalogImageIds, itemUnitLabel, moqUnitPriceCentsOf } from "../storefrontFormat";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
@@ -334,9 +334,9 @@ export function CatalogHeroSection({
                   </div>
                   <div className="flex flex-wrap items-baseline gap-1.5">
                     <PriceDisplay
-                      cents={lowestUnitPriceCents(item)}
+                      cents={moqUnitPriceCentsOf(item)}
                       size="sm"
-                      suffix={item.scene === "WHOLESALE" ? "起" : undefined}
+                      suffix={`/${itemUnitLabel(item)}`}
                     />
                     <span className="rounded bg-[#FFF1E8] px-1.5 py-0.5 text-[10px] leading-none font-semibold text-[#E64A00]">
                       {resolveHotWholesaleTag(item)}
@@ -402,8 +402,9 @@ export function CatalogHeroSection({
                 </div>
                 <div className="shrink-0">
                   <PriceDisplay
-                    cents={lowestUnitPriceCents(item)}
+                    cents={moqUnitPriceCentsOf(item)}
                     size="sm"
+                    suffix={`/${itemUnitLabel(item)}`}
                   />
                 </div>
               </button>
@@ -466,9 +467,9 @@ export function CatalogHeroSection({
                 </div>
                 <div className="shrink-0">
                   <PriceDisplay
-                    cents={lowestUnitPriceCents(item)}
+                    cents={moqUnitPriceCentsOf(item)}
                     size="sm"
-                    suffix={item.scene === "WHOLESALE" ? "起" : undefined}
+                    suffix={`/${itemUnitLabel(item)}`}
                   />
                 </div>
               </button>

@@ -286,7 +286,8 @@ public class StrictRecordJsonHttpMessageConverterTest {
                         "NONE", false, "NONE", false, List.of("WHOLESALE"), List.of("MERCHANT"), true),
                 new CatalogItemResponseDTO(
                         "lst_1", "WHOLESALE", "mer_1", "店铺", "MERCHANT", 1L, 10, "AVAILABLE",
-                        "商品", "CAT", null, 500L, null, null, null, List.of("SHIP"), 0L, "COMPANY_WAREHOUSE",
+                        "商品", "CAT", null, 500L, 500L, 500L, 500L, false, null, null, null, List.of("SHIP"), 0L,
+                        "COMPANY_WAREHOUSE",
                         1L, null, "spu_1", "sku_1", Map.of("颜色", "黑"), "件", 1, 1,
                         List.of(new TierResponseDTO(1, 500L)), "", null, "描述", List.of(), List.of(), List.of()),
                 new CartViewResponseDTO("cart_1", 1L, "u_1", List.of(), List.of()),

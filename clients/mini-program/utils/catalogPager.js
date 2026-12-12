@@ -4,18 +4,44 @@
 const ui = require("./ui");
 
 /**
- * Fetch a cursor page and reapply the current local filters to the combined rows.
- * @param {{data: {names: Record<string, string>, rawItems: ReturnType<typeof ui.decorateListing>[]},
+ * Fetch a cursor page with server-side sort/stock parameters and decorate combined rows.
+ * @param {{data: {names: Record<string, string>, rawItems: ReturnType<typeof ui.decorateListing>[], sortBy?: string, onlyInStock?: boolean},
  *   applyView(rows: ReturnType<typeof ui.decorateListing>[], patch: object): void}} page Mini-program page with an applyView handler.
- * @param {{cursor?: string, [key: string]: unknown}} params Catalog query, including the requested cursor.
+ * @param {{cursor?: string, sortBy?: string, inStockOnly?: boolean | string, [key: string]: unknown}} params Catalog query, including the requested cursor.
  * @param {object} [extraPatch] Page-specific state to publish with the results.
  */
 async function loadCatalogPage(page, params, extraPatch) {
+  const queryParams = Object.assign({}, params);
+  const activeSort =
+    queryParams.sortBy !== undefined
+      ? queryParams.sortBy
+      : page && page.data && page.data.sortBy;
+  const activeInStock =
+    queryParams.inStockOnly !== undefined
+      ? queryParams.inStockOnly === true || queryParams.inStockOnly === "true"
+      : Boolean(page && page.data && page.data.onlyInStock);
+  if (activeSort && activeSort !== "DEFAULT") {
+    queryParams.sortBy = activeSort;
+  } else {
+    delete queryParams.sortBy;
+  }
+  if (activeInStock) {
+    queryParams.inStockOnly = true;
+  } else {
+    delete queryParams.inStockOnly;
+  }
   /** @type {{items: import("./catalog").CatalogListing[], nextCursor?: string}} */
-  const result = await ui.api.request("/api/catalog?" + ui.query(params));
-  const rows = (result.items || []).map((item) => ui.decorateListing(item, page.data.names));
-  const rawItems = (params.cursor ? page.data.rawItems : []).concat(rows);
-  page.applyView(rawItems, Object.assign({ cursor: result.nextCursor || "", loaded: true }, extraPatch));
+  const result = await ui.api.request("/api/catalog?" + ui.query(queryParams));
+  const rows = (result.items || []).map((item) =>
+    ui.decorateListing(item, page.data.names),
+  );
+  const rawItems = (params && params.cursor ? page.data.rawItems : []).concat(
+    rows,
+  );
+  page.applyView(
+    rawItems,
+    Object.assign({ cursor: result.nextCursor || "", loaded: true }, extraPatch),
+  );
 }
 
 /** @param {"reload"|"search"} [refreshMethod] Page entry point for pull-to-refresh. */
@@ -37,24 +63,35 @@ function createCatalogListHandlers(refreshMethod = "search") {
       this.setData(Object.assign({ rawItems: rawList, items }, extra || {}));
     },
     resetSort() {
-      if (this.data.sortBy === "DEFAULT") return;
-      this.setData({ sortBy: "DEFAULT" });
-      this.applyView(this.data.rawItems);
+      if (this.data.sortBy === "DEFAULT") return Promise.resolve();
+      this.setData({
+        sortBy: "DEFAULT",
+        rawItems: [],
+        items: [],
+        cursor: "",
+      });
+      return this.load("");
     },
     togglePriceSort() {
       const next =
         this.data.sortBy === "PRICE_ASC" ? "PRICE_DESC" : "PRICE_ASC";
-      this.setData({ sortBy: next });
-      this.applyView(this.data.rawItems);
+      this.setData({
+        sortBy: next,
+        rawItems: [],
+        items: [],
+        cursor: "",
+      });
+      return this.load("");
     },
     toggleInStock() {
       const next = !this.data.onlyInStock;
-      this.setData({ onlyInStock: next });
-      const items = ui.filterAndSortListings(this.data.rawItems, {
-        sortBy: this.data.sortBy,
+      this.setData({
         onlyInStock: next,
+        rawItems: [],
+        items: [],
+        cursor: "",
       });
-      this.setData({ items });
+      return this.load("");
     },
     more() {
       return this.load(this.data.cursor);

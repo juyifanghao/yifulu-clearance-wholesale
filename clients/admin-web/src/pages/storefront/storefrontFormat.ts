@@ -283,7 +283,81 @@ export function catalogImageIds(item: CatalogItem | null | undefined): string[] 
   return Array.isArray(raw) ? raw.filter(Boolean) : [];
 }
 
+export function isWholesaleMoqWaivable(item: CatalogItem): boolean {
+  if (item.scene !== "WHOLESALE") return false;
+  if (typeof item.mixedMoqWaivable === "boolean") {
+    return item.mixedMoqWaivable;
+  }
+  const policy = item.mixedPolicy;
+  if (!policy || !policy.enabled || !policy.waiveSkuMinimum) return false;
+  if (
+    policy.thresholdType === "QUANTITY" &&
+    policy.quantityUnit &&
+    item.unit &&
+    policy.quantityUnit.trim() !== item.unit.trim()
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function moqUnitPriceCentsOf(item: CatalogItem): number {
+  if (item.scene !== "WHOLESALE") {
+    return item.priceCents;
+  }
+  if (
+    typeof item.moqUnitPriceCents === "number" &&
+    Number.isFinite(item.moqUnitPriceCents) &&
+    item.moqUnitPriceCents > 0
+  ) {
+    return item.moqUnitPriceCents;
+  }
+  if (item.tiers && item.tiers.length > 0) {
+    const moq = Math.max(1, item.minOrderQty ?? 1);
+    const matched = matchWholesaleTier(item.tiers, moq);
+    if (matched) return matched.unitPriceCents;
+  }
+  return item.priceCents;
+}
+
+export function minPurchaseTotalCentsOf(item: CatalogItem): number {
+  if (
+    typeof item.minPurchaseTotalCents === "number" &&
+    Number.isFinite(item.minPurchaseTotalCents) &&
+    item.minPurchaseTotalCents > 0
+  ) {
+    return item.minPurchaseTotalCents;
+  }
+  if (item.scene === "WHOLESALE") {
+    const moq = Math.max(1, item.minOrderQty ?? 1);
+    return moqUnitPriceCentsOf(item) * moq;
+  }
+  return item.priceCents;
+}
+
+export function lowerWholesaleTierOf(item: CatalogItem): WholesaleTierItem | null {
+  if (item.scene !== "WHOLESALE" || !item.tiers || item.tiers.length === 0) {
+    return null;
+  }
+  const sorted = [...item.tiers].sort((a, b) => a.threshold - b.threshold);
+  const lowest = sorted[sorted.length - 1];
+  const moq = Math.max(1, item.minOrderQty ?? 1);
+  const moqUnit = moqUnitPriceCentsOf(item);
+  if (lowest && lowest.threshold > moq && lowest.unitPriceCents < moqUnit) {
+    return lowest;
+  }
+  return null;
+}
+
 export function lowestUnitPriceCents(item: CatalogItem): number {
+  if (
+    item.scene === "WHOLESALE" &&
+    typeof item.lowestUnitPriceCents === "number" &&
+    Number.isFinite(item.lowestUnitPriceCents) &&
+    item.lowestUnitPriceCents > 0
+  ) {
+    return item.lowestUnitPriceCents;
+  }
   if (item.scene === "WHOLESALE" && item.tiers && item.tiers.length > 0) {
     return Math.min(...item.tiers.map((tier) => tier.unitPriceCents));
   }
@@ -323,15 +397,21 @@ export function formatTierColumns(
   tiers: WholesaleTierItem[] | undefined,
   minOrderQty: number | undefined,
   unit: string,
+  waivable = false,
 ): WholesaleTierColumn[] {
   const sorted = [...(tiers ?? [])].sort((a, b) => a.threshold - b.threshold);
   if (sorted.length === 0) return [];
   const moq = Math.max(1, minOrderQty || 1);
-  return sorted.map((tier, idx) => {
-    const start = idx === 0 ? Math.max(moq, tier.threshold) : tier.threshold;
-    const next = sorted[idx + 1];
+  const visible = waivable
+    ? sorted
+    : sorted.filter(
+        (_tier, idx) => !(sorted[idx + 1] && sorted[idx + 1].threshold <= moq),
+      );
+  return visible.map((tier, idx) => {
+    const start = idx === 0 && !waivable ? Math.max(moq, tier.threshold) : tier.threshold;
+    const next = visible[idx + 1];
     const rangeLabel = !next
-      ? sorted.length === 1 ? `${start}${unit}起批` : `≥${start}${unit}`
+      ? visible.length === 1 ? `${start}${unit}起批` : `≥${start}${unit}`
       : next.threshold - 1 <= start ? `${start}${unit}` : `${start}~${next.threshold - 1}${unit}`;
     return { rangeLabel, priceCents: tier.unitPriceCents, threshold: tier.threshold, clickQty: Math.max(moq, tier.threshold) };
   });

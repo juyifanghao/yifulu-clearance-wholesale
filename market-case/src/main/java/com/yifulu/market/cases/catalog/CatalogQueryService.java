@@ -12,6 +12,7 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogSort;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.shared.Repository;
@@ -211,7 +212,7 @@ public class CatalogQueryService {
     }
 
     public ReadPage catalog(String scene, String search, String merchant, String cursor) {
-        return catalog(scene, null, null, null, search, merchant, cursor);
+        return catalog(scene, null, null, null, search, merchant, cursor, null, null);
     }
 
     public ReadPage catalog(
@@ -222,6 +223,25 @@ public class CatalogQueryService {
             String search,
             String merchant,
             String cursor) {
+        return catalog(scene, category, saleMode, spuId, search, merchant, cursor, null, null);
+    }
+
+    public ReadPage catalog(
+            String scene,
+            String category,
+            String saleMode,
+            String spuId,
+            String search,
+            String merchant,
+            String cursor,
+            String sortBy,
+            Boolean inStockOnly) {
+        CatalogSort parsedSort = CatalogSort.parseOrDefault(sortBy);
+        boolean effectiveInStockOnly = Boolean.TRUE.equals(inStockOnly);
+        String normalizedCursor = blank(cursor);
+        CatalogReadRepository.PriceCursor initialPriceCursor = parsedSort.isPriceSorted() && normalizedCursor != null
+                ? CatalogReadRepository.PriceCursor.parse(normalizedCursor)
+                : null;
         String normalizedScene = blank(scene);
         if (normalizedScene != null) {
             runtime.validation().requireSceneEnabled(normalizedScene);
@@ -232,8 +252,17 @@ public class CatalogQueryService {
                         ? runtime.settings().enabledScenes().iterator().next().name()
                         : null);
         return catalogReads.readCatalog(tx -> scanCatalogPage(
-                tx, effectiveScene, blank(category), blank(saleMode), blank(spuId), blank(search), blank(merchant),
-                blank(cursor)));
+                tx,
+                effectiveScene,
+                blank(category),
+                blank(saleMode),
+                blank(spuId),
+                blank(search),
+                blank(merchant),
+                normalizedCursor,
+                initialPriceCursor,
+                parsedSort,
+                effectiveInStockOnly));
     }
 
     private ReadPage scanCatalogPage(
@@ -244,30 +273,52 @@ public class CatalogQueryService {
             String spuId,
             String search,
             String merchant,
-            String initialCursor) {
+            String initialIdCursor,
+            CatalogReadRepository.PriceCursor initialPriceCursor,
+            CatalogSort sortBy,
+            boolean inStockOnly) {
         var views = new ArrayList<CatalogItemView>(CATALOG_PAGE_LIMIT);
         var pageFacts = detailHydrator.newPageFacts(tx);
-        String scanCursor = initialCursor;
+        String scanIdCursor = sortBy.isPriceSorted() ? null : initialIdCursor;
+        CatalogReadRepository.PriceCursor scanPriceCursor = initialPriceCursor;
         String nextCursor = null;
         while (views.size() < CATALOG_PAGE_LIMIT) {
-            var batchIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
-                    effectiveScene, category, merchant, spuId, saleMode, search, runtime.now(), scanCursor,
-                    CATALOG_PAGE_LIMIT));
-            if (batchIds.isEmpty()) {
+            List<CatalogReadRepository.CatalogCandidate> batchCandidates;
+            if (!sortBy.isPriceSorted() && !inStockOnly) {
+                var batchIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
+                        effectiveScene, category, merchant, spuId, saleMode, search, runtime.now(), scanIdCursor,
+                        CATALOG_PAGE_LIMIT));
+                batchCandidates = batchIds.stream()
+                        .map(id -> new CatalogReadRepository.CatalogCandidate(id, 0L))
+                        .toList();
+            } else {
+                batchCandidates = tx.searchCatalogCandidates(new CatalogReadRepository.CatalogQuery(
+                        effectiveScene, category, merchant, spuId, saleMode, search, runtime.now(),
+                        scanIdCursor, scanPriceCursor, sortBy, inStockOnly, CATALOG_PAGE_LIMIT));
+            }
+            if (batchCandidates.isEmpty()) {
                 nextCursor = null;
                 break;
             }
+            List<String> batchIds = batchCandidates.stream()
+                    .map(CatalogReadRepository.CatalogCandidate::id)
+                    .toList();
             try {
                 detailHydrator.prefetchCatalogPage(pageFacts, batchIds);
-                for (int index = 0; index < batchIds.size(); index++) {
-                    String id = batchIds.get(index);
-                    var view = detailHydrator.publicView(pageFacts, id);
+                for (int index = 0; index < batchCandidates.size(); index++) {
+                    var candidate = batchCandidates.get(index);
+                    var view = detailHydrator.publicView(pageFacts, candidate.id());
                     if (view == null) {
+                        continue;
+                    }
+                    if (inStockOnly && !isPurchasableInStock(view)) {
                         continue;
                     }
                     views.add(view);
                     if (views.size() == CATALOG_PAGE_LIMIT) {
-                        nextCursor = hasMoreAfter(index, batchIds.size()) ? id : null;
+                        nextCursor = hasMoreAfter(index, batchCandidates.size())
+                                ? candidate.cursorFor(sortBy)
+                                : null;
                         break;
                     }
                 }
@@ -277,13 +328,23 @@ public class CatalogQueryService {
             if (views.size() == CATALOG_PAGE_LIMIT) {
                 break;
             }
-            if (batchIds.size() < CATALOG_PAGE_LIMIT) {
+            if (batchCandidates.size() < CATALOG_PAGE_LIMIT) {
                 nextCursor = null;
                 break;
             }
-            scanCursor = batchIds.get(batchIds.size() - 1);
+            var lastCandidate = batchCandidates.get(batchCandidates.size() - 1);
+            if (sortBy.isPriceSorted()) {
+                scanPriceCursor = new CatalogReadRepository.PriceCursor(
+                        lastCandidate.sortPriceCents(), lastCandidate.id());
+            } else {
+                scanIdCursor = lastCandidate.id();
+            }
         }
         return new ReadPage(views, nextCursor);
+    }
+
+    private static boolean isPurchasableInStock(CatalogItemView view) {
+        return "AVAILABLE".equals(view.availability()) && view.available() > 0;
     }
 
     private static boolean hasMoreAfter(int currentIndex, int batchSize) {

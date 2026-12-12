@@ -328,11 +328,15 @@ export interface CatalogItemResponseDTO {
   id: string;
   images: Array<string>;
   listingVersion: number;
+  lowestUnitPriceCents: number | null;
   merchantId: string;
   merchantName: string;
   minOrderQty: number | null;
+  minPurchaseTotalCents: number;
   mixedGroupId: string;
+  mixedMoqWaivable: boolean | null;
   mixedPolicy: MixedBatchPolicyResponseDTO;
+  moqUnitPriceCents: number | null;
   negotiable: boolean | null;
   pickupPoints: Array<ShopResponseDTOPickupPointDTO>;
   priceCents: number;
@@ -361,8 +365,12 @@ export interface CatalogItemResponseDTOSiblingSkuDTO {
   deliveryFeeCents: number;
   fulfillmentMode: string;
   listingId: string;
+  lowestUnitPriceCents: number;
   minOrderQty: number;
+  minPurchaseTotalCents: number;
   mixedGroupId: string;
+  mixedMoqWaivable: boolean;
+  moqUnitPriceCents: number;
   offerId: string;
   priceCents: number;
   purchaseStep: number;

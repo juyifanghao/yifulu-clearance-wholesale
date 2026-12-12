@@ -665,6 +665,17 @@ class CatalogQueryBatchHydrationTest {
                 }
 
                 @Override
+                public List<CatalogCandidate> searchCatalogCandidates(CatalogQuery query) {
+                    searchCatalogIdsCalls.incrementAndGet();
+                    if (customSearch != null) {
+                        return customSearch.apply(tx, query).stream()
+                                .map(id -> new CatalogCandidate(id, 0L))
+                                .toList();
+                    }
+                    return tx.searchCatalogCandidates(query);
+                }
+
+                @Override
                 public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
                     findCalls.incrementAndGet();
                     return tx.find(type, id);

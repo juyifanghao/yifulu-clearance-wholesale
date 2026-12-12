@@ -131,6 +131,10 @@ export interface SiblingSkuItem {
   purchaseStep: number;
   tiers: WholesaleTierItem[];
   priceCents: number;
+  moqUnitPriceCents?: number;
+  minPurchaseTotalCents?: number;
+  lowestUnitPriceCents?: number;
+  mixedMoqWaivable?: boolean;
   mixedGroupId?: string;
   fulfillmentMode?: string;
   deliveryFeeCents?: number;
@@ -151,6 +155,10 @@ export interface CatalogItem {
   title: string;
   category: string;
   priceCents: number;
+  moqUnitPriceCents?: number;
+  minPurchaseTotalCents?: number;
+  lowestUnitPriceCents?: number;
+  mixedMoqWaivable?: boolean;
   deliveryMethods?: string[];
   deliveryFeeCents?: number;
   fulfillmentMode?: string;

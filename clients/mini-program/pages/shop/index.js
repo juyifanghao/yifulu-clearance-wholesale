@@ -160,6 +160,8 @@ Page({
       await loadCatalogPage(this, {
         merchantId: this.data.merchantId,
         scene: effectiveScene,
+        sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
+        inStockOnly: this.data.onlyInStock ? true : "",
         cursor,
       });
     });
