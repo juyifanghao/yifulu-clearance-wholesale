@@ -16,11 +16,13 @@ import {
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
+  afterSalesResolutionModeLabelOf,
   afterSalesStateInfo,
   afterSalesTimelineLabel,
   afterSalesTypeLabelOf,
   deriveReturnShipmentDeadlineIso,
   formatDateTime,
+  formatYuan,
   shortDocNo,
 } from "../storefrontFormat";
 import { buildBuyerHash } from "../storefrontRouting";
@@ -201,6 +203,25 @@ export function BuyerAfterSalesTab({
       setActionBusyId((prev) => (busy ? busyId : prev === busyId ? "" : prev));
     });
 
+  const handleConfirmCounter = (afId: string, accept: boolean) =>
+    runLocked(`aftersales:${afId}`, afId, async (epoch) => {
+      try {
+        await storefrontApi.confirmAfterSalesCounter(afId, accept);
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify(
+          accept
+            ? "已确认接受商家协商赔偿金额，进入退款流程"
+            : "已拒绝商家协商方案，您可在 7 天内申请平台客服介入",
+          accept ? "success" : "info",
+        );
+        await onReload();
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) {
+          onNotify(translateStorefrontError(cause), "warning");
+        }
+      }
+    });
+
   const handleWithdrawAfterSales = (afId: string) =>
     runLocked(`aftersales:${afId}`, afId, async (epoch) => {
       try {
@@ -370,6 +391,15 @@ export function BuyerAfterSalesTab({
             const returnError = returnFormErrors[af.id] ?? "";
             const disputeDraft = disputeDrafts[af.id] ?? "";
             const disputeError = disputeFormErrors[af.id] ?? "";
+            const counterTotalCents = af.counterLineAmountsCents
+              ? Object.values(af.counterLineAmountsCents).reduce(
+                  (sum, v) => sum + Number(v ?? 0),
+                  0,
+                )
+              : 0;
+            const isAmountBasedMode =
+              af.resolutionMode === "NEGOTIATED_COMPENSATION" ||
+              af.resolutionMode === "PARTIAL_ASSET_RETURN";
 
             return (
               <article
@@ -401,12 +431,36 @@ export function BuyerAfterSalesTab({
                   <div className="min-w-0 flex-1 space-y-1.5 text-console text-ink-secondary">
                     <p>
                       <b className="text-ink-storefront">服务类型：</b>
-                      {afterSalesTypeLabelOf(af.type)} ·{" "}
-                      <b className="text-ink-storefront">申请退款金额：</b>
+                      {afterSalesTypeLabelOf(af.type)}
+                      {isAmountBasedMode && (
+                        <span className="ml-1.5 inline-flex items-center rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-1.5 py-0.5 text-2xs font-semibold text-brand-storefront">
+                          {afterSalesResolutionModeLabelOf(af.resolutionMode)}
+                        </span>
+                      )}{" "}
+                      · <b className="text-ink-storefront">申请退款金额：</b>
                       <span className="font-bold text-brand-storefront tabular-nums">
                         ¥{allocationYuan(af)}
                       </span>
                     </p>
+                    {counterTotalCents > 0 && (
+                      <p className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-dense text-ink-storefront">
+                        <b>商家协商还价金额：</b>
+                        <span className="font-bold text-brand-storefront tabular-nums">
+                          ¥{formatYuan(counterTotalCents)}
+                        </span>
+                      </p>
+                    )}
+                    {af.assetClaims && af.assetClaims.length > 0 && (
+                      <p>
+                        <b className="text-ink-storefront">受损子资产明细：</b>
+                        {af.assetClaims
+                          .map(
+                            (claim) =>
+                              `${claim.assetRef} × ${claim.damagedQty}（¥${formatYuan(claim.agreedAmountCents)}）`,
+                          )
+                          .join("、")}
+                      </p>
+                    )}
                     <p>
                       <b className="text-ink-storefront">申请原因：</b>
                       {af.reason}
@@ -449,7 +503,30 @@ export function BuyerAfterSalesTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {af.state === "COUNTER_OFFERED" && (
+                      <>
+                        <button
+                          type="button"
+                          className={SF_BTN_PRIMARY_SM}
+                          disabled={actionBusyId === af.id}
+                          onClick={() => void handleConfirmCounter(af.id, true)}
+                        >
+                          {actionBusyId === af.id
+                            ? "提交中…"
+                            : `接受协商金额（¥${formatYuan(counterTotalCents)}）`}
+                        </button>
+                        <button
+                          type="button"
+                          className={SF_BTN_OUTLINE_SM}
+                          disabled={actionBusyId === af.id}
+                          onClick={() => void handleConfirmCounter(af.id, false)}
+                        >
+                          拒绝并可申诉
+                        </button>
+                      </>
+                    )}
                     {(af.state === "APPLIED" ||
+                      af.state === "COUNTER_OFFERED" ||
                       af.state === "REJECTED" ||
                       af.state === "DISPUTED" ||
                       af.state === "RETURN_REQUIRED" ||

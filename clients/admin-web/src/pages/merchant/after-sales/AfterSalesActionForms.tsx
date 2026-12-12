@@ -6,6 +6,7 @@ import {
   INSPECT_PRESETS,
   REJECT_PRESETS,
   getApprovePresets,
+  isAmountBasedResolutionMode,
   type AfterSalesInspectDecision,
 } from "./afterSalesModel";
 
@@ -15,11 +16,14 @@ export interface AfterSalesActionFormsProps {
   canRefundRequest: boolean;
   reviewNote: string;
   inspectNote: string;
+  counterAmountsYuan?: Record<string, string>;
   busyAction: string | null;
   onReviewNoteChange: (note: string) => void;
   onInspectNoteChange: (note: string) => void;
+  onCounterLineAmountYuanChange?: (lineId: string, value: string) => void;
   onClearError: () => void;
   onReview: (approve: boolean, alsoRequestRefund: boolean) => void;
+  onCounterOffer?: () => void;
   onInspect: (decision: AfterSalesInspectDecision) => void;
   onRefundRequest: () => void;
 }
@@ -31,15 +35,22 @@ export function AfterSalesActionForms({
   canRefundRequest,
   reviewNote,
   inspectNote,
+  counterAmountsYuan = {},
   busyAction,
   onReviewNoteChange,
   onInspectNoteChange,
+  onCounterLineAmountYuanChange,
   onClearError,
   onReview,
+  onCounterOffer,
   onInspect,
   onRefundRequest,
 }: AfterSalesActionFormsProps) {
   const approvePresets = getApprovePresets(detail.type);
+  const isAmountBased = isAmountBasedResolutionMode(detail.resolutionMode);
+  const counterTotalCents = Object.values(
+    detail.counterLineAmountsCents ?? {},
+  ).reduce((sum, val) => sum + Number(val ?? 0), 0);
 
   return (
     <div className="space-y-3">
@@ -108,6 +119,42 @@ export function AfterSalesActionForms({
             />
           </Form.Item>
 
+          {isAmountBased && onCounterOffer && (
+            <div className="space-y-2 rounded-lg border border-line bg-canvas-subtle p-3">
+              <div className="text-dense font-semibold text-ink-primary">
+                定额协商还价（可选，须低于原申请总额 {formatMoneyFromCents(detail.totalRefundCents)}）
+              </div>
+              {Object.entries(detail.lineCents ?? {}).map(([lineId, origCents]) => (
+                <div
+                  key={lineId}
+                  className="flex items-center justify-between gap-2 text-dense"
+                >
+                  <span className="text-ink-secondary">
+                    原申请 {formatMoneyFromCents(origCents)}
+                  </span>
+                  <Input
+                    value={counterAmountsYuan[lineId] ?? ""}
+                    onChange={(e) => {
+                      onClearError();
+                      onCounterLineAmountYuanChange?.(lineId, e.target.value);
+                    }}
+                    prefix="¥"
+                    placeholder="还价金额（元）"
+                    className="w-40"
+                    aria-label={`协商还价金额 ${lineId}`}
+                  />
+                </div>
+              ))}
+              <Button
+                loading={busyAction === "counter-offer"}
+                disabled={!canReview || busyAction !== null}
+                onClick={onCounterOffer}
+              >
+                {busyAction === "counter-offer" ? "发送中…" : "发起协商还价"}
+              </Button>
+            </div>
+          )}
+
           <Space wrap>
             <Button
               danger
@@ -145,6 +192,14 @@ export function AfterSalesActionForms({
             )}
           </Space>
         </Form>
+      )}
+
+      {detail.state === "COUNTER_OFFERED" && (
+        <Alert
+          type="info"
+          showIcon
+          title={`已向买家发出协商还价方案（${formatMoneyFromCents(counterTotalCents)}），等待买家确认接受或拒绝。`}
+        />
       )}
 
       {detail.state === "RETURN_REQUIRED" && (

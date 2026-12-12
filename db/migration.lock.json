@@ -1,3 +1,4 @@
 {
-  "V1__baseline.sql": "486b3528d090d3afaf74c36ff1a3556025becc0c73df6ecb43c0578e3d01afd5"
+  "V1__baseline.sql": "486b3528d090d3afaf74c36ff1a3556025becc0c73df6ecb43c0578e3d01afd5",
+  "V2__aftersales_partial_compensation.sql": "484d33df0f728cbd2018fe2f32a27e48afa0bd82fcb2e346859158d82d9e01be"
 }

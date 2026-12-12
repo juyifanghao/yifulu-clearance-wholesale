@@ -69,6 +69,7 @@ export interface ReviewAfterSalesVariables {
   activeCase: AfterSalesItem;
   approve: boolean;
   returnDisposition?: "ACCEPT_RETURN" | "REQUIRE_RESHIP";
+  approvedOrCounterLineAmountsCents?: Record<string, number>;
   reason: string;
 }
 
@@ -84,6 +85,7 @@ export function useReviewAfterSalesMutation(
       activeCase,
       approve,
       returnDisposition,
+      approvedOrCounterLineAmountsCents,
       reason,
     }) => {
       const raw = await httpClient.command(
@@ -92,6 +94,9 @@ export function useReviewAfterSalesMutation(
           afterSalesId: activeCase.id,
           approve,
           ...(returnDisposition ? { returnDisposition } : {}),
+          ...(approvedOrCounterLineAmountsCents
+            ? { approvedOrCounterLineAmountsCents }
+            : {}),
           reason: reason.trim(),
         },
         { surface: "platform" },

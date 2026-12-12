@@ -2,6 +2,7 @@ import {
   formatAfterSalesTimelineNote,
   normalizeAfterSalesSearchQuery,
 } from "../../../domain/afterSalesTimeline";
+import { parseYuanToCents } from "../../../domain/money";
 import type {
   MerchantAfterSalesDetail,
   MerchantStorefrontView,
@@ -37,6 +38,7 @@ export type AfterSalesTabCounts = Record<AfterSalesTab, number>;
 /** 售后状态到中文文案、徽标色调与归属页签的映射 */
 export const STATE_META: Record<string, AfterSalesStateMeta> = {
   APPLIED: { label: "待商家初审", tone: "orange", tab: "PENDING" },
+  COUNTER_OFFERED: { label: "待买家确认还价", tone: "blue", tab: "PENDING" },
   RETURN_REQUIRED: { label: "待买家退货", tone: "blue", tab: "RETURN" },
   RETURN_IN_TRANSIT: { label: "退货待验货", tone: "orange", tab: "RETURN" },
   APPROVED: { label: "待发起退款", tone: "blue", tab: "APPROVED" },
@@ -74,6 +76,79 @@ export const INSPECT_PRESETS = [
 
 /** 退货验货默认验收记录 */
 export const DEFAULT_INSPECT_NOTE = INSPECT_PRESETS[0];
+
+/** 解析赔付结算模式中文标签 */
+export function resolveResolutionModeLabel(mode?: string | null): string {
+  if (mode === "NEGOTIATED_COMPENSATION") return "协商折价赔偿（不退货）";
+  if (mode === "PARTIAL_ASSET_RETURN") return "部分子资产退回赔付";
+  return "按数量退货/退款";
+}
+
+/** 是否为定额协商/部分子资产退回赔付模式 */
+export function isAmountBasedResolutionMode(mode?: string | null): boolean {
+  return (
+    mode === "NEGOTIATED_COMPENSATION" || mode === "PARTIAL_ASSET_RETURN"
+  );
+}
+
+/** 校验商家定额协商还价参数 */
+export function resolveCounterOfferSubmission(params: {
+  canReview: boolean;
+  reviewNote: string;
+  lineCents: Record<string, number>;
+  counterAmountsYuan: Record<string, string>;
+}):
+  | { ok: false; error: string }
+  | {
+      ok: true;
+      effectiveReason: string;
+      approvedOrCounterLineAmountsCents: Record<string, number>;
+    } {
+  if (!params.canReview) {
+    return { ok: false, error: "当前岗位无售后审核权限" };
+  }
+  const entries = Object.entries(params.lineCents);
+  if (entries.length === 0) {
+    return { ok: false, error: "当前售后单无有效订单行金额可协商还价" };
+  }
+  const approvedOrCounterLineAmountsCents: Record<string, number> = {};
+  let requestedTotal = 0;
+  let counterTotal = 0;
+  for (const [lineId, requestedCents] of entries) {
+    requestedTotal += Number(requestedCents ?? 0);
+    const raw = (params.counterAmountsYuan[lineId] ?? "").trim();
+    if (!raw || !/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+      return {
+        ok: false,
+        error: "请为每个申请商品行填写有效的协商还价金额（最多两位小数）",
+      };
+    }
+    const cents = parseYuanToCents(raw);
+    if (cents === null || cents <= 0 || cents > requestedCents) {
+      return {
+        ok: false,
+        error: "每行协商还价金额须大于 0 且不超过买家原申请金额",
+      };
+    }
+    approvedOrCounterLineAmountsCents[lineId] = cents;
+    counterTotal += cents;
+  }
+  if (counterTotal >= requestedTotal) {
+    return {
+      ok: false,
+      error: "协商还价总额必须低于买家原申请金额；若同意原金额请直接点击同意退款",
+    };
+  }
+  const trimmed = params.reviewNote.trim();
+  if (trimmed.length > 1000) {
+    return { ok: false, error: "协商说明最多 1000 个字符" };
+  }
+  return {
+    ok: true,
+    effectiveReason: trimmed || "经核实受损情况，建议按协商折价金额赔偿",
+    approvedOrCounterLineAmountsCents,
+  };
+}
 
 /** 根据售后状态获取元数据，未知状态回落至 APPLIED */
 export function resolveAfterSalesStateMeta(state: string): AfterSalesStateMeta {

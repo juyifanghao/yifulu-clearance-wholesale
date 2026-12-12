@@ -14,6 +14,9 @@ const TIMELINE_ACTION_LABELS = {
   OPENED: "发起售后申请",
   MERCHANT_APPROVED: "商家审核通过",
   MERCHANT_REJECTED: "商家驳回申请",
+  MERCHANT_COUNTER_OFFERED: "商家提出协商还价",
+  BUYER_ACCEPTED_COUNTER: "买家接受协商金额",
+  BUYER_REJECTED_COUNTER: "买家拒绝协商金额",
   BUYER_DISPUTED: "申请平台客服介入",
   PLATFORM_ARBITRATED_APPROVE: "平台支持退款/退货",
   PLATFORM_ARBITRATED_REJECT: "平台驳回申请",
@@ -73,6 +76,21 @@ function decorateCase(x) {
     x && x.allocation && x.allocation.freightCents ? Number(x.allocation.freightCents) : 0;
   const qtyMap = (x && x.allocation && x.allocation.quantities) || {};
   const totalPieces = Object.keys(qtyMap).reduce((sum, k) => sum + Number(qtyMap[k] || 0), 0);
+  const resolutionMode = (x && x.resolutionMode) || "QUANTITY_REFUND";
+  const isCompensationMode =
+    resolutionMode === "NEGOTIATED_COMPENSATION" || resolutionMode === "PARTIAL_ASSET_RETURN";
+  const counterMap = (x && x.counterLineAmountsCents) || {};
+  const counterTotalCents = Object.keys(counterMap).reduce(
+    (sum, k) => sum + Number(counterMap[k] || 0),
+    0,
+  );
+  const assetClaimsView = Array.isArray(x && x.assetClaims)
+    ? x.assetClaims.map((claim) => ({
+        assetRef: claim.assetRef || "",
+        damagedQty: Number(claim.damagedQty || 0),
+        amountText: money(Number(claim.agreedAmountCents || 0)),
+      }))
+    : [];
   const rawTimeline = Array.isArray(x && x.timeline) ? x.timeline : [];
   const withdrew =
     x.state === "CLOSED" && rawTimeline.some((t) => t && t.action === "BUYER_WITHDREW");
@@ -94,14 +112,20 @@ function decorateCase(x) {
     stateTone:
       x.state === "REFUNDED" ? "done" : x.state === "WITHDRAWN" || x.state === "CLOSED" ? "muted" : "active",
     typeText: label("aftersalesType", x.type),
+    resolutionMode,
+    resolutionModeText: label("aftersalesResolutionMode", resolutionMode),
+    isCompensationMode,
     amountText: totalCents !== null ? money(totalCents) : "",
+    counterTotalCents,
+    counterAmountText: counterTotalCents > 0 ? money(counterTotalCents) : "",
+    assetClaimsView,
     freightText: freightCents > 0 ? money(freightCents) : "",
     totalPieces,
     createdText: timeText(x.createdAt),
     timelineView,
     evidenceList: Array.isArray(x.evidenceIds) ? x.evidenceIds : [],
     decisionLabel: x.state === "DISPUTED" ? "介入说明" : "处理意见",
-    canWithdraw: ["APPLIED", "REJECTED", "DISPUTED", "RETURN_REQUIRED", "APPROVED"].includes(x.state),
+    canWithdraw: ["APPLIED", "COUNTER_OFFERED", "REJECTED", "DISPUTED", "RETURN_REQUIRED", "APPROVED"].includes(x.state),
   });
 }
 
@@ -260,20 +284,32 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
   const budget = o.refundBudget || {};
   const heldQty = budget.heldQty || {};
   const paidQty = budget.paidQty || {};
+  const heldCents = budget.heldCents || {};
+  const paidCents = budget.paidCents || {};
   const hasShippedAny = Object.keys(shippedMap).some((k) => Number(shippedMap[k] || 0) > 0);
   const baseRows = (o.lines || []).map((line) => {
     const remaining = Math.max(
       0,
       Number(line.quantity || 0) - Number(heldQty[line.lineId] || 0) - Number(paidQty[line.lineId] || 0),
     );
+    const shippedQty = Number(shippedMap[line.lineId] || 0);
     const receivedQty = Number(receivedMap[line.lineId] || 0);
+    const remainingCents = Math.max(
+      0,
+      Number(line.goodsCents || 0) - Number(heldCents[line.lineId] || 0) - Number(paidCents[line.lineId] || 0),
+    );
     return {
       id: line.lineId,
       title: line.title,
       evidenceId: snapshotImageId(line),
       thumb: snapshotThumb(line, o.id),
       maximum: remaining,
+      shippedQty,
       receivedQty,
+      remainingCents,
+      remainingMoneyText: money(remainingCents),
+      canCompensate: shippedQty > 0 && remaining > 0 && remainingCents > 0,
+      claimYuan: "",
       currentMax: remaining,
       quantity: remaining,
       canMinus: remaining > 0,
@@ -283,6 +319,7 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
   const canReturnRefund = pools
     ? poolSummary.totalPostReceiptAvailable > 0
     : baseRows.some((r) => r.receivedQty > 0 && r.maximum > 0);
+  const canNegotiatedCompensation = baseRows.some((r) => r.canCompensate);
   /** @type {"REFUND_ONLY" | "RETURN_REFUND"} */
   const activeType = currentType === "RETURN_REFUND" && canReturnRefund ? "RETURN_REFUND" : "REFUND_ONLY";
   const rows = decorateRowsForTarget(baseRows, activeType, "", pools, shipmentsById);
@@ -292,6 +329,8 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
     order: Object.assign({}, o, { shortNo: "#" + shortId(o.id), freightText: money(o.freightCents || 0) }),
     pools,
     shipmentsById,
+    resolutionMode: "QUANTITY_REFUND",
+    canNegotiatedCompensation,
     type: activeType,
     refundTargets,
     refundTargetIndex: 0,
@@ -325,6 +364,50 @@ function buildRefundTargetFields(refundTargets, index, type) {
  * @returns {{ ok: boolean, payload?: Record<string, any>, error?: string }}
  */
 function validateAndBuildOpenPayload(data) {
+  const trimmedReason = String(data.reason || "").trim();
+  if (data.resolutionMode === "NEGOTIATED_COMPENSATION") {
+    /** @type {Record<string, number>} */
+    const requestedLineAmountsCents = {};
+    for (const x of data.rows || []) {
+      const raw = String(x.claimYuan || "").trim();
+      if (!raw) continue;
+      if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+        return { ok: false, error: "请输入有效的索赔金额（最多保留两位小数）" };
+      }
+      const cents = Math.round(Number(raw) * 100);
+      if (cents <= 0) continue;
+      if (!x.canCompensate) {
+        return { ok: false, error: "当前商品行暂不支持定额协商赔偿" };
+      }
+      if (x.remainingCents !== undefined && cents > Number(x.remainingCents)) {
+        return {
+          ok: false,
+          error: "索赔金额不能超过剩余可赔额度 ¥" + money(Number(x.remainingCents)),
+        };
+      }
+      requestedLineAmountsCents[x.id] = cents;
+    }
+    if (!Object.keys(requestedLineAmountsCents).length) {
+      return { ok: false, error: "请至少为 1 项已发货商品填写大于 0 的索赔金额" };
+    }
+    if (!trimmedReason) return { ok: false, error: "请填写申请原因" };
+    if (trimmedReason.length > 1000) return { ok: false, error: "申请原因最多 1000 个字符" };
+    if (!data.evidenceIds || !data.evidenceIds.length) {
+      return { ok: false, error: "请上传至少 1 张问题照片" };
+    }
+    return {
+      ok: true,
+      payload: {
+        orderId: data.orderId,
+        type: "REFUND_ONLY",
+        resolutionMode: "NEGOTIATED_COMPENSATION",
+        requestedLineAmountsCents,
+        includeFreight: false,
+        reason: trimmedReason,
+        evidenceIds: data.evidenceIds,
+      },
+    };
+  }
   const selectedTarget = resolveTargetValue(data.refundTargets, data.refundTargetIndex);
   /** @type {Record<string, number>} */
   const quantities = {};
@@ -343,7 +426,6 @@ function validateAndBuildOpenPayload(data) {
     }
     quantities[x.id] = x.quantity;
   }
-  const trimmedReason = String(data.reason || "").trim();
   if (!Object.keys(quantities).length) return { ok: false, error: "请至少选择 1 件商品" };
   if (!trimmedReason) return { ok: false, error: "请填写申请原因" };
   if (trimmedReason.length > 1000) return { ok: false, error: "申请原因最多 1000 个字符" };

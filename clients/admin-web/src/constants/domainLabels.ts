@@ -32,6 +32,7 @@ export const ORDER_RAW_STATE_LABEL: Record<string, string> = {
 
 export const AFTERSALES_RAW_LABEL: Record<string, string> = {
   APPLIED: "待初审",
+  COUNTER_OFFERED: "待买家确认还价",
   REJECTED: "已驳回",
   DISPUTED: "争议待裁决",
   RETURN_REQUIRED: "待买家寄回",
@@ -40,6 +41,12 @@ export const AFTERSALES_RAW_LABEL: Record<string, string> = {
   REFUNDING: "退款执行中",
   REFUNDED: "已退款完结",
   CLOSED: "已关闭",
+};
+
+export const AFTERSALES_RESOLUTION_MODE_LABEL: Record<string, string> = {
+  QUANTITY_REFUND: "按数量退货/退款",
+  NEGOTIATED_COMPENSATION: "协商折价赔偿（不退货）",
+  PARTIAL_ASSET_RETURN: "部分子资产退回赔付",
 };
 
 export const ACTOR_ROLE_LABEL: Record<string, string> = {

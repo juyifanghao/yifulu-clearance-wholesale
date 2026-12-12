@@ -2,10 +2,12 @@ package com.yifulu.market.domain.aftersales.model.aggregate;
 
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesResolutionMode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesReturnDisposition;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
+import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
@@ -38,11 +40,18 @@ public record AfterSalesCase(
         Instant reviewDeadline,
         List<TimelineEntry> timeline,
         RefundTarget refundTarget,
-        Map<String, Integer> settledUnshippedByLine) implements Aggregate {
+        Map<String, Integer> settledUnshippedByLine,
+        String resolutionMode,
+        Map<String, Long> counterLineAmountsCents,
+        List<DamagedAssetClaim> assetClaims) implements Aggregate {
 
     public static final String ACTION_OPENED = AfterSalesTimelineAction.OPENED.name();
     public static final String ACTION_MERCHANT_APPROVED = AfterSalesTimelineAction.MERCHANT_APPROVED.name();
     public static final String ACTION_MERCHANT_REJECTED = AfterSalesTimelineAction.MERCHANT_REJECTED.name();
+    public static final String ACTION_MERCHANT_COUNTER_OFFERED = AfterSalesTimelineAction.MERCHANT_COUNTER_OFFERED
+            .name();
+    public static final String ACTION_BUYER_ACCEPTED_COUNTER = AfterSalesTimelineAction.BUYER_ACCEPTED_COUNTER.name();
+    public static final String ACTION_BUYER_REJECTED_COUNTER = AfterSalesTimelineAction.BUYER_REJECTED_COUNTER.name();
     public static final String ACTION_BUYER_DISPUTED = AfterSalesTimelineAction.BUYER_DISPUTED.name();
     public static final String ACTION_PLATFORM_ARBITRATED_APPROVE = AfterSalesTimelineAction.PLATFORM_ARBITRATED_APPROVE
             .name();
@@ -72,10 +81,27 @@ public record AfterSalesCase(
                         AfterSalesErrorCode.INVALID_REFUND_ALLOCATION));
         type = AfterSalesType.parse(type).name();
         state = AfterSalesState.parse(state).name();
+        resolutionMode = AfterSalesResolutionMode.parseOrDefault(resolutionMode).name();
+        counterLineAmountsCents = counterLineAmountsCents == null ? Map.of() : Map.copyOf(counterLineAmountsCents);
+        counterLineAmountsCents.forEach((line, amount) -> require(
+                line != null && !line.isBlank() && amount != null && amount > 0,
+                AfterSalesErrorCode.INVALID_COUNTER_OFFER));
+        assetClaims = assetClaims == null ? List.of() : List.copyOf(assetClaims);
+        require(assetClaims.size() <= 50, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
         Checks.text(reason, "AFTERSALES_REASON", 1000);
         evidenceIds = List.copyOf(evidenceIds);
         require(!evidenceIds.isEmpty() && evidenceIds.size() <= 8, SharedDomainErrorCode.EVIDENCE_REQUIRED);
         timeline = timeline == null ? List.of() : List.copyOf(timeline);
+    }
+
+    public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
+            RefundBudget.Allocation allocation, String reason, List<String> evidenceIds, String state,
+            String decisionReason, String returnCarrier, String returnTracking, Instant createdAt,
+            Instant reviewDeadline, List<TimelineEntry> timeline, RefundTarget refundTarget,
+            Map<String, Integer> settledUnshippedByLine) {
+        this(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds, state, decisionReason,
+                returnCarrier, returnTracking, createdAt, reviewDeadline, timeline, refundTarget,
+                settledUnshippedByLine, AfterSalesResolutionMode.QUANTITY_REFUND.name(), Map.of(), List.of());
     }
 
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
@@ -106,12 +132,25 @@ public record AfterSalesCase(
     public static AfterSalesCase open(String id, String ownerId, String merchantId, String orderId,
             AfterSalesType type, RefundBudget.Allocation allocation, String reason, List<String> evidenceIds,
             RefundTarget refundTarget, Instant createdAt, Instant reviewDeadline) {
+        return open(id, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds, refundTarget, createdAt,
+                reviewDeadline, AfterSalesResolutionMode.QUANTITY_REFUND, List.of());
+    }
+
+    /** 买家发起新售后申请（支持指定赔付结算模式与受损子资产明细）。 */
+    public static AfterSalesCase open(String id, String ownerId, String merchantId, String orderId,
+            AfterSalesType type, RefundBudget.Allocation allocation, String reason, List<String> evidenceIds,
+            RefundTarget refundTarget, Instant createdAt, Instant reviewDeadline,
+            AfterSalesResolutionMode resolutionMode, List<DamagedAssetClaim> assetClaims) {
         require(type != null, AfterSalesErrorCode.INVALID_AFTERSALES_TYPE);
+        AfterSalesResolutionMode effectiveMode = resolutionMode == null
+                ? AfterSalesResolutionMode.QUANTITY_REFUND
+                : resolutionMode;
         var openedEntry = TimelineEntry.of(createdAt, ownerId, AfterSalesActorRole.BUYER,
                 AfterSalesTimelineAction.OPENED, AfterSalesState.APPLIED, reason);
         return new AfterSalesCase(id, 0, ownerId, merchantId, orderId, type.name(), allocation, reason, evidenceIds,
                 AfterSalesState.APPLIED.name(), "", null, null, createdAt, reviewDeadline, List.of(openedEntry),
-                refundTarget);
+                refundTarget, Map.of(), effectiveMode.name(), Map.of(),
+                assetClaims == null ? List.of() : assetClaims);
     }
 
     /** Terminal states: no further transition is allowed. */
@@ -125,6 +164,10 @@ public record AfterSalesCase(
 
     public AfterSalesType typeEnum() {
         return AfterSalesType.parse(type);
+    }
+
+    public AfterSalesResolutionMode resolutionModeEnum() {
+        return AfterSalesResolutionMode.parseOrDefault(resolutionMode);
     }
 
     public boolean isTerminal() {
@@ -179,9 +222,15 @@ public record AfterSalesCase(
 
     private AfterSalesCase copy(AfterSalesState status, String note, String carrier, String tracking, Instant deadline,
             TimelineEntry entry) {
-        return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
-                status.name(), note, carrier, tracking, createdAt, deadline, append(entry), refundTarget,
-                settledUnshippedByLine);
+        return copyWith(allocation, status, note, carrier, tracking, deadline, entry, counterLineAmountsCents);
+    }
+
+    private AfterSalesCase copyWith(RefundBudget.Allocation nextAllocation, AfterSalesState status, String note,
+            String carrier, String tracking, Instant deadline, TimelineEntry entry,
+            Map<String, Long> nextCounterAmounts) {
+        return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, nextAllocation, reason,
+                evidenceIds, status.name(), note, carrier, tracking, createdAt, deadline, append(entry), refundTarget,
+                settledUnshippedByLine, resolutionMode, nextCounterAmounts, assetClaims);
     }
 
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline) {
@@ -194,10 +243,19 @@ public record AfterSalesCase(
 
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline, TimelineEntry entry,
             String returnDisposition) {
+        return review(approved, note, appealDeadline, entry, returnDisposition, null);
+    }
+
+    public AfterSalesCase review(boolean approved, String note, Instant appealDeadline, TimelineEntry entry,
+            String returnDisposition, RefundBudget.Allocation updatedAllocation) {
         AfterSalesState currentState = stateEnum();
         AfterSalesType currentType = typeEnum();
         require(currentState.isReviewable(), AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         Checks.text(note, "DECISION_REASON", 1000);
+        if (updatedAllocation != null) {
+            require(approved && currentState == AfterSalesState.DISPUTED && resolutionModeEnum().isAmountBased(),
+                    AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
+        }
         boolean disputedReturn = currentType.isReturnRefund()
                 && currentState == AfterSalesState.DISPUTED
                 && returnTracking != null;
@@ -223,13 +281,76 @@ public record AfterSalesCase(
                 ? null
                 : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), action, target.name(),
                         note);
+        RefundBudget.Allocation effectiveAllocation = updatedAllocation != null ? updatedAllocation : allocation;
         Instant nextDeadline;
         if (target == AfterSalesState.RETURN_REQUIRED) {
             nextDeadline = actual != null ? actual.occurredAt().plus(Duration.ofDays(7)) : reviewDeadline;
-            return copy(target, note, null, null, nextDeadline, actual);
+            return copyWith(effectiveAllocation, target, note, null, null, nextDeadline, actual,
+                    counterLineAmountsCents);
         }
         nextDeadline = approved || target == AfterSalesState.CLOSED ? reviewDeadline : appealDeadline;
-        return copy(target, note, returnCarrier, returnTracking, nextDeadline, actual);
+        return copyWith(effectiveAllocation, target, note, returnCarrier, returnTracking, nextDeadline, actual,
+                counterLineAmountsCents);
+    }
+
+    /** 商家对定额赔偿售后单发起协商还价（总额严格低于原申请，暂不释放原预算冻结）。 */
+    public AfterSalesCase counterOffer(Map<String, Long> counterAmounts, String note, Instant confirmDeadline,
+            TimelineEntry entry) {
+        require(stateEnum() == AfterSalesState.APPLIED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
+        require(resolutionModeEnum().isAmountBased(), AfterSalesErrorCode.COUNTER_OFFER_NOT_SUPPORTED);
+        Checks.text(note, "DECISION_REASON", 1000);
+        require(counterAmounts != null && !counterAmounts.isEmpty(), AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+        require(counterAmounts.keySet().equals(allocation.cents().keySet()),
+                AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+        long counterTotal = 0L;
+        for (var item : allocation.cents().entrySet()) {
+            Long proposed = counterAmounts.get(item.getKey());
+            require(proposed != null && proposed > 0L && proposed <= item.getValue(),
+                    AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+            counterTotal = Checks.addAmount(counterTotal, proposed);
+        }
+        require(counterTotal < allocation.total(), AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+        TimelineEntry actual = entry == null
+                ? null
+                : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), entry.action(),
+                        AfterSalesState.COUNTER_OFFERED.name(), note);
+        return copyWith(allocation, AfterSalesState.COUNTER_OFFERED, note, returnCarrier, returnTracking,
+                confirmDeadline, actual, Map.copyOf(counterAmounts));
+    }
+
+    /** 买家确认或拒绝商家的协商还价方案：接受则应用新金额进入 APPROVED/RETURN_REQUIRED，拒绝则进入 REJECTED 申诉窗。 */
+    public AfterSalesCase confirmCounter(boolean accept, RefundBudget.Allocation updatedAllocation, String note,
+            Instant nextDeadline, TimelineEntry entry) {
+        require(stateEnum() == AfterSalesState.COUNTER_OFFERED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
+        require(!counterLineAmountsCents.isEmpty(), AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+        Checks.text(note, "REASON", 1000);
+        if (accept) {
+            Checks.notNull(updatedAllocation, "ALLOCATION");
+            require(updatedAllocation.cents().equals(counterLineAmountsCents),
+                    AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+            AfterSalesState target = typeEnum().isReturnRefund()
+                    ? AfterSalesState.RETURN_REQUIRED
+                    : AfterSalesState.APPROVED;
+            TimelineEntry actual = entry == null
+                    ? null
+                    : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), entry.action(),
+                            target.name(), note);
+            if (target == AfterSalesState.RETURN_REQUIRED) {
+                Instant returnDeadline = actual != null
+                        ? actual.occurredAt().plus(Duration.ofDays(7))
+                        : nextDeadline;
+                return copyWith(updatedAllocation, target, note, null, null, returnDeadline, actual,
+                        counterLineAmountsCents);
+            }
+            return copyWith(updatedAllocation, target, note, returnCarrier, returnTracking, reviewDeadline, actual,
+                    counterLineAmountsCents);
+        }
+        TimelineEntry actual = entry == null
+                ? null
+                : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), entry.action(),
+                        AfterSalesState.REJECTED.name(), note);
+        return copyWith(allocation, AfterSalesState.REJECTED, note, returnCarrier, returnTracking,
+                Checks.notNull(nextDeadline, "APPEAL_DEADLINE"), actual, counterLineAmountsCents);
     }
 
     public AfterSalesCase dispute(String note) {
@@ -296,7 +417,7 @@ public record AfterSalesCase(
         require(stateEnum() == AfterSalesState.REFUNDED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return new AfterSalesCase(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
-                refundTarget, creditedUnshipped);
+                refundTarget, creditedUnshipped, resolutionMode, counterLineAmountsCents, assetClaims);
     }
 
     public AfterSalesCase refunded() {

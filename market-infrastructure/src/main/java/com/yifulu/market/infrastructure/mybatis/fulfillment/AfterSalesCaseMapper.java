@@ -15,7 +15,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case
             WHERE id = #{id}
             """)
@@ -25,7 +26,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case
             WHERE id = #{id}
             FOR UPDATE
@@ -36,7 +38,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -47,7 +50,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -58,7 +62,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_order)
             WHERE order_id = #{orderId}
             ORDER BY created_at DESC, id DESC
@@ -69,7 +74,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -85,7 +91,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -105,7 +112,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -118,7 +126,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
@@ -135,7 +144,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -151,7 +161,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -171,7 +182,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -184,7 +196,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{ownerId}
               AND (created_at < #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
@@ -201,7 +214,8 @@ public interface AfterSalesCaseMapper {
     @Select("""
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case USE INDEX (ix_after_sales_state_deadline)
             WHERE state = #{state}
               AND review_deadline IS NOT NULL
@@ -270,11 +284,13 @@ public interface AfterSalesCaseMapper {
             INSERT INTO after_sales_case (
                 id, version, owner_id, merchant_id, order_id, type,
                 freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                resolution_mode, counter_amounts_json, asset_claims_json
             ) VALUES (
                 #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{type},
                 #{freightCents}, #{totalRefundCents}, #{reason}, #{evidenceIdsJson}, #{timelineJson},
-                #{state}, #{decisionReason}, #{returnCarrier}, #{returnTracking}, #{createdAt}, #{reviewDeadline}, #{updatedAt}
+                #{state}, #{decisionReason}, #{returnCarrier}, #{returnTracking}, #{createdAt}, #{reviewDeadline}, #{updatedAt},
+                #{resolutionMode}, #{counterAmountsJson}, #{assetClaimsJson}
             )
             """)
     int insertCase(
@@ -295,7 +311,10 @@ public interface AfterSalesCaseMapper {
             @Param("returnTracking") String returnTracking,
             @Param("createdAt") LocalDateTime createdAt,
             @Param("reviewDeadline") LocalDateTime reviewDeadline,
-            @Param("updatedAt") LocalDateTime updatedAt);
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("resolutionMode") String resolutionMode,
+            @Param("counterAmountsJson") String counterAmountsJson,
+            @Param("assetClaimsJson") String assetClaimsJson);
 
     /** 写入售后商品行明细。 */
     @Insert("""
@@ -322,6 +341,7 @@ public interface AfterSalesCaseMapper {
     @Update("""
             UPDATE after_sales_case
             SET version = version + 1,
+                total_refund_cents = #{totalRefundCents},
                 evidence_ids_json = #{evidenceIdsJson},
                 timeline_json = #{timelineJson},
                 state = #{state},
@@ -329,6 +349,8 @@ public interface AfterSalesCaseMapper {
                 return_carrier = #{returnCarrier},
                 return_tracking = #{returnTracking},
                 review_deadline = #{reviewDeadline},
+                counter_amounts_json = #{counterAmountsJson},
+                asset_claims_json = #{assetClaimsJson},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -337,6 +359,7 @@ public interface AfterSalesCaseMapper {
     int updateCaseOptimistic(
             @Param("id") String id,
             @Param("merchantId") String merchantId,
+            @Param("totalRefundCents") long totalRefundCents,
             @Param("evidenceIdsJson") String evidenceIdsJson,
             @Param("timelineJson") String timelineJson,
             @Param("state") String state,
@@ -344,6 +367,8 @@ public interface AfterSalesCaseMapper {
             @Param("returnCarrier") String returnCarrier,
             @Param("returnTracking") String returnTracking,
             @Param("reviewDeadline") LocalDateTime reviewDeadline,
+            @Param("counterAmountsJson") String counterAmountsJson,
+            @Param("assetClaimsJson") String assetClaimsJson,
             @Param("expectedVersion") long expectedVersion);
 
     /** 按复合主键增量更新单条售后商品行（命中 PRIMARY (case_id, line_id)）。 */

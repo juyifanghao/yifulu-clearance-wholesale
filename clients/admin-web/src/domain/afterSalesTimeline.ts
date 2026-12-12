@@ -16,6 +16,9 @@ export type AfterSalesTimelineAction =
   | "OPENED"
   | "MERCHANT_APPROVED"
   | "MERCHANT_REJECTED"
+  | "MERCHANT_COUNTER_OFFERED"
+  | "BUYER_ACCEPTED_COUNTER"
+  | "BUYER_REJECTED_COUNTER"
   | "BUYER_DISPUTED"
   | "PLATFORM_ARBITRATED_APPROVE"
   | "PLATFORM_ARBITRATED_REJECT"
@@ -36,6 +39,9 @@ export const BASE_TIMELINE_ACTION_LABELS: Readonly<Record<AfterSalesTimelineActi
   OPENED: "提交售后申请",
   MERCHANT_APPROVED: "商家审核同意",
   MERCHANT_REJECTED: "商家驳回申请",
+  MERCHANT_COUNTER_OFFERED: "商家提出协商还价",
+  BUYER_ACCEPTED_COUNTER: "买家接受协商金额",
+  BUYER_REJECTED_COUNTER: "买家拒绝协商金额",
   BUYER_DISPUTED: "申请平台客服介入",
   PLATFORM_ARBITRATED_APPROVE: "平台仲裁支持退款",
   PLATFORM_ARBITRATED_REJECT: "平台仲裁维持原判",
@@ -56,10 +62,14 @@ export const BASE_TIMELINE_ACTION_LABELS: Readonly<Record<AfterSalesTimelineActi
 export const SURFACE_TIMELINE_ACTION_OVERRIDES: Readonly<
   Record<TimelineSurface, Readonly<Partial<Record<AfterSalesTimelineAction, string>>>>
 > = Object.freeze({
-  buyer: Object.freeze({}),
+  buyer: Object.freeze({
+    BUYER_ACCEPTED_COUNTER: "确认接受协商金额",
+    BUYER_REJECTED_COUNTER: "拒绝协商金额",
+  }),
   merchant: Object.freeze({
     MERCHANT_APPROVED: "初审同意处理",
     MERCHANT_REJECTED: "驳回售后申请",
+    MERCHANT_COUNTER_OFFERED: "发起协商还价",
     BUYER_DISPUTED: "申请平台介入",
     PLATFORM_ARBITRATED_APPROVE: "平台裁决支持买家",
     PLATFORM_ARBITRATED_REJECT: "平台裁决维持驳回",
@@ -343,6 +353,18 @@ export function formatAfterSalesSummary(
     time: raw.createdAt ? formatShanghaiDateTime(raw.createdAt) : "—",
     rawState: state,
     type: raw.type ?? "",
+    resolutionMode: raw.resolutionMode ?? "QUANTITY_REFUND",
+    lineCents:
+      raw.allocation?.cents && typeof raw.allocation.cents === "object"
+        ? { ...raw.allocation.cents }
+        : undefined,
+    counterLineAmountsCents:
+      raw.counterLineAmountsCents &&
+      typeof raw.counterLineAmountsCents === "object" &&
+      Object.keys(raw.counterLineAmountsCents).length > 0
+        ? { ...raw.counterLineAmountsCents }
+        : undefined,
+    assetClaims: Array.isArray(raw.assetClaims) ? [...raw.assetClaims] : undefined,
     merchantId: raw.merchantId ?? "",
     ownerId,
     amount: totalCents > 0 ? centsToYuan(totalCents) : undefined,

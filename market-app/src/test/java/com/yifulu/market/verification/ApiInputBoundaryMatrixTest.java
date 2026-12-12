@@ -194,7 +194,7 @@ public class ApiInputBoundaryMatrixTest {
     void allRegisteredCommandsAndDedicatedPostRoutesRejectTopLevelMalformedBodiesWithout500OrReceipts() {
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-top-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(75, commandTypes.size(), "Expected all 75 registered commands in native command controllers");
+            assertEquals(76, commandTypes.size(), "Expected all 76 registered commands in native command controllers");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
             List<Actor> actors = List.of(MarketTestWorld.ADMIN, MarketTestWorld.SELLER, MarketTestWorld.BUYER);
@@ -241,7 +241,7 @@ public class ApiInputBoundaryMatrixTest {
                     }
                 }
             }
-            assertEquals(75 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
+            assertEquals(76 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
             assertEquals(initialReceipts, env.f.count(CommandReceipt.class),
                     "Malformed top-level command requests must never persist CommandReceipt");
 
@@ -283,7 +283,7 @@ public class ApiInputBoundaryMatrixTest {
         boolean pr186Merged = isPr186FulfillmentQuantityMapHardened();
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-matrix-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(75, commandTypes.size());
+            assertEquals(76, commandTypes.size());
 
             List<Actor> matrixActors = List.of(
                     MarketTestWorld.ADMIN,
@@ -974,7 +974,7 @@ public class ApiInputBoundaryMatrixTest {
                 case "voucherId" -> voucherId;
                 case "refundId" -> refundId;
                 case "shipmentId" -> shipmentId;
-                case "afterSalesId" -> afterSalesId;
+                case "afterSalesId", "caseId" -> afterSalesId;
                 case "supplierId" -> "";
                 case "dispatchId" -> dispatchId;
                 case "profileId" -> invoiceProfileId;

@@ -74,6 +74,7 @@ const labels = {
   CAPTURED_EXCEPTION: "付款异常待退",
   REFUNDED_EXCEPTION: "异常付款已退回",
   APPLIED: "待商家审核",
+  COUNTER_OFFERED: "商家已还价 · 待确认",
   APPROVED: "退款处理中",
   REJECTED: "商家已驳回",
   DISPUTED: "平台客服介入中",
@@ -160,6 +161,11 @@ const enums = {
   },
   threshold: { QUANTITY: "按总数量", AMOUNT: "按总金额" },
   aftersalesType: { REFUND_ONLY: "仅退款", RETURN_REFUND: "退货退款" },
+  aftersalesResolutionMode: {
+    QUANTITY_REFUND: "按数量退货/退款",
+    NEGOTIATED_COMPENSATION: "协商折价赔偿（不退货）",
+    PARTIAL_ASSET_RETURN: "部分子资产退回赔付",
+  },
   appointmentState: {
     REQUESTED: "待商家确认",
     ACCEPTED: "已确认接待",

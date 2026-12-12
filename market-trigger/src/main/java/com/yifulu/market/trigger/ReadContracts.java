@@ -3,6 +3,7 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesPoolsResponseDTO;
 import com.yifulu.market.api.dto.aftersales.AllocationResponseDTO;
+import com.yifulu.market.api.dto.aftersales.DamagedAssetClaimDTO;
 import com.yifulu.market.api.dto.aftersales.TimelineEntryResponseDTO;
 import com.yifulu.market.api.dto.cart.CartItemResponseDTO;
 import com.yifulu.market.api.dto.catalog.AssetLineResponseDTO;
@@ -56,6 +57,7 @@ import static com.yifulu.market.trigger.ResponseShape.model;
 import com.yifulu.market.cases.identity.IdentityCases.LoginResult;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.TimelineEntry;
+import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.cart.model.aggregate.Cart.Item;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -184,6 +186,8 @@ public final class ReadContracts {
             CommandResponseMapper::from);
     static final ResponseShape ALLOCATION = model(Allocation.class, AllocationResponseDTO.class,
             CommandResponseMapper::from);
+    static final ResponseShape DAMAGED_ASSET_CLAIM = model(DamagedAssetClaim.class, DamagedAssetClaimDTO.class,
+            CommandResponseMapper::from);
     static final ResponseShape DISCLOSURE = model(Disclosure.class, DisclosureResponseDTO.class,
             CommandResponseMapper::from);
     static final ResponseShape LOGIN_RESULT = model(LoginResult.class, LoginResultResponseDTO.class,
@@ -271,9 +275,11 @@ public final class ReadContracts {
     }
 
     private ResponseShape enrichedAfterSales(boolean buyer) {
-        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
+        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason resolutionMode")
                 .add(TEXT.nullable(), "returnCarrier returnTracking")
                 .add(INTEGER, "version").add(ALLOCATION, "allocation")
+                .add(dictionary(INTEGER), "counterLineAmountsCents")
+                .add(list(DAMAGED_ASSET_CLAIM), "assetClaims")
                 .add(TEXTS, "evidenceIds")
                 .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline")
                 .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")

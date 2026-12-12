@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { centsToYuanInput } from "../../../domain/money";
 import {
   formatMerchantClientError,
   useInspectMerchantReturnMutation,
@@ -9,6 +10,7 @@ import {
 import type { ToastMessage } from "../../../types";
 import {
   DEFAULT_INSPECT_NOTE,
+  resolveCounterOfferSubmission,
   resolveInspectSubmission,
   resolveReviewSubmission,
   type AfterSalesInspectDecision,
@@ -40,6 +42,15 @@ export function useAfterSalesDrawerActions({
   const effectiveMerchantId = merchantId || detail.merchantId || "";
   const [reviewNote, setReviewNote] = useState("");
   const [inspectNote, setInspectNote] = useState(DEFAULT_INSPECT_NOTE);
+  const [counterAmountsYuan, setCounterAmountsYuan] = useState<
+    Record<string, string>
+  >(() => {
+    const initial: Record<string, string> = {};
+    for (const [lineId, cents] of Object.entries(detail.lineCents ?? {})) {
+      initial[lineId] = cents > 0 ? centsToYuanInput(cents) : "";
+    }
+    return initial;
+  });
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -83,6 +94,39 @@ export function useAfterSalesDrawerActions({
       onNotify(decision.successMessage, "success");
     } catch (cause) {
       setError(formatMerchantClientError(cause, "售后审核提交失败"));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCounterOffer = async () => {
+    const decision = resolveCounterOfferSubmission({
+      canReview,
+      reviewNote,
+      lineCents: detail.lineCents,
+      counterAmountsYuan,
+    });
+    if (!decision.ok) {
+      setError(decision.error);
+      return;
+    }
+
+    setError("");
+    setBusyAction("counter-offer");
+    try {
+      const outcome = await reviewMutation.submitAsync({
+        afterSalesId: detail.id,
+        approve: true,
+        counterOffer: true,
+        approvedOrCounterLineAmountsCents:
+          decision.approvedOrCounterLineAmountsCents,
+        reason: decision.effectiveReason,
+      });
+      if (!outcome.executed) return;
+      await onChanged?.();
+      onNotify("协商还价方案已发送，等待买家确认", "success");
+    } catch (cause) {
+      setError(formatMerchantClientError(cause, "发起协商还价失败"));
     } finally {
       setBusyAction(null);
     }
@@ -150,11 +194,15 @@ export function useAfterSalesDrawerActions({
     setReviewNote,
     inspectNote,
     setInspectNote,
+    counterAmountsYuan,
+    setCounterLineAmountYuan: (lineId: string, value: string) =>
+      setCounterAmountsYuan((prev) => ({ ...prev, [lineId]: value })),
     busyAction,
     error,
     setError,
     dirty,
     handleReview,
+    handleCounterOffer,
     handleInspect,
     handleRefundRequest,
   };

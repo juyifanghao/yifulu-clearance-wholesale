@@ -26,7 +26,9 @@ import {
   STATE_META,
   formatReturnAddressSummary,
   formatTimelineNote,
+  isAmountBasedResolutionMode,
   resolveAfterSalesStateMeta,
+  resolveResolutionModeLabel,
 } from "./afterSalesModel";
 import { useAfterSalesDrawerActions } from "./useAfterSalesDrawerActions";
 
@@ -111,6 +113,10 @@ export function AfterSalesCaseDrawer({
 
   const meta = resolveAfterSalesStateMeta(detail.state);
   const busy = actions.busyAction !== null;
+  const isAmountBased = isAmountBasedResolutionMode(detail.resolutionMode);
+  const counterTotalCents = Object.values(
+    detail.counterLineAmountsCents ?? {},
+  ).reduce((sum, val) => sum + Number(val ?? 0), 0);
 
   const requestClose = () => {
     if (busy) return;
@@ -195,14 +201,48 @@ export function AfterSalesCaseDrawer({
               key: "type",
               label: "售后类型",
               children: (
-                <Tag
-                  color={detail.type === "RETURN_REFUND" ? "blue" : "default"}
-                  className="m-0"
-                >
-                  {detail.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}
-                </Tag>
+                <Space size={6} wrap>
+                  <Tag
+                    color={detail.type === "RETURN_REFUND" ? "blue" : "default"}
+                    className="m-0"
+                  >
+                    {detail.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}
+                  </Tag>
+                  {isAmountBased && (
+                    <Tag color="gold" className="m-0">
+                      {resolveResolutionModeLabel(detail.resolutionMode)}
+                    </Tag>
+                  )}
+                </Space>
               ),
             },
+            ...(counterTotalCents > 0
+              ? [
+                  {
+                    key: "counterAmount",
+                    label: "商家协商还价",
+                    children: (
+                      <strong className="text-brand-merchant">
+                        {formatMoneyFromCents(counterTotalCents)}
+                      </strong>
+                    ),
+                  },
+                ]
+              : []),
+            ...(detail.assetClaims && detail.assetClaims.length > 0
+              ? [
+                  {
+                    key: "assetClaims",
+                    label: "受损子资产明细",
+                    children: detail.assetClaims
+                      .map(
+                        (claim) =>
+                          `${claim.assetRef} × ${claim.damagedQty}（${formatMoneyFromCents(claim.agreedAmountCents)}）`,
+                      )
+                      .join("、"),
+                  },
+                ]
+              : []),
             {
               key: "lines",
               label: "涉及商品",
@@ -277,13 +317,16 @@ export function AfterSalesCaseDrawer({
           canRefundRequest={canRefundRequest}
           reviewNote={actions.reviewNote}
           inspectNote={actions.inspectNote}
+          counterAmountsYuan={actions.counterAmountsYuan}
           busyAction={actions.busyAction}
           onReviewNoteChange={actions.setReviewNote}
           onInspectNoteChange={actions.setInspectNote}
+          onCounterLineAmountYuanChange={actions.setCounterLineAmountYuan}
           onClearError={() => actions.setError("")}
           onReview={(approve, alsoRequestRefund) =>
             void actions.handleReview(approve, alsoRequestRefund)
           }
+          onCounterOffer={() => void actions.handleCounterOffer()}
           onInspect={(decision) => void actions.handleInspect(decision)}
           onRefundRequest={() => void actions.handleRefundRequest()}
         />

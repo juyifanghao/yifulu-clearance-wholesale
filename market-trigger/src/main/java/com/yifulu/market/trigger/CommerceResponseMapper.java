@@ -2,17 +2,20 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
 import com.yifulu.market.api.dto.aftersales.AllocationResponseDTO;
+import com.yifulu.market.api.dto.aftersales.DamagedAssetClaimDTO;
 import com.yifulu.market.api.dto.aftersales.TimelineEntryResponseDTO;
 import com.yifulu.market.api.dto.cart.CartItemResponseDTO;
 import com.yifulu.market.api.dto.cart.CartResponseDTO;
 import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.TimelineEntry;
+import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.cart.model.aggregate.Cart.Item;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget.Allocation;
 import java.util.List;
+import java.util.Map;
 
 /** 进货车、议价单与售后工单响应映射。 */
 final class CommerceResponseMapper {
@@ -40,7 +43,21 @@ final class CommerceResponseMapper {
                 value.reviewDeadline(),
                 value.timeline() == null
                         ? List.of()
-                        : value.timeline().stream().map(CommerceResponseMapper::from).toList());
+                        : value.timeline().stream().map(CommerceResponseMapper::from).toList(),
+                value.resolutionMode(),
+                value.counterLineAmountsCents() == null ? Map.of() : value.counterLineAmountsCents(),
+                value.assetClaims() == null
+                        ? List.of()
+                        : value.assetClaims().stream().map(CommerceResponseMapper::from).toList());
+    }
+
+    static DamagedAssetClaimDTO from(DamagedAssetClaim value) {
+        if (value == null)
+            return null;
+        return new DamagedAssetClaimDTO(
+                value.assetRef(),
+                value.damagedQty(),
+                value.agreedAmountCents());
     }
 
     static TimelineEntryResponseDTO from(TimelineEntry value) {

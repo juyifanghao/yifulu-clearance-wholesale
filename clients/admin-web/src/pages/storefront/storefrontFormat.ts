@@ -82,6 +82,7 @@ const CART_STATUS_LABELS: Record<string, string> = {
 
 const AFTERSALES_STATE_LABELS: Record<string, string> = {
   APPLIED: "待商家处理",
+  COUNTER_OFFERED: "商家已还价 · 待确认",
   APPROVED: "商家已同意 · 待退款",
   SELLER_APPROVED: "商家已同意 · 待退款",
   REJECTED: "商家已驳回",
@@ -601,6 +602,7 @@ export function afterSalesStateInfo(state: string | undefined | null): {
   if (state === "REFUNDED") return { label, tone: "green" };
   if (state === "DISPUTED" || state === "REJECTED") return { label, tone: "crimson" };
   if (
+    state === "COUNTER_OFFERED" ||
     state === "APPROVED" ||
     state === "SELLER_APPROVED" ||
     state === "RETURN_IN_TRANSIT" ||
@@ -615,6 +617,14 @@ export function afterSalesStateInfo(state: string | undefined | null): {
 export function afterSalesTypeLabelOf(type: string | undefined | null): string {
   if (type === "RETURN_REFUND") return "退货退款";
   return "仅退款";
+}
+
+export function afterSalesResolutionModeLabelOf(
+  mode: string | undefined | null,
+): string {
+  if (mode === "NEGOTIATED_COMPENSATION") return "协商折价赔偿（不退货）";
+  if (mode === "PARTIAL_ASSET_RETURN") return "部分子资产退回赔付";
+  return "按数量退货/退款";
 }
 
 export function afterSalesTimelineLabel(

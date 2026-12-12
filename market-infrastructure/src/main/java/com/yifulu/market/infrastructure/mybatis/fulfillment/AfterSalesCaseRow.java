@@ -21,4 +21,7 @@ public record AfterSalesCaseRow(
         String returnTracking,
         LocalDateTime createdAt,
         LocalDateTime reviewDeadline,
-        LocalDateTime updatedAt) {}
+        LocalDateTime updatedAt,
+        String resolutionMode,
+        String counterAmountsJson,
+        String assetClaimsJson) {}

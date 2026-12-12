@@ -6,7 +6,7 @@ import com.yifulu.market.types.CodedEnum;
 
 /** 售后与争议单生命周期状态值对象。 */
 public enum AfterSalesState implements CodedEnum {
-    APPLIED, REJECTED, DISPUTED, RETURN_REQUIRED, RETURN_IN_TRANSIT, APPROVED, REFUNDING, REFUNDED, CLOSED;
+    APPLIED, COUNTER_OFFERED, REJECTED, DISPUTED, RETURN_REQUIRED, RETURN_IN_TRANSIT, APPROVED, REFUNDING, REFUNDED, CLOSED;
 
     @Override
     public ErrorCode invalidError() {
@@ -48,6 +48,7 @@ public enum AfterSalesState implements CodedEnum {
     /** 买家在退款打款前可主动撤回的阶段。 */
     public boolean isWithdrawable() {
         return this == APPLIED
+                || this == COUNTER_OFFERED
                 || this == REJECTED
                 || this == DISPUTED
                 || this == RETURN_REQUIRED

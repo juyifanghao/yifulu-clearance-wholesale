@@ -139,6 +139,7 @@ const ORDER_STATUS_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {
 
 const AFTERSALES_STATUS_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {
   APPLIED: { label: AFTERSALES_RAW_LABEL.APPLIED, color: "warning" },
+  COUNTER_OFFERED: { label: AFTERSALES_RAW_LABEL.COUNTER_OFFERED, color: "processing" },
   REJECTED: { label: AFTERSALES_RAW_LABEL.REJECTED, color: "error" },
   DISPUTED: { label: AFTERSALES_RAW_LABEL.DISPUTED, color: "error" },
   RETURN_REQUIRED: { label: AFTERSALES_RAW_LABEL.RETURN_REQUIRED, color: "warning" },

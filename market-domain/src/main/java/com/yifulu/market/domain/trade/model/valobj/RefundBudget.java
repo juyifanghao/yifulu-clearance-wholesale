@@ -3,6 +3,7 @@ import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -225,6 +226,62 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
                 freightHeld + freightAmount, freightPaid,
                 unshippedRefundedQty, inTransitRefundedQty, pendingAttribution), allocation);
     }
+    /** 定额协商折价赔偿 / 清仓部分子资产退回预占：不占用销售数量池、不退整单运费，仅冻结订单行金额预算。 */
+    public Reserved reserveCompensation(List<OrderLine> lines, Map<String, Long> requestedAmountsByLine) {
+        require(requestedAmountsByLine != null && !requestedAmountsByLine.isEmpty(), TradeErrorCode.EMPTY_REFUND);
+        var nextHeldCents = new TreeMap<>(this.heldCents);
+        var quantities = new TreeMap<String, Integer>();
+        var amounts = new TreeMap<String, Long>();
+        for (var entry : requestedAmountsByLine.entrySet()) {
+            String lineId = entry.getKey();
+            require(lineId != null && !lineId.isBlank(), TradeErrorCode.INVALID_ORDER_LINE);
+            OrderLine line = lines.stream().filter(orderLine -> orderLine.lineId().equals(lineId)).findFirst()
+                    .orElseThrow(() -> new BusinessException(TradeErrorCode.INVALID_ORDER_LINE));
+            Long rawAmount = entry.getValue();
+            require(rawAmount != null, CommonErrorCode.INVALID_AMOUNT);
+            long amount = Checks.amount(rawAmount);
+            require(amount > 0, CommonErrorCode.INVALID_AMOUNT);
+            int remainingQty = line.quantity() - this.heldQty.getOrDefault(line.lineId(), 0)
+                    - this.paidQty.getOrDefault(line.lineId(), 0);
+            require(remainingQty > 0, SharedDomainErrorCode.REFUND_QUANTITY_EXCEEDED);
+            long moneyRemaining = line.goodsCents() - this.heldCents.getOrDefault(line.lineId(), 0L)
+                    - this.paidCents.getOrDefault(line.lineId(), 0L);
+            require(amount <= moneyRemaining, SharedDomainErrorCode.REFUND_AMOUNT_EXCEEDED);
+            quantities.put(line.lineId(), 0);
+            amounts.put(line.lineId(), amount);
+            nextHeldCents.merge(line.lineId(), amount, Math::addExact);
+        }
+        Allocation allocation = new Allocation(quantities, amounts, 0L);
+        return new Reserved(new RefundBudget(this.heldQty, this.paidQty, nextHeldCents, this.paidCents,
+                freightHeld, freightPaid, unshippedRefundedQty, inTransitRefundedQty, pendingAttribution), allocation);
+    }
+    /** 协商还价被买家确认或平台仲裁核定更低定额时，原子释放差额 heldCents 并生成更新后的 Allocation。 */
+    public Reserved reduceHeldAllocation(Allocation previous, Map<String, Long> reducedCentsByLine) {
+        Checks.notNull(previous, "ALLOCATION");
+        require(reducedCentsByLine != null && !reducedCentsByLine.isEmpty(), TradeErrorCode.EMPTY_REFUND);
+        require(reducedCentsByLine.keySet().equals(previous.cents().keySet()), TradeErrorCode.REFUND_HOLD_MISMATCH);
+        var nextHeldCents = new TreeMap<>(this.heldCents);
+        var nextAmounts = new TreeMap<String, Long>();
+        for (var entry : previous.cents().entrySet()) {
+            String lineId = entry.getKey();
+            long previousAmount = entry.getValue();
+            Long rawNext = reducedCentsByLine.get(lineId);
+            require(rawNext != null, CommonErrorCode.INVALID_AMOUNT);
+            long nextAmount = Checks.amount(rawNext);
+            require(nextAmount > 0 && nextAmount <= previousAmount, SharedDomainErrorCode.REFUND_AMOUNT_EXCEEDED);
+            long releaseDelta = previousAmount - nextAmount;
+            if (releaseDelta > 0) {
+                long currentHeld = nextHeldCents.getOrDefault(lineId, 0L);
+                require(currentHeld >= releaseDelta, TradeErrorCode.REFUND_HOLD_MISMATCH);
+                nextHeldCents.put(lineId, currentHeld - releaseDelta);
+            }
+            nextAmounts.put(lineId, nextAmount);
+        }
+        Allocation updatedAllocation = new Allocation(previous.quantities(), nextAmounts, previous.freightCents());
+        return new Reserved(new RefundBudget(this.heldQty, this.paidQty, nextHeldCents, this.paidCents,
+                freightHeld, freightPaid, unshippedRefundedQty, inTransitRefundedQty, pendingAttribution),
+                updatedAllocation);
+    }
     public RefundBudget release(Allocation value) {
         return move(value, false, Map.of(), Map.of());
     }
@@ -249,14 +306,24 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         var unshippedQty = new TreeMap<>(this.unshippedRefundedQty);
         var inTransitQty = new TreeMap<>(this.inTransitRefundedQty);
         value.quantities.forEach((id, qty) -> {
-            require(heldQuantity.getOrDefault(id, 0) >= qty, TradeErrorCode.REFUND_HOLD_MISMATCH);
-            heldQuantity.put(id, heldQuantity.get(id) - qty);
+            require(qty != null && qty >= 0, TradeErrorCode.REFUND_HOLD_MISMATCH);
+            if (qty == 0) {
+                return;
+            }
+            int currentHeld = heldQuantity.getOrDefault(id, 0);
+            require(currentHeld >= qty, TradeErrorCode.REFUND_HOLD_MISMATCH);
+            heldQuantity.put(id, currentHeld - qty);
             if (paid)
                 paidQuantity.merge(id, qty, Math::addExact);
         });
         value.cents.forEach((id, amount) -> {
-            require(heldCents.getOrDefault(id, 0L) >= amount, TradeErrorCode.REFUND_HOLD_MISMATCH);
-            heldCents.put(id, heldCents.get(id) - amount);
+            require(amount != null && amount >= 0L, TradeErrorCode.REFUND_HOLD_MISMATCH);
+            if (amount == 0L) {
+                return;
+            }
+            long currentHeld = heldCents.getOrDefault(id, 0L);
+            require(currentHeld >= amount, TradeErrorCode.REFUND_HOLD_MISMATCH);
+            heldCents.put(id, currentHeld - amount);
             if (paid)
                 paidCents.merge(id, amount, Math::addExact);
         });

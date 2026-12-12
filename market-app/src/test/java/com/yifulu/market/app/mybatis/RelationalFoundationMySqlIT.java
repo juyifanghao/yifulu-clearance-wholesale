@@ -101,8 +101,8 @@ class RelationalFoundationMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(1, migrateResult.migrationsExecuted);
-                assertEquals("1", migrateResult.targetSchemaVersion);
+                assertEquals(2, migrateResult.migrationsExecuted);
+                assertEquals("2", migrateResult.targetSchemaVersion);
                 verifySchemaInvariants(dataSource);
 
                 // 2) 初始化字段级加密与盲索引组件（双密钥环 + 独立 HMAC 密钥）

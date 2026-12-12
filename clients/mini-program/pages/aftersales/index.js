@@ -10,6 +10,8 @@ Page({
     order: null,
     item: null,
     types: ["REFUND_ONLY", "RETURN_REFUND"],
+    resolutionMode: "QUANTITY_REFUND",
+    canNegotiatedCompensation: false,
     type: "REFUND_ONLY",
     canReturnRefund: false,
     canRefundFreight: false,
@@ -176,6 +178,32 @@ Page({
       canRefundFreight: nextCanRefundFreight,
       includeFreight: nextCanRefundFreight ? this.data.includeFreight : false,
     });
+  },
+  pickResolutionMode(e) {
+    const next = e.currentTarget.dataset.mode;
+    if (!next) return;
+    if (next === "NEGOTIATED_COMPENSATION" && !this.data.canNegotiatedCompensation) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "发货后方可发起定额协商赔偿", icon: "none" });
+      }
+      return;
+    }
+    this.setData({
+      resolutionMode: next,
+      type: next === "NEGOTIATED_COMPENSATION" ? "REFUND_ONLY" : this.data.type,
+      includeFreight:
+        next === "NEGOTIATED_COMPENSATION" ? false : this.data.includeFreight,
+      error: "",
+      errorRef: "",
+    });
+  },
+  claimAmount(e) {
+    const id = e.currentTarget.dataset.id;
+    const raw = String((e.detail && e.detail.value) || "");
+    const nextRows = (this.data.rows || []).map((x) =>
+      x.id === id ? Object.assign({}, x, { claimYuan: raw }) : x,
+    );
+    this.setData({ rows: nextRows, error: "", errorRef: "" });
   },
   pickType(e) {
     const next = e.currentTarget.dataset.type;
@@ -351,6 +379,24 @@ Page({
         reason: trimmedReason,
       });
       this.setData({ reason: "" });
+    });
+  },
+  acceptCounter() {
+    return this.runAndReload(async () => {
+      await api.command("aftersales.confirmCounter", {
+        caseId: this.data.id,
+        accept: true,
+        note: "买家确认接受商家协商赔偿方案",
+      });
+    });
+  },
+  rejectCounter() {
+    return this.runAndReload(async () => {
+      await api.command("aftersales.confirmCounter", {
+        caseId: this.data.id,
+        accept: false,
+        note: "买家拒绝商家协商方案",
+      });
     });
   },
   withdraw() {
