@@ -3,6 +3,7 @@ import { ArrowUp, FileText, Handshake, ShoppingCart } from "lucide-react";
 import type { CategoryOption, LiveUser, ToastMessage } from "../../../types";
 import { CatalogGrid } from "../CatalogGrid";
 import {
+  SF_BTN_OUTLINE,
   SF_BTN_PRIMARY,
   SF_CONTAINER,
   SF_SPINNER,
@@ -14,6 +15,7 @@ import type {
   BuyerLiveStats,
   BuyerOrder,
   BuyerOrderBucket,
+  CartView,
   CatalogItem,
   CheckoutSelection,
 } from "../storefrontTypes";
@@ -65,10 +67,12 @@ export interface StorefrontMainViewProps {
   buyerStatsError?: string;
   onRetryBuyerStats?: () => void;
   buyerCenterRefreshKey: number;
+  cart?: CartView | null;
   cartItemCount: number;
   favoriteIds: Set<string>;
   footprintCount: number;
   onCloseProductDetail: () => void;
+  onRetryColdProduct?: () => void;
   onGoHome: () => void;
   onNavigateToMarket: () => void;
   onBackToCatalogFromShop: () => void;
@@ -124,10 +128,12 @@ export function StorefrontMainView({
   buyerStatsError = "",
   onRetryBuyerStats,
   buyerCenterRefreshKey,
+  cart,
   cartItemCount,
   favoriteIds,
   footprintCount,
   onCloseProductDetail,
+  onRetryColdProduct,
   onGoHome,
   onNavigateToMarket,
   onBackToCatalogFromShop,
@@ -169,6 +175,7 @@ export function StorefrontMainView({
                 initialAction={route.detailInitialAction}
                 categories={categories}
                 isLoggedIn={Boolean(user)}
+                cart={cart}
                 onClose={onCloseProductDetail}
                 onGoHome={onGoHome}
                 onSelectCategory={(code) => {
@@ -194,6 +201,39 @@ export function StorefrontMainView({
                 <p className="text-console text-ink-muted">
                   正在加载商品详情与实时库存…
                 </p>
+              </div>
+            </div>
+          ) : route.coldProductError ? (
+            <div className={`${SF_CONTAINER} py-8`}>
+              <div
+                className={`${SF_STATE_BOX} border-red-200`}
+                role="alert"
+                data-testid="product-load-error-state"
+              >
+                <h3 className="text-lg font-bold text-ink-storefront">
+                  商品详情加载失败
+                </h3>
+                <p className="text-console font-medium text-status-danger">
+                  {route.coldProductError}
+                </p>
+                <div className="mt-2 flex items-center gap-3">
+                  {onRetryColdProduct ? (
+                    <button
+                      type="button"
+                      className={SF_BTN_PRIMARY}
+                      onClick={onRetryColdProduct}
+                    >
+                      重新加载
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={SF_BTN_OUTLINE}
+                    onClick={onGoHome}
+                  >
+                    返回商城首页
+                  </button>
+                </div>
               </div>
             </div>
           ) : null

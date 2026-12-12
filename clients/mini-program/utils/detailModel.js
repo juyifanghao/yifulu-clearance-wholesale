@@ -8,6 +8,7 @@ const {
   specText,
   matchedTier,
   quantityHint,
+  resolveClearancePieceUnit,
 } = require("./catalog");
 const {
   isListingStatusUnavailable,
@@ -132,7 +133,11 @@ function computeQuantityState(rawQty, x) {
   const singleWaived = !isTakeAll && isSingleSkuMixedWaived(x);
   const cartMinQty = singleWaived ? stepQty : minQty;
   const available = Number(x.available || 0);
-  const unitText = x.unitText || x.unit || "件";
+  const unitText =
+    x.unitText ||
+    (x.scene === "CLEARANCE" && !isTakeAll
+      ? resolveClearancePieceUnit(x)
+      : x.unit || "件");
   const qtyText = isTakeAll ? "1" : String(rawQty);
   const qtyNum = Number(qtyText);
   const clearanceBlocked = Boolean(clearanceUnavailableToast(x));

@@ -11,7 +11,11 @@ import {
   StorefrontDialog,
 } from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
-import { formatYuan, snapQuantity } from "../storefrontFormat";
+import {
+  formatYuan,
+  resolveClearancePieceUnit,
+  snapQuantity,
+} from "../storefrontFormat";
 import type { BuyerInquirySubTab, CatalogDetail } from "../storefrontTypes";
 import { defaultVisitDate } from "./productDetailMatrix";
 
@@ -35,11 +39,18 @@ export function resolveInquiryPieceUnit(
   detail: Pick<CatalogDetail, "scene" | "assets" | "unit">,
   fallbackUnit: string,
 ): string {
-  const assetUnit = detail.assets?.[0]?.unit?.trim();
-  if (detail.scene === "CLEARANCE" && assetUnit) {
-    return assetUnit;
+  if (detail.scene === "CLEARANCE") {
+    return resolveClearancePieceUnit(
+      detail.assets,
+      detail.unit?.trim() || fallbackUnit,
+    );
   }
-  return assetUnit || detail.unit?.trim() || fallbackUnit.trim() || "件";
+  return (
+    detail.assets?.[0]?.unit?.trim() ||
+    detail.unit?.trim() ||
+    fallbackUnit.trim() ||
+    "件"
+  );
 }
 
 export function getLocalTodayIsoDate(now: Date = new Date()): string {

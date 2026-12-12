@@ -169,6 +169,34 @@ export function useStorefrontCatalogAndBuyerData({
     [],
   );
 
+  const ensureCartSnapshotForActor = useCallback(
+    async (actorId: string): Promise<CartView | null> => {
+      if (latestCartRef.current && latestCartRef.current.ownerId === actorId) {
+        return latestCartRef.current;
+      }
+      const cached = queryClient.getQueryData<CartView>(
+        queryKeys.buyer.resource(actorId, "cart"),
+      );
+      if (cached && cached.ownerId === actorId) {
+        latestCartRef.current = cached;
+        return cached;
+      }
+      try {
+        const fetched = await queryClient.fetchQuery({
+          queryKey: queryKeys.buyer.resource(actorId, "cart"),
+          queryFn: ({ signal }) => storefrontApi.loadCart(signal),
+        });
+        if (activeUserIdRef.current === actorId) {
+          latestCartRef.current = fetched;
+        }
+        return fetched;
+      } catch {
+        return latestCartRef.current;
+      }
+    },
+    [activeUserIdRef, queryClient],
+  );
+
   const handleAddBatchToCart = useCallback(
     async (
       entries: Array<{ listingId: string; quantity: number }>,
@@ -176,8 +204,10 @@ export function useStorefrontCatalogAndBuyerData({
     ) => {
       const actorId = activeUserIdRef.current ?? user?.id ?? null;
       if (!actorId) return;
+      const currentCart = await ensureCartSnapshotForActor(actorId);
+      if (activeUserIdRef.current !== actorId) return;
       const plan = planBatchCartAddMutations(
-        latestCartRef.current,
+        currentCart,
         entries,
         lookupCatalogRuleMeta,
       );
@@ -209,7 +239,14 @@ export function useStorefrontCatalogAndBuyerData({
         "success",
       );
     },
-    [activeUserIdRef, commitCartCache, lookupCatalogRuleMeta, onNotify, user?.id],
+    [
+      activeUserIdRef,
+      commitCartCache,
+      ensureCartSnapshotForActor,
+      lookupCatalogRuleMeta,
+      onNotify,
+      user?.id,
+    ],
   );
 
   const handleQuickAddToCart = useCallback(
@@ -227,8 +264,10 @@ export function useStorefrontCatalogAndBuyerData({
         return;
       }
       const runAdd = async (actorId: string) => {
+        const currentCart = await ensureCartSnapshotForActor(actorId);
+        if (activeUserIdRef.current !== actorId) return;
         const plan = planQuickAddToCart(
-          latestCartRef.current,
+          currentCart,
           item,
           sellability,
         );
@@ -266,6 +305,7 @@ export function useStorefrontCatalogAndBuyerData({
     [
       activeUserIdRef,
       commitCartCache,
+      ensureCartSnapshotForActor,
       handleListingUnavailable,
       onNotify,
       requireLogin,
@@ -277,8 +317,10 @@ export function useStorefrontCatalogAndBuyerData({
     async (entries: Array<{ listingId: string; quantity: number }>) => {
       const actorId = activeUserIdRef.current ?? user?.id ?? null;
       if (!actorId) return;
+      const currentCart = await ensureCartSnapshotForActor(actorId);
+      if (activeUserIdRef.current !== actorId) return;
       const plan = planBatchCartAddMutations(
-        latestCartRef.current,
+        currentCart,
         entries,
         lookupCatalogRuleMeta,
       );
@@ -303,6 +345,7 @@ export function useStorefrontCatalogAndBuyerData({
     [
       activeUserIdRef,
       commitCartCache,
+      ensureCartSnapshotForActor,
       lookupCatalogRuleMeta,
       onNotify,
       onOpenCartDrawer,

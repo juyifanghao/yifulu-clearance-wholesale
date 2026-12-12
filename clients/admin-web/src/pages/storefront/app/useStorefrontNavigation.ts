@@ -5,11 +5,15 @@ import {
   useRef,
   type MutableRefObject,
 } from "react";
+import {
+  isListingUnavailableError,
+  resolveListingUnavailableMessage,
+} from "../../../domain/listingAvailability";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import { queryKeys } from "../../../queries/queryKeys";
 import { seedListingSnapshotsInCache } from "../../../queries/storefrontQueries";
 import type { LiveUser, ToastMessage } from "../../../types";
-import { storefrontApi } from "../storefrontApi";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
   buildBuyerHash,
   pushStorefrontHash,
@@ -60,6 +64,11 @@ export function useStorefrontNavigation({
   const savedShopScrollYRef = useRef(0);
   const productOpenSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const onNotifyRef = useRef(onNotify);
+
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -84,6 +93,7 @@ export function useStorefrontNavigation({
       dispatchRoute({ type: "COLD_PRODUCT_LOADED", item: cachedHit });
       return;
     }
+    if (route.coldProductError) return;
     let cancelled = false;
     const targetId = route.coldProductId;
     dispatchRoute({ type: "COLD_PRODUCT_START" });
@@ -97,22 +107,40 @@ export function useStorefrontNavigation({
           seedListingSnapshotsInCache(queryClient, [loaded]);
           return loaded;
         },
+        staleTime: 0,
       })
       .then((loaded) => {
         if (!cancelled) {
           dispatchRoute({ type: "COLD_PRODUCT_LOADED", item: loaded });
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
-        onNotify("该商品已下架或不存在", "warning");
-        dispatchRoute({ type: "COLD_PRODUCT_FAILED" });
-        replaceStorefrontHash("#market");
+        if (isListingUnavailableError(err)) {
+          onNotifyRef.current(resolveListingUnavailableMessage(err), "warning");
+          dispatchRoute({ type: "COLD_PRODUCT_FAILED" });
+          replaceStorefrontHash("#market");
+          return;
+        }
+        const msg = translateStorefrontError(err, "商品详情加载失败，请重试");
+        onNotifyRef.current(msg, "warning");
+        dispatchRoute({ type: "COLD_PRODUCT_ERROR", error: msg });
       });
     return () => {
       cancelled = true;
     };
-  }, [allItems, onNotify, queryClient, route.coldProductId, route.detailItem]);
+  }, [
+    allItems,
+    queryClient,
+    route.coldProductError,
+    route.coldProductId,
+    route.coldProductRetrySeq,
+    route.detailItem,
+  ]);
+
+  const retryColdProduct = useCallback(() => {
+    dispatchRoute({ type: "COLD_PRODUCT_RETRY" });
+  }, []);
 
   const navigateToMarketHome = useCallback(() => {
     suppressMountResetRef.current = false;
@@ -252,9 +280,12 @@ export function useStorefrontNavigation({
         if (mountedRef.current && productOpenSeqRef.current === seq) {
           openProductDetailPage(loaded);
         }
-      } catch {
+      } catch (err) {
         if (mountedRef.current && productOpenSeqRef.current === seq) {
-          onNotify("该商品已下架或不存在", "warning");
+          const msg = isListingUnavailableError(err)
+            ? resolveListingUnavailableMessage(err)
+            : translateStorefrontError(err, "商品详情加载失败，请重试");
+          onNotify(msg, "warning");
         }
       }
     },
@@ -293,5 +324,6 @@ export function useStorefrontNavigation({
     openOrderInBuyerCenter,
     redirectGuestToMarket,
     openBuyerTabDirectly,
+    retryColdProduct,
   };
 }

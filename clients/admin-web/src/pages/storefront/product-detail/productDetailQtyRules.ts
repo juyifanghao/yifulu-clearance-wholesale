@@ -77,17 +77,35 @@ export function skuLabelOf(sku: SiblingSkuItem): string {
   return specStr || sku.title || sku.skuCode;
 }
 
-export function resolveSkuEffectiveMinQty(
-  sku: Pick<CatalogItem, "minOrderQty" | "purchaseStep" | "mixedGroupId">,
+export function isSkuMixedWaivedForCart(
+  sku: Pick<CatalogItem, "mixedGroupId"> & Partial<Pick<CatalogItem, "unit">>,
   mixedPolicy?: MixedPolicyView,
-): number {
+): boolean {
+  if (!mixedPolicy?.enabled || !mixedPolicy.waiveSkuMinimum) return false;
   const inPolicy =
-    !mixedPolicy?.id ||
+    !mixedPolicy.id ||
     sku.mixedGroupId === undefined ||
     sku.mixedGroupId === mixedPolicy.id;
-  const waiveMinimum = Boolean(
-    mixedPolicy?.enabled && mixedPolicy.waiveSkuMinimum && inPolicy,
-  );
+  if (!inPolicy) return false;
+  const expectedUnit = mixedPolicy.quantityUnit?.trim() ?? "";
+  const skuUnit = sku.unit?.trim() ?? "";
+  if (
+    mixedPolicy.thresholdType === "QUANTITY" &&
+    expectedUnit.length > 0 &&
+    skuUnit.length > 0 &&
+    expectedUnit !== skuUnit
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function resolveSkuEffectiveMinQty(
+  sku: Pick<CatalogItem, "minOrderQty" | "purchaseStep" | "mixedGroupId"> &
+    Partial<Pick<CatalogItem, "unit">>,
+  mixedPolicy?: MixedPolicyView,
+): number {
+  const waiveMinimum = isSkuMixedWaivedForCart(sku, mixedPolicy);
   return waiveMinimum
     ? Math.max(1, sku.purchaseStep || 1)
     : Math.max(1, sku.minOrderQty || 1);
@@ -357,8 +375,8 @@ export function snapSingleSkuQty(
     return snapQuantity(rawQty || buyNowMinQty, buyNowMinQty, stepQty, available);
   }
   const effectiveRaw = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : cartMinQty;
-  if (effectiveRaw >= buyNowMinQty) {
+  if (effectiveRaw >= buyNowMinQty && available >= buyNowMinQty) {
     return snapQuantity(effectiveRaw, buyNowMinQty, stepQty, available);
   }
-  return snapQuantity(effectiveRaw, cartMinQty, stepQty, available);
+  return snapQuantity(effectiveRaw, cartMinQty, stepQty, available, true);
 }

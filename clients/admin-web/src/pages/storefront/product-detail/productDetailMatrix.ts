@@ -74,6 +74,7 @@ export {
   defaultVisitDate,
   evaluateSingleSkuQty,
   initialSkuDraftsForItem,
+  isSkuMixedWaivedForCart,
   isWholesaleSkuPurchasable,
   resolveClearanceUnavailableMessage,
   resolveSkuEffectiveMinQty,
@@ -264,9 +265,8 @@ export function computeSteppedMatrixQty(
   const min = waiveMin ? step : Math.max(1, sku.minOrderQty || 1);
   const current = Math.max(0, Math.floor(Number(currentDraft ?? "0") || 0));
   if (delta > 0) {
-    return current === 0
-      ? Math.min(sku.available, min)
-      : Math.min(sku.available, current + step);
+    const target = current === 0 ? min : current + step;
+    return snapQuantity(target, min, step, sku.available, waiveMin);
   }
   return current - step < min ? 0 : current - step;
 }
@@ -287,7 +287,7 @@ export function computeSnappedMatrixQty(
   }
   const step = Math.max(1, sku.purchaseStep || 1);
   const min = waiveMin ? step : Math.max(1, sku.minOrderQty || 1);
-  return snapQuantity(raw, min, step, sku.available);
+  return snapQuantity(raw, min, step, sku.available, waiveMin);
 }
 
 export function resolveBuyNowSelections({

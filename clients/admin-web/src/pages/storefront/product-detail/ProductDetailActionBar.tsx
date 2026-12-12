@@ -23,6 +23,8 @@ interface ProductDetailActionBarProps {
   estTotalCents: number;
   matrixSummary: ProductDetailMatrixSummary;
   inlineError: string;
+  loadError?: string;
+  onRetryLoadDetail?: () => void;
   qtyValidationMsg: string;
   waiveCartHint?: string;
   canBuyNowSingle?: boolean;
@@ -43,6 +45,8 @@ export function ProductDetailActionBar({
   estTotalCents,
   matrixSummary,
   inlineError,
+  loadError,
+  onRetryLoadDetail,
   qtyValidationMsg,
   waiveCartHint,
   canBuyNowSingle,
@@ -165,8 +169,20 @@ export function ProductDetailActionBar({
       </div>
 
       {alertMessage ? (
-        <div className={SF_ALERT_ERROR} role="alert">
-          {alertMessage}
+        <div
+          className={`${SF_ALERT_ERROR} flex flex-wrap items-center justify-between gap-2`}
+          role="alert"
+        >
+          <span>{alertMessage}</span>
+          {loadError && onRetryLoadDetail ? (
+            <button
+              type="button"
+              className="shrink-0 rounded-md border border-status-danger/40 bg-surface px-2.5 py-1 text-caption font-semibold text-status-danger hover:bg-red-50"
+              onClick={onRetryLoadDetail}
+            >
+              重新加载
+            </button>
+          ) : null}
         </div>
       ) : waiveCartHint ? (
         <div className={SF_ALERT_NOTICE} role="status">

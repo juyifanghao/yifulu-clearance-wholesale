@@ -7,7 +7,11 @@ import {
   snapQuantity,
 } from "../storefrontFormat";
 import type { CatalogDetail, SiblingSkuItem } from "../storefrontTypes";
-import { isWholesaleSkuPurchasable, skuLabelOf } from "./productDetailMatrix";
+import {
+  isSkuMixedWaivedForCart,
+  isWholesaleSkuPurchasable,
+  skuLabelOf,
+} from "./productDetailMatrix";
 
 interface ProductSkuMatrixPanelProps {
   activeId: string;
@@ -156,6 +160,10 @@ export function ProductSkuMatrixPanel({
                                   sku.minOrderQty || 1,
                                   sku.purchaseStep || 1,
                                   sku.available,
+                                  isSkuMixedWaivedForCart(
+                                    sku,
+                                    detail.mixedPolicy,
+                                  ),
                                 );
                                 onChangeSkuDraft(
                                   sku.listingId,
