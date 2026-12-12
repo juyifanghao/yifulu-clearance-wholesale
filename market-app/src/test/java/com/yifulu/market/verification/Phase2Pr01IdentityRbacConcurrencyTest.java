@@ -244,7 +244,8 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             assertBizError("SUPPLIER_DISABLED",
                     () -> f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(dropQuote)));
 
-            // 3. Authoritative Storefront pickupAddress cannot be overridden by client address across preview and place
+            // 3. Initial empty Storefront pickupAddress -> saveStorefront invalidates stale expectedPreviewId, and
+            // non-empty Storefront pickupAddress cannot be overridden by client address across preview and place
             var pickupOffer = f.listings.wholesale(SELLER, f.key(),
                     new WholesaleCreate(f.merchant.id(), "spu-pk", "sku-pk", "Pickup Goods", "GENERAL", "box", 1, 1,
                             List.of(new WholesaleOffer.Tier(1, 600)), "",
@@ -257,13 +258,17 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             f.merchantCases.saveStorefront(SELLER, f.key(),
                     new StorefrontSaveRequestDTO(f.merchant.id(), "Official Shop", "", "intro", "400-800",
                             "杭州市萧山区官方仓库1号自提门"));
-            var resolvedOrder = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(preStorefrontQuote));
-            assertEquals("杭州市萧山区官方仓库1号自提门", resolvedOrder.delivery().address());
+            assertBizError("CHECKOUT_CHANGED_REPREVIEW",
+                    () -> f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(preStorefrontQuote)));
 
             var forgedDelivery = new Delivery(DeliveryMethod.PICKUP, "Buyer Zhang", "13912345678", "买家伪造任意地址");
             var pkQuote = f.checkout.preview(BUYER, f.key(),
                     new Preview(List.of(new Selection(pickupOffer.id(), 1, "")), forgedDelivery));
             assertEquals("杭州市萧山区官方仓库1号自提门", pkQuote.delivery().address());
+            var resolvedOrder = f.checkout.place(BUYER, f.key(),
+                    new PlaceOrder(List.of(new Selection(pickupOffer.id(), 1, "")), forgedDelivery, null, false,
+                            pkQuote.totalCents(), pkQuote.id()));
+            assertEquals("杭州市萧山区官方仓库1号自提门", resolvedOrder.delivery().address());
 
             // Merchant adds an active PickupPoint before buyer places order -> old no-point quote must be rejected
             f.merchantCases.createPickupPoint(SELLER, f.key(),

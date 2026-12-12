@@ -184,7 +184,7 @@ public final class MarketTestWorld implements AutoCloseable {
         cart = new CartCases(s);
         quotations = new QuotationCases(s);
         appointments = new AppointmentCases(s);
-        checkout = new CheckoutCases(s, TransactionalCheckoutStockRepository::new);
+        checkout = new CheckoutCases(s, wechatPay, TransactionalCheckoutStockRepository::new);
         pay = new PaymentCases(s, wechatPay, TransactionalPaymentReservationRepository::new);
         suppliers = new SupplierCases(s);
         fulfill = new FulfillmentCases(s, TransactionalShipmentRecordingRepository::new);

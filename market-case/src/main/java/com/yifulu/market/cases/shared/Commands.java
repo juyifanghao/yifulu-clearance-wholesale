@@ -104,25 +104,30 @@ public final class Commands {
         }
     }
     public record PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart,
-            long expectedTotalCents) {
+            long expectedTotalCents, String expectedPreviewId) {
+        public PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart,
+                long expectedTotalCents) {
+            this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, null);
+        }
         public PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId,
                 long expectedTotalCents) {
-            this(selections, delivery, pickupPointId, false, expectedTotalCents);
+            this(selections, delivery, pickupPointId, false, expectedTotalCents, null);
         }
         public PlaceOrder(List<Selection> selections, Delivery delivery, long expectedTotalCents) {
-            this(selections, delivery, null, false, expectedTotalCents);
+            this(selections, delivery, null, false, expectedTotalCents, null);
         }
         public static PlaceOrder fromPreview(Preview preview,
                 com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote quote) {
             return new PlaceOrder(preview.selections(), preview.delivery(), preview.pickupPointId(), preview.fromCart(),
-                    quote.totalCents());
+                    quote.totalCents(), quote.id());
         }
         public static PlaceOrder fromQuote(com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote quote) {
             List<Selection> quoteSelections = quote.lines().stream()
                     .map(line -> new Selection(line.listingId(), line.quantity(), line.quotationId()))
                     .toList();
             String pointId = quote.delivery().pickupPointId().isBlank() ? null : quote.delivery().pickupPointId();
-            return new PlaceOrder(quoteSelections, quote.delivery(), pointId, quote.fromCart(), quote.totalCents());
+            return new PlaceOrder(quoteSelections, quote.delivery(), pointId, quote.fromCart(), quote.totalCents(),
+                    quote.id());
         }
     }
     /** 批次组成和销售模式不可在修订命令中变更。 */

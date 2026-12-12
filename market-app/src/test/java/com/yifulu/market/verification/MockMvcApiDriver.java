@@ -131,7 +131,8 @@ public final class MockMvcApiDriver {
         var quotations = new QuotationCases(kernel, authorization, journal, runtime);
         var appointments = new AppointmentCases(kernel, authorization, journal, runtime);
         var checkout = new CheckoutCases(
-                kernel, authorization, journal, runtime, TransactionalCheckoutStockRepository::new);
+                kernel, authorization, journal, runtime, rt.wechatPayPort(),
+                TransactionalCheckoutStockRepository::new);
         var payments = new PaymentCases(
                 kernel, authorization, journal, runtime, rt.wechatPayPort(),
                 TransactionalPaymentReservationRepository::new);

@@ -27,6 +27,8 @@ import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -72,10 +74,27 @@ public class CheckoutCases {
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
+    private final WechatPayPort wechatPayPort;
     private final Function<Repository, CheckoutStockRepository> stockRepository;
 
     public CheckoutCases(CaseSupport caseSupport, Function<Repository, CheckoutStockRepository> stockRepository) {
-        this(caseSupport, caseSupport, caseSupport, caseSupport, stockRepository);
+        this(caseSupport, null, stockRepository);
+    }
+
+    public CheckoutCases(
+            CaseSupport caseSupport,
+            WechatPayPort wechatPayPort,
+            Function<Repository, CheckoutStockRepository> stockRepository) {
+        this(caseSupport, caseSupport, caseSupport, caseSupport, wechatPayPort, stockRepository);
+    }
+
+    public CheckoutCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            Function<Repository, CheckoutStockRepository> stockRepository) {
+        this(commandKernel, authorization, eventJournal, runtime, null, stockRepository);
     }
 
     @Autowired
@@ -84,11 +103,13 @@ public class CheckoutCases {
             ActorAuthorization authorization,
             EventJournal eventJournal,
             CaseRuntime runtime,
+            WechatPayPort wechatPayPort,
             Function<Repository, CheckoutStockRepository> stockRepository) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.wechatPayPort = wechatPayPort;
         this.stockRepository = stockRepository;
     }
 
@@ -272,8 +293,22 @@ public class CheckoutCases {
                     long freightCents = draft.freight().totalCents(resolvedDelivery.method());
                     long actualTotalCents = Checks.addAmount(goodsTotalCents, freightCents);
 
-                    // 4. 实时总价与买家确认的 expectedTotalCents 精确比价；若变动则整体回滚，零库存扣减零建单
+                    // 4. 实时总价与买家确认的 expectedTotalCents 精确比价，并核验试算内容与逐行版本摘要；若变动则整体回滚，零库存扣减零建单
                     require(actualTotalCents == command.expectedTotalCents(), TradeErrorCode.PRICE_CHANGED);
+                    String actualPreviewId = deterministicPreviewId(
+                            buyer.userId(),
+                            scope.merchant().id(),
+                            scope.scene().name(),
+                            sortedSelections,
+                            resolvedDelivery,
+                            fromCart,
+                            goodsTotalCents,
+                            freightCents,
+                            draft.versions());
+                    if (command.expectedPreviewId() != null && !command.expectedPreviewId().isBlank()) {
+                        require(actualPreviewId.equals(command.expectedPreviewId().strip()),
+                                TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
+                    }
 
                     // 5. 按 stockId 升序汇总数量并原子预占库存（支持共享 stockId 多商品同单）
                     var requestedByStockId = new TreeMap<String, Long>();
@@ -458,7 +493,22 @@ public class CheckoutCases {
         require(merchant.stateEnum() == MerchantState.ACTIVE, MerchantErrorCode.MERCHANT_NOT_ACTIVE);
         validation.requireSellerTypeAllowed(merchant.sellerType());
         Checks.text(merchant.payeeRef(), "PAYEE_REF", 120);
+        requireMerchantPayableChannelAvailable(merchant);
         return new CheckoutScope(products, merchant, scene);
+    }
+
+    private void requireMerchantPayableChannelAvailable(Merchant merchant) {
+        boolean testAvailable = !runtime.settings().liveMode() && runtime.settings().testPaymentEnabled();
+        boolean bankAvailable = runtime.settings().bankTransferEnabled() && merchant.selfOperated();
+        boolean wechatAvailable = wechatPayPort != null
+                && wechatPayPort.enabled()
+                && wechatPayPort.configured(merchant.id(), merchant.payeeRef());
+        if (!testAvailable && !bankAvailable && !wechatAvailable) {
+            if (wechatPayPort != null && wechatPayPort.enabled()) {
+                throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+            }
+            throw new BusinessException(PaymentErrorCode.PAYMENT_CHANNEL_NOT_ENABLED);
+        }
     }
 
     private static MarketScene sceneOf(Aggregate product) {

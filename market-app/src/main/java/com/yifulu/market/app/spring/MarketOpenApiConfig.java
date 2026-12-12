@@ -449,8 +449,9 @@ public class MarketOpenApiConfig {
             case "FinanceOrderLineResponseDTO" -> "supplierCostCents".equals(field);
             case "HealthResponseDTO" -> "bankPayee".equals(field);
             case "CartBatchChangeRequestDTO" -> "expectedVersion".equals(field);
-            case "PreviewRequestDTO", "PlaceOrderRequestDTO" ->
-                "pickupPointId".equals(field) || "fromCart".equals(field);
+            case "PreviewRequestDTO" -> "pickupPointId".equals(field) || "fromCart".equals(field);
+            case "PlaceOrderRequestDTO" ->
+                "pickupPointId".equals(field) || "fromCart".equals(field) || "expectedPreviewId".equals(field);
             case "ShipRequestDTO" -> Set.of("pickupLocation", "carrierCode").contains(field);
             case "ClearanceCreateRequestDTO",
                     "ClearanceReviseRequestDTO",

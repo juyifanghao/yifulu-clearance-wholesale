@@ -39,6 +39,7 @@ interface PendingTxState {
 function buildPlaceOrderPayload(
   activeQuote: CheckoutQuoteView,
   isFromCart: boolean,
+  expectedPreviewId: string = activeQuote.id,
 ): CommandPayloads["order.place"] {
   const deliveryMethod =
     activeQuote.delivery.method === "PICKUP" ? "PICKUP" : "SHIP";
@@ -61,6 +62,7 @@ function buildPlaceOrderPayload(
     pickupPointId: activeQuote.delivery.pickupPointId || null,
     fromCart: isFromCart,
     expectedTotalCents: activeQuote.totalCents,
+    expectedPreviewId,
   };
 }
 
@@ -286,6 +288,7 @@ export function useCheckoutOrderSubmission({
     const replayPayload = buildPlaceOrderPayload(
       quote,
       Boolean(activeHandle.fromCart),
+      activeHandle.quoteId || quote.id,
     );
     submittingRef.current = true;
     setSubmitting(true);
