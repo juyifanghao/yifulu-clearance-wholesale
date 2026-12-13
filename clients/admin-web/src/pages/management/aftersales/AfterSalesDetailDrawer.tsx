@@ -1,9 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Alert, Button, Card, Descriptions, Drawer, Timeline } from "antd";
+import { Alert, Button, Card, Descriptions, Drawer, Tag, Timeline } from "antd";
 import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
 import { CopyId } from "../../../components/primitives";
-import { AFTERSALES_RAW_LABEL } from "../../../constants/domainLabels";
+import {
+  AFTERSALES_RAW_LABEL,
+  AFTERSALES_RESOLUTION_MODE_LABEL,
+} from "../../../constants/domainLabels";
+import {
+  centsToYuanInput,
+  formatMoneyFromCents,
+  parseYuanToCents,
+} from "../../../domain/money";
 import { hasAnyPermission, type AccessContext } from "../../../domain/accessControl";
 import {
   formatAfterSalesTimelineNote,
@@ -54,6 +62,9 @@ export function AfterSalesDetailDrawer({
     "ACCEPT_RETURN" | "REQUIRE_RESHIP"
   >("ACCEPT_RETURN");
   const [decisionReason, setDecisionReason] = useState("");
+  const [arbitratedAmountsYuan, setArbitratedAmountsYuan] = useState<
+    Record<string, string>
+  >({});
   const [caseError, setCaseError] = useState("");
 
   const activeCaseId = activeCase?.id ?? null;
@@ -63,7 +74,19 @@ export function AfterSalesDetailDrawer({
     setDecisionApprove(true);
     setDecisionReason("");
     setReturnDisposition("ACCEPT_RETURN");
-  }, [activeCaseId, isOpen]);
+    const initAmounts: Record<string, string> = {};
+    for (const [lineId, cents] of Object.entries(activeCase?.lineCents ?? {})) {
+      initAmounts[lineId] = cents > 0 ? centsToYuanInput(cents) : "";
+    }
+    setArbitratedAmountsYuan(initAmounts);
+  }, [activeCaseId, isOpen, activeCase?.lineCents]);
+
+  const isAmountBased =
+    activeCase?.resolutionMode === "NEGOTIATED_COMPENSATION" ||
+    activeCase?.resolutionMode === "PARTIAL_ASSET_RETURN";
+  const counterTotalCents = Object.values(
+    activeCase?.counterLineAmountsCents ?? {},
+  ).reduce((sum, val) => sum + Number(val ?? 0), 0);
 
   const decidingReturnedGoods =
     activeCase?.type === "RETURN_REFUND" &&
@@ -119,6 +142,29 @@ export function AfterSalesDetailDrawer({
       setCaseError("平台裁决意见最多 1000 个字符，请精简后再提交");
       return;
     }
+    let approvedOrCounterLineAmountsCents: Record<string, number> | undefined;
+    if (
+      decisionApprove &&
+      isAmountBased &&
+      activeCase.lineCents &&
+      Object.keys(activeCase.lineCents).length > 0
+    ) {
+      const parsed: Record<string, number> = {};
+      for (const [lineId, maxCents] of Object.entries(activeCase.lineCents)) {
+        const raw = (arbitratedAmountsYuan[lineId] ?? "").trim();
+        if (!raw || !/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+          setCaseError("请为每行填写有效的仲裁核定金额（最多两位小数）");
+          return;
+        }
+        const cents = parseYuanToCents(raw);
+        if (cents === null || cents <= 0 || cents > maxCents) {
+          setCaseError("平台核定金额须大于 0 且不超过原申请冻结金额");
+          return;
+        }
+        parsed[lineId] = cents;
+      }
+      approvedOrCounterLineAmountsCents = parsed;
+    }
     setCaseError("");
     reviewMutation.submit({
       activeCase,
@@ -127,6 +173,7 @@ export function AfterSalesDetailDrawer({
         decisionApprove && decidingReturnedGoods
           ? returnDisposition
           : undefined,
+      approvedOrCounterLineAmountsCents,
       reason: trimmedReason,
     });
   };
@@ -168,9 +215,18 @@ export function AfterSalesDetailDrawer({
     >
       {activeCase && (
         <div className="space-y-4">
-          <div className="text-dense text-ink-muted">
-            {activeCase.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} ·
-            买家：{activeCase.buyer}
+          <div className="flex flex-wrap items-center gap-2 text-dense text-ink-muted">
+            <span>
+              {activeCase.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} ·
+              买家：{activeCase.buyer}
+            </span>
+            {isAmountBased && (
+              <Tag color="gold" className="m-0">
+                {AFTERSALES_RESOLUTION_MODE_LABEL[
+                  activeCase.resolutionMode ?? ""
+                ] ?? activeCase.resolutionMode}
+              </Tag>
+            )}
           </div>
 
           <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
@@ -188,6 +244,23 @@ export function AfterSalesDetailDrawer({
                 {activeCase.amount != null ? money(activeCase.amount) : "—"}
               </strong>
             </Descriptions.Item>
+            {counterTotalCents > 0 && (
+              <Descriptions.Item label="商家协商还价" span={2}>
+                <strong className="text-brand-merchant">
+                  {formatMoneyFromCents(counterTotalCents)}
+                </strong>
+              </Descriptions.Item>
+            )}
+            {activeCase.assetClaims && activeCase.assetClaims.length > 0 && (
+              <Descriptions.Item label="受损子资产明细" span={2}>
+                {activeCase.assetClaims
+                  .map(
+                    (claim) =>
+                      `${claim.assetRef} × ${claim.damagedQty}（${formatMoneyFromCents(claim.agreedAmountCents)}）`,
+                  )
+                  .join("、")}
+              </Descriptions.Item>
+            )}
             <Descriptions.Item label="买家诉求原因">
               {activeCase.reason}
             </Descriptions.Item>
@@ -227,6 +300,9 @@ export function AfterSalesDetailDrawer({
               canDecide={canDecide}
               caseBusy={caseBusy}
               decidingReturnedGoods={decidingReturnedGoods}
+              isAmountBased={isAmountBased}
+              requestedLineCents={activeCase.lineCents}
+              arbitratedAmountsYuan={arbitratedAmountsYuan}
               decisionApprove={decisionApprove}
               returnDisposition={returnDisposition}
               decisionReason={decisionReason}
@@ -236,6 +312,13 @@ export function AfterSalesDetailDrawer({
                 if (caseError) setCaseError("");
               }}
               onReturnDispositionChange={setReturnDisposition}
+              onArbitratedLineAmountYuanChange={(lineId, value) => {
+                setArbitratedAmountsYuan((prev) => ({
+                  ...prev,
+                  [lineId]: value,
+                }));
+                if (caseError) setCaseError("");
+              }}
               onReasonChange={(next) => {
                 setDecisionReason(next);
                 if (caseError) setCaseError("");

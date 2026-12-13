@@ -7,6 +7,7 @@
     <view class="order-head">
       <view class="row-inline">
         <text class="tag tag-orange">{{item.typeText || '售后服务'}}</text>
+        <text wx:if="{{item.isCompensationMode}}" class="tag tag-gray">{{item.resolutionModeText}}</text>
         <text class="ref-no">服务单 {{item.shortNo}}</text>
         <text class="copy-pill" bindtap="copyCaseNo">复制</text>
       </view>
@@ -21,6 +22,16 @@
       <view class="v">
         <text class="price" style="font-size:32rpx">¥{{item.amountText}}</text>
         <text wx:if="{{item.freightText}}" class="muted" style="margin-left:10rpx">（含运费 ¥{{item.freightText}}）</text>
+      </view>
+    </view>
+    <view wx:if="{{item.counterAmountText}}" class="kv">
+      <text class="k">协商还价</text>
+      <text class="v price" style="font-size:30rpx">¥{{item.counterAmountText}}</text>
+    </view>
+    <view wx:if="{{item.assetClaimsView.length}}" class="kv">
+      <text class="k">受损明细</text>
+      <view class="v">
+        <view wx:for="{{item.assetClaimsView}}" wx:for-item="claim" wx:key="assetRef">{{claim.assetRef}} × {{claim.damagedQty}}（¥{{claim.amountText}}）</view>
       </view>
     </view>
     <view class="kv">
@@ -44,6 +55,14 @@
         </view>
       </view>
     </view>
+
+    <block wx:if="{{item.state === 'COUNTER_OFFERED'}}">
+      <view class="label">商家提出协商赔偿金额 ¥{{item.counterAmountText}}，请确认</view>
+      <view class="row" style="margin-top:8rpx">
+        <button class="primary" bindtap="acceptCounter" loading="{{busy}}" disabled="{{busy}}">接受协商金额</button>
+        <button class="secondary" bindtap="rejectCounter" disabled="{{busy}}">拒绝并可申诉</button>
+      </view>
+    </block>
 
     <block wx:if="{{item.state === 'REJECTED'}}">
       <view class="label">申请平台介入</view>
@@ -90,39 +109,60 @@
       <text wx:if="{{order && order.shortNo}}" class="muted">订单 {{order.shortNo}}</text>
     </view>
 
-    <view class="label" style="margin-top:4rpx">服务类型</view>
-    <view class="row-inline" style="margin-bottom:8rpx">
-      <view class="chip {{type === 'REFUND_ONLY' ? 'active' : ''}}" data-type="REFUND_ONLY" bindtap="pickType">仅退款</view>
-      <view class="chip {{type === 'RETURN_REFUND' ? 'active' : ''}} {{!canReturnRefund ? 'disabled' : ''}}" data-type="RETURN_REFUND" bindtap="pickType">退货退款</view>
+    <view wx:if="{{canNegotiatedCompensation}}" class="label" style="margin-top:4rpx">赔付方式</view>
+    <view wx:if="{{canNegotiatedCompensation}}" class="row-inline" style="margin-bottom:8rpx">
+      <view class="chip {{resolutionMode === 'QUANTITY_REFUND' ? 'active' : ''}}" data-mode="QUANTITY_REFUND" bindtap="pickResolutionMode">按数量退</view>
+      <view class="chip {{resolutionMode === 'NEGOTIATED_COMPENSATION' ? 'active' : ''}}" data-mode="NEGOTIATED_COMPENSATION" bindtap="pickResolutionMode">协商定额折价（不退货）</view>
     </view>
-    <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">未收货仅支持仅退款</view>
 
-    <view class="label">售后商品</view>
-      <picker wx:if="{{type === 'REFUND_ONLY' && hasShippedAny}}" range="{{refundTargets}}" range-key="label" value="{{refundTargetIndex}}" bindchange="pickRefundTarget">
-        <view>退款对应的货物：{{refundTargets[refundTargetIndex].label}} ▾</view>
-      </picker>
-    <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
-      <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill" data-order-id="{{order.id}}" data-line-id="{{item.id}}" data-evidence-id="{{item.evidenceId}}" binderror="onThumbError"/>
-      <view class="checkout-line-body">
-        <view class="goods-title">{{item.title}}</view>
-        <view class="row-between" style="margin-top:10rpx">
-          <text class="muted">{{item.capText || ('最多可退 ' + item.currentMax + ' 件')}}</text>
-          <view class="stepper">
-            <view class="step-btn {{item.canMinus ? '' : 'off'}}" data-id="{{item.id}}" data-delta="-1" bindtap="stepRowQty">-</view>
-            <input type="number" data-id="{{item.id}}" value="{{item.quantity}}" bindinput="qty"/>
-            <view class="step-btn {{item.canPlus ? '' : 'off'}}" data-id="{{item.id}}" data-delta="1" bindtap="stepRowQty">+</view>
+    <block wx:if="{{resolutionMode === 'NEGOTIATED_COMPENSATION'}}">
+      <view class="label">填写协商折价索赔金额（元，保留商品不退货）</view>
+      <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
+        <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill" data-order-id="{{order.id}}" data-line-id="{{item.id}}" data-evidence-id="{{item.evidenceId}}" binderror="onThumbError"/>
+        <view class="checkout-line-body">
+          <view class="goods-title">{{item.title}}</view>
+          <view class="row-between" style="margin-top:10rpx">
+            <text class="muted">可赔上限 ¥{{item.remainingMoneyText}}</text>
+            <input type="digit" data-id="{{item.id}}" value="{{item.claimYuan}}" disabled="{{!item.canCompensate}}" bindinput="claimAmount" placeholder="金额（元）" style="width:180rpx;text-align:right"/>
           </view>
         </view>
       </view>
-    </view>
-
-    <view wx:if="{{canRefundFreight}}" class="row-between" style="padding:14rpx 0">
-      <view>
-        <view style="font-weight:600">同时退运费（¥{{order.freightText}}）</view>
-        <view class="muted">未发货全退可退运费</view>
+    </block>
+    <block wx:else="">
+      <view class="label" style="margin-top:4rpx">服务类型</view>
+      <view class="row-inline" style="margin-bottom:8rpx">
+        <view class="chip {{type === 'REFUND_ONLY' ? 'active' : ''}}" data-type="REFUND_ONLY" bindtap="pickType">仅退款</view>
+        <view class="chip {{type === 'RETURN_REFUND' ? 'active' : ''}} {{!canReturnRefund ? 'disabled' : ''}}" data-type="RETURN_REFUND" bindtap="pickType">退货退款</view>
       </view>
-      <switch color="#FF5000" checked="{{includeFreight}}" bindchange="freight"/>
-    </view>
+      <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">未收货仅支持仅退款</view>
+
+      <view class="label">售后商品</view>
+      <picker wx:if="{{type === 'REFUND_ONLY' && hasShippedAny}}" range="{{refundTargets}}" range-key="label" value="{{refundTargetIndex}}" bindchange="pickRefundTarget">
+        <view>退款对应的货物：{{refundTargets[refundTargetIndex].label}} ▾</view>
+      </picker>
+      <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
+        <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill" data-order-id="{{order.id}}" data-line-id="{{item.id}}" data-evidence-id="{{item.evidenceId}}" binderror="onThumbError"/>
+        <view class="checkout-line-body">
+          <view class="goods-title">{{item.title}}</view>
+          <view class="row-between" style="margin-top:10rpx">
+            <text class="muted">{{item.capText || ('最多可退 ' + item.currentMax + ' 件')}}</text>
+            <view class="stepper">
+              <view class="step-btn {{item.canMinus ? '' : 'off'}}" data-id="{{item.id}}" data-delta="-1" bindtap="stepRowQty">-</view>
+              <input type="number" data-id="{{item.id}}" value="{{item.quantity}}" bindinput="qty"/>
+              <view class="step-btn {{item.canPlus ? '' : 'off'}}" data-id="{{item.id}}" data-delta="1" bindtap="stepRowQty">+</view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{canRefundFreight}}" class="row-between" style="padding:14rpx 0">
+        <view>
+          <view style="font-weight:600">同时退运费（¥{{order.freightText}}）</view>
+          <view class="muted">未发货全退可退运费</view>
+        </view>
+        <switch color="#FF5000" checked="{{includeFreight}}" bindchange="freight"/>
+      </view>
+    </block>
 
     <view class="label">申请原因 *</view>
     <view class="pill-wrap">
@@ -164,6 +204,7 @@
       <view class="order-head">
         <view class="row-inline">
           <text class="tag tag-orange">{{item.typeText || '售后服务'}}</text>
+          <text wx:if="{{item.isCompensationMode}}" class="tag tag-gray">{{item.resolutionModeText}}</text>
           <text class="ref-no">服务单 {{item.shortNo}}</text>
         </view>
         <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>

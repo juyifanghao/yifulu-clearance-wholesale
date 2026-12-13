@@ -11,11 +11,13 @@ import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.RetryOnDeadlock;
 import com.yifulu.market.cases.trade.OrderShipments;
+import com.yifulu.market.api.dto.aftersales.AfterSalesCounterConfirmRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AttributeRefundSourceRequestDTO;
+import com.yifulu.market.api.dto.aftersales.DamagedAssetClaimDTO;
 import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
 import com.yifulu.market.api.dto.aftersales.ReturnInspectRequestDTO;
 import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
@@ -31,9 +33,11 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesResolutionMode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
+import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
@@ -45,7 +49,10 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.ErrorCode;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -120,26 +127,38 @@ public class AfterSalesCases {
         return commandKernel.write(buyer, CommandId.AFTERSALES_OPEN, key, command.fingerprintFields(),
                 AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
-                    // 1. 锁活买家与交易订单，并校验实付状态、售后类型与退款件数
+                    // 1. 锁活买家与交易订单，并校验实付状态、售后类型与赔付结算模式
                     authorization.lockActiveUser(tx, buyer);
                     TradeOrder order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     order.requirePaid();
                     AfterSalesType afterSalesType = AfterSalesType.parse(command.type());
-                    require(command.quantities() != null && !command.quantities().isEmpty(),
-                            TradeErrorCode.EMPTY_REFUND);
+                    AfterSalesResolutionMode resolutionMode = AfterSalesResolutionMode
+                            .parseOrDefault(command.resolutionMode());
 
-                    // 2. 校验售后举证材料归属及用途，按订单领域规则核验运费退款资格
+                    // 2. 校验售后举证材料归属及用途
                     CommandValidation validation = runtime.validation();
                     validation.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
                         require(runtime.evidenceStore().getById(id).purposeEnum().isAfterSales(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+
+                    // 3. 分流：定额协商折价赔偿 / 清仓部分子资产退回 vs 既有按数量退货/仅退款
+                    if (resolutionMode.isAmountBased()) {
+                        return openAmountBasedCase(tx, buyer, order, afterSalesType, resolutionMode, command);
+                    }
+                    require(command.requestedLineAmountsCents() == null
+                            || command.requestedLineAmountsCents().isEmpty(),
+                            AfterSalesErrorCode.INVALID_RESOLUTION_MODE);
+                    require(command.assetClaims() == null || command.assetClaims().isEmpty(),
+                            AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+                    require(command.quantities() != null && !command.quantities().isEmpty(),
+                            TradeErrorCode.EMPTY_REFUND);
                     boolean refundFreight = command.includeFreight() && order.freightCents() > 0;
                     if (refundFreight) {
                         order.requireEligibleForFreightRefund(command.quantities());
                     }
 
-                    // 3. 汇总在途包裹余量，校验退款来源池容量并冻结订单退款预算
+                    // 4. 汇总在途包裹余量，校验退款来源池容量并冻结订单退款预算
                     List<AfterSalesCase> activeCases = listOpenCasesForOrder(tx, order);
                     var shipments = !order.shipped().isEmpty()
                             ? OrderShipments.list(tx, order)
@@ -161,7 +180,7 @@ public class AfterSalesCases {
                     TradeOrder updatedOrder = order.budget(reserved.budget());
                     tx.save(updatedOrder, order.version());
 
-                    // 4. 通过领域工厂创建 APPLIED 售后单并写入首条时间线
+                    // 5. 通过领域工厂创建 APPLIED 售后单并写入首条时间线
                     Instant openedAt = runtime.now();
                     AfterSalesCase openedCase = AfterSalesCase.open(
                             runtime.id("as"),
@@ -181,6 +200,91 @@ public class AfterSalesCases {
                 });
     }
 
+    private AfterSalesCase openAmountBasedCase(
+            Repository tx,
+            Actor buyer,
+            TradeOrder order,
+            AfterSalesType afterSalesType,
+            AfterSalesResolutionMode resolutionMode,
+            AfterSalesOpenRequestDTO command) {
+        require(resolutionMode.isNegotiatedCompensation()
+                ? afterSalesType.isRefundOnly()
+                : afterSalesType.isReturnRefund(),
+                AfterSalesErrorCode.COMPENSATION_TYPE_MISMATCH);
+        require(!command.includeFreight(), AfterSalesErrorCode.COMPENSATION_FREIGHT_NOT_SUPPORTED);
+        require(command.refundPool() == null || command.refundPool().isBlank(),
+                AfterSalesErrorCode.INVALID_REFUND_POOL);
+        require(command.shipmentId() == null || command.shipmentId().isBlank(),
+                SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
+        if (command.quantities() != null && !command.quantities().isEmpty()) {
+            for (Map.Entry<String, Integer> entry : command.quantities().entrySet()) {
+                require(entry.getKey() != null && !entry.getKey().isBlank(), TradeErrorCode.INVALID_ORDER_LINE);
+                require(entry.getValue() != null && entry.getValue() == 0,
+                        AfterSalesErrorCode.INVALID_COMPENSATION_AMOUNT);
+            }
+        }
+        require(order.stateEnum().isActive() || order.stateEnum().isCompleted(), TradeErrorCode.ORDER_NOT_ACTIVE);
+        Map<String, Long> normalizedAmounts = normalizePositiveLineAmounts(
+                command.requestedLineAmountsCents(), TradeErrorCode.EMPTY_REFUND);
+        for (String lineId : normalizedAmounts.keySet()) {
+            order.line(lineId);
+            int shippedQty = order.shipped().getOrDefault(lineId, 0);
+            int receivedQty = order.received().getOrDefault(lineId, 0);
+            require(resolutionMode.isPartialAssetReturn() ? receivedQty > 0 : shippedQty > 0,
+                    AfterSalesErrorCode.COMPENSATION_REQUIRES_FULFILLED_ORDER);
+        }
+        List<DamagedAssetClaim> assetClaims = parseAssetClaims(command.assetClaims());
+        RefundBudget.Reserved reserved = order.refundBudget()
+                .reserveCompensation(order.lines(), normalizedAmounts);
+        TradeOrder updatedOrder = order.budget(reserved.budget());
+        tx.save(updatedOrder, order.version());
+        Instant openedAt = runtime.now();
+        AfterSalesCase openedCase = AfterSalesCase.open(
+                runtime.id("as"),
+                buyer.userId(),
+                order.merchantId(),
+                order.id(),
+                afterSalesType,
+                reserved.allocation(),
+                command.reason(),
+                command.evidenceIds(),
+                null,
+                openedAt,
+                openedAt.plus(runtime.settings().afterSalesReviewTtl()),
+                resolutionMode,
+                assetClaims);
+        tx.save(openedCase, -1);
+        eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_OPENED, openedCase);
+        return openedCase;
+    }
+
+    private static Map<String, Long> normalizePositiveLineAmounts(Map<String, Long> raw, ErrorCode emptyError) {
+        require(raw != null && !raw.isEmpty(), emptyError);
+        var normalized = new TreeMap<String, Long>();
+        for (Map.Entry<String, Long> entry : raw.entrySet()) {
+            String lineId = entry.getKey();
+            Long amount = entry.getValue();
+            require(lineId != null && !lineId.isBlank(), TradeErrorCode.INVALID_ORDER_LINE);
+            require(amount != null && amount > 0L, AfterSalesErrorCode.INVALID_COMPENSATION_AMOUNT);
+            Checks.amount(amount);
+            normalized.put(lineId, amount);
+        }
+        return normalized;
+    }
+
+    private static List<DamagedAssetClaim> parseAssetClaims(List<DamagedAssetClaimDTO> rawClaims) {
+        if (rawClaims == null || rawClaims.isEmpty()) {
+            return List.of();
+        }
+        require(rawClaims.size() <= 50, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+        var claims = new ArrayList<DamagedAssetClaim>(rawClaims.size());
+        for (DamagedAssetClaimDTO item : rawClaims) {
+            require(item != null, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+            claims.add(new DamagedAssetClaim(item.assetRef(), item.damagedQty(), item.agreedAmountCents()));
+        }
+        return List.copyOf(claims);
+    }
+
     @RetryOnDeadlock
     @IdempotentCommand(command = "ReviewAfterSales")
     public AfterSalesCase review(Actor reviewer, String key, AfterSalesReviewRequestDTO command) {
@@ -190,16 +294,69 @@ public class AfterSalesCases {
                     var after = tx.get(AfterSalesCase.class, command.afterSalesId());
                     returnFlow.authorizeReviewer(tx, reviewer, after, after.stateEnum() == AfterSalesState.DISPUTED);
                 }, tx -> {
-                    // 1. 驳回路径可能终结关闭并释放预算，须先锁订单再锁售后单（保持固定锁顺序防死锁）
+                    // 1. 驳回关闭或仲裁核减定额均可能更新订单预算，须先锁订单再锁售后单（保持固定锁顺序防死锁）
+                    Map<String, Long> rawLineAmounts = command.approvedOrCounterLineAmountsCents();
+                    Map<String, Long> normalizedLineAmounts = rawLineAmounts == null
+                            ? null
+                            : normalizePositiveLineAmounts(rawLineAmounts,
+                                    AfterSalesErrorCode.INVALID_COMPENSATION_AMOUNT);
+                    boolean explicitCounter = Boolean.TRUE.equals(command.counterOffer());
                     AfterSalesCase casePeek = tx.get(AfterSalesCase.class, command.afterSalesId());
-                    TradeOrder lockedOrder = !command.approve()
+                    boolean mayMutateOrderBudget = !command.approve() || normalizedLineAmounts != null;
+                    TradeOrder lockedOrder = mayMutateOrderBudget
                             ? tx.getForUpdate(TradeOrder.class, casePeek.orderId())
                             : null;
                     AfterSalesCase currentCase = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
                     boolean isPlatform = currentCase.stateEnum() == AfterSalesState.DISPUTED;
                     returnFlow.authorizeReviewer(tx, reviewer, currentCase, isPlatform);
 
-                    // 2. 推导审核/仲裁动作并执行领域状态流转
+                    // 2. 商家定额协商还价分支（保留原冻结预算，进入 COUNTER_OFFERED 待买家确认）
+                    if (explicitCounter || (!isPlatform && command.counterOffer() == null && command.approve()
+                            && normalizedLineAmounts != null)) {
+                        require(!isPlatform, AfterSalesErrorCode.COUNTER_OFFER_NOT_SUPPORTED);
+                        require(command.returnDisposition() == null, AfterSalesErrorCode.INVALID_RETURN_DISPOSITION);
+                        require(normalizedLineAmounts != null, AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+                        Instant now = runtime.now();
+                        AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                                now,
+                                reviewer.userId(),
+                                AfterSalesActorRole.MERCHANT,
+                                AfterSalesTimelineAction.MERCHANT_COUNTER_OFFERED,
+                                AfterSalesState.COUNTER_OFFERED,
+                                command.reason());
+                        AfterSalesCase counteredCase = currentCase.counterOffer(
+                                normalizedLineAmounts,
+                                command.reason(),
+                                now.plus(runtime.settings().afterSalesReviewTtl()),
+                                entry);
+                        tx.save(counteredCase, currentCase.version());
+                        eventJournal.emit(tx, reviewer, OutboxEventType.AFTER_SALES_COUNTER_OFFERED, counteredCase);
+                        return counteredCase;
+                    }
+                    if (!isPlatform && normalizedLineAmounts != null) {
+                        throw new BusinessException(AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+                    }
+                    if (isPlatform && !command.approve() && normalizedLineAmounts != null) {
+                        throw new BusinessException(AfterSalesErrorCode.INVALID_COMPENSATION_AMOUNT);
+                    }
+
+                    // 3. 平台仲裁定额核减（校验每行 > 0 且 <= 原冻结行金额，先算差额预算）
+                    RefundBudget.Reserved arbitratedReduction = null;
+                    if (isPlatform && command.approve() && normalizedLineAmounts != null) {
+                        require(currentCase.resolutionModeEnum().isAmountBased(),
+                                AfterSalesErrorCode.INVALID_RESOLUTION_MODE);
+                        require(normalizedLineAmounts.keySet().equals(currentCase.allocation().cents().keySet()),
+                                AfterSalesErrorCode.INVALID_COMPENSATION_AMOUNT);
+                        for (Map.Entry<String, Long> item : currentCase.allocation().cents().entrySet()) {
+                            Long awarded = normalizedLineAmounts.get(item.getKey());
+                            require(awarded != null && awarded > 0L && awarded <= item.getValue(),
+                                    AfterSalesErrorCode.INVALID_COMPENSATION_AMOUNT);
+                        }
+                        arbitratedReduction = lockedOrder.refundBudget()
+                                .reduceHeldAllocation(currentCase.allocation(), normalizedLineAmounts);
+                    }
+
+                    // 4. 推导审核/仲裁动作并执行领域状态流转
                     AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
                             runtime.now(),
                             reviewer.userId(),
@@ -209,18 +366,77 @@ public class AfterSalesCases {
                             command.reason());
                     AfterSalesCase reviewedCase = currentCase.review(command.approve(), command.reason(),
                             runtime.now().plus(runtime.settings().afterSalesReviewTtl()), entry,
-                            command.returnDisposition());
+                            command.returnDisposition(),
+                            arbitratedReduction == null ? null : arbitratedReduction.allocation());
 
-                    // 3. 若仲裁驳回进入 CLOSED 终态，立即释放该笔售后占用的退款预算
+                    // 5. 若仲裁驳回进入 CLOSED 终态或仲裁核减定额，立即同步更新订单退款预算
                     if (reviewedCase.stateEnum() == AfterSalesState.CLOSED) {
                         TradeOrder order = lockedOrder;
                         tx.save(order.budget(order.refundBudget().release(currentCase.allocation())), order.version());
+                    } else if (arbitratedReduction != null
+                            && !arbitratedReduction.budget().equals(lockedOrder.refundBudget())) {
+                        tx.save(lockedOrder.budget(arbitratedReduction.budget()), lockedOrder.version());
                     }
                     tx.save(reviewedCase, currentCase.version());
                     eventJournal.emit(tx, reviewer,
                             resolveReviewEventType(command.approve(), reviewedCase.stateEnum()), reviewedCase);
                     return reviewedCase;
                 }, (tx, decision) -> authorizeReviewReplay(tx, reviewer, decision));
+    }
+
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "ConfirmAfterSalesCounterOffer")
+    public AfterSalesCase confirmCounter(Actor buyer, String key, AfterSalesCounterConfirmRequestDTO command) {
+        return commandKernel.write(buyer, CommandId.AFTERSALES_CONFIRM_COUNTER, key, command, AfterSalesCase.class,
+                tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.caseId())), tx -> {
+                    authorization.lockActiveUser(tx, buyer);
+                    AfterSalesCase peek = tx.get(AfterSalesCase.class, command.caseId());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    AfterSalesCase current = tx.getForUpdate(AfterSalesCase.class, command.caseId());
+                    require(current.stateEnum() == AfterSalesState.COUNTER_OFFERED,
+                            AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
+                    require(!current.counterLineAmountsCents().isEmpty(), AfterSalesErrorCode.INVALID_COUNTER_OFFER);
+                    String effectiveNote = (command.note() == null || command.note().isBlank())
+                            ? (command.accept() ? "买家确认接受商家协商赔偿方案" : "买家拒绝商家协商赔偿方案")
+                            : Checks.text(command.note(), "REASON", 1000);
+                    Instant now = runtime.now();
+                    if (command.accept()) {
+                        RefundBudget.Reserved reduced = order.refundBudget()
+                                .reduceHeldAllocation(current.allocation(), current.counterLineAmountsCents());
+                        AfterSalesState target = current.typeEnum().isReturnRefund()
+                                ? AfterSalesState.RETURN_REQUIRED
+                                : AfterSalesState.APPROVED;
+                        Instant nextDeadline = target == AfterSalesState.RETURN_REQUIRED
+                                ? now.plus(Duration.ofDays(7))
+                                : current.reviewDeadline();
+                        AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                                now,
+                                buyer.userId(),
+                                AfterSalesActorRole.BUYER,
+                                AfterSalesTimelineAction.BUYER_ACCEPTED_COUNTER,
+                                target,
+                                effectiveNote);
+                        AfterSalesCase accepted = current.confirmCounter(
+                                true, reduced.allocation(), effectiveNote, nextDeadline, entry);
+                        tx.save(order.budget(reduced.budget()), order.version());
+                        tx.save(accepted, current.version());
+                        eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_APPROVED, accepted);
+                        return accepted;
+                    }
+                    Instant appealDeadline = now.plus(runtime.settings().afterSalesReviewTtl());
+                    AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                            now,
+                            buyer.userId(),
+                            AfterSalesActorRole.BUYER,
+                            AfterSalesTimelineAction.BUYER_REJECTED_COUNTER,
+                            AfterSalesState.REJECTED,
+                            effectiveNote);
+                    AfterSalesCase rejected = current.confirmCounter(
+                            false, current.allocation(), effectiveNote, appealDeadline, entry);
+                    tx.save(rejected, current.version());
+                    eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_REJECTED, rejected);
+                    return rejected;
+                });
     }
 
     private static AfterSalesTimelineAction resolveReviewTimelineAction(boolean isPlatform, boolean approve) {

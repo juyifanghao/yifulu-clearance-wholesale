@@ -135,8 +135,15 @@ export interface MerchantAfterSalesDetail {
   merchantId: string;
   orderId: string;
   type: "REFUND_ONLY" | "RETURN_REFUND";
+  resolutionMode?: string;
   quantities: Record<string, number>;
   lineCents: Record<string, number>;
+  counterLineAmountsCents?: Record<string, number>;
+  assetClaims?: Array<{
+    assetRef: string;
+    damagedQty: number;
+    agreedAmountCents: number;
+  }>;
   freightCents: number;
   totalRefundCents: number;
   reason: string;
@@ -559,6 +566,23 @@ function mapEnrichedAfterSales(
       goodsSum += num;
     }
   }
+  const counterLineAmountsCents: Record<string, number> = {};
+  if (
+    raw?.counterLineAmountsCents &&
+    typeof raw.counterLineAmountsCents === "object"
+  ) {
+    for (const [k, v] of Object.entries(raw.counterLineAmountsCents)) {
+      const num = Number(v ?? 0);
+      if (num > 0) counterLineAmountsCents[k] = num;
+    }
+  }
+  const assetClaims = Array.isArray(raw?.assetClaims)
+    ? raw.assetClaims.map((claim) => ({
+        assetRef: String(claim?.assetRef ?? ""),
+        damagedQty: Number(claim?.damagedQty ?? 0),
+        agreedAmountCents: Number(claim?.agreedAmountCents ?? 0),
+      }))
+    : [];
   const freightCents = Number(raw?.allocation?.freightCents ?? 0);
   const totalRefundCents = goodsSum + freightCents;
   const orderLines = Array.isArray(order?.lines) ? order.lines : [];
@@ -592,8 +616,11 @@ function mapEnrichedAfterSales(
     merchantId: String(raw?.merchantId ?? fallbackMerchantId),
     orderId,
     type: raw?.type === "RETURN_REFUND" ? "RETURN_REFUND" : "REFUND_ONLY",
+    resolutionMode: String(raw?.resolutionMode ?? "QUANTITY_REFUND"),
     quantities,
     lineCents,
+    counterLineAmountsCents,
+    assetClaims,
     freightCents,
     totalRefundCents,
     reason: String(raw?.reason ?? ""),
@@ -1280,6 +1307,8 @@ export function useReviewMerchantAfterSalesMutation(
       afterSalesId: string;
       approve: boolean;
       reason: string;
+      counterOffer?: boolean;
+      approvedOrCounterLineAmountsCents?: Record<string, number>;
       alsoRequestRefund?: boolean;
     },
     AfterSalesCaseResponseDTO
@@ -1288,14 +1317,24 @@ export function useReviewMerchantAfterSalesMutation(
       afterSalesId,
       approve,
       reason,
+      counterOffer,
+      approvedOrCounterLineAmountsCents,
       alsoRequestRefund,
     }) => {
       const reviewed = await httpClient.command(
         "aftersales.review",
-        { afterSalesId, approve, reason },
+        {
+          afterSalesId,
+          approve,
+          reason,
+          ...(counterOffer ? { counterOffer: true } : {}),
+          ...(approvedOrCounterLineAmountsCents
+            ? { approvedOrCounterLineAmountsCents }
+            : {}),
+        },
         { surface: "merchant" },
       );
-      if (approve && alsoRequestRefund) {
+      if (approve && !counterOffer && alsoRequestRefund) {
         await httpClient.command(
           "refund.request",
           { afterSalesId },

@@ -1,6 +1,7 @@
 package com.yifulu.market.trigger.http;
 
 import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesCounterConfirmRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 售后工单与退款全生命周期命令控制器（10 条显式端点）。 */
+/** 售后工单与退款全生命周期命令控制器（11 条显式端点）。 */
 @RestController
 @RequestMapping("/api/commands")
 public class AfterSalesCommandController {
@@ -50,6 +51,15 @@ public class AfterSalesCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody AfterSalesReviewRequestDTO request) {
         return CommandResponseMapper.from(afterSales.review(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("aftersales.confirmCounter")
+    @PostMapping("/aftersales.confirmCounter")
+    public AfterSalesCaseResponseDTO confirmCounterOffer(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody AfterSalesCounterConfirmRequestDTO request) {
+        return CommandResponseMapper.from(afterSales.confirmCounter(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("aftersales.attributeRefundSource")

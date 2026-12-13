@@ -83,7 +83,7 @@ class DomainStateEnumTest {
 
     @Test
     void afterSalesStateRoundTripPredicatesAndInvalidRejection() {
-        assertEquals(9, AfterSalesState.values().length);
+        assertEquals(10, AfterSalesState.values().length);
         for (AfterSalesState value : AfterSalesState.values()) {
             assertEquals(value, AfterSalesState.parse(value.name()));
             assertEquals(value, AfterSalesState.parse(" " + value.name() + " "));
@@ -94,8 +94,8 @@ class DomainStateEnumTest {
         assertEquals(Set.of(AfterSalesState.CLOSED, AfterSalesState.REFUNDED),
                 Set.of(AfterSalesState.values()).stream().filter(AfterSalesState::isTerminal)
                         .collect(java.util.stream.Collectors.toSet()));
-        assertEquals(Set.of(AfterSalesState.APPLIED, AfterSalesState.REJECTED, AfterSalesState.DISPUTED,
-                AfterSalesState.RETURN_REQUIRED, AfterSalesState.APPROVED),
+        assertEquals(Set.of(AfterSalesState.APPLIED, AfterSalesState.COUNTER_OFFERED, AfterSalesState.REJECTED,
+                AfterSalesState.DISPUTED, AfterSalesState.RETURN_REQUIRED, AfterSalesState.APPROVED),
                 Set.of(AfterSalesState.values()).stream().filter(AfterSalesState::isWithdrawable)
                         .collect(java.util.stream.Collectors.toSet()));
         assertEquals(Set.of(AfterSalesState.APPLIED, AfterSalesState.DISPUTED),
@@ -133,7 +133,7 @@ class DomainStateEnumTest {
 
     @Test
     void afterSalesTimelineActionRoundTripParityAndInvalidRejection() {
-        assertEquals(18, AfterSalesTimelineAction.values().length);
+        assertEquals(21, AfterSalesTimelineAction.values().length);
         assertEquals(AfterSalesTimelineAction.codes(), AfterSalesCase.TIMELINE_ACTIONS);
         for (AfterSalesTimelineAction action : AfterSalesTimelineAction.values()) {
             assertEquals(action, AfterSalesTimelineAction.parse(action.name()));

@@ -34,6 +34,8 @@ export interface AdminJobRunResponseDTOWechatSweepDTO {
 
 export interface AfterSalesCaseResponseDTO {
   allocation: AllocationResponseDTO;
+  assetClaims: Array<DamagedAssetClaimDTO>;
+  counterLineAmountsCents: Record<string, number>;
   createdAt: string;
   decisionReason: string;
   evidenceIds: Array<string>;
@@ -42,6 +44,7 @@ export interface AfterSalesCaseResponseDTO {
   orderId: string;
   ownerId: string;
   reason: string;
+  resolutionMode: string;
   returnCarrier: string | null;
   returnTracking: string | null;
   reviewDeadline: string;
@@ -49,6 +52,12 @@ export interface AfterSalesCaseResponseDTO {
   timeline: Array<TimelineEntryResponseDTO>;
   type: string;
   version: number;
+}
+
+export interface AfterSalesCounterConfirmRequestDTO {
+  accept: boolean;
+  caseId: string;
+  note?: string | null;
 }
 
 export interface AfterSalesDisputeRequestDTO {
@@ -74,12 +83,15 @@ export interface AfterSalesLinePoolResponseDTO {
 }
 
 export interface AfterSalesOpenRequestDTO {
+  assetClaims?: Array<DamagedAssetClaimDTO> | null;
   evidenceIds: Array<string>;
   includeFreight: boolean;
   orderId: string;
-  quantities: Record<string, number>;
+  quantities?: Record<string, number> | null;
   reason: string;
   refundPool?: string | null;
+  requestedLineAmountsCents?: Record<string, number> | null;
+  resolutionMode?: string | null;
   shipmentId?: string | null;
   type: string;
 }
@@ -92,6 +104,8 @@ export interface AfterSalesPoolsResponseDTO {
 export interface AfterSalesReviewRequestDTO {
   afterSalesId: string;
   approve: boolean;
+  approvedOrCounterLineAmountsCents?: Record<string, number> | null;
+  counterOffer?: boolean | null;
   reason: string;
   returnDisposition?: string | null;
 }
@@ -510,6 +524,12 @@ export interface CredentialsRequestDTO {
   password: string;
 }
 
+export interface DamagedAssetClaimDTO {
+  agreedAmountCents: number;
+  assetRef: string;
+  damagedQty: number;
+}
+
 export interface DashboardResponseDTO {
   activeMerchants: number | null;
   closingOrders: number | null;
@@ -636,6 +656,8 @@ export interface EnrichedAFTER_SALESBuyer {
   _order?: TradeOrderResponseDTO | null;
   _refund?: RefundOrderResponseDTO | null;
   allocation?: AllocationResponseDTO;
+  assetClaims?: Array<DamagedAssetClaimDTO>;
+  counterLineAmountsCents?: Record<string, number>;
   createdAt?: string;
   decisionReason?: string;
   evidenceIds?: Array<string>;
@@ -644,6 +666,7 @@ export interface EnrichedAFTER_SALESBuyer {
   orderId?: string;
   ownerId?: string;
   reason?: string;
+  resolutionMode?: string;
   returnCarrier?: string | null;
   returnTracking?: string | null;
   reviewDeadline?: string;
@@ -657,6 +680,8 @@ export interface EnrichedAFTER_SALESStaff {
   _order?: FinanceOrderResponseDTO | null;
   _refund?: RefundOrderResponseDTO | null;
   allocation?: AllocationResponseDTO;
+  assetClaims?: Array<DamagedAssetClaimDTO>;
+  counterLineAmountsCents?: Record<string, number>;
   createdAt?: string;
   decisionReason?: string;
   evidenceIds?: Array<string>;
@@ -665,6 +690,7 @@ export interface EnrichedAFTER_SALESStaff {
   orderId?: string;
   ownerId?: string;
   reason?: string;
+  resolutionMode?: string;
   returnCarrier?: string | null;
   returnTracking?: string | null;
   reviewDeadline?: string;
@@ -2121,6 +2147,7 @@ export interface WholesaleReviseRequestDTO {
 
 export const COMMAND_NAMES = [
   "aftersales.attributeRefundSource",
+  "aftersales.confirmCounter",
   "aftersales.dispute",
   "aftersales.inspect",
   "aftersales.open",
@@ -2201,6 +2228,7 @@ export type CommandName = (typeof COMMAND_NAMES)[number];
 
 export interface CommandPayloads {
   "aftersales.attributeRefundSource": AttributeRefundSourceRequestDTO;
+  "aftersales.confirmCounter": AfterSalesCounterConfirmRequestDTO;
   "aftersales.dispute": AfterSalesDisputeRequestDTO;
   "aftersales.inspect": ReturnInspectRequestDTO;
   "aftersales.open": AfterSalesOpenRequestDTO;
@@ -2279,6 +2307,7 @@ export interface CommandPayloads {
 
 export interface CommandResultMap {
   "aftersales.attributeRefundSource": AfterSalesCaseResponseDTO;
+  "aftersales.confirmCounter": AfterSalesCaseResponseDTO;
   "aftersales.dispute": AfterSalesCaseResponseDTO;
   "aftersales.inspect": AfterSalesCaseResponseDTO;
   "aftersales.open": AfterSalesCaseResponseDTO;
@@ -2371,6 +2400,7 @@ export interface ApiPathResponses {
   "/api/categories": Array<CategoryResponseDTO>;
   "/api/command-receipts": CommandReceiptResponseDTO;
   "/api/commands/aftersales.attributeRefundSource": AfterSalesCaseResponseDTO;
+  "/api/commands/aftersales.confirmCounter": AfterSalesCaseResponseDTO;
   "/api/commands/aftersales.dispute": AfterSalesCaseResponseDTO;
   "/api/commands/aftersales.inspect": AfterSalesCaseResponseDTO;
   "/api/commands/aftersales.open": AfterSalesCaseResponseDTO;

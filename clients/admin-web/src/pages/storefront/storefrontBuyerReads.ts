@@ -254,6 +254,21 @@ export function createStorefrontBuyerReads(
       });
     },
 
+    confirmAfterSalesCounter(
+      caseId: string,
+      accept: boolean,
+      note?: string,
+    ): Promise<BuyerAfterSales> {
+      return runCommand<"aftersales.confirmCounter", BuyerAfterSales>(
+        "aftersales.confirmCounter",
+        {
+          caseId,
+          accept,
+          ...(note && note.trim() ? { note: note.trim() } : {}),
+        },
+      );
+    },
+
     withdrawAfterSales(afterSalesId: string): Promise<BuyerAfterSales> {
       return runCommand<"aftersales.withdraw", BuyerAfterSales>("aftersales.withdraw", {
         afterSalesId,

@@ -104,7 +104,8 @@ public interface RelationalBatchMapper {
             <script>
             SELECT id, version, owner_id, merchant_id, order_id, type,
                    freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
-                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at
+                   state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+                   resolution_mode, counter_amounts_json, asset_claims_json
             FROM after_sales_case
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">

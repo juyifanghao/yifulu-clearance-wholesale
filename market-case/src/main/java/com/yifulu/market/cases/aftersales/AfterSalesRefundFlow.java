@@ -266,12 +266,14 @@ public final class AfterSalesRefundFlow {
                 && afterSalesCase.merchantId().equals(order.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
         Map<String, Integer> confirmedQuantities = afterSalesCase.allocation().quantities();
         AfterSalesSettlementPlan plan = resolveAfterSalesSettlementPlan(tx, order, afterSalesCase);
-        // 退货退款仅记入待质检返仓配额，不自动恢复已签收库存；仅退款按未出库/未核销自提数量原位返额。
-        returnFlow.recordReturnAllowance(tx, order, afterSalesCase.typeEnum().isReturnRefund()
-                ? confirmedQuantities
-                : plan.fulfillment().unshippedByLine());
-        if (afterSalesCase.typeEnum().isReturnRefund()) {
-            returnFlow.suspendClearanceListingsOnReturn(tx, recordingActor, order, confirmedQuantities);
+        // 退货退款仅记入待质检返仓配额，不自动恢复已签收库存；仅退款按未出库/未核销自提数量原位返额；定额协商折价/部分子资产退回绝不恢复可售库存或配额。
+        if (!afterSalesCase.resolutionModeEnum().isAmountBased()) {
+            returnFlow.recordReturnAllowance(tx, order, afterSalesCase.typeEnum().isReturnRefund()
+                    ? confirmedQuantities
+                    : plan.fulfillment().unshippedByLine());
+            if (afterSalesCase.typeEnum().isReturnRefund()) {
+                returnFlow.suspendClearanceListingsOnReturn(tx, recordingActor, order, confirmedQuantities);
+            }
         }
         RefundBudget confirmedBudget = order.refundBudget().confirm(
                 afterSalesCase.allocation(),
@@ -300,7 +302,7 @@ public final class AfterSalesRefundFlow {
             Repository tx,
             TradeOrder order,
             AfterSalesCase afterSalesCase) {
-        if (!afterSalesCase.typeEnum().isRefundOnly()) {
+        if (afterSalesCase.resolutionModeEnum().isAmountBased() || !afterSalesCase.typeEnum().isRefundOnly()) {
             return AfterSalesSettlementPlan.empty();
         }
         AfterSalesCase.RefundTarget target = afterSalesCase.refundTarget();

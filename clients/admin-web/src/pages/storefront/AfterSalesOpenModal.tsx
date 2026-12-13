@@ -18,8 +18,10 @@ import {
   computeCanIncludeFreight,
   computeOrderLineCaps,
   computeSelectableParcels,
+  lineBudgetRemainingCents,
   lineBudgetRemainingQty,
   validateAfterSalesLines,
+  validateCompensationLineAmounts,
 } from "./aftersales/afterSalesOpenModel";
 import { useAfterSalesPools } from "./aftersales/useAfterSalesPools";
 import {
@@ -137,15 +139,33 @@ export function AfterSalesOpenModal({
     ? poolSummary.totalPostReceiptAvailable > 0
     : totalReceivedQty > 0;
 
+  const canNegotiatedCompensation = useMemo(() => {
+    if (!order || totalShippedQty <= 0) return false;
+    return order.lines.some(
+      (line) =>
+        Number(order.shipped?.[line.lineId] ?? 0) > 0 &&
+        lineBudgetRemainingQty(order, line.lineId, line.quantity) > 0 &&
+        lineBudgetRemainingCents(order, line.lineId, line.goodsCents) > 0,
+    );
+  }, [order, totalShippedQty]);
+
   const canIncludeFreight = useMemo(
     () =>
-      computeCanIncludeFreight(
-        order,
-        draft.afQtys,
-        refundableFreightCents,
-        totalShippedQty,
-      ),
-    [draft.afQtys, order, refundableFreightCents, totalShippedQty],
+      draft.resolutionMode === "NEGOTIATED_COMPENSATION"
+        ? false
+        : computeCanIncludeFreight(
+            order,
+            draft.afQtys,
+            refundableFreightCents,
+            totalShippedQty,
+          ),
+    [
+      draft.afQtys,
+      draft.resolutionMode,
+      order,
+      refundableFreightCents,
+      totalShippedQty,
+    ],
   );
 
   useEffect(() => {
@@ -222,14 +242,24 @@ export function AfterSalesOpenModal({
       return;
     }
 
-    const validated = validateAfterSalesLines(
-      order,
-      lineCaps,
-      draft.afQtys,
-      draft.afType,
-      draft.refundTarget,
-    );
-    if (!validated.ok) {
+    const isCompensation = draft.resolutionMode === "NEGOTIATED_COMPENSATION";
+    const validatedCompensation = isCompensation
+      ? validateCompensationLineAmounts(order, draft.afAmountsYuan)
+      : null;
+    if (validatedCompensation && !validatedCompensation.ok) {
+      setModalError(validatedCompensation.error);
+      return;
+    }
+    const validated = isCompensation
+      ? null
+      : validateAfterSalesLines(
+          order,
+          lineCaps,
+          draft.afQtys,
+          draft.afType,
+          draft.refundTarget,
+        );
+    if (validated && !validated.ok) {
       setModalError(validated.error);
       return;
     }
@@ -249,20 +279,33 @@ export function AfterSalesOpenModal({
           return uploaded.id;
         }),
       );
-      await storefrontApi.openAfterSales({
-        orderId: order.id,
-        type: draft.afType,
-        ...(draft.afType === "REFUND_ONLY" && draft.refundTarget
-          ? draft.refundTarget === "POST_RECEIPT" ||
-            draft.refundTarget === "PRE_RECEIPT"
-            ? { refundPool: draft.refundTarget }
-            : { refundPool: "PRE_RECEIPT", shipmentId: draft.refundTarget }
-          : {}),
-        quantities: validated.quantities,
-        includeFreight: Boolean(canIncludeFreight && draft.afIncludeFreight),
-        reason: trimmedReason,
-        evidenceIds,
-      });
+      if (isCompensation && validatedCompensation?.ok) {
+        await storefrontApi.openAfterSales({
+          orderId: order.id,
+          type: "REFUND_ONLY",
+          resolutionMode: "NEGOTIATED_COMPENSATION",
+          requestedLineAmountsCents:
+            validatedCompensation.requestedLineAmountsCents,
+          includeFreight: false,
+          reason: trimmedReason,
+          evidenceIds,
+        });
+      } else if (validated?.ok) {
+        await storefrontApi.openAfterSales({
+          orderId: order.id,
+          type: draft.afType,
+          ...(draft.afType === "REFUND_ONLY" && draft.refundTarget
+            ? draft.refundTarget === "POST_RECEIPT" ||
+              draft.refundTarget === "PRE_RECEIPT"
+              ? { refundPool: draft.refundTarget }
+              : { refundPool: "PRE_RECEIPT", shipmentId: draft.refundTarget }
+            : {}),
+          quantities: validated.quantities,
+          includeFreight: Boolean(canIncludeFreight && draft.afIncludeFreight),
+          reason: trimmedReason,
+          evidenceIds,
+        });
+      }
       onNotify("售后申请已提交，等待卖家处理", "success");
       onClose();
       await onSubmitted();
@@ -291,9 +334,12 @@ export function AfterSalesOpenModal({
       >
         <AfterSalesPoolsSection
           order={order}
+          resolutionMode={draft.resolutionMode}
+          canNegotiatedCompensation={canNegotiatedCompensation}
           afType={draft.afType}
           refundTarget={draft.refundTarget}
           afQtys={draft.afQtys}
+          afAmountsYuan={draft.afAmountsYuan}
           afIncludeFreight={draft.afIncludeFreight}
           pools={pools}
           poolsLoading={poolsLoading}
@@ -306,12 +352,20 @@ export function AfterSalesOpenModal({
           canReturnRefund={canReturnRefund}
           canIncludeFreight={canIncludeFreight}
           refundableFreightCents={refundableFreightCents}
+          onSwitchResolutionMode={(mode) => {
+            if (modalError) setModalError("");
+            dispatchDraft({ type: "SET_RESOLUTION_MODE", mode });
+          }}
           onSwitchType={switchAfType}
           onSwitchTarget={switchRefundTarget}
           onReloadPools={reloadPools}
           onLineQtyChange={(lineId, value) => {
             if (modalError) setModalError("");
             dispatchDraft({ type: "SET_LINE_QTY", lineId, value });
+          }}
+          onLineAmountYuanChange={(lineId, value) => {
+            if (modalError) setModalError("");
+            dispatchDraft({ type: "SET_LINE_AMOUNT_YUAN", lineId, value });
           }}
           onIncludeFreightChange={(value) =>
             dispatchDraft({ type: "SET_INCLUDE_FREIGHT", value })

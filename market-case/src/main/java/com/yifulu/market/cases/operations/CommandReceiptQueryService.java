@@ -561,6 +561,7 @@ public class CommandReceiptQueryService {
 
     private static void registerAfterSalesEntries(Map<String, Entry> map) {
         registerSelf(map, CommandId.AFTERSALES_OPEN, AfterSalesCase.class);
+        registerSelf(map, CommandId.AFTERSALES_CONFIRM_COUNTER, AfterSalesCase.class);
         registerMerchantOrPlatform(
                 map,
                 CommandId.AFTERSALES_REVIEW,

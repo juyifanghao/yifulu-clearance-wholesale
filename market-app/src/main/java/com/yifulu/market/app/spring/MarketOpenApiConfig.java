@@ -438,8 +438,12 @@ public class MarketOpenApiConfig {
             return true;
         }
         return switch (schemaName) {
-            case "AfterSalesReviewRequestDTO" -> "returnDisposition".equals(field);
-            case "AfterSalesOpenRequestDTO" -> Set.of("refundPool", "shipmentId").contains(field);
+            case "AfterSalesReviewRequestDTO" ->
+                Set.of("returnDisposition", "counterOffer", "approvedOrCounterLineAmountsCents").contains(field);
+            case "AfterSalesOpenRequestDTO" -> Set.of(
+                    "quantities", "refundPool", "shipmentId", "resolutionMode", "requestedLineAmountsCents",
+                    "assetClaims").contains(field);
+            case "AfterSalesCounterConfirmRequestDTO" -> "note".equals(field);
             case "AttributeHistoricalRefundRequestDTO" ->
                 Set.of("afterSalesId", "refundReceiptEvidenceId", "carrierEvidenceId").contains(field);
             case "MerchantReviewRequestDTO" -> "sellerType".equals(field);

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.yifulu.market.domain.aftersales.adapter.repository.AfterSalesCaseRelationalRepository;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
+import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
@@ -27,6 +28,10 @@ import org.apache.ibatis.session.SqlSessionFactory;
  */
 public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSalesCaseRelationalRepository {
     private static final TypeReference<List<AfterSalesCase.TimelineEntry>> TIMELINE_LIST_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<Map<String, Long>> LONG_MAP_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<List<DamagedAssetClaim>> ASSET_CLAIM_LIST_TYPE = new TypeReference<>() {
     };
 
     private final SpringMyBatisTx tx;
@@ -154,6 +159,12 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         LocalDateTime createdAtUtc = FulfillmentSqlErrors.toUtcDateTime(afterSalesCase.createdAt());
         String evidenceIdsJson = MyBatisJson.writeStringList(afterSalesCase.evidenceIds());
         String timelineJson = MyBatisJson.writeValue(afterSalesCase.timeline());
+        String counterAmountsJson = afterSalesCase.counterLineAmountsCents().isEmpty()
+                ? null
+                : MyBatisJson.writeValue(new TreeMap<>(afterSalesCase.counterLineAmountsCents()));
+        String assetClaimsJson = afterSalesCase.assetClaims().isEmpty()
+                ? null
+                : MyBatisJson.writeValue(afterSalesCase.assetClaims());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -176,7 +187,10 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             afterSalesCase.returnTracking(),
                             createdAtUtc,
                             FulfillmentSqlErrors.toNullableUtcDateTime(afterSalesCase.reviewDeadline()),
-                            createdAtUtc);
+                            createdAtUtc,
+                            afterSalesCase.resolutionMode(),
+                            counterAmountsJson,
+                            assetClaimsJson);
                     insertLines(mapper, afterSalesCase);
                     return null;
                 },
@@ -190,6 +204,12 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         FulfillmentSqlErrors.requireNextVersion(afterSalesCase.version(), expectedVersion);
         String evidenceIdsJson = MyBatisJson.writeStringList(afterSalesCase.evidenceIds());
         String timelineJson = MyBatisJson.writeValue(afterSalesCase.timeline());
+        String counterAmountsJson = afterSalesCase.counterLineAmountsCents().isEmpty()
+                ? null
+                : MyBatisJson.writeValue(new TreeMap<>(afterSalesCase.counterLineAmountsCents()));
+        String assetClaimsJson = afterSalesCase.assetClaims().isEmpty()
+                ? null
+                : MyBatisJson.writeValue(afterSalesCase.assetClaims());
         FulfillmentSqlErrors.writeInTransaction(
                 tx,
                 session -> {
@@ -197,6 +217,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                     int updated = mapper.updateCaseOptimistic(
                             afterSalesCase.id(),
                             afterSalesCase.merchantId(),
+                            afterSalesCase.allocation().total(),
                             evidenceIdsJson,
                             timelineJson,
                             afterSalesCase.state(),
@@ -204,6 +225,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                             afterSalesCase.returnCarrier(),
                             afterSalesCase.returnTracking(),
                             FulfillmentSqlErrors.toNullableUtcDateTime(afterSalesCase.reviewDeadline()),
+                            counterAmountsJson,
+                            assetClaimsJson,
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                     syncLinesDiff(mapper, afterSalesCase);
@@ -426,6 +449,12 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         List<AfterSalesCase.TimelineEntry> timeline = (row.timelineJson() == null || row.timelineJson().isBlank())
                 ? List.of()
                 : MyBatisJson.readValue(row.timelineJson(), TIMELINE_LIST_TYPE);
+        Map<String, Long> counterAmounts = (row.counterAmountsJson() == null || row.counterAmountsJson().isBlank())
+                ? Map.of()
+                : MyBatisJson.readValue(row.counterAmountsJson(), LONG_MAP_TYPE);
+        List<DamagedAssetClaim> assetClaims = (row.assetClaimsJson() == null || row.assetClaimsJson().isBlank())
+                ? List.of()
+                : MyBatisJson.readValue(row.assetClaimsJson(), ASSET_CLAIM_LIST_TYPE);
         return new AfterSalesCase(
                 row.id(),
                 row.version(),
@@ -444,7 +473,10 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
                 FulfillmentSqlErrors.fromNullableUtcDateTime(row.reviewDeadline()),
                 timeline,
                 refundTarget,
-                settledUnshipped);
+                settledUnshipped,
+                row.resolutionMode(),
+                counterAmounts,
+                assetClaims);
     }
 
     private static void collectLinePools(

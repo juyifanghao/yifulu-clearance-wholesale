@@ -304,6 +304,14 @@ export interface AfterSalesItem {
   time: string;
   rawState?: string;
   type?: string;
+  resolutionMode?: string;
+  lineCents?: Record<string, number>;
+  counterLineAmountsCents?: Record<string, number>;
+  assetClaims?: Array<{
+    assetRef: string;
+    damagedQty: number;
+    agreedAmountCents: number;
+  }>;
   merchantId?: string;
   ownerId?: string;
   amount?: number;

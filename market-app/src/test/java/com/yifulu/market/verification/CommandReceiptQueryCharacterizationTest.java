@@ -94,7 +94,7 @@ class CommandReceiptQueryCharacterizationTest {
                     assertEquals("FORBIDDEN", ex.code(), "Command must be registered: " + httpName);
                 }
             }
-            assertEquals(76, httpCommandCount);
+            assertEquals(77, httpCommandCount);
 
             BusinessException unknown = assertThrows(
                     BusinessException.class,

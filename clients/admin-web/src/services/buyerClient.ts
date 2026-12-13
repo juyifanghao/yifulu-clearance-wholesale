@@ -535,6 +535,15 @@ export const buyerClient = {
     ),
   openAfterSales: (payload: CommandPayloads["aftersales.open"]) =>
     buyerCommand<"aftersales.open", BuyerAfterSales>("aftersales.open", payload),
+  confirmAfterSalesCounter: (caseId: string, accept: boolean, note?: string) =>
+    buyerCommand<"aftersales.confirmCounter", BuyerAfterSales>(
+      "aftersales.confirmCounter",
+      {
+        caseId,
+        accept,
+        ...(note && note.trim() ? { note: note.trim() } : {}),
+      },
+    ),
   returnAfterSales: (
     afterSalesId: string,
     carrier: string,

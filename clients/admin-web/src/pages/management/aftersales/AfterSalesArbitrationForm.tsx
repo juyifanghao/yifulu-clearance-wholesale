@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import { Alert, Button, Card, Input, Segmented, Select, Space, Tag } from "antd";
+import { formatMoneyFromCents } from "../../../domain/money";
 
 const ARBITRATE_APPROVE_PRESETS = [
   "经核查双方举证凭证，买家反映的商品问题属实，支持买家售后诉求",
@@ -18,11 +19,15 @@ export function AfterSalesArbitrationForm({
   canDecide,
   caseBusy,
   decidingReturnedGoods,
+  isAmountBased = false,
+  requestedLineCents,
+  arbitratedAmountsYuan,
   decisionApprove,
   returnDisposition,
   decisionReason,
   onSelectApprove,
   onReturnDispositionChange,
+  onArbitratedLineAmountYuanChange,
   onReasonChange,
   onSubmit,
 }: {
@@ -30,6 +35,9 @@ export function AfterSalesArbitrationForm({
   canDecide: boolean;
   caseBusy: boolean;
   decidingReturnedGoods: boolean;
+  isAmountBased?: boolean;
+  requestedLineCents?: Record<string, number>;
+  arbitratedAmountsYuan?: Record<string, string>;
   decisionApprove: boolean;
   returnDisposition: "ACCEPT_RETURN" | "REQUIRE_RESHIP";
   decisionReason: string;
@@ -37,6 +45,7 @@ export function AfterSalesArbitrationForm({
   onReturnDispositionChange: (
     next: "ACCEPT_RETURN" | "REQUIRE_RESHIP",
   ) => void;
+  onArbitratedLineAmountYuanChange?: (lineId: string, value: string) => void;
   onReasonChange: (next: string) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
@@ -91,6 +100,37 @@ export function AfterSalesArbitrationForm({
             />
           </div>
         )}
+
+        {decisionApprove &&
+          isAmountBased &&
+          requestedLineCents &&
+          Object.keys(requestedLineCents).length > 0 && (
+            <div className="space-y-2 rounded-lg border border-line bg-surface p-3">
+              <div className="text-console font-medium text-ink-primary">
+                平台核定最终赔付金额（每行须大于 0 且不超过原申请冻结金额）
+              </div>
+              {Object.entries(requestedLineCents).map(([lineId, maxCents]) => (
+                <div
+                  key={lineId}
+                  className="flex items-center justify-between gap-2 text-dense"
+                >
+                  <span className="text-ink-secondary">
+                    上限 {formatMoneyFromCents(maxCents)}
+                  </span>
+                  <Input
+                    value={arbitratedAmountsYuan?.[lineId] ?? ""}
+                    onChange={(e) =>
+                      onArbitratedLineAmountYuanChange?.(lineId, e.target.value)
+                    }
+                    prefix="¥"
+                    placeholder="核定金额（元）"
+                    className="w-40"
+                    aria-label={`仲裁核定金额 ${lineId}`}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
 
         <div className="space-y-2">
           <div className="text-dense text-ink-muted">常用裁决依据：</div>

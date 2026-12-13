@@ -4,6 +4,7 @@ import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.CommandId;
 import com.yifulu.market.cases.shared.JobLeaseCoordinator;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesResolutionMode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesReturnDisposition;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
@@ -74,6 +75,7 @@ class IdentifierAndEnumGovernanceTest {
                 PaymentVoucherState.SUBMITTED,
                 RefundOrderState.REQUESTED,
                 AfterSalesReturnDisposition.ACCEPT_RETURN,
+                AfterSalesResolutionMode.NEGOTIATED_COMPENSATION,
                 RefundSourcePool.PRE_RECEIPT,
                 MixedThresholdType.QUANTITY,
                 StatementEntryType.SUMMARY);
@@ -164,8 +166,8 @@ class IdentifierAndEnumGovernanceTest {
                 assertThrows(IllegalStateException.class, cmd::requireHttpName);
             }
         }
-        assertEquals(78, receiptActions.size());
-        assertEquals(76, httpNames.size());
+        assertEquals(79, receiptActions.size());
+        assertEquals(77, httpNames.size());
 
         Set<String> eventCodes = new HashSet<>();
         for (OutboxEventType ev : OutboxEventType.values()) {
@@ -182,7 +184,7 @@ class IdentifierAndEnumGovernanceTest {
         Path repoRoot = resolveRepoRoot();
         List<String> rawViolations = new ArrayList<>();
         var controllerCommands = CommandEndpointMetadata.allCommands();
-        assertEquals(75, controllerCommands.size(), "Native command controllers must expose 75 commands");
+        assertEquals(76, controllerCommands.size(), "Native command controllers must expose 76 commands");
         for (var entry : controllerCommands) {
             if (CommandId.findByHttpName(entry.name()).isEmpty()) {
                 rawViolations.add("Native controller @CommandEndpoint unregistered in CommandId: " + entry.name());

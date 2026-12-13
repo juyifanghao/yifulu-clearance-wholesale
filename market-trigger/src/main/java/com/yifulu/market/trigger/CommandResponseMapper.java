@@ -2,6 +2,7 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
 import com.yifulu.market.api.dto.aftersales.AllocationResponseDTO;
+import com.yifulu.market.api.dto.aftersales.DamagedAssetClaimDTO;
 import com.yifulu.market.api.dto.aftersales.TimelineEntryResponseDTO;
 import com.yifulu.market.api.dto.cart.CartItemResponseDTO;
 import com.yifulu.market.api.dto.cart.CartResponseDTO;
@@ -34,6 +35,7 @@ import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
 import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.TimelineEntry;
+import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.cart.model.aggregate.Cart.Item;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
@@ -77,6 +79,9 @@ public final class CommandResponseMapper {
         return CommerceResponseMapper.from(value);
     }
     public static AllocationResponseDTO from(Allocation value) {
+        return CommerceResponseMapper.from(value);
+    }
+    public static DamagedAssetClaimDTO from(DamagedAssetClaim value) {
         return CommerceResponseMapper.from(value);
     }
     public static CartResponseDTO from(Cart value) {

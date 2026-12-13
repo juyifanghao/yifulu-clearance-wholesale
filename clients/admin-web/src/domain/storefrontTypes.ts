@@ -494,12 +494,23 @@ export interface BuyerAfterSales {
   merchantId: string;
   orderId: string;
   type: "REFUND_ONLY" | "RETURN_REFUND" | (string & {});
+  resolutionMode?:
+    | "QUANTITY_REFUND"
+    | "NEGOTIATED_COMPENSATION"
+    | "PARTIAL_ASSET_RETURN"
+    | (string & {});
   quantities?: Record<string, number>;
   allocation?: {
     quantities?: Record<string, number>;
     cents?: Record<string, number>;
     freightCents?: number;
   };
+  counterLineAmountsCents?: Record<string, number>;
+  assetClaims?: Array<{
+    assetRef: string;
+    damagedQty: number;
+    agreedAmountCents: number;
+  }>;
   reason: string;
   evidenceIds?: string[];
   state: string;

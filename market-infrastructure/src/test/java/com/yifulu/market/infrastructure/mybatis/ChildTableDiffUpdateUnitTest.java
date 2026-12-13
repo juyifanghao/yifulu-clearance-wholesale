@@ -335,22 +335,24 @@ class ChildTableDiffUpdateUnitTest {
                                 (String) args[5], (Long) args[6], (Long) args[7], (String) args[8], (String) args[9],
                                 (String) args[10], (String) args[11], (String) args[12], (String) args[13],
                                 (String) args[14],
-                                (LocalDateTime) args[15], (LocalDateTime) args[16], (LocalDateTime) args[17]));
+                                (LocalDateTime) args[15], (LocalDateTime) args[16], (LocalDateTime) args[17],
+                                (String) args[18], (String) args[19], (String) args[20]));
                         yield 1;
                     }
                     case "selectById" -> headers.get((String) args[0]);
                     case "selectLinesByCaseId" -> List.copyOf(lines.values());
                     case "updateCaseOptimistic" -> {
                         AfterSalesCaseRow cur = headers.get((String) args[0]);
-                        if (cur == null || cur.version() != (Long) args[9]) {
+                        if (cur == null || cur.version() != (Long) args[12]) {
                             yield 0;
                         }
                         headers.put(cur.id(), new AfterSalesCaseRow(
                                 cur.id(), cur.version() + 1, cur.ownerId(), cur.merchantId(), cur.orderId(),
-                                cur.type(), cur.freightCents(), cur.totalRefundCents(), cur.reason(), (String) args[2],
-                                (String) args[3], (String) args[4], (String) args[5], (String) args[6],
-                                (String) args[7],
-                                cur.createdAt(), (LocalDateTime) args[8], cur.updatedAt()));
+                                cur.type(), cur.freightCents(), (Long) args[2], cur.reason(), (String) args[3],
+                                (String) args[4], (String) args[5], (String) args[6], (String) args[7],
+                                (String) args[8],
+                                cur.createdAt(), (LocalDateTime) args[9], cur.updatedAt(),
+                                cur.resolutionMode(), (String) args[10], (String) args[11]));
                         yield 1;
                     }
                     case "insertLine" -> {

@@ -1,5 +1,6 @@
 import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
 import { translateStorefrontError } from "../storefrontApi";
+import { formatMoneyFromCents, parseYuanToCents } from "../../../domain/money";
 import {
   clampAfterSalesQuantities,
   listSelectableInTransitShipments,
@@ -10,6 +11,10 @@ import {
   type ResolvedLineCap,
 } from "../../../domain/afterSalesPoolCap";
 
+export type AfterSalesResolutionModeOption =
+  | "QUANTITY_REFUND"
+  | "NEGOTIATED_COMPENSATION";
+
 export function lineBudgetRemainingQty(
   order: BuyerOrder,
   lineId: string,
@@ -18,6 +23,74 @@ export function lineBudgetRemainingQty(
   const held = Number(order.refundBudget?.heldQty?.[lineId] ?? 0);
   const paid = Number(order.refundBudget?.paidQty?.[lineId] ?? 0);
   return Math.max(0, lineQty - held - paid);
+}
+
+export function lineBudgetRemainingCents(
+  order: BuyerOrder,
+  lineId: string,
+  lineGoodsCents: number,
+): number {
+  const held = Number(order.refundBudget?.heldCents?.[lineId] ?? 0);
+  const paid = Number(order.refundBudget?.paidCents?.[lineId] ?? 0);
+  return Math.max(0, lineGoodsCents - held - paid);
+}
+
+export function parseYuanInputToCents(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return null;
+  return parseYuanToCents(trimmed);
+}
+
+export function validateCompensationLineAmounts(
+  order: BuyerOrder,
+  afAmountsYuan: Record<string, string>,
+):
+  | { ok: true; requestedLineAmountsCents: Record<string, number> }
+  | { ok: false; error: string } {
+  const requestedLineAmountsCents: Record<string, number> = {};
+  for (const line of order.lines) {
+    const raw = (afAmountsYuan[line.lineId] ?? "").trim();
+    if (!raw) continue;
+    const cents = parseYuanInputToCents(raw);
+    if (cents === null || cents < 0) {
+      return {
+        ok: false,
+        error: `商品「${line.title}」请输入有效的索赔金额（最多保留两位小数）`,
+      };
+    }
+    if (cents === 0) continue;
+    const shippedQty = Number(order.shipped?.[line.lineId] ?? 0);
+    if (shippedQty <= 0) {
+      return {
+        ok: false,
+        error: `商品「${line.title}」尚未发货，暂不支持定额折价赔偿`,
+      };
+    }
+    const remQty = lineBudgetRemainingQty(order, line.lineId, line.quantity);
+    if (remQty <= 0) {
+      return {
+        ok: false,
+        error: `商品「${line.title}」已无剩余可退数量，不可再发起定额赔偿`,
+      };
+    }
+    const maxCents = lineBudgetRemainingCents(
+      order,
+      line.lineId,
+      line.goodsCents,
+    );
+    if (cents > maxCents) {
+      return {
+        ok: false,
+        error: `商品「${line.title}」索赔金额超出剩余可退额度（最多 ${formatMoneyFromCents(maxCents)}）`,
+      };
+    }
+    requestedLineAmountsCents[line.lineId] = cents;
+  }
+  if (Object.keys(requestedLineAmountsCents).length === 0) {
+    return { ok: false, error: "请至少为一项已发货商品填写大于 0 的协商赔偿金额" };
+  }
+  return { ok: true, requestedLineAmountsCents };
 }
 
 function buildFallbackCap(
@@ -181,19 +254,23 @@ export function validateAfterSalesLines(
 }
 
 export interface AfterSalesDraftState {
+  resolutionMode: AfterSalesResolutionModeOption;
   afType: AfterSalesType;
   afReason: string;
   refundTarget: string;
   afQtys: Record<string, string>;
+  afAmountsYuan: Record<string, string>;
   afFiles: File[];
   afIncludeFreight: boolean;
 }
 
 export const INITIAL_AFTERSALES_DRAFT: AfterSalesDraftState = {
+  resolutionMode: "QUANTITY_REFUND",
   afType: "REFUND_ONLY",
   afReason: "",
   refundTarget: "",
   afQtys: {},
+  afAmountsYuan: {},
   afFiles: [],
   afIncludeFreight: false,
 };
@@ -205,6 +282,7 @@ export type AfterSalesDraftAction =
       order: BuyerOrder;
       snapshot: AfterSalesPoolsSnapshot;
     }
+  | { type: "SET_RESOLUTION_MODE"; mode: AfterSalesResolutionModeOption }
   | {
       type: "SET_TYPE";
       afType: AfterSalesType;
@@ -225,6 +303,7 @@ export type AfterSalesDraftAction =
       numericCaps: Record<string, number>;
     }
   | { type: "SET_LINE_QTY"; lineId: string; value: string }
+  | { type: "SET_LINE_AMOUNT_YUAN"; lineId: string; value: string }
   | { type: "SET_REASON"; value: string }
   | { type: "SET_FILES"; files: File[] }
   | { type: "SET_INCLUDE_FREIGHT"; value: boolean };
@@ -236,20 +315,34 @@ export function afterSalesDraftReducer(
   switch (action.type) {
     case "RESET_ORDER": {
       const defaults: Record<string, string> = {};
+      const amountDefaults: Record<string, string> = {};
       for (const line of action.order.lines) {
         defaults[line.lineId] = String(
           lineBudgetRemainingQty(action.order, line.lineId, line.quantity),
         );
+        amountDefaults[line.lineId] = "";
       }
       return {
         ...state,
+        resolutionMode: "QUANTITY_REFUND",
         afType: "REFUND_ONLY",
         afReason: "",
         refundTarget: "",
         afFiles: [],
         afQtys: defaults,
+        afAmountsYuan: amountDefaults,
       };
     }
+    case "SET_RESOLUTION_MODE":
+      return {
+        ...state,
+        resolutionMode: action.mode,
+        afType: action.mode === "NEGOTIATED_COMPENSATION" ? "REFUND_ONLY" : state.afType,
+        afIncludeFreight:
+          action.mode === "NEGOTIATED_COMPENSATION"
+            ? false
+            : state.afIncludeFreight,
+      };
     case "APPLY_INITIAL_POOLS": {
       const nextQtys: Record<string, string> = {};
       for (const line of action.order.lines) {
@@ -296,6 +389,11 @@ export function afterSalesDraftReducer(
       return {
         ...state,
         afQtys: { ...state.afQtys, [action.lineId]: action.value },
+      };
+    case "SET_LINE_AMOUNT_YUAN":
+      return {
+        ...state,
+        afAmountsYuan: { ...state.afAmountsYuan, [action.lineId]: action.value },
       };
     case "SET_REASON":
       return { ...state, afReason: action.value };
