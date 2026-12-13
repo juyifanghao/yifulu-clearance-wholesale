@@ -5,6 +5,7 @@ const {
   loadCatalogPage,
 } = require("../../utils/catalogPager");
 const { buildShopSharePayload } = require("../../utils/shareCard");
+const { summarizeTaxPolicy } = require("../../utils/invoice");
 const { api, run } = ui;
 
 Page({
@@ -15,6 +16,7 @@ Page({
     shopInitial: "",
     shopLogoSrc: "",
     logoFailed: false,
+    taxPolicySummary: "",
     pickupPoints: [],
     shopCategories: [],
     names: {},
@@ -109,8 +111,10 @@ Page({
   reload() {
     this.setData({
       shop: null,
+      shopInitial: "",
       shopLogoSrc: "",
       logoFailed: false,
+      taxPolicySummary: "",
       rawItems: [],
       items: [],
       cursor: "",
@@ -140,11 +144,13 @@ Page({
         const resolvedMerchantId =
           (shop && shop.merchantId) || this.data.merchantId;
         const shopLogoSrc = hasLogoRef ? shopLogoUrl(resolvedMerchantId) : "";
+        const taxPolicySummary = summarizeTaxPolicy(shop.taxPolicy);
         this.setData({
           shop,
           shopInitial: String(shop.shopName || "店").slice(0, 1),
           shopLogoSrc,
           logoFailed: false,
+          taxPolicySummary,
           names,
           pickupPoints,
           shopCategories: (shop.categories || []).map((c) => names[c] || c),

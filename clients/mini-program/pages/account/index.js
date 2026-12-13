@@ -122,7 +122,9 @@ Page({
     );
     if (!listingId) return Promise.resolve();
     return run(this, async () => {
-      await api.command("cart.change", { listingId, delta: qty });
+      await api.command("cart.batchChange", {
+        items: [{ listingId, delta: qty }],
+      });
       await ui.refreshCartBadge();
       if (typeof wx.showToast === "function") {
         wx.showToast({ title: "已按起批量加入进货车", icon: "success" });
