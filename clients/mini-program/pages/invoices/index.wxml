@@ -2,75 +2,100 @@
 <view class="page">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
-  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="tabs">
-    <view class="tab {{tab === 'records' ? 'active' : ''}}" data-tab="records" bindtap="switchTab">
-      发票记录 ({{records.length}})
-    </view>
-    <view class="tab {{tab === 'apply' ? 'active' : ''}}" data-tab="apply" bindtap="switchTab">
-      可开票订单 ({{eligibleOrders.length}})
-    </view>
-    <view class="tab {{tab === 'profiles' ? 'active' : ''}}" data-tab="profiles" bindtap="switchTab">
-      发票抬头 ({{profiles.length}})
+  <!-- 顶部电子发票服务指引条 -->
+  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="invoice-guide-banner">
+    <image class="invoice-guide-icon" src="/assets/icons/invoice-badge.png" mode="aspectFit"/>
+    <view class="invoice-guide-body">
+      <view class="invoice-guide-title">电子发票服务中心</view>
+      <view class="invoice-guide-desc">自营及已开通在线开票的商家订单支持数电普票/专票申请、抬头一键复用与 PDF 下载</view>
     </view>
   </view>
 
+  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="tabs">
+    <view class="tab {{tab === 'records' ? 'active' : ''}}" data-tab="records" bindtap="switchTab">
+      <text>发票记录</text>
+      <text class="invoice-tab-num tabular-nums">({{records.length}})</text>
+    </view>
+    <view class="tab {{tab === 'apply' ? 'active' : ''}}" data-tab="apply" bindtap="switchTab">
+      <text>可开票订单</text>
+      <text class="invoice-tab-num tabular-nums">({{eligibleOrders.length}})</text>
+    </view>
+    <view class="tab {{tab === 'profiles' ? 'active' : ''}}" data-tab="profiles" bindtap="switchTab">
+      <text>发票抬头</text>
+      <text class="invoice-tab-num tabular-nums">({{profiles.length}})</text>
+    </view>
+  </view>
+
+  <!-- Tab 1：发票记录 -->
   <block wx:if="{{tab === 'records' && authState !== 'LOGIN_REQUIRED'}}">
-    <view wx:if="{{loaded && !busy && !records.length}}" class="state-card">
-      <view class="state-title">暂无开票记录</view>
-      <view class="state-action">
-        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">查看订单</navigator>
+    <view wx:if="{{loaded && !busy && !records.length}}" class="empty-panel">
+      <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+      <view class="empty-panel-title">暂无开票记录</view>
+      <view class="empty-panel-desc">已付款订单可在「可开票订单」或订单详情中随时提交数电开票申请</view>
+      <view class="empty-panel-action">
+        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">查看我的订单</navigator>
       </view>
     </view>
 
-    <view wx:for="{{records}}" wx:key="id" class="card">
-      <view class="row-between" style="margin-bottom:10rpx">
-        <text class="tag {{item.stateClass}}">{{item.stateText}}</text>
-        <text class="price" style="font-size:30rpx">¥{{item.amountText}}</text>
-      </view>
-      <view class="kv">
-        <text class="k">关联订单</text>
-        <text class="v text-link" style="margin:0" data-order-id="{{item.orderId}}" bindtap="openOrder">订单 {{item.orderShortNo}} ›</text>
-      </view>
-      <view class="kv">
-        <text class="k">开票主体</text>
-        <text class="v">{{item.issuerModeText}}</text>
-      </view>
-      <view class="kv">
-        <text class="k">发票类型</text>
-        <text class="v">{{item.invoiceTypeText}} · {{item.buyerKindText}}</text>
-      </view>
-      <view class="kv">
-        <text class="k">发票抬头</text>
-        <text class="v">{{item.title}}</text>
-      </view>
-      <view wx:if="{{item.taxId}}" class="kv">
-        <text class="k">税号</text>
-        <view class="v">
-          <text class="mono">{{item.taxId}}</text>
-          <text class="copy-pill" data-text="{{item.taxId}}" data-label="税号已复制" bindtap="copyText">复制</text>
+    <view wx:for="{{records}}" wx:key="id" class="card invoice-record-card">
+      <view class="invoice-card-top">
+        <view class="invoice-amount-col">
+          <view class="muted">开票金额</view>
+          <view class="price-row">
+            <text class="price-symbol">¥</text>
+            <text class="price-int invoice-card-amount tabular-nums">{{item.amountText}}</text>
+          </view>
+        </view>
+        <view class="invoice-top-badges">
+          <text class="tag {{item.issuerModeText === '平台自营开票' ? 'tag-orange' : 'tag-blue'}}">{{item.issuerModeText}}</text>
+          <text class="tag {{item.stateClass}}">{{item.stateText}}</text>
         </view>
       </view>
-      <view wx:if="{{item.invoiceNo}}" class="kv">
-        <text class="k">发票号码</text>
-        <view class="v">
-          <text class="mono">{{item.invoiceNo}}</text>
-          <text class="copy-pill" data-text="{{item.invoiceNo}}" data-label="发票号码已复制" bindtap="copyText">复制</text>
+
+      <view class="invoice-kv-list">
+        <view class="kv">
+          <text class="k">发票抬头</text>
+          <text class="v invoice-title-val">{{item.title}}</text>
+        </view>
+        <view class="kv">
+          <text class="k">发票类型</text>
+          <text class="v">{{item.invoiceTypeText}} · {{item.buyerKindText}}</text>
+        </view>
+        <view class="kv">
+          <text class="k">关联订单</text>
+          <text class="v text-link invoice-order-link" data-order-id="{{item.orderId}}" bindtap="openOrder">订单 {{item.orderShortNo}} ›</text>
+        </view>
+        <view wx:if="{{item.taxId}}" class="kv">
+          <text class="k">税号</text>
+          <view class="v">
+            <text class="mono">{{item.taxId}}</text>
+            <text class="copy-pill" data-text="{{item.taxId}}" data-label="税号已复制" bindtap="copyText">复制</text>
+          </view>
+        </view>
+        <view wx:if="{{item.invoiceNo}}" class="kv">
+          <text class="k">发票号码</text>
+          <view class="v">
+            <text class="mono">{{item.invoiceNo}}</text>
+            <text class="copy-pill" data-text="{{item.invoiceNo}}" data-label="发票号码已复制" bindtap="copyText">复制</text>
+          </view>
+        </view>
+        <view wx:if="{{item.email}}" class="kv">
+          <text class="k">收票邮箱</text>
+          <text class="v">{{item.email}}</text>
+        </view>
+        <view wx:if="{{item.issuedText}}" class="kv">
+          <text class="k">开具时间</text>
+          <text class="v tabular-nums">{{item.issuedText}}</text>
         </view>
       </view>
-      <view wx:if="{{item.email}}" class="kv">
-        <text class="k">收票邮箱</text>
-        <text class="v">{{item.email}}</text>
-      </view>
-      <view wx:if="{{item.issuedText}}" class="kv">
-        <text class="k">开具时间</text>
-        <text class="v">{{item.issuedText}}</text>
-      </view>
-      <view wx:if="{{item.rejectReasonText}}" class="error" style="margin-top:10rpx">
+
+      <view wx:if="{{item.rejectReasonText}}" class="error">
         驳回原因：{{item.rejectReasonText}}
       </view>
-      <view wx:if="{{item.redFlushReasonText || item.redFlushInvoiceNo}}" class="note" style="margin-top:10rpx">
+      <view wx:if="{{item.redFlushReasonText || item.redFlushInvoiceNo}}" class="note">
         {{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{item.redFlushReasonText || ''}}{{item.redFlushInvoiceNo ? (((item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + item.redFlushInvoiceNo + '）') : ''}}
       </view>
+
       <view wx:if="{{item.historyOpen}}" class="invoice-history">
         <view class="invoice-history-head">
           <text class="invoice-history-title">票据历史</text>
@@ -84,46 +109,53 @@
             </view>
             <view wx:if="{{doc.number !== doc.blueInvoiceNo && doc.blueInvoiceNo}}" class="muted invoice-history-sub">对应原蓝字票：{{doc.blueInvoiceNo}}</view>
           </view>
-          <button wx:if="{{doc.evidenceId}}" class="secondary invoice-history-pdf" size="mini" data-evidence-id="{{doc.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">查看 PDF</button>
+          <button wx:if="{{doc.evidenceId}}" class="btn btn-sm btn-ghost" data-evidence-id="{{doc.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">查看 PDF</button>
         </view>
         <view wx:if="{{!item.history.length}}" class="muted invoice-history-empty">暂无历史票据</view>
       </view>
-      <view class="row invoice-actions" style="margin-top:12rpx">
-        <button wx:if="{{!item.historyOpen && (item.invoiceNo || item.redFlushInvoiceNo || item.history.length)}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="openHistory" disabled="{{busy}}">查看票据历史</button>
-        <button wx:elif="{{item.historyOpen}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="closeHistory" disabled="{{busy}}">收起票据历史</button>
-        <button wx:if="{{item.evidenceId}}" class="primary" size="mini" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">查看电子发票</button>
-        <button wx:if="{{item.redFlushEvidenceId}}" class="secondary" size="mini" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">{{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '查看历史红字发票' : '查看红字发票'}}</button>
-        <button wx:if="{{item.canResubmit}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">重新开票</button>
-        <button wx:elif="{{item.state === 'RED_FLUSHED'}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">查看订单</button>
+
+      <view class="card-actions">
+        <button wx:if="{{!item.historyOpen && (item.invoiceNo || item.redFlushInvoiceNo || item.history.length)}}" class="btn btn-sm btn-outline" data-id="{{item.id}}" bindtap="openHistory" disabled="{{busy}}">票据历史</button>
+        <button wx:elif="{{item.historyOpen}}" class="btn btn-sm btn-outline" data-id="{{item.id}}" bindtap="closeHistory" disabled="{{busy}}">收起历史</button>
+        <button wx:if="{{item.redFlushEvidenceId}}" class="btn btn-sm btn-ghost" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">{{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '历史红票' : '查看红票'}}</button>
+        <button wx:if="{{item.canResubmit}}" class="btn btn-sm btn-ghost" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">重新开票</button>
+        <button wx:elif="{{item.state === 'RED_FLUSHED'}}" class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">查看订单</button>
+        <button wx:if="{{item.evidenceId}}" class="btn btn-sm btn-primary" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">查看电子发票</button>
       </view>
     </view>
   </block>
 
+  <!-- Tab 2：可开票订单 -->
   <block wx:if="{{tab === 'apply' && authState !== 'LOGIN_REQUIRED'}}">
-    <view wx:if="{{loaded && !busy && !eligibleOrders.length}}" class="state-card">
-      <view class="state-title">暂无待申请开票的已付款订单</view>
-      <view class="muted" style="margin-top:8rpx">仅展示平台自营或已开通在线开票的入驻商家已付款订单</view>
+    <view wx:if="{{loaded && !busy && !eligibleOrders.length}}" class="empty-panel">
+      <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+      <view class="empty-panel-title">暂无待申请开票订单</view>
+      <view class="empty-panel-desc">仅展示平台自营或已开通在线开票的入驻商家已付款订单，无售后冻结时即可在线开票</view>
+      <view class="empty-panel-action">
+        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">查看全部订单</navigator>
+      </view>
     </view>
 
     <view wx:for="{{eligibleOrders}}" wx:key="orderId" class="card">
-      <view class="row-between" style="margin-bottom:8rpx">
-        <text class="card-title">{{item.shopName}}</text>
-        <text class="tag tag-blue">{{item.issuerModeText}}</text>
+      <view class="invoice-card-top">
+        <view class="invoice-amount-col">
+          <view class="eligible-shop-row">
+            <text class="card-title">{{item.shopName}}</text>
+            <text class="tag {{item.sellerType === 'SELF_OPERATED' ? 'tag-orange' : 'tag-blue'}}">{{item.issuerModeText}}</text>
+          </view>
+          <view class="muted tabular-nums eligible-order-no">订单 {{item.shortNo}}</view>
+        </view>
+        <view class="eligible-amount-col">
+          <view class="muted">可开票额</view>
+          <view class="price tabular-nums eligible-amount">¥{{item.netPaidText}}</view>
+        </view>
       </view>
-      <view class="kv">
-        <text class="k">订单编号</text>
-        <text class="v mono">{{item.shortNo}}</text>
-      </view>
-      <view class="kv">
-        <text class="k">可开票额</text>
-        <text class="v price" style="font-size:28rpx">¥{{item.netPaidText}}</text>
-      </view>
-      <view class="note" style="margin-top:8rpx">
+      <view class="note eligible-policy-note">
         卖家税票承诺：{{item.taxPolicySummary}}
       </view>
-      <view class="row" style="margin-top:12rpx">
-        <button class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单</button>
-        <button class="primary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrderInvoiceSheet" disabled="{{busy}}">申请开票</button>
+      <view class="card-actions">
+        <button class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单</button>
+        <button class="btn btn-sm btn-primary" data-order-id="{{item.orderId}}" bindtap="openOrderInvoiceSheet" disabled="{{busy}}">立即申请开票</button>
       </view>
     </view>
 
@@ -131,11 +163,11 @@
       <view class="sheet-mask" bindtap="closeOrderInvoiceSheet"></view>
       <view class="sheet" catchtap="noop">
         <view class="sheet-close" bindtap="closeOrderInvoiceSheet">×</view>
-        <view class="card-title" style="font-size:30rpx;margin-bottom:8rpx">提交开票申请 · {{requestOrder.shortNo}}</view>
-        <view class="note" style="margin-bottom:12rpx">{{requestOrder.taxPolicySummary}}</view>
+        <view class="card-title sheet-title">提交开票申请 · {{requestOrder.shortNo}}</view>
+        <view class="note sheet-policy-note">{{requestOrder.taxPolicySummary}}</view>
         <view wx:if="{{error}}" class="error">{{error}}</view>
 
-        <view class="label">选择已存抬头或直接填写</view>
+        <view class="label">选择已存抬头或临时填写</view>
         <view class="seg-row" style="flex-wrap:wrap">
           <view
             wx:for="{{profiles}}"
@@ -193,7 +225,7 @@
           </block>
         </block>
 
-        <view class="row" style="margin-top:16rpx">
+        <view class="row sheet-actions">
           <button class="secondary" bindtap="closeOrderInvoiceSheet" disabled="{{busy}}">取消</button>
           <button class="primary" bindtap="submitOrderInvoiceRequest" loading="{{busy}}" disabled="{{busy}}">提交开票申请</button>
         </view>
@@ -201,32 +233,38 @@
     </block>
   </block>
 
+  <!-- Tab 3：发票抬头 -->
   <block wx:if="{{tab === 'profiles' && authState !== 'LOGIN_REQUIRED'}}">
-    <view wx:if="{{!formOpen}}" class="row">
+    <view wx:if="{{!formOpen}}" class="row profile-top-actions">
       <button class="primary" bindtap="openCreate" disabled="{{busy}}">新增抬头</button>
       <button wx:if="{{canChooseInvoiceTitle}}" class="secondary" bindtap="importWechatInvoice" disabled="{{busy}}">导入微信抬头</button>
     </view>
 
-    <view wx:if="{{loaded && !busy && !profiles.length && !formOpen}}" class="empty">
-      暂无发票抬头
+    <view wx:if="{{loaded && !busy && !profiles.length && !formOpen}}" class="empty-panel">
+      <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+      <view class="empty-panel-title">暂无常用发票抬头</view>
+      <view class="empty-panel-desc">提前维护企业或个人抬头信息，后续申请电子发票时可一键带入</view>
+      <view class="empty-panel-action">
+        <view class="btn btn-primary" bindtap="openCreate">立即新增抬头</view>
+      </view>
     </view>
 
     <view wx:for="{{profiles}}" wx:key="id" class="card">
-      <view class="row-between" style="margin-bottom:8rpx">
+      <view class="row-between profile-card-head">
         <text class="card-title">{{item.title}}</text>
         <text class="tag {{item.invoiceType === 'SPECIAL' ? 'tag-blue' : 'tag-orange'}}">{{item.invoiceTypeText}}</text>
       </view>
-      <view class="muted">
+      <view class="muted profile-meta-line">
         <text>{{item.buyerKindText}}{{item.taxId ? ' · 税号 ' + item.taxId : ''}}</text>
         <text wx:if="{{item.taxId}}" class="copy-pill" data-text="{{item.taxId}}" data-label="税号已复制" bindtap="copyText">复制</text>
       </view>
-      <view wx:if="{{item.email}}" class="muted" style="margin-top:4rpx">邮箱：{{item.email}}</view>
-      <view wx:if="{{item.invoiceType === 'SPECIAL'}}" class="muted" style="margin-top:4rpx">
+      <view wx:if="{{item.email}}" class="muted profile-meta-line">邮箱：{{item.email}}</view>
+      <view wx:if="{{item.invoiceType === 'SPECIAL'}}" class="muted profile-meta-line tabular-nums">
         {{item.bankName}} · {{item.bankAccount}}
       </view>
       <view class="card-actions">
         <view class="btn btn-sm btn-outline" data-id="{{item.id}}" bindtap="openEdit">编辑</view>
-        <view class="btn btn-sm btn-outline danger" data-id="{{item.id}}" bindtap="deleteProfile">删除</view>
+        <view class="btn btn-sm btn-danger" data-id="{{item.id}}" bindtap="deleteProfile">删除</view>
       </view>
     </view>
 
@@ -234,8 +272,8 @@
       <view class="sheet-mask" bindtap="cancelForm"></view>
       <view class="sheet" catchtap="noop">
         <view class="sheet-close" bindtap="cancelForm">×</view>
-        <view class="row-between" style="margin-bottom:12rpx;padding-right:44rpx">
-          <text class="card-title" style="font-size:30rpx">{{editingId ? '编辑抬头' : '新增抬头'}}</text>
+        <view class="row-between profile-sheet-head">
+          <text class="card-title sheet-title">{{editingId ? '编辑抬头' : '新增抬头'}}</text>
           <view wx:if="{{canChooseInvoiceTitle}}" class="wx-import-btn" bindtap="importWechatInvoice">微信导入</view>
         </view>
 
@@ -284,7 +322,7 @@
           <input value="{{form.registerPhone}}" data-field="registerPhone" bindinput="onField" placeholder="营业执照电话" maxlength="40"/>
         </block>
 
-        <view class="row" style="margin-top:16rpx">
+        <view class="row sheet-actions">
           <button class="secondary" bindtap="cancelForm" disabled="{{busy}}">取消</button>
           <button class="primary" bindtap="saveProfile" loading="{{busy}}" disabled="{{busy}}">保存抬头</button>
         </view>

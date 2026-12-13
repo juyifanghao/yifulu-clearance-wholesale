@@ -2,9 +2,11 @@
 <view class="page with-bottom-bar">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
-  <view wx:if="{{!selections.length}}" class="state-card">
-    <view class="state-title">暂未选择商品</view>
-    <view class="state-action">
+  <view wx:if="{{!selections.length}}" class="empty-panel">
+    <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+    <view class="empty-panel-title">暂未选择结算商品</view>
+    <view class="empty-panel-desc">请先从进货车或商品详情选择需要结算的货源批次</view>
+    <view class="empty-panel-action">
       <view class="btn btn-primary" bindtap="backCart">返回进货车</view>
     </view>
   </view>
@@ -43,28 +45,35 @@
       {{detailLoadError}} · 点击重试
     </view>
 
+    <!-- 配送方式与收货地址卡 -->
     <view class="card">
       <view class="card-head">
-        <text class="card-title">配送方式</text>
-        <view class="row-inline">
-          <view wx:if="{{allowShip}}" class="chip chip-compact {{method === 'SHIP' ? 'active' : ''}}" data-method="SHIP" bindtap="pickMethod">快递物流</view>
-          <view wx:if="{{allowPickup}}" class="chip chip-compact {{method === 'PICKUP' ? 'active' : ''}}" data-method="PICKUP" bindtap="pickMethod">门店自提</view>
+        <view class="section-head-left">
+          <image class="section-icon" src="/assets/icons/location.png" mode="aspectFit"/>
+          <text class="card-title">{{method === 'PICKUP' ? '提货方式与门店' : '配送与收货地址'}}</text>
         </view>
+        <view wx:if="{{canChooseAddress && method === 'SHIP'}}" class="wx-import-btn" bindtap="importWechatAddress">获取微信地址</view>
       </view>
 
-      <view wx:if="{{canChooseAddress && method === 'SHIP'}}" class="row-between" style="margin-bottom:8rpx">
-        <text></text>
-        <view class="wx-import-btn" bindtap="importWechatAddress">获取微信地址</view>
+      <view class="delivery-cards">
+        <view wx:if="{{allowShip}}" class="delivery-option-card {{method === 'SHIP' ? 'active' : ''}}" data-method="SHIP" bindtap="pickMethod">
+          <view class="delivery-option-title">快递物流</view>
+          <view class="delivery-option-sub">商家直发 · 物流送达</view>
+        </view>
+        <view wx:if="{{allowPickup}}" class="delivery-option-card {{method === 'PICKUP' ? 'active' : ''}}" data-method="PICKUP" bindtap="pickMethod">
+          <view class="delivery-option-title">到店自提</view>
+          <view class="delivery-option-sub">核销提货 · 免运费</view>
+        </view>
       </view>
 
       <block wx:if="{{method === 'PICKUP'}}">
         <block wx:if="{{pickupPoints.length}}">
-          <view class="label" style="margin-top:4rpx">选择自提门店（共 {{pickupPoints.length}} 家）</view>
+          <view class="label">选择自提门店（共 {{pickupPoints.length}} 家）</view>
           <view class="pickup-list">
             <view wx:for="{{pickupPoints}}" wx:key="id" class="pickup-card {{item.id === pickupPointId ? 'active' : ''}}" data-id="{{item.id}}" bindtap="selectPickupPoint">
               <view class="row-between">
-                <text style="font-weight:700;font-size:27rpx">{{item.name}}</text>
-                <text class="tag {{item.id === pickupPointId ? 'tag-orange' : 'tag-gray'}}">{{item.id === pickupPointId ? '已选' : '切换'}}</text>
+                <text class="pickup-point-name">{{item.name}}</text>
+                <text class="tag {{item.id === pickupPointId ? 'tag-orange' : 'tag-gray'}}">{{item.id === pickupPointId ? '已选门店' : '选择'}}</text>
               </view>
               <view class="pickup-meta">地址：{{item.address}}</view>
               <view class="pickup-meta">
@@ -75,16 +84,21 @@
             </view>
           </view>
         </block>
-        <view wx:else="" class="pickup-brief" style="margin:6rpx 0 12rpx">
+        <view wx:else="" class="pickup-brief">
           自提地点：{{shopPickupAddress || '到店自提（以店铺公布地址为准）'}}{{shopPhone ? ' · ' + shopPhone : ''}}
         </view>
       </block>
 
-      <view class="label">{{method === 'PICKUP' ? '提货人' : '收货人'}}</view>
-      <input placeholder="姓名" value="{{receiver}}" data-field="receiver" maxlength="80" bindinput="input" bindblur="autoPreview"/>
-
-      <view class="label">手机号</view>
-      <input type="number" placeholder="11 位手机号" value="{{phone}}" data-field="phone" maxlength="40" bindinput="input" bindblur="autoPreview"/>
+      <view class="contact-form-grid">
+        <view class="contact-field">
+          <view class="label">{{method === 'PICKUP' ? '提货人' : '收货人'}}</view>
+          <input placeholder="姓名" value="{{receiver}}" data-field="receiver" maxlength="80" bindinput="input" bindblur="autoPreview"/>
+        </view>
+        <view class="contact-field">
+          <view class="label">手机号</view>
+          <input type="number" placeholder="11 位手机号" value="{{phone}}" data-field="phone" maxlength="40" bindinput="input" bindblur="autoPreview"/>
+        </view>
+      </view>
 
       <block wx:if="{{method === 'SHIP'}}">
         <view class="label">收货地址</view>
@@ -92,94 +106,116 @@
       </block>
     </view>
 
+    <!-- 商品清单卡 -->
     <view wx:if="{{previewItems.length}}" class="card">
       <view class="card-head">
-        <view class="card-title">{{shopName || '商品清单'}}<seller-badge source="{{shopMeta}}"/></view>
-        <text class="muted">共 {{previewItems.length}} 款</text>
+        <view class="section-head-left">
+          <image class="section-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
+          <view class="card-title">{{shopName || '商品清单'}}<seller-badge source="{{shopMeta}}"/></view>
+        </view>
+        <text class="muted tabular-nums">共 {{previewItems.length}} 款</text>
       </view>
       <view wx:for="{{previewItems}}" wx:key="listingId" class="checkout-line">
         <image wx:if="{{item.thumb}}" class="checkout-thumb" src="{{item.thumb}}" mode="aspectFill"/>
-        <view wx:else="" class="checkout-thumb checkout-thumb-fallback">货品</view>
+        <view wx:else="" class="checkout-thumb checkout-thumb-fallback">
+          <image class="thumb-fallback-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
+        </view>
         <view class="checkout-line-body">
-          <view class="row-between">
-            <text class="goods-title" style="flex:1">{{item.title}}</text>
-            <text style="font-weight:700">×{{item.quantity}} {{item.unit}}</text>
+          <view class="checkout-title-row">
+            <text class="checkout-item-title">{{item.title}}</text>
+            <text class="checkout-qty tabular-nums">×{{item.quantity}} {{item.unit}}</text>
           </view>
-          <view wx:if="{{item.specSummary}}" class="muted" style="margin-top:4rpx">{{item.specSummary}}</view>
-          <view wx:if="{{item.unitPriceText}}" class="muted" style="margin-top:4rpx">单价 ¥{{item.unitPriceText}}{{item.explain ? ' · ' + item.explain : ''}}</view>
-          <view class="row-between" style="margin-top:6rpx">
+          <view wx:if="{{item.specSummary}}" class="muted checkout-sub-meta">{{item.specSummary}}</view>
+          <view wx:if="{{item.unitPriceText}}" class="muted checkout-sub-meta tabular-nums">单价 ¥{{item.unitPriceText}}{{item.explain ? ' · ' + item.explain : ''}}</view>
+          <view class="checkout-item-foot">
             <text wx:if="{{item.negotiated && quote}}" class="tag tag-orange">议价锁价</text>
             <text wx:elif="{{item.negotiated && negotiatedQuoteFailed}}" class="muted">原议价已失效（挂牌参考价）</text>
-            <text wx:else=""></text>
-            <text wx:if="{{item.lineEstText}}" class="price" style="font-size:28rpx">¥{{item.lineEstText}}</text>
+            <text wx:if="{{item.lineEstText}}" class="price checkout-line-price tabular-nums">¥{{item.lineEstText}}</text>
           </view>
         </view>
       </view>
     </view>
 
+    <!-- 采购用途分段胶囊卡 -->
     <view class="card">
       <view class="card-head">
-        <text class="card-title">采购用途声明</text>
+        <text class="card-title">采购用途</text>
+        <text class="muted">按实际采购身份选择</text>
       </view>
-      <view class="row-inline" style="flex-wrap:wrap;gap:12rpx">
-        <view wx:for="{{purchasePurposeOptions}}" wx:key="value" class="chip chip-compact {{purchasePurpose === item.value ? 'active' : ''}}" data-purpose="{{item.value}}" bindtap="pickPurpose">{{item.label}}</view>
+      <view class="purpose-seg-grid">
+        <view wx:for="{{purchasePurposeOptions}}" wx:key="value" class="purpose-pill {{purchasePurpose === item.value ? 'active' : ''}}" data-purpose="{{item.value}}" bindtap="pickPurpose">{{item.label}}</view>
       </view>
     </view>
 
+    <!-- 费用汇总与瑕疵确认守护卡 -->
     <view class="card">
       <view class="card-head">
         <text class="card-title">费用汇总</text>
-        <text class="text-link" style="margin:0" bindtap="preview">{{quote ? '刷新价格' : '刷新运费'}}</text>
+        <text class="text-link refresh-link" bindtap="preview">{{quote ? '刷新价格' : '刷新运费'}}</text>
       </view>
 
       <block wx:if="{{quote}}">
         <view class="summary-row">
           <text class="muted">商品总额</text>
-          <text>¥{{quote.goodsText}}</text>
+          <text class="tabular-nums">¥{{quote.goodsText}}</text>
         </view>
         <view class="summary-row">
           <text class="muted">运费</text>
-          <text wx:if="{{quote.isNegotiatedFreight}}">待商家核定（下单先锁库存）</text>
-          <text wx:elif="{{quote.isFreightCollect}}">¥0.00（专线到付，线下结算）</text>
-          <text wx:else="">{{method === 'PICKUP' && quote.freightCents === 0 ? '免运费' : '¥' + quote.freightText}}</text>
+          <text wx:if="{{quote.isNegotiatedFreight}}" class="freight-pending-text">待商家核定（下单先锁库存）</text>
+          <text wx:elif="{{quote.isFreightCollect}}" class="tabular-nums">¥0.00（专线到付，线下结算）</text>
+          <text wx:else="" class="tabular-nums">{{method === 'PICKUP' && quote.freightCents === 0 ? '免运费' : '¥' + quote.freightText}}</text>
         </view>
-        <view class="summary-row" style="padding-top:14rpx;margin-top:6rpx;border-top:1rpx solid #f2f3f5">
-          <text style="font-weight:700">{{quote.isNegotiatedFreight ? '锁定货款（不含待核运费）' : '应付合计'}}</text>
-          <text class="price">¥{{quote.totalText}}</text>
+        <view class="summary-row summary-total-row">
+          <text class="summary-total-label">{{quote.isNegotiatedFreight ? '锁定货款（不含待核运费）' : '应付合计'}}</text>
+          <text class="price tabular-nums">¥{{quote.totalText}}</text>
         </view>
+
         <view wx:if="{{quote.isFreightCollect}}" class="price-diff-box">
           <view class="price-diff-title">专线运费到付提醒（非包邮）</view>
           <view class="price-diff-desc">本订单线上运费为 ¥0.00，实际物流运费由买家到货后线下支付给承运物流商。</view>
           <view wx:if="{{quote.estimatedFreightRangeText}}" class="price-diff-meta">{{quote.estimatedFreightRangeText}}</view>
           <view wx:if="{{quote.freightNote}}" class="price-diff-meta">专线说明：{{quote.freightNote}}</view>
         </view>
+
         <view wx:if="{{quote.isNegotiatedFreight}}" class="price-diff-box">
           <view class="price-diff-title">大宗协商运费 · 下单锁库待商家核价</view>
           <view class="price-diff-desc">提交后将先为您锁定库存，暂不扣款；待商家录入核定运费并经您在订单详情确认后再开放支付。</view>
           <view wx:if="{{quote.handlingTerms}}" class="price-diff-meta">装卸条款：{{quote.handlingTerms}}</view>
         </view>
-        <view wx:if="{{quote.requiresDisclosureAck}}" class="price-diff-box" bindtap="toggleDisclosureAck">
-          <view class="price-diff-title">清仓商品成色与瑕疵知情确认（必选）</view>
-          <view class="price-diff-desc">
-            {{disclosureAcknowledged ? '[已勾选] ' : '[点击勾选] '}}我已充分阅读并知悉上述清仓商品成色、瑕疵及交接/售后披露条款，同意按现状采购
+
+        <view wx:if="{{quote.requiresDisclosureAck}}" class="disclosure-ack-card {{disclosureAcknowledged ? 'checked' : ''}}" bindtap="toggleDisclosureAck">
+          <view class="disclosure-ack-head">
+            <view class="section-head-left">
+              <image class="section-icon" src="/assets/icons/shield-check.png" mode="aspectFit"/>
+              <text class="disclosure-ack-title">清仓商品成色与瑕疵知情确认</text>
+            </view>
+            <text class="disclosure-ack-badge">{{disclosureAcknowledged ? '已确认' : '必选'}}</text>
+          </view>
+          <view class="disclosure-ack-row">
+            <view class="ack-checkbox {{disclosureAcknowledged ? 'on' : ''}}">
+              <view wx:if="{{disclosureAcknowledged}}" class="ack-tick"></view>
+            </view>
+            <view class="disclosure-ack-desc">我已充分阅读并知悉上述清仓商品成色、瑕疵及交接/售后披露条款，同意按现状采购</view>
           </view>
         </view>
+
         <view wx:if="{{cartChangeNotice}}" class="price-diff-box">
           <view class="price-diff-title">购物车已变更</view>
           <view class="price-diff-desc">{{cartChangeNotice.summaryText}}</view>
           <view wx:if="{{cartChangeNotice.changeText}}" class="price-diff-meta">
             明细变动：{{cartChangeNotice.changeText}}
           </view>
-          <view wx:if="{{cartChangeNotice.hasAmountDiff}}" class="price-diff-meta">
+          <view wx:if="{{cartChangeNotice.hasAmountDiff}}" class="price-diff-meta tabular-nums">
             货款 ¥{{cartChangeNotice.prevGoodsText}} → ¥{{cartChangeNotice.nextGoodsText}} · 运费 ¥{{cartChangeNotice.prevFreightText}} → ¥{{cartChangeNotice.nextFreightText}} · 应付 ¥{{cartChangeNotice.prevTotalText}} → ¥{{cartChangeNotice.nextTotalText}}
           </view>
         </view>
+
         <view wx:if="{{priceDiffNotice}}" class="price-diff-box">
           <view class="price-diff-title">价格变动提醒</view>
-          <view class="price-diff-desc">
+          <view class="price-diff-desc tabular-nums">
             应付由 ¥{{priceDiffNotice.prevTotalText}} 变为 ¥{{priceDiffNotice.nextTotalText}}，请确认后再次提交
           </view>
-          <view class="price-diff-meta">
+          <view class="price-diff-meta tabular-nums">
             货款 ¥{{priceDiffNotice.prevGoodsText}} → ¥{{priceDiffNotice.nextGoodsText}} · 运费 ¥{{priceDiffNotice.prevFreightText}} → ¥{{priceDiffNotice.nextFreightText}}
           </view>
         </view>
@@ -212,36 +248,37 @@
 
     <view wx:if="{{disclosureView}}" class="card disclosure-card">
       <view class="card-head">
-        <text class="card-title">服务说明</text>
+        <text class="card-title">交易与履约说明</text>
       </view>
       <view class="kv">
         <text class="k">销售方</text>
         <text class="v">{{disclosureView.sellerSubject}}</text>
       </view>
       <view class="kv">
-        <text class="k">发货</text>
+        <text class="k">发货主体</text>
         <text class="v">{{disclosureView.fulfillmentSubject}}</text>
       </view>
       <view class="kv">
-        <text class="k">发票</text>
+        <text class="k">发票服务</text>
         <text class="v">{{disclosureView.invoiceRule}}</text>
       </view>
     </view>
 
+    <!-- 吸底提交栏 -->
     <view class="checkout-bar">
-      <view class="line-body">
+      <view class="checkout-bar-left">
         <block wx:if="{{quote}}">
           <view class="price-row">
-            <text class="subtext" style="margin-right:8rpx">{{quote.isNegotiatedFreight ? '锁单货款' : '应付'}}</text>
+            <text class="subtext checkout-bar-label">{{quote.isNegotiatedFreight ? '锁单货款' : '应付'}}</text>
             <text class="price-symbol">¥</text>
-            <text class="price-int">{{quote.totalText}}</text>
+            <text class="price-int tabular-nums">{{quote.totalText}}</text>
           </view>
           <view wx:if="{{quote.isNegotiatedFreight}}" class="muted">大宗协商运费 · 待商家核定</view>
           <view wx:elif="{{quote.isFreightCollect}}" class="muted">专线运费到付 · 线下付给物流商</view>
-          <view wx:else="" class="muted">{{method === 'PICKUP' ? '免运费' : '含运费 ¥' + quote.freightText}}</view>
+          <view wx:else="" class="muted tabular-nums">{{method === 'PICKUP' ? '到店自提 · 免运费' : '含运费 ¥' + quote.freightText}}</view>
         </block>
         <block wx:else="">
-          <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '议价结算' : '待服务端试算总价'}}</view>
+          <view class="checkout-bar-pending">{{hasNegotiated ? '议价结算' : '待服务端试算总价'}}</view>
           <view class="muted">{{method === 'PICKUP' ? '门店自提 · 免运费' : '快递物流 · 填写地址后试算'}}</view>
         </block>
       </view>
