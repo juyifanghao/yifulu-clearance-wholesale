@@ -102,6 +102,12 @@ SELLER_SPECS: list[dict[str, Any]] = [
                 "businessHours": "08:30-20:30",
             },
         ],
+        "taxPolicy": {
+            "supportedInvoiceTypes": ["NORMAL", "SPECIAL"],
+            "priceTaxInclusive": True,
+            "freightInvoicable": True,
+            "issueLeadDays": 3,
+        },
     },
     {
         "key": "factory",
@@ -111,11 +117,17 @@ SELLER_SPECS: list[dict[str, Any]] = [
         "shopName": "源头精工五金塑包厂",
         "sellerType": "FACTORY",
         "payeeRef": "demo-payee-jinggong-factory",
-        "categories": ["HARDWARE", "PACKAGING", "APPAREL"],
+        "categories": ["HARDWARE", "PACKAGING", "APPAREL", "EQUIPMENT"],
         "intro": "自有注塑车间与五金锻造产线，专供餐饮注塑杯、BOPP封箱胶带、铬钒钢工具组套及劳保耗材，整箱阶梯出厂价直发。",
         "servicePhone": "0579-85526600",
         "pickupAddress": "金华义乌市苏溪工业园区精工大道18号厂区发货部",
         "pickupPoints": [],
+        "taxPolicy": {
+            "supportedInvoiceTypes": ["NORMAL", "SPECIAL"],
+            "priceTaxInclusive": True,
+            "freightInvoicable": True,
+            "issueLeadDays": 3,
+        },
     },
     {
         "key": "merchant",
@@ -130,10 +142,16 @@ SELLER_SPECS: list[dict[str, Any]] = [
         "servicePhone": "020-83395588",
         "pickupAddress": "广州市白云区增槎路百货批发市场C栋105档",
         "pickupPoints": [],
+        "taxPolicy": {
+            "supportedInvoiceTypes": ["NORMAL"],
+            "priceTaxInclusive": True,
+            "freightInvoicable": False,
+            "issueLeadDays": 5,
+        },
     },
 ]
 
-# 4 个清仓批次（含 12 项资产明细的门店撤场货架整批包）
+# 6 个清仓批次（含 12 项资产明细撤场货架包、大宗协商运费设备批次、整批定额折价演示专批）
 CLEARANCE_SPECS: list[dict[str, Any]] = [
     {
         "code": "LOT-SELF-RACK-12",
@@ -152,6 +170,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "handoverTerms": "整批一口价含清单全部12项陈列资产，支持三大直营门店预约调拨自提或同城专车配送。",
         "afterSalesTerms": "清仓整批物资按现场或披露照片现状交接，签收或自提核销时当面清点件数。",
         "photo": "01-display-racks.jpg",
+        "extraPhotos": ["08-steel-shelving.jpg"],
         "variant": 1,
         "assets": [
             {"assetRef": "DEMO-RACK-01", "name": "双面中岛主货架（120×90×165cm）", "quantity": 6, "unit": "组"},
@@ -185,6 +204,11 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "handoverTerms": "整批共13台套不锈钢设备打包出售，支持门店自提免运费或物流打木架发货。",
         "afterSalesTerms": "按披露清单逐项清点交付，非清单缺件问题不接受单台拆退。",
         "photo": "02-stainless-workbench.jpg",
+        "extraPhotos": ["01-display-racks.jpg"],
+        "freightPolicy": {
+            "mode": "NEGOTIATED_FREIGHT",
+            "handlingTerms": "平板/整车专运，卖方核定运费并经买方确认后解锁付款",
+        },
         "variant": 2,
         "assets": [
             {"assetRef": "DEMO-EQP-01", "name": "1.8米加厚双层不锈钢平工作台", "quantity": 3, "unit": "台"},
@@ -210,6 +234,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "handoverTerms": "支持按件起拍或议价整拿，48小时内仓库打包发出。",
         "afterSalesTerms": "全新尾货签收7日内如有破损开线包退换，断码清仓不因尺码偏好退换。",
         "photo": "03-workwear-jacket.jpg",
+        "extraPhotos": ["10-work-gloves.jpg"],
         "variant": 3,
         "assets": [
             {"assetRef": "DEMO-APP-JACKET-01", "name": "深藏青纯棉耐磨工装夹克（L/XL混码）", "quantity": 120, "unit": "件"},
@@ -232,14 +257,75 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "handoverTerms": "一口价按套直发，含8mm-24mm共12支常用规格及牛津布卷袋。",
         "afterSalesTerms": "工业级CR-V锻造，签收核验如有缺支或断裂由工厂补发。",
         "photo": "04-wrench-set.jpg",
+        "extraPhotos": ["09-socket-toolkit.jpg"],
         "variant": 4,
         "assets": [
             {"assetRef": "DEMO-HDW-WRENCH-12", "name": "8-24mm铬钒钢两用扳手12件套（含卷袋）", "quantity": 85, "unit": "套"},
         ],
     },
+    {
+        "code": "LOT-FAC-RACK-BULK",
+        "sellerKey": "factory",
+        "title": "工业厂房搬迁重型高位横梁仓储货架设备清仓（按组拆售·大宗协商运费）",
+        "category": "EQUIPMENT",
+        "saleMode": "PIECE",
+        "priceCents": 125000,
+        "negotiable": True,
+        "deliveryMethods": ["SHIP"],
+        "deliveryFeeCents": 0,
+        "condition": "USED_EQUIPMENT",
+        "manufactureYear": 2024,
+        "publicLocation": "金华义乌市苏溪精工产线大件周转仓",
+        "defects": "横梁立柱有正常叉车作业掉漆与轻微磕碰，主体承重结构完好无焊裂，出库前提供装车复核照片。",
+        "handoverTerms": "平板/整车专运发货，下单锁库存后由卖方核定运费与装卸条款，买方确认运费后解锁付款。",
+        "afterSalesTerms": "大宗二手仓储设备按披露现状整组交付，签收前当场清点立柱横梁及安全销件数。",
+        "photo": "08-steel-shelving.jpg",
+        "extraPhotos": ["01-display-racks.jpg"],
+        "freightPolicy": {
+            "mode": "NEGOTIATED_FREIGHT",
+            "handlingTerms": "平板/整车专运，卖方核定运费并经买方确认后解锁付款",
+        },
+        "variant": 5,
+        "assets": [
+            {
+                "assetRef": "DEMO-BULK-RACK-01",
+                "name": "重型高位横梁仓储货架（2700×1000×4000mm·三层含层网）",
+                "quantity": 12,
+                "unit": "组",
+            },
+        ],
+    },
+    {
+        "code": "LOT-SELF-RACK-COMP",
+        "sellerKey": "self",
+        "title": "连锁门店撤场展示货架整批 20 组（含层板与挂钩·整批清仓）",
+        "category": "DISPLAY",
+        "saleMode": "TAKE_ALL",
+        "priceCents": 580000,
+        "negotiable": True,
+        "deliveryMethods": ["SHIP", "PICKUP"],
+        "deliveryFeeCents": 15000,
+        "condition": "USED_EQUIPMENT",
+        "manufactureYear": 2024,
+        "publicLocation": "杭州市上城区九堡自营周转仓二区",
+        "defects": "部分层板边角有撤场搬运轻度擦痕，立柱承重结构完整，随批附赠备用卡扣与防滑脚垫。",
+        "handoverTerms": "整批共20组展示货架及配套挂钩打包交接，专车配送至门店后仓或预约自提。",
+        "afterSalesTerms": "清仓整批物资支持局部运输受损定额折价协商赔偿（保留整批不退货）。",
+        "photo": "01-display-racks.jpg",
+        "extraPhotos": ["08-steel-shelving.jpg"],
+        "variant": 6,
+        "assets": [
+            {
+                "assetRef": "DEMO-COMP-RACK-20",
+                "name": "连锁门店双面钢木展示货架（120×80×165cm·含层板挂钩）",
+                "quantity": 20,
+                "unit": "组",
+            },
+        ],
+    },
 ]
 
-# 批发商品（含 2 组多规格同 SPU 兄弟 SKU + 1 组同店显式混批策略 + 1 款自营一件代发合作产线商品）
+# 批发商品（含 2 组多规格同 SPU 兄弟 SKU + 1 组同店显式混批策略 + 1 款自营一件代发 + 双层包装换算 + 拿样 + 一件起购 + 多模运费）
 WHOLESALE_SPECS: list[dict[str, Any]] = [
     {
         "sellerKey": "factory",
@@ -248,6 +334,8 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "加厚高透PP注塑奶茶饮品杯 500ml（90口径·500只/箱）",
         "category": "PACKAGING",
         "unit": "箱",
+        "baseUnit": "只",
+        "unitsPerPackage": 500,
         "minOrderQty": 5,
         "purchaseStep": 5,
         "tiers": [
@@ -259,9 +347,15 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1500,
         "description": "食品接触级全新PP原料注塑成型，杯身挺括耐冷热（-10℃~110℃），90mm通用口径适配封口膜与防漏杯盖，整箱500只防尘袋装。",
-        "specs": {"容量": "500ml", "口径规格": "90口径·500只/箱"},
+        "specs": {
+            "材质工艺": "食品接触级全新PP注塑",
+            "规格尺寸": "500ml·90口径通用杯型",
+            "包装方式": "500只/箱·防尘袋整箱装",
+            "质保发货": "48小时发车·运输破损补发",
+        },
         "stock": 600,
         "photo": "05-pp-cups.jpg",
+        "extraPhotos": ["06-packing-tape.jpg"],
         "variant": 1,
     },
     {
@@ -271,6 +365,10 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "加厚高透PP注塑奶茶饮品杯 700ml（90口径·500只/箱）",
         "category": "PACKAGING",
         "unit": "箱",
+        "baseUnit": "只",
+        "unitsPerPackage": 500,
+        "sampleUnitPriceCents": 9500,
+        "maxSampleQty": 2,
         "minOrderQty": 5,
         "purchaseStep": 5,
         "tiers": [
@@ -281,10 +379,22 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "useMixed": False,
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1500,
-        "description": "大容量700ml水果茶/柠檬茶主力杯型，高透磨砂质感可选，90mm通用口径与500ml共用杯盖，整箱500只原厂直发。",
-        "specs": {"容量": "700ml", "口径规格": "90口径·500只/箱"},
+        "freightPolicy": {
+            "mode": "FREIGHT_COLLECT",
+            "estimatedMinCents": 4000,
+            "estimatedMaxCents": 8000,
+            "logisticsNote": "安能/德邦快运专线到付，卸货后线下付给承运物流商",
+        },
+        "description": "大容量700ml水果茶/柠檬茶主力杯型，高透磨砂质感可选，90mm通用口径与500ml共用杯盖，整箱500只原厂直发，支持专线到付与拿样试杯。",
+        "specs": {
+            "材质工艺": "食品接触级全新PP高透料",
+            "规格尺寸": "700ml·90口径大容量杯型",
+            "包装方式": "500只/箱·加厚瓦楞外箱",
+            "质保发货": "48小时专线到付·支持拿样",
+        },
         "stock": 500,
         "photo": "05-pp-cups.jpg",
+        "extraPhotos": ["06-packing-tape.jpg"],
         "variant": 2,
     },
     {
@@ -294,6 +404,8 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "高粘加厚BOPP透明封箱胶带 45mm×100y（72卷/箱）",
         "category": "PACKAGING",
         "unit": "箱",
+        "baseUnit": "卷",
+        "unitsPerPackage": 72,
         "minOrderQty": 6,
         "purchaseStep": 2,
         "tiers": [
@@ -305,7 +417,12 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1200,
         "description": "52μ高初粘压敏胶涂布，抗拉不断裂，适合电商仓配与门店打包；与60mm规格共享同店满10箱混批豁免单规格起批量。",
-        "specs": {"宽度": "45mm", "整箱装量": "100码×72卷/箱"},
+        "specs": {
+            "材质工艺": "52μ高初粘BOPP压敏胶",
+            "规格尺寸": "45mm宽×100码足米",
+            "包装方式": "72卷/箱·支持同店10箱混批",
+            "质保发货": "现货当日发出·断胶包换",
+        },
         "stock": 400,
         "photo": "06-packing-tape.jpg",
         "variant": 3,
@@ -317,6 +434,8 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "高粘加厚BOPP透明封箱胶带 60mm×100y（54卷/箱）",
         "category": "PACKAGING",
         "unit": "箱",
+        "baseUnit": "卷",
+        "unitsPerPackage": 54,
         "minOrderQty": 6,
         "purchaseStep": 2,
         "tiers": [
@@ -328,7 +447,12 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1200,
         "description": "60mm加宽重型封箱规格，重货五层瓦楞纸箱一次封牢；支持与45mm规格同店混批满10箱起订。",
-        "specs": {"宽度": "60mm", "整箱装量": "100码×54卷/箱"},
+        "specs": {
+            "材质工艺": "52μ重型加宽BOPP胶膜",
+            "规格尺寸": "60mm宽×100码足米",
+            "包装方式": "54卷/箱·支持同店10箱混批",
+            "质保发货": "现货当日发出·重箱封口专用",
+        },
         "stock": 400,
         "photo": "06-packing-tape.jpg",
         "variant": 4,
@@ -351,9 +475,15 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "deliveryMethods": ["SHIP", "PICKUP"],
         "deliveryFeeCents": 1000,
         "description": "全新高密度HDPE抗冲击材质，底部网格加强筋承重60kg，空箱可套叠、满箱可堆码，支持快递物流及三大直营门店免运费自提。",
-        "specs": {"容积": "60L（600×400×340mm）", "颜色": "工业蓝带连体盖"},
+        "specs": {
+            "材质工艺": "全新抗冲击高密度HDPE",
+            "规格尺寸": "60L（600×400×340mm）",
+            "包装方式": "嵌套堆码发货·工业蓝连体盖",
+            "质保发货": "24小时仓发·三直营店免运费自提",
+        },
         "stock": 800,
         "photo": "07-storage-bin.jpg",
+        "extraPhotos": ["08-steel-shelving.jpg"],
         "variant": 1,
     },
     {
@@ -374,9 +504,15 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "deliveryMethods": ["SHIP", "PICKUP"],
         "deliveryFeeCents": 1800,
         "description": "免螺丝蝴蝶孔卡扣结构，单人10分钟快速组装，层高自由调节，适合门店后仓、便利店库房及办公室档案收纳，支持三大门店自提。",
-        "specs": {"外形尺寸": "120×40×180cm", "层数颜色": "四层哑光白"},
+        "specs": {
+            "材质工艺": "冷轧碳钢静电喷塑防锈",
+            "规格尺寸": "120×40×180cm·四层哑光白",
+            "包装方式": "拆装纸箱打包·免螺丝卡扣",
+            "质保发货": "三年结构质保·三直营店可自提",
+        },
         "stock": 180,
         "photo": "08-steel-shelving.jpg",
+        "extraPhotos": ["07-storage-bin.jpg"],
         "variant": 2,
     },
     {
@@ -386,8 +522,10 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "工业级铬钒钢棘轮螺丝刀与六角套筒组套（38件吹塑盒装）",
         "category": "HARDWARE",
         "unit": "套",
-        "minOrderQty": 5,
-        "purchaseStep": 5,
+        "sampleUnitPriceCents": 6500,
+        "maxSampleQty": 2,
+        "minOrderQty": 1,
+        "purchaseStep": 1,
         "tiers": [
             {"threshold": 1, "unitPriceCents": 5200},
             {"threshold": 20, "unitPriceCents": 4600},
@@ -396,10 +534,23 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "useMixed": False,
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1000,
-        "description": "CR-V铬钒合金钢热处理，72齿双向快脱棘轮扳手配强磁批头，门店物业维保与五金门市常备畅销款。",
-        "specs": {"件数配置": "38件套棘轮组", "外盒": "防摔吹塑工具箱"},
+        "freightPolicy": {
+            "mode": "PER_UNIT",
+            "firstUnits": 2,
+            "firstFeeCents": 1000,
+            "nextUnits": 3,
+            "nextFeeCents": 400,
+        },
+        "description": "CR-V铬钒合金钢热处理，72齿双向快脱棘轮扳手配强磁批头，支持1套起购与拿样试单，按件阶梯运费，门店物业维保与五金门市常备畅销款。",
+        "specs": {
+            "材质工艺": "CR-V铬钒合金钢热处理",
+            "规格尺寸": "38件72齿双向棘轮套筒组",
+            "包装方式": "防摔吹塑手提工具箱",
+            "质保发货": "支持1套起购与拿样·48小时发货",
+        },
         "stock": 500,
         "photo": "09-socket-toolkit.jpg",
+        "extraPhotos": ["04-wrench-set.jpg"],
         "variant": 1,
     },
     {
@@ -409,6 +560,10 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "加密棉纱点塑防滑耐磨搬运劳保手套（12双/打）",
         "category": "APPAREL",
         "unit": "打",
+        "baseUnit": "双",
+        "unitsPerPackage": 12,
+        "sampleUnitPriceCents": 2600,
+        "maxSampleQty": 3,
         "minOrderQty": 10,
         "purchaseStep": 10,
         "tiers": [
@@ -419,8 +574,13 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "useMixed": False,
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 800,
-        "description": "750g/打加密纯棉线针织，掌心PVC颗粒防滑点塑，透气吸汗抓握稳固，适合仓储装卸、五金装配及日常门店理货。",
-        "specs": {"克重规格": "750g加厚点塑", "包装": "12双/打"},
+        "description": "750g/打加密纯棉线针织，掌心PVC颗粒防滑点塑，透气吸汗抓握稳固，适合仓储装卸、五金装配及日常门店理货，支持拿样试戴。",
+        "specs": {
+            "材质工艺": "750g加密棉纱+PVC防滑点塑",
+            "规格尺寸": "均码加长护腕（全长24cm）",
+            "包装方式": "12双/打·独立捆扎防潮袋",
+            "质保发货": "原厂现货直发·支持拿样试戴",
+        },
         "stock": 1000,
         "photo": "10-work-gloves.jpg",
         "variant": 1,
@@ -432,6 +592,8 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "高白度70g无尘双面A4商业办公复印纸（500张×8包/整箱）",
         "category": "OFFICE",
         "unit": "箱",
+        "baseUnit": "包",
+        "unitsPerPackage": 8,
         "minOrderQty": 5,
         "purchaseStep": 5,
         "tiers": [
@@ -442,10 +604,24 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "useMixed": False,
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1500,
-        "description": "原生木浆静电防卡纸裁切，兼容激光/喷墨打印与高速双面复印，整箱8包共4000张防潮箱装。",
-        "specs": {"纸张克重": "70g高白度", "整箱装量": "500张×8包/箱"},
+        "freightPolicy": {
+            "mode": "BY_WEIGHT",
+            "unitGrossWeightGrams": 16000,
+            "firstWeightGrams": 20000,
+            "firstFeeCents": 2200,
+            "stepWeightGrams": 10000,
+            "stepFeeCents": 800,
+        },
+        "description": "原生木浆静电防卡纸裁切，兼容激光/喷墨打印与高速双面复印，整箱8包共4000张防潮箱装，按箱毛重16kg阶梯计费。",
+        "specs": {
+            "材质工艺": "100%原生木浆防静电裁切",
+            "规格尺寸": "A4（210×297mm）·70g高白",
+            "包装方式": "500张×8包/箱·防潮瓦楞箱",
+            "质保发货": "48小时快运直发·支持开普票",
+        },
         "stock": 600,
         "photo": "11-copy-paper.jpg",
+        "extraPhotos": ["12-gel-pens.jpg"],
         "variant": 1,
     },
     {
@@ -455,8 +631,12 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "顺滑速干0.5mm子弹头按动中性签字笔（黑色·12支/盒）",
         "category": "OFFICE",
         "unit": "盒",
-        "minOrderQty": 10,
-        "purchaseStep": 10,
+        "baseUnit": "支",
+        "unitsPerPackage": 12,
+        "sampleUnitPriceCents": 1280,
+        "maxSampleQty": 5,
+        "minOrderQty": 1,
+        "purchaseStep": 1,
         "tiers": [
             {"threshold": 1, "unitPriceCents": 980},
             {"threshold": 50, "unitPriceCents": 850},
@@ -464,11 +644,20 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         ],
         "useMixed": False,
         "deliveryMethods": ["SHIP"],
-        "deliveryFeeCents": 600,
-        "description": "碳化钨球珠不断墨，软胶防滑握杆，门店收银签单与企业日常办公高频耗材。",
-        "specs": {"笔尖颜色": "0.5mm黑色", "包装": "12支/盒"},
+        "deliveryFeeCents": 0,
+        "freightPolicy": {
+            "mode": "FREE",
+        },
+        "description": "碳化钨球珠不断墨，软胶防滑握杆，全国包邮且支持1盒起购与拿样试写，门店收银签单与企业日常办公高频耗材。",
+        "specs": {
+            "材质工艺": "碳化钨0.5mm球珠+软胶握杆",
+            "规格尺寸": "全长145mm·黑色速干油墨",
+            "包装方式": "12支/盒·独立展示彩盒",
+            "质保发货": "全国包邮·1盒起购支持拿样",
+        },
         "stock": 1200,
         "photo": "12-gel-pens.jpg",
+        "extraPhotos": ["11-copy-paper.jpg"],
         "variant": 2,
     },
     {
@@ -478,6 +667,8 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "title": "易富路自营定制印字高粘BOPP封箱胶带 48mm×100y（合作产线直发）",
         "category": "PACKAGING",
         "unit": "箱",
+        "baseUnit": "卷",
+        "unitsPerPackage": 60,
         "minOrderQty": 4,
         "purchaseStep": 2,
         "tiers": [
@@ -489,7 +680,12 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1200,
         "description": "易富路自营品质监制，由浙北塑业合作产线整箱一件代发，支持自营统一开具电子发票。",
-        "specs": {"宽度规格": "48mm加厚印字", "整箱装量": "100码×60卷/箱"},
+        "specs": {
+            "材质工艺": "自营监制52μ印字BOPP膜",
+            "规格尺寸": "48mm宽×100码足米",
+            "包装方式": "60卷/箱·合作产线原箱代发",
+            "质保发货": "下单自动拆单派发·自营统一开票",
+        },
         "stock": 300,
         "photo": "06-packing-tape.jpg",
         "fulfillmentMode": "SUPPLIER_DROPSHIP",
@@ -823,15 +1019,23 @@ def ensure_account(
 
 
 def preview_and_place_order(
-    client: ApiClient,
+    client: DemoApiClient,
     token: str,
     checkout_payload: dict[str, Any],
+    *,
+    purchase_purpose: str | None = None,
+    disclosure_acknowledged: bool | None = None,
 ) -> dict[str, Any]:
     preview = client.cmd("checkout.preview", checkout_payload, token)
-    place_payload = {
+    place_payload: dict[str, Any] = {
         **checkout_payload,
         "expectedTotalCents": int(preview["totalCents"]),
+        "expectedPreviewId": str(preview["id"]),
     }
+    if purchase_purpose is not None:
+        place_payload["purchasePurpose"] = purchase_purpose
+    if disclosure_acknowledged is not None:
+        place_payload["disclosureAcknowledged"] = disclosure_acknowledged
     return client.cmd("order.place", place_payload, token)
 
 
@@ -885,6 +1089,71 @@ def find_seeded_paid_order(
         if len(lines) == 1 and lines[0].get("listingId") == listing_id:
             return order
     return None
+
+
+def find_seeded_active_order(
+    orders: list[dict[str, Any]],
+    *,
+    listing_id: str,
+    delivery_method: str | None = None,
+) -> dict[str, Any] | None:
+    """定位已存在的单商品有效演示订单（含待核定/待确认运费等非取消态订单），保证幂等重跑不重复锁单。"""
+    for order in orders:
+        if order.get("state") in {"CANCELLED", "PAYMENT_EXCEPTION"}:
+            continue
+        if delivery_method is not None and order.get("delivery", {}).get("method") != delivery_method:
+            continue
+        lines = order.get("lines", [])
+        if len(lines) == 1 and lines[0].get("listingId") == listing_id:
+            return order
+    return None
+
+
+def tax_policy_matches(current: dict[str, Any] | None, desired: dict[str, Any]) -> bool:
+    """对比当前商家税票政策与目标配置是否完全一致（用于幂等跳过）。"""
+    if not isinstance(current, dict):
+        return False
+    return (
+        set(current.get("supportedInvoiceTypes") or []) == set(desired.get("supportedInvoiceTypes") or [])
+        and bool(current.get("priceTaxInclusive")) is bool(desired.get("priceTaxInclusive"))
+        and bool(current.get("freightInvoicable")) is bool(desired.get("freightInvoicable"))
+        and int(current.get("issueLeadDays", -1)) == int(desired.get("issueLeadDays", -2))
+    )
+
+
+_FREIGHT_POLICY_INT_FIELDS = (
+    "fixedFeeCents",
+    "firstUnits",
+    "firstFeeCents",
+    "nextUnits",
+    "nextFeeCents",
+    "unitGrossWeightGrams",
+    "firstWeightGrams",
+    "stepWeightGrams",
+    "stepFeeCents",
+    "estimatedMinCents",
+    "estimatedMaxCents",
+)
+_FREIGHT_POLICY_TEXT_FIELDS = ("logisticsNote", "handlingTerms")
+
+
+def freight_policy_matches(current: dict[str, Any] | None, desired: dict[str, Any]) -> bool:
+    """对比当前商品级运费策略与目标配置是否完全一致（用于幂等跳过，避免无谓递增店铺版本）。"""
+    if not isinstance(current, dict):
+        return False
+    if str(current.get("mode") or "") != str(desired.get("mode") or ""):
+        return False
+    for field in _FREIGHT_POLICY_INT_FIELDS:
+        cur_val = current.get(field)
+        des_val = desired.get(field)
+        if (cur_val is None) != (des_val is None):
+            return False
+        if cur_val is not None and int(cur_val) != int(des_val):
+            return False
+    for field in _FREIGHT_POLICY_TEXT_FIELDS:
+        if str(current.get(field) or "") != str(desired.get(field) or ""):
+            return False
+    return True
 
 
 def seed_demo(
@@ -1073,6 +1342,20 @@ def seed_demo(
                 acc["token"],
             )
 
+        desired_tax_policy = spec.get("taxPolicy")
+        if desired_tax_policy and not tax_policy_matches(shop.get("taxPolicy"), desired_tax_policy):
+            client.cmd(
+                "merchant.taxPolicy",
+                {
+                    "merchantId": merchant_id,
+                    "supportedInvoiceTypes": desired_tax_policy["supportedInvoiceTypes"],
+                    "priceTaxInclusive": desired_tax_policy["priceTaxInclusive"],
+                    "freightInvoicable": desired_tax_policy["freightInvoicable"],
+                    "issueLeadDays": desired_tax_policy["issueLeadDays"],
+                },
+                acc["token"],
+            )
+
         existing_points = {
             p["name"]: p
             for p in client.query_items(
@@ -1236,18 +1519,20 @@ def seed_demo(
         }
 
     listings_created = 0
+    desired_freight_policies: list[tuple[str, str, dict[str, Any]]] = []
     for spec in CLEARANCE_SPECS:
         skey = spec["sellerKey"]
         sdata = sellers[skey]
         lot = seller_lots[skey].get(spec["title"])
         if not lot:
-            img1 = client.upload_studio_jpeg(sdata["token"], spec["photo"], skey)
+            photo_names = [spec["photo"], *spec.get("extraPhotos", [])]
+            img_ids = [client.upload_studio_jpeg(sdata["token"], name, skey) for name in photo_names]
             disclosure = {
                 "condition": spec["condition"],
                 "defects": spec["defects"],
                 "manufactureYear": spec["manufactureYear"],
                 "publicLocation": spec["publicLocation"],
-                "images": [img1],
+                "images": img_ids,
                 "handoverTerms": spec["handoverTerms"],
                 "afterSalesTerms": spec["afterSalesTerms"],
                 "policyVersion": "demo-v1",
@@ -1283,13 +1568,16 @@ def seed_demo(
                 reviewer_token,
             )
         lots_by_code[spec["code"]] = lot
+        if spec.get("freightPolicy"):
+            desired_freight_policies.append((skey, str(lot["id"]), spec["freightPolicy"]))
 
     for spec in WHOLESALE_SPECS:
         skey = spec["sellerKey"]
         sdata = sellers[skey]
         offer = seller_offers[skey].get(spec["skuCode"])
         if not offer:
-            img1 = client.upload_studio_jpeg(sdata["token"], spec["photo"], skey)
+            photo_names = [spec["photo"], *spec.get("extraPhotos", [])]
+            img_ids = [client.upload_studio_jpeg(sdata["token"], name, skey) for name in photo_names]
             create_payload: dict[str, Any] = {
                 "merchantId": sdata["merchantId"],
                 "spuId": spec["spuId"],
@@ -1304,10 +1592,16 @@ def seed_demo(
                 "deliveryMethods": spec["deliveryMethods"],
                 "deliveryFeeCents": spec["deliveryFeeCents"],
                 "description": spec["description"],
-                "images": [img1],
+                "images": img_ids,
                 "stock": spec["stock"],
                 "specs": spec["specs"],
             }
+            if spec.get("baseUnit") is not None and spec.get("unitsPerPackage") is not None:
+                create_payload["baseUnit"] = spec["baseUnit"]
+                create_payload["unitsPerPackage"] = spec["unitsPerPackage"]
+            if spec.get("sampleUnitPriceCents") is not None and spec.get("maxSampleQty") is not None:
+                create_payload["sampleUnitPriceCents"] = spec["sampleUnitPriceCents"]
+                create_payload["maxSampleQty"] = spec["maxSampleQty"]
             if spec.get("fulfillmentMode") == "SUPPLIER_DROPSHIP":
                 create_payload["fulfillmentMode"] = "SUPPLIER_DROPSHIP"
                 create_payload["supplierId"] = self_supplier["id"]
@@ -1328,6 +1622,38 @@ def seed_demo(
                 reviewer_token,
             )
         offers_by_sku[spec["skuCode"]] = offer
+        if spec.get("freightPolicy"):
+            desired_freight_policies.append((skey, str(offer["id"]), spec["freightPolicy"]))
+
+    # 6.5 为非既有付费样例商品配置多模式店铺运费策略（FREE / PER_UNIT / BY_WEIGHT / FREIGHT_COLLECT / NEGOTIATED_FREIGHT，严格幂等）
+    existing_freight_by_seller: dict[str, dict[str, dict[str, Any]]] = {}
+    for skey, sdata in sellers.items():
+        sf_items = client.query_items(
+            "storefronts",
+            sdata["token"],
+            scope="merchant",
+            merchant_id=sdata["merchantId"],
+        )
+        sf_doc = next(
+            (sf for sf in sf_items if sf.get("merchantId") == sdata["merchantId"] or sf.get("id") == sdata["merchantId"]),
+            {},
+        )
+        existing_freight_by_seller[skey] = dict((sf_doc.get("freightConfig") or {}).get("listingPolicies") or {})
+
+    for skey, listing_id, policy_spec in desired_freight_policies:
+        sdata = sellers[skey]
+        cur_policy = existing_freight_by_seller[skey].get(listing_id)
+        if not freight_policy_matches(cur_policy, policy_spec):
+            saved_sf = client.cmd(
+                "merchant.freightPolicy",
+                {
+                    "merchantId": sdata["merchantId"],
+                    "listingId": listing_id,
+                    "policy": policy_spec,
+                },
+                sdata["token"],
+            )
+            existing_freight_by_seller[skey] = dict((saved_sf.get("freightConfig") or {}).get("listingPolicies") or {})
 
     # 7. 构造真实业务态样例交易（幂等检测，确保重跑不重复造单）
     buyer_shop = buyers["demo_buyer_shop"]
@@ -1703,6 +2029,134 @@ def seed_demo(
         sample_summary["pendingBankOrderId"] = bank_pay.get("orderId", "")
         sample_summary["pendingBankPaymentId"] = bank_pay.get("id", "")
 
+    # 7.9 大宗协商运费待买家确认样例（下单锁单 -> 卖家核定运费 28000 分 -> AWAITING_FREIGHT_CONFIRM）
+    bulk_rack_lot = lots_by_code["LOT-FAC-RACK-BULK"]
+    freight_confirm_order = find_seeded_active_order(
+        shop_orders,
+        listing_id=bulk_rack_lot["id"],
+        delivery_method="SHIP",
+    )
+    if not freight_confirm_order:
+        freight_confirm_order = preview_and_place_order(
+            client,
+            buyer_shop["token"],
+            {
+                "selections": [{"listingId": bulk_rack_lot["id"], "quantity": 2, "quotationId": ""}],
+                "delivery": {
+                    "method": "SHIP",
+                    "receiver": "陈店长（城西中心仓扩建采购）",
+                    "phone": "13857108801",
+                    "address": "杭州市西湖区文三路259号联营超市物流后仓月台",
+                },
+            },
+            purchase_purpose="ENTERPRISE_PROCUREMENT",
+            disclosure_acknowledged=True,
+        )
+    if freight_confirm_order.get("state") == "AWAITING_FREIGHT_QUOTE":
+        freight_confirm_order = client.cmd(
+            "order.quoteFreight",
+            {
+                "orderId": freight_confirm_order["id"],
+                "freightCents": 28000,
+                "handlingTerms": "4.2米高栏专车直达月台，含装车绑扎，买方自备叉车或人工卸货",
+                "note": "核定义乌至杭州城西专车运费 ¥280，确认后即可在线付款",
+            },
+            factory["token"],
+        )
+    sample_summary["pendingFreightConfirmOrderId"] = freight_confirm_order["id"]
+
+    # 7.10 整批清仓定额折价还价样例（下单支付 -> 发货签收 -> 买家发起 NEGOTIATED_COMPENSATION -> 卖家还价 COUNTER_OFFERED）
+    comp_rack_lot = lots_by_code["LOT-SELF-RACK-COMP"]
+    comp_order = find_seeded_paid_order(
+        shop_orders,
+        listing_id=comp_rack_lot["id"],
+        delivery_method="SHIP",
+    )
+    if not comp_order:
+        comp_order = preview_and_place_order(
+            client,
+            buyer_shop["token"],
+            {
+                "selections": [{"listingId": comp_rack_lot["id"], "quantity": 1, "quotationId": ""}],
+                "delivery": {
+                    "method": "SHIP",
+                    "receiver": "陈店长（分店翻新陈列采购）",
+                    "phone": "13857108801",
+                    "address": "杭州市西湖区文三路259号社区联营超市二期门店",
+                },
+            },
+            purchase_purpose="ENTERPRISE_PROCUREMENT",
+            disclosure_acknowledged=True,
+        )
+        pay_order_for_demo(
+            client,
+            str(comp_order["id"]),
+            buyer_shop["token"],
+            finance_token,
+            simulator_enabled,
+        )
+        comp_line_id = str(comp_order["lines"][0]["lineId"])
+        comp_ship = client.cmd(
+            "shipment.create",
+            {
+                "orderId": comp_order["id"],
+                "quantities": {comp_line_id: 1},
+                "carrier": "跨越速运专车",
+                "trackingNo": "KYE202609188201",
+                "pickupLocation": "",
+                "pickupExpiresAt": None,
+            },
+            self_seller["token"],
+        )
+        client.cmd(
+            "shipment.receive",
+            {"shipmentId": comp_ship["id"], "cumulative": {comp_line_id: 1}},
+            buyer_shop["token"],
+        )
+
+    shop_aftersales = client.query_items("aftersales", buyer_shop["token"], scope="buyer")
+    comp_aftersales = next(
+        (a for a in shop_aftersales if a.get("orderId") == comp_order["id"]),
+        None,
+    )
+    comp_line_id = str(comp_order["lines"][0]["lineId"])
+    if not comp_aftersales:
+        comp_af_img = client.upload_png(buyer_shop["token"], "AFTERSALES", "AFTERSALES", variant=2)
+        comp_aftersales = client.cmd(
+            "aftersales.open",
+            {
+                "orderId": comp_order["id"],
+                "type": "REFUND_ONLY",
+                "includeFreight": False,
+                "reason": "整批20组展示货架到货清点发现2组层板边缘运输压弯，保留整批不退货，协商定额折价赔偿600元。",
+                "evidenceIds": [comp_af_img],
+                "resolutionMode": "NEGOTIATED_COMPENSATION",
+                "requestedLineAmountsCents": {comp_line_id: 60000},
+                "assetClaims": [
+                    {
+                        "assetRef": "DEMO-COMP-RACK-20",
+                        "damagedQty": 2,
+                        "agreedAmountCents": 60000,
+                    }
+                ],
+            },
+            buyer_shop["token"],
+        )
+    if comp_aftersales.get("state") == "APPLIED":
+        comp_aftersales = client.cmd(
+            "aftersales.review",
+            {
+                "afterSalesId": comp_aftersales["id"],
+                "approve": True,
+                "reason": "已核验2组层板压痕照片，可更换备用卡扣继续使用，商家还价同意定额折价赔偿450元。",
+                "counterOffer": True,
+                "approvedOrCounterLineAmountsCents": {comp_line_id: 45000},
+            },
+            self_seller["token"],
+        )
+    sample_summary["negotiatedCompensationOrderId"] = comp_order["id"]
+    sample_summary["negotiatedCompensationAfterSalesId"] = comp_aftersales["id"]
+
     # 投递本地 Outbox 事件到 Inbox，并触发微信发货同步沙箱入队与回执
     client.request("POST", "/api/admin/run-jobs", {}, token=admin_token)
 
@@ -1786,6 +2240,14 @@ def print_seed_report(doc: dict[str, Any], credentials_out: Path | None) -> None
     if samples.get("pendingBankPaymentId"):
         print(
             f"  7. 对公银行转账待核验水单 (#platform): 订单 {samples.get('pendingBankOrderId')}  |  收款单 {samples.get('pendingBankPaymentId')}"
+        )
+    if samples.get("pendingFreightConfirmOrderId"):
+        print(
+            f"  8. 大宗协商运费待确认订单 (买家端): 订单 {samples.get('pendingFreightConfirmOrderId')}（已核定运费 ¥280，等待确认付款）"
+        )
+    if samples.get("negotiatedCompensationAfterSalesId"):
+        print(
+            f"  9. 整批清仓定额折价还价单 (买家端): 售后单 {samples.get('negotiatedCompensationAfterSalesId')}  |  订单 {samples.get('negotiatedCompensationOrderId')}（商家还价 ¥450 待接受）"
         )
     if credentials_out:
         print(f"凭据与单号已写入本地未跟踪文件: {credentials_out}")
