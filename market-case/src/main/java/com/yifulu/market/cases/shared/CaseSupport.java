@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.shared;
 
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.cases.identity.AccessPolicy;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.identity.DefaultActorAuthorization;
@@ -287,6 +288,11 @@ public final class CaseSupport extends DefaultActorAuthorization
     @Override
     public void attachWechatShipping(WechatShippingSyncCases service) {
         journal.attachWechatShipping(service);
+    }
+
+    @Override
+    public void attachWechatSubscriptionNotifier(WechatSubscriptionNotifyPort notifier) {
+        journal.attachWechatSubscriptionNotifier(notifier);
     }
 
     public boolean categoryAllowed(ReadRepository tx, String code, String scene) {

@@ -41,3 +41,17 @@
   font-weight: 800;
   color: #1f2329;
 }
+
+.shop-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: none;
+}
+
+.shop-share-btn {
+  margin: 0;
+  padding: 6rpx 16rpx;
+  line-height: 1.4;
+  font-size: 22rpx;
+}

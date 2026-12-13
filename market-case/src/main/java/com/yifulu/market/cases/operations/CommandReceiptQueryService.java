@@ -1,5 +1,6 @@
 package com.yifulu.market.cases.operations;
 
+import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.CommandId;
@@ -161,7 +162,9 @@ public class CommandReceiptQueryService {
                     ? agg.state()
                     : (committed instanceof UserRoleBinding binding
                             ? AccountLifecycleState.fromEnabled(binding.enabled()).name()
-                            : "");
+                            : (committed instanceof BulkCatalogImportCases.BulkListingImportResult bulk
+                                    ? (bulk.dryRun() ? "DRY_RUN" : "COMMITTED")
+                                    : ""));
             return buildResponse(
                     ReceiptStatus.COMMITTED,
                     command,
@@ -238,6 +241,12 @@ public class CommandReceiptQueryService {
             verifyRoleScopeAuthority(tx, actor, committed);
             return;
         }
+        if (committed instanceof BulkCatalogImportCases.BulkListingImportResult bulk) {
+            String merchantId = bulk.merchantId();
+            require(merchantId != null && !merchantId.isBlank(), CommonErrorCode.FORBIDDEN);
+            authorization.merchantAny(tx, actor, merchantId, entry.merchantPermissions());
+            return;
+        }
         if (!(committed instanceof Aggregate aggregate)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
@@ -266,6 +275,9 @@ public class CommandReceiptQueryService {
         }
         if (committed instanceof UserRoleBinding binding) {
             return binding.id();
+        }
+        if (committed instanceof BulkCatalogImportCases.BulkListingImportResult bulk) {
+            return bulk.id();
         }
         throw new BusinessException(CommonErrorCode.FORBIDDEN);
     }
@@ -442,7 +454,7 @@ public class CommandReceiptQueryService {
     }
 
     private static void registerMerchant(
-            Map<String, Entry> map, CommandId cmd, Class<? extends Aggregate> type, String... perms) {
+            Map<String, Entry> map, CommandId cmd, Class<?> type, String... perms) {
         register(map, cmd, new Entry(cmd.receiptAction(), type, AuthMode.MERCHANT_ANY, Set.of(), Set.of(perms)));
     }
 
@@ -617,6 +629,12 @@ public class CommandReceiptQueryService {
                 map, CommandId.WHOLESALE_MIXED, MixedBatchPolicy.class, PermissionCatalog.MERCHANT_WHOLESALE_CREATE);
         registerMerchant(
                 map, CommandId.WHOLESALE_REPRICE, WholesaleOffer.class, PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
+        registerMerchant(
+                map,
+                CommandId.LISTING_BATCH_IMPORT,
+                BulkCatalogImportCases.BulkListingImportResult.class,
+                PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                PermissionCatalog.MERCHANT_CLEARANCE_CREATE);
         registerMode(map, CommandId.LISTING_REVIEW, Listing.class, AuthMode.LISTING_REVIEW, Set.of());
         registerMode(map, CommandId.LISTING_SUSPEND, Listing.class, AuthMode.LISTING_SUSPEND, Set.of());
         registerMode(map, CommandId.LISTING_RESUBMIT, Listing.class, AuthMode.LISTING_RESUBMIT, Set.of());

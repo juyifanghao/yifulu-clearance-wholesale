@@ -18,6 +18,8 @@ export function buyerTabFromSegment(seg: string): BuyerCenterTab | null {
   switch (seg) {
     case "orders":
       return "orders";
+    case "frequent":
+      return "frequent";
     case "inquiries":
     case "quotes":
       return "quotes";

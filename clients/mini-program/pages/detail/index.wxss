@@ -81,6 +81,14 @@
   box-shadow: 0 4rpx 18rpx rgba(15, 23, 42, 0.04);
 }
 
+.detail-share-btn {
+  margin: 0;
+  padding: 6rpx 18rpx;
+  line-height: 1.4;
+  font-size: 22rpx;
+  flex: none;
+}
+
 /* 底部动作栏 */
 .bottom-bar {
   position: fixed;

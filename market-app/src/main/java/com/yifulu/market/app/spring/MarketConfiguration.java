@@ -6,6 +6,7 @@ import com.yifulu.market.cases.identity.IdentityCases;
 import com.yifulu.market.cases.operations.ReliabilityJobs;
 import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.job.SchedulerHeartbeat;
@@ -54,6 +55,9 @@ public class MarketConfiguration {
             "WECHAT_PAY_ACCOUNTS_FILE", "WECHAT_MCH_ID", "WECHAT_MERCHANT_SERIAL", "WECHAT_PRIVATE_KEY_FILE",
             "WECHAT_API_V3_KEY", "WX_MERCHANT_API_V3_KEY", "WECHAT_SHIPPING_UPLOAD_ENABLED",
             "WECHAT_SHIPPING_SIMULATOR_ENABLED",
+            "WECHAT_SUBSCRIBE_NOTIFY_ENABLED", "WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED",
+            "WECHAT_TPL_QUOTATION_ISSUED", "WECHAT_TPL_SHIPMENT_CREATED",
+            "WECHAT_TPL_PICKUP_PREPARED", "WECHAT_TPL_AFTERSALES_RESULT",
             "LOGISTICS_TRACKING_PROVIDER", "LOGISTICS_TRACKING_ENDPOINT", "LOGISTICS_TRACKING_API_KEY",
             "WAYBILL_PROVIDER", "WAYBILL_ENDPOINT", "WAYBILL_API_KEY", "TRUSTED_PROXY_CIDRS");
 
@@ -76,11 +80,13 @@ public class MarketConfiguration {
             IdentityCases identityCases,
             EventJournal eventJournal,
             WechatShippingSyncCases wechatShippingSyncCases,
+            WechatSubscriptionNotifyPort wechatSubscriptionNotifyPort,
             ReliabilityJobs reliabilityJobs,
             MarketHealthMonitor healthMonitor,
             SchedulerHeartbeat schedulerHeartbeat) {
         return () -> {
             eventJournal.attachWechatShipping(wechatShippingSyncCases);
+            eventJournal.attachWechatSubscriptionNotifier(wechatSubscriptionNotifyPort);
             reliabilityJobs.attachWechatShipping(wechatShippingSyncCases);
             healthMonitor.attachSchedulerHeartbeat(schedulerHeartbeat::healthy);
             MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identityCases);

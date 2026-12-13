@@ -4,6 +4,7 @@ const {
   createCatalogListHandlers,
   loadCatalogPage,
 } = require("../../utils/catalogPager");
+const { buildShopSharePayload } = require("../../utils/shareCard");
 const { api, run } = ui;
 
 Page({
@@ -180,5 +181,14 @@ Page({
   },
   openShop() {
     /* 已在当前店铺主页，不重复压栈跳转。 */
+  },
+  onShareAppMessage() {
+    const shop = this.data.shop || {};
+    return buildShopSharePayload(
+      Object.assign({}, shop, {
+        merchantId: this.data.merchantId || shop.merchantId || "",
+        shopLogoSrc: this.data.logoFailed ? "" : this.data.shopLogoSrc || "",
+      }),
+    );
   },
 });

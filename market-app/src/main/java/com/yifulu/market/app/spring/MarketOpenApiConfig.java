@@ -488,6 +488,10 @@ public class MarketOpenApiConfig {
                         .contains(field);
             case "ReconcileRequestDTO" ->
                 Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
+            case "BulkListingImportRequestDTO" ->
+                Set.of("wholesaleRows", "clearanceRows").contains(field);
+            case "WholesaleImportRowDTO" ->
+                Set.of("spuId", "mixedGroupId", "specs").contains(field);
             case "ReencryptPiiRequestDTO" -> "batchLimit".equals(field);
             default -> false;
         };

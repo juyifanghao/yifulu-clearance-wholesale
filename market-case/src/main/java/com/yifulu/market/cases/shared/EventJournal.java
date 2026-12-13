@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.shared;
 
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
@@ -51,5 +52,9 @@ public interface EventJournal {
 
     /** 挂载微信发货同步协作者，供发货/自提/修正单号事件在同事务内直写入队。 */
     default void attachWechatShipping(WechatShippingSyncCases service) {
+    }
+
+    /** 挂载微信订阅消息旁路通知端口，仅记录/模拟投递且绝不阻塞主业务事务。 */
+    default void attachWechatSubscriptionNotifier(WechatSubscriptionNotifyPort notifier) {
     }
 }

@@ -36,9 +36,13 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipment
 import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.TrustedProxyResolver;
+import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
+import com.yifulu.market.cases.commerce.FrequentPurchaseQueryService;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
 import com.yifulu.market.trigger.http.AuthController;
+import com.yifulu.market.trigger.http.BulkCatalogImportController;
+import com.yifulu.market.trigger.http.BuyerFrequentItemsController;
 import com.yifulu.market.trigger.http.CommerceCommandController;
 import com.yifulu.market.trigger.http.FulfillmentCommandController;
 import com.yifulu.market.trigger.http.GlobalApiExceptionHandler;
@@ -126,6 +130,7 @@ public final class MockMvcApiDriver {
         var authorizationCases = new AuthorizationCases(kernel, authorization, journal, runtime);
         var merchantCases = new MerchantOnboardingCases(kernel, authorization, journal, runtime, authorizationCases);
         var listings = new ListingLifecycleCases(kernel, authorization, journal, runtime);
+        var bulkImport = new BulkCatalogImportCases(kernel, authorization, journal, runtime);
         var inventory = new InventoryCases(kernel, authorization, journal, runtime);
         var cart = new CartCases(kernel, authorization, journal, runtime);
         var quotations = new QuotationCases(kernel, authorization, journal, runtime);
@@ -133,6 +138,7 @@ public final class MockMvcApiDriver {
         var checkout = new CheckoutCases(
                 kernel, authorization, journal, runtime, rt.wechatPayPort(),
                 TransactionalCheckoutStockRepository::new);
+        var frequentPurchases = new FrequentPurchaseQueryService(authorization, runtime);
         var payments = new PaymentCases(
                 kernel, authorization, journal, runtime, rt.wechatPayPort(),
                 TransactionalPaymentReservationRepository::new);
@@ -154,11 +160,13 @@ public final class MockMvcApiDriver {
                 authorizationCases,
                 merchantCases,
                 listings,
+                bulkImport,
                 inventory,
                 cart,
                 quotations,
                 appointments,
                 checkout,
+                frequentPurchases,
                 payments,
                 suppliers,
                 fulfill,
@@ -184,11 +192,13 @@ public final class MockMvcApiDriver {
         private AuthorizationCases authorizationCases;
         private MerchantOnboardingCases merchantCases;
         private ListingLifecycleCases listings;
+        private BulkCatalogImportCases bulkImport;
         private InventoryCases inventory;
         private CartCases cart;
         private QuotationCases quotations;
         private AppointmentCases appointments;
         private CheckoutCases checkout;
+        private FrequentPurchaseQueryService frequentPurchases;
         private PaymentCases payments;
         private SupplierCases suppliers;
         private FulfillmentCases fulfill;
@@ -213,11 +223,13 @@ public final class MockMvcApiDriver {
             this.authorizationCases = world.authorization;
             this.merchantCases = world.merchantCases;
             this.listings = world.listings;
+            this.bulkImport = world.bulkImport;
             this.inventory = world.inventory;
             this.cart = world.cart;
             this.quotations = world.quotations;
             this.appointments = world.appointments;
             this.checkout = world.checkout;
+            this.frequentPurchases = world.frequentPurchases;
             this.payments = world.pay;
             this.suppliers = world.suppliers;
             this.fulfill = world.fulfill;
@@ -300,11 +312,13 @@ public final class MockMvcApiDriver {
                     authorizationCases,
                     merchantCases,
                     listings,
+                    bulkImport,
                     inventory,
                     cart,
                     quotations,
                     appointments,
                     checkout,
+                    frequentPurchases,
                     payments,
                     suppliers,
                     fulfill,
@@ -331,11 +345,13 @@ public final class MockMvcApiDriver {
             AuthorizationCases authorizationCases,
             MerchantOnboardingCases merchantCases,
             ListingLifecycleCases listings,
+            BulkCatalogImportCases bulkImport,
             InventoryCases inventory,
             CartCases cart,
             QuotationCases quotations,
             AppointmentCases appointments,
             CheckoutCases checkout,
+            FrequentPurchaseQueryService frequentPurchases,
             PaymentCases payments,
             SupplierCases suppliers,
             FulfillmentCases fulfill,
@@ -358,6 +374,7 @@ public final class MockMvcApiDriver {
 
         Object[] controllers = new Object[]{
                 new AuthController(runtime, identity, rateLimiters),
+                new BuyerFrequentItemsController(frequentPurchases),
                 new PublicCatalogController(
                         runtime,
                         identity,
@@ -385,6 +402,7 @@ public final class MockMvcApiDriver {
                 new MerchantCommandController(merchantCases),
                 new SupplierCommandController(suppliers),
                 new ListingCommandController(listings, inventory),
+                new BulkCatalogImportController(bulkImport),
                 new CommerceCommandController(runtime, cart, quotations, appointments, checkout),
                 new PaymentCommandController(authorization, runtime, payments, afterSales),
                 new FulfillmentCommandController(fulfill, wechatShipping, rateLimiters),

@@ -16,7 +16,10 @@
           <view wx:if="{{shop.intro}}" class="muted">{{shop.intro}}</view>
         </view>
       </view>
-      <view wx:if="{{shop.servicePhone}}" class="btn btn-sm btn-ghost" bindtap="call">联系商家</view>
+      <view class="shop-head-actions">
+        <button class="btn btn-sm btn-ghost shop-share-btn" open-type="share">分享店铺</button>
+        <view wx:if="{{shop.servicePhone}}" class="btn btn-sm btn-ghost" bindtap="call">联系商家</view>
+      </view>
     </view>
 
     <view wx:if="{{shopCategories.length}}" class="goods-pills">

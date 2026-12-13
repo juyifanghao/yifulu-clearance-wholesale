@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, Gavel, MapPin, ShieldCheck, Truck } from "lucide-react";
+import { FileText, Gavel, MapPin, Repeat, ShieldCheck, Truck } from "lucide-react";
 import { countPendingBuyerAfterSales } from "../../../domain/afterSalesTimeline";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import type { BuyerAfterSales, BuyerCenterTab } from "../storefrontTypes";
@@ -87,6 +87,15 @@ export function BuyerCenterNav({
               {pendingOrdersCount}
             </em>
           )}
+        </button>
+
+        <button
+          type="button"
+          className={navBtnClass(activeTab === "frequent")}
+          onClick={() => onTabChange("frequent")}
+        >
+          <Repeat size={17} className="shrink-0" />
+          <span className="flex-1 whitespace-nowrap">常购清单</span>
         </button>
 
         {clearanceEnabled && (

@@ -3,6 +3,8 @@ package com.yifulu.market.app.spring;
 import com.yifulu.market.app.MarketRuntimeConfig;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
@@ -12,6 +14,7 @@ import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
+import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserRoleStore;
@@ -225,6 +228,17 @@ class MarketDefaultPortsConfig {
     @ConditionalOnMissingBean(WechatShippingPort.class)
     WechatShippingPort defaultWechatShippingPort(MarketEnvironment marketEnv, Codec codec, Clock clock) {
         return WechatShippingAdapter.fromEnvironment(marketEnv.env(), marketEnv.live(), codec, clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(WechatSubscriptionNotifyPort.class)
+    WechatSubscriptionNotifyPort defaultWechatSubscriptionNotifyPort(
+            MarketEnvironment marketEnv, Clock clock, ObjectProvider<DiagnosticLogPort> logProvider) {
+        return ConfigurableWechatSubscriptionNotifier.fromEnvironment(
+                marketEnv.env(),
+                marketEnv.live(),
+                clock,
+                logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP));
     }
 
     private static HikariDataSource buildHikariPool(Map<String, String> env) {

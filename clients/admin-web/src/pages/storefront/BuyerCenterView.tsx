@@ -27,6 +27,7 @@ import {
   summarizeBuyerInquiryStats,
   type InvoiceModalTarget,
 } from "./buyer-center/buyerCenterModels";
+import { BuyerFrequentItemsTab } from "./buyer-center/BuyerFrequentItemsTab";
 import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
 import { BuyerInvoicesTab } from "./buyer-center/BuyerInvoicesTab";
 import { BuyerOrdersTab } from "./buyer-center/BuyerOrdersTab";
@@ -422,6 +423,14 @@ export function BuyerCenterView({
                 onOpenInvoiceModal={setInvoiceModalTarget}
                 onOpenAfterSales={setAfOrder}
                 onDataChanged={onDataChanged}
+                onNotify={onNotify}
+              />
+            ) : activeTab === "frequent" ? (
+              <BuyerFrequentItemsTab
+                userId={userId}
+                onOpenProductById={onOpenProductById}
+                onOpenShop={onOpenShop}
+                onReorder={onReorder}
                 onNotify={onNotify}
               />
             ) : activeTab === "quotes" ? (
