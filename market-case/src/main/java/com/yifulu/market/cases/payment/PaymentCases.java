@@ -464,7 +464,10 @@ public class PaymentCases {
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     if (order.stateEnum() == TradeOrderState.CANCELLED || order.stateEnum() == TradeOrderState.CLOSING)
                         return order;
-                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT, TradeErrorCode.ORDER_NOT_CANCELLABLE);
+                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
+                            || order.stateEnum() == TradeOrderState.AWAITING_FREIGHT_QUOTE
+                            || order.stateEnum() == TradeOrderState.AWAITING_FREIGHT_CONFIRM,
+                            TradeErrorCode.ORDER_NOT_CANCELLABLE);
                     var payment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     if (payment.isPresent() && !payment.get().isClosed()) {
                         require(payment.get().isPending(), TradeErrorCode.ORDER_NOT_CANCELLABLE);

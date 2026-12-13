@@ -112,7 +112,16 @@ public final class TradeResponseMapper {
                 quote.boundVersions(),
                 quote.payeeRef(),
                 quote.expiresAt(),
-                quote.fromCart());
+                quote.fromCart(),
+                quote.freightMode(),
+                quote.freightSettlement(),
+                quote.freightPendingConfirmation(),
+                quote.estimatedFreightMinCents(),
+                quote.estimatedFreightMaxCents(),
+                quote.freightNote(),
+                quote.handlingTerms(),
+                quote.requiresDisclosureAck(),
+                quote.disclosureSummaryDigest());
     }
 
     public TradeOrderResponseDTO from(TradeOrder order) {
@@ -139,7 +148,13 @@ public final class TradeResponseMapper {
                 from(order.refundBudget()),
                 order.createdAt(),
                 order.expiresAt(),
-                order.sellerType());
+                order.sellerType(),
+                order.freightMode(),
+                order.freightSettlement(),
+                order.freightNote(),
+                order.purchasePurpose(),
+                order.disclosureAckDigest(),
+                order.disclosureAckAt());
     }
     public FinanceOrderResponseDTO forFinance(TradeOrder order) {
         return forFinance(order, from(order.delivery()));
@@ -183,7 +198,13 @@ public final class TradeResponseMapper {
                 from(order.refundBudget()),
                 order.createdAt(),
                 order.expiresAt(),
-                order.sellerType());
+                order.sellerType(),
+                order.freightMode(),
+                order.freightSettlement(),
+                order.freightNote(),
+                order.purchasePurpose(),
+                order.disclosureAckDigest(),
+                order.disclosureAckAt());
     }
 
     private FinanceOrderLineResponseDTO financeLine(String scene, OrderLine line) {

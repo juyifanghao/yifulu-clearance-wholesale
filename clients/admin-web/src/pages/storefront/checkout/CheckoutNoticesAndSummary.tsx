@@ -54,6 +54,15 @@ export interface CheckoutNoticesAndSummaryProps {
   displayGoodsCents: number;
   displayFreightCents: number;
   displayTotalCents: number;
+  purchasePurpose?:
+    | "PERSONAL_USE"
+    | "STORE_RESTOCK"
+    | "ENTERPRISE_PROCUREMENT";
+  disclosureAcknowledged?: boolean;
+  onPurchasePurposeChange?: (
+    next: "PERSONAL_USE" | "STORE_RESTOCK" | "ENTERPRISE_PROCUREMENT",
+  ) => void;
+  onDisclosureAcknowledgedChange?: (checked: boolean) => void;
   primaryAction: CheckoutPrimaryActionView;
   onReturnToCart?: (message: string) => void;
   onVerifyPendingOrder: () => void;
@@ -63,6 +72,28 @@ export interface CheckoutNoticesAndSummaryProps {
   onPlaceOrder: () => void;
   onClose: () => void;
 }
+
+const PURCHASE_PURPOSE_OPTIONS: ReadonlyArray<{
+  value: "ENTERPRISE_PROCUREMENT" | "STORE_RESTOCK" | "PERSONAL_USE";
+  label: string;
+  desc: string;
+}> = [
+  {
+    value: "ENTERPRISE_PROCUREMENT",
+    label: "企业采购",
+    desc: "公司集中采购或工程项目用料",
+  },
+  {
+    value: "STORE_RESTOCK",
+    label: "个体门店进货",
+    desc: "实体门店或经营户补货转售",
+  },
+  {
+    value: "PERSONAL_USE",
+    label: "个人自用",
+    desc: "个人消费自用采购",
+  },
+];
 
 export function CheckoutNoticesAndSummary({
   shop,
@@ -87,6 +118,10 @@ export function CheckoutNoticesAndSummary({
   displayGoodsCents,
   displayFreightCents,
   displayTotalCents,
+  purchasePurpose = "ENTERPRISE_PROCUREMENT",
+  disclosureAcknowledged = false,
+  onPurchasePurposeChange,
+  onDisclosureAcknowledgedChange,
   primaryAction,
   onReturnToCart,
   onVerifyPendingOrder,
@@ -96,6 +131,21 @@ export function CheckoutNoticesAndSummary({
   onPlaceOrder,
   onClose,
 }: CheckoutNoticesAndSummaryProps) {
+  const isFreightCollect =
+    quote?.freightSettlement === "COLLECT_ON_DELIVERY" ||
+    quote?.freightMode === "FREIGHT_COLLECT";
+  const isNegotiatedFreight =
+    Boolean(quote?.freightPendingConfirmation) ||
+    quote?.freightMode === "NEGOTIATED_FREIGHT";
+  const requiresDisclosureAck = Boolean(quote?.requiresDisclosureAck);
+  const firstDisclosure = details[0]?.disclosure;
+  const freightCollectRange =
+    typeof quote?.estimatedFreightMinCents === "number" &&
+    typeof quote?.estimatedFreightMaxCents === "number"
+      ? `预估到付运费 ¥${formatYuan(quote.estimatedFreightMinCents)} ~ ¥${formatYuan(quote.estimatedFreightMaxCents)}`
+      : typeof quote?.estimatedFreightMinCents === "number"
+        ? `预估到付运费约 ¥${formatYuan(quote.estimatedFreightMinCents)} 起`
+        : "";
   return (
     <div className="space-y-4">
       <div className="overflow-hidden rounded-xl border border-line bg-surface">
@@ -225,6 +275,117 @@ export function CheckoutNoticesAndSummary({
           </div>
         </dl>
       </section>
+
+      <section
+        className="rounded-xl border border-line bg-surface p-4"
+        aria-label="采购用途声明"
+      >
+        <div className="mb-2 text-dense font-bold text-ink-storefront">
+          采购用途声明
+        </div>
+        <div
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+          role="radiogroup"
+          aria-label="选择采购用途"
+        >
+          {PURCHASE_PURPOSE_OPTIONS.map((opt) => {
+            const active = purchasePurpose === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={submitting}
+                onClick={() => onPurchasePurposeChange?.(opt.value)}
+                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                  active
+                    ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                    : "border-line bg-canvas-subtle text-ink-secondary hover:border-line-strong"
+                }`}
+              >
+                <div className="text-dense font-semibold">{opt.label}</div>
+                <div className="text-2xs text-ink-muted">{opt.desc}</div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {isFreightCollect && (
+        <div
+          className="space-y-1 rounded-xl border border-amber-300 bg-status-warning-soft p-3.5 text-dense text-status-warning-ink"
+          role="note"
+          data-testid="checkout-freight-collect-banner"
+        >
+          <strong className="block font-bold">
+            专线运费到付提醒（非包邮 · 线上运费 ¥0.00，运费到货后线下付给承运物流商）
+          </strong>
+          {freightCollectRange && <p>{freightCollectRange}</p>}
+          {quote?.freightNote && (
+            <p className="text-caption">专线说明：{quote.freightNote}</p>
+          )}
+        </div>
+      )}
+
+      {isNegotiatedFreight && (
+        <div
+          className="space-y-1 rounded-xl border border-amber-300 bg-status-warning-soft p-3.5 text-dense text-status-warning-ink"
+          role="note"
+          data-testid="checkout-negotiated-freight-banner"
+        >
+          <strong className="block font-bold">
+            大宗协商运费 · 提交锁单后待商家核定运费与装卸条款
+          </strong>
+          <p className="text-caption">
+            本次提交将先原子锁定库存，暂不扣款；待商家录入核定运费并经您在订单中心确认最终到手总价后，才会开放支付（不满意可直接拒绝并释放库存）。
+          </p>
+          {quote?.handlingTerms && (
+            <p className="text-caption font-medium">
+              装卸/物流责任条款：{quote.handlingTerms}
+            </p>
+          )}
+        </div>
+      )}
+
+      {requiresDisclosureAck && (
+        <div
+          className="space-y-2 rounded-xl border border-amber-400 bg-status-warning-soft/80 p-4 text-dense text-status-warning-ink"
+          data-testid="clearance-disclosure-ack-box"
+        >
+          <strong className="block font-bold">
+            清仓商品成色、瑕疵及交接售后披露（必读并勾选确认）
+          </strong>
+          {firstDisclosure?.defects && (
+            <p className="text-caption">瑕疵说明：{firstDisclosure.defects}</p>
+          )}
+          {firstDisclosure?.handoverTerms && (
+            <p className="text-caption">
+              交接说明：{firstDisclosure.handoverTerms}
+            </p>
+          )}
+          {firstDisclosure?.afterSalesTerms && (
+            <p className="text-caption">
+              售后/质保条款：{firstDisclosure.afterSalesTerms}
+            </p>
+          )}
+          <label className="mt-1 flex cursor-pointer items-start gap-2 text-dense font-semibold text-ink-storefront">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 accent-brand-storefront"
+              checked={disclosureAcknowledged}
+              disabled={submitting}
+              aria-label="确认知悉清仓商品瑕疵与交接售后条款"
+              onChange={(e) =>
+                onDisclosureAcknowledgedChange?.(e.target.checked)
+              }
+            />
+            <span>
+              我已充分阅读并知悉上述清仓商品成色、瑕疵及交接/售后披露条款，同意按现状采购
+            </span>
+          </label>
+        </div>
+      )}
 
       {cartChangeNotice && (
         <div
@@ -394,9 +555,13 @@ export function CheckoutNoticesAndSummary({
           <span>
             运费：
             <b className="text-ink-storefront">
-              {displayFreightCents === 0
-                ? "¥0.00（包邮/免运费）"
-                : `¥${formatYuan(displayFreightCents)}`}
+              {isNegotiatedFreight
+                ? "待商家核定（下单先锁库存）"
+                : isFreightCollect
+                  ? "¥0.00（专线运费到付，线下付给物流商）"
+                  : displayFreightCents === 0
+                    ? "¥0.00（包邮/免运费）"
+                    : `¥${formatYuan(displayFreightCents)}`}
             </b>
           </span>
         </div>
@@ -404,11 +569,13 @@ export function CheckoutNoticesAndSummary({
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-1">
             <span className="text-dense font-semibold text-ink-storefront">
-              {quote
-                ? "应付总额："
-                : negotiatedQuoteFailure
-                  ? "挂牌参考总额："
-                  : "预计总额："}
+              {isNegotiatedFreight
+                ? "锁定货款（待核运费）："
+                : quote
+                  ? "应付总额："
+                  : negotiatedQuoteFailure
+                    ? "挂牌参考总额："
+                    : "预计总额："}
             </span>
             <PriceDisplay cents={displayTotalCents} size="xl" />
           </div>
@@ -437,7 +604,9 @@ export function CheckoutNoticesAndSummary({
                 : onPlaceOrder()
             }
           >
-            {primaryAction.label}
+            {primaryAction.mode === "SUBMIT" && isNegotiatedFreight
+              ? "提交锁单（待核运费）"
+              : primaryAction.label}
           </button>
         </div>
       </div>

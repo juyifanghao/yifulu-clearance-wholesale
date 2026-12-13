@@ -8,6 +8,7 @@ import {
   Truck,
 } from "lucide-react";
 import { computeBuyerOrderFulfillmentQuantities } from "../../../domain/buyerOrderView";
+import { PURCHASE_PURPOSE_LABEL } from "../../../constants/domainLabels";
 import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
   OrderPhoto,
@@ -68,6 +69,7 @@ export function BuyerOrderCard({
   onConfirmReceive,
   onReorder,
   onCancelOrder,
+  onConfirmOrderFreight,
   onPayOrder,
   onOpenInvoiceModal,
   onOpenAfterSales,
@@ -97,6 +99,7 @@ export function BuyerOrderCard({
   ) => void;
   onReorder: (order: BuyerOrder) => void;
   onCancelOrder: (orderId: string) => void;
+  onConfirmOrderFreight?: (order: BuyerOrder, accept: boolean) => void;
   onPayOrder: (order: BuyerOrder) => void;
   onOpenInvoiceModal: (target: InvoiceModalTarget) => void;
   onOpenAfterSales: (order: BuyerOrder) => void;
@@ -380,10 +383,27 @@ export function BuyerOrderCard({
         <div className="flex flex-row flex-wrap items-center justify-between gap-1.5 border-t border-line pt-3 md:flex-col md:items-end md:justify-center md:border-t-0 md:border-l md:pt-0 md:pl-4">
           <PriceDisplay cents={order.totalCents} size="md" />
           <small className="text-caption text-ink-muted">
-            {order.freightCents === 0
-              ? "免运费"
-              : `含运费 ¥${formatYuan(order.freightCents)}`}
+            {order.freightSettlement === "COLLECT_ON_DELIVERY" ||
+            order.freightMode === "FREIGHT_COLLECT"
+              ? "专线运费到付（线下付给物流商）"
+              : order.state === "AWAITING_FREIGHT_QUOTE"
+                ? "运费待商家核定"
+                : order.state === "AWAITING_FREIGHT_CONFIRM"
+                  ? `核定运费 ¥${formatYuan(order.freightCents)}（待确认）`
+                  : order.freightCents === 0
+                    ? "免运费"
+                    : `含运费 ¥${formatYuan(order.freightCents)}`}
           </small>
+          {order.purchasePurpose && PURCHASE_PURPOSE_LABEL[order.purchasePurpose] && (
+            <small className="text-2xs text-ink-muted">
+              用途：{PURCHASE_PURPOSE_LABEL[order.purchasePurpose]}
+            </small>
+          )}
+          {order.disclosureAckAt && (
+            <small className="text-2xs text-ink-muted">
+              已签署清仓瑕疵知情确认
+            </small>
+          )}
           {status.isPaymentException && (
             <small className="text-caption font-medium text-status-warning-ink">
               已实收 ¥{formatYuan(status.capturedAmountCents)}
@@ -515,6 +535,43 @@ export function BuyerOrderCard({
                 : "再次采购"}
             </button>
           )}
+
+          {order.state === "AWAITING_FREIGHT_QUOTE" &&
+            order.paymentState !== "PAID" && (
+              <InlinePopconfirm
+                prompt="确认取消该待核定运费订单？取消后库存将释放。"
+                disabled={actionBusyId === order.id}
+                triggerClassName={SF_BTN_GHOST_SM}
+                onConfirm={() => onCancelOrder(order.id)}
+              >
+                取消订单
+              </InlinePopconfirm>
+            )}
+
+          {order.state === "AWAITING_FREIGHT_CONFIRM" &&
+            order.paymentState !== "PAID" &&
+            onConfirmOrderFreight && (
+              <>
+                <InlinePopconfirm
+                  prompt="拒绝核定运费并取消订单？取消后预占库存将立即释放。"
+                  disabled={actionBusyId === `freight_${order.id}`}
+                  triggerClassName={SF_BTN_GHOST_SM}
+                  onConfirm={() => onConfirmOrderFreight(order, false)}
+                >
+                  拒绝运费并取消
+                </InlinePopconfirm>
+                <button
+                  type="button"
+                  className={SF_BTN_PRIMARY_SM}
+                  disabled={actionBusyId === `freight_${order.id}`}
+                  onClick={() => onConfirmOrderFreight(order, true)}
+                >
+                  {actionBusyId === `freight_${order.id}`
+                    ? "处理中…"
+                    : "确认运费并去付款"}
+                </button>
+              </>
+            )}
 
           {order.state === "PENDING_PAYMENT" &&
             order.paymentState !== "PAID" && (

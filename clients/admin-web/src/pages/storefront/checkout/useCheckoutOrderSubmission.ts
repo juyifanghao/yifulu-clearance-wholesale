@@ -40,6 +40,11 @@ function buildPlaceOrderPayload(
   activeQuote: CheckoutQuoteView,
   isFromCart: boolean,
   expectedPreviewId: string = activeQuote.id,
+  purchasePurpose:
+    | "PERSONAL_USE"
+    | "STORE_RESTOCK"
+    | "ENTERPRISE_PROCUREMENT" = "ENTERPRISE_PROCUREMENT",
+  disclosureAcknowledged?: boolean,
 ): CommandPayloads["order.place"] {
   const deliveryMethod =
     activeQuote.delivery.method === "PICKUP" ? "PICKUP" : "SHIP";
@@ -63,6 +68,10 @@ function buildPlaceOrderPayload(
     fromCart: isFromCart,
     expectedTotalCents: activeQuote.totalCents,
     expectedPreviewId,
+    purchasePurpose,
+    disclosureAcknowledged: activeQuote.requiresDisclosureAck
+      ? Boolean(disclosureAcknowledged)
+      : disclosureAcknowledged ?? null,
   };
 }
 
@@ -73,6 +82,11 @@ export interface UseCheckoutOrderSubmissionParams {
   pickupPointCount: number;
   pickupPointId: string;
   contact: CheckoutContactInput;
+  purchasePurpose?:
+    | "PERSONAL_USE"
+    | "STORE_RESTOCK"
+    | "ENTERPRISE_PROCUREMENT";
+  disclosureAcknowledged?: boolean;
   activeSelectionsRef: MutableRefObject<CheckoutSelection[]>;
   quote: CheckoutQuoteView | null;
   quotedSignature: string;
@@ -104,6 +118,8 @@ export function useCheckoutOrderSubmission({
   pickupPointCount,
   pickupPointId,
   contact,
+  purchasePurpose = "ENTERPRISE_PROCUREMENT",
+  disclosureAcknowledged = false,
   activeSelectionsRef,
   quote,
   quotedSignature,
@@ -289,6 +305,8 @@ export function useCheckoutOrderSubmission({
       quote,
       Boolean(activeHandle.fromCart),
       activeHandle.quoteId || quote.id,
+      purchasePurpose,
+      disclosureAcknowledged,
     );
     submittingRef.current = true;
     setSubmitting(true);
@@ -379,8 +397,21 @@ export function useCheckoutOrderSubmission({
       }
       if (!mountedRef.current) return;
 
+      if (activeQuote.requiresDisclosureAck && !disclosureAcknowledged) {
+        setError(
+          "请先阅读并勾选确认清仓商品成色、瑕疵及交接售后披露条款后再提交订单",
+        );
+        return;
+      }
+
       clearDiffNotices();
-      const placePayload = buildPlaceOrderPayload(activeQuote, fromCart);
+      const placePayload = buildPlaceOrderPayload(
+        activeQuote,
+        fromCart,
+        activeQuote.id,
+        purchasePurpose,
+        disclosureAcknowledged,
+      );
       const outcome = await executeCheckoutSubmit({
         userId: user?.id ?? "",
         quoteId: activeQuote.id,

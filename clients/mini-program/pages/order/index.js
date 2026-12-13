@@ -373,6 +373,52 @@ Page({
       await api.command("order.cancel", { orderId: this.data.id });
     });
   },
+  confirmFreight() {
+    const order = this.data.order;
+    if (!order || order.state !== "AWAITING_FREIGHT_CONFIRM") {
+      return Promise.resolve();
+    }
+    return this.runAndReload(async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await this.confirmModal(
+          "确认核定运费并解锁支付？",
+          "核定运费 ¥" +
+            order.freightText +
+            "，订单最终应付总额 ¥" +
+            order.totalText +
+            "。确认后将开放支付通道。",
+        );
+        if (!confirm.confirm) return;
+      }
+      await api.command("order.confirmFreight", {
+        orderId: this.data.id,
+        accept: true,
+        expectedTotalCents: Number(order.totalCents),
+      });
+      this.toastNone("已确认核定运费，请完成支付");
+    });
+  },
+  rejectFreight() {
+    const order = this.data.order;
+    if (!order || order.state !== "AWAITING_FREIGHT_CONFIRM") {
+      return Promise.resolve();
+    }
+    return this.runAndReload(async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await this.confirmModal(
+          "拒绝核定运费并取消订单？",
+          "拒绝后将直接取消订单并立即释放预占库存，无法恢复。",
+        );
+        if (!confirm.confirm) return;
+      }
+      await api.command("order.confirmFreight", {
+        orderId: this.data.id,
+        accept: false,
+        expectedTotalCents: null,
+      });
+      this.toastNone("已拒绝运费并取消订单");
+    });
+  },
   receive(e) {
     const shipment = orderModel.findOrderShipment(
       this.data.shipments,

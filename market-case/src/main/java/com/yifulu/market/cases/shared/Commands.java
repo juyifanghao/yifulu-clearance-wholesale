@@ -104,22 +104,27 @@ public final class Commands {
         }
     }
     public record PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart,
-            long expectedTotalCents, String expectedPreviewId) {
+            long expectedTotalCents, String expectedPreviewId, String purchasePurpose,
+            Boolean disclosureAcknowledged) {
+        public PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart,
+                long expectedTotalCents, String expectedPreviewId) {
+            this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, expectedPreviewId, null, null);
+        }
         public PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart,
                 long expectedTotalCents) {
-            this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, null);
+            this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, null, null, null);
         }
         public PlaceOrder(List<Selection> selections, Delivery delivery, String pickupPointId,
                 long expectedTotalCents) {
-            this(selections, delivery, pickupPointId, false, expectedTotalCents, null);
+            this(selections, delivery, pickupPointId, false, expectedTotalCents, null, null, null);
         }
         public PlaceOrder(List<Selection> selections, Delivery delivery, long expectedTotalCents) {
-            this(selections, delivery, null, false, expectedTotalCents, null);
+            this(selections, delivery, null, false, expectedTotalCents, null, null, null);
         }
         public static PlaceOrder fromPreview(Preview preview,
                 com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote quote) {
             return new PlaceOrder(preview.selections(), preview.delivery(), preview.pickupPointId(), preview.fromCart(),
-                    quote.totalCents(), quote.id());
+                    quote.totalCents(), quote.id(), null, null);
         }
         public static PlaceOrder fromQuote(com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote quote) {
             List<Selection> quoteSelections = quote.lines().stream()
@@ -127,7 +132,7 @@ public final class Commands {
                     .toList();
             String pointId = quote.delivery().pickupPointId().isBlank() ? null : quote.delivery().pickupPointId();
             return new PlaceOrder(quoteSelections, quote.delivery(), pointId, quote.fromCart(), quote.totalCents(),
-                    quote.id());
+                    quote.id(), null, null);
         }
     }
     /** 批次组成和销售模式不可在修订命令中变更。 */

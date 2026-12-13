@@ -119,6 +119,15 @@
 
     <view class="card">
       <view class="card-head">
+        <text class="card-title">采购用途声明</text>
+      </view>
+      <view class="row-inline" style="flex-wrap:wrap;gap:12rpx">
+        <view wx:for="{{purchasePurposeOptions}}" wx:key="value" class="chip chip-compact {{purchasePurpose === item.value ? 'active' : ''}}" data-purpose="{{item.value}}" bindtap="pickPurpose">{{item.label}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-head">
         <text class="card-title">费用汇总</text>
         <text class="text-link" style="margin:0" bindtap="preview">{{quote ? '刷新价格' : '刷新运费'}}</text>
       </view>
@@ -130,11 +139,30 @@
         </view>
         <view class="summary-row">
           <text class="muted">运费</text>
-          <text>{{method === 'PICKUP' && quote.freightCents === 0 ? '免运费' : '¥' + quote.freightText}}</text>
+          <text wx:if="{{quote.isNegotiatedFreight}}">待商家核定（下单先锁库存）</text>
+          <text wx:elif="{{quote.isFreightCollect}}">¥0.00（专线到付，线下结算）</text>
+          <text wx:else="">{{method === 'PICKUP' && quote.freightCents === 0 ? '免运费' : '¥' + quote.freightText}}</text>
         </view>
         <view class="summary-row" style="padding-top:14rpx;margin-top:6rpx;border-top:1rpx solid #f2f3f5">
-          <text style="font-weight:700">应付合计</text>
+          <text style="font-weight:700">{{quote.isNegotiatedFreight ? '锁定货款（不含待核运费）' : '应付合计'}}</text>
           <text class="price">¥{{quote.totalText}}</text>
+        </view>
+        <view wx:if="{{quote.isFreightCollect}}" class="price-diff-box">
+          <view class="price-diff-title">专线运费到付提醒（非包邮）</view>
+          <view class="price-diff-desc">本订单线上运费为 ¥0.00，实际物流运费由买家到货后线下支付给承运物流商。</view>
+          <view wx:if="{{quote.estimatedFreightRangeText}}" class="price-diff-meta">{{quote.estimatedFreightRangeText}}</view>
+          <view wx:if="{{quote.freightNote}}" class="price-diff-meta">专线说明：{{quote.freightNote}}</view>
+        </view>
+        <view wx:if="{{quote.isNegotiatedFreight}}" class="price-diff-box">
+          <view class="price-diff-title">大宗协商运费 · 下单锁库待商家核价</view>
+          <view class="price-diff-desc">提交后将先为您锁定库存，暂不扣款；待商家录入核定运费并经您在订单详情确认后再开放支付。</view>
+          <view wx:if="{{quote.handlingTerms}}" class="price-diff-meta">装卸条款：{{quote.handlingTerms}}</view>
+        </view>
+        <view wx:if="{{quote.requiresDisclosureAck}}" class="price-diff-box" bindtap="toggleDisclosureAck">
+          <view class="price-diff-title">清仓商品成色与瑕疵知情确认（必选）</view>
+          <view class="price-diff-desc">
+            {{disclosureAcknowledged ? '[已勾选] ' : '[点击勾选] '}}我已充分阅读并知悉上述清仓商品成色、瑕疵及交接/售后披露条款，同意按现状采购
+          </view>
         </view>
         <view wx:if="{{cartChangeNotice}}" class="price-diff-box">
           <view class="price-diff-title">购物车已变更</view>
@@ -204,11 +232,13 @@
       <view class="line-body">
         <block wx:if="{{quote}}">
           <view class="price-row">
-            <text class="subtext" style="margin-right:8rpx">应付</text>
+            <text class="subtext" style="margin-right:8rpx">{{quote.isNegotiatedFreight ? '锁单货款' : '应付'}}</text>
             <text class="price-symbol">¥</text>
             <text class="price-int">{{quote.totalText}}</text>
           </view>
-          <view class="muted">{{method === 'PICKUP' ? '免运费' : '含运费 ¥' + quote.freightText}}</view>
+          <view wx:if="{{quote.isNegotiatedFreight}}" class="muted">大宗协商运费 · 待商家核定</view>
+          <view wx:elif="{{quote.isFreightCollect}}" class="muted">专线运费到付 · 线下付给物流商</view>
+          <view wx:else="" class="muted">{{method === 'PICKUP' ? '免运费' : '含运费 ¥' + quote.freightText}}</view>
         </block>
         <block wx:else="">
           <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '议价结算' : '待服务端试算总价'}}</view>
@@ -216,7 +246,7 @@
         </block>
       </view>
       <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
-      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">{{contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单'))}}</button>
+      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">{{contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : (quote && quote.isNegotiatedFreight ? '提交锁单' : '提交订单')))}}</button>
     </view>
   </block>
 </view>

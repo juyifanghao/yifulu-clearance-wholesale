@@ -48,6 +48,7 @@ import type { LiveUser, ShopInfo, ToastMessage } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { formatCategories } from "../../utils/format";
 import { PickupPointModal } from "./store-settings/PickupPointModal";
+import { StorefrontFreightPolicyCard } from "./store-settings/StorefrontFreightPolicyCard";
 import {
   formatPickupPointCopyText,
   resolveStoreSettingsPermissions,
@@ -96,7 +97,9 @@ export function StoreSettingsPage({
     shopInfo && shopInfo.merchantId === effectiveMerchantId ? shopInfo : null;
 
   const [form] = Form.useForm<StorefrontFormValues>();
-  const [activeTab, setActiveTab] = useState<"profile" | "pickup" | "qualification">("profile");
+  const [activeTab, setActiveTab] = useState<
+    "profile" | "freight" | "pickup" | "qualification"
+  >("profile");
   const [userEdited, setUserEdited] = useState(false);
   const [logoRef, setLogoRef] = useState<string>(
     () => matchedShopInfo?.logoRef ?? "",
@@ -530,7 +533,9 @@ export function StoreSettingsPage({
         <Tabs
           activeKey={activeTab}
           onChange={(k) =>
-            setActiveTab(k as "profile" | "pickup" | "qualification")
+            setActiveTab(
+              k as "profile" | "freight" | "pickup" | "qualification",
+            )
           }
           items={[
             {
@@ -700,6 +705,23 @@ export function StoreSettingsPage({
                     </Button>
                   </Form>
                 </div>
+              ),
+            },
+            {
+              key: "freight",
+              label: "运费模式配置",
+              children: storefrontQuery.isPending ? (
+                <Skeleton active paragraph={{ rows: 4 }} />
+              ) : (
+                <StorefrontFreightPolicyCard
+                  liveUserId={liveUser?.id}
+                  merchantId={effectiveMerchantId}
+                  freightConfig={storefrontQuery.data?.freightConfig ?? null}
+                  canEdit={canEditShop && canSaveStorefrontState}
+                  loading={storefrontQuery.isPending}
+                  hasLoadError={storefrontQuery.isError}
+                  onNotify={onNotify}
+                />
               ),
             },
             {

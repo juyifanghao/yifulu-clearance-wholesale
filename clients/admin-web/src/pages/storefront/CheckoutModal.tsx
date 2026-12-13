@@ -92,6 +92,10 @@ export function CheckoutModal({
     (order: BuyerOrder, removedCartListingIds: string[]) => {
       setPlacedOrder(order);
       onOrderCreated?.(order, removedCartListingIds);
+      if (order.state === "AWAITING_FREIGHT_QUOTE") {
+        setStep("done");
+        return;
+      }
       setStep("pay");
     },
     [onOrderCreated],
@@ -102,7 +106,9 @@ export function CheckoutModal({
       ? "确认订单"
       : step === "pay"
         ? "订单收银台"
-        : "付款完成";
+        : placedOrder?.state === "AWAITING_FREIGHT_QUOTE"
+          ? "锁单成功（待核运费）"
+          : "付款完成";
 
   const stepBadgeClass = (state: "active" | "done" | "idle") =>
     state === "active"

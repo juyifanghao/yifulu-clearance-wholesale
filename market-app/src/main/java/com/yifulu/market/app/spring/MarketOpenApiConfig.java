@@ -398,6 +398,9 @@ public class MarketOpenApiConfig {
         } else {
             target.setRequired(null);
         }
+        if ("FreightPolicyResponseDTO".equals(schemaName)) {
+            target.setNullable(true);
+        }
         return target;
     }
 
@@ -427,6 +430,7 @@ public class MarketOpenApiConfig {
                 "supplierCostCents".equals(field) || "publishedAt".equals(field);
             case "BuyerOrderLineResponseDTO", "FinanceOrderLineResponseDTO" ->
                 "quotationId".equals(field) || "supplierCostCents".equals(field);
+            case "TradeOrderResponseDTO", "FinanceOrderResponseDTO" -> "disclosureAckAt".equals(field);
             case "EvidenceResponseDTO" -> "publicUrl".equals(field);
             case "PageResponseDTO" -> "nextCursor".equals(field);
             default -> false;
@@ -455,7 +459,15 @@ public class MarketOpenApiConfig {
             case "CartBatchChangeRequestDTO" -> "expectedVersion".equals(field);
             case "PreviewRequestDTO" -> "pickupPointId".equals(field) || "fromCart".equals(field);
             case "PlaceOrderRequestDTO" ->
-                "pickupPointId".equals(field) || "fromCart".equals(field) || "expectedPreviewId".equals(field);
+                Set.of("pickupPointId", "fromCart", "expectedPreviewId", "purchasePurpose", "disclosureAcknowledged")
+                        .contains(field);
+            case "StorefrontFreightPolicySaveRequestDTO" ->
+                Set.of("defaultPolicy", "listingPolicies", "listingId", "policy", "removeListingPolicy")
+                        .contains(field);
+            case "FreightPolicyRequestDTO" -> !"mode".equals(field);
+            case "OrderQuoteFreightRequestDTO" -> "handlingTerms".equals(field) || "note".equals(field);
+            case "OrderConfirmFreightRequestDTO" -> "expectedTotalCents".equals(field);
+            case "StorefrontFreightConfigResponseDTO" -> "defaultPolicy".equals(field);
             case "ShipRequestDTO" -> Set.of("pickupLocation", "carrierCode").contains(field);
             case "ClearanceCreateRequestDTO",
                     "ClearanceReviseRequestDTO",

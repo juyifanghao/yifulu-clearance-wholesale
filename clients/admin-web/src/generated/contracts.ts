@@ -448,16 +448,25 @@ export interface CategorySaveRequestDTO {
 export interface CheckoutPreviewResponseDTO {
   boundVersions: Record<string, number>;
   delivery: DeliveryResponseDTO;
+  disclosureSummaryDigest: string;
+  estimatedFreightMaxCents: number | null;
+  estimatedFreightMinCents: number | null;
   expiresAt: string;
   freightCents: number;
+  freightMode: string;
+  freightNote: string;
+  freightPendingConfirmation: boolean;
+  freightSettlement: string;
   fromCart: boolean;
   goodsCents: number;
+  handlingTerms: string;
   id: string;
   lines: Array<BuyerOrderLineResponseDTO>;
   merchantId: string;
   ownerId: string;
   payeeRef: string;
   pricingBreakdown: Array<LinePricingResponseDTO>;
+  requiresDisclosureAck: boolean;
   scene: string;
   totalCents: number;
   version: number;
@@ -1080,8 +1089,13 @@ export interface FinanceOrderLineResponseDTO {
 export interface FinanceOrderResponseDTO {
   createdAt: string;
   delivery: DeliveryResponseDTO;
+  disclosureAckAt: string | null;
+  disclosureAckDigest: string;
   expiresAt: string;
   freightCents: number;
+  freightMode: string;
+  freightNote: string;
+  freightSettlement: string;
   goodsCents: number;
   id: string;
   lines: Array<FinanceOrderLineResponseDTO>;
@@ -1089,6 +1103,7 @@ export interface FinanceOrderResponseDTO {
   ownerId: string;
   payeeRef: string;
   paymentState: string;
+  purchasePurpose: string;
   received: Record<string, number>;
   refundBudget: RefundBudgetResponseDTO;
   scene: string;
@@ -1097,6 +1112,40 @@ export interface FinanceOrderResponseDTO {
   state: string;
   totalCents: number;
   version: number;
+}
+
+export interface FreightPolicyRequestDTO {
+  estimatedMaxCents?: number | null;
+  estimatedMinCents?: number | null;
+  firstFeeCents?: number | null;
+  firstUnits?: number | null;
+  firstWeightGrams?: number | null;
+  fixedFeeCents?: number | null;
+  handlingTerms?: string | null;
+  logisticsNote?: string | null;
+  mode: string;
+  nextFeeCents?: number | null;
+  nextUnits?: number | null;
+  stepFeeCents?: number | null;
+  stepWeightGrams?: number | null;
+  unitGrossWeightGrams?: number | null;
+}
+
+export interface FreightPolicyResponseDTO {
+  estimatedMaxCents: number | null;
+  estimatedMinCents: number | null;
+  firstFeeCents: number | null;
+  firstUnits: number | null;
+  firstWeightGrams: number | null;
+  fixedFeeCents: number | null;
+  handlingTerms: string;
+  logisticsNote: string;
+  mode: string;
+  nextFeeCents: number | null;
+  nextUnits: number | null;
+  stepFeeCents: number | null;
+  stepWeightGrams: number | null;
+  unitGrossWeightGrams: number | null;
 }
 
 export interface FrequentPurchaseItemResponseDTO {
@@ -1502,7 +1551,20 @@ export interface MixedCreateRequestDTO {
   waiveSkuMinimum: boolean;
 }
 
+export interface OrderConfirmFreightRequestDTO {
+  accept: boolean;
+  expectedTotalCents?: number | null;
+  orderId: string;
+}
+
 export interface OrderIdRequestDTO {
+  orderId: string;
+}
+
+export interface OrderQuoteFreightRequestDTO {
+  freightCents: number;
+  handlingTerms?: string | null;
+  note?: string | null;
   orderId: string;
 }
 
@@ -1631,10 +1693,12 @@ export interface PiiEncryptionStatusResponseDTO {
 
 export interface PlaceOrderRequestDTO {
   delivery: DeliveryRequestDTO;
+  disclosureAcknowledged?: boolean | null;
   expectedPreviewId?: string | null;
   expectedTotalCents: number;
   fromCart?: boolean | null;
   pickupPointId?: string | null;
+  purchasePurpose?: string | null;
   selections: Array<SelectionRequestDTO>;
 }
 
@@ -1937,7 +2001,22 @@ export interface StockAdjustRequestDTO {
   stockId: string;
 }
 
+export interface StorefrontFreightConfigResponseDTO {
+  defaultPolicy?: FreightPolicyResponseDTO;
+  listingPolicies: Record<string, FreightPolicyResponseDTO>;
+}
+
+export interface StorefrontFreightPolicySaveRequestDTO {
+  defaultPolicy?: FreightPolicyRequestDTO;
+  listingId?: string | null;
+  listingPolicies?: Record<string, FreightPolicyRequestDTO> | null;
+  merchantId: string;
+  policy?: FreightPolicyRequestDTO;
+  removeListingPolicy?: boolean | null;
+}
+
 export interface StorefrontResponseDTO {
+  freightConfig: StorefrontFreightConfigResponseDTO;
   id: string;
   intro: string;
   logoRef: string;
@@ -2063,8 +2142,13 @@ export interface TrackingResultResponseDTO {
 export interface TradeOrderResponseDTO {
   createdAt: string;
   delivery: DeliveryResponseDTO;
+  disclosureAckAt: string | null;
+  disclosureAckDigest: string;
   expiresAt: string;
   freightCents: number;
+  freightMode: string;
+  freightNote: string;
+  freightSettlement: string;
   goodsCents: number;
   id: string;
   lines: Array<BuyerOrderLineResponseDTO>;
@@ -2072,6 +2156,7 @@ export interface TradeOrderResponseDTO {
   ownerId: string;
   payeeRef: string;
   paymentState: string;
+  purchasePurpose: string;
   received: Record<string, number>;
   refundBudget: RefundBudgetResponseDTO;
   scene: string;
@@ -2265,6 +2350,7 @@ export const COMMAND_NAMES = [
   "listing.review",
   "listing.suspend",
   "merchant.apply",
+  "merchant.freightPolicy",
   "merchant.member",
   "merchant.pickupPointCreate",
   "merchant.pickupPointUpdate",
@@ -2275,7 +2361,9 @@ export const COMMAND_NAMES = [
   "merchant.storefront",
   "merchant.suspend",
   "order.cancel",
+  "order.confirmFreight",
   "order.place",
+  "order.quoteFreight",
   "payment.claimBank",
   "payment.closeUnpaid",
   "payment.create",
@@ -2347,6 +2435,7 @@ export interface CommandPayloads {
   "listing.review": ListingReviewRequestDTO;
   "listing.suspend": ListingSuspendRequestDTO;
   "merchant.apply": MerchantApplyRequestDTO;
+  "merchant.freightPolicy": StorefrontFreightPolicySaveRequestDTO;
   "merchant.member": MemberChangeRequestDTO;
   "merchant.pickupPointCreate": PickupPointCreateRequestDTO;
   "merchant.pickupPointUpdate": PickupPointUpdateRequestDTO;
@@ -2357,7 +2446,9 @@ export interface CommandPayloads {
   "merchant.storefront": StorefrontSaveRequestDTO;
   "merchant.suspend": MerchantStatusReasonRequestDTO;
   "order.cancel": OrderIdRequestDTO;
+  "order.confirmFreight": OrderConfirmFreightRequestDTO;
   "order.place": PlaceOrderRequestDTO;
+  "order.quoteFreight": OrderQuoteFreightRequestDTO;
   "payment.claimBank": BankClaimRequestDTO;
   "payment.closeUnpaid": CloseUnpaidRequestDTO;
   "payment.create": PaymentCreateRequestDTO;
@@ -2427,6 +2518,7 @@ export interface CommandResultMap {
   "listing.review": ListingResponseDTO;
   "listing.suspend": ListingResponseDTO;
   "merchant.apply": MerchantResponseDTO;
+  "merchant.freightPolicy": StorefrontResponseDTO;
   "merchant.member": MerchantResponseDTO;
   "merchant.pickupPointCreate": PickupPointResponseDTO;
   "merchant.pickupPointUpdate": PickupPointResponseDTO;
@@ -2437,7 +2529,9 @@ export interface CommandResultMap {
   "merchant.storefront": StorefrontResponseDTO;
   "merchant.suspend": MerchantResponseDTO;
   "order.cancel": TradeOrderResponseDTO;
+  "order.confirmFreight": TradeOrderResponseDTO;
   "order.place": TradeOrderResponseDTO;
+  "order.quoteFreight": TradeOrderResponseDTO;
   "payment.claimBank": PaymentOrderResponseDTO;
   "payment.closeUnpaid": FinanceOrderResponseDTO | TradeOrderResponseDTO;
   "payment.create": PaymentOrderResponseDTO;
@@ -2521,6 +2615,7 @@ export interface ApiPathResponses {
   "/api/commands/listing.review": ListingResponseDTO;
   "/api/commands/listing.suspend": ListingResponseDTO;
   "/api/commands/merchant.apply": MerchantResponseDTO;
+  "/api/commands/merchant.freightPolicy": StorefrontResponseDTO;
   "/api/commands/merchant.member": MerchantResponseDTO;
   "/api/commands/merchant.pickupPointCreate": PickupPointResponseDTO;
   "/api/commands/merchant.pickupPointUpdate": PickupPointResponseDTO;
@@ -2531,7 +2626,9 @@ export interface ApiPathResponses {
   "/api/commands/merchant.storefront": StorefrontResponseDTO;
   "/api/commands/merchant.suspend": MerchantResponseDTO;
   "/api/commands/order.cancel": TradeOrderResponseDTO;
+  "/api/commands/order.confirmFreight": TradeOrderResponseDTO;
   "/api/commands/order.place": TradeOrderResponseDTO;
+  "/api/commands/order.quoteFreight": TradeOrderResponseDTO;
   "/api/commands/payment.claimBank": PaymentOrderResponseDTO;
   "/api/commands/payment.closeUnpaid": FinanceOrderResponseDTO | TradeOrderResponseDTO;
   "/api/commands/payment.create": PaymentOrderResponseDTO;

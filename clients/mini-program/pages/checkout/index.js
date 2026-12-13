@@ -406,6 +406,22 @@ Page({
     const next = this.data.deliveryMethods[Number(e.detail.value)] || "SHIP";
     return this.pickMethod({ currentTarget: { dataset: { method: next } } });
   },
+  pickPurpose(e) {
+    const next =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.purpose
+        : "";
+    if (this._submitting || !next) return;
+    this.setData({ purchasePurpose: next, error: "", errorRef: "" });
+  },
+  toggleDisclosureAck() {
+    if (this._submitting) return;
+    this.setData({
+      disclosureAcknowledged: !this.data.disclosureAcknowledged,
+      error: "",
+      errorRef: "",
+    });
+  },
   selectPickupPoint(e) {
     const nextId =
       e && e.currentTarget && e.currentTarget.dataset

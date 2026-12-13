@@ -27,16 +27,23 @@ class DomainStateEnumTest {
 
     @Test
     void tradeOrderStateRoundTripPredicatesAndInvalidRejection() {
-        assertEquals(7, TradeOrderState.values().length);
+        assertEquals(9, TradeOrderState.values().length);
         for (TradeOrderState value : TradeOrderState.values()) {
             assertEquals(value, TradeOrderState.parse(value.name()));
             assertEquals(value, TradeOrderState.parse("  " + value.name() + "  "));
             assertEquals("INVALID_ORDER_STATE", value.invalidCode());
         }
 
+        assertFalse(TradeOrderState.AWAITING_FREIGHT_QUOTE.isPayableWindow());
+        assertFalse(TradeOrderState.AWAITING_FREIGHT_CONFIRM.isPayableWindow());
+        assertTrue(TradeOrderState.AWAITING_FREIGHT_QUOTE.isCancellableUnpaidWindow());
+        assertTrue(TradeOrderState.AWAITING_FREIGHT_CONFIRM.isCancellableUnpaidWindow());
         assertTrue(TradeOrderState.PENDING_PAYMENT.isPayableWindow());
         assertTrue(TradeOrderState.CLOSING.isPayableWindow());
+        assertTrue(TradeOrderState.PENDING_PAYMENT.isCancellableUnpaidWindow());
+        assertTrue(TradeOrderState.CLOSING.isCancellableUnpaidWindow());
         assertFalse(TradeOrderState.ACTIVE.isPayableWindow());
+        assertFalse(TradeOrderState.ACTIVE.isCancellableUnpaidWindow());
         assertTrue(TradeOrderState.ACTIVE.isActive());
         assertTrue(TradeOrderState.COMPLETED.isCompleted());
         assertTrue(TradeOrderState.CLOSED.isClosed());
@@ -46,6 +53,8 @@ class DomainStateEnumTest {
         assertTrue(TradeOrderState.COMPLETED.isTerminal());
         assertTrue(TradeOrderState.CLOSED.isTerminal());
         assertTrue(TradeOrderState.CANCELLED.isTerminal());
+        assertFalse(TradeOrderState.AWAITING_FREIGHT_QUOTE.isTerminal());
+        assertFalse(TradeOrderState.AWAITING_FREIGHT_CONFIRM.isTerminal());
         assertFalse(TradeOrderState.PENDING_PAYMENT.isTerminal());
         assertFalse(TradeOrderState.CLOSING.isTerminal());
         assertFalse(TradeOrderState.ACTIVE.isTerminal());

@@ -42,7 +42,9 @@ public interface RelationalBatchMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -291,7 +293,7 @@ public interface RelationalBatchMapper {
     @Select("""
             <script>
             SELECT merchant_id, version, owner_id, shop_name, logo_ref, intro,
-                   service_phone, pickup_address, updated_at
+                   service_phone, pickup_address, updated_at, freight_config_json
             FROM storefront
             WHERE merchant_id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">

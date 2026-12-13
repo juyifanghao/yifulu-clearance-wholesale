@@ -55,6 +55,13 @@ function createInitialCheckoutData(canChooseAddress) {
     receiver: "",
     phone: "",
     address: "",
+    purchasePurpose: "ENTERPRISE_PROCUREMENT",
+    purchasePurposeOptions: [
+      { value: "ENTERPRISE_PROCUREMENT", label: "企业采购" },
+      { value: "STORE_RESTOCK", label: "个体门店进货" },
+      { value: "PERSONAL_USE", label: "个人自用" },
+    ],
+    disclosureAcknowledged: false,
     quote: null,
     lastShownQuote: null,
     quoteDirty: false,
@@ -421,8 +428,9 @@ function buildCheckoutPreviewPayload(data) {
  * @param {any} activeQuote
  * @param {any[]} fallbackSelections
  * @param {boolean} fromCart
+ * @param {{ purchasePurpose?: string, disclosureAcknowledged?: boolean | null }} [options]
  */
-function buildPlaceOrderPayload(activeQuote, fallbackSelections, fromCart) {
+function buildPlaceOrderPayload(activeQuote, fallbackSelections, fromCart, options) {
   if (!activeQuote || typeof activeQuote !== "object") {
     throw new Error("缺少服务端试算结果，请重新刷新价格后再提交");
   }
@@ -460,7 +468,7 @@ function buildPlaceOrderPayload(activeQuote, fallbackSelections, fromCart) {
     ? activeQuote.delivery
     : {};
   const deliveryMethod = qDelivery.method === "PICKUP" ? "PICKUP" : "SHIP";
-  return {
+  const payload = {
     selections,
     delivery: {
       method: deliveryMethod,
@@ -476,6 +484,15 @@ function buildPlaceOrderPayload(activeQuote, fallbackSelections, fromCart) {
     fromCart: Boolean(fromCart),
     expectedTotalCents,
   };
+  if (options && typeof options === "object") {
+    if (options.purchasePurpose) {
+      payload.purchasePurpose = options.purchasePurpose;
+    }
+    if (options.disclosureAcknowledged !== undefined) {
+      payload.disclosureAcknowledged = options.disclosureAcknowledged;
+    }
+  }
+  return payload;
 }
 
 /**
@@ -527,6 +544,27 @@ function projectServerPreviewPatch({
       nextTotalText: money(q.totalCents),
     };
   }
+  const isFreightCollect =
+    q.freightSettlement === "COLLECT_ON_DELIVERY" ||
+    q.freightMode === "FREIGHT_COLLECT";
+  const isNegotiatedFreight =
+    Boolean(q.freightPendingConfirmation) ||
+    q.freightMode === "NEGOTIATED_FREIGHT";
+  const hasEstMin =
+    typeof q.estimatedFreightMinCents === "number" &&
+    Number.isFinite(q.estimatedFreightMinCents);
+  const hasEstMax =
+    typeof q.estimatedFreightMaxCents === "number" &&
+    Number.isFinite(q.estimatedFreightMaxCents);
+  const estimatedFreightRangeText =
+    hasEstMin && hasEstMax
+      ? "预估 ¥" +
+        money(q.estimatedFreightMinCents) +
+        " ~ ¥" +
+        money(q.estimatedFreightMaxCents)
+      : hasEstMin
+        ? "预估约 ¥" + money(q.estimatedFreightMinCents) + " 起"
+        : "";
   const decoratedQuote = Object.assign({}, q, {
     delivery: qDelivery,
     goodsText: money(q.goodsCents),
@@ -537,6 +575,10 @@ function projectServerPreviewPatch({
       qDelivery.method === "PICKUP"
         ? "门店自提"
         : uiHelper.label("delivery", qDelivery.method || data.method),
+    isFreightCollect,
+    isNegotiatedFreight,
+    requiresDisclosureAck: Boolean(q.requiresDisclosureAck),
+    estimatedFreightRangeText,
     lines,
   });
   const disclosureView = buildDisclosureView({
@@ -584,6 +626,14 @@ function projectServerPreviewPatch({
         explain: ql.explain || "",
         negotiated: Boolean(ql.quotationId),
       }));
+  const prevDigest =
+    data.quote && typeof data.quote.disclosureSummaryDigest === "string"
+      ? data.quote.disclosureSummaryDigest
+      : "";
+  const nextDigest =
+    typeof q.disclosureSummaryDigest === "string"
+      ? q.disclosureSummaryDigest
+      : "";
   const patch = {
     quote: decoratedQuote,
     previewItems: syncedPreviewItems,
@@ -597,6 +647,9 @@ function projectServerPreviewPatch({
     priceDiffNotice,
     disclosureView,
   };
+  if (!decoratedQuote.requiresDisclosureAck || prevDigest !== nextDigest) {
+    patch.disclosureAcknowledged = false;
+  }
   if (!preserveCartNotice) {
     patch.cartChangeNotice = null;
   }

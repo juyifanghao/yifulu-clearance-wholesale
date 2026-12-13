@@ -119,6 +119,10 @@ export function CheckoutConfirmStep({
     phone: "",
     address: "",
   });
+  const [purchasePurpose, setPurchasePurpose] = useState<
+    "PERSONAL_USE" | "STORE_RESTOCK" | "ENTERPRISE_PROCUREMENT"
+  >("ENTERPRISE_PROCUREMENT");
+  const [disclosureAcknowledged, setDisclosureAcknowledged] = useState(false);
   const [error, setError] = useState("");
 
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
@@ -309,6 +313,12 @@ export function CheckoutConfirmStep({
     resetQuoteStateRef.current = preview.resetQuoteState;
   }, [preview.resetQuoteState]);
 
+  const quoteDisclosureDigest = preview.quote?.disclosureSummaryDigest ?? "";
+  const quoteRequiresDisclosureAck = Boolean(preview.quote?.requiresDisclosureAck);
+  useEffect(() => {
+    setDisclosureAcknowledged(false);
+  }, [quoteDisclosureDigest, quoteRequiresDisclosureAck]);
+
   const { fallbackToListingPrice } = preview;
   const handleFallbackToListingPrice = useCallback(async () => {
     const plainSelections = stripNegotiatedQuotations(
@@ -354,6 +364,8 @@ export function CheckoutConfirmStep({
     pickupPointCount: pickupPoints.length,
     pickupPointId: delivery.pickupPointId,
     contact,
+    purchasePurpose,
+    disclosureAcknowledged,
     activeSelectionsRef,
     quote: preview.quote,
     quotedSignature: preview.quotedSignature,
@@ -460,6 +472,13 @@ export function CheckoutConfirmStep({
       chosenPickupStoreName: chosenStore?.name,
       fulfillmentModes: sourceModes,
       displayFreightCents: preview.displayFreightCents,
+      freightMode: preview.quote?.freightMode,
+      freightSettlement: preview.quote?.freightSettlement,
+      freightPendingConfirmation: preview.quote?.freightPendingConfirmation,
+      estimatedFreightMinCents: preview.quote?.estimatedFreightMinCents,
+      estimatedFreightMaxCents: preview.quote?.estimatedFreightMaxCents,
+      freightNote: preview.quote?.freightNote,
+      handlingTerms: preview.quote?.handlingTerms,
     });
   }, [
     activeDetails,
@@ -621,6 +640,16 @@ export function CheckoutConfirmStep({
         displayGoodsCents={preview.displayGoodsCents}
         displayFreightCents={preview.displayFreightCents}
         displayTotalCents={preview.displayTotalCents}
+        purchasePurpose={purchasePurpose}
+        disclosureAcknowledged={disclosureAcknowledged}
+        onPurchasePurposeChange={(next) => {
+          setPurchasePurpose(next);
+          setError("");
+        }}
+        onDisclosureAcknowledgedChange={(checked) => {
+          setDisclosureAcknowledged(checked);
+          setError("");
+        }}
         primaryAction={primaryAction}
         onReturnToCart={onReturnToCart}
         onVerifyPendingOrder={() => void submission.handleVerifyPendingOrder()}

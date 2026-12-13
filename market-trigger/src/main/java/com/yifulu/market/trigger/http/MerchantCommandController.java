@@ -12,6 +12,7 @@ import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontFreightPolicySaveRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
 import jakarta.validation.Valid;
@@ -101,6 +102,15 @@ public class MerchantCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody StorefrontSaveRequestDTO request) {
         return CommandResponseMapper.from(merchant.saveStorefront(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("merchant.freightPolicy")
+    @PostMapping("/merchant.freightPolicy")
+    public StorefrontResponseDTO freightPolicy(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody StorefrontFreightPolicySaveRequestDTO request) {
+        return CommandResponseMapper.from(merchant.saveFreightPolicy(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.pickupPointCreate")

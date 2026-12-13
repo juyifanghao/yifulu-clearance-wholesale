@@ -146,6 +146,9 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             int affected = mapper.updateOrderOptimistic(
                     order.id(),
+                    order.freightCents(),
+                    order.totalCents(),
+                    TradeMyBatisSupport.nonNull(order.freightNote()),
                     order.refundBudget().freightHeld(),
                     order.refundBudget().freightPaid(),
                     order.state(),
@@ -372,7 +375,13 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 TradeMyBatisSupport.toUtcDateTime(paidAt),
                 TradeMyBatisSupport.toUtcDateTime(order.createdAt()),
                 TradeMyBatisSupport.toUtcDateTime(order.expiresAt()),
-                now);
+                now,
+                TradeMyBatisSupport.nonNull(order.freightMode()),
+                TradeMyBatisSupport.nonNull(order.freightSettlement()),
+                TradeMyBatisSupport.nonNull(order.freightNote()),
+                TradeMyBatisSupport.nonNull(order.purchasePurpose()),
+                TradeMyBatisSupport.nonNull(order.disclosureAckDigest()),
+                TradeMyBatisSupport.toUtcDateTime(order.disclosureAckAt()));
     }
 
     private static List<TradeOrderLineRow> toLineRows(TradeOrder order) {
@@ -448,7 +457,13 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 refundBudget,
                 TradeMyBatisSupport.toInstant(header.createdAt()),
                 TradeMyBatisSupport.toInstant(header.expiresAt()),
-                header.sellerType());
+                header.sellerType(),
+                header.freightMode(),
+                header.freightSettlement(),
+                header.freightNote(),
+                header.purchasePurpose(),
+                header.disclosureAckDigest(),
+                TradeMyBatisSupport.toInstant(header.disclosureAckAt()));
     }
 
     private static RefundBudget assembleRefundBudget(TradeOrderRow header, List<TradeOrderLineRow> lineRows) {

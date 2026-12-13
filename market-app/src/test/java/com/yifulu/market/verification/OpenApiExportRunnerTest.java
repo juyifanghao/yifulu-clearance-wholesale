@@ -174,7 +174,7 @@ class OpenApiExportRunnerTest {
         verifyLiveOpenApiContract(apiNode);
 
         Map<String, Object> commandRegistry = buildCommandRegistry(apiNode);
-        assertEquals(77, commandRegistry.size(), "command-registry.json 必须包含全部 77 条写命令");
+        assertEquals(80, commandRegistry.size(), "command-registry.json 必须包含全部 80 条写命令");
 
         Object canonicalApiObj = CANONICAL_MAPPER.treeToValue(apiNode, Object.class);
         String exportedApi = CANONICAL_MAPPER.writeValueAsString(canonicalApiObj) + "\n";
@@ -237,18 +237,18 @@ class OpenApiExportRunnerTest {
                     "命令端点必须在 CommandId 注册: " + cmd.name());
             expectedCommandPaths.add("/api/commands/" + cmd.name());
         }
-        assertEquals(77, expectedCommandPaths.size(), "10 个原生命令控制器必须注册 77 条写命令");
+        assertEquals(80, expectedCommandPaths.size(), "10 个原生命令控制器必须注册 80 条写命令");
         assertEquals(39, DEDICATED_API_PATHS.size(), "专用路由基线必须为 39 条");
 
         Set<String> expectedAllPaths = new LinkedHashSet<>(expectedCommandPaths);
         expectedAllPaths.addAll(DEDICATED_API_PATHS);
-        assertEquals(116, expectedAllPaths.size(), "总路径基线必须为 116 条");
-        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 77 命令 + 39 专用 = 116 条路径完全一致");
+        assertEquals(119, expectedAllPaths.size(), "总路径基线必须为 119 条");
+        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 80 命令 + 39 专用 = 119 条路径完全一致");
 
         Set<String> commandEndpointPaths = resolveCommandEndpointPaths();
-        assertEquals(80, commandEndpointPaths.size(), "必须识别全部 80 条 @CommandEndpoint 端点");
+        assertEquals(83, commandEndpointPaths.size(), "必须识别全部 83 条 @CommandEndpoint 端点");
         assertTrue(commandEndpointPaths.containsAll(expectedCommandPaths),
-                "Spring MVC RequestMappingHandlerMapping 必须覆盖全部 77 条 /api/commands/* 端点");
+                "Spring MVC RequestMappingHandlerMapping 必须覆盖全部 80 条 /api/commands/* 端点");
 
         Iterator<Map.Entry<String, JsonNode>> pathIt = pathsNode.fields();
         while (pathIt.hasNext()) {

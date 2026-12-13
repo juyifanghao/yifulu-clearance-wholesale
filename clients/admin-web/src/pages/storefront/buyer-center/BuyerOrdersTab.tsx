@@ -203,6 +203,43 @@ export function BuyerOrdersTab({
       }
     });
 
+  const handleConfirmOrderFreight = (order: BuyerOrder, accept: boolean) =>
+    runOrderAction(
+      `confirmFreight:${order.id}`,
+      `freight_${order.id}`,
+      async (epoch) => {
+        try {
+          const updated = await storefrontApi.confirmOrderFreight(
+            order.id,
+            accept,
+            accept ? order.totalCents : null,
+          );
+          if (!actionGateRef.current.isCurrent(epoch)) return;
+          if (accept) {
+            onNotify("已确认核定运费，请完成订单支付", "success");
+          } else {
+            onNotify("已拒绝核定运费并取消订单，预占库存已释放", "info");
+          }
+          await onReload();
+          if (!actionGateRef.current.isCurrent(epoch)) return;
+          onDataChanged?.();
+          if (accept && updated && updated.state === "PENDING_PAYMENT") {
+            onPayOrder(updated);
+          }
+        } catch (cause) {
+          if (actionGateRef.current.isCurrent(epoch)) {
+            onNotify(
+              translateStorefrontError(
+                cause,
+                accept ? "确认核定运费失败" : "拒绝核定运费失败",
+              ),
+              "warning",
+            );
+          }
+        }
+      },
+    );
+
   const handleConfirmReceive = (
     shipment: BuyerShipment,
     cumulative: Record<string, number>,
@@ -419,6 +456,9 @@ export function BuyerOrdersTab({
               onConfirmReceive={(sh, cum) => void handleConfirmReceive(sh, cum)}
               onReorder={(o) => void handleReorder(o)}
               onCancelOrder={(id) => void handleCancelOrder(id)}
+              onConfirmOrderFreight={(o, accept) =>
+                void handleConfirmOrderFreight(o, accept)
+              }
               onPayOrder={onPayOrder}
               onOpenInvoiceModal={onOpenInvoiceModal}
               onOpenAfterSales={onOpenAfterSales}

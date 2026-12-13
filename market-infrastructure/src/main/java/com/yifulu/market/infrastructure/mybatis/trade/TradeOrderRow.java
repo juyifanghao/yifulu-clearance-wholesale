@@ -30,4 +30,10 @@ public record TradeOrderRow(
         LocalDateTime paidAt,
         LocalDateTime createdAt,
         LocalDateTime expiresAt,
-        LocalDateTime updatedAt) {}
+        LocalDateTime updatedAt,
+        String freightMode,
+        String freightSettlement,
+        String freightNote,
+        String purchasePurpose,
+        String disclosureAckDigest,
+        LocalDateTime disclosureAckAt) {}

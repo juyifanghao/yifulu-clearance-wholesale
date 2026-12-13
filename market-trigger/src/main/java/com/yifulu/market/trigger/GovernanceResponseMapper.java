@@ -3,8 +3,10 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
 import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
 import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
+import com.yifulu.market.api.dto.merchant.FreightPolicyResponseDTO;
 import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontFreightConfigResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
 import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
@@ -20,6 +22,11 @@ import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
+import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
 
 /** 身份权限、商家资料、供应商与运营治理响应映射。 */
 final class GovernanceResponseMapper {
@@ -110,7 +117,42 @@ final class GovernanceResponseMapper {
                 value.intro(),
                 value.servicePhone(),
                 value.pickupAddress(),
-                value.updatedAt());
+                value.updatedAt(),
+                from(value.freightConfig()));
+    }
+
+    private static StorefrontFreightConfigResponseDTO from(StorefrontFreightConfig config) {
+        if (config == null || config.isEmpty()) {
+            return new StorefrontFreightConfigResponseDTO(null, Map.of());
+        }
+        var listingMap = new TreeMap<String, FreightPolicyResponseDTO>();
+        for (var entry : config.listingPolicies().entrySet()) {
+            listingMap.put(entry.getKey(), from(entry.getValue()));
+        }
+        return new StorefrontFreightConfigResponseDTO(
+                from(config.defaultPolicy()),
+                Collections.unmodifiableMap(listingMap));
+    }
+
+    private static FreightPolicyResponseDTO from(FreightPolicy policy) {
+        if (policy == null) {
+            return null;
+        }
+        return new FreightPolicyResponseDTO(
+                policy.mode().name(),
+                policy.fixedFeeCents(),
+                policy.firstUnits(),
+                policy.firstFeeCents(),
+                policy.nextUnits(),
+                policy.nextFeeCents(),
+                policy.unitGrossWeightGrams(),
+                policy.firstWeightGrams(),
+                policy.stepWeightGrams(),
+                policy.stepFeeCents(),
+                policy.estimatedMinCents(),
+                policy.estimatedMaxCents(),
+                policy.logisticsNote(),
+                policy.handlingTerms());
     }
 
     static SupplierResponseDTO from(Supplier value) {

@@ -144,16 +144,19 @@ public final class TradeExplainSampleFactory {
         params.put(p + "selectLinesByOrderId", Map.of("orderId", anchor.orderId1()));
         params.put(p + "selectLinesByOrderIds", Map.of(
                 "orderIds", List.of(anchor.orderId1(), anchor.orderId2())));
-        params.put(p + "updateOrderOptimistic", Map.of(
-                "id", anchor.orderId1(),
-                "freightHeldCents", 0L,
-                "freightPaidCents", 0L,
-                "state", TradeOrderState.ACTIVE.name(),
-                "paymentState", OrderPaymentState.PAID.name(),
-                "paidAt", nowUtc,
-                "expiresAt", nowUtc.plusDays(1),
-                "updatedAt", nowUtc,
-                "expectedVersion", 0L));
+        params.put(p + "updateOrderOptimistic", Map.ofEntries(
+                Map.entry("id", anchor.orderId1()),
+                Map.entry("freightCents", 0L),
+                Map.entry("totalCents", 10_000L),
+                Map.entry("freightNote", ""),
+                Map.entry("freightHeldCents", 0L),
+                Map.entry("freightPaidCents", 0L),
+                Map.entry("state", TradeOrderState.ACTIVE.name()),
+                Map.entry("paymentState", OrderPaymentState.PAID.name()),
+                Map.entry("paidAt", nowUtc),
+                Map.entry("expiresAt", nowUtc.plusDays(1)),
+                Map.entry("updatedAt", nowUtc),
+                Map.entry("expectedVersion", 0L)));
         params.put(p + "updateOrderLineLedger", Map.of(
                 "line", new TradeOrderLineRow(
                         anchor.orderId1(), "line_1", "lst_1", "stk_1", 1L, "标题", 10, 10_000L,
