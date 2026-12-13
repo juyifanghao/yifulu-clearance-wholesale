@@ -1,8 +1,26 @@
-/* 易富路 1688 风格商业级 B2B 设计系统（#FF5000 主色 + #F5F6F8 货架底色） */
+/* 易富路 1688 风格商业级 B2B 设计系统（对齐 PC 商城 Design Tokens） */
 
 page {
-  background: #f5f6f8;
-  color: #1f2329;
+  --brand-orange: #FF5000;
+  --brand-orange-deep: #D93800;
+  --brand-soft: #FFF4EE;
+  --brand-apricot: #FFF7F2;
+  --brand-border: #FFC7AD;
+  --clearance-crimson: #E11D48;
+  --clearance-soft: #FFF1F3;
+  --clearance-border: #FECDD3;
+  --sample-emerald: #059669;
+  --sample-soft: #ECFDF5;
+  --ink-1: #111827;
+  --ink-2: #475569;
+  --ink-3: #64748B;
+  --ink-4: #94A3B8;
+  --canvas: #F5F6F8;
+  --surface: #FFFFFF;
+  --line: #ECEEF2;
+
+  background: var(--canvas);
+  color: var(--ink-1);
   font-size: 26rpx;
   line-height: 1.5;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
@@ -31,23 +49,27 @@ page {
 .hero .title {
   font-size: 38rpx;
   font-weight: 700;
-  color: #1f2329;
+  color: var(--ink-1);
 }
 
 .muted {
-  color: #86909c;
+  color: var(--ink-3);
   font-size: 22rpx;
 }
 
 .subtext {
-  color: #4e5969;
+  color: var(--ink-2);
   font-size: 24rpx;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 商业卡片与布局辅助 */
 
 .card {
-  background: #ffffff;
+  background: var(--surface);
   border-radius: 20rpx;
   padding: 24rpx;
   margin: 16rpx 0;
@@ -61,7 +83,7 @@ page {
   gap: 16rpx;
   padding-bottom: 16rpx;
   margin-bottom: 12rpx;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--line);
 }
 
 .card-head > text,
@@ -74,7 +96,7 @@ page {
   min-width: 0;
   font-size: 28rpx;
   font-weight: 700;
-  color: #1f2329;
+  color: var(--ink-1);
 }
 
 .row {
@@ -107,98 +129,118 @@ page {
   flex-wrap: wrap;
 }
 
-/* 1688 价格排版 */
+/* 1688 价格排版（全局等宽数字 tabular-nums） */
 
 .price {
   font-size: 34rpx;
-  color: #ff5000;
+  color: var(--brand-orange);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-row {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-symbol {
-  color: #ff5000;
+  color: var(--brand-orange);
   font-size: 24rpx;
   font-weight: 700;
   margin-right: 2rpx;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-int {
-  color: #ff5000;
+  color: var(--brand-orange);
   font-size: 38rpx;
   font-weight: 800;
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-dec {
-  color: #ff5000;
+  color: var(--brand-orange);
   font-size: 24rpx;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-num {
-  color: #ff5000;
+  color: var(--brand-orange);
   font-size: 36rpx;
   font-weight: 800;
   margin-right: 4rpx;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-unit {
-  color: #86909c;
+  color: var(--ink-3);
   font-size: 21rpx;
   margin-left: 4rpx;
   margin-right: 10rpx;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-row-clearance .price-symbol,
+.price-row-clearance .price-int,
+.price-row-clearance .price-dec,
+.price-clearance {
+  color: var(--clearance-crimson);
 }
 
 .price-hint {
-  color: #d45500;
+  color: var(--brand-orange-deep);
   font-size: 20rpx;
-  background: #fff3eb;
+  background: var(--brand-soft);
+  border: 1rpx solid var(--brand-border);
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 标签与徽章 */
+/* 标签与徽章（防单字换行） */
 
 .tag {
   display: inline-block;
-  background: #f2f3f5;
-  color: #4e5969;
-  padding: 3rpx 12rpx;
+  background: #F1F5F9;
+  color: var(--ink-2);
+  padding: 4rpx 12rpx;
   border-radius: 8rpx;
   font-size: 20rpx;
   font-weight: 500;
   margin: 4rpx 8rpx 4rpx 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tag-red {
-  background: #fff1f0;
-  color: #e02e24;
+  background: var(--clearance-soft);
+  color: var(--clearance-crimson);
 }
 
 .tag-blue {
-  background: #e8f3ff;
-  color: #1677ff;
+  background: #EFF6FF;
+  color: #1D4ED8;
 }
 
 .tag-orange {
-  background: #fff3eb;
-  color: #ff5000;
+  background: var(--brand-soft);
+  color: var(--brand-orange);
 }
 
 .tag-green {
-  background: #e8ffea;
-  color: #00b42a;
+  background: var(--sample-soft);
+  color: var(--sample-emerald);
 }
 
 .tag-gray {
-  background: #f2f3f5;
-  color: #4e5969;
+  background: #F1F5F9;
+  color: var(--ink-2);
 }
 
 .copy-pill {
@@ -206,19 +248,23 @@ page {
   padding: 2rpx 14rpx;
   margin-left: 12rpx;
   font-size: 20rpx;
-  color: #4e5969;
-  background: #f2f3f5;
-  border-radius: 20rpx;
+  color: var(--ink-2);
+  background: #F1F5F9;
+  border-radius: 999rpx;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ref-no {
   font-size: 23rpx;
-  color: #4e5969;
+  color: var(--ink-2);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .mono {
   font-size: 22rpx;
-  color: #86909c;
+  color: var(--ink-3);
   word-break: break-all;
+  font-variant-numeric: tabular-nums;
 }
