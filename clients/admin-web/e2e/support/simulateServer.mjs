@@ -372,7 +372,12 @@ export async function startSimulatedContractServer() {
       return;
     }
 
-    if (method === "GET" && (pathname.startsWith("/api/media/") || pathname.startsWith("/api/evidence/"))) {
+    if (
+      method === "GET" &&
+      (pathname.startsWith("/api/media/") ||
+        pathname.startsWith("/api/evidence/") ||
+        pathname.startsWith("/api/order-media/"))
+    ) {
       res.writeHead(200, { "Content-Type": "image/png" });
       res.end(PNG_1X1_BUFFER);
       return;
@@ -629,6 +634,30 @@ export async function startSimulatedContractServer() {
     if (method === "GET" && pathname.startsWith("/api/resources/orders/")) {
       const oid = decodeURIComponent(pathname.slice("/api/resources/orders/".length));
       sendJson(res, 200, orders.get(oid) ?? {});
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/resources/merchants/")) {
+      const mid = decodeURIComponent(pathname.slice("/api/resources/merchants/".length));
+      const mer = merchants.get(mid);
+      sendJson(res, 200, {
+        ...(mer ?? { id: mid, state: "ACTIVE", sellerType: "MERCHANT", categories: [] }),
+        readinessState: mer?.state === "ACTIVE" ? "READY_FOR_TRADE" : "APPLIED",
+        readinessMissingItems: [],
+        taxPolicy: {
+          supportedInvoiceTypes: ["NORMAL"],
+          priceTaxInclusive: true,
+          freightInvoicable: true,
+          issueLeadDays: 7,
+        },
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/resources/storefronts/")) {
+      const mid = decodeURIComponent(pathname.slice("/api/resources/storefronts/".length));
+      const shop = shops.get(mid);
+      sendJson(res, 200, shop ?? { id: mid, merchantId: mid, version: 0, shopName: "" });
       return;
     }
 

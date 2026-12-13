@@ -59,9 +59,12 @@ export async function uploadClearanceGalleryFiles(
         for (const url of batchUrls) options.registry.revoke(url);
         return null;
       }
-      const previewUrl = URL.createObjectURL(file);
-      options.registry.track(previewUrl);
-      batchUrls.push(previewUrl);
+      const cachedUrl = api.getCachedEvidenceUrl(id);
+      const previewUrl = cachedUrl ?? URL.createObjectURL(file);
+      if (!cachedUrl) {
+        options.registry.track(previewUrl);
+        batchUrls.push(previewUrl);
+      }
       uploaded.push({ id, name: file.name, previewUrl });
     }
     if (!options.isMounted()) {

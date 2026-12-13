@@ -278,8 +278,12 @@ export function OrderPhoto({
     extractSnapshotFirstImage(disclosureSnapshot) ||
     readListingSnapshotFromCache(queryClient, listingId)?.firstImage ||
     "";
+  const directPublic = isDirectPublicMediaUrl(snapshotImageId);
+  const useOrderMedia = Boolean(orderId && snapshotImageId && !directPublic);
   const publicSrc =
-    listingId && snapshotImageId ? mediaUrlOf(listingId, snapshotImageId) : "";
+    !useOrderMedia && listingId && snapshotImageId
+      ? mediaUrlOf(listingId, snapshotImageId)
+      : "";
   const [publicFailed, setPublicFailed] = useState(false);
   const [blobUrl, setBlobUrl] = useState("");
   const [blobFailed, setBlobFailed] = useState(false);
@@ -291,12 +295,7 @@ export function OrderPhoto({
   }, [orderId, listingId, snapshotImageId]);
 
   useEffect(() => {
-    if (
-      !publicFailed ||
-      !orderId ||
-      !snapshotImageId ||
-      isDirectPublicMediaUrl(snapshotImageId)
-    ) {
+    if (!useOrderMedia) {
       return;
     }
     let cancelled = false;
@@ -318,7 +317,7 @@ export function OrderPhoto({
       cancelled = true;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [publicFailed, orderId, snapshotImageId]);
+  }, [useOrderMedia, orderId, snapshotImageId]);
 
   if (publicSrc && !publicFailed) {
     return (
