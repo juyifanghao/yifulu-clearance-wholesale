@@ -10,6 +10,7 @@ import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.types.OmitIfNull;
 import java.time.Instant;
 /** 用例命令。actorId/tenantId 不由请求体携带。金额全部为分，数量为整数销售单位。 */
 public final class Commands {
@@ -36,7 +37,17 @@ public final class Commands {
             List<ClearanceLot.AssetLine> assets,
             long priceCents, boolean negotiable, Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
             long deliveryFeeCents, Instant expiresAt,
-            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents,
+            @OmitIfNull String baseUnit, @OmitIfNull Integer unitsPerPackage) {
+        public ClearanceCreate(String merchantId, String title, String category, String saleMode,
+                List<ClearanceLot.AssetLine> assets,
+                long priceCents, boolean negotiable, Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
+                long deliveryFeeCents, Instant expiresAt,
+                FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            this(merchantId, title, category, saleMode, assets, priceCents, negotiable, disclosure, deliveryMethods,
+                    deliveryFeeCents, expiresAt, fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents,
+                    null, null);
+        }
         public ClearanceCreate(String merchantId, String title, String category, String saleMode,
                 List<ClearanceLot.AssetLine> assets,
                 long priceCents, boolean negotiable, Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
@@ -44,14 +55,14 @@ public final class Commands {
                 String rawFulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
             this(merchantId, title, category, saleMode, assets, priceCents, negotiable, disclosure, deliveryMethods,
                     deliveryFeeCents, expiresAt, FulfillmentMode.fromNullable(rawFulfillmentMode), supplierId,
-                    supplierSkuCode, supplierCostCents);
+                    supplierSkuCode, supplierCostCents, null, null);
         }
         public ClearanceCreate(String merchantId, String title, String category, String saleMode,
                 List<ClearanceLot.AssetLine> assets,
                 long priceCents, boolean negotiable, Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
                 long deliveryFeeCents, Instant expiresAt) {
             this(merchantId, title, category, saleMode, assets, priceCents, negotiable, disclosure, deliveryMethods,
-                    deliveryFeeCents, expiresAt, (FulfillmentMode) null, null, null, null);
+                    deliveryFeeCents, expiresAt, (FulfillmentMode) null, null, null, null, null, null);
         }
     }
     public record WholesaleCreate(String merchantId, String spuId, String skuCode, String title, String category,
@@ -60,7 +71,20 @@ public final class Commands {
             Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, String description, List<String> images,
             int stock,
             Map<String, String> specs,
-            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents,
+            @OmitIfNull String baseUnit, @OmitIfNull Integer unitsPerPackage,
+            @OmitIfNull Long sampleUnitPriceCents, @OmitIfNull Integer maxSampleQty) {
+        public WholesaleCreate(String merchantId, String spuId, String skuCode, String title, String category,
+                String unit,
+                int minOrderQty, int purchaseStep, List<WholesaleOffer.Tier> tiers, String mixedGroupId,
+                Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, String description, List<String> images,
+                int stock,
+                Map<String, String> specs,
+                FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            this(merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers, mixedGroupId,
+                    deliveryMethods, deliveryFeeCents, description, images, stock, specs, fulfillmentMode, supplierId,
+                    supplierSkuCode, supplierCostCents, null, null, null, null);
+        }
         public WholesaleCreate(String merchantId, String spuId, String skuCode, String title, String category,
                 String unit,
                 int minOrderQty, int purchaseStep, List<WholesaleOffer.Tier> tiers, String mixedGroupId,
@@ -70,7 +94,8 @@ public final class Commands {
                 Long supplierCostCents) {
             this(merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers, mixedGroupId,
                     deliveryMethods, deliveryFeeCents, description, images, stock, specs,
-                    FulfillmentMode.fromNullable(rawFulfillmentMode), supplierId, supplierSkuCode, supplierCostCents);
+                    FulfillmentMode.fromNullable(rawFulfillmentMode), supplierId, supplierSkuCode, supplierCostCents,
+                    null, null, null, null);
         }
         public WholesaleCreate(String merchantId, String spuId, String skuCode, String title, String category,
                 String unit,
@@ -80,7 +105,7 @@ public final class Commands {
                 Map<String, String> specs) {
             this(merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers, mixedGroupId,
                     deliveryMethods, deliveryFeeCents, description, images, stock, specs, (FulfillmentMode) null, null,
-                    null, null);
+                    null, null, null, null, null, null);
         }
         public WholesaleCreate(String merchantId, String spuId, String skuCode, String title, String category,
                 String unit,
@@ -89,7 +114,7 @@ public final class Commands {
                 int stock) {
             this(merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers, mixedGroupId,
                     deliveryMethods, deliveryFeeCents, description, images, stock, Map.of(), (FulfillmentMode) null,
-                    null, null, null);
+                    null, null, null, null, null, null, null);
         }
     }
     public record Reprice(String offerId, long expectedVersion, int minOrderQty, int purchaseStep,
@@ -139,7 +164,16 @@ public final class Commands {
     public record ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
             com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
             long deliveryFeeCents, Instant expiresAt,
-            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents,
+            @OmitIfNull String baseUnit, @OmitIfNull Integer unitsPerPackage) {
+        public ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
+                com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure,
+                Set<DeliveryMethod> deliveryMethods,
+                long deliveryFeeCents, Instant expiresAt,
+                FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            this(lotId, expectedVersion, title, priceCents, negotiable, disclosure, deliveryMethods, deliveryFeeCents,
+                    expiresAt, fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, null, null);
+        }
         public ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
                 com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure,
                 Set<DeliveryMethod> deliveryMethods,
@@ -147,38 +181,48 @@ public final class Commands {
                 String rawFulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
             this(lotId, expectedVersion, title, priceCents, negotiable, disclosure, deliveryMethods, deliveryFeeCents,
                     expiresAt, FulfillmentMode.fromNullable(rawFulfillmentMode), supplierId, supplierSkuCode,
-                    supplierCostCents);
+                    supplierCostCents, null, null);
         }
         public ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
                 com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure,
                 Set<DeliveryMethod> deliveryMethods,
                 long deliveryFeeCents, Instant expiresAt) {
             this(lotId, expectedVersion, title, priceCents, negotiable, disclosure, deliveryMethods, deliveryFeeCents,
-                    expiresAt, (FulfillmentMode) null, null, null, null);
+                    expiresAt, (FulfillmentMode) null, null, null, null, null, null);
         }
     }
     public record WholesaleRevise(String offerId, long expectedVersion, String title, String description,
             List<String> images,
             Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, Map<String, String> specs,
-            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents,
+            @OmitIfNull String baseUnit, @OmitIfNull Integer unitsPerPackage,
+            @OmitIfNull Long sampleUnitPriceCents, @OmitIfNull Integer maxSampleQty) {
+        public WholesaleRevise(String offerId, long expectedVersion, String title, String description,
+                List<String> images,
+                Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, Map<String, String> specs,
+                FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
+            this(offerId, expectedVersion, title, description, images, deliveryMethods, deliveryFeeCents, specs,
+                    fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, null, null, null, null);
+        }
         public WholesaleRevise(String offerId, long expectedVersion, String title, String description,
                 List<String> images,
                 Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, Map<String, String> specs,
                 String rawFulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
             this(offerId, expectedVersion, title, description, images, deliveryMethods, deliveryFeeCents, specs,
-                    FulfillmentMode.fromNullable(rawFulfillmentMode), supplierId, supplierSkuCode, supplierCostCents);
+                    FulfillmentMode.fromNullable(rawFulfillmentMode), supplierId, supplierSkuCode, supplierCostCents,
+                    null, null, null, null);
         }
         public WholesaleRevise(String offerId, long expectedVersion, String title, String description,
                 List<String> images,
                 Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, Map<String, String> specs) {
             this(offerId, expectedVersion, title, description, images, deliveryMethods, deliveryFeeCents, specs,
-                    (FulfillmentMode) null, null, null, null);
+                    (FulfillmentMode) null, null, null, null, null, null, null, null);
         }
         public WholesaleRevise(String offerId, long expectedVersion, String title, String description,
                 List<String> images,
                 Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents) {
             this(offerId, expectedVersion, title, description, images, deliveryMethods, deliveryFeeCents, null,
-                    (FulfillmentMode) null, null, null, null);
+                    (FulfillmentMode) null, null, null, null, null, null, null, null);
         }
     }
 }

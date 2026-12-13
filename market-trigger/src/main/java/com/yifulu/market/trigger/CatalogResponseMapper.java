@@ -71,7 +71,9 @@ final class CatalogResponseMapper {
                 value.state(),
                 value.reviewReason(),
                 value.publishedAt(),
-                value.stockId());
+                value.stockId(),
+                value.packagingRule().baseUnit(),
+                value.packagingRule().unitsPerPackage());
     }
 
     static AssetLineResponseDTO from(AssetLine value) {
@@ -175,7 +177,11 @@ final class CatalogResponseMapper {
                 value.state(),
                 value.reviewReason(),
                 value.publishedAt(),
-                value.stockId());
+                value.stockId(),
+                value.packagingRule().baseUnit(),
+                value.packagingRule().unitsPerPackage(),
+                value.samplePolicy() == null ? null : value.samplePolicy().sampleUnitPriceCents(),
+                value.samplePolicy() == null ? null : value.samplePolicy().maxSampleQty());
     }
 
     static TierResponseDTO from(Tier value) {

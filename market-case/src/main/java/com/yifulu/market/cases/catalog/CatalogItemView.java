@@ -3,6 +3,7 @@ package com.yifulu.market.cases.catalog;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.types.OmitIfNull;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import java.util.Map;
  *
  * <p>各具名 {@code public record} 变体按「清仓/批发 × 列表/详情 × 有无混批策略」严格声明组件，
  * 使条件缺省键（如列表中的 {@code pickupPoints}/{@code siblingSkus}、无混批批发品的 {@code mixedPolicy}、
+ * 无双层包装商品的 {@code packagingSpecText}/{@code referenceBaseUnitPriceText}、无拿样商品的拿样键、
  * 跨场景专属键及 {@code AssetLine.id}）在 JSON 序列化与 {@code ResponseShape} 投影中保持物理缺席。
  */
 public sealed interface CatalogItemView
@@ -40,6 +42,30 @@ public sealed interface CatalogItemView
 
     String unit();
 
+    String baseUnit();
+
+    int unitsPerPackage();
+
+    String packagingSpecText();
+
+    String referenceBaseUnitPriceText();
+
+    boolean supportsSingleUnit();
+
+    boolean supportsSampleBuy();
+
+    default Long sampleUnitPriceCents() {
+        return null;
+    }
+
+    default Integer maxSampleQty() {
+        return null;
+    }
+
+    boolean supportsMixedBatch();
+
+    boolean supportsInspection();
+
     long priceCents();
 
     long minPurchaseTotalCents();
@@ -67,6 +93,16 @@ public sealed interface CatalogItemView
             String title,
             Map<String, String> specs,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            @OmitIfNull Long sampleUnitPriceCents,
+            @OmitIfNull Integer maxSampleQty,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             int minOrderQty,
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
@@ -147,6 +183,14 @@ public sealed interface CatalogItemView
             String category,
             String saleMode,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             long priceCents,
             long minPurchaseTotalCents,
             boolean negotiable,
@@ -161,7 +205,9 @@ public sealed interface CatalogItemView
         public ClearanceSummaryView withPausedAvailability() {
             return new ClearanceSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
+                    supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt);
         }
 
@@ -169,7 +215,9 @@ public sealed interface CatalogItemView
         public ClearanceDetailView withPickupPoints(List<CatalogQueryService.PickupPointView> points) {
             return new ClearanceDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
+                    supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, points);
         }
     }
@@ -187,6 +235,14 @@ public sealed interface CatalogItemView
             String category,
             String saleMode,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             long priceCents,
             long minPurchaseTotalCents,
             boolean negotiable,
@@ -202,7 +258,9 @@ public sealed interface CatalogItemView
         public ClearanceDetailView withPausedAvailability() {
             return new ClearanceDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
+                    supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, pickupPoints);
         }
 
@@ -210,7 +268,9 @@ public sealed interface CatalogItemView
         public ClearanceDetailView withPickupPoints(List<CatalogQueryService.PickupPointView> points) {
             return new ClearanceDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, saleMode, unit, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
+                    title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
+                    supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
                     deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, points);
         }
     }
@@ -230,6 +290,16 @@ public sealed interface CatalogItemView
             String skuCode,
             Map<String, String> specs,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            @OmitIfNull Long sampleUnitPriceCents,
+            @OmitIfNull Integer maxSampleQty,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             int minOrderQty,
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
@@ -249,7 +319,9 @@ public sealed interface CatalogItemView
         public WholesaleSummaryView withPausedAvailability() {
             return new WholesaleSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion);
@@ -258,7 +330,9 @@ public sealed interface CatalogItemView
         WholesaleMixedSummaryView withMixedPolicy(MixedBatchPolicy mixedPolicy) {
             return new WholesaleMixedSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion);
@@ -269,7 +343,9 @@ public sealed interface CatalogItemView
                 List<CatalogQueryService.PickupPointView> points, List<SiblingSkuView> siblings) {
             return new WholesaleDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion, points, siblings);
@@ -291,6 +367,16 @@ public sealed interface CatalogItemView
             String skuCode,
             Map<String, String> specs,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            @OmitIfNull Long sampleUnitPriceCents,
+            @OmitIfNull Integer maxSampleQty,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             int minOrderQty,
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
@@ -311,7 +397,9 @@ public sealed interface CatalogItemView
         public WholesaleMixedSummaryView withPausedAvailability() {
             return new WholesaleMixedSummaryView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion);
@@ -322,7 +410,9 @@ public sealed interface CatalogItemView
                 List<CatalogQueryService.PickupPointView> points, List<SiblingSkuView> siblings) {
             return new WholesaleMixedDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion, points, siblings);
@@ -344,6 +434,16 @@ public sealed interface CatalogItemView
             String skuCode,
             Map<String, String> specs,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            @OmitIfNull Long sampleUnitPriceCents,
+            @OmitIfNull Integer maxSampleQty,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             int minOrderQty,
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
@@ -365,7 +465,9 @@ public sealed interface CatalogItemView
         public WholesaleDetailView withPausedAvailability() {
             return new WholesaleDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion, pickupPoints, siblingSkus);
@@ -376,7 +478,9 @@ public sealed interface CatalogItemView
                 List<CatalogQueryService.PickupPointView> points, List<SiblingSkuView> siblings) {
             return new WholesaleDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
                     contentVersion, points, siblings);
@@ -398,6 +502,16 @@ public sealed interface CatalogItemView
             String skuCode,
             Map<String, String> specs,
             String unit,
+            String baseUnit,
+            int unitsPerPackage,
+            @OmitIfNull String packagingSpecText,
+            @OmitIfNull String referenceBaseUnitPriceText,
+            boolean supportsSingleUnit,
+            boolean supportsSampleBuy,
+            @OmitIfNull Long sampleUnitPriceCents,
+            @OmitIfNull Integer maxSampleQty,
+            boolean supportsMixedBatch,
+            boolean supportsInspection,
             int minOrderQty,
             int purchaseStep,
             List<WholesaleOffer.Tier> tiers,
@@ -420,7 +534,9 @@ public sealed interface CatalogItemView
         public WholesaleMixedDetailView withPausedAvailability() {
             return new WholesaleMixedDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion, pickupPoints, siblingSkus);
@@ -431,7 +547,9 @@ public sealed interface CatalogItemView
                 List<CatalogQueryService.PickupPointView> points, List<SiblingSkuView> siblings) {
             return new WholesaleMixedDetailView(
                     id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
-                    title, category, spuId, skuCode, specs, unit, minOrderQty, purchaseStep, tiers, priceCents,
+                    title, category, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage, packagingSpecText,
+                    referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
+                    maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
                     mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
                     fulfillmentMode, contentVersion, points, siblings);

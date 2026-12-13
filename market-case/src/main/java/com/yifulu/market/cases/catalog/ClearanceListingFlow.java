@@ -10,6 +10,9 @@ import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -57,8 +60,19 @@ final class ClearanceListingFlow {
                     // 1. 校验清仓板块、商家经营资质、类目、有效期、实拍图与代发供应商
                     validateClearanceCreate(tx, actor, command);
                     // 2. 构造清仓批次、独占物理资产并初始化库存与待审核挂牌
+                    PackagingRule packagingRule = null;
+                    if (command.baseUnit() != null || command.unitsPerPackage() != null) {
+                        ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(command.saleMode());
+                        require(
+                                command.assets() != null && !command.assets().isEmpty(),
+                                CatalogErrorCode.INVALID_ASSET_LINES);
+                        String saleUnit = ClearanceLot.resolveSaleUnit(parsedSaleMode, command.assets());
+                        packagingRule = PackagingRule.resolve(
+                                saleUnit, command.baseUnit(), command.unitsPerPackage());
+                    }
+                    String lotId = runtime.id("lot");
                     var lot = new ClearanceLot(
-                            runtime.id("lot"),
+                            lotId,
                             0,
                             command.merchantId(),
                             command.title(),
@@ -74,7 +88,12 @@ final class ClearanceListingFlow {
                             command.fulfillmentMode(),
                             command.supplierId(),
                             command.supplierSkuCode(),
-                            command.supplierCostCents());
+                            command.supplierCostCents(),
+                            ListingState.PENDING_REVIEW.name(),
+                            "",
+                            null,
+                            lotId,
+                            packagingRule);
                     tx.save(
                             new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
                             -1);
@@ -117,6 +136,9 @@ final class ClearanceListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents());
+                    String saleUnit = ClearanceLot.resolveSaleUnit(old.saleModeEnum(), old.assets());
+                    PackagingRule nextPackaging = PackagingRule.resolveRevise(
+                            old.packagingRule(), saleUnit, command.baseUnit(), command.unitsPerPackage());
                     var next = old.revise(
                             command.title(),
                             command.priceCents(),
@@ -128,7 +150,8 @@ final class ClearanceListingFlow {
                             fulfillment.mode(),
                             fulfillment.supplierId(),
                             fulfillment.supplierSkuCode(),
-                            fulfillment.supplierCostCents());
+                            fulfillment.supplierCostCents(),
+                            nextPackaging);
                     // 2. 全部校验通过后，在同事务内原子自动下架（若原为在售）并落盘新版待审核批次
                     if (old.isPublished()) {
                         var suspended = old.suspend("修订披露自动下架");

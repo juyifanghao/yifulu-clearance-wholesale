@@ -34,6 +34,11 @@
       </view>
       <text wx:if="{{!cursor && items.length}}" class="muted">{{items.length}} 款</text>
     </view>
+    <view class="row-inline" style="margin-top:10rpx;flex-wrap:wrap;gap:10rpx">
+      <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
+      <view class="filter-toggle {{sampleOnly ? 'active' : ''}}" bindtap="toggleSampleOnly">支持拿样</view>
+      <view class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">可混批</view>
+    </view>
   </view>
 
   <template is="pageState" data="{{authState, error, errorRef}}"/>

@@ -23,6 +23,10 @@ export interface WholesaleCloneSeed {
   title: string;
   category: string;
   unit: string;
+  baseUnit?: string;
+  unitsPerPackage?: number;
+  sampleUnitPriceYuan?: string;
+  maxSampleQty?: number;
   minOrderQty: number;
   purchaseStep: number;
   tiers: PriceTier[];
@@ -61,6 +65,10 @@ export interface WholesaleSavedDraft {
   spuId: string;
   skuCode: string;
   unit: string;
+  baseUnit?: string;
+  unitsPerPackage?: string;
+  sampleUnitPriceYuan?: string;
+  maxSampleQty?: string;
   minOrderQty: string;
   purchaseStep: string;
   tiers: Array<{ threshold: string; unitPrice: string }>;

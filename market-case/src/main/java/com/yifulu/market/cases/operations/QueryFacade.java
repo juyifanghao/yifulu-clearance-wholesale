@@ -160,6 +160,36 @@ public class QueryFacade {
         return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor, sortBy, inStockOnly);
     }
 
+    public ReadPage catalog(
+            String scene,
+            String category,
+            String saleMode,
+            String spuId,
+            String search,
+            String merchant,
+            String cursor,
+            String sortBy,
+            Boolean inStockOnly,
+            Boolean singleUnitOnly,
+            Boolean sampleOnly,
+            Boolean mixedBatchOnly,
+            Boolean inspectionOnly) {
+        return catalog.catalog(
+                scene,
+                category,
+                saleMode,
+                spuId,
+                search,
+                merchant,
+                cursor,
+                sortBy,
+                inStockOnly,
+                singleUnitOnly,
+                sampleOnly,
+                mixedBatchOnly,
+                inspectionOnly);
+    }
+
     public CatalogItemView detail(String id) {
         return catalog.detail(id);
     }

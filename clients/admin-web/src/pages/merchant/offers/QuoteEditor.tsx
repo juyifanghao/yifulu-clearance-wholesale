@@ -346,6 +346,10 @@ export function QuoteEditor({
           supplierId: v.supplierId,
           supplierSkuCode: v.supplierSkuCode,
           supplierCostCents: v.resolvedCostCents,
+          baseUnit: v.baseUnit,
+          unitsPerPackage: v.unitsPerPackage,
+          sampleUnitPriceCents: v.sampleUnitPriceCents,
+          maxSampleQty: v.maxSampleQty,
         },
       });
       if (!outcome.executed || !mountedRef.current) return;
@@ -779,6 +783,64 @@ export function QuoteEditor({
                         >
                           发同款新规格 / 单位
                         </Button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-line bg-canvas-subtle p-3">
+                      <div className="mb-2 text-console font-semibold text-ink-primary">
+                        双层包装换算与拿样策略（选填）
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <Form.Item
+                          name="revBaseUnit"
+                          label="基础计量单位"
+                          className="mb-0"
+                        >
+                          <Input
+                            disabled={!canEdit}
+                            maxLength={30}
+                            aria-label="修订基础计量单位"
+                            placeholder="如：瓶、支（留空同销售单位）"
+                          />
+                        </Form.Item>
+                        <Form.Item
+                          name="revUnitsPerPackage"
+                          label={`每 ${unit} 含基础单位数`}
+                          className="mb-0"
+                        >
+                          <Input
+                            disabled={!canEdit}
+                            inputMode="numeric"
+                            aria-label="修订包装换算比"
+                            placeholder="如：24（留空或填1为单层）"
+                          />
+                        </Form.Item>
+                        <Form.Item
+                          name="revSampleUnitPriceYuan"
+                          label="拿样单价（元）"
+                          className="mb-0"
+                        >
+                          <Input
+                            disabled={!canEdit}
+                            prefix="¥"
+                            inputMode="decimal"
+                            aria-label="修订拿样单价"
+                            placeholder="留空则关闭拿样"
+                          />
+                        </Form.Item>
+                        <Form.Item
+                          name="revMaxSampleQty"
+                          label="单次最大拿样件数（1~20）"
+                          className="mb-0"
+                        >
+                          <Input
+                            disabled={!canEdit}
+                            inputMode="numeric"
+                            suffix={unit}
+                            aria-label="修订单次最大拿样件数"
+                            placeholder="如：2（留空关闭拿样）"
+                          />
+                        </Form.Item>
                       </div>
                     </div>
 

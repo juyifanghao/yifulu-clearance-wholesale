@@ -15,7 +15,8 @@ public interface WholesaleOfferMapper {
                    mixed_group_id, supports_ship, supports_pickup,
                    delivery_fee_cents, description, fulfillment_mode, supplier_id,
                    supplier_sku_code, supplier_cost_cents,
-                   state, review_reason, published_at
+                   state, review_reason, published_at,
+                   base_unit, units_per_package, sample_unit_price_cents, max_sample_qty
             FROM wholesale_offer
             WHERE id = #{id}
             """)
@@ -27,7 +28,8 @@ public interface WholesaleOfferMapper {
                    mixed_group_id, supports_ship, supports_pickup,
                    delivery_fee_cents, description, fulfillment_mode, supplier_id,
                    supplier_sku_code, supplier_cost_cents,
-                   state, review_reason, published_at
+                   state, review_reason, published_at,
+                   base_unit, units_per_package, sample_unit_price_cents, max_sample_qty
             FROM wholesale_offer
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -43,14 +45,18 @@ public interface WholesaleOfferMapper {
                 mixed_group_id, supports_ship, supports_pickup,
                 delivery_fee_cents, description, fulfillment_mode, supplier_id,
                 supplier_sku_code, supplier_cost_cents,
-                state, review_reason, published_at, created_at, updated_at
+                state, review_reason, published_at,
+                base_unit, units_per_package, sample_unit_price_cents, max_sample_qty,
+                created_at, updated_at
             ) VALUES (
                 #{id}, #{version}, #{merchantId}, #{stockId}, #{spuId}, #{skuCode}, #{skuCodeNorm}, #{title}, #{categoryCode}, #{unit},
                 #{minOrderQty}, #{purchaseStep}, #{minPriceCents}, #{tiersJson}, #{imagesJson}, #{specsJson},
                 #{mixedGroupId}, #{supportsShip}, #{supportsPickup},
                 #{deliveryFeeCents}, #{description}, #{fulfillmentMode}, #{supplierId},
                 #{supplierSkuCode}, #{supplierCostCents},
-                #{state}, #{reviewReason}, #{publishedAt}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
+                #{state}, #{reviewReason}, #{publishedAt},
+                #{baseUnit}, #{unitsPerPackage}, #{sampleUnitPriceCents}, #{maxSampleQty},
+                CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
             )
             """)
     int insertOffer(
@@ -81,7 +87,11 @@ public interface WholesaleOfferMapper {
             @Param("supplierCostCents") Long supplierCostCents,
             @Param("state") String state,
             @Param("reviewReason") String reviewReason,
-            @Param("publishedAt") LocalDateTime publishedAt);
+            @Param("publishedAt") LocalDateTime publishedAt,
+            @Param("baseUnit") String baseUnit,
+            @Param("unitsPerPackage") int unitsPerPackage,
+            @Param("sampleUnitPriceCents") Long sampleUnitPriceCents,
+            @Param("maxSampleQty") int maxSampleQty);
 
     @Update("""
             UPDATE wholesale_offer
@@ -110,6 +120,10 @@ public interface WholesaleOfferMapper {
                 state = #{state},
                 review_reason = #{reviewReason},
                 published_at = #{publishedAt},
+                base_unit = #{baseUnit},
+                units_per_package = #{unitsPerPackage},
+                sample_unit_price_cents = #{sampleUnitPriceCents},
+                max_sample_qty = #{maxSampleQty},
                 version = version + 1,
                 updated_at = CURRENT_TIMESTAMP(3)
             WHERE id = #{id}
@@ -142,5 +156,9 @@ public interface WholesaleOfferMapper {
             @Param("state") String state,
             @Param("reviewReason") String reviewReason,
             @Param("publishedAt") LocalDateTime publishedAt,
+            @Param("baseUnit") String baseUnit,
+            @Param("unitsPerPackage") int unitsPerPackage,
+            @Param("sampleUnitPriceCents") Long sampleUnitPriceCents,
+            @Param("maxSampleQty") int maxSampleQty,
             @Param("expectedVersion") long expectedVersion);
 }

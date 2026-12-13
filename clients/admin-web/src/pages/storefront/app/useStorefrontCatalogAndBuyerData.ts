@@ -17,6 +17,7 @@ import {
   useStorefrontCatalogQuery,
   useStorefrontCategoriesQuery,
 } from "../../../queries/storefrontQueries";
+import type { CatalogQueryParams } from "../../../services/buyerClient";
 import type { LiveUser, ToastMessage } from "../../../types";
 import {
   planBatchCartAddMutations,
@@ -33,6 +34,10 @@ export { EMPTY_BUYER_STATS };
 export interface UseStorefrontCatalogAndBuyerDataParams {
   user: LiveUser | null;
   activeUserIdRef: MutableRefObject<string | null>;
+  catalogParams?: Pick<
+    CatalogQueryParams,
+    "singleUnitOnly" | "sampleOnly" | "mixedBatchOnly" | "inspectionOnly"
+  >;
   requireLogin: (
     action: (loggedUser: LiveUser) => void,
     prompt?: string,
@@ -44,6 +49,7 @@ export interface UseStorefrontCatalogAndBuyerDataParams {
 export function useStorefrontCatalogAndBuyerData({
   user,
   activeUserIdRef,
+  catalogParams,
   requireLogin,
   onOpenCartDrawer,
   onNotify,
@@ -53,7 +59,7 @@ export function useStorefrontCatalogAndBuyerData({
 
   const { capabilities } = useStorefrontCapabilitiesQuery();
   const categoriesQuery = useStorefrontCategoriesQuery();
-  const catalogQuery = useStorefrontCatalogQuery();
+  const catalogQuery = useStorefrontCatalogQuery(catalogParams);
   const cartQuery = useStorefrontCartQuery(user?.id);
   const statsQuery = useStorefrontBuyerStatsQuery(user?.id);
 

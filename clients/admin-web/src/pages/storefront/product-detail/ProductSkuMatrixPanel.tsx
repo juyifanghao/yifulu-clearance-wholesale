@@ -142,6 +142,24 @@ export function ProductSkuMatrixPanel({
                       <b className="block font-bold text-brand-storefront tabular-nums">
                         ¥{formatYuan(displayUnitCents)}/{sku.unit}
                       </b>
+                      {(sku.unitsPerPackage ?? 1) > 1 &&
+                        (sku.packagingSpecText ||
+                          sku.referenceBaseUnitPriceText) && (
+                          <small className="block text-2xs text-ink-secondary">
+                            {[
+                              sku.packagingSpecText,
+                              sku.referenceBaseUnitPriceText,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </small>
+                        )}
+                      {sku.supportsSampleBuy &&
+                        (sku.sampleUnitPriceCents ?? 0) > 0 && (
+                          <span className="inline-block rounded bg-[#ecfdf5] px-1.5 py-0.5 text-2xs font-medium text-[#047857]">
+                            支持拿样 ¥{formatYuan(sku.sampleUnitPriceCents)}
+                          </span>
+                        )}
                       {skuTiers.length >= 2 && (
                         <div className="flex flex-wrap gap-1">
                           {skuTiers.map((t) => (

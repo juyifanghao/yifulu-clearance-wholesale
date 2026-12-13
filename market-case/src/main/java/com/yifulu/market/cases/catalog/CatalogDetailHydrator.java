@@ -10,6 +10,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
@@ -23,6 +24,7 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.wholesale.model.valobj.SamplePolicy;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.ArrayList;
@@ -435,6 +437,8 @@ public final class CatalogDetailHydrator {
                 .toList();
         String unit = resolveClearanceUnit(lot);
         long priceCents = lot.unitOrLotPriceCents();
+        PackagingRule packaging = lot.packagingRule();
+        boolean supportsSingleUnit = ClearanceSaleMode.PIECE.name().equals(lot.saleMode());
         return new CatalogItemView.ClearanceSummaryView(
                 base.id(),
                 base.scene(),
@@ -448,6 +452,14 @@ public final class CatalogDetailHydrator {
                 lot.category(),
                 lot.saleMode(),
                 unit,
+                packaging.baseUnit(),
+                packaging.unitsPerPackage(),
+                packaging.packagingSpecText(),
+                packaging.referenceBaseUnitPriceText(priceCents),
+                supportsSingleUnit,
+                false,
+                false,
+                true,
                 priceCents,
                 priceCents,
                 lot.negotiable(),
@@ -471,11 +483,14 @@ public final class CatalogDetailHydrator {
                 ? null
                 : tx.get(MixedBatchPolicy.class, offer.mixedGroupId());
         boolean mixedMoqWaivable = isMixedMoqWaivable(offer, mixedPolicy);
+        boolean supportsMixedBatch = isMixedBatchSupported(offer, mixedPolicy);
         String availability = wholesaleAvailabilityState(stock, offer, mixedMoqWaivable);
         var deliveryMethods = offer.deliveryMethods().stream().map(Enum::name).sorted().toList();
         long moqUnitPriceCents = offer.tierPrice(offer.minOrderQty());
         long minPurchaseTotalCents = Math.multiplyExact(moqUnitPriceCents, (long) offer.minOrderQty());
         long lowestUnitPriceCents = offer.tiers().get(offer.tiers().size() - 1).unitPriceCents();
+        PackagingRule packaging = offer.packagingRule();
+        SamplePolicy sample = offer.samplePolicy();
         var summary = new CatalogItemView.WholesaleSummaryView(
                 base.id(),
                 base.scene(),
@@ -491,6 +506,16 @@ public final class CatalogDetailHydrator {
                 offer.skuCode(),
                 offer.specs(),
                 offer.unit(),
+                packaging.baseUnit(),
+                packaging.unitsPerPackage(),
+                packaging.packagingSpecText(),
+                packaging.referenceBaseUnitPriceText(moqUnitPriceCents),
+                offer.minOrderQty() == 1,
+                sample != null,
+                sample == null ? null : sample.sampleUnitPriceCents(),
+                sample == null ? null : sample.maxSampleQty(),
+                supportsMixedBatch,
+                false,
                 offer.minOrderQty(),
                 offer.purchaseStep(),
                 offer.tiers(),
@@ -593,9 +618,12 @@ public final class CatalogDetailHydrator {
             return null;
         }
         boolean mixedMoqWaivable = isMixedMoqWaivable(offer, mixedPolicy);
+        boolean supportsMixedBatch = isMixedBatchSupported(offer, mixedPolicy);
         long moqUnitPriceCents = offer.tierPrice(offer.minOrderQty());
         long minPurchaseTotalCents = Math.multiplyExact(moqUnitPriceCents, (long) offer.minOrderQty());
         long lowestUnitPriceCents = offer.tiers().get(offer.tiers().size() - 1).unitPriceCents();
+        PackagingRule packaging = offer.packagingRule();
+        SamplePolicy sample = offer.samplePolicy();
         return new CatalogItemView.SiblingSkuView(
                 offer.id(),
                 offer.id(),
@@ -603,6 +631,16 @@ public final class CatalogDetailHydrator {
                 offer.title(),
                 offer.specs(),
                 offer.unit(),
+                packaging.baseUnit(),
+                packaging.unitsPerPackage(),
+                packaging.packagingSpecText(),
+                packaging.referenceBaseUnitPriceText(moqUnitPriceCents),
+                offer.minOrderQty() == 1,
+                sample != null,
+                sample == null ? null : sample.sampleUnitPriceCents(),
+                sample == null ? null : sample.maxSampleQty(),
+                supportsMixedBatch,
+                false,
                 offer.minOrderQty(),
                 offer.purchaseStep(),
                 offer.tiers(),
@@ -629,11 +667,15 @@ public final class CatalogDetailHydrator {
         return assetUnit == null || assetUnit.isBlank() ? "件" : assetUnit;
     }
 
-    static boolean isMixedMoqWaivable(WholesaleOffer offer, MixedBatchPolicy policy) {
+    static boolean isMixedBatchSupported(WholesaleOffer offer, MixedBatchPolicy policy) {
         return !offer.mixedGroupId().isBlank()
                 && policy != null
                 && policy.enabled()
-                && policy.merchantId().equals(offer.merchantId())
+                && policy.merchantId().equals(offer.merchantId());
+    }
+
+    static boolean isMixedMoqWaivable(WholesaleOffer offer, MixedBatchPolicy policy) {
+        return isMixedBatchSupported(offer, policy)
                 && policy.waiveSkuMinimum()
                 && (!policy.thresholdTypeEnum().isQuantity()
                         || policy.quantityUnit().equals(offer.unit()));

@@ -46,6 +46,7 @@ import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
 import com.fasterxml.jackson.databind.ser.BeanSerializerModifier;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
 import com.fasterxml.jackson.databind.type.CollectionType;
@@ -58,6 +59,7 @@ import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
+import com.yifulu.market.types.OmitIfNull;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -617,6 +619,20 @@ public final class StrictJacksonJsonCodec implements Codec {
 
     private static final class StrictSerializerModifier extends BeanSerializerModifier {
         @Override
+        public List<BeanPropertyWriter> changeProperties(
+                SerializationConfig config,
+                BeanDescription beanDesc,
+                List<BeanPropertyWriter> beanProperties) {
+            for (int i = 0; i < beanProperties.size(); i++) {
+                BeanPropertyWriter writer = beanProperties.get(i);
+                if (writer.getMember() != null && writer.getMember().hasAnnotation(OmitIfNull.class)) {
+                    beanProperties.set(i, new OmitNullBeanPropertyWriter(writer));
+                }
+            }
+            return beanProperties;
+        }
+
+        @Override
         public JsonSerializer<?> modifyMapSerializer(
                 SerializationConfig config,
                 MapType valueType,
@@ -644,6 +660,20 @@ public final class StrictJacksonJsonCodec implements Codec {
                 return new RejectUnsupportedTypeSerializer();
             }
             return serializer;
+        }
+    }
+
+    private static final class OmitNullBeanPropertyWriter extends BeanPropertyWriter {
+        private OmitNullBeanPropertyWriter(BeanPropertyWriter base) {
+            super(base);
+        }
+
+        @Override
+        public void serializeAsField(Object bean, JsonGenerator gen, SerializerProvider prov) throws Exception {
+            if (get(bean) == null) {
+                return;
+            }
+            super.serializeAsField(bean, gen, prov);
         }
     }
 

@@ -48,6 +48,10 @@ export interface QuoteProfileFormValues {
   revSupplierId: string;
   revSupplierSkuCode: string;
   revSupplierCostYuan: string;
+  revBaseUnit?: string;
+  revUnitsPerPackage?: string;
+  revSampleUnitPriceYuan?: string;
+  revMaxSampleQty?: string;
 }
 
 export function buildInitialQuotePricingValues(
@@ -140,6 +144,25 @@ export function buildInitialQuoteProfileValues(args: {
           : product.supplierCostCents != null
             ? centsToYuanInput(product.supplierCostCents)
             : "",
+      revBaseUnit:
+        (detail?.unitsPerPackage ?? product.unitsPerPackage ?? 1) > 1
+          ? (detail?.baseUnit ?? product.baseUnit ?? "")
+          : "",
+      revUnitsPerPackage:
+        (detail?.unitsPerPackage ?? product.unitsPerPackage ?? 1) > 1
+          ? String(detail?.unitsPerPackage ?? product.unitsPerPackage)
+          : "",
+      revSampleUnitPriceYuan:
+        (detail?.sampleUnitPriceCents ?? product.sampleUnitPriceCents ?? 0) > 0
+          ? centsToYuanInput(
+              (detail?.sampleUnitPriceCents ??
+                product.sampleUnitPriceCents) as number,
+            )
+          : "",
+      revMaxSampleQty:
+        (detail?.maxSampleQty ?? product.maxSampleQty ?? 0) > 0
+          ? String(detail?.maxSampleQty ?? product.maxSampleQty)
+          : "",
     },
   };
 }
@@ -235,6 +258,10 @@ export interface ValidatedProfileRevision {
   resolvedCostCents: number | null;
   supplierId: string;
   supplierSkuCode: string;
+  baseUnit: string | null;
+  unitsPerPackage: number | null;
+  sampleUnitPriceCents: number | null;
+  maxSampleQty: number | null;
 }
 
 export function validateQuoteProfileRevision(
@@ -326,6 +353,55 @@ export function validateQuoteProfileRevision(
   const effectiveDesc =
     rawDesc ||
     `${title}，${product.minOrderQty ?? 1}${product.unit ?? "件"}起批`;
+
+  const trimmedBaseUnit = (values.revBaseUnit ?? "").trim();
+  const rawUnitsPerPackage = (values.revUnitsPerPackage ?? "").trim();
+  let baseUnit: string | null = "";
+  let unitsPerPackage: number | null = 1;
+  if (trimmedBaseUnit || rawUnitsPerPackage) {
+    const ratio = rawUnitsPerPackage ? Number(rawUnitsPerPackage) : 1;
+    if (!Number.isInteger(ratio) || ratio < 1 || ratio > 100_000) {
+      return {
+        ok: false,
+        error: "包装换算比必须为 1 ~ 100000 之间的正整数",
+      };
+    }
+    if (ratio > 1 && !trimmedBaseUnit) {
+      return {
+        ok: false,
+        error: "配置双层包装换算比时，请填写基础计量单位（如：瓶、支、袋）",
+      };
+    }
+    if (trimmedBaseUnit.length > 30) {
+      return { ok: false, error: "基础计量单位不能超过 30 个字符" };
+    }
+    baseUnit = trimmedBaseUnit;
+    unitsPerPackage = ratio;
+  }
+
+  const rawSamplePrice = (values.revSampleUnitPriceYuan ?? "").trim();
+  const rawMaxSampleQty = (values.revMaxSampleQty ?? "").trim();
+  let sampleUnitPriceCents: number | null = null;
+  let maxSampleQty: number | null = 0;
+  if (rawSamplePrice || rawMaxSampleQty) {
+    if (!rawSamplePrice || !rawMaxSampleQty) {
+      return {
+        ok: false,
+        error: "开启拿样须同时填写拿样单价与单次最大拿样件数",
+      };
+    }
+    const parsedSampleCents = parseYuanToCents(rawSamplePrice);
+    if (parsedSampleCents === null || parsedSampleCents <= 0) {
+      return { ok: false, error: "拿样单价必须大于 0" };
+    }
+    const parsedMaxQty = Number(rawMaxSampleQty);
+    if (!Number.isInteger(parsedMaxQty) || parsedMaxQty < 1 || parsedMaxQty > 20) {
+      return { ok: false, error: "单次最大拿样件数必须为 1 ~ 20 之间的整数" };
+    }
+    sampleUnitPriceCents = parsedSampleCents;
+    maxSampleQty = parsedMaxQty;
+  }
+
   return {
     ok: true,
     value: {
@@ -343,6 +419,10 @@ export function validateQuoteProfileRevision(
         values.revFulfillmentMode === "SUPPLIER_DROPSHIP"
           ? (values.revSupplierSkuCode ?? "").trim()
           : "",
+      baseUnit,
+      unitsPerPackage,
+      sampleUnitPriceCents,
+      maxSampleQty,
     },
   };
 }

@@ -131,9 +131,25 @@ export function StorefrontApp({
   const handleOpenCartDrawer = useCallback(() => setCartOpen(true), []);
   const handleCloseCartDrawer = useCallback(() => setCartOpen(false), []);
 
+  const serverCatalogParams = useMemo(
+    () => ({
+      singleUnitOnly: filters.singleUnitOnly,
+      sampleOnly: filters.sampleOnly,
+      mixedBatchOnly: filters.mixedBatchOnly,
+      inspectionOnly: filters.inspectionOnly,
+    }),
+    [
+      filters.inspectionOnly,
+      filters.mixedBatchOnly,
+      filters.sampleOnly,
+      filters.singleUnitOnly,
+    ],
+  );
+
   const data = useStorefrontCatalogAndBuyerData({
     user,
     activeUserIdRef,
+    catalogParams: serverCatalogParams,
     requireLogin,
     onOpenCartDrawer: handleOpenCartDrawer,
     onNotify,
@@ -332,7 +348,25 @@ export function StorefrontApp({
     ) {
       dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: "ALL" });
     }
-  }, [data.capabilities, filters.scene, filters.sellerFilter]);
+    if (!data.capabilities.wholesaleEnabled) {
+      if (filters.sampleOnly) {
+        dispatchFilter({ type: "SET_SAMPLE_ONLY", sampleOnly: false });
+      }
+      if (filters.mixedBatchOnly) {
+        dispatchFilter({ type: "SET_MIXED_BATCH_ONLY", mixedBatchOnly: false });
+      }
+    }
+    if (!data.capabilities.clearanceEnabled && filters.inspectionOnly) {
+      dispatchFilter({ type: "SET_INSPECTION_ONLY", inspectionOnly: false });
+    }
+  }, [
+    data.capabilities,
+    filters.inspectionOnly,
+    filters.mixedBatchOnly,
+    filters.sampleOnly,
+    filters.scene,
+    filters.sellerFilter,
+  ]);
 
   const filteredItems = useMemo(
     () => filterAndSortCatalogItems(data.allItems, filters),

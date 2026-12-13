@@ -19,7 +19,8 @@ public interface ClearanceLotMapper {
                    disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                    supplier_id, supplier_sku_code, supplier_cost_cents,
-                   state, review_reason, published_at
+                   state, review_reason, published_at,
+                   base_unit, units_per_package
             FROM clearance_lot
             WHERE id = #{id}
             """)
@@ -32,7 +33,8 @@ public interface ClearanceLotMapper {
                    disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                    supplier_id, supplier_sku_code, supplier_cost_cents,
-                   state, review_reason, published_at
+                   state, review_reason, published_at,
+                   base_unit, units_per_package
             FROM clearance_lot
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -57,7 +59,9 @@ public interface ClearanceLotMapper {
                 disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                 supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                 supplier_id, supplier_sku_code, supplier_cost_cents,
-                state, review_reason, published_at, created_at, updated_at
+                state, review_reason, published_at,
+                base_unit, units_per_package,
+                created_at, updated_at
             ) VALUES (
                 #{id}, #{version}, #{merchantId}, #{stockId}, #{title}, #{categoryCode}, #{saleMode}, #{unitOrLotPriceCents},
                 #{negotiable}, #{disclosureCondition}, #{disclosureDefects}, #{disclosureManufactureYear},
@@ -65,7 +69,9 @@ public interface ClearanceLotMapper {
                 #{disclosurePolicyVersion}, #{disclosureOwnershipDeclaration}, #{imagesJson}, #{supportsShip},
                 #{supportsPickup}, #{deliveryFeeCents}, #{expiresAt}, #{fulfillmentMode},
                 #{supplierId}, #{supplierSkuCode}, #{supplierCostCents},
-                #{state}, #{reviewReason}, #{publishedAt}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
+                #{state}, #{reviewReason}, #{publishedAt},
+                #{baseUnit}, #{unitsPerPackage},
+                CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
             )
             """)
     int insertLot(
@@ -97,7 +103,9 @@ public interface ClearanceLotMapper {
             @Param("supplierCostCents") Long supplierCostCents,
             @Param("state") String state,
             @Param("reviewReason") String reviewReason,
-            @Param("publishedAt") LocalDateTime publishedAt);
+            @Param("publishedAt") LocalDateTime publishedAt,
+            @Param("baseUnit") String baseUnit,
+            @Param("unitsPerPackage") int unitsPerPackage);
 
     @Update("""
             UPDATE clearance_lot
@@ -127,6 +135,8 @@ public interface ClearanceLotMapper {
                 state = #{state},
                 review_reason = #{reviewReason},
                 published_at = #{publishedAt},
+                base_unit = #{baseUnit},
+                units_per_package = #{unitsPerPackage},
                 version = version + 1,
                 updated_at = CURRENT_TIMESTAMP(3)
             WHERE id = #{id}
@@ -160,6 +170,8 @@ public interface ClearanceLotMapper {
             @Param("state") String state,
             @Param("reviewReason") String reviewReason,
             @Param("publishedAt") LocalDateTime publishedAt,
+            @Param("baseUnit") String baseUnit,
+            @Param("unitsPerPackage") int unitsPerPackage,
             @Param("expectedVersion") long expectedVersion);
 
     /** 按复合主键增量更新单条物理资产行（命中 PRIMARY (lot_id, seq_no)）。 */

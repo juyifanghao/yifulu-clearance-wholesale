@@ -35,6 +35,10 @@ export interface WholesaleCreateFormState {
   skuCode: string;
   mixedGroupId: string;
   unit: string;
+  baseUnit: string;
+  unitsPerPackage: string;
+  sampleUnitPriceYuan: string;
+  maxSampleQty: string;
   minOrderQty: string;
   purchaseStep: string;
   tiers: TierDraftInput[];
@@ -102,6 +106,16 @@ export function createInitialWholesaleFormState(
     skuCode: `SKU-${baseCodeSeed}`,
     mixedGroupId,
     unit,
+    baseUnit: seed?.baseUnit ?? "",
+    unitsPerPackage:
+      seed?.unitsPerPackage && seed.unitsPerPackage > 1
+        ? String(seed.unitsPerPackage)
+        : "",
+    sampleUnitPriceYuan: seed?.sampleUnitPriceYuan ?? "",
+    maxSampleQty:
+      seed?.maxSampleQty && seed.maxSampleQty > 0
+        ? String(seed.maxSampleQty)
+        : "",
     minOrderQty: String(seed?.minOrderQty ?? 10),
     purchaseStep: String(seed?.purchaseStep ?? 5),
     tiers: seed?.tiers?.length
@@ -152,6 +166,10 @@ export function buildRestoredWholesaleFormState(
     spuId: draft.spuId || current.spuId,
     skuCode: draft.skuCode || current.skuCode,
     unit: draft.unit || current.unit,
+    baseUnit: draft.baseUnit ?? "",
+    unitsPerPackage: draft.unitsPerPackage ?? "",
+    sampleUnitPriceYuan: draft.sampleUnitPriceYuan ?? "",
+    maxSampleQty: draft.maxSampleQty ?? "",
     minOrderQty: draft.minOrderQty || current.minOrderQty,
     purchaseStep: draft.purchaseStep || current.purchaseStep,
     tiers: draft.tiers?.length ? draft.tiers : current.tiers,

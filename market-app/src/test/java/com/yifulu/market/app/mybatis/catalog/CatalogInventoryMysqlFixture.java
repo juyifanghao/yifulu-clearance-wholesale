@@ -66,8 +66,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(4, result.migrationsExecuted, "Flyway V1-V4 迁移脚本必须完整执行");
-                assertEquals("4", result.targetSchemaVersion, "目标数据库版本必须为 4");
+                assertEquals(5, result.migrationsExecuted, "Flyway V1-V5 迁移脚本必须完整执行");
+                assertEquals("5", result.targetSchemaVersion, "目标数据库版本必须为 5");
                 return new CatalogInventoryMysqlFixture(admin, dbName, pool);
             } catch (RuntimeException ex) {
                 pool.close();
@@ -490,6 +490,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("state", "PUBLISHED");
         updateParams.put("reviewReason", "ok");
         updateParams.put("publishedAt", anchor.now());
+        updateParams.put("baseUnit", "");
+        updateParams.put("unitsPerPackage", 1);
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateLotOptimistic", updateParams);
         params.put(prefix + "updateAsset", Map.of("item", new ClearanceLotAssetRow(
@@ -544,6 +546,10 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("state", "PUBLISHED");
         updateParams.put("reviewReason", "ok");
         updateParams.put("publishedAt", anchor.now());
+        updateParams.put("baseUnit", "瓶");
+        updateParams.put("unitsPerPackage", 24);
+        updateParams.put("sampleUnitPriceCents", 600L);
+        updateParams.put("maxSampleQty", 2);
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateOfferOptimistic", updateParams);
     }

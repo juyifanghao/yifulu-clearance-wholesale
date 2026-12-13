@@ -24,4 +24,6 @@ public record ClearanceReviseRequestDTO(
         FulfillmentMode fulfillmentMode,
         String supplierId,
         String supplierSkuCode,
-        Long supplierCostCents) {}
+        Long supplierCostCents,
+        String baseUnit,
+        Integer unitsPerPackage) {}

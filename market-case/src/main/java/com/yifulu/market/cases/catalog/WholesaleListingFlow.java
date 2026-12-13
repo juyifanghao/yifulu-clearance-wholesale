@@ -8,10 +8,13 @@ import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.wholesale.model.valobj.SamplePolicy;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -96,8 +99,13 @@ final class WholesaleListingFlow {
                     // 1. 校验批发板块、商家资质、类目、混批规则、库存与代发供应商
                     validateWholesaleCreate(tx, actor, command);
                     // 2. 构造批发 Offer、独占店内 SKU 编码并初始化库存与待审核挂牌
+                    PackagingRule packagingRule = PackagingRule.resolve(
+                            command.unit(), command.baseUnit(), command.unitsPerPackage());
+                    SamplePolicy samplePolicy = SamplePolicy.resolveCreate(
+                            command.sampleUnitPriceCents(), command.maxSampleQty());
+                    String offerId = runtime.id("off");
                     var offer = new WholesaleOffer(
-                            runtime.id("off"),
+                            offerId,
                             0,
                             command.merchantId(),
                             command.spuId(),
@@ -117,7 +125,13 @@ final class WholesaleListingFlow {
                             command.fulfillmentMode(),
                             command.supplierId(),
                             command.supplierSkuCode(),
-                            command.supplierCostCents());
+                            command.supplierCostCents(),
+                            ListingState.PENDING_REVIEW.name(),
+                            "",
+                            null,
+                            offerId,
+                            packagingRule,
+                            samplePolicy);
                     tx.save(
                             new InventoryItem(
                                     offer.id(),
@@ -203,6 +217,10 @@ final class WholesaleListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents());
+                    PackagingRule nextPackaging = PackagingRule.resolveRevise(
+                            old.packagingRule(), old.unit(), command.baseUnit(), command.unitsPerPackage());
+                    SamplePolicy nextSample = SamplePolicy.resolveRevise(
+                            old.samplePolicy(), command.sampleUnitPriceCents(), command.maxSampleQty());
                     var next = old.revise(
                             command.title(),
                             command.description(),
@@ -213,7 +231,9 @@ final class WholesaleListingFlow {
                             command.fulfillmentMode(),
                             command.supplierId(),
                             command.supplierSkuCode(),
-                            command.supplierCostCents());
+                            command.supplierCostCents(),
+                            nextPackaging,
+                            nextSample);
                     // 2. 全部校验通过后，在同事务内原子自动下架（若原为在售）并落盘新版待审核内容
                     if (old.isPublished()) {
                         var suspended = old.suspend("修订内容自动下架");

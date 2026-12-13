@@ -80,6 +80,10 @@ export interface MerchantWholesaleDetail {
   title: string;
   category: string;
   unit: string;
+  baseUnit?: string;
+  unitsPerPackage?: number;
+  sampleUnitPriceCents?: number | null;
+  maxSampleQty?: number | null;
   minOrderQty: number;
   purchaseStep: number;
   tiers: Array<{ threshold: number; unitPriceCents: number }>;
@@ -132,6 +136,8 @@ export interface MerchantClearanceLotRecord {
   supplierId: string;
   supplierSkuCode: string;
   supplierCostCents: number | null;
+  baseUnit?: string;
+  unitsPerPackage?: number;
   lotVersion: number;
   listingState: ProductStatus;
   effectiveState?: ProductStatus | "EXPIRED";
@@ -460,6 +466,15 @@ export function normalizeMerchantWholesaleDetail(
     title: String(raw?.title ?? ""),
     category: String(raw?.category ?? "GENERAL"),
     unit: String(raw?.unit ?? "件"),
+    baseUnit: raw?.baseUnit ? String(raw.baseUnit) : undefined,
+    unitsPerPackage:
+      raw?.unitsPerPackage != null ? Number(raw.unitsPerPackage) : 1,
+    sampleUnitPriceCents:
+      raw?.sampleUnitPriceCents == null
+        ? null
+        : Number(raw.sampleUnitPriceCents),
+    maxSampleQty:
+      raw?.maxSampleQty == null ? null : Number(raw.maxSampleQty),
     minOrderQty: Number(raw?.minOrderQty ?? 1),
     purchaseStep: Number(raw?.purchaseStep ?? 1),
     tiers: Array.isArray(raw?.tiers)
@@ -965,6 +980,9 @@ export async function fetchMerchantClearanceLotsPage(options: {
       supplierSkuCode: String(lot.supplierSkuCode ?? ""),
       supplierCostCents:
         lot.supplierCostCents == null ? null : Number(lot.supplierCostCents),
+      baseUnit: lot.baseUnit ? String(lot.baseUnit) : undefined,
+      unitsPerPackage:
+        lot.unitsPerPackage != null ? Number(lot.unitsPerPackage) : 1,
       lotVersion: Number(lot.version ?? 0),
       listingState: mapListingStatus(listing.state),
       effectiveState:

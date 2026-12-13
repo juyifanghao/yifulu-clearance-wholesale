@@ -16,6 +16,16 @@ const { images, label, money, priceParts } = require("./format");
  * @property {string} [category]
  * @property {string} [saleMode]
  * @property {string} [unit]
+ * @property {string} [baseUnit]
+ * @property {number} [unitsPerPackage]
+ * @property {string | null} [packagingSpecText]
+ * @property {string | null} [referenceBaseUnitPriceText]
+ * @property {boolean} [supportsSingleUnit]
+ * @property {boolean} [supportsSampleBuy]
+ * @property {number | null} [sampleUnitPriceCents]
+ * @property {number | null} [maxSampleQty]
+ * @property {boolean} [supportsMixedBatch]
+ * @property {boolean} [supportsInspection]
  * @property {number} [minOrderQty]
  * @property {number} [purchaseStep]
  * @property {number} [available]
@@ -195,10 +205,54 @@ function decorateListing(x, categoryMap) {
     ? wsPricing.minPurchaseTotalCents
     : Number(x.minPurchaseTotalCents || displayPriceCents);
   const parts = priceParts(displayPriceCents);
-  const hasMixedSupport = Boolean(
-    isWholesale &&
-      ((x.mixedPolicy && x.mixedPolicy.enabled) || wsPricing.mixedMoqWaivable),
-  );
+  const hasMixedSupport =
+    typeof x.supportsMixedBatch === "boolean"
+      ? x.supportsMixedBatch
+      : Boolean(
+          isWholesale &&
+            ((x.mixedPolicy && x.mixedPolicy.enabled) ||
+              wsPricing.mixedMoqWaivable),
+        );
+  const supportsSingleUnit =
+    typeof x.supportsSingleUnit === "boolean"
+      ? x.supportsSingleUnit
+      : x.scene === "CLEARANCE"
+        ? x.saleMode === "PIECE"
+        : wsPricing.minQty === 1;
+  const supportsSampleBuy =
+    typeof x.supportsSampleBuy === "boolean"
+      ? x.supportsSampleBuy
+      : Boolean(
+          isWholesale &&
+            Number(x.sampleUnitPriceCents || 0) > 0 &&
+            Number(x.maxSampleQty || 0) > 0,
+        );
+  const supportsInspection =
+    typeof x.supportsInspection === "boolean"
+      ? x.supportsInspection
+      : x.scene === "CLEARANCE";
+  const hasMultiUnitPackaging =
+    Number(x.unitsPerPackage || 1) > 1 &&
+    Boolean(x.packagingSpecText || x.referenceBaseUnitPriceText);
+  const packagingBadge = hasMultiUnitPackaging
+    ? [x.packagingSpecText, x.referenceBaseUnitPriceText]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const sampleBadge =
+    supportsSampleBuy && Number(x.sampleUnitPriceCents || 0) > 0
+      ? "支持拿样 ¥" + money(x.sampleUnitPriceCents)
+      : "";
+  const sampleDetailText =
+    supportsSampleBuy && Number(x.sampleUnitPriceCents || 0) > 0
+      ? "支持拿样 ¥" +
+        money(x.sampleUnitPriceCents) +
+        "/" +
+        unitText +
+        (Number(x.maxSampleQty || 0) > 0
+          ? " · 限购 " + x.maxSampleQty + unitText
+          : "")
+      : "";
   const minPurchaseText =
     isWholesale && wsPricing.minQty > 1 && !wsPricing.mixedMoqWaivable
       ? "最低 ¥" + money(wsPricing.minPurchaseTotalCents)
@@ -226,6 +280,13 @@ function decorateListing(x, categoryMap) {
     minPurchaseTotalCents,
     lowestUnitPriceCents: isWholesale ? wsPricing.lowestUnitPriceCents : null,
     mixedMoqWaivable: isWholesale ? wsPricing.mixedMoqWaivable : false,
+    supportsSingleUnit,
+    supportsSampleBuy,
+    supportsMixedBatch: hasMixedSupport,
+    supportsInspection,
+    packagingBadge,
+    sampleBadge,
+    sampleDetailText,
     priceText: parts.text,
     priceInt: parts.int,
     priceDec: parts.dec,
@@ -275,16 +336,27 @@ function decorateListing(x, categoryMap) {
   });
 }
 /**
- * @template {Pick<ReturnType<typeof decorateListing>, "soldOut" | "priceCents">} T
+ * @template {Pick<ReturnType<typeof decorateListing>, "soldOut" | "priceCents" | "supportsSingleUnit" | "supportsSampleBuy" | "supportsMixedBatch" | "supportsInspection">} T
  * @param {T[]} rawItems Decorated rows in server order.
- * @param {{onlyInStock?: boolean, sortBy?: string}} [opts] Local view settings.
+ * @param {{onlyInStock?: boolean, singleUnitOnly?: boolean, sampleOnly?: boolean, mixedBatchOnly?: boolean, inspectionOnly?: boolean, sortBy?: string}} [opts] Local view settings.
  * @returns {T[]} Visible rows in display order.
  */
 function filterAndSortListings(rawItems, opts) {
   const list = Array.isArray(rawItems) ? rawItems.slice() : [];
   const onlyInStock = Boolean(opts && opts.onlyInStock);
+  const singleUnitOnly = Boolean(opts && opts.singleUnitOnly);
+  const sampleOnly = Boolean(opts && opts.sampleOnly);
+  const mixedBatchOnly = Boolean(opts && opts.mixedBatchOnly);
+  const inspectionOnly = Boolean(opts && opts.inspectionOnly);
   const sortBy = (opts && opts.sortBy) || "DEFAULT";
-  const filtered = onlyInStock ? list.filter((x) => !x.soldOut) : list;
+  const filtered = list.filter((x) => {
+    if (onlyInStock && x.soldOut) return false;
+    if (singleUnitOnly && !x.supportsSingleUnit) return false;
+    if (sampleOnly && !x.supportsSampleBuy) return false;
+    if (mixedBatchOnly && !x.supportsMixedBatch) return false;
+    if (inspectionOnly && !x.supportsInspection) return false;
+    return true;
+  });
   if (sortBy === "PRICE_ASC") {
     filtered.sort((a, b) => Number(a.priceCents || 0) - Number(b.priceCents || 0));
   } else if (sortBy === "PRICE_DESC") {

@@ -21,6 +21,8 @@ Page({
     q: "",
     sortBy: "DEFAULT",
     onlyInStock: false,
+    singleUnitOnly: false,
+    inspectionOnly: false,
     searchFocused: false,
     searchHistory: [],
     cursor: "",
@@ -65,6 +67,8 @@ Page({
           saleMode: this.data.saleMode,
           sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
           inStockOnly: this.data.onlyInStock ? true : "",
+          singleUnitOnly: this.data.singleUnitOnly ? true : "",
+          inspectionOnly: this.data.inspectionOnly ? true : "",
           cursor,
         }, { sceneDisabled: false });
       } catch (err) {

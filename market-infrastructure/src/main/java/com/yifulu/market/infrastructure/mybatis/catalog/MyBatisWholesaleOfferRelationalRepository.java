@@ -1,10 +1,12 @@
 package com.yifulu.market.infrastructure.mybatis.catalog;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.wholesale.adapter.repository.WholesaleOfferRelationalRepository;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.wholesale.model.valobj.SamplePolicy;
 import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferRow;
@@ -77,7 +79,11 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
                     offer.supplierCostCents(),
                     offer.state(),
                     offer.reviewReason(),
-                    UtcDateTimeCodec.toUtcDateTime(offer.publishedAt()));
+                    UtcDateTimeCodec.toUtcDateTime(offer.publishedAt()),
+                    encodeBaseUnit(offer.packagingRule(), offer.unit()),
+                    offer.packagingRule().unitsPerPackage(),
+                    offer.samplePolicy() == null ? null : offer.samplePolicy().sampleUnitPriceCents(),
+                    offer.samplePolicy() == null ? 0 : offer.samplePolicy().maxSampleQty());
         } catch (RuntimeException ex) {
             if (UtcDateTimeCodec.isDuplicateKeyMatching(ex, "uk_wholesale_merchant_sku")) {
                 throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
@@ -118,6 +124,10 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
                     offer.state(),
                     offer.reviewReason(),
                     UtcDateTimeCodec.toUtcDateTime(offer.publishedAt()),
+                    encodeBaseUnit(offer.packagingRule(), offer.unit()),
+                    offer.packagingRule().unitsPerPackage(),
+                    offer.samplePolicy() == null ? null : offer.samplePolicy().sampleUnitPriceCents(),
+                    offer.samplePolicy() == null ? 0 : offer.samplePolicy().maxSampleQty(),
                     expectedVersion);
             if (updated == 0) {
                 throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
@@ -137,6 +147,10 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
         List<WholesaleOffer.Tier> tiers = MyBatisJson.readValue(row.tiersJson(), TIER_LIST_TYPE);
         List<String> images = MyBatisJson.readStringList(row.imagesJson());
         Map<String, String> specs = MyBatisJson.readStringMap(row.specsJson());
+        PackagingRule packagingRule = decodePackagingRule(row.unit(), row.baseUnit(), row.unitsPerPackage());
+        SamplePolicy samplePolicy = row.sampleUnitPriceCents() != null && row.maxSampleQty() > 0
+                ? new SamplePolicy(row.sampleUnitPriceCents(), row.maxSampleQty())
+                : null;
         return new WholesaleOffer(
                 row.id(),
                 row.version(),
@@ -162,7 +176,22 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
                 row.state(),
                 UtcDateTimeCodec.nonNullString(row.reviewReason()),
                 UtcDateTimeCodec.toUtcInstant(row.publishedAt()),
-                row.stockId());
+                row.stockId(),
+                packagingRule,
+                samplePolicy);
+    }
+
+    private static String encodeBaseUnit(PackagingRule rule, String saleUnit) {
+        if (rule == null || (!rule.hasMultiUnitConversion() && rule.baseUnit().equals(saleUnit))) {
+            return "";
+        }
+        return rule.baseUnit();
+    }
+
+    private static PackagingRule decodePackagingRule(String saleUnit, String rawBaseUnit, int rawUnitsPerPackage) {
+        int ratio = rawUnitsPerPackage <= 0 ? 1 : rawUnitsPerPackage;
+        String baseUnit = (rawBaseUnit == null || rawBaseUnit.isBlank()) ? saleUnit : rawBaseUnit;
+        return new PackagingRule(baseUnit, saleUnit, ratio);
     }
 
     private static long minPriceCents(WholesaleOffer offer) {
@@ -199,6 +228,8 @@ public final class MyBatisWholesaleOfferRelationalRepository implements Wholesal
                 offer.state(),
                 offer.reviewReason(),
                 UtcDateTimeCodec.truncateToMillis(offer.publishedAt()),
-                offer.stockId());
+                offer.stockId(),
+                offer.packagingRule(),
+                offer.samplePolicy());
     }
 }

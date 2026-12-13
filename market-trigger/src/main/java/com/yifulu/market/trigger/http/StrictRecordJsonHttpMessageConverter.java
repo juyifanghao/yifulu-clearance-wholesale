@@ -52,6 +52,7 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
             DashboardResponseDTO.class,
             DashboardResponseDTO.MetricDefinitionsDTO.class,
             CatalogItemResponseDTO.class,
+            CatalogItemResponseDTO.SiblingSkuDTO.class,
             CartViewResponseDTO.CartLineDTO.class
     };
     private static final Map<Class<?>, Class<?>> DUAL_CONTRACT_PUBLISHED_TYPES = Map.of(

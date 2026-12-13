@@ -62,7 +62,7 @@ public final class CommandRequestMapper {
                 mapList(r.assets(), CommandRequestMapper::from), r.priceCents(), r.negotiable(), from(r.disclosure()),
                 enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.expiresAt(),
                 enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(), r.supplierSkuCode(),
-                r.supplierCostCents());
+                r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage());
     }
 
     public static Commands.ClearanceRevise from(ClearanceReviseRequestDTO r) {
@@ -71,7 +71,7 @@ public final class CommandRequestMapper {
         return new Commands.ClearanceRevise(r.lotId(), r.expectedVersion(), r.title(), r.priceCents(), r.negotiable(),
                 from(r.disclosure()), enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(),
                 r.expiresAt(), enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(),
-                r.supplierSkuCode(), r.supplierCostCents());
+                r.supplierSkuCode(), r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage());
     }
 
     public static Commands.WholesaleCreate from(WholesaleCreateRequestDTO r) {
@@ -81,7 +81,8 @@ public final class CommandRequestMapper {
                 r.minOrderQty(), r.purchaseStep(), mapList(r.tiers(), CommandRequestMapper::from), r.mixedGroupId(),
                 enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.description(),
                 r.images(), r.stock(), r.specs(), enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(),
-                r.supplierSkuCode(), r.supplierCostCents());
+                r.supplierSkuCode(), r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage(),
+                r.sampleUnitPriceCents(), r.maxSampleQty());
     }
 
     public static Commands.WholesaleRevise from(WholesaleReviseRequestDTO r) {
@@ -90,7 +91,7 @@ public final class CommandRequestMapper {
         return new Commands.WholesaleRevise(r.offerId(), r.expectedVersion(), r.title(), r.description(), r.images(),
                 enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.specs(),
                 enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(), r.supplierSkuCode(),
-                r.supplierCostCents());
+                r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage(), r.sampleUnitPriceCents(), r.maxSampleQty());
     }
 
     public static Commands.Reprice from(RepriceRequestDTO r) {

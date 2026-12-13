@@ -30,4 +30,8 @@ public record WholesaleOfferRow(
         Long supplierCostCents,
         String state,
         String reviewReason,
-        LocalDateTime publishedAt) {}
+        LocalDateTime publishedAt,
+        String baseUnit,
+        int unitsPerPackage,
+        Long sampleUnitPriceCents,
+        int maxSampleQty) {}

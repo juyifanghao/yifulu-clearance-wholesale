@@ -20,6 +20,9 @@ Page({
     q: "",
     sortBy: "DEFAULT",
     onlyInStock: false,
+    singleUnitOnly: false,
+    sampleOnly: false,
+    mixedBatchOnly: false,
     searchFocused: false,
     searchHistory: [],
     cursor: "",
@@ -57,6 +60,9 @@ Page({
         category: this.data.category,
         sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
         inStockOnly: this.data.onlyInStock ? true : "",
+        singleUnitOnly: this.data.singleUnitOnly ? true : "",
+        sampleOnly: this.data.sampleOnly ? true : "",
+        mixedBatchOnly: this.data.mixedBatchOnly ? true : "",
         cursor,
       });
     });

@@ -179,6 +179,20 @@ export const mapProduct = (
         : saleMode === "TAKE_ALL"
           ? "批"
           : (lot?.assets?.[0]?.unit?.trim() || "件"),
+    baseUnit:
+      mode === "wholesale"
+        ? offer?.baseUnit || undefined
+        : lot?.baseUnit || undefined,
+    unitsPerPackage:
+      mode === "wholesale"
+        ? (offer?.unitsPerPackage ?? 1)
+        : (lot?.unitsPerPackage ?? 1),
+    sampleUnitPriceCents:
+      mode === "wholesale"
+        ? (offer?.sampleUnitPriceCents ?? null)
+        : undefined,
+    maxSampleQty:
+      mode === "wholesale" ? (offer?.maxSampleQty ?? null) : undefined,
     tiers: mode === "wholesale" ? tiers : undefined,
     quoteStatus:
       listingState === "REJECTED"

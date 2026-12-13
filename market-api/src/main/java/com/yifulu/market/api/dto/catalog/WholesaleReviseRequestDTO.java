@@ -21,4 +21,8 @@ public record WholesaleReviseRequestDTO(
         FulfillmentMode fulfillmentMode,
         String supplierId,
         String supplierSkuCode,
-        Long supplierCostCents) {}
+        Long supplierCostCents,
+        String baseUnit,
+        Integer unitsPerPackage,
+        Long sampleUnitPriceCents,
+        Integer maxSampleQty) {}

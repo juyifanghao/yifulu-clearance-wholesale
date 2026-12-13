@@ -65,6 +65,8 @@ interface ClearanceCreateAntdValues {
   priceYuan: string;
   negotiable: boolean;
   pieceUnit: string;
+  baseUnit: string;
+  unitsPerPackage: string;
   initialStock: string;
   bundleAssets: BundleAssetDraft[];
   condition: string;
@@ -223,6 +225,9 @@ export function ClearanceCreateDrawer({
         vals.priceYuan == null ? "" : String(vals.priceYuan),
       negotiable: Boolean(vals.negotiable),
       pieceUnit: vals.pieceUnit ?? "",
+      baseUnit: vals.baseUnit ?? "",
+      unitsPerPackage:
+        vals.unitsPerPackage == null ? "" : String(vals.unitsPerPackage),
       initialStock:
         vals.initialStock == null ? "" : String(vals.initialStock),
       bundleAssets: vals.bundleAssets ?? initialState.bundleAssets,
@@ -406,6 +411,8 @@ export function ClearanceCreateDrawer({
             priceYuan: initialState.priceYuan,
             negotiable: initialState.negotiable,
             pieceUnit: initialState.pieceUnit,
+            baseUnit: initialState.baseUnit,
+            unitsPerPackage: initialState.unitsPerPackage,
             initialStock: initialState.initialStock,
             bundleAssets: initialState.bundleAssets,
             condition: initialState.condition,
@@ -570,6 +577,30 @@ export function ClearanceCreateDrawer({
                       }}
                     />
                   </div>
+
+                  <Form.Item
+                    name="baseUnit"
+                    label="基础计量单位（选填）"
+                    extra={`如按「${watchedPieceUnit || "箱"}」清仓，可填写基础单位「瓶/盒」`}
+                  >
+                    <Input
+                      maxLength={UNIT_MAX_LENGTH}
+                      aria-label="清仓基础计量单位"
+                      placeholder="如：瓶、盒（不填同计价单位）"
+                    />
+                  </Form.Item>
+
+                  <Form.Item
+                    name="unitsPerPackage"
+                    label={`每 ${watchedPieceUnit || "销售单位"} 含基础单位数（选填）`}
+                    extra="填写大于 1 的整数（1~100000）"
+                  >
+                    <Input
+                      inputMode="numeric"
+                      aria-label="清仓包装换算比"
+                      placeholder="如：24（代表 1箱 = 24瓶）"
+                    />
+                  </Form.Item>
                 </>
               )}
             </div>

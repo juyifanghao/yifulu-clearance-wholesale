@@ -184,6 +184,12 @@ export function useStorefrontCatalogQuery(params: CatalogQueryParams = {}) {
         q: params.q,
         merchantId: params.merchantId,
         saleMode: params.saleMode,
+        sortBy: params.sortBy,
+        inStockOnly: Boolean(params.inStockOnly),
+        singleUnitOnly: Boolean(params.singleUnitOnly),
+        sampleOnly: Boolean(params.sampleOnly),
+        mixedBatchOnly: Boolean(params.mixedBatchOnly),
+        inspectionOnly: Boolean(params.inspectionOnly),
       }),
       queryFn: async ({ signal }) => {
         const items = await buyerClient.loadCatalog({ ...params, signal });

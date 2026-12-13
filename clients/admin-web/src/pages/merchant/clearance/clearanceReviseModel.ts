@@ -44,6 +44,8 @@ export interface ClearanceReviseFormState {
   selectedExpiryDays: number | null;
   expiresAt: string;
   images: GalleryImageItem[];
+  baseUnit?: string;
+  unitsPerPackage?: string;
 }
 
 export function deriveReviseInitialInputs(
@@ -95,6 +97,14 @@ export function createInitialClearanceReviseState(
       name: `实拍图 ${idx + 1}`,
       previewUrl: idx === 0 ? lot.imageUrl : undefined,
     })),
+    baseUnit:
+      lot.saleMode === "PIECE" && (lot.unitsPerPackage ?? 1) > 1
+        ? (lot.baseUnit ?? "")
+        : "",
+    unitsPerPackage:
+      lot.saleMode === "PIECE" && (lot.unitsPerPackage ?? 1) > 1
+        ? String(lot.unitsPerPackage)
+        : "",
   };
 }
 
@@ -145,6 +155,8 @@ export function isClearanceReviseDirty(
     current.deliveryFeeYuan !== initial.deliveryFeeYuan ||
     current.selectedExpiryDays !== initial.selectedExpiryDays ||
     current.expiresAt !== initial.expiresAt ||
+    (current.baseUnit ?? "") !== (initial.baseUnit ?? "") ||
+    (current.unitsPerPackage ?? "") !== (initial.unitsPerPackage ?? "") ||
     !areReviseImagesEqual(current.images, initial.images)
   );
 }
@@ -246,6 +258,35 @@ export function validateClearanceReviseForm(args: {
   if (form.images.length === 0) {
     return { ok: false, error: "请至少保留 1 张实拍图片" };
   }
+  let baseUnit: string | null = null;
+  let unitsPerPackage: number | null = null;
+  if (lot.saleMode === "PIECE") {
+    const trimmedBaseUnit = (form.baseUnit ?? "").trim();
+    const rawRatio = (form.unitsPerPackage ?? "").trim();
+    if (trimmedBaseUnit || rawRatio) {
+      const ratio = rawRatio ? Number(rawRatio) : 1;
+      if (!Number.isInteger(ratio) || ratio < 1 || ratio > 100_000) {
+        return {
+          ok: false,
+          error: "包装换算比必须为 1 ~ 100000 之间的正整数",
+        };
+      }
+      if (ratio > 1 && !trimmedBaseUnit) {
+        return {
+          ok: false,
+          error: "配置双层包装换算比时，请填写基础计量单位（如：瓶、支、盒）",
+        };
+      }
+      if (trimmedBaseUnit.length > 30) {
+        return { ok: false, error: "基础计量单位不能超过 30 个字符" };
+      }
+      baseUnit = trimmedBaseUnit;
+      unitsPerPackage = ratio;
+    } else {
+      baseUnit = "";
+      unitsPerPackage = 1;
+    }
+  }
   return {
     ok: true,
     payload: {
@@ -279,6 +320,8 @@ export function validateClearanceReviseForm(args: {
           ? form.supplierSkuCode.trim()
           : "",
       supplierCostCents: resolvedCostCents,
+      baseUnit,
+      unitsPerPackage,
     },
   };
 }

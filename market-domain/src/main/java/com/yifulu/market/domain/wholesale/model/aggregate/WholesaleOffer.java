@@ -2,12 +2,14 @@ package com.yifulu.market.domain.wholesale.model.aggregate;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.wholesale.model.valobj.SamplePolicy;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -26,7 +28,8 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         String description, List<String> images, Map<String, String> specs,
         FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode,
         Long supplierCostCents,
-        String state, String reviewReason, Instant publishedAt, String stockId) implements Aggregate {
+        String state, String reviewReason, Instant publishedAt, String stockId,
+        PackagingRule packagingRule, SamplePolicy samplePolicy) implements Aggregate {
     public record Tier(int threshold, long unitPriceCents) {
         public Tier {
             Checks.qty(threshold);
@@ -41,7 +44,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         Checks.text(skuCode, "SKU", 80);
         Checks.text(title, "TITLE", 160);
         Checks.text(category, "CATEGORY", 80);
-        Checks.text(unit, "UNIT", 30);
+        unit = Checks.text(unit, "UNIT", 30);
         Checks.qty(minOrderQty);
         Checks.qty(purchaseStep);
         require(tiers != null && !tiers.isEmpty() && tiers.size() <= 30, WholesaleErrorCode.INVALID_TIERS);
@@ -92,6 +95,20 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
             Checks.text(reviewReason, "REVIEW_REASON", 500);
         }
         stockId = stockId == null || stockId.isBlank() ? id : stockId.strip();
+        packagingRule = packagingRule == null ? PackagingRule.single(unit) : packagingRule;
+        require(packagingRule.saleUnit().equals(unit), CatalogErrorCode.INVALID_PACKAGING_RULE);
+    }
+    public WholesaleOffer(String id, long version, String merchantId, String spuId, String skuCode,
+            String title, String category, String unit, int minOrderQty, int purchaseStep,
+            List<Tier> tiers, String mixedGroupId, Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents,
+            String description, List<String> images, Map<String, String> specs,
+            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode,
+            Long supplierCostCents,
+            String state, String reviewReason, Instant publishedAt, String stockId) {
+        this(id, version, merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers,
+                mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
+                fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents,
+                state, reviewReason, publishedAt, stockId, null, null);
     }
     public WholesaleOffer(String id, long version, String merchantId, String spuId, String skuCode,
             String title, String category, String unit, int minOrderQty, int purchaseStep,
@@ -102,7 +119,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         this(id, version, merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers,
                 mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
                 fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents,
-                ListingState.PENDING_REVIEW.name(), "", null, id);
+                ListingState.PENDING_REVIEW.name(), "", null, id, null, null);
     }
     public WholesaleOffer(String id, long version, String merchantId, String spuId, String skuCode,
             String title, String category, String unit, int minOrderQty, int purchaseStep,
@@ -111,7 +128,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         this(id, version, merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers,
                 mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
                 FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
-                ListingState.PENDING_REVIEW.name(), "", null, id);
+                ListingState.PENDING_REVIEW.name(), "", null, id, null, null);
     }
     public WholesaleOffer(String id, long version, String merchantId, String spuId, String skuCode,
             String title, String category, String unit, int minOrderQty, int purchaseStep,
@@ -120,7 +137,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         this(id, version, merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers,
                 mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, Map.of(),
                 FulfillmentMode.COMPANY_WAREHOUSE, "", "", null,
-                ListingState.PENDING_REVIEW.name(), "", null, id);
+                ListingState.PENDING_REVIEW.name(), "", null, id, null, null);
     }
     public record PublicDisclosure(
             String id,
@@ -140,7 +157,9 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
             String description,
             List<String> images,
             Map<String, String> specs,
-            FulfillmentMode fulfillmentMode) {}
+            FulfillmentMode fulfillmentMode,
+            PackagingRule packagingRule,
+            SamplePolicy samplePolicy) {}
 
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
     public PublicDisclosure publicDisclosureMap() {
@@ -162,7 +181,9 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
                 description,
                 images,
                 specs,
-                fulfillmentMode);
+                fulfillmentMode,
+                packagingRule,
+                samplePolicy);
     }
     public boolean isValidStep(int quantity, boolean waiveMinimum) {
         if (quantity <= 0) {
@@ -226,7 +247,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
                 purchaseStep, tiers, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
                 fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents,
                 (approved ? ListingState.PUBLISHED : ListingState.REJECTED).name(), reason, approved ? now : null,
-                stockId);
+                stockId, packagingRule, samplePolicy);
     }
 
     public WholesaleOffer suspend(String reason) {
@@ -235,7 +256,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, title, category, unit, minOrderQty,
                 purchaseStep, tiers, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
                 fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, ListingState.SUSPENDED.name(), reason,
-                publishedAt, stockId);
+                publishedAt, stockId, packagingRule, samplePolicy);
     }
 
     public WholesaleOffer resubmit() {
@@ -243,7 +264,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, title, category, unit, minOrderQty,
                 purchaseStep, tiers, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
                 fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, ListingState.PENDING_REVIEW.name(),
-                "", null, stockId);
+                "", null, stockId, packagingRule, samplePolicy);
     }
 
     public WholesaleOffer withReviewProjection(
@@ -251,7 +272,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         return new WholesaleOffer(id, version, merchantId, spuId, skuCode, title, category, unit, minOrderQty,
                 purchaseStep, tiers, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
                 fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, nextState, nextReviewReason,
-                nextPublishedAt, nextStockId);
+                nextPublishedAt, nextStockId, packagingRule, samplePolicy);
     }
 
     /** 构造统一只读挂牌投影视图，供审核列表与兼容接口响应复用。 */
@@ -264,17 +285,24 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, title, category, unit, minimum, step,
                 prices, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs, fulfillmentMode,
                 supplierId, supplierSkuCode, supplierCostCents, ListingState.PENDING_REVIEW.name(), "价规变更重新审核",
-                null, stockId);
+                null, stockId, packagingRule, samplePolicy);
     }
     public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
             Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs) {
         return revise(newTitle, newDescription, newImages, methods, feeCents, newSpecs, fulfillmentMode, supplierId,
-                supplierSkuCode, supplierCostCents);
+                supplierSkuCode, supplierCostCents, packagingRule, samplePolicy);
     }
     public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
             Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs,
             FulfillmentMode nextFulfillmentMode, String nextSupplierId, String nextSupplierSkuCode,
             Long nextSupplierCostCents) {
+        return revise(newTitle, newDescription, newImages, methods, feeCents, newSpecs, nextFulfillmentMode,
+                nextSupplierId, nextSupplierSkuCode, nextSupplierCostCents, packagingRule, samplePolicy);
+    }
+    public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
+            Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs,
+            FulfillmentMode nextFulfillmentMode, String nextSupplierId, String nextSupplierSkuCode,
+            Long nextSupplierCostCents, PackagingRule nextPackagingRule, SamplePolicy nextSamplePolicy) {
         FulfillmentMode resolvedMode = nextFulfillmentMode == null ? fulfillmentMode : nextFulfillmentMode;
         String resolvedSupplier = nextSupplierId == null
                 ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : supplierId)
@@ -288,6 +316,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, newTitle, category, unit, minOrderQty,
                 purchaseStep, tiers, mixedGroupId, methods, feeCents, newDescription, newImages,
                 newSpecs == null ? specs : newSpecs, resolvedMode, resolvedSupplier, resolvedSku, resolvedCost,
-                ListingState.PENDING_REVIEW.name(), "修订内容，须重新审核", null, stockId);
+                ListingState.PENDING_REVIEW.name(), "修订内容，须重新审核", null, stockId,
+                nextPackagingRule == null ? packagingRule : nextPackagingRule, nextSamplePolicy);
     }
 }

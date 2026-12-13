@@ -121,6 +121,53 @@ export interface NonSceneCatalogFilter {
   sellerFilter?: string;
   appliedKeyword?: string;
   pickupOnly?: boolean;
+  singleUnitOnly?: boolean;
+  sampleOnly?: boolean;
+  mixedBatchOnly?: boolean;
+  inspectionOnly?: boolean;
+}
+
+export function itemSupportsSingleUnit(
+  item: Pick<CatalogItem, "scene" | "saleMode" | "minOrderQty" | "supportsSingleUnit">,
+): boolean {
+  if (typeof item.supportsSingleUnit === "boolean") {
+    return item.supportsSingleUnit;
+  }
+  if (item.scene === "CLEARANCE") {
+    return item.saleMode === "PIECE";
+  }
+  return (item.minOrderQty ?? 1) === 1;
+}
+
+export function itemSupportsSampleBuy(
+  item: Pick<CatalogItem, "scene" | "supportsSampleBuy" | "sampleUnitPriceCents" | "maxSampleQty">,
+): boolean {
+  if (typeof item.supportsSampleBuy === "boolean") {
+    return item.supportsSampleBuy;
+  }
+  return (
+    item.scene === "WHOLESALE" &&
+    (item.sampleUnitPriceCents ?? 0) > 0 &&
+    (item.maxSampleQty ?? 0) > 0
+  );
+}
+
+export function itemSupportsMixedBatch(
+  item: Pick<CatalogItem, "scene" | "supportsMixedBatch" | "mixedPolicy">,
+): boolean {
+  if (typeof item.supportsMixedBatch === "boolean") {
+    return item.supportsMixedBatch;
+  }
+  return item.scene === "WHOLESALE" && Boolean(item.mixedPolicy?.enabled);
+}
+
+export function itemSupportsInspection(
+  item: Pick<CatalogItem, "scene" | "supportsInspection">,
+): boolean {
+  if (typeof item.supportsInspection === "boolean") {
+    return item.supportsInspection;
+  }
+  return item.scene === "CLEARANCE";
 }
 
 export function filterCatalogItemsExcludingScene(
@@ -143,6 +190,18 @@ export function filterCatalogItemsExcludingScene(
       return false;
     }
     if (filter.pickupOnly && !supportsPickup(item)) {
+      return false;
+    }
+    if (filter.singleUnitOnly && !itemSupportsSingleUnit(item)) {
+      return false;
+    }
+    if (filter.sampleOnly && !itemSupportsSampleBuy(item)) {
+      return false;
+    }
+    if (filter.mixedBatchOnly && !itemSupportsMixedBatch(item)) {
+      return false;
+    }
+    if (filter.inspectionOnly && !itemSupportsInspection(item)) {
       return false;
     }
     if (filter.appliedKeyword && !matchesCatalogKeyword(item, filter.appliedKeyword)) {

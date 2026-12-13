@@ -918,7 +918,9 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             return null;
                         }
                         if (listing.scene().equals("CLEARANCE")) {
-                            if (catalogQuery.spuId() != null) {
+                            if (catalogQuery.spuId() != null
+                                    || catalogQuery.sampleOnly()
+                                    || catalogQuery.mixedBatchOnly()) {
                                 return null;
                             }
                             var lot = find(ClearanceLot.class, listing.targetId()).orElse(null);
@@ -929,6 +931,9 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                                 return null;
                             }
                             if (catalogQuery.saleMode() != null && !lot.saleMode().equals(catalogQuery.saleMode())) {
+                                return null;
+                            }
+                            if (catalogQuery.singleUnitOnly() && !"PIECE".equals(lot.saleMode())) {
                                 return null;
                             }
                             if (kw != null && !lot.title().toLowerCase(Locale.ROOT).contains(kw)) {
@@ -942,7 +947,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             }
                             return new CatalogCandidate(listing.id(), lot.unitOrLotPriceCents());
                         }
-                        if (catalogQuery.saleMode() != null) {
+                        if (catalogQuery.saleMode() != null || catalogQuery.inspectionOnly()) {
                             return null;
                         }
                         var off = find(WholesaleOffer.class, listing.targetId()).orElse(null);
@@ -953,6 +958,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             return null;
                         }
                         if (catalogQuery.spuId() != null && !off.spuId().equals(catalogQuery.spuId())) {
+                            return null;
+                        }
+                        if (catalogQuery.singleUnitOnly() && off.minOrderQty() != 1) {
+                            return null;
+                        }
+                        if (catalogQuery.sampleOnly() && off.samplePolicy() == null) {
+                            return null;
+                        }
+                        if (catalogQuery.mixedBatchOnly() && off.mixedGroupId().isBlank()) {
                             return null;
                         }
                         if (kw != null

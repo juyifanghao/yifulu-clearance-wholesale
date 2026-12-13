@@ -90,18 +90,25 @@ final class HistoricalSnapshot {
                     "condition defects publicLocation handoverTerms afterSalesTerms policyVersion ownershipDeclaration")
             .add(INTEGER, "manufactureYear").add(TEXTS, "images");
     private static final Shape TIER = new Fields().add(INTEGER, "threshold unitPriceCents");
+    private static final Shape PACKAGING_RULE = new Fields()
+            .add(TEXT, "baseUnit saleUnit")
+            .add(INTEGER, "unitsPerPackage");
+    private static final Shape SAMPLE_POLICY = new Fields()
+            .add(INTEGER, "sampleUnitPriceCents maxSampleQty");
 
     private static Fields clearance() {
         return new Fields().add(TEXT, "id merchantId title category saleMode expiresAt fulfillmentMode")
                 .add(INTEGER, "version unitOrLotPriceCents deliveryFeeCents").add(FLAG, "negotiable")
-                .add(list(ASSET), "assets").add(DISCLOSURE, "disclosure").add(TEXTS, "deliveryMethods");
+                .add(list(ASSET), "assets").add(DISCLOSURE, "disclosure").add(TEXTS, "deliveryMethods")
+                .add(PACKAGING_RULE, "packagingRule");
     }
 
     private static Fields wholesale() {
         return new Fields()
                 .add(TEXT, "id merchantId spuId skuCode title category unit mixedGroupId description fulfillmentMode")
                 .add(INTEGER, "version minOrderQty purchaseStep deliveryFeeCents").add(list(TIER), "tiers")
-                .add(TEXTS, "images deliveryMethods").add(dictionary(TEXT), "specs");
+                .add(TEXTS, "images deliveryMethods").add(dictionary(TEXT), "specs")
+                .add(PACKAGING_RULE, "packagingRule").add(SAMPLE_POLICY, "samplePolicy");
     }
 
     private static Fields listingReview(Fields content) {
