@@ -82,11 +82,18 @@
 }
 
 .detail-share-btn {
-  margin: 0;
+  width: auto !important;
+  min-width: 0;
+  margin: 0 !important;
   padding: 6rpx 18rpx;
   line-height: 1.4;
   font-size: 22rpx;
   flex: none;
+  white-space: nowrap;
+}
+
+.detail-share-btn::after {
+  border: none;
 }
 
 /* 底部动作栏 */
