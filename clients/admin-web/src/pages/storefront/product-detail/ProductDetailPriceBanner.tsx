@@ -50,6 +50,19 @@ export function ProductDetailPriceBanner({
       : detail.availability === "RESERVED"
         ? "bg-status-warning-soft text-status-warning-ink"
         : "bg-status-success-soft text-status-success-ink";
+  const packagingHint =
+    (detail.unitsPerPackage ?? 1) > 1
+      ? [detail.packagingSpecText, detail.referenceBaseUnitPriceText]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  const hasSampleBuy = Boolean(
+    !isClearance &&
+      (detail.supportsSampleBuy ??
+        ((detail.sampleUnitPriceCents ?? 0) > 0 &&
+          (detail.maxSampleQty ?? 0) > 0)) &&
+      (detail.sampleUnitPriceCents ?? 0) > 0,
+  );
 
   return (
     <div className="space-y-3">
@@ -96,6 +109,14 @@ export function ProductDetailPriceBanner({
                 suffix={isTakeAll ? "（含清单全部实物）" : ` / ${unit}`}
                 size="xl"
               />
+              {packagingHint && (
+                <p
+                  data-testid="detail-packaging-hint"
+                  className="mt-1 text-caption font-medium text-ink-secondary"
+                >
+                  包装规格：{packagingHint}（按{unit}结算）
+                </p>
+              )}
             </div>
             {detail.negotiable && (
               <span className="rounded-full border border-rose-300 bg-white px-3 py-1 text-caption font-bold text-status-crimson">
@@ -154,6 +175,27 @@ export function ProductDetailPriceBanner({
               );
             })}
           </div>
+          {(packagingHint || hasSampleBuy) && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-brand-storefront-border/60 pt-2 text-caption">
+              {packagingHint && (
+                <span
+                  data-testid="detail-packaging-hint"
+                  className="rounded bg-white/90 px-2 py-0.5 font-medium text-ink-secondary"
+                >
+                  包装规格：{packagingHint}（按{unit}结算）
+                </span>
+              )}
+              {hasSampleBuy && (
+                <span
+                  data-testid="detail-sample-badge"
+                  className="rounded bg-[#ecfdf5] px-2 py-0.5 font-semibold text-[#047857]"
+                >
+                  支持拿样 ¥{formatYuan(detail.sampleUnitPriceCents)}/{unit}
+                  {detail.maxSampleQty ? ` · 限购 ${detail.maxSampleQty}${unit}` : ""}
+                </span>
+              )}
+            </div>
+          )}
           {mixedBanner && (
             <div className="flex items-center gap-1.5 border-t border-brand-storefront-border/60 pt-2 text-caption font-semibold text-brand-storefront">
               <Sparkles size={13} />

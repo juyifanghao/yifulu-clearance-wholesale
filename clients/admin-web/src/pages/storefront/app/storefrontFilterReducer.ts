@@ -21,6 +21,10 @@ export interface StorefrontFilterState {
   selectedCategory: string;
   sellerFilter: StorefrontSellerFilter;
   pickupOnly: boolean;
+  singleUnitOnly: boolean;
+  sampleOnly: boolean;
+  mixedBatchOnly: boolean;
+  inspectionOnly: boolean;
   sortBy: StorefrontSort;
 }
 
@@ -31,6 +35,10 @@ export const INITIAL_STOREFRONT_FILTER_STATE: StorefrontFilterState = {
   selectedCategory: "ALL",
   sellerFilter: "ALL",
   pickupOnly: false,
+  singleUnitOnly: false,
+  sampleOnly: false,
+  mixedBatchOnly: false,
+  inspectionOnly: false,
   sortBy: "RECOMMENDED",
 };
 
@@ -45,6 +53,10 @@ export type StorefrontFilterAction =
   | { type: "RESET_TO_CATEGORY"; category: string }
   | { type: "SET_SELLER_FILTER"; sellerFilter: StorefrontSellerFilter }
   | { type: "SET_PICKUP_ONLY"; pickupOnly: boolean }
+  | { type: "SET_SINGLE_UNIT_ONLY"; singleUnitOnly: boolean }
+  | { type: "SET_SAMPLE_ONLY"; sampleOnly: boolean }
+  | { type: "SET_MIXED_BATCH_ONLY"; mixedBatchOnly: boolean }
+  | { type: "SET_INSPECTION_ONLY"; inspectionOnly: boolean }
   | { type: "SET_SORT"; sortBy: StorefrontSort }
   | { type: "RESET_ALL" };
 
@@ -84,6 +96,14 @@ export function storefrontFilterReducer(
       return { ...state, sellerFilter: action.sellerFilter };
     case "SET_PICKUP_ONLY":
       return { ...state, pickupOnly: action.pickupOnly };
+    case "SET_SINGLE_UNIT_ONLY":
+      return { ...state, singleUnitOnly: action.singleUnitOnly };
+    case "SET_SAMPLE_ONLY":
+      return { ...state, sampleOnly: action.sampleOnly };
+    case "SET_MIXED_BATCH_ONLY":
+      return { ...state, mixedBatchOnly: action.mixedBatchOnly };
+    case "SET_INSPECTION_ONLY":
+      return { ...state, inspectionOnly: action.inspectionOnly };
     case "SET_SORT":
       return { ...state, sortBy: action.sortBy };
     case "RESET_ALL":

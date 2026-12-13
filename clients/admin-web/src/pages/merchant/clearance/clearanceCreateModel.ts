@@ -38,6 +38,8 @@ export interface ClearanceCreateFormState {
   priceYuan: string;
   negotiable: boolean;
   pieceUnit: string;
+  baseUnit: string;
+  unitsPerPackage: string;
   initialStock: string;
   bundleAssets: BundleAssetDraft[];
   condition: string;
@@ -78,6 +80,8 @@ export function createInitialClearanceCreateState(
     priceYuan: "180.00",
     negotiable: true,
     pieceUnit: "台",
+    baseUnit: "",
+    unitsPerPackage: "",
     initialStock: "10",
     bundleAssets: [
       { name: "", quantity: "4", unit: "台" },
@@ -153,6 +157,8 @@ export function isClearanceCreateDirty(
     current.priceYuan !== initial.priceYuan ||
     current.negotiable !== initial.negotiable ||
     current.pieceUnit !== initial.pieceUnit ||
+    current.baseUnit !== initial.baseUnit ||
+    current.unitsPerPackage !== initial.unitsPerPackage ||
     current.initialStock !== initial.initialStock ||
     !areBundleAssetsEqual(current.bundleAssets, initial.bundleAssets) ||
     current.condition !== initial.condition ||
@@ -347,6 +353,38 @@ export function validateClearanceCreateForm(args: {
     }
   }
 
+  let resolvedBaseUnit: string | null = null;
+  let resolvedUnitsPerPackage: number | null = null;
+  if (form.saleMode === "PIECE") {
+    const trimmedBaseUnit = (form.baseUnit ?? "").trim();
+    const rawRatio = (form.unitsPerPackage ?? "").trim();
+    if (trimmedBaseUnit || rawRatio) {
+      const ratio = rawRatio ? Number(rawRatio) : 1;
+      if (!Number.isInteger(ratio) || ratio < 1 || ratio > 100_000) {
+        return {
+          ok: false,
+          error: "包装换算比必须为 1 ~ 100000 之间的正整数",
+        };
+      }
+      if (ratio > 1 && !trimmedBaseUnit) {
+        return {
+          ok: false,
+          error: "配置双层包装换算比时，请填写基础计量单位（如：瓶、支、盒）",
+        };
+      }
+      if (trimmedBaseUnit.length > UNIT_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `基础计量单位不能超过 ${UNIT_MAX_LENGTH} 个字符`,
+        };
+      }
+      if (ratio > 1 || trimmedBaseUnit) {
+        resolvedBaseUnit = trimmedBaseUnit || (form.pieceUnit.trim() || "件");
+        resolvedUnitsPerPackage = ratio;
+      }
+    }
+  }
+
   return {
     ok: true,
     payload: {
@@ -381,6 +419,8 @@ export function validateClearanceCreateForm(args: {
           ? form.supplierSkuCode.trim()
           : "",
       supplierCostCents: resolvedCostCents,
+      baseUnit: resolvedBaseUnit,
+      unitsPerPackage: resolvedUnitsPerPackage,
     },
   };
 }

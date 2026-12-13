@@ -14,12 +14,14 @@
         <view class="goods-title">{{item.title}}</view>
         <view class="goods-pills">
           <text wx:if="{{item.moqBadge}}" class="moq-pill">{{item.moqBadge}}</text>
+          <text wx:if="{{item.sampleBadge}}" class="sub-pill">{{item.sampleBadge}}</text>
           <text wx:if="{{item.mixedBadge}}" class="sub-pill">{{item.mixedBadge}}</text>
           <text wx:if="{{item.specBadge}}" class="sub-pill">{{item.specBadge}}</text>
           <text wx:if="{{item.tierHint}}" class="sub-pill">{{item.tierHint}}</text>
           <text wx:if="{{item.conditionText}}" class="sub-pill">{{item.conditionText}}</text>
           <text wx:if="{{item.negotiable}}" class="sub-pill sub-pill-red">可议价</text>
         </view>
+        <view wx:if="{{item.packagingBadge}}" class="muted" style="font-size:20rpx;margin-top:4rpx">{{item.packagingBadge}}</view>
       </view>
       <view>
         <view class="goods-price-line">

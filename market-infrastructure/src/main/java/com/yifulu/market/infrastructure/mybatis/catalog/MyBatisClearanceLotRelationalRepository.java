@@ -2,7 +2,9 @@ package com.yifulu.market.infrastructure.mybatis.catalog;
 
 import com.yifulu.market.domain.catalog.adapter.repository.ClearanceLotRelationalRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
@@ -81,7 +83,9 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     lot.supplierCostCents(),
                     lot.state(),
                     lot.reviewReason(),
-                    UtcDateTimeCodec.toUtcDateTime(lot.publishedAt()));
+                    UtcDateTimeCodec.toUtcDateTime(lot.publishedAt()),
+                    encodeBaseUnit(lot.packagingRule(), lot.packagingRule().saleUnit()),
+                    lot.packagingRule().unitsPerPackage());
             mapper.insertAssets(toAssetRows(lot.id(), lot.merchantId(), lot.assets()));
         } catch (RuntimeException ex) {
             if (UtcDateTimeCodec.isDuplicateKeyMatching(
@@ -126,6 +130,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     lot.state(),
                     lot.reviewReason(),
                     UtcDateTimeCodec.toUtcDateTime(lot.publishedAt()),
+                    encodeBaseUnit(lot.packagingRule(), lot.packagingRule().saleUnit()),
+                    lot.packagingRule().unitsPerPackage(),
                     expectedVersion);
             if (updated == 0) {
                 throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
@@ -158,6 +164,9 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 row.disclosureAfterSalesTerms(),
                 row.disclosurePolicyVersion(),
                 row.disclosureOwnershipDeclaration());
+        ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(row.saleMode());
+        String saleUnit = ClearanceLot.resolveSaleUnit(parsedSaleMode, assets);
+        PackagingRule packagingRule = decodePackagingRule(saleUnit, row.baseUnit(), row.unitsPerPackage());
         return new ClearanceLot(
                 row.id(),
                 row.version(),
@@ -179,7 +188,21 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 row.state(),
                 UtcDateTimeCodec.nonNullString(row.reviewReason()),
                 UtcDateTimeCodec.toUtcInstant(row.publishedAt()),
-                row.stockId());
+                row.stockId(),
+                packagingRule);
+    }
+
+    private static String encodeBaseUnit(PackagingRule rule, String saleUnit) {
+        if (rule == null || (!rule.hasMultiUnitConversion() && rule.baseUnit().equals(saleUnit))) {
+            return "";
+        }
+        return rule.baseUnit();
+    }
+
+    private static PackagingRule decodePackagingRule(String saleUnit, String rawBaseUnit, int rawUnitsPerPackage) {
+        int ratio = rawUnitsPerPackage <= 0 ? 1 : rawUnitsPerPackage;
+        String baseUnit = (rawBaseUnit == null || rawBaseUnit.isBlank()) ? saleUnit : rawBaseUnit;
+        return new PackagingRule(baseUnit, saleUnit, ratio);
     }
 
     private ClearanceLot hydrate(ClearanceLotRow row) {
@@ -208,7 +231,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 lot.state(),
                 lot.reviewReason(),
                 UtcDateTimeCodec.truncateToMillis(lot.publishedAt()),
-                lot.stockId());
+                lot.stockId(),
+                lot.packagingRule());
     }
 
     private void syncAssetsDiff(String lotId, String merchantId, List<ClearanceLot.AssetLine> assets) {

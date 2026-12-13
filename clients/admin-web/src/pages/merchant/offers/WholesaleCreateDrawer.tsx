@@ -95,6 +95,10 @@ interface WholesaleAntdFormValues {
   skuCode: string;
   mixedGroupId: string;
   unit: string;
+  baseUnit: string;
+  unitsPerPackage: string;
+  sampleUnitPriceYuan: string;
+  maxSampleQty: string;
   minOrderQty: string;
   purchaseStep: string;
   tiers: TierDraftInput[];
@@ -290,6 +294,15 @@ export function WholesaleCreateDrawer({
       skuCode: vals.skuCode ?? initialState.skuCode,
       mixedGroupId: vals.mixedGroupId ?? "",
       unit: vals.unit ?? initialState.unit,
+      baseUnit: vals.baseUnit ?? "",
+      unitsPerPackage:
+        vals.unitsPerPackage == null ? "" : String(vals.unitsPerPackage),
+      sampleUnitPriceYuan:
+        vals.sampleUnitPriceYuan == null
+          ? ""
+          : String(vals.sampleUnitPriceYuan),
+      maxSampleQty:
+        vals.maxSampleQty == null ? "" : String(vals.maxSampleQty),
       minOrderQty: String(vals.minOrderQty ?? initialState.minOrderQty),
       purchaseStep: String(vals.purchaseStep ?? initialState.purchaseStep),
       tiers: vals.tiers?.length ? vals.tiers : initialState.tiers,
@@ -377,6 +390,10 @@ export function WholesaleCreateDrawer({
       skuCode: restored.skuCode,
       mixedGroupId: restored.mixedGroupId,
       unit: restored.unit,
+      baseUnit: restored.baseUnit,
+      unitsPerPackage: restored.unitsPerPackage,
+      sampleUnitPriceYuan: restored.sampleUnitPriceYuan,
+      maxSampleQty: restored.maxSampleQty,
       minOrderQty: restored.minOrderQty,
       purchaseStep: restored.purchaseStep,
       tiers: restored.tiers,
@@ -665,6 +682,10 @@ export function WholesaleCreateDrawer({
             skuCode: initialState.skuCode,
             mixedGroupId: initialState.mixedGroupId,
             unit: initialState.unit,
+            baseUnit: initialState.baseUnit,
+            unitsPerPackage: initialState.unitsPerPackage,
+            sampleUnitPriceYuan: initialState.sampleUnitPriceYuan,
+            maxSampleQty: initialState.maxSampleQty,
             minOrderQty: initialState.minOrderQty,
             purchaseStep: initialState.purchaseStep,
             tiers: initialState.tiers,
@@ -877,6 +898,59 @@ export function WholesaleCreateDrawer({
                   aria-label="单笔运费"
                 />
               </Form.Item>
+            </div>
+
+            <div className="mb-3 rounded-lg border border-line bg-canvas-subtle p-3">
+              <div className="mb-2 text-dense font-semibold text-ink-primary">
+                双层包装换算与拿样策略（选填）
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Form.Item
+                  name="baseUnit"
+                  label="基础计量单位（选填）"
+                  extra={`例如销售单位为「${watchedUnit || "箱"}」，基础单位填「瓶」`}
+                >
+                  <Input
+                    maxLength={UNIT_MAX_LENGTH}
+                    aria-label="基础计量单位"
+                    placeholder="如：瓶、支、袋（不填同销售单位）"
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="unitsPerPackage"
+                  label={`每 ${watchedUnit || "销售单位"} 含基础单位数（选填）`}
+                  extra="填写大于 1 的整数（1~100000），订单与库存仍按销售单位结算"
+                >
+                  <Input
+                    inputMode="numeric"
+                    aria-label="包装换算比"
+                    placeholder="如：24（代表 1箱 = 24瓶）"
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="sampleUnitPriceYuan"
+                  label="拿样单价（元，选填）"
+                  extra="开启拿样须同时填写单价与单次限购数"
+                >
+                  <Input
+                    prefix="¥"
+                    inputMode="decimal"
+                    aria-label="拿样单价"
+                    placeholder="留空则不支持拿样"
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="maxSampleQty"
+                  label="单次最大拿样件数（1~20，选填）"
+                >
+                  <Input
+                    inputMode="numeric"
+                    suffix={watchedUnit || "件"}
+                    aria-label="单次最大拿样件数"
+                    placeholder="如：2"
+                  />
+                </Form.Item>
+              </div>
             </div>
 
             <Form.Item

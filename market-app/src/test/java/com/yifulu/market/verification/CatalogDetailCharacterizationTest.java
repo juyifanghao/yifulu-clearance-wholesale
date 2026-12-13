@@ -27,19 +27,25 @@ import org.junit.jupiter.api.Test;
  * 与 HTTP JSON 线缆逐字等价性。
  */
 class CatalogDetailCharacterizationTest {
-    private static final Set<String> CLEARANCE_LIST_KEYS = Set.of(
+    private static final Set<String> CAPABILITY_COMMON_KEYS = Set.of(
+            "baseUnit", "unitsPerPackage", "supportsSingleUnit", "supportsSampleBuy",
+            "supportsMixedBatch", "supportsInspection");
+
+    private static final Set<String> CLEARANCE_LIST_KEYS = union(Set.of(
             "id", "scene", "merchantId", "merchantName", "sellerType", "listingVersion", "available", "availability",
             "title", "category", "saleMode", "unit", "priceCents", "minPurchaseTotalCents", "negotiable", "disclosure",
-            "assets", "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion", "expiresAt");
+            "assets", "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion", "expiresAt"),
+            CAPABILITY_COMMON_KEYS);
 
     private static final Set<String> CLEARANCE_DETAIL_KEYS = union(CLEARANCE_LIST_KEYS, Set.of("pickupPoints"));
 
-    private static final Set<String> WHOLESALE_LIST_PLAIN_KEYS = Set.of(
+    private static final Set<String> WHOLESALE_LIST_PLAIN_KEYS = union(Set.of(
             "id", "scene", "merchantId", "merchantName", "sellerType", "listingVersion", "available", "availability",
             "title", "category", "spuId", "skuCode", "specs", "unit", "minOrderQty", "purchaseStep", "tiers",
             "priceCents", "moqUnitPriceCents", "minPurchaseTotalCents", "lowestUnitPriceCents", "mixedMoqWaivable",
             "mixedGroupId", "description", "images",
-            "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion");
+            "deliveryMethods", "deliveryFeeCents", "fulfillmentMode", "contentVersion"),
+            CAPABILITY_COMMON_KEYS);
 
     private static final Set<String> WHOLESALE_LIST_MIXED_KEYS = union(
             WHOLESALE_LIST_PLAIN_KEYS, Set.of("mixedPolicy"));
@@ -55,10 +61,11 @@ class CatalogDetailCharacterizationTest {
     private static final Set<String> PICKUP_POINT_KEYS = Set.of(
             "id", "merchantId", "name", "address", "contactPhone", "businessHours");
 
-    private static final Set<String> SIBLING_SKU_KEYS = Set.of(
+    private static final Set<String> SIBLING_SKU_KEYS = union(Set.of(
             "listingId", "offerId", "skuCode", "title", "specs", "unit", "minOrderQty", "purchaseStep",
             "tiers", "priceCents", "moqUnitPriceCents", "minPurchaseTotalCents", "lowestUnitPriceCents",
-            "mixedMoqWaivable", "mixedGroupId", "fulfillmentMode", "deliveryFeeCents", "available", "availability");
+            "mixedMoqWaivable", "mixedGroupId", "fulfillmentMode", "deliveryFeeCents", "available", "availability"),
+            CAPABILITY_COMMON_KEYS);
 
     private static final Set<String> WHOLESALE_ONLY_KEYS = Set.of(
             "spuId", "skuCode", "specs", "minOrderQty", "purchaseStep", "tiers",

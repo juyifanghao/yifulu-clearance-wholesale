@@ -75,6 +75,8 @@ interface ClearanceReviseAntdValues {
   deliveryMethods: DeliveryMethod[];
   deliveryFeeYuan: string;
   expiresAt: string;
+  baseUnit: string;
+  unitsPerPackage: string;
 }
 
 export function ClearanceReviseDrawer({
@@ -220,6 +222,9 @@ export function ClearanceReviseDrawer({
         vals.deliveryFeeYuan == null ? "" : String(vals.deliveryFeeYuan),
       selectedExpiryDays,
       expiresAt: vals.expiresAt ?? initialState.expiresAt,
+      baseUnit: vals.baseUnit ?? "",
+      unitsPerPackage:
+        vals.unitsPerPackage == null ? "" : String(vals.unitsPerPackage),
       images,
     };
   };
@@ -621,6 +626,8 @@ export function ClearanceReviseDrawer({
             deliveryMethods: Array.from(initialState.deliveryMethods),
             deliveryFeeYuan: initialState.deliveryFeeYuan,
             expiresAt: initialState.expiresAt,
+            baseUnit: initialState.baseUnit ?? "",
+            unitsPerPackage: initialState.unitsPerPackage ?? "",
           }}
           onValuesChange={clearFeedback}
         >
@@ -717,6 +724,30 @@ export function ClearanceReviseDrawer({
                 />
               </Form.Item>
             </div>
+
+            {lot.saleMode === "PIECE" && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Form.Item name="baseUnit" label="基础计量单位（选填）">
+                  <Input
+                    maxLength={30}
+                    disabled={!canEditFields}
+                    aria-label="修订清仓基础计量单位"
+                    placeholder="如：瓶、盒（留空同销售单位）"
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="unitsPerPackage"
+                  label={`每 ${lot.assets[0]?.unit || "件"} 含基础单位数（选填）`}
+                >
+                  <Input
+                    disabled={!canEditFields}
+                    inputMode="numeric"
+                    aria-label="修订清仓包装换算比"
+                    placeholder="如：24（留空或填1为单层）"
+                  />
+                </Form.Item>
+              </div>
+            )}
 
             <div className="mb-3">
               <div className="mb-1.5 text-dense font-medium text-ink-secondary">

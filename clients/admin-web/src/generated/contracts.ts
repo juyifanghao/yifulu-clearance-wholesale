@@ -361,6 +361,7 @@ export interface CatalogItemResponseDTO {
   assets: Array<CatalogItemResponseDTOPublicAssetDTO>;
   availability: string;
   available: number;
+  baseUnit: string;
   category: string;
   contentVersion: number;
   deliveryFeeCents: number;
@@ -373,6 +374,7 @@ export interface CatalogItemResponseDTO {
   images: Array<string>;
   listingVersion: number;
   lowestUnitPriceCents: number | null;
+  maxSampleQty: number | null;
   merchantId: string;
   merchantName: string;
   minOrderQty: number | null;
@@ -382,19 +384,27 @@ export interface CatalogItemResponseDTO {
   mixedPolicy: MixedBatchPolicyResponseDTO;
   moqUnitPriceCents: number | null;
   negotiable: boolean | null;
+  packagingSpecText: string;
   pickupPoints: Array<ShopResponseDTOPickupPointDTO>;
   priceCents: number;
   purchaseStep: number | null;
+  referenceBaseUnitPriceText: string;
   saleMode: string;
+  sampleUnitPriceCents: number | null;
   scene: string;
   sellerType: string;
   siblingSkus: Array<CatalogItemResponseDTOSiblingSkuDTO>;
   skuCode: string;
   specs?: Record<string, string> | null;
   spuId: string;
+  supportsInspection: boolean | null;
+  supportsMixedBatch: boolean | null;
+  supportsSampleBuy: boolean | null;
+  supportsSingleUnit: boolean | null;
   tiers: Array<TierResponseDTO>;
   title: string;
   unit: string;
+  unitsPerPackage: number | null;
 }
 
 export interface CatalogItemResponseDTOPublicAssetDTO {
@@ -406,23 +416,33 @@ export interface CatalogItemResponseDTOPublicAssetDTO {
 export interface CatalogItemResponseDTOSiblingSkuDTO {
   availability: string;
   available: number;
+  baseUnit: string;
   deliveryFeeCents: number;
   fulfillmentMode: string;
   listingId: string;
   lowestUnitPriceCents: number;
+  maxSampleQty: number | null;
   minOrderQty: number;
   minPurchaseTotalCents: number;
   mixedGroupId: string;
   mixedMoqWaivable: boolean;
   moqUnitPriceCents: number;
   offerId: string;
+  packagingSpecText: string;
   priceCents: number;
   purchaseStep: number;
+  referenceBaseUnitPriceText: string;
+  sampleUnitPriceCents: number | null;
   skuCode: string;
   specs?: Record<string, string> | null;
+  supportsInspection: boolean | null;
+  supportsMixedBatch: boolean | null;
+  supportsSampleBuy: boolean | null;
+  supportsSingleUnit: boolean | null;
   tiers: Array<TierResponseDTO>;
   title: string;
   unit: string;
+  unitsPerPackage: number | null;
 }
 
 export interface CategoryResponseDTO {
@@ -474,6 +494,7 @@ export interface CheckoutPreviewResponseDTO {
 
 export interface ClearanceCreateRequestDTO {
   assets: Array<AssetLineRequestDTO>;
+  baseUnit?: string | null;
   category: string;
   deliveryFeeCents: number;
   deliveryMethods: Array<"SHIP" | "PICKUP">;
@@ -488,6 +509,7 @@ export interface ClearanceCreateRequestDTO {
   supplierId?: string | null;
   supplierSkuCode?: string | null;
   title: string;
+  unitsPerPackage?: number | null;
 }
 
 export interface ClearanceImportRowDTO {
@@ -505,6 +527,7 @@ export interface ClearanceImportRowDTO {
 
 export interface ClearanceLotResponseDTO {
   assets: Array<AssetLineResponseDTO>;
+  baseUnit: string;
   category: string;
   deliveryFeeCents: number;
   deliveryMethods: Array<string>;
@@ -524,10 +547,12 @@ export interface ClearanceLotResponseDTO {
   supplierSkuCode: string;
   title: string;
   unitOrLotPriceCents: number;
+  unitsPerPackage: number;
   version: number;
 }
 
 export interface ClearanceReviseRequestDTO {
+  baseUnit?: string | null;
   deliveryFeeCents: number;
   deliveryMethods: Array<"SHIP" | "PICKUP">;
   disclosure: DisclosureRequestDTO;
@@ -541,6 +566,7 @@ export interface ClearanceReviseRequestDTO {
   supplierId?: string | null;
   supplierSkuCode?: string | null;
   title: string;
+  unitsPerPackage?: number | null;
 }
 
 export interface CloseUnpaidRequestDTO {
@@ -2302,16 +2328,19 @@ export interface WechatShippingSyncResponseDTO {
 }
 
 export interface WholesaleCreateRequestDTO {
+  baseUnit?: string | null;
   category: string;
   deliveryFeeCents: number;
   deliveryMethods: Array<"SHIP" | "PICKUP">;
   description: string;
   fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP" | null;
   images: Array<string>;
+  maxSampleQty?: number | null;
   merchantId: string;
   minOrderQty: number;
   mixedGroupId: string;
   purchaseStep: number;
+  sampleUnitPriceCents?: number | null;
   skuCode: string;
   specs?: Record<string, string> | null;
   spuId: string;
@@ -2322,6 +2351,7 @@ export interface WholesaleCreateRequestDTO {
   tiers: Array<TierRequestDTO>;
   title: string;
   unit: string;
+  unitsPerPackage?: number | null;
 }
 
 export interface WholesaleImportRowDTO {
@@ -2343,6 +2373,7 @@ export interface WholesaleImportRowDTO {
 }
 
 export interface WholesaleOfferResponseDTO {
+  baseUnit: string;
   category: string;
   deliveryFeeCents: number;
   deliveryMethods: Array<string>;
@@ -2350,12 +2381,14 @@ export interface WholesaleOfferResponseDTO {
   fulfillmentMode: string;
   id: string;
   images: Array<string>;
+  maxSampleQty: number | null;
   merchantId: string;
   minOrderQty: number;
   mixedGroupId: string;
   publishedAt: string | null;
   purchaseStep: number;
   reviewReason: string;
+  sampleUnitPriceCents: number | null;
   skuCode: string;
   specs?: Record<string, string> | null;
   spuId: string;
@@ -2367,22 +2400,27 @@ export interface WholesaleOfferResponseDTO {
   tiers: Array<TierResponseDTO>;
   title: string;
   unit: string;
+  unitsPerPackage: number;
   version: number;
 }
 
 export interface WholesaleReviseRequestDTO {
+  baseUnit?: string | null;
   deliveryFeeCents: number;
   deliveryMethods: Array<"SHIP" | "PICKUP">;
   description: string;
   expectedVersion: number;
   fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP" | null;
   images: Array<string>;
+  maxSampleQty?: number | null;
   offerId: string;
+  sampleUnitPriceCents?: number | null;
   specs?: Record<string, string> | null;
   supplierCostCents?: number | null;
   supplierId?: string | null;
   supplierSkuCode?: string | null;
   title: string;
+  unitsPerPackage?: number | null;
 }
 
 export const COMMAND_NAMES = [

@@ -54,6 +54,8 @@ Page({
     notePills: APPOINT_NOTE_PILLS,
     cartCount: 0,
     mixedText: "",
+    packagingText: "",
+    sampleText: "",
     expiresText: "",
     message: "",
     visitDate: tomorrowDate(),

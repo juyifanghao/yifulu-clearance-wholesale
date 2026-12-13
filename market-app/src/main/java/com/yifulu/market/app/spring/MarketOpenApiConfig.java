@@ -470,10 +470,13 @@ public class MarketOpenApiConfig {
             case "StorefrontFreightConfigResponseDTO" -> "defaultPolicy".equals(field);
             case "ShipRequestDTO" -> Set.of("pickupLocation", "carrierCode").contains(field);
             case "ClearanceCreateRequestDTO",
-                    "ClearanceReviseRequestDTO",
-                    "WholesaleCreateRequestDTO",
+                    "ClearanceReviseRequestDTO" ->
+                Set.of("fulfillmentMode", "supplierId", "supplierSkuCode", "supplierCostCents",
+                        "baseUnit", "unitsPerPackage").contains(field);
+            case "WholesaleCreateRequestDTO",
                     "WholesaleReviseRequestDTO" ->
-                Set.of("fulfillmentMode", "supplierId", "supplierSkuCode", "supplierCostCents").contains(field);
+                Set.of("fulfillmentMode", "supplierId", "supplierSkuCode", "supplierCostCents",
+                        "baseUnit", "unitsPerPackage", "sampleUnitPriceCents", "maxSampleQty").contains(field);
             case "DispatchShipRequestDTO", "SupplierApiShipRequestDTO", "CorrectTrackingRequestDTO" ->
                 "carrierCode".equals(field);
             case "SupplierCreateRequestDTO", "SupplierUpdateRequestDTO" ->

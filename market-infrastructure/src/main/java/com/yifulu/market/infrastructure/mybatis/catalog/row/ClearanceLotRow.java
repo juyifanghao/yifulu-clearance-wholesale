@@ -32,4 +32,6 @@ public record ClearanceLotRow(
         Long supplierCostCents,
         String state,
         String reviewReason,
-        LocalDateTime publishedAt) {}
+        LocalDateTime publishedAt,
+        String baseUnit,
+        int unitsPerPackage) {}

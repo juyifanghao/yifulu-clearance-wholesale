@@ -58,6 +58,10 @@ export interface ValidatedSharedWholesaleFields {
   resolvedCostCents: number | null;
   activeMethods: DeliveryMethod[];
   parsedTiers: ParsedWholesaleTier[];
+  baseUnit: string | null;
+  unitsPerPackage: number | null;
+  sampleUnitPriceCents: number | null;
+  maxSampleQty: number | null;
 }
 
 export type ValidationResult<T> =
@@ -70,6 +74,10 @@ export interface SharedWholesaleValidationInput {
   title: string;
   spuId: string;
   unit: string;
+  baseUnit?: string;
+  unitsPerPackage?: string;
+  sampleUnitPriceYuan?: string;
+  maxSampleQty?: string;
   selectedMixedPolicy: MerchantMixedPolicy | null;
   minOrderQty: string;
   purchaseStep: string;
@@ -458,6 +466,59 @@ export function validateSharedWholesaleFields(
   }
   const parsedTiers = tiersResult.value;
 
+  const trimmedBaseUnit = (input.baseUnit ?? "").trim();
+  const rawUnitsPerPackage = (input.unitsPerPackage ?? "").trim();
+  let resolvedBaseUnit: string | null = null;
+  let resolvedUnitsPerPackage: number | null = null;
+  if (trimmedBaseUnit || rawUnitsPerPackage) {
+    const ratio = rawUnitsPerPackage ? Number(rawUnitsPerPackage) : 1;
+    if (!Number.isInteger(ratio) || ratio < 1 || ratio > 100_000) {
+      return {
+        ok: false,
+        error: "包装换算比必须为 1 ~ 100000 之间的正整数",
+      };
+    }
+    if (ratio > 1 && !trimmedBaseUnit) {
+      return {
+        ok: false,
+        error: "配置双层包装换算比时，请填写基础计量单位（如：瓶、支、袋）",
+      };
+    }
+    if (trimmedBaseUnit.length > WHOLESALE_UNIT_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `基础计量单位不能超过 ${WHOLESALE_UNIT_MAX_LENGTH} 个字符`,
+      };
+    }
+    if (ratio > 1 || trimmedBaseUnit) {
+      resolvedBaseUnit = trimmedBaseUnit || trimmedUnit;
+      resolvedUnitsPerPackage = ratio;
+    }
+  }
+
+  const rawSamplePrice = (input.sampleUnitPriceYuan ?? "").trim();
+  const rawMaxSampleQty = (input.maxSampleQty ?? "").trim();
+  let sampleUnitPriceCents: number | null = null;
+  let maxSampleQty: number | null = null;
+  if (rawSamplePrice || rawMaxSampleQty) {
+    if (!rawSamplePrice || !rawMaxSampleQty) {
+      return {
+        ok: false,
+        error: "开启拿样须同时填写拿样单价与单次最大拿样件数",
+      };
+    }
+    const parsedSampleCents = parseYuanToCents(rawSamplePrice);
+    if (parsedSampleCents === null || parsedSampleCents <= 0) {
+      return { ok: false, error: "拿样单价必须大于 0" };
+    }
+    const parsedMaxQty = Number(rawMaxSampleQty);
+    if (!Number.isInteger(parsedMaxQty) || parsedMaxQty < 1 || parsedMaxQty > 20) {
+      return { ok: false, error: "单次最大拿样件数必须为 1 ~ 20 之间的整数" };
+    }
+    sampleUnitPriceCents = parsedSampleCents;
+    maxSampleQty = parsedMaxQty;
+  }
+
   return {
     ok: true,
     value: {
@@ -467,6 +528,10 @@ export function validateSharedWholesaleFields(
       resolvedCostCents,
       activeMethods,
       parsedTiers,
+      baseUnit: resolvedBaseUnit,
+      unitsPerPackage: resolvedUnitsPerPackage,
+      sampleUnitPriceCents,
+      maxSampleQty,
     },
   };
 }
@@ -708,6 +773,10 @@ export function buildWholesaleDraftSnapshot(input: {
   spuId: string;
   skuCode: string;
   unit: string;
+  baseUnit?: string;
+  unitsPerPackage?: string;
+  sampleUnitPriceYuan?: string;
+  maxSampleQty?: string;
   minOrderQty: string;
   purchaseStep: string;
   tiers: TierDraftInput[];
@@ -734,6 +803,10 @@ export function buildWholesaleDraftSnapshot(input: {
     spuId: input.spuId,
     skuCode: input.skuCode,
     unit: input.unit,
+    baseUnit: input.baseUnit,
+    unitsPerPackage: input.unitsPerPackage,
+    sampleUnitPriceYuan: input.sampleUnitPriceYuan,
+    maxSampleQty: input.maxSampleQty,
     minOrderQty: input.minOrderQty,
     purchaseStep: input.purchaseStep,
     tiers: input.tiers,
@@ -776,6 +849,10 @@ export function buildCreatedWholesaleOfferPair(params: {
   activeMethods: DeliveryMethod[];
   effectiveSupplierSku: string;
   resolvedCostCents: number | null;
+  baseUnit?: string | null;
+  unitsPerPackage?: number | null;
+  sampleUnitPriceCents?: number | null;
+  maxSampleQty?: number | null;
 }): { product: Product; detail: MerchantWholesaleDetail } {
   const specsText = Object.entries(params.specsRecord)
     .map(([key, value]) => `${key}：${value}`)
@@ -789,6 +866,10 @@ export function buildCreatedWholesaleOfferPair(params: {
     title: params.effectiveTitle,
     category: params.category,
     unit: params.unit.trim(),
+    baseUnit: params.baseUnit ?? params.unit.trim(),
+    unitsPerPackage: params.unitsPerPackage ?? 1,
+    sampleUnitPriceCents: params.sampleUnitPriceCents ?? null,
+    maxSampleQty: params.maxSampleQty ?? null,
     minOrderQty: params.moq,
     purchaseStep: params.step,
     tiers: params.rowTiers.map((tier) => ({

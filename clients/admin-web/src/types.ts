@@ -79,6 +79,10 @@ export interface Product {
   skuCode?: string;
   specs?: string;
   unit?: string;
+  baseUnit?: string;
+  unitsPerPackage?: number;
+  sampleUnitPriceCents?: number | null;
+  maxSampleQty?: number | null;
   tiers?: PriceTier[];
   quoteStatus?: "NORMAL" | "PENDING" | "ABNORMAL";
   stockSource?: "SELF" | "DROPSHIP";

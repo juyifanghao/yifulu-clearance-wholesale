@@ -146,13 +146,21 @@ export function isCatalogHeroCollapsed(params: {
   sellerFilter: StorefrontSellerFilter;
   appliedKeyword: string;
   pickupOnly: boolean;
+  singleUnitOnly?: boolean;
+  sampleOnly?: boolean;
+  mixedBatchOnly?: boolean;
+  inspectionOnly?: boolean;
 }): boolean {
   return (
     params.scene !== "ALL" ||
     params.selectedCategory !== "ALL" ||
     params.sellerFilter !== "ALL" ||
     Boolean(params.appliedKeyword) ||
-    params.pickupOnly
+    params.pickupOnly ||
+    Boolean(params.singleUnitOnly) ||
+    Boolean(params.sampleOnly) ||
+    Boolean(params.mixedBatchOnly) ||
+    Boolean(params.inspectionOnly)
   );
 }
 
@@ -165,6 +173,10 @@ export function buildCatalogSummary({
   sellerFilter,
   appliedKeyword,
   pickupOnly,
+  singleUnitOnly = false,
+  sampleOnly = false,
+  mixedBatchOnly = false,
+  inspectionOnly = false,
 }: {
   allItems: CatalogItem[];
   categories: CategoryOption[];
@@ -174,6 +186,10 @@ export function buildCatalogSummary({
   sellerFilter: StorefrontSellerFilter;
   appliedKeyword: string;
   pickupOnly: boolean;
+  singleUnitOnly?: boolean;
+  sampleOnly?: boolean;
+  mixedBatchOnly?: boolean;
+  inspectionOnly?: boolean;
 }): CatalogSummary {
   const totalCount = allItems.length;
   let wholesaleCount = 0;
@@ -199,6 +215,10 @@ export function buildCatalogSummary({
     sellerFilter,
     appliedKeyword,
     pickupOnly,
+    singleUnitOnly,
+    sampleOnly,
+    mixedBatchOnly,
+    inspectionOnly,
   });
   const heroCollapsed = hasAnyFilter;
 
@@ -207,6 +227,10 @@ export function buildCatalogSummary({
     sellerFilter,
     appliedKeyword,
     pickupOnly,
+    singleUnitOnly,
+    sampleOnly,
+    mixedBatchOnly,
+    inspectionOnly,
   });
 
   const availableFirst = [

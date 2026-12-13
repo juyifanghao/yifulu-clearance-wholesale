@@ -27,6 +27,10 @@ export function CatalogFilterBar({
   sellerFilter,
   appliedKeyword,
   pickupOnly,
+  singleUnitOnly = false,
+  sampleOnly = false,
+  mixedBatchOnly = false,
+  inspectionOnly = false,
   sortBy,
   filteredCount,
   hasAnyFilter,
@@ -35,6 +39,10 @@ export function CatalogFilterBar({
   onSellerFilterChange,
   onClearKeyword,
   onTogglePickupOnly,
+  onToggleSingleUnitOnly,
+  onToggleSampleOnly,
+  onToggleMixedBatchOnly,
+  onToggleInspectionOnly,
   onSortChange,
   onResetFilters,
 }: {
@@ -47,6 +55,10 @@ export function CatalogFilterBar({
   sellerFilter: StorefrontSellerFilter;
   appliedKeyword: string;
   pickupOnly: boolean;
+  singleUnitOnly?: boolean;
+  sampleOnly?: boolean;
+  mixedBatchOnly?: boolean;
+  inspectionOnly?: boolean;
   sortBy: StorefrontSort;
   filteredCount: number;
   hasAnyFilter: boolean;
@@ -55,6 +67,10 @@ export function CatalogFilterBar({
   onSellerFilterChange: (next: StorefrontSellerFilter) => void;
   onClearKeyword: () => void;
   onTogglePickupOnly: (val: boolean) => void;
+  onToggleSingleUnitOnly?: (val: boolean) => void;
+  onToggleSampleOnly?: (val: boolean) => void;
+  onToggleMixedBatchOnly?: (val: boolean) => void;
+  onToggleInspectionOnly?: (val: boolean) => void;
   onSortChange: (sort: StorefrontSort) => void;
   onResetFilters: () => void;
 }) {
@@ -153,8 +169,73 @@ export function CatalogFilterBar({
             )}
           </div>
 
-          {/* 右侧轻量控制区：支持到店自提 + 轻量排序 */}
-          <div className="flex shrink-0 items-center gap-3 text-dense">
+          {/* 右侧轻量控制区：商品能力快捷胶囊 + 支持到店自提 + 轻量排序 */}
+          <div className="flex flex-wrap shrink-0 items-center gap-2 text-dense">
+            <div
+              role="group"
+              aria-label="商品能力快捷筛选"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <button
+                type="button"
+                aria-pressed={singleUnitOnly}
+                data-testid="filter-pill-single-unit"
+                className={`rounded-full border px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                  singleUnitOnly
+                    ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                    : "border-line bg-canvas-subtle text-ink-secondary hover:border-brand-storefront-border hover:text-brand-storefront"
+                }`}
+                onClick={() => onToggleSingleUnitOnly?.(!singleUnitOnly)}
+              >
+                一件起购
+              </button>
+              {capabilities.wholesaleEnabled && (
+                <button
+                  type="button"
+                  aria-pressed={sampleOnly}
+                  data-testid="filter-pill-sample"
+                  className={`rounded-full border px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                    sampleOnly
+                      ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                      : "border-line bg-canvas-subtle text-ink-secondary hover:border-brand-storefront-border hover:text-brand-storefront"
+                  }`}
+                  onClick={() => onToggleSampleOnly?.(!sampleOnly)}
+                >
+                  支持拿样
+                </button>
+              )}
+              {capabilities.wholesaleEnabled && (
+                <button
+                  type="button"
+                  aria-pressed={mixedBatchOnly}
+                  data-testid="filter-pill-mixed"
+                  className={`rounded-full border px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                    mixedBatchOnly
+                      ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                      : "border-line bg-canvas-subtle text-ink-secondary hover:border-brand-storefront-border hover:text-brand-storefront"
+                  }`}
+                  onClick={() => onToggleMixedBatchOnly?.(!mixedBatchOnly)}
+                >
+                  可混批
+                </button>
+              )}
+              {capabilities.clearanceEnabled && (
+                <button
+                  type="button"
+                  aria-pressed={inspectionOnly}
+                  data-testid="filter-pill-inspection"
+                  className={`rounded-full border px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                    inspectionOnly
+                      ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                      : "border-line bg-canvas-subtle text-ink-secondary hover:border-brand-storefront-border hover:text-brand-storefront"
+                  }`}
+                  onClick={() => onToggleInspectionOnly?.(!inspectionOnly)}
+                >
+                  可看货
+                </button>
+              )}
+            </div>
+
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-dense font-medium text-ink-secondary select-none hover:text-brand-storefront">
               <StorefrontCheckbox
                 checked={pickupOnly}
@@ -234,6 +315,46 @@ export function CatalogFilterBar({
                   onClick={() => onTogglePickupOnly(false)}
                 >
                   支持到店自提
+                  <X size={11} />
+                </button>
+              )}
+              {singleUnitOnly && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onToggleSingleUnitOnly?.(false)}
+                >
+                  一件起购
+                  <X size={11} />
+                </button>
+              )}
+              {sampleOnly && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onToggleSampleOnly?.(false)}
+                >
+                  支持拿样
+                  <X size={11} />
+                </button>
+              )}
+              {mixedBatchOnly && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onToggleMixedBatchOnly?.(false)}
+                >
+                  可混批
+                  <X size={11} />
+                </button>
+              )}
+              {inspectionOnly && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
+                  onClick={() => onToggleInspectionOnly?.(false)}
+                >
+                  可看货
                   <X size={11} />
                 </button>
               )}

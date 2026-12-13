@@ -86,8 +86,25 @@ export function ProductCardGrid({
         const lowerTier = lowerWholesaleTierOf(item);
         const moqWaivable = isWholesaleMoqWaivable(item);
         const hasMixedSupport = Boolean(
-          isWholesale && (item.mixedPolicy?.enabled || moqWaivable),
+          item.supportsMixedBatch ??
+            (isWholesale && (item.mixedPolicy?.enabled || moqWaivable)),
         );
+        const hasSampleSupport = Boolean(
+          isWholesale &&
+            (item.supportsSampleBuy ??
+              ((item.sampleUnitPriceCents ?? 0) > 0 &&
+                (item.maxSampleQty ?? 0) > 0)) &&
+            (item.sampleUnitPriceCents ?? 0) > 0,
+        );
+        const hasMultiUnitPackaging =
+          (item.unitsPerPackage ?? 1) > 1 &&
+          Boolean(item.packagingSpecText || item.referenceBaseUnitPriceText);
+        const packagingHint = [
+          item.packagingSpecText,
+          item.referenceBaseUnitPriceText,
+        ]
+          .filter(Boolean)
+          .join(" · ");
         const unit = itemUnitLabel(item);
         const moq = Math.max(1, item.minOrderQty ?? 1);
         const hasPickup = supportsPickup(item);
@@ -199,9 +216,27 @@ export function ProductCardGrid({
                   )}
                 </div>
 
+                {hasMultiUnitPackaging && packagingHint && (
+                  <p
+                    title={packagingHint}
+                    data-testid="product-card-packaging"
+                    className="truncate rounded bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary"
+                  >
+                    {packagingHint}
+                  </p>
+                )}
+
                 {/* 标题/价格下方克制轻属性行 */}
                 <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight text-ink-muted">
                   <span className="truncate">{subHighlight}</span>
+                  {hasSampleSupport && (
+                    <span
+                      data-testid="product-card-sample-badge"
+                      className="rounded bg-[#ecfdf5] px-1 py-0.5 text-[10px] font-medium text-[#047857]"
+                    >
+                      {`支持拿样 ¥${formatStorefrontYuan(item.sampleUnitPriceCents)}`}
+                    </span>
+                  )}
                   {lowerTier && (
                     <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
                       {`满${lowerTier.threshold}${unit} ¥${formatStorefrontYuan(lowerTier.unitPriceCents)}`}

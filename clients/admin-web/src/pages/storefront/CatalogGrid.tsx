@@ -38,6 +38,10 @@ export function CatalogGrid({
   sellerFilter,
   appliedKeyword,
   pickupOnly,
+  singleUnitOnly = false,
+  sampleOnly = false,
+  mixedBatchOnly = false,
+  inspectionOnly = false,
   sortBy,
   buyerStats,
   buyerStatsError = "",
@@ -49,6 +53,10 @@ export function CatalogGrid({
   onSellerFilterChange,
   onClearKeyword,
   onTogglePickupOnly,
+  onToggleSingleUnitOnly,
+  onToggleSampleOnly,
+  onToggleMixedBatchOnly,
+  onToggleInspectionOnly,
   onSortChange,
   onResetFilters,
   onSelectProduct,
@@ -75,6 +83,10 @@ export function CatalogGrid({
   sellerFilter: StorefrontSellerFilter;
   appliedKeyword: string;
   pickupOnly: boolean;
+  singleUnitOnly?: boolean;
+  sampleOnly?: boolean;
+  mixedBatchOnly?: boolean;
+  inspectionOnly?: boolean;
   sortBy: StorefrontSort;
   buyerStats: BuyerLiveStats;
   buyerStatsError?: string;
@@ -86,6 +98,10 @@ export function CatalogGrid({
   onSellerFilterChange: (next: StorefrontSellerFilter) => void;
   onClearKeyword: () => void;
   onTogglePickupOnly: (val: boolean) => void;
+  onToggleSingleUnitOnly?: (val: boolean) => void;
+  onToggleSampleOnly?: (val: boolean) => void;
+  onToggleMixedBatchOnly?: (val: boolean) => void;
+  onToggleInspectionOnly?: (val: boolean) => void;
   onSortChange: (sort: StorefrontSort) => void;
   onResetFilters: () => void;
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
@@ -115,16 +131,24 @@ export function CatalogGrid({
         sellerFilter,
         appliedKeyword,
         pickupOnly,
+        singleUnitOnly,
+        sampleOnly,
+        mixedBatchOnly,
+        inspectionOnly,
       }),
     [
       allItems,
       appliedKeyword,
       capabilities,
       categories,
+      inspectionOnly,
+      mixedBatchOnly,
       pickupOnly,
+      sampleOnly,
       scene,
       selectedCategory,
       sellerFilter,
+      singleUnitOnly,
     ],
   );
 
@@ -179,6 +203,10 @@ export function CatalogGrid({
         sellerFilter={sellerFilter}
         appliedKeyword={appliedKeyword}
         pickupOnly={pickupOnly}
+        singleUnitOnly={singleUnitOnly}
+        sampleOnly={sampleOnly}
+        mixedBatchOnly={mixedBatchOnly}
+        inspectionOnly={inspectionOnly}
         sortBy={sortBy}
         filteredCount={filteredItems.length}
         hasAnyFilter={summary.hasAnyFilter}
@@ -187,6 +215,10 @@ export function CatalogGrid({
         onSellerFilterChange={onSellerFilterChange}
         onClearKeyword={onClearKeyword}
         onTogglePickupOnly={onTogglePickupOnly}
+        onToggleSingleUnitOnly={onToggleSingleUnitOnly}
+        onToggleSampleOnly={onToggleSampleOnly}
+        onToggleMixedBatchOnly={onToggleMixedBatchOnly}
+        onToggleInspectionOnly={onToggleInspectionOnly}
         onSortChange={onSortChange}
         onResetFilters={onResetFilters}
       />

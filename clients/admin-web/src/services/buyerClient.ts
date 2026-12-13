@@ -47,6 +47,10 @@ export interface CatalogQueryParams {
   saleMode?: string;
   sortBy?: string;
   inStockOnly?: boolean;
+  singleUnitOnly?: boolean;
+  sampleOnly?: boolean;
+  mixedBatchOnly?: boolean;
+  inspectionOnly?: boolean;
   cursor?: string;
   maxPages?: number;
   signal?: AbortSignal;
@@ -184,6 +188,10 @@ export const buyerClient = {
     if (params.sortBy && params.sortBy !== "DEFAULT")
       qs.set("sortBy", params.sortBy);
     if (params.inStockOnly) qs.set("inStockOnly", "true");
+    if (params.singleUnitOnly) qs.set("singleUnitOnly", "true");
+    if (params.sampleOnly) qs.set("sampleOnly", "true");
+    if (params.mixedBatchOnly) qs.set("mixedBatchOnly", "true");
+    if (params.inspectionOnly) qs.set("inspectionOnly", "true");
     if (params.cursor) qs.set("cursor", params.cursor);
     const queryStr = qs.toString();
     const raw = await buyerRequest<unknown>(

@@ -59,11 +59,13 @@
           <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneText}}</text>
           <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
           <text wx:if="{{item.negotiable}}" class="tag tag-red">可议价</text>
+          <text wx:if="{{sampleText}}" class="tag tag-orange">{{sampleText}}</text>
           <text wx:if="{{mixedText}}" class="tag tag-orange">{{mixedText}}</text>
         </view>
         <button class="btn btn-sm btn-ghost detail-share-btn" open-type="share">分享</button>
       </view>
       <view class="card-title" style="font-size:32rpx;margin-top:8rpx;line-height:1.4">{{item.title}}</view>
+      <view wx:if="{{packagingText}}" class="muted" style="margin-top:8rpx;font-size:24rpx">包装规格：{{packagingText}}（按{{item.unitText}}结算）</view>
 
       <view wx:if="{{nextTier}}" class="tier-unlock-bar" bindtap="applyNextTier">
         <text class="tier-unlock-text">再加 {{tierDiff}}{{unitText}}，单价立降至 ¥{{nextTierPrice}}</text>
@@ -75,6 +77,14 @@
     </view>
 
     <view class="card">
+      <view wx:if="{{packagingText}}" class="kv">
+        <text class="k">包装规格</text>
+        <text class="v">{{packagingText}}（按{{item.unitText}}结算）</text>
+      </view>
+      <view wx:if="{{sampleText}}" class="kv">
+        <text class="k">拿样政策</text>
+        <text class="v">{{sampleText}}</text>
+      </view>
       <view wx:if="{{item.scene === 'WHOLESALE'}}" class="kv" bindtap="openSheet">
         <text class="k">已选规格</text>
         <view class="v row-between">

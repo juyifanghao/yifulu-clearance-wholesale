@@ -118,6 +118,9 @@ public final class CatalogQuerySqlProvider {
         if (params.get("saleMode") != null) {
             sql.append(" AND cl.sale_mode = #{saleMode}");
         }
+        if (Boolean.TRUE.equals(params.get("singleUnitOnly"))) {
+            sql.append(" AND cl.sale_mode = 'PIECE'");
+        }
         if (params.get("keywordLike") != null) {
             sql.append(" AND cl.title LIKE #{keywordLike} ESCAPE '!'");
         }
@@ -132,6 +135,15 @@ public final class CatalogQuerySqlProvider {
         }
         if (params.get("spuId") != null) {
             sql.append(" AND wo.spu_id = #{spuId}");
+        }
+        if (Boolean.TRUE.equals(params.get("singleUnitOnly"))) {
+            sql.append(" AND wo.min_order_qty = 1");
+        }
+        if (Boolean.TRUE.equals(params.get("sampleOnly"))) {
+            sql.append(" AND wo.max_sample_qty > 0 AND wo.sample_unit_price_cents IS NOT NULL");
+        }
+        if (Boolean.TRUE.equals(params.get("mixedBatchOnly"))) {
+            sql.append(" AND wo.mixed_group_id IS NOT NULL");
         }
         if (params.get("keywordLike") != null) {
             sql.append(" AND (wo.title LIKE #{keywordLike} ESCAPE '!'")

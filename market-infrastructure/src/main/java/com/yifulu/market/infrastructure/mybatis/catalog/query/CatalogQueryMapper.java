@@ -19,6 +19,7 @@ public interface CatalogQueryMapper {
             @Param("saleMode") String saleMode,
             @Param("keywordLike") String keywordLike,
             @Param("inStockOnly") boolean inStockOnly,
+            @Param("singleUnitOnly") boolean singleUnitOnly,
             @Param("afterId") String afterId,
             @Param("limit") int limit);
 
@@ -30,6 +31,9 @@ public interface CatalogQueryMapper {
             @Param("spuId") String spuId,
             @Param("keywordLike") String keywordLike,
             @Param("inStockOnly") boolean inStockOnly,
+            @Param("singleUnitOnly") boolean singleUnitOnly,
+            @Param("sampleOnly") boolean sampleOnly,
+            @Param("mixedBatchOnly") boolean mixedBatchOnly,
             @Param("afterId") String afterId,
             @Param("limit") int limit);
 
@@ -42,6 +46,7 @@ public interface CatalogQueryMapper {
             @Param("saleMode") String saleMode,
             @Param("keywordLike") String keywordLike,
             @Param("inStockOnly") boolean inStockOnly,
+            @Param("singleUnitOnly") boolean singleUnitOnly,
             @Param("ascending") boolean ascending,
             @Param("hasCursor") boolean hasCursor,
             @Param("cursorPrice") long cursorPrice,
@@ -56,6 +61,9 @@ public interface CatalogQueryMapper {
             @Param("spuId") String spuId,
             @Param("keywordLike") String keywordLike,
             @Param("inStockOnly") boolean inStockOnly,
+            @Param("singleUnitOnly") boolean singleUnitOnly,
+            @Param("sampleOnly") boolean sampleOnly,
+            @Param("mixedBatchOnly") boolean mixedBatchOnly,
             @Param("ascending") boolean ascending,
             @Param("hasCursor") boolean hasCursor,
             @Param("cursorPrice") long cursorPrice,

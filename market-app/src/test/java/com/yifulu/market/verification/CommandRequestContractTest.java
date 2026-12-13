@@ -245,9 +245,11 @@ class CommandRequestContractTest {
                 var reply = http.post(sample.route(), actor, sample.key(), sample.wire(), 200);
                 var expectedData = new LinkedHashMap<>(sample.data());
                 var actualData = new LinkedHashMap<>((Map<String, Object>) reply.get("data"));
-                // Folded Listing fields and Slice-2C Merchant readiness/taxPolicy fields are additive response fields.
-                for (String addedField : List.of("state", "reviewReason", "publishedAt", "stockId",
-                        "taxPolicy", "readinessState", "readinessMissingItems")) {
+                // Folded Listing + Slice-2C Merchant readiness/taxPolicy + Slice-2D Packaging/Sample fields are additive response fields.
+                for (String addedField : List.of(
+                        "state", "reviewReason", "publishedAt", "stockId",
+                        "taxPolicy", "readinessState", "readinessMissingItems",
+                        "baseUnit", "unitsPerPackage", "sampleUnitPriceCents", "maxSampleQty")) {
                     if (!expectedData.containsKey(addedField)) {
                         actualData.remove(addedField);
                     }

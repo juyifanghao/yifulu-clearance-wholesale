@@ -309,6 +309,10 @@ export function StorefrontMainView({
             sellerFilter={filters.sellerFilter}
             appliedKeyword={filters.appliedKeyword}
             pickupOnly={filters.pickupOnly}
+            singleUnitOnly={filters.singleUnitOnly}
+            sampleOnly={filters.sampleOnly}
+            mixedBatchOnly={filters.mixedBatchOnly}
+            inspectionOnly={filters.inspectionOnly}
             sortBy={filters.sortBy}
             buyerStats={buyerStats}
             buyerStatsError={buyerStatsError}
@@ -327,6 +331,27 @@ export function StorefrontMainView({
             onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
             onTogglePickupOnly={(val) =>
               dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val })
+            }
+            onToggleSingleUnitOnly={(val) =>
+              dispatchFilter({
+                type: "SET_SINGLE_UNIT_ONLY",
+                singleUnitOnly: val,
+              })
+            }
+            onToggleSampleOnly={(val) =>
+              dispatchFilter({ type: "SET_SAMPLE_ONLY", sampleOnly: val })
+            }
+            onToggleMixedBatchOnly={(val) =>
+              dispatchFilter({
+                type: "SET_MIXED_BATCH_ONLY",
+                mixedBatchOnly: val,
+              })
+            }
+            onToggleInspectionOnly={(val) =>
+              dispatchFilter({
+                type: "SET_INSPECTION_ONLY",
+                inspectionOnly: val,
+              })
             }
             onSortChange={(next) =>
               dispatchFilter({ type: "SET_SORT", sortBy: next })

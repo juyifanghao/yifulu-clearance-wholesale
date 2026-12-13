@@ -2,5 +2,6 @@
   "V1__baseline.sql": "486b3528d090d3afaf74c36ff1a3556025becc0c73df6ecb43c0578e3d01afd5",
   "V2__aftersales_partial_compensation.sql": "484d33df0f728cbd2018fe2f32a27e48afa0bd82fcb2e346859158d82d9e01be",
   "V3__freight_policy_and_order_lock.sql": "1598ce81a15f0218583cf0b446ce64b6c8024e8bcc23f3ab328b744149e1c35b",
-  "V4__merchant_tax_and_invoice_routing.sql": "999657ff9a54caf017d0ddc21f52229aaacecbc2b3e4016d53345d2cb27acd2d"
+  "V4__merchant_tax_and_invoice_routing.sql": "999657ff9a54caf017d0ddc21f52229aaacecbc2b3e4016d53345d2cb27acd2d",
+  "V5__packaging_and_sample_filters.sql": "eee909883dd9cde4dae9fb8369c6de3e59ed72dffa6a9bfd393cffb9e5aec71c"
 }

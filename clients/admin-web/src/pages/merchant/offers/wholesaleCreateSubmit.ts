@@ -66,6 +66,10 @@ export function buildWholesaleCreateCommandPayload(
     supplierId: isDropship ? input.supplierId.trim() : "",
     supplierSkuCode: isDropship ? input.supplierSkuCode.trim() : "",
     supplierCostCents: isDropship ? resolvedCostCents : null,
+    baseUnit: input.shared.baseUnit,
+    unitsPerPackage: input.shared.unitsPerPackage,
+    sampleUnitPriceCents: input.shared.sampleUnitPriceCents,
+    maxSampleQty: input.shared.maxSampleQty,
   };
 }
 
@@ -278,6 +282,10 @@ export async function submitSingleWholesaleOffer(
       activeMethods: shared.activeMethods,
       effectiveSupplierSku: form.supplierSkuCode.trim(),
       resolvedCostCents: shared.resolvedCostCents,
+      baseUnit: shared.baseUnit,
+      unitsPerPackage: shared.unitsPerPackage,
+      sampleUnitPriceCents: shared.sampleUnitPriceCents,
+      maxSampleQty: shared.maxSampleQty,
     });
     params.onItemCreated(pair.product, pair.detail);
     await params.onCompleted(1, false);
@@ -402,6 +410,10 @@ export async function submitBatchWholesaleOffers(
           activeMethods: shared.activeMethods,
           effectiveSupplierSku: plan.effectiveSupplierSku,
           resolvedCostCents: plan.effectiveSupplierCostCents,
+          baseUnit: shared.baseUnit,
+          unitsPerPackage: shared.unitsPerPackage,
+          sampleUnitPriceCents: shared.sampleUnitPriceCents,
+          maxSampleQty: shared.maxSampleQty,
         });
         params.onItemCreated(pair.product, pair.detail);
         newlySucceeded += 1;

@@ -72,6 +72,10 @@ public interface CatalogReadRepository extends ReadRepository {
             PriceCursor afterPriceCursor,
             CatalogSort sortBy,
             boolean inStockOnly,
+            boolean singleUnitOnly,
+            boolean sampleOnly,
+            boolean mixedBatchOnly,
+            boolean inspectionOnly,
             int limit) {
         public CatalogQuery {
             if (limit < 1 || limit > 200) {
@@ -90,9 +94,56 @@ public interface CatalogReadRepository extends ReadRepository {
                 String keyword,
                 Instant activeAt,
                 String afterId,
+                PriceCursor afterPriceCursor,
+                CatalogSort sortBy,
+                boolean inStockOnly,
                 int limit) {
-            this(scene, category, merchantId, spuId, saleMode, keyword, activeAt, afterId, null,
-                    CatalogSort.DEFAULT, false, limit);
+            this(
+                    scene,
+                    category,
+                    merchantId,
+                    spuId,
+                    saleMode,
+                    keyword,
+                    activeAt,
+                    afterId,
+                    afterPriceCursor,
+                    sortBy,
+                    inStockOnly,
+                    false,
+                    false,
+                    false,
+                    false,
+                    limit);
+        }
+
+        public CatalogQuery(
+                String scene,
+                String category,
+                String merchantId,
+                String spuId,
+                String saleMode,
+                String keyword,
+                Instant activeAt,
+                String afterId,
+                int limit) {
+            this(
+                    scene,
+                    category,
+                    merchantId,
+                    spuId,
+                    saleMode,
+                    keyword,
+                    activeAt,
+                    afterId,
+                    null,
+                    CatalogSort.DEFAULT,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    limit);
         }
     }
 

@@ -19,6 +19,10 @@ Page({
     q: "",
     sortBy: "DEFAULT",
     onlyInStock: false,
+    singleUnitOnly: false,
+    sampleOnly: false,
+    mixedBatchOnly: false,
+    inspectionOnly: false,
     searchFocused: false,
     searchHistory: [],
     cursor: "",
@@ -71,6 +75,9 @@ Page({
         if (!clearanceEnabled && this.data.scene === "CLEARANCE") {
           patch.scene = "";
         }
+        if (!clearanceEnabled && this.data.inspectionOnly) {
+          patch.inspectionOnly = false;
+        }
         this.setData(patch);
       }
       if (!this.data.categories.length) {
@@ -87,6 +94,11 @@ Page({
         category: this.data.category,
         sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
         inStockOnly: this.data.onlyInStock ? true : "",
+        singleUnitOnly: this.data.singleUnitOnly ? true : "",
+        sampleOnly: this.data.sampleOnly ? true : "",
+        mixedBatchOnly: this.data.mixedBatchOnly ? true : "",
+        inspectionOnly:
+          this.data.clearanceEnabled && this.data.inspectionOnly ? true : "",
         cursor,
       });
     });

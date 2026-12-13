@@ -178,7 +178,7 @@ class ChildTableDiffUpdateUnitTest {
             case "selectAssetsByLotId" -> List.copyOf(assetsBySeq.values());
             case "updateLotOptimistic" -> {
                 ClearanceLotRow cur = headers.get((String) args[0]);
-                long expected = (Long) args[27];
+                long expected = (Long) args[29];
                 if (cur == null || cur.version() != expected) {
                     yield 0;
                 }
@@ -635,7 +635,7 @@ class ChildTableDiffUpdateUnitTest {
     }
 
     private static ClearanceLotRow buildLotRow(Object[] args, boolean isUpdate) {
-        long version = isUpdate ? ((Long) args[27]) + 1 : (Long) args[1];
+        long version = isUpdate ? ((Long) args[29]) + 1 : (Long) args[1];
         String merchantId = isUpdate ? "m_1" : (String) args[2];
         int shift = isUpdate ? 0 : 2;
         return new ClearanceLotRow(
@@ -667,7 +667,9 @@ class ChildTableDiffUpdateUnitTest {
                 (Long) args[23 + shift],
                 (String) args[24 + shift],
                 (String) args[25 + shift],
-                (LocalDateTime) args[26 + shift]);
+                (LocalDateTime) args[26 + shift],
+                (String) args[27 + shift],
+                (Integer) args[28 + shift]);
     }
 
     private static FieldCryptoSupport newCryptoSupport() {

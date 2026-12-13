@@ -193,7 +193,8 @@ public interface RelationalBatchMapper {
                    disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                    supplier_id, supplier_sku_code, supplier_cost_cents,
-                   state, review_reason, published_at
+                   state, review_reason, published_at,
+                   base_unit, units_per_package
             FROM clearance_lot
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -225,7 +226,8 @@ public interface RelationalBatchMapper {
                    mixed_group_id, supports_ship, supports_pickup,
                    delivery_fee_cents, description, fulfillment_mode, supplier_id,
                    supplier_sku_code, supplier_cost_cents,
-                   state, review_reason, published_at
+                   state, review_reason, published_at,
+                   base_unit, units_per_package, sample_unit_price_cents, max_sample_qty
             FROM wholesale_offer
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">

@@ -4,10 +4,10 @@
 const ui = require("./ui");
 
 /**
- * Fetch a cursor page with server-side sort/stock parameters and decorate combined rows.
- * @param {{data: {names: Record<string, string>, rawItems: ReturnType<typeof ui.decorateListing>[], sortBy?: string, onlyInStock?: boolean},
+ * Fetch a cursor page with server-side sort/stock/capability parameters and decorate combined rows.
+ * @param {{data: {names: Record<string, string>, rawItems: ReturnType<typeof ui.decorateListing>[], sortBy?: string, onlyInStock?: boolean, singleUnitOnly?: boolean, sampleOnly?: boolean, mixedBatchOnly?: boolean, inspectionOnly?: boolean},
  *   applyView(rows: ReturnType<typeof ui.decorateListing>[], patch: object): void}} page Mini-program page with an applyView handler.
- * @param {{cursor?: string, sortBy?: string, inStockOnly?: boolean | string, [key: string]: unknown}} params Catalog query, including the requested cursor.
+ * @param {{cursor?: string, sortBy?: string, inStockOnly?: boolean | string, singleUnitOnly?: boolean | string, sampleOnly?: boolean | string, mixedBatchOnly?: boolean | string, inspectionOnly?: boolean | string, [key: string]: unknown}} params Catalog query, including the requested cursor.
  * @param {object} [extraPatch] Page-specific state to publish with the results.
  */
 async function loadCatalogPage(page, params, extraPatch) {
@@ -20,6 +20,14 @@ async function loadCatalogPage(page, params, extraPatch) {
     queryParams.inStockOnly !== undefined
       ? queryParams.inStockOnly === true || queryParams.inStockOnly === "true"
       : Boolean(page && page.data && page.data.onlyInStock);
+  const resolveBoolParam = (paramKey, dataKey) =>
+    queryParams[paramKey] !== undefined
+      ? queryParams[paramKey] === true || queryParams[paramKey] === "true"
+      : Boolean(page && page.data && page.data[dataKey]);
+  const activeSingleUnit = resolveBoolParam("singleUnitOnly", "singleUnitOnly");
+  const activeSample = resolveBoolParam("sampleOnly", "sampleOnly");
+  const activeMixedBatch = resolveBoolParam("mixedBatchOnly", "mixedBatchOnly");
+  const activeInspection = resolveBoolParam("inspectionOnly", "inspectionOnly");
   if (activeSort && activeSort !== "DEFAULT") {
     queryParams.sortBy = activeSort;
   } else {
@@ -29,6 +37,26 @@ async function loadCatalogPage(page, params, extraPatch) {
     queryParams.inStockOnly = true;
   } else {
     delete queryParams.inStockOnly;
+  }
+  if (activeSingleUnit) {
+    queryParams.singleUnitOnly = true;
+  } else {
+    delete queryParams.singleUnitOnly;
+  }
+  if (activeSample) {
+    queryParams.sampleOnly = true;
+  } else {
+    delete queryParams.sampleOnly;
+  }
+  if (activeMixedBatch) {
+    queryParams.mixedBatchOnly = true;
+  } else {
+    delete queryParams.mixedBatchOnly;
+  }
+  if (activeInspection) {
+    queryParams.inspectionOnly = true;
+  } else {
+    delete queryParams.inspectionOnly;
   }
   /** @type {{items: import("./catalog").CatalogListing[], nextCursor?: string}} */
   const result = await ui.api.request("/api/catalog?" + ui.query(queryParams));
@@ -59,6 +87,10 @@ function createCatalogListHandlers(refreshMethod = "search") {
       const items = ui.filterAndSortListings(rawList, {
         sortBy: this.data.sortBy,
         onlyInStock: this.data.onlyInStock,
+        singleUnitOnly: this.data.singleUnitOnly,
+        sampleOnly: this.data.sampleOnly,
+        mixedBatchOnly: this.data.mixedBatchOnly,
+        inspectionOnly: this.data.inspectionOnly,
       });
       this.setData(Object.assign({ rawItems: rawList, items }, extra || {}));
     },
@@ -87,6 +119,46 @@ function createCatalogListHandlers(refreshMethod = "search") {
       const next = !this.data.onlyInStock;
       this.setData({
         onlyInStock: next,
+        rawItems: [],
+        items: [],
+        cursor: "",
+      });
+      return this.load("");
+    },
+    toggleSingleUnit() {
+      const next = !this.data.singleUnitOnly;
+      this.setData({
+        singleUnitOnly: next,
+        rawItems: [],
+        items: [],
+        cursor: "",
+      });
+      return this.load("");
+    },
+    toggleSampleOnly() {
+      const next = !this.data.sampleOnly;
+      this.setData({
+        sampleOnly: next,
+        rawItems: [],
+        items: [],
+        cursor: "",
+      });
+      return this.load("");
+    },
+    toggleMixedBatchOnly() {
+      const next = !this.data.mixedBatchOnly;
+      this.setData({
+        mixedBatchOnly: next,
+        rawItems: [],
+        items: [],
+        cursor: "",
+      });
+      return this.load("");
+    },
+    toggleInspectionOnly() {
+      const next = !this.data.inspectionOnly;
+      this.setData({
+        inspectionOnly: next,
         rawItems: [],
         items: [],
         cursor: "",

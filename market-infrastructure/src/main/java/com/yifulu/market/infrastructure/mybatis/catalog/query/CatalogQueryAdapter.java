@@ -55,9 +55,12 @@ public final class CatalogQueryAdapter {
         }
         String scene = catalogQuery.scene();
         boolean wantClearance = (scene == null || MarketScene.CLEARANCE.name().equals(scene))
-                && catalogQuery.spuId() == null;
+                && catalogQuery.spuId() == null
+                && !catalogQuery.sampleOnly()
+                && !catalogQuery.mixedBatchOnly();
         boolean wantWholesale = (scene == null || MarketScene.WHOLESALE.name().equals(scene))
-                && catalogQuery.saleMode() == null;
+                && catalogQuery.saleMode() == null
+                && !catalogQuery.inspectionOnly();
         if (!wantClearance && !wantWholesale) {
             return List.of();
         }
@@ -65,6 +68,9 @@ public final class CatalogQueryAdapter {
         String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
         String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
         boolean inStockOnly = catalogQuery.inStockOnly();
+        boolean singleUnitOnly = catalogQuery.singleUnitOnly();
+        boolean sampleOnly = catalogQuery.sampleOnly();
+        boolean mixedBatchOnly = catalogQuery.mixedBatchOnly();
         int limit = catalogQuery.limit();
         List<String> clearanceIds = wantClearance
                 ? mapper.searchClearanceCatalogIds(
@@ -74,6 +80,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.saleMode(),
                         keywordLike,
                         inStockOnly,
+                        singleUnitOnly,
                         afterId,
                         limit)
                 : List.of();
@@ -84,6 +91,9 @@ public final class CatalogQueryAdapter {
                         catalogQuery.spuId(),
                         keywordLike,
                         inStockOnly,
+                        singleUnitOnly,
+                        sampleOnly,
+                        mixedBatchOnly,
                         afterId,
                         limit)
                 : List.of();
@@ -109,15 +119,21 @@ public final class CatalogQueryAdapter {
         }
         String scene = catalogQuery.scene();
         boolean wantClearance = (scene == null || MarketScene.CLEARANCE.name().equals(scene))
-                && catalogQuery.spuId() == null;
+                && catalogQuery.spuId() == null
+                && !catalogQuery.sampleOnly()
+                && !catalogQuery.mixedBatchOnly();
         boolean wantWholesale = (scene == null || MarketScene.WHOLESALE.name().equals(scene))
-                && catalogQuery.saleMode() == null;
+                && catalogQuery.saleMode() == null
+                && !catalogQuery.inspectionOnly();
         if (!wantClearance && !wantWholesale) {
             return List.of();
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
         String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
         boolean inStockOnly = catalogQuery.inStockOnly();
+        boolean singleUnitOnly = catalogQuery.singleUnitOnly();
+        boolean sampleOnly = catalogQuery.sampleOnly();
+        boolean mixedBatchOnly = catalogQuery.mixedBatchOnly();
         boolean ascending = sortBy.isAscendingPrice();
         PriceCursor priceCursor = catalogQuery.afterPriceCursor();
         boolean hasCursor = priceCursor != null;
@@ -132,6 +148,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.saleMode(),
                         keywordLike,
                         inStockOnly,
+                        singleUnitOnly,
                         ascending,
                         hasCursor,
                         cursorPrice,
@@ -145,6 +162,9 @@ public final class CatalogQueryAdapter {
                         catalogQuery.spuId(),
                         keywordLike,
                         inStockOnly,
+                        singleUnitOnly,
+                        sampleOnly,
+                        mixedBatchOnly,
                         ascending,
                         hasCursor,
                         cursorPrice,

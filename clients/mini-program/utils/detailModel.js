@@ -291,6 +291,16 @@ function buildDetailViewState(raw, categoryNames, cartCount) {
     listingId: s.listingId,
     label: specText(s.specs) || s.title || s.skuCode,
     priceText: money(s.priceCents),
+    packagingBadge:
+      Number(s.unitsPerPackage || 1) > 1
+        ? [s.packagingSpecText, s.referenceBaseUnitPriceText]
+            .filter(Boolean)
+            .join(" · ")
+        : "",
+    sampleBadge:
+      s.supportsSampleBuy && Number(s.sampleUnitPriceCents || 0) > 0
+        ? "支持拿样 ¥" + money(s.sampleUnitPriceCents)
+        : "",
     available: s.available,
     selected: s.listingId === raw.id,
     soldOut: !(s.available > 0),
@@ -328,6 +338,8 @@ function buildDetailViewState(raw, categoryNames, cartCount) {
       siblingList,
       hasMultiSku: siblings.length > 1,
       mixedText: formatMixedPolicy(raw.mixedPolicy, decorated.unitText),
+      packagingText: decorated.packagingBadge || "",
+      sampleText: decorated.sampleDetailText || "",
       expiresText: timeText(raw.expiresAt),
       cartCount,
     },

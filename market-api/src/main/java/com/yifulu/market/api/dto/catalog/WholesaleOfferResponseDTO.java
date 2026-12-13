@@ -31,4 +31,8 @@ public record WholesaleOfferResponseDTO(
         String state,
         String reviewReason,
         Instant publishedAt,
-        String stockId) implements HttpData {}
+        String stockId,
+        String baseUnit,
+        int unitsPerPackage,
+        Long sampleUnitPriceCents,
+        Integer maxSampleQty) implements HttpData {}
