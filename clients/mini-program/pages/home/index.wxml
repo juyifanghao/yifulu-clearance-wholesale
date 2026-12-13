@@ -1,25 +1,29 @@
 <import src="/templates/state.wxml"/>
 <import src="/templates/goods.wxml"/>
-<view class="page-flush">
-  <view class="home-hero">
+<view class="page-flush home-page">
+  <view class="home-hero-canvas">
     <view class="brand-bar">
-      <view>
-        <text class="brand-sub">{{clearanceEnabled ? '源头批发 · 企业清仓' : '直营批发选品'}}</text>
+      <view class="brand-ident">
+        <view class="brand-mark">易</view>
+        <view class="brand-copy">
+          <view class="brand-name">易富路批采</view>
+          <view class="brand-sub">{{clearanceEnabled ? '源头批发 · 企业清仓' : '直营批发选品'}}</view>
+        </view>
       </view>
       <view class="brand-links">
-        <navigator wx:if="{{clearanceEnabled}}" class="hero-pill" url="/pages/quotes/index">议价/看货</navigator>
-        <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '我的账号') : '登录'}}</navigator>
+        <navigator wx:if="{{clearanceEnabled}}" class="hero-pill" url="/pages/quotes/index">议价</navigator>
+        <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '我的') : '登录'}}</navigator>
       </view>
     </view>
-    <view class="search-bar">
+
+    <view class="search-bar home-search-bar">
+      <image class="search-bar-icon" src="/assets/icons/search.png" mode="aspectFit"/>
       <input value="{{q}}" maxlength="80" placeholder="{{clearanceEnabled ? '搜批发商品、清仓设备、耗材' : '搜批发商品、耗材、规格'}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
       <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
       <view class="search-btn" bindtap="search">搜索</view>
     </view>
-  </view>
 
-  <view class="container">
-    <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar">
+    <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar home-history-bar">
       <view class="history-head">
         <text>最近搜索</text>
         <text bindtap="clearHistory">清空</text>
@@ -29,35 +33,63 @@
       </view>
     </view>
 
+    <view class="trust-strip home-trust-strip">
+      <image class="trust-strip-icon" src="/assets/icons/shield-check.png" mode="aspectFit"/>
+      <text class="home-trust-text">阶梯批价透明 · 支持拿样/混批 · 自提免邮 · 企采开票</text>
+    </view>
+
     <view class="entries-compact">
       <view class="entry-compact entry-wholesale" bindtap="openWholesale">
-        <view>
-          <view class="entry-compact-title">
-            <text>源头批发</text>
-            <text class="moq-pill">混批阶梯价</text>
-          </view>
+        <view class="entry-compact-body">
+          <view class="entry-pill entry-pill-wholesale">工厂直供·阶梯价</view>
+          <view class="entry-compact-title">源头批发</view>
           <view class="entry-compact-sub">满量立减 · 店铺混批</view>
         </view>
         <view class="entry-arrow-pill">›</view>
       </view>
       <view wx:if="{{clearanceEnabled}}" class="entry-compact entry-clearance" bindtap="openClearance">
-        <view>
-          <view class="entry-compact-title">
-            <text>尾货清仓</text>
-            <text class="sub-pill sub-pill-red">可议价</text>
-          </view>
-          <view class="entry-compact-sub">实拍验货 · 整批买断</view>
+        <view class="entry-compact-body">
+          <view class="entry-pill entry-pill-clearance">整批议价·实拍验货</view>
+          <view class="entry-compact-title">企业清仓</view>
+          <view class="entry-compact-sub">整批买断 · 预约看货</view>
         </view>
         <view class="entry-arrow-pill">›</view>
       </view>
     </view>
 
-    <scroll-view scroll-x="{{true}}" class="chips">
-      <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
-      <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
-    </scroll-view>
+    <view class="kingkong-grid {{clearanceEnabled ? '' : 'kingkong-grid-3'}}">
+      <view class="kingkong-item {{singleUnitOnly ? 'kingkong-active' : ''}}" bindtap="toggleSingleUnit">
+        <image class="kingkong-icon" src="/assets/icons/kk-single.png" mode="aspectFit"/>
+        <text class="kingkong-label">一件起购</text>
+        <text class="kingkong-sub">小单试采</text>
+      </view>
+      <view class="kingkong-item {{sampleOnly ? 'kingkong-active' : ''}}" bindtap="toggleSampleOnly">
+        <image class="kingkong-icon" src="/assets/icons/kk-sample.png" mode="aspectFit"/>
+        <text class="kingkong-label">支持拿样</text>
+        <text class="kingkong-sub">先验后批</text>
+      </view>
+      <view class="kingkong-item {{mixedBatchOnly ? 'kingkong-active' : ''}}" bindtap="toggleMixedBatchOnly">
+        <image class="kingkong-icon" src="/assets/icons/kk-mixed.png" mode="aspectFit"/>
+        <text class="kingkong-label">可混批</text>
+        <text class="kingkong-sub">跨款凑单</text>
+      </view>
+      <view wx:if="{{clearanceEnabled}}" class="kingkong-item {{inspectionOnly ? 'kingkong-active' : ''}}" bindtap="toggleInspectionOnly">
+        <image class="kingkong-icon" src="/assets/icons/kk-inspect.png" mode="aspectFit"/>
+        <text class="kingkong-label">同城看货</text>
+        <text class="kingkong-sub">预约验货</text>
+      </view>
+    </view>
+  </view>
 
-    <view class="sticky-filter-wrap">
+  <view class="container">
+    <view class="sticky-filter-wrap home-sticky-wrap">
+      <scroll-view scroll-x="{{true}}" class="chips home-chips">
+        <view class="home-chips-inner">
+          <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
+          <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
+        </view>
+      </scroll-view>
+
       <view class="filter-bar">
         <view class="filter-group">
           <view class="filter-item {{sortBy === 'DEFAULT' ? 'active' : ''}}" bindtap="resetSort">综合</view>
@@ -65,15 +97,16 @@
             <text>价格</text>
             <text>{{sortBy === 'PRICE_ASC' ? '↑' : (sortBy === 'PRICE_DESC' ? '↓' : '↕')}}</text>
           </view>
-          <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
+          <view class="filter-toggle filter-toggle-sm {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
         </view>
-        <view wx:if="{{clearanceEnabled}}" class="row-inline">
-          <text class="chip chip-compact {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部</text>
-          <text class="chip chip-compact {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
-          <text class="chip chip-compact {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>
+        <view wx:if="{{clearanceEnabled}}" class="scene-switch">
+          <text class="scene-pill {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部</text>
+          <text class="scene-pill {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
+          <text class="scene-pill {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>
         </view>
       </view>
-      <view class="row-inline" style="margin-top:10rpx;flex-wrap:wrap;gap:10rpx">
+
+      <view class="capability-bar home-capability-bar">
         <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
         <view class="filter-toggle {{sampleOnly ? 'active' : ''}}" bindtap="toggleSampleOnly">支持拿样</view>
         <view class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">可混批</view>
@@ -87,7 +120,14 @@
     <block wx:if="{{busy && !items.length}}">
       <template is="goodsSkeleton"/>
     </block>
-    <view wx:elif="{{loaded && !busy && !items.length}}" class="empty">暂无符合筛选条件的在售货源</view>
+    <view wx:elif="{{loaded && !busy && !items.length}}" class="empty-panel">
+      <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+      <view class="empty-panel-title">暂无符合筛选条件的在售货源</view>
+      <view class="empty-panel-desc">试试切换其他类目、取消部分筛选标签或更换搜索关键词</view>
+      <view wx:if="{{q}}" class="empty-panel-action">
+        <view class="btn btn-sm btn-ghost" bindtap="clearSearch">清空搜索词</view>
+      </view>
+    </view>
 
     <view wx:if="{{items.length}}" class="goods-grid">
       <block wx:for="{{items}}" wx:key="id">

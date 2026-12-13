@@ -1,77 +1,105 @@
 <import src="/templates/state.wxml"/>
 <import src="/templates/goods.wxml"/>
-<view class="page">
-  <view wx:if="{{sceneDisabled}}" class="card" style="text-align:center;padding:48rpx 32rpx">
-    <view class="card-title" style="margin-bottom:12rpx">当前仅开放直营批发板块</view>
-    <view class="muted" style="margin-bottom:28rpx">企业尾货清仓板块暂未开放，欢迎前往批发板块选购现货货源</view>
-    <button class="primary" bindtap="goWholesale">前往批发选品</button>
+<view class="page clearance-page">
+  <view wx:if="{{sceneDisabled}}" class="empty-panel clearance-disabled-card">
+    <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+    <view class="empty-panel-title">当前仅开放直营批发板块</view>
+    <view class="empty-panel-desc">企业尾货清仓板块暂未开放，欢迎前往批发板块选购现货货源</view>
+    <view class="empty-panel-action clearance-disabled-action">
+      <button class="primary" bindtap="goWholesale">前往批发选品</button>
+    </view>
   </view>
 
   <block wx:else="">
-  <view class="search-bar">
-    <input value="{{q}}" maxlength="80" placeholder="搜清仓商品/设备" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
-    <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
-    <view class="search-btn" bindtap="search">搜索</view>
-  </view>
-
-  <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar">
-    <view class="history-head">
-      <text>最近搜索</text>
-      <text bindtap="clearHistory">清空</text>
-    </view>
-    <view class="history-list">
-      <text wx:for="{{searchHistory}}" wx:key="*this" class="history-chip" data-q="{{item}}" bindtap="pickHistory">{{item}}</text>
-    </view>
-  </view>
-
-  <scroll-view scroll-x="{{true}}" class="chips">
-    <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
-    <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
-  </scroll-view>
-
-  <view class="sub-mode-bar">
-    <view class="row-inline">
-      <view class="chip chip-compact {{saleMode === '' ? 'active' : ''}}" data-mode="" bindtap="pickSaleMode">全部</view>
-      <view class="chip chip-compact {{saleMode === 'TAKE_ALL' ? 'active' : ''}}" data-mode="TAKE_ALL" bindtap="pickSaleMode">整批买断</view>
-      <view class="chip chip-compact {{saleMode === 'PIECE' ? 'active' : ''}}" data-mode="PIECE" bindtap="pickSaleMode">按件清仓</view>
-    </view>
-    <navigator url="/pages/quotes/index" class="btn btn-sm btn-ghost">议价/看货 ›</navigator>
-  </view>
-
-  <view class="sticky-filter-wrap">
-    <view class="filter-bar">
-      <view class="filter-group">
-        <view class="filter-item {{sortBy === 'DEFAULT' ? 'active' : ''}}" bindtap="resetSort">综合</view>
-        <view class="filter-item {{sortBy === 'PRICE_ASC' || sortBy === 'PRICE_DESC' ? 'active' : ''}}" bindtap="togglePriceSort">
-          <text>价格</text>
-          <text>{{sortBy === 'PRICE_ASC' ? '↑' : (sortBy === 'PRICE_DESC' ? '↓' : '↕')}}</text>
-        </view>
-        <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
+    <view class="clearance-hero">
+      <view class="clearance-hero-top">
+        <view class="clearance-hero-title">企业清仓 · 实拍验货</view>
+        <view class="clearance-hero-badge">一物一拍</view>
       </view>
-      <text wx:if="{{!cursor && items.length}}" class="muted">{{items.length}} 批</text>
+      <view class="clearance-hero-points">
+        <text class="clearance-point">整批买断底价</text>
+        <text class="clearance-point-dot">·</text>
+        <text class="clearance-point">拆零按件清仓</text>
+        <text class="clearance-point-dot">·</text>
+        <text class="clearance-point">预约到仓看货</text>
+      </view>
     </view>
-    <view class="row-inline" style="margin-top:10rpx;flex-wrap:wrap;gap:10rpx">
-      <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
-      <view class="filter-toggle {{inspectionOnly ? 'active' : ''}}" bindtap="toggleInspectionOnly">可看货</view>
+
+    <view class="search-bar clearance-search-bar">
+      <image class="search-bar-icon" src="/assets/icons/search.png" mode="aspectFit"/>
+      <input value="{{q}}" maxlength="80" placeholder="搜清仓商品/设备" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
+      <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
+      <view class="search-btn clearance-search-btn" bindtap="search">搜索</view>
     </view>
-  </view>
 
-  <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
+    <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar">
+      <view class="history-head">
+        <text>最近搜索</text>
+        <text bindtap="clearHistory">清空</text>
+      </view>
+      <view class="history-list">
+        <text wx:for="{{searchHistory}}" wx:key="*this" class="history-chip" data-q="{{item}}" bindtap="pickHistory">{{item}}</text>
+      </view>
+    </view>
 
-  <block wx:if="{{busy && !items.length}}">
-    <template is="goodsSkeleton"/>
-  </block>
-  <view wx:elif="{{loaded && !busy && !items.length}}" class="empty">暂无符合条件的清仓货源</view>
+    <scroll-view scroll-x="{{true}}" class="chips clearance-chips">
+      <view class="clearance-chips-inner">
+        <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
+        <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
+      </view>
+    </scroll-view>
 
-  <view wx:if="{{items.length}}" class="goods-grid">
-    <block wx:for="{{items}}" wx:key="id">
-      <template is="goodsCard" data="{{item}}"/>
+    <view class="sticky-filter-wrap">
+      <view class="sub-mode-bar">
+        <view class="sub-mode-pills">
+          <view class="sub-mode-pill {{saleMode === '' ? 'active' : ''}}" data-mode="" bindtap="pickSaleMode">全部</view>
+          <view class="sub-mode-pill {{saleMode === 'TAKE_ALL' ? 'active' : ''}}" data-mode="TAKE_ALL" bindtap="pickSaleMode">整批一口价</view>
+          <view class="sub-mode-pill {{saleMode === 'PIECE' ? 'active' : ''}}" data-mode="PIECE" bindtap="pickSaleMode">按件清仓</view>
+        </view>
+        <navigator url="/pages/quotes/index" class="btn btn-sm btn-ghost clearance-quote-link">议价/看货 ›</navigator>
+      </view>
+
+      <view class="filter-bar">
+        <view class="filter-group">
+          <view class="filter-item {{sortBy === 'DEFAULT' ? 'active' : ''}}" bindtap="resetSort">综合</view>
+          <view class="filter-item {{sortBy === 'PRICE_ASC' || sortBy === 'PRICE_DESC' ? 'active' : ''}}" bindtap="togglePriceSort">
+            <text>价格</text>
+            <text>{{sortBy === 'PRICE_ASC' ? '↑' : (sortBy === 'PRICE_DESC' ? '↓' : '↕')}}</text>
+          </view>
+          <view class="filter-toggle filter-toggle-sm {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
+        </view>
+        <text wx:if="{{!cursor && items.length}}" class="muted tabular-nums">{{items.length}} 批</text>
+      </view>
+
+      <view class="capability-bar clearance-capability-bar">
+        <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
+        <view class="filter-toggle {{inspectionOnly ? 'active' : ''}}" bindtap="toggleInspectionOnly">可看货</view>
+      </view>
+    </view>
+
+    <template is="pageState" data="{{authState, error, errorRef}}"/>
+    <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
+
+    <block wx:if="{{busy && !items.length}}">
+      <template is="goodsSkeleton"/>
     </block>
-  </view>
+    <view wx:elif="{{loaded && !busy && !items.length}}" class="empty-panel">
+      <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+      <view class="empty-panel-title">暂无符合条件的清仓货源</view>
+      <view class="empty-panel-desc">可尝试切换整批/按件模式、取消筛选条件或更换搜索关键词</view>
+      <view wx:if="{{q}}" class="empty-panel-action">
+        <view class="btn btn-sm btn-ghost" bindtap="clearSearch">清空搜索词</view>
+      </view>
+    </view>
 
-  <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
-  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
-  <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
+    <view wx:if="{{items.length}}" class="goods-grid">
+      <block wx:for="{{items}}" wx:key="id">
+        <template is="goodsCard" data="{{item}}"/>
+      </block>
+    </view>
+
+    <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
+    <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
+    <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
   </block>
 </view>

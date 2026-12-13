@@ -1,1 +1,72 @@
-/* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+/* 批发频道专属样式：暖橙渐变频道头卡、自然留白类目条与白底能力胶囊栏 */
+
+.wholesale-hero {
+  background: linear-gradient(135deg, #FF5000 0%, #FF7700 100%);
+  border-radius: 20rpx;
+  padding: 22rpx 24rpx;
+  margin-bottom: 16rpx;
+  color: #FFFFFF;
+  box-shadow: 0 8rpx 22rpx rgba(255, 80, 0, 0.18);
+}
+
+.wholesale-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.wholesale-hero-title {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: #FFFFFF;
+  letter-spacing: 0.5rpx;
+}
+
+.wholesale-hero-badge {
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+  font-size: 20rpx;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+.wholesale-hero-points {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.wholesale-point-dot {
+  opacity: 0.65;
+}
+
+.wholesale-chips {
+  margin-bottom: 10rpx;
+}
+
+.wholesale-chips-inner {
+  display: inline-flex;
+  align-items: center;
+  padding-right: 36rpx;
+}
+
+.wholesale-chips .chip:last-child {
+  margin-right: 0;
+}
+
+.filter-toggle-sm {
+  padding: 6rpx 18rpx;
+  font-size: 22rpx;
+}
+
+.wholesale-capability-bar {
+  padding: 12rpx 0 2rpx;
+}
