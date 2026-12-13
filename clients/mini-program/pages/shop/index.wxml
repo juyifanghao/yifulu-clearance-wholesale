@@ -47,16 +47,16 @@
         <text class="shop-pickup-title">可自提门店（{{pickupPoints.length}}家）</text>
       </view>
       <view wx:for="{{pickupPoints}}" wx:for-item="store" wx:key="id" class="shop-pickup-card">
-        <view class="row-between">
-          <text class="shop-pickup-name">{{store.name}}</text>
+        <view class="shop-pickup-name">{{store.name}}</view>
+        <view class="pickup-meta">{{store.address}}</view>
+        <view class="shop-pickup-foot">
+          <text wx:if="{{store.businessHours}}" class="pickup-meta shop-pickup-hours">营业时间：{{store.businessHours}}</text>
           <view wx:if="{{store.contactPhone}}" class="shop-pickup-phone" data-phone="{{store.contactPhone}}" bindtap="callStore">
             <image class="shop-pickup-phone-icon" src="/assets/icons/phone.png" mode="aspectFit"/>
             <text class="tabular-nums">{{store.contactPhone}}</text>
             <text class="copy-pill">拨打</text>
           </view>
         </view>
-        <view class="pickup-meta">{{store.address}}</view>
-        <view wx:if="{{store.businessHours}}" class="pickup-meta">营业时间：{{store.businessHours}}</view>
       </view>
     </view>
     <view wx:elif="{{shop.pickupAddress}}" class="shop-policy-strip shop-pickup-single">

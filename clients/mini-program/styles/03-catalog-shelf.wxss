@@ -405,6 +405,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6rpx;
+  min-width: 0;
 }
 
 .moq-pill {
@@ -437,12 +438,16 @@
 
 .sub-pill {
   display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
   font-size: 19rpx;
   background: #F1F5F9;
   color: var(--ink-2);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex-shrink: 0;
 }
 

@@ -208,9 +208,24 @@ button.shop-action-btn::after {
 }
 
 .shop-pickup-name {
-  font-size: 25rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--ink-1);
+  line-height: 1.38;
+  margin-bottom: 6rpx;
+}
+
+.shop-pickup-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  flex-wrap: wrap;
+  margin-top: 8rpx;
+}
+
+.shop-pickup-hours {
+  margin-top: 0;
 }
 
 .shop-pickup-phone {
@@ -221,6 +236,7 @@ button.shop-action-btn::after {
   font-size: 23rpx;
   font-weight: 500;
   white-space: nowrap;
+  flex: none;
 }
 
 .shop-pickup-phone-icon {
