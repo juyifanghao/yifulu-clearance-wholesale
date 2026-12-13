@@ -3,6 +3,7 @@ package com.yifulu.market.infrastructure.mybatis.merchant;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.yifulu.market.domain.merchant.adapter.repository.StorefrontRelationalRepository;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
 import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
@@ -11,6 +12,7 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -19,8 +21,12 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * 商家公开店铺展示资料（{@link Storefront}）受控 MyBatis 关系型仓储适配器。
  */
 public final class MyBatisStorefrontRelationalRepository implements StorefrontRelationalRepository {
-    private static final TypeReference<StorefrontFreightConfig> FREIGHT_CONFIG_TYPE = new TypeReference<>() {
+    private static final TypeReference<PersistedFreightConfig> FREIGHT_CONFIG_TYPE = new TypeReference<>() {
     };
+
+    private record PersistedFreightConfig(
+            FreightPolicy defaultPolicy,
+            Map<String, FreightPolicy> listingPolicies) {}
 
     private final SpringMyBatisTx tx;
 
@@ -132,18 +138,23 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
         return value;
     }
 
-    private static String serializeFreightConfig(StorefrontFreightConfig config) {
+    static String serializeFreightConfig(StorefrontFreightConfig config) {
         if (config == null || config.isEmpty()) {
             return null;
         }
-        return MyBatisJson.writeValue(config);
+        return MyBatisJson.writeValue(
+                new PersistedFreightConfig(config.defaultPolicy(), config.listingPolicies()));
     }
 
-    private static StorefrontFreightConfig deserializeFreightConfig(String json) {
+    static StorefrontFreightConfig deserializeFreightConfig(String json) {
         if (json == null || json.isBlank()) {
             return StorefrontFreightConfig.empty();
         }
-        return MyBatisJson.readValue(json, FREIGHT_CONFIG_TYPE);
+        PersistedFreightConfig persisted = MyBatisJson.readValue(json, FREIGHT_CONFIG_TYPE);
+        if (persisted == null) {
+            return StorefrontFreightConfig.empty();
+        }
+        return new StorefrontFreightConfig(persisted.defaultPolicy(), persisted.listingPolicies());
     }
 
     public static Storefront toDomain(StorefrontRow row) {

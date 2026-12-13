@@ -20,6 +20,9 @@ import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.trade.model.valobj.FreightMode;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
+import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
@@ -302,6 +305,24 @@ class MerchantSupplierRelationalMySqlIT {
         Storefront reloaded = storefrontRepo.findByMerchantId("mer_001").orElseThrow();
         assertEquals(1L, reloaded.version());
         assertEquals("慈溪市新仓库一号楼", reloaded.pickupAddress());
+
+        // V3 店铺六模式运费策略真库持久化与回读（回归校验不序列化派生属性 empty 且可完整反序列化）
+        StorefrontFreightConfig freightConfig = new StorefrontFreightConfig(
+                FreightPolicy.negotiatedFreight("整车发运，买方自备叉车卸货"),
+                Map.of("off_per_unit_01", FreightPolicy.perUnit(10, 1_500L, 5, 600L)));
+        storefrontRepo.upsertWithOptimisticLock(
+                reloaded.updateFreightConfig(freightConfig, BASE_TIME.plusSeconds(120)), 1L);
+        String rawFreightJson = readRawStringColumn(dataSource, "storefront", "merchant_id", "mer_001",
+                "freight_config_json");
+        assertNotNull(rawFreightJson);
+        assertFalse(rawFreightJson.contains("\"empty\""), "freight_config_json 不得序列化派生属性 empty");
+        Storefront reloadedWithFreight = storefrontRepo.findByMerchantId("mer_001").orElseThrow();
+        assertEquals(2L, reloadedWithFreight.version());
+        assertEquals(FreightMode.NEGOTIATED_FREIGHT, reloadedWithFreight.freightConfig().defaultPolicy().mode());
+        assertEquals("整车发运，买方自备叉车卸货", reloadedWithFreight.freightConfig().defaultPolicy().handlingTerms());
+        assertEquals(
+                FreightMode.PER_UNIT,
+                reloadedWithFreight.freightConfig().listingPolicies().get("off_per_unit_01").mode());
 
         // 创建 mer_002 店铺并核对 V1 透明基线 pickup_address 明文落库
         Storefront sf2 = new Storefront(
