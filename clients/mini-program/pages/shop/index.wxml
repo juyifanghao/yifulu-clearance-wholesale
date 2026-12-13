@@ -26,6 +26,11 @@
       <text wx:for="{{shopCategories}}" wx:key="*this" class="tag tag-gray">{{item}}</text>
     </view>
 
+    <view wx:if="{{taxPolicySummary}}" class="kv">
+      <text class="k">税票政策</text>
+      <text class="v">{{taxPolicySummary}}</text>
+    </view>
+
     <view wx:if="{{pickupPoints.length}}" class="af-timeline">
       <view class="card-title">可自提门店（{{pickupPoints.length}}家）</view>
       <view wx:for="{{pickupPoints}}" wx:for-item="store" wx:key="id" class="pickup-brief">
