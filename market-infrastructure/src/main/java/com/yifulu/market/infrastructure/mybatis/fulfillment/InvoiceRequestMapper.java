@@ -17,7 +17,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request
             WHERE id = #{id}
             """)
@@ -30,7 +30,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request
             WHERE id = #{id}
             FOR UPDATE
@@ -44,7 +44,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -58,7 +58,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -72,7 +72,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request
             WHERE order_id = #{orderId}
             """)
@@ -156,7 +156,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -175,7 +175,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -198,7 +198,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -214,7 +214,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
@@ -234,7 +234,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -253,7 +253,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -276,7 +276,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -292,7 +292,7 @@ public interface InvoiceRequestMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
             WHERE owner_id = #{ownerId}
               AND (created_at < #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
@@ -349,14 +349,14 @@ public interface InvoiceRequestMapper {
                 bank_name, bank_account_enc, register_address, register_phone,
                 state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                 red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                red_flushed_by, red_flushed_at, created_at, updated_at
+                red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             ) VALUES (
                 #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{amountCents},
                 #{invoiceType}, #{buyerKind}, #{title}, #{taxId}, #{email},
                 #{bankName}, #{bankAccountEnc}, #{registerAddress}, #{registerPhone},
                 #{state}, #{invoiceNo}, #{evidenceId}, #{issuedBy}, #{issuedAt}, #{rejectReason},
                 #{redFlushReason}, #{redFlushInvoiceNo}, #{redFlushEvidenceId},
-                #{redFlushedBy}, #{redFlushedAt}, #{createdAt}, #{updatedAt}
+                #{redFlushedBy}, #{redFlushedAt}, #{createdAt}, #{updatedAt}, #{issuerMode}
             )
             """)
     int insertRequest(
@@ -387,7 +387,8 @@ public interface InvoiceRequestMapper {
             @Param("redFlushedBy") String redFlushedBy,
             @Param("redFlushedAt") LocalDateTime redFlushedAt,
             @Param("createdAt") LocalDateTime createdAt,
-            @Param("updatedAt") LocalDateTime updatedAt);
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("issuerMode") String issuerMode);
 
     /** 写入单条蓝/红票归档文档记录。 */
     @Insert("""
@@ -436,7 +437,8 @@ public interface InvoiceRequestMapper {
                 red_flush_evidence_id = #{redFlushEvidenceId},
                 red_flushed_by = #{redFlushedBy},
                 red_flushed_at = #{redFlushedAt},
-                updated_at = #{updatedAt}
+                updated_at = #{updatedAt},
+                issuer_mode = #{issuerMode}
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
               AND version = #{expectedVersion}
@@ -466,6 +468,7 @@ public interface InvoiceRequestMapper {
             @Param("redFlushedBy") String redFlushedBy,
             @Param("redFlushedAt") LocalDateTime redFlushedAt,
             @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("issuerMode") String issuerMode,
             @Param("expectedVersion") long expectedVersion);
 
     /** 补录红冲金额复核或文档指纹（命中 PRIMARY，受所属申请校验与 COALESCE 指纹保护）。 */

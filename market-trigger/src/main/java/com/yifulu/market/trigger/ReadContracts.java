@@ -24,6 +24,7 @@ import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
 import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
 import com.yifulu.market.api.dto.inventory.InventoryItemResponseDTO;
 import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicyDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
@@ -75,10 +76,12 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
+import com.yifulu.market.cases.merchant.MerchantReadinessEvaluator;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
@@ -101,13 +104,25 @@ public final class ReadContracts {
     private final ResponseShape buyerOrder;
     private final ResponseShape visibleOrder;
     private final ResponseShape reviewRecord;
+    private final ResponseShape merchant;
 
     public ReadContracts(Codec codec) {
+        this(codec, m -> MerchantReadinessEvaluator.evaluate(m, null, null));
+    }
+
+    public ReadContracts(
+            Codec codec, java.util.function.Function<Merchant, MerchantReadinessEvaluator.Result> readinessEvaluator) {
         trade = new TradeResponseMapper(codec);
         buyerOrder = model(TradeOrder.class, TradeOrderResponseDTO.class, trade::from);
         visibleOrder = model(TradeOrder.class, FinanceOrderResponseDTO.class, trade::forFinance);
         reviewRecord = model(ReviewRecord.class, ReviewRecordResponseDTO.class,
                 review -> ReadModelMapper.from(review, codec));
+        var evaluator = readinessEvaluator != null
+                ? readinessEvaluator
+                : (java.util.function.Function<Merchant, MerchantReadinessEvaluator.Result>) m -> MerchantReadinessEvaluator
+                        .evaluate(m, null, null);
+        merchant = model(Merchant.class, MerchantResponseDTO.class,
+                m -> CommandResponseMapper.from(m, evaluator.apply(m)));
     }
 
     public TradeResponseMapper trade() {
@@ -124,6 +139,8 @@ public final class ReadContracts {
         return items.stream().map(shape::apply).toList();
     }
 
+    static final ResponseShape MERCHANT_TAX_POLICY = model(MerchantTaxPolicy.class, MerchantTaxPolicyDTO.class,
+            CommandResponseMapper::from);
     static final ResponseShape MERCHANT = model(Merchant.class, MerchantResponseDTO.class,
             CommandResponseMapper::from);
     static final ResponseShape STOREFRONT = model(Storefront.class, StorefrontResponseDTO.class,
@@ -220,9 +237,11 @@ public final class ReadContracts {
             .add(FLAG, "_merchantActive _expired _hasReserved _soldTakeAll").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
-                    "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
-            .add(INTEGER, "version _pickupPointCount").add(TEXTS, "categories").add(dictionary(TEXTS), "members")
-            .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(STOREFRONT.nullable(), "_storefront").build();
+                    "id ownerId legalName qualificationRef state reason payeeRef readinessState _shopName _servicePhone _pickupAddress _logoRef")
+            .add(INTEGER, "version _pickupPointCount").add(TEXTS, "categories readinessMissingItems")
+            .add(dictionary(TEXTS), "members")
+            .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(MERCHANT_TAX_POLICY, "taxPolicy")
+            .add(STOREFRONT.nullable(), "_storefront").build();
     private static final ResponseShape ENRICHED_PAYMENT = fields()
             .add(TEXT, "id ownerId merchantId orderId channel payeeRef state _merchantName")
             .add(TEXT.nullable(), "providerTradeNo _sellerType")
@@ -245,7 +264,7 @@ public final class ReadContracts {
             .add(TEXTS, "mismatches").add(TIME, "createdAt").add(TIME.nullable(), "periodStart periodEnd").build();
     private static final ResponseShape ENRICHED_INVOICE = fields()
             .add(TEXT,
-                    "id ownerId merchantId orderId invoiceType buyerKind title taxId email bankName bankAccount registerAddress registerPhone state invoiceNo evidenceId issuedBy rejectReason redFlushReason redFlushInvoiceNo redFlushEvidenceId redFlushedBy _merchantName")
+                    "id ownerId merchantId orderId invoiceType buyerKind title taxId email bankName bankAccount registerAddress registerPhone state invoiceNo evidenceId issuedBy rejectReason redFlushReason redFlushInvoiceNo redFlushEvidenceId redFlushedBy issuerMode _merchantName")
             .add(TEXT.nullable(), "_sellerType")
             .add(INTEGER, "version amountCents").add(FLAG, "redAmountVerificationRequired")
             .add(list(INVOICE_DOCUMENT), "history")
@@ -289,7 +308,7 @@ public final class ReadContracts {
     public ResponseShape resource(ReadView view, boolean buyer) {
         return switch (view) {
             case ORDERS -> buyer ? buyerOrder : visibleOrder;
-            case MERCHANTS -> MERCHANT;
+            case MERCHANTS -> merchant;
             case STOREFRONTS -> STOREFRONT;
             case PICKUP_POINTS -> PICKUP_POINT;
             case SUPPLIERS -> SUPPLIER;

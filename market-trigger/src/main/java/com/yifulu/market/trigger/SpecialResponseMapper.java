@@ -43,7 +43,10 @@ public final class SpecialResponseMapper {
                 view.servicePhone(),
                 view.pickupAddress(),
                 view.categories(),
-                view.pickupPoints().stream().map(SpecialResponseMapper::toPickupPoint).toList());
+                view.pickupPoints().stream().map(SpecialResponseMapper::toPickupPoint).toList(),
+                CommandResponseMapper.from(view.taxPolicy()),
+                view.readinessState(),
+                view.readinessMissingItems());
     }
 
     public static ShopResponseDTO.PickupPointDTO toPickupPoint(CatalogQueryService.PickupPointView view) {

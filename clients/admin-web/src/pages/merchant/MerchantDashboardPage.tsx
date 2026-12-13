@@ -5,6 +5,8 @@ import {
   ANONYMOUS_ACCESS,
   canReadWorkspaceResource,
   canSeeSection,
+  hasAnyPermission,
+  hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
 import { isClearanceSceneEnabled } from "../../domain/navigation";
@@ -12,9 +14,12 @@ import {
   flattenInfinitePages,
   formatMerchantClientError,
   isForbiddenQueryError,
+  type MerchantQualificationView,
   useMerchantAfterSalesSummaryQuery,
   useMerchantDashboardSummaryQuery,
+  useMerchantInvoicesQuery,
   useMerchantOrdersQuery,
+  useMerchantQualificationQuery,
   useMerchantQuotesQuery,
 } from "../../queries/merchantQueries";
 import { usePlatformInventoryQuery } from "../../queries/platform/platformCatalogQueries";
@@ -23,6 +28,7 @@ import type {
   DashboardSummary,
   MarketScene,
   Order,
+  PlatformInvoiceItem,
   Product,
   Quote,
   Section,
@@ -36,6 +42,10 @@ import {
 import { MerchantDashboardBottomPanels } from "./dashboard/MerchantDashboardBottomPanels";
 import { MerchantDashboardChartCard } from "./dashboard/MerchantDashboardChartCard";
 import { MerchantDashboardTodoAndKpi } from "./dashboard/MerchantDashboardTodoAndKpi";
+import {
+  MerchantReadinessBanner,
+  MerchantTaxAndInvoicePanel,
+} from "./dashboard/MerchantReadinessAndInvoicePanel";
 
 export interface MerchantDashboardPageProps {
   liveUserId?: string;
@@ -60,6 +70,8 @@ export interface MerchantDashboardPageProps {
   onRefresh?: () => Promise<void> | void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
   onNavigate: (section: Section) => void;
+  qualification?: MerchantQualificationView | null;
+  merchantInvoices?: PlatformInvoiceItem[];
 }
 
 /**
@@ -90,6 +102,8 @@ export function MerchantDashboardPage({
   onRefresh,
   onNotify,
   onNavigate,
+  qualification: propQualification,
+  merchantInvoices: propMerchantInvoices,
 }: MerchantDashboardPageProps) {
   const [internalWindow, setInternalWindow] = useState<"7d" | "30d">(
     propWindowValue ?? "7d",
@@ -122,12 +136,33 @@ export function MerchantDashboardPage({
   const canQuotes = canSeeSection("merchant", "quotes", access);
   const canAfterSales = canSeeSection("merchant", "aftersales", access);
   const canInventory = canSeeSection("merchant", "inventory", access);
+  const canEditShop = hasPermission(access, "merchant.shop.edit");
+  const canManageInvoices = hasAnyPermission(access, [
+    "merchant.order.read",
+    "merchant.refund.request",
+    "merchant.shop.edit",
+  ]);
 
   const summaryQuery = useMerchantDashboardSummaryQuery(
     liveUserId,
     effectiveMerchantId,
     effectiveWindow,
     propSummary === undefined && canReadDashboard && Boolean(effectiveMerchantId),
+  );
+  const qualificationQuery = useMerchantQualificationQuery(
+    liveUserId,
+    effectiveMerchantId,
+    propQualification === undefined &&
+      Boolean(liveUserId) &&
+      Boolean(effectiveMerchantId),
+  );
+  const merchantInvoicesQuery = useMerchantInvoicesQuery(
+    liveUserId,
+    effectiveMerchantId,
+    propMerchantInvoices === undefined &&
+      Boolean(liveUserId) &&
+      canManageInvoices &&
+      Boolean(effectiveMerchantId),
   );
   const ordersQuery = useMerchantOrdersQuery(liveUserId, effectiveMerchantId, {
     enabled:
@@ -162,6 +197,14 @@ export function MerchantDashboardPage({
 
   const summary =
     propSummary !== undefined ? propSummary : (summaryQuery.data ?? null);
+  const qualification =
+    propQualification !== undefined
+      ? propQualification
+      : (qualificationQuery.data ?? null);
+  const merchantInvoices = useMemo(
+    () => propMerchantInvoices ?? merchantInvoicesQuery.data ?? [],
+    [propMerchantInvoices, merchantInvoicesQuery.data],
+  );
   const summaryTransitioning =
     propSummary !== undefined
       ? propSummaryTransitioning
@@ -368,6 +411,8 @@ export function MerchantDashboardPage({
         </Tag>
       </div>
 
+      <MerchantReadinessBanner qualification={qualification} />
+
       {Boolean(alertErrorMessage) && (
         <Alert
           type="warning"
@@ -449,6 +494,22 @@ export function MerchantDashboardPage({
             chart={viewModel.chart}
             distribution={viewModel.distribution}
           />
+          {Boolean(effectiveMerchantId) &&
+            (Boolean(qualification) || merchantInvoices.length > 0) && (
+              <MerchantTaxAndInvoicePanel
+                liveUserId={liveUserId}
+                merchantId={effectiveMerchantId}
+                qualification={qualification}
+                invoices={merchantInvoices}
+                invoicesLoading={
+                  propMerchantInvoices === undefined &&
+                  merchantInvoicesQuery.isPending
+                }
+                canEditShop={canEditShop}
+                canManageInvoices={canManageInvoices}
+                onNotify={onNotify}
+              />
+            )}
           <MerchantDashboardBottomPanels
             products={products}
             orders={orders}

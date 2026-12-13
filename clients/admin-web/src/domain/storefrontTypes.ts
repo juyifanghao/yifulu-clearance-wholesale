@@ -2,6 +2,7 @@ import type { BuyerOrderBucket as CanonicalBuyerOrderBucket } from "./buyerOrder
 import type {
   TimelineEntryResponseDTO,
   InvoiceDocumentResponseDTO,
+  MerchantTaxPolicyDTO,
 } from "../generated/contracts";
 import type { HealthStatus, MarketScene, SellerType } from "../types";
 
@@ -200,6 +201,9 @@ export interface ShopDetail {
   pickupAddress?: string;
   categories?: string[];
   pickupPoints?: PickupPointItem[];
+  taxPolicy?: MerchantTaxPolicyDTO;
+  readinessState?: string;
+  readinessMissingItems?: string[];
 }
 
 export interface CartMixedProgress {
@@ -582,6 +586,7 @@ export interface InvoiceRequestItem {
   redFlushedAt?: string;
   issuedAt?: string;
   createdAt?: string;
+  issuerMode?: string;
 }
 
 export interface TrackingEventView {

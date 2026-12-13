@@ -85,6 +85,49 @@ function decorateProfile(x) {
   });
 }
 
+function supportsOnlineInvoicing(taxPolicy, sellerType) {
+  if (taxPolicy && Array.isArray(taxPolicy.supportedInvoiceTypes)) {
+    if (taxPolicy.supportedInvoiceTypes.length > 0) return true;
+    if (sellerType !== "SELF_OPERATED") return false;
+  }
+  return sellerType === "SELF_OPERATED";
+}
+
+function summarizeTaxPolicy(taxPolicy, sellerType) {
+  const types =
+    taxPolicy && Array.isArray(taxPolicy.supportedInvoiceTypes)
+      ? taxPolicy.supportedInvoiceTypes
+      : sellerType === "SELF_OPERATED"
+        ? ["NORMAL", "SPECIAL"]
+        : [];
+  const taxBasis =
+    taxPolicy && taxPolicy.priceTaxInclusive === false ? "报价不含税" : "报价含税";
+  if (!types.length) {
+    return taxBasis + " · 暂不支持线上电子开票";
+  }
+  const names = [];
+  if (types.indexOf("NORMAL") >= 0) names.push("增值税普票");
+  if (types.indexOf("SPECIAL") >= 0) names.push("增值税专票");
+  const freightCopy =
+    taxPolicy && taxPolicy.freightInvoicable === false
+      ? "运费不计入开票"
+      : "运费可开票";
+  const leadDays =
+    taxPolicy && Number(taxPolicy.issueLeadDays) > 0
+      ? Number(taxPolicy.issueLeadDays)
+      : 7;
+  return (
+    taxBasis +
+    " · 支持" +
+    names.join("/") +
+    " · " +
+    freightCopy +
+    " · 承诺 " +
+    leadDays +
+    " 个工作日内开具"
+  );
+}
+
 function invoiceFields(x) {
   return {
     amountText: ui.money(x.amountCents),
@@ -94,6 +137,7 @@ function invoiceFields(x) {
     ),
     invoiceTypeText: ui.label("invoiceType", x.invoiceType),
     buyerKindText: ui.label("buyerKind", x.buyerKind),
+    issuerModeText: x.issuerMode === "MERCHANT_DIRECT" ? "商家直开" : "平台自营开票",
     issuedText: ui.timeText(x.issuedAt),
     redFlushedText: ui.timeText(x.redFlushedAt),
     rejectReasonText: sanitizeBuyerInvoiceReason(x.rejectReason),
@@ -133,6 +177,8 @@ module.exports = {
   invoiceStateClass,
   sanitizeBuyerInvoiceReason,
   validateInvoiceHeader,
+  supportsOnlineInvoicing,
+  summarizeTaxPolicy,
   decorateProfile,
   decorateInvoiceRecord,
   decorateOrderInvoice,

@@ -1,6 +1,8 @@
-import { ReloadOutlined } from "@ant-design/icons";
-import { Button, Descriptions, Drawer, Table, type TableProps } from "antd";
+import { useState } from "react";
+import { FileTextOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Button, Descriptions, Drawer, Space, Table, type TableProps } from "antd";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { OrderProcurementDocumentModal } from "../../../components/OrderProcurementDocumentModal";
 import { CopyId } from "../../../components/primitives";
 import { ProductThumb } from "../../../components/ProductThumb";
 import { resolveOrderStatusCode } from "../../../domain/orderModel";
@@ -27,6 +29,7 @@ export function OrderDetailDrawer({
   onRefresh,
   onClose,
 }: OrderDetailDrawerProps) {
+  const [docOrderId, setDocOrderId] = useState<string | null>(null);
   const lineColumns: TableProps<OrderLineItem>["columns"] = detailOrder
     ? [
         {
@@ -97,13 +100,21 @@ export function OrderDetailDrawer({
       footer={
         <div className="flex items-center justify-between gap-2">
           {detailOrder ? (
-            <Button
-              icon={<ReloadOutlined />}
-              loading={refreshingDetail}
-              onClick={() => void onRefresh()}
-            >
-              刷新最新状态
-            </Button>
+            <Space size={8} wrap>
+              <Button
+                icon={<ReloadOutlined />}
+                loading={refreshingDetail}
+                onClick={() => void onRefresh()}
+              >
+                刷新最新状态
+              </Button>
+              <Button
+                icon={<FileTextOutlined />}
+                onClick={() => setDocOrderId(detailOrder.id)}
+              >
+                采购确认单
+              </Button>
+            </Space>
           ) : (
             <span />
           )}
@@ -202,6 +213,11 @@ export function OrderDetailDrawer({
           </div>
         </div>
       )}
+      <OrderProcurementDocumentModal
+        orderId={docOrderId}
+        surface="platform"
+        onClose={() => setDocOrderId(null)}
+      />
     </Drawer>
   );
 }

@@ -30,6 +30,7 @@ import com.yifulu.market.cases.operations.ReliabilityJobs;
 import com.yifulu.market.cases.merchant.SupplierCases;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.cases.trade.OrderProcurementDocumentQueryService;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
@@ -50,6 +51,7 @@ import com.yifulu.market.trigger.http.GovernanceCommandController;
 import com.yifulu.market.trigger.http.InvoiceCommandController;
 import com.yifulu.market.trigger.http.ListingCommandController;
 import com.yifulu.market.trigger.http.MerchantCommandController;
+import com.yifulu.market.trigger.http.OrderDocumentController;
 import com.yifulu.market.trigger.http.PaymentCommandController;
 import com.yifulu.market.trigger.http.PlatformOpsController;
 import com.yifulu.market.trigger.http.PublicCatalogController;
@@ -128,7 +130,8 @@ public final class MockMvcApiDriver {
         CommandKernel kernel = rt.support.kernel();
 
         var authorizationCases = new AuthorizationCases(kernel, authorization, journal, runtime);
-        var merchantCases = new MerchantOnboardingCases(kernel, authorization, journal, runtime, authorizationCases);
+        var merchantCases = new MerchantOnboardingCases(
+                kernel, authorization, journal, runtime, authorizationCases, rt.wechatPayPort());
         var listings = new ListingLifecycleCases(kernel, authorization, journal, runtime);
         var bulkImport = new BulkCatalogImportCases(kernel, authorization, journal, runtime);
         var inventory = new InventoryCases(kernel, authorization, journal, runtime);
@@ -152,6 +155,7 @@ public final class MockMvcApiDriver {
         var maintenance = new PlatformMaintenanceCases(authorization, runtime);
         var invoices = new InvoiceCases(kernel, authorization, journal, runtime);
         var queries = new QueryFacade(authorization, runtime, rt.uow());
+        queries.setWechatPayPort(rt.wechatPayPort());
 
         return assemble(
                 runtime,
@@ -385,6 +389,7 @@ public final class MockMvcApiDriver {
                         Optional.ofNullable(wechatShipping),
                         Optional.ofNullable(logistics)),
                 new QueryResourceController(runtime, evidence, query, rateLimiters),
+                new OrderDocumentController(new OrderProcurementDocumentQueryService(authorization, runtime)),
                 new WechatLogisticsController(
                         authorization,
                         runtime,

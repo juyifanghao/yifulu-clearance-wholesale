@@ -1,12 +1,25 @@
 const ui = require("../../utils/ui");
 const { api, run } = ui;
-const { emptyInvoiceForm, decorateInvoiceRecord, decorateProfile, validateInvoiceHeader } = require("../../utils/invoice");
+const {
+  emptyInvoiceForm,
+  decorateInvoiceRecord,
+  decorateProfile,
+  validateInvoiceHeader,
+  supportsOnlineInvoicing,
+  summarizeTaxPolicy,
+} = require("../../utils/invoice");
+const { calcOrderRefundedCents, calcOrderHeldRefundCents } = require("../../utils/orderView");
 
 Page({
   data: {
     tab: "records",
     records: [],
     profiles: [],
+    eligibleOrders: [],
+    requestSheetOpen: false,
+    requestOrder: null,
+    selectedProfileId: "__INLINE__",
+    requestForm: emptyInvoiceForm(),
     formOpen: false,
     canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     editingId: "",
@@ -21,8 +34,8 @@ Page({
     const init = {
       canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     };
-    if (options && options.tab === "profiles") {
-      init.tab = "profiles";
+    if (options && (options.tab === "profiles" || options.tab === "apply")) {
+      init.tab = options.tab;
     }
     this.setData(init);
   },
@@ -45,17 +58,183 @@ Page({
   },
   load() {
     return run(this, async () => {
-      const [invoices, profiles] = await Promise.all([
+      const [invoices, profiles, orders] = await Promise.all([
         api.all("invoices"),
         api.all("invoiceProfiles"),
+        api.all("orders").catch(() => []),
       ]);
+      const invoiceList = invoices || [];
+      const invoiceByOrder = new Map();
+      for (const inv of invoiceList) {
+        if (inv && inv.orderId) invoiceByOrder.set(inv.orderId, inv);
+      }
+      const paidCandidates = (orders || []).filter((o) => {
+        if (!o || o.paymentState !== "PAID") return false;
+        if (o.state === "CANCELLED" || o.state === "PAYMENT_EXCEPTION") return false;
+        const refunded = calcOrderRefundedCents(o);
+        const held = calcOrderHeldRefundCents(o);
+        const netPaid = Math.max(0, Number(o.totalCents || 0) - refunded);
+        if (netPaid <= 0 || held > 0) return false;
+        const existing = invoiceByOrder.get(o.id);
+        if (!existing) return true;
+        if (existing.state === "REJECTED") return true;
+        return existing.state === "RED_FLUSHED" && !existing.redAmountVerificationRequired;
+      });
+      const merchantIds = Array.from(
+        new Set(paidCandidates.map((o) => o.merchantId).filter(Boolean)),
+      );
+      const shopMap = new Map();
+      await Promise.all(
+        merchantIds.map(async (mid) => {
+          try {
+            const shop = await api.request("/api/shops/" + encodeURIComponent(mid));
+            if (shop) shopMap.set(mid, shop);
+          } catch (ignored) {
+            // fallback to order.sellerType when storefront lookup fails
+          }
+        }),
+      );
+      const eligibleOrders = [];
+      for (const o of paidCandidates) {
+        const shop = shopMap.get(o.merchantId) || null;
+        const sellerType = o.sellerType || (shop && shop.sellerType) || "";
+        const taxPolicy = (shop && shop.taxPolicy) || null;
+        if (!supportsOnlineInvoicing(taxPolicy, sellerType)) continue;
+        const refunded = calcOrderRefundedCents(o);
+        const netPaid = Math.max(0, Number(o.totalCents || 0) - refunded);
+        const supportedTypes =
+          taxPolicy && Array.isArray(taxPolicy.supportedInvoiceTypes) && taxPolicy.supportedInvoiceTypes.length
+            ? taxPolicy.supportedInvoiceTypes
+            : ["NORMAL", "SPECIAL"];
+        eligibleOrders.push({
+          orderId: o.id,
+          shortNo: "#" + ui.shortId(o.id),
+          shopName: (shop && shop.shopName) || (sellerType === "SELF_OPERATED" ? "易富路自营" : "入驻商家"),
+          sellerType,
+          issuerModeText: sellerType === "SELF_OPERATED" ? "平台自营开票" : "商家直开",
+          netPaidCents: netPaid,
+          netPaidText: ui.money(netPaid),
+          supportedInvoiceTypes: supportedTypes,
+          supportsSpecial: supportedTypes.indexOf("SPECIAL") >= 0,
+          taxPolicySummary: summarizeTaxPolicy(taxPolicy, sellerType),
+        });
+      }
       this.setData({
-        records: (invoices || []).map(decorateInvoiceRecord),
+        records: invoiceList.map(decorateInvoiceRecord),
         profiles: (profiles || [])
           .filter((x) => x.state === "ACTIVE")
           .map(decorateProfile),
+        eligibleOrders,
         loaded: true,
       });
+    });
+  },
+  openOrderInvoiceSheet(e) {
+    const orderId = e.currentTarget.dataset.orderId;
+    const target = (this.data.eligibleOrders || []).find((x) => x.orderId === orderId);
+    if (!target) return;
+    const compatibleProfiles = (this.data.profiles || []).filter(
+      (p) => target.supportedInvoiceTypes.indexOf(p.invoiceType) >= 0,
+    );
+    const defaultType = target.supportedInvoiceTypes[0] || "NORMAL";
+    this.setData({
+      requestSheetOpen: true,
+      requestOrder: target,
+      selectedProfileId: compatibleProfiles.length ? compatibleProfiles[0].id : "__INLINE__",
+      requestForm: Object.assign(emptyInvoiceForm(), {
+        invoiceType: defaultType,
+        buyerKind: defaultType === "SPECIAL" ? "ENTERPRISE" : "ENTERPRISE",
+      }),
+      error: "",
+      errorRef: "",
+    });
+  },
+  closeOrderInvoiceSheet() {
+    this.setData({
+      requestSheetOpen: false,
+      requestOrder: null,
+      error: "",
+      errorRef: "",
+    });
+  },
+  pickRequestProfile(e) {
+    this.setData({
+      selectedProfileId: e.currentTarget.dataset.id || "__INLINE__",
+      error: "",
+      errorRef: "",
+    });
+  },
+  pickRequestInvoiceType(e) {
+    const invoiceType = e.currentTarget.dataset.value || "NORMAL";
+    const order = this.data.requestOrder;
+    if (order && order.supportedInvoiceTypes.indexOf(invoiceType) < 0) return;
+    const isSpecial = invoiceType === "SPECIAL";
+    this.setData({
+      requestForm: Object.assign({}, this.data.requestForm, {
+        invoiceType,
+        buyerKind: isSpecial ? "ENTERPRISE" : this.data.requestForm.buyerKind,
+      }),
+      error: "",
+      errorRef: "",
+    });
+  },
+  pickRequestBuyerKind(e) {
+    const buyerKind = e.currentTarget.dataset.value || "ENTERPRISE";
+    if (this.data.requestForm.invoiceType === "SPECIAL" && buyerKind !== "ENTERPRISE") {
+      return;
+    }
+    this.setData({
+      requestForm: Object.assign({}, this.data.requestForm, { buyerKind }),
+      error: "",
+      errorRef: "",
+    });
+  },
+  onRequestField(e) {
+    const field = e.currentTarget.dataset.field;
+    this.setData({
+      requestForm: Object.assign({}, this.data.requestForm, {
+        [field]: e.detail.value,
+      }),
+      error: "",
+      errorRef: "",
+    });
+  },
+  submitOrderInvoiceRequest() {
+    const order = this.data.requestOrder;
+    if (!order) return Promise.resolve();
+    const selected = this.data.selectedProfileId || "__INLINE__";
+    let payload;
+    if (selected !== "__INLINE__") {
+      payload = { orderId: order.orderId, profileId: selected };
+    } else {
+      const f = this.data.requestForm;
+      const hint = validateInvoiceHeader(f);
+      if (hint) {
+        this.setData({ error: hint, errorRef: "" });
+        return Promise.resolve();
+      }
+      payload = {
+        orderId: order.orderId,
+        profileId: "",
+        invoiceType: f.invoiceType,
+        buyerKind: f.buyerKind,
+        title: String(f.title || "").trim(),
+        taxId: String(f.taxId || "").trim(),
+        email: String(f.email || "").trim(),
+        bankName: f.invoiceType === "SPECIAL" ? String(f.bankName || "").trim() : "",
+        bankAccount: f.invoiceType === "SPECIAL" ? String(f.bankAccount || "").trim() : "",
+        registerAddress: f.invoiceType === "SPECIAL" ? String(f.registerAddress || "").trim() : "",
+        registerPhone: f.invoiceType === "SPECIAL" ? String(f.registerPhone || "").trim() : "",
+      };
+    }
+    return run(this, async () => {
+      await api.command("invoice.request", payload, "inv.req." + order.orderId);
+      this.setData({ requestSheetOpen: false, requestOrder: null, tab: "records" });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "开票申请已提交", icon: "none" });
+      }
+    }).then(() => {
+      if (!this.data.error) return this.load();
     });
   },
   openCreate() {

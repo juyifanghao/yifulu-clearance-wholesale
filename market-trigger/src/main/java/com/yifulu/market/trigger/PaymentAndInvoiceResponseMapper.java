@@ -67,7 +67,8 @@ final class PaymentAndInvoiceResponseMapper {
                 value.redFlushedBy(),
                 value.redFlushedAt(),
                 value.createdAt(),
-                value.updatedAt());
+                value.updatedAt(),
+                value.issuerMode());
     }
 
     static PaymentOrderResponseDTO from(PaymentOrder value) {

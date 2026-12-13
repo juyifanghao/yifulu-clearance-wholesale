@@ -6,6 +6,9 @@
     <view class="tab {{tab === 'records' ? 'active' : ''}}" data-tab="records" bindtap="switchTab">
       发票记录 ({{records.length}})
     </view>
+    <view class="tab {{tab === 'apply' ? 'active' : ''}}" data-tab="apply" bindtap="switchTab">
+      可开票订单 ({{eligibleOrders.length}})
+    </view>
     <view class="tab {{tab === 'profiles' ? 'active' : ''}}" data-tab="profiles" bindtap="switchTab">
       发票抬头 ({{profiles.length}})
     </view>
@@ -27,6 +30,10 @@
       <view class="kv">
         <text class="k">关联订单</text>
         <text class="v text-link" style="margin:0" data-order-id="{{item.orderId}}" bindtap="openOrder">订单 {{item.orderShortNo}} ›</text>
+      </view>
+      <view class="kv">
+        <text class="k">开票主体</text>
+        <text class="v">{{item.issuerModeText}}</text>
       </view>
       <view class="kv">
         <text class="k">发票类型</text>
@@ -90,6 +97,108 @@
         <button wx:elif="{{item.state === 'RED_FLUSHED'}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">查看订单</button>
       </view>
     </view>
+  </block>
+
+  <block wx:if="{{tab === 'apply' && authState !== 'LOGIN_REQUIRED'}}">
+    <view wx:if="{{loaded && !busy && !eligibleOrders.length}}" class="state-card">
+      <view class="state-title">暂无待申请开票的已付款订单</view>
+      <view class="muted" style="margin-top:8rpx">仅展示平台自营或已开通在线开票的入驻商家已付款订单</view>
+    </view>
+
+    <view wx:for="{{eligibleOrders}}" wx:key="orderId" class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <text class="card-title">{{item.shopName}}</text>
+        <text class="tag tag-blue">{{item.issuerModeText}}</text>
+      </view>
+      <view class="kv">
+        <text class="k">订单编号</text>
+        <text class="v mono">{{item.shortNo}}</text>
+      </view>
+      <view class="kv">
+        <text class="k">可开票额</text>
+        <text class="v price" style="font-size:28rpx">¥{{item.netPaidText}}</text>
+      </view>
+      <view class="note" style="margin-top:8rpx">
+        卖家税票承诺：{{item.taxPolicySummary}}
+      </view>
+      <view class="row" style="margin-top:12rpx">
+        <button class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单</button>
+        <button class="primary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrderInvoiceSheet" disabled="{{busy}}">申请开票</button>
+      </view>
+    </view>
+
+    <block wx:if="{{requestSheetOpen && requestOrder}}">
+      <view class="sheet-mask" bindtap="closeOrderInvoiceSheet"></view>
+      <view class="sheet" catchtap="noop">
+        <view class="sheet-close" bindtap="closeOrderInvoiceSheet">×</view>
+        <view class="card-title" style="font-size:30rpx;margin-bottom:8rpx">提交开票申请 · {{requestOrder.shortNo}}</view>
+        <view class="note" style="margin-bottom:12rpx">{{requestOrder.taxPolicySummary}}</view>
+        <view wx:if="{{error}}" class="error">{{error}}</view>
+
+        <view class="label">选择已存抬头或直接填写</view>
+        <view class="seg-row" style="flex-wrap:wrap">
+          <view
+            wx:for="{{profiles}}"
+            wx:key="id"
+            class="seg-btn {{selectedProfileId === item.id ? 'active' : ''}}"
+            data-id="{{item.id}}"
+            bindtap="pickRequestProfile"
+          >
+            {{item.title}} ({{item.invoiceTypeText}})
+          </view>
+          <view class="seg-btn {{selectedProfileId === '__INLINE__' ? 'active' : ''}}" data-id="__INLINE__" bindtap="pickRequestProfile">
+            临时填写抬头
+          </view>
+        </view>
+
+        <block wx:if="{{selectedProfileId === '__INLINE__'}}">
+          <view class="label">发票类型</view>
+          <view class="seg-row">
+            <view class="seg-btn {{requestForm.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickRequestInvoiceType">
+              普通发票
+            </view>
+            <view wx:if="{{requestOrder.supportsSpecial}}" class="seg-btn {{requestForm.invoiceType === 'SPECIAL' ? 'active' : ''}}" data-value="SPECIAL" bindtap="pickRequestInvoiceType">
+              专用发票
+            </view>
+          </view>
+
+          <view class="label">抬头类型</view>
+          <view class="seg-row">
+            <view class="seg-btn {{requestForm.buyerKind === 'ENTERPRISE' ? 'active' : ''}}" data-value="ENTERPRISE" bindtap="pickRequestBuyerKind">
+              企业
+            </view>
+            <view class="seg-btn {{requestForm.buyerKind === 'PERSONAL' ? 'active' : ''}} {{requestForm.invoiceType === 'SPECIAL' ? 'disabled' : ''}}" data-value="PERSONAL" bindtap="pickRequestBuyerKind">
+              个人
+            </view>
+          </view>
+
+          <view class="label">抬头名称 *</view>
+          <input value="{{requestForm.title}}" data-field="title" bindinput="onRequestField" placeholder="企业全称或姓名" maxlength="120"/>
+
+          <view class="label">税号{{requestForm.buyerKind === 'ENTERPRISE' || requestForm.invoiceType === 'SPECIAL' ? ' *' : '（选填）'}}</view>
+          <input value="{{requestForm.taxId}}" data-field="taxId" bindinput="onRequestField" placeholder="15-20 位税号" maxlength="20"/>
+
+          <view class="label">收票邮箱（选填）</view>
+          <input value="{{requestForm.email}}" data-field="email" bindinput="onRequestField" placeholder="接收电子发票" maxlength="120"/>
+
+          <block wx:if="{{requestForm.invoiceType === 'SPECIAL'}}">
+            <view class="label">开户银行 *</view>
+            <input value="{{requestForm.bankName}}" data-field="bankName" bindinput="onRequestField" placeholder="开户银行全称" maxlength="120"/>
+            <view class="label">银行账号 *</view>
+            <input value="{{requestForm.bankAccount}}" data-field="bankAccount" bindinput="onRequestField" placeholder="对公银行账号" maxlength="60"/>
+            <view class="label">注册地址 *</view>
+            <input value="{{requestForm.registerAddress}}" data-field="registerAddress" bindinput="onRequestField" placeholder="营业执照地址" maxlength="200"/>
+            <view class="label">注册电话 *</view>
+            <input value="{{requestForm.registerPhone}}" data-field="registerPhone" bindinput="onRequestField" placeholder="营业执照电话" maxlength="40"/>
+          </block>
+        </block>
+
+        <view class="row" style="margin-top:16rpx">
+          <button class="secondary" bindtap="closeOrderInvoiceSheet" disabled="{{busy}}">取消</button>
+          <button class="primary" bindtap="submitOrderInvoiceRequest" loading="{{busy}}" disabled="{{busy}}">提交开票申请</button>
+        </view>
+      </view>
+    </block>
   </block>
 
   <block wx:if="{{tab === 'profiles' && authState !== 'LOGIN_REQUIRED'}}">

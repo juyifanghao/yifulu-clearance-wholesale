@@ -278,9 +278,33 @@ public class EvidenceCases {
         if (purpose.isWarehouseReceipt())
             authorization.requirePlatformAnyForPublication(tx, actor,
                     Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
-        if (purpose.isInvoice())
-            authorization.requirePlatformAnyForPublication(tx, actor,
-                    Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        if (purpose.isInvoice()
+                && !authorization.hasPlatformAny(tx, actor, Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY))
+                && !hasInvoicingEnabledMerchantAuthority(tx, actor)) {
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
+        }
+    }
+
+    private boolean hasInvoicingEnabledMerchantAuthority(com.yifulu.market.domain.shared.ReadRepository tx,
+            Actor actor) {
+        var ctx = authorization.accessContext(tx, actor);
+        for (var entry : ctx.merchants().entrySet()) {
+            String merchantId = entry.getKey();
+            boolean hasPerm = entry.getValue().owner()
+                    || authorization.hasMerchantAny(
+                            tx, actor, merchantId, ReadAccessPolicy.MERCHANT_INVOICE_PERMISSIONS);
+            if (!hasPerm) {
+                continue;
+            }
+            var merchant = tx.find(Merchant.class, merchantId).orElse(null);
+            if (merchant != null
+                    && merchant.isActive()
+                    && !merchant.selfOperated()
+                    && merchant.taxPolicy().supportsOnlineInvoicing()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private enum PublicationOutcome {
@@ -336,9 +360,11 @@ public class EvidenceCases {
                     || (purpose.isAfterSales()
                             && authorization.hasPlatformAny(tx, actor,
                                     ReadAccessPolicy.PLATFORM_AFTERSALES_READ_PERMISSIONS))
-                    || (purpose.isInvoice() && authorization.hasPlatformAny(tx, actor,
+                    || (purpose.isInvoice() && (authorization.hasPlatformAny(tx, actor,
                             Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY,
-                                    PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
+                                    PermissionCatalog.PLATFORM_RECONCILIATION_READ))
+                            || (evidence.ownerId().equals(actor.userId())
+                                    && hasInvoicingEnabledMerchantAuthority(tx, actor))));
             if (!allowed && purpose.isProduct()) {
                 var ctx = authorization.accessContext(tx, actor);
                 for (var entry : ctx.merchants().entrySet()) {
@@ -375,7 +401,7 @@ public class EvidenceCases {
             if (!allowed && purpose.isInvoice()) {
                 allowed = InvoiceDocumentBindings.deliveredInvoice(tx, evidence)
                         .filter(invoice -> invoice.ownerId().equals(actor.userId()) || authorization.hasMerchantAny(tx,
-                                actor, invoice.merchantId(), Set.of(PermissionCatalog.MERCHANT_ORDER_READ)))
+                                actor, invoice.merchantId(), ReadAccessPolicy.MERCHANT_INVOICE_PERMISSIONS))
                         .isPresent();
             }
             require(allowed, CommonErrorCode.NOT_FOUND);

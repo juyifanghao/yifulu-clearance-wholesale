@@ -236,7 +236,8 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                             request.redFlushedBy(),
                             FulfillmentSqlErrors.toNullableUtcDateTime(request.redFlushedAt()),
                             FulfillmentSqlErrors.toUtcDateTime(request.createdAt()),
-                            FulfillmentSqlErrors.toUtcDateTime(request.updatedAt()));
+                            FulfillmentSqlErrors.toUtcDateTime(request.updatedAt()),
+                            request.issuerMode());
                     insertNewDocuments(mapper, request.id(), request.history(), shaMap);
                     return null;
                 },
@@ -280,6 +281,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                             request.redFlushedBy(),
                             FulfillmentSqlErrors.toNullableUtcDateTime(request.redFlushedAt()),
                             FulfillmentSqlErrors.toUtcDateTime(request.updatedAt()),
+                            request.issuerMode(),
                             expectedVersion);
                     BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                     reconcileDocuments(mapper, request.id(), request.history(), shaMap);
@@ -548,7 +550,8 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
                 FulfillmentSqlErrors.fromUtcDateTime(row.createdAt()),
                 FulfillmentSqlErrors.fromUtcDateTime(row.updatedAt()),
                 history,
-                true);
+                true,
+                row.issuerMode());
     }
 
     private static TaxInvoiceDocument toDocument(InvoiceDocumentRow row) {

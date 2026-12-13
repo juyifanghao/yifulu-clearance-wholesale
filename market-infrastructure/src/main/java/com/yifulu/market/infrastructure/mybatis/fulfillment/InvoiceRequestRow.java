@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.fulfillment;
 
 import java.time.LocalDateTime;
 
-/** 自营开票申请主表（{@code invoice_request}）持久化映射行对象（仅 bank_account_enc 加密）。 */
+/** 开票申请主表（{@code invoice_request}）持久化映射行对象（仅 bank_account_enc 加密）。 */
 public record InvoiceRequestRow(
         String id,
         long version,
@@ -31,4 +31,5 @@ public record InvoiceRequestRow(
         String redFlushedBy,
         LocalDateTime redFlushedAt,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {}
+        LocalDateTime updatedAt,
+        String issuerMode) {}

@@ -32,7 +32,7 @@ class CommandRequestContractTest {
     @Test
     void everyRegisteredRequestPreservesItsPublishedWireShapeAndHasNoDomainInputs() {
         var allCommands = CommandEndpointMetadata.allCommands();
-        assertEquals(80, allCommands.size(), "Native command controllers must expose all 80 commands");
+        assertEquals(81, allCommands.size(), "Native command controllers must expose all 81 commands");
         var mapped = new TreeSet<String>();
         for (var spec : allCommands) {
             if (spec.type() != spec.publishedType()) {
@@ -245,8 +245,9 @@ class CommandRequestContractTest {
                 var reply = http.post(sample.route(), actor, sample.key(), sample.wire(), 200);
                 var expectedData = new LinkedHashMap<>(sample.data());
                 var actualData = new LinkedHashMap<>((Map<String, Object>) reply.get("data"));
-                // Folded Listing fields (state/reviewReason/publishedAt/stockId) were added to ClearanceLot/WholesaleOffer responses.
-                for (String addedField : List.of("state", "reviewReason", "publishedAt", "stockId")) {
+                // Folded Listing fields and Slice-2C Merchant readiness/taxPolicy fields are additive response fields.
+                for (String addedField : List.of("state", "reviewReason", "publishedAt", "stockId",
+                        "taxPolicy", "readinessState", "readinessMissingItems")) {
                     if (!expectedData.containsKey(addedField)) {
                         actualData.remove(addedField);
                     }
@@ -286,7 +287,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(70, routes.size());
+            assertEquals(71, routes.size());
             assertEquals(allCommands.stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(CommandEndpointMetadata.CommandEntry::name).collect(java.util.stream.Collectors.toSet()),
                     routes);

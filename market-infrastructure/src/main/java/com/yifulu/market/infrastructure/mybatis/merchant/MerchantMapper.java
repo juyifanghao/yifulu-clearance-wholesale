@@ -25,7 +25,11 @@ public interface MerchantMapper {
                    state,
                    reason,
                    payee_ref,
-                   seller_type
+                   seller_type,
+                   supported_invoice_types,
+                   price_tax_inclusive,
+                   freight_invoicable,
+                   invoice_lead_days
             FROM merchant
             WHERE id = #{id}
             """)
@@ -42,7 +46,11 @@ public interface MerchantMapper {
                    state,
                    reason,
                    payee_ref,
-                   seller_type
+                   seller_type,
+                   supported_invoice_types,
+                   price_tax_inclusive,
+                   freight_invoicable,
+                   invoice_lead_days
             FROM merchant
             WHERE owner_id = #{ownerId}
             LIMIT 1
@@ -60,7 +68,11 @@ public interface MerchantMapper {
                    state,
                    reason,
                    payee_ref,
-                   seller_type
+                   seller_type,
+                   supported_invoice_types,
+                   price_tax_inclusive,
+                   freight_invoicable,
+                   invoice_lead_days
             FROM merchant
             WHERE payee_ref = #{payeeRef}
             LIMIT 1
@@ -78,7 +90,11 @@ public interface MerchantMapper {
                    state,
                    reason,
                    payee_ref,
-                   seller_type
+                   seller_type,
+                   supported_invoice_types,
+                   price_tax_inclusive,
+                   freight_invoicable,
+                   invoice_lead_days
             FROM merchant
             WHERE state = #{state}
               AND id > #{afterId}
@@ -102,7 +118,11 @@ public interface MerchantMapper {
                 state,
                 reason,
                 payee_ref,
-                seller_type
+                seller_type,
+                supported_invoice_types,
+                price_tax_inclusive,
+                freight_invoicable,
+                invoice_lead_days
             ) VALUES (
                 #{id},
                 #{version},
@@ -113,7 +133,11 @@ public interface MerchantMapper {
                 #{state},
                 #{reason},
                 #{payeeRef},
-                #{sellerType}
+                #{sellerType},
+                #{supportedInvoiceTypes},
+                #{priceTaxInclusive},
+                #{freightInvoicable},
+                #{invoiceLeadDays}
             )
             """)
     int insertMerchant(
@@ -126,7 +150,11 @@ public interface MerchantMapper {
             @Param("state") String state,
             @Param("reason") String reason,
             @Param("payeeRef") String payeeRef,
-            @Param("sellerType") String sellerType);
+            @Param("sellerType") String sellerType,
+            @Param("supportedInvoiceTypes") String supportedInvoiceTypes,
+            @Param("priceTaxInclusive") boolean priceTaxInclusive,
+            @Param("freightInvoicable") boolean freightInvoicable,
+            @Param("invoiceLeadDays") int invoiceLeadDays);
 
     /** 基于显式预期版本执行商家乐观锁更新（命中 PRIMARY）。 */
     @Update("""
@@ -138,7 +166,11 @@ public interface MerchantMapper {
                 state = #{state},
                 reason = #{reason},
                 payee_ref = #{payeeRef},
-                seller_type = #{sellerType}
+                seller_type = #{sellerType},
+                supported_invoice_types = #{supportedInvoiceTypes},
+                price_tax_inclusive = #{priceTaxInclusive},
+                freight_invoicable = #{freightInvoicable},
+                invoice_lead_days = #{invoiceLeadDays}
             WHERE id = #{id}
               AND version = #{expectedVersion}
             """)
@@ -151,5 +183,9 @@ public interface MerchantMapper {
             @Param("reason") String reason,
             @Param("payeeRef") String payeeRef,
             @Param("sellerType") String sellerType,
+            @Param("supportedInvoiceTypes") String supportedInvoiceTypes,
+            @Param("priceTaxInclusive") boolean priceTaxInclusive,
+            @Param("freightInvoicable") boolean freightInvoicable,
+            @Param("invoiceLeadDays") int invoiceLeadDays,
             @Param("expectedVersion") long expectedVersion);
 }

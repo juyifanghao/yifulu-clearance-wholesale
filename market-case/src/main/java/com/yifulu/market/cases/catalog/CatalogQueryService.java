@@ -2,11 +2,14 @@ package com.yifulu.market.cases.catalog;
 
 import com.yifulu.market.cases.cart.CartViewProjector;
 import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.merchant.MerchantReadinessEvaluator;
 import com.yifulu.market.cases.operations.ReadPage;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
@@ -52,7 +55,10 @@ public class CatalogQueryService {
             String servicePhone,
             String pickupAddress,
             Set<String> categories,
-            List<PickupPointView> pickupPoints) {}
+            List<PickupPointView> pickupPoints,
+            MerchantTaxPolicy taxPolicy,
+            String readinessState,
+            List<String> readinessMissingItems) {}
 
     public sealed interface CartLineView permits PricedCartLineView, UnavailableCartLineView {
         String listingId();
@@ -143,6 +149,7 @@ public class CatalogQueryService {
     private final CatalogUnitOfWork catalogReads;
     private final CatalogDetailHydrator detailHydrator;
     private final CartViewProjector cartViewProjector;
+    private WechatPayPort wechatPayPort;
 
     public CatalogQueryService(CaseSupport support, CatalogUnitOfWork catalogReads) {
         this(support, support, catalogReads);
@@ -156,6 +163,15 @@ public class CatalogQueryService {
         this.catalogReads = Objects.requireNonNull(catalogReads, "catalogReads");
         this.detailHydrator = new CatalogDetailHydrator(this.runtime);
         this.cartViewProjector = new CartViewProjector(this.runtime);
+    }
+
+    @Autowired(required = false)
+    public void setWechatPayPort(WechatPayPort wechatPayPort) {
+        this.wechatPayPort = wechatPayPort;
+    }
+
+    public MerchantReadinessEvaluator.Result evaluateReadiness(Merchant merchant) {
+        return MerchantReadinessEvaluator.evaluate(merchant, runtime.settings(), wechatPayPort);
     }
 
     public List<Category> categories(String scene) {
@@ -197,6 +213,7 @@ public class CatalogQueryService {
             validation.requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
             var pickupPoints = detailHydrator.enabledPickupPoints(tx, merchant.id());
+            var readiness = evaluateReadiness(merchant);
             return new ShopView(
                     merchant.id(),
                     merchant.sellerType().name(),
@@ -207,7 +224,10 @@ public class CatalogQueryService {
                     storefront.map(Storefront::servicePhone).orElse(""),
                     storefront.map(Storefront::pickupAddress).orElse(""),
                     merchant.categories(),
-                    pickupPoints);
+                    pickupPoints,
+                    merchant.taxPolicy(),
+                    readiness.state().name(),
+                    readiness.missingItems());
         });
     }
 

@@ -34,6 +34,7 @@ import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -110,6 +111,11 @@ public class ResourceQueryService {
         this.userRoles = Objects.requireNonNull(userRoles, "userRoles");
         this.maskingPolicy = new ResourceMaskingPolicy(this.authorization);
         this.listEnricher = new ResourceListEnricher(this.authorization, this.runtime, this.maskingPolicy);
+    }
+
+    @Autowired(required = false)
+    public void setWechatPayPort(WechatPayPort wechatPayPort) {
+        this.listEnricher.setWechatPayPort(wechatPayPort);
     }
 
     public Object resource(Actor actor, String kind, String id) {

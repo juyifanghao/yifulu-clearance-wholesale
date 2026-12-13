@@ -455,6 +455,7 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("redFlushedBy", ""),
                 Map.entry("redFlushedAt", cursorTime),
                 Map.entry("updatedAt", cursorTime),
+                Map.entry("issuerMode", "PLATFORM_SELF_OPERATED"),
                 Map.entry("expectedVersion", 1L)));
         params.put(p + "updateDocumentVerification", Map.of(
                 "id", 1L, "invoiceRequestId", "inv_exp_001", "evidenceId", "ev_inv_exp_1",

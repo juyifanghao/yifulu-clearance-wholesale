@@ -22,6 +22,7 @@ import com.yifulu.market.trigger.http.GovernanceCommandController;
 import com.yifulu.market.trigger.http.InvoiceCommandController;
 import com.yifulu.market.trigger.http.ListingCommandController;
 import com.yifulu.market.trigger.http.MerchantCommandController;
+import com.yifulu.market.trigger.http.OrderDocumentController;
 import com.yifulu.market.trigger.http.PaymentCommandController;
 import com.yifulu.market.trigger.http.PlatformOpsController;
 import com.yifulu.market.trigger.http.PublicCatalogController;
@@ -60,6 +61,7 @@ public final class CommandEndpointMetadata {
             BuyerFrequentItemsController.class,
             PublicCatalogController.class,
             QueryResourceController.class,
+            OrderDocumentController.class,
             WechatLogisticsController.class,
             PlatformOpsController.class);
 

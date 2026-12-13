@@ -63,7 +63,7 @@ public class QueryResourceController {
         this.evidenceCases = Objects.requireNonNull(evidenceCases, "evidenceCases");
         this.queries = Objects.requireNonNull(queries, "queries");
         this.rateLimiters = Objects.requireNonNull(rateLimiters, "rateLimiters");
-        this.reads = new ReadContracts(runtime.codec());
+        this.reads = new ReadContracts(runtime.codec(), this.queries::evaluateMerchantReadiness);
     }
 
     @GetMapping("/api/me")

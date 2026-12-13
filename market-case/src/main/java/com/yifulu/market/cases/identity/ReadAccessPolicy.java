@@ -75,6 +75,12 @@ public class ReadAccessPolicy {
             PermissionCatalog.MERCHANT_INVENTORY_ADJUST,
             PermissionCatalog.MERCHANT_SHOP_EDIT);
 
+    /** 单一真源：入驻商家开票/驳回/红冲与发票记录读取授权集合（店主天然拥有全部商家权限）。 */
+    public static final Set<String> MERCHANT_INVOICE_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_READ,
+            PermissionCatalog.MERCHANT_REFUND_REQUEST,
+            PermissionCatalog.MERCHANT_SHOP_EDIT);
+
     /** Single source of truth for view -> platform list / platform resource / merchant permissions. */
     private static final Map<String, ReadRule> MATRIX = buildMatrix();
 
@@ -132,7 +138,7 @@ public class ReadAccessPolicy {
                         MERCHANT_AFTERSALES_READ_PERMISSIONS));
         rules.put("invoices",
                 both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
-                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
+                        MERCHANT_INVOICE_PERMISSIONS));
         rules.put("reconciliation", platformOnly(Set.of(PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
         rules.put("aftersales", both(PLATFORM_AFTERSALES_READ_PERMISSIONS, MERCHANT_AFTERSALES_READ_PERMISSIONS));
         rules.put("orders", both(

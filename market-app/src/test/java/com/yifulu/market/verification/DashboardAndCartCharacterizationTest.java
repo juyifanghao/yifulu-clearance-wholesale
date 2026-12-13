@@ -414,7 +414,8 @@ class DashboardAndCartCharacterizationTest {
     void shopViewCharacterizationLocksExactKeysPickupPointsAndHttpParity() {
         var shopKeys = Set.of(
                 "merchantId", "sellerType", "legalName", "shopName", "logoRef",
-                "intro", "servicePhone", "pickupAddress", "categories", "pickupPoints");
+                "intro", "servicePhone", "pickupAddress", "categories", "pickupPoints",
+                "taxPolicy", "readinessState", "readinessMissingItems");
         var pointKeys = Set.of("id", "merchantId", "name", "address", "contactPhone", "businessHours");
         try (var f = new MarketTestWorld()) {
             var api = MockMvcApiDriver.of(f);

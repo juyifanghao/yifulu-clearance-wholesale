@@ -15,7 +15,41 @@ public record ShopResponseDTO(
         String servicePhone,
         String pickupAddress,
         Set<String> categories,
-        List<PickupPointDTO> pickupPoints) implements HttpData {
+        List<PickupPointDTO> pickupPoints,
+        MerchantTaxPolicyDTO taxPolicy,
+        String readinessState,
+        List<String> readinessMissingItems) implements HttpData {
+    public ShopResponseDTO(
+            String merchantId,
+            String sellerType,
+            String legalName,
+            String shopName,
+            String logoRef,
+            String intro,
+            String servicePhone,
+            String pickupAddress,
+            Set<String> categories,
+            List<PickupPointDTO> pickupPoints) {
+        this(
+                merchantId,
+                sellerType,
+                legalName,
+                shopName,
+                logoRef,
+                intro,
+                servicePhone,
+                pickupAddress,
+                categories,
+                pickupPoints,
+                new MerchantTaxPolicyDTO(
+                        "SELF_OPERATED".equals(sellerType) ? Set.of("NORMAL", "SPECIAL") : Set.of(),
+                        true,
+                        true,
+                        7),
+                "READY_FOR_TRADE",
+                List.of());
+    }
+
     public record PickupPointDTO(
             String id,
             String merchantId,

@@ -5,6 +5,7 @@ import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
 import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
 import com.yifulu.market.api.dto.merchant.FreightPolicyResponseDTO;
 import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicyDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontFreightConfigResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
@@ -12,6 +13,7 @@ import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
 import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
 import com.yifulu.market.api.dto.payment.ReconciliationResponseDTO;
 import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
+import com.yifulu.market.cases.merchant.MerchantReadinessEvaluator;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.StaticRoleView;
 import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
@@ -19,6 +21,7 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
@@ -71,9 +74,28 @@ final class GovernanceResponseMapper {
                 value.enabled());
     }
 
+    static MerchantTaxPolicyDTO from(MerchantTaxPolicy value) {
+        if (value == null)
+            return null;
+        return new MerchantTaxPolicyDTO(
+                value.supportedInvoiceTypes(),
+                value.priceTaxInclusive(),
+                value.freightInvoicable(),
+                value.issueLeadDays());
+    }
+
     static MerchantResponseDTO from(Merchant value) {
         if (value == null)
             return null;
+        return from(value, MerchantReadinessEvaluator.evaluate(value, null, null));
+    }
+
+    static MerchantResponseDTO from(Merchant value, MerchantReadinessEvaluator.Result readiness) {
+        if (value == null)
+            return null;
+        var resolvedReadiness = readiness != null
+                ? readiness
+                : MerchantReadinessEvaluator.evaluate(value, null, null);
         return new MerchantResponseDTO(
                 value.id(),
                 value.version(),
@@ -86,7 +108,10 @@ final class GovernanceResponseMapper {
                 value.reason(),
                 value.payeeRef(),
                 value.selfOperated(),
-                value.sellerType() == null ? null : value.sellerType().name());
+                value.sellerType() == null ? null : value.sellerType().name(),
+                from(value.taxPolicy()),
+                resolvedReadiness.state().name(),
+                resolvedReadiness.missingItems());
     }
 
     static PickupPointResponseDTO from(PickupPoint value) {
