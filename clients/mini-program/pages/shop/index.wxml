@@ -5,20 +5,20 @@
   <view wx:if="{{error && !shop}}" class="load-more" bindtap="reload">加载失败，点击重试</view>
 
   <view wx:if="{{shop}}" class="shop-head">
-    <view class="row-between">
-      <view class="group-head-left">
+    <view class="shop-head-top">
+      <view class="group-head-left shop-head-main">
         <view class="shop-avatar">
           <image wx:if="{{shopLogoSrc && !logoFailed}}" class="shop-logo-img" src="{{shopLogoSrc}}" mode="aspectFill" binderror="onLogoError"/>
           <text wx:else="">{{shopInitial || '店'}}</text>
         </view>
-        <view class="line-body">
+        <view class="line-body shop-head-info">
           <view class="shop-name">{{shop.shopName}}<seller-badge source="{{shop}}"/></view>
-          <view wx:if="{{shop.intro}}" class="muted">{{shop.intro}}</view>
+          <view wx:if="{{shop.intro}}" class="muted shop-intro">{{shop.intro}}</view>
         </view>
       </view>
       <view class="shop-head-actions">
-        <button class="btn btn-sm btn-ghost shop-share-btn" open-type="share">分享店铺</button>
-        <view wx:if="{{shop.servicePhone}}" class="btn btn-sm btn-ghost" bindtap="call">联系商家</view>
+        <button class="btn btn-sm btn-ghost shop-share-btn" size="mini" open-type="share">分享店铺</button>
+        <view wx:if="{{shop.servicePhone}}" class="btn btn-sm btn-ghost shop-contact-btn" bindtap="call">联系商家</view>
       </view>
     </view>
 
