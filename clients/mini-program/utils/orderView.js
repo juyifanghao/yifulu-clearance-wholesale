@@ -211,13 +211,22 @@ function buildProgressSteps(o, orderShipments) {
       ? inTransitUnreceivedQty > 0
       : hasUnreceivedShipmentFallback;
 
+  const awaitingFreightQuote = o.state === "AWAITING_FREIGHT_QUOTE";
+  const awaitingFreightConfirm = o.state === "AWAITING_FREIGHT_CONFIRM";
+
   return [
     {
       label: "提交订单",
       status: "done",
     },
     {
-      label: paid ? "已付款" : "待付款",
+      label: paid
+        ? "已付款"
+        : awaitingFreightQuote
+          ? "待核运费"
+          : awaitingFreightConfirm
+            ? "待确认运费"
+            : "待付款",
       status: paid ? "done" : "current",
     },
     {
@@ -298,6 +307,19 @@ function decorateOrderDetail(o, orderShipments) {
     o.state !== "PAYMENT_EXCEPTION" &&
     heldRefundCents > 0;
   const netInvoiceableCents = Math.max(0, Number(o.totalCents || 0) - refundedCents);
+  const isFreightCollect =
+    o.freightSettlement === "COLLECT_ON_DELIVERY" ||
+    o.freightMode === "FREIGHT_COLLECT";
+  const isNegotiatedFreight = o.freightMode === "NEGOTIATED_FREIGHT";
+  const awaitingFreightQuote = o.state === "AWAITING_FREIGHT_QUOTE";
+  const awaitingFreightConfirm = o.state === "AWAITING_FREIGHT_CONFIRM";
+  const freightModeText = o.freightMode
+    ? ui.label("freightMode", o.freightMode)
+    : "";
+  const purchasePurposeText = o.purchasePurpose
+    ? ui.label("purchasePurpose", o.purchasePurpose)
+    : "";
+  const disclosureAckAtText = ui.timeText(o.disclosureAckAt);
   const displayState =
     o.state === "ACTIVE" ? ui.orderStateText(o) : state(o.state);
   return Object.assign({}, o, {
@@ -310,6 +332,13 @@ function decorateOrderDetail(o, orderShipments) {
     goodsText: money(goodsCents),
     freightText: money(freightCents),
     totalText: money(o.totalCents),
+    isFreightCollect,
+    isNegotiatedFreight,
+    awaitingFreightQuote,
+    awaitingFreightConfirm,
+    freightModeText,
+    purchasePurposeText,
+    disclosureAckAtText,
     refundedCents,
     refundedText: refundedCents > 0 ? money(refundedCents) : "",
     heldRefundCents,

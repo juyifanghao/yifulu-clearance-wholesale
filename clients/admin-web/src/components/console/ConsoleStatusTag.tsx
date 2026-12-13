@@ -121,6 +121,8 @@ const MERCHANT_STATUS_MAP: Readonly<Record<Merchant["status"] | "APPLIED", Conso
 };
 
 const ORDER_STATUS_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {
+  AWAITING_FREIGHT_QUOTE: { label: ORDER_RAW_STATE_LABEL.AWAITING_FREIGHT_QUOTE, color: "warning" },
+  AWAITING_FREIGHT_CONFIRM: { label: ORDER_RAW_STATE_LABEL.AWAITING_FREIGHT_CONFIRM, color: "warning" },
   PENDING_PAYMENT: { label: ORDER_RAW_STATE_LABEL.PENDING_PAYMENT, color: "warning" },
   ACTIVE: { label: ORDER_RAW_STATE_LABEL.ACTIVE, color: "processing" },
   TO_SHIP: { label: "待发货", color: "warning" },

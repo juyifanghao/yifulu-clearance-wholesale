@@ -2,7 +2,11 @@ import { CopyOutlined } from "@ant-design/icons";
 import { Button, Descriptions, Progress, Space, Tag } from "antd";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
 import { CopyId } from "../../../components/primitives";
-import { formatMoneyYuan } from "../../../domain/money";
+import {
+  FREIGHT_MODE_LABEL,
+  PURCHASE_PURPOSE_LABEL,
+} from "../../../constants/domainLabels";
+import { formatMoneyFromCents, formatMoneyYuan } from "../../../domain/money";
 import {
   isOrderAwaitingShipment,
   isOrderPartiallyShipped,
@@ -108,6 +112,34 @@ export function OrderDetailSummary({
                 </strong>
               ),
             },
+            ...(order.freightMode
+              ? [
+                  {
+                    key: "freightMode",
+                    label: "运费模式与说明",
+                    children: (
+                      <span>
+                        {FREIGHT_MODE_LABEL[order.freightMode] ??
+                          order.freightMode}
+                        {typeof order.freightCents === "number"
+                          ? `（线上运费 ${formatMoneyFromCents(order.freightCents)}）`
+                          : ""}
+                        {order.freightNote ? ` · ${order.freightNote}` : ""}
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
+            ...(order.purchasePurpose &&
+            PURCHASE_PURPOSE_LABEL[order.purchasePurpose]
+              ? [
+                  {
+                    key: "purchasePurpose",
+                    label: "采购用途声明",
+                    children: PURCHASE_PURPOSE_LABEL[order.purchasePurpose],
+                  },
+                ]
+              : []),
           ]}
         />
       ) : (

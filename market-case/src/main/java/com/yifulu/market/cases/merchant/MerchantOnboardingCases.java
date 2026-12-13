@@ -10,18 +10,25 @@ import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.RetryOnDeadlock;
+import com.yifulu.market.api.dto.merchant.FreightPolicyRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantResubmitRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontFreightPolicySaveRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.FreightMode;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
+import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -38,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import static com.yifulu.market.types.BusinessException.require;
@@ -343,6 +351,120 @@ public class MerchantOnboardingCases {
                     eventJournal.emit(tx, actor, OutboxEventType.STOREFRONT_UPDATED, next);
                     return next;
                 });
+    }
+
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "SaveStorefrontFreightPolicy")
+    public Storefront saveFreightPolicy(Actor actor, String key, StorefrontFreightPolicySaveRequestDTO command) {
+        return commandKernel.write(
+                actor,
+                CommandId.MERCHANT_FREIGHT_POLICY,
+                key,
+                command,
+                Storefront.class,
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    actorAuthorization.merchant(
+                            tx,
+                            actor,
+                            Checks.text(command.merchantId(), "MERCHANT_ID", 80),
+                            PermissionCatalog.MERCHANT_SHOP_EDIT);
+                },
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    String merchantId = Checks.text(command.merchantId(), "MERCHANT_ID", 80);
+                    var merchant = tx.get(Merchant.class, merchantId);
+                    require(merchant.stateEnum().allowsStorefrontEdit(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                    var existing = tx.find(Storefront.class, merchant.id());
+                    StorefrontFreightConfig currentConfig = existing
+                            .map(Storefront::freightConfig)
+                            .orElse(StorefrontFreightConfig.empty());
+                    StorefrontFreightConfig nextConfig = resolveNextFreightConfig(
+                            tx, merchant.id(), currentConfig, command);
+                    Storefront next = existing.isPresent()
+                            ? existing.get().updateFreightConfig(nextConfig, runtime.now())
+                            : new Storefront(
+                                    merchant.id(),
+                                    0,
+                                    merchant.ownerId(),
+                                    merchant.id(),
+                                    merchant.legalName(),
+                                    "",
+                                    "",
+                                    "",
+                                    "",
+                                    runtime.now(),
+                                    nextConfig);
+                    tx.save(next, existing.map(Storefront::version).orElse(-1L));
+                    eventJournal.emit(tx, actor, OutboxEventType.STOREFRONT_FREIGHT_POLICY_UPDATED, next);
+                    return next;
+                });
+    }
+
+    private static StorefrontFreightConfig resolveNextFreightConfig(
+            ReadRepository tx,
+            String merchantId,
+            StorefrontFreightConfig currentConfig,
+            StorefrontFreightPolicySaveRequestDTO command) {
+        if (command.listingId() != null && !command.listingId().isBlank()) {
+            String normalizedListingId = Checks.text(command.listingId(), "LISTING_ID", 80);
+            verifyListingBelongsToMerchantIfPresent(tx, merchantId, normalizedListingId);
+            var nextPolicies = new TreeMap<>(currentConfig.listingPolicies());
+            if (Boolean.TRUE.equals(command.removeListingPolicy()) || command.policy() == null) {
+                nextPolicies.remove(normalizedListingId);
+            } else {
+                nextPolicies.put(normalizedListingId, toFreightPolicy(command.policy()));
+            }
+            FreightPolicy nextDefault = command.defaultPolicy() != null
+                    ? toFreightPolicy(command.defaultPolicy())
+                    : currentConfig.defaultPolicy();
+            return new StorefrontFreightConfig(nextDefault, nextPolicies);
+        }
+        FreightPolicy nextDefault = command.defaultPolicy() == null
+                ? null
+                : toFreightPolicy(command.defaultPolicy());
+        Map<String, FreightPolicy> nextPolicies;
+        if (command.listingPolicies() != null) {
+            var converted = new TreeMap<String, FreightPolicy>();
+            for (var entry : command.listingPolicies().entrySet()) {
+                String normalizedListingId = Checks.text(entry.getKey(), "LISTING_ID", 80);
+                verifyListingBelongsToMerchantIfPresent(tx, merchantId, normalizedListingId);
+                converted.put(normalizedListingId, toFreightPolicy(entry.getValue()));
+            }
+            nextPolicies = converted;
+        } else {
+            nextPolicies = currentConfig.listingPolicies();
+        }
+        return new StorefrontFreightConfig(nextDefault, nextPolicies);
+    }
+
+    private static void verifyListingBelongsToMerchantIfPresent(
+            ReadRepository tx, String merchantId, String listingId) {
+        tx.find(ClearanceLot.class, listingId)
+                .ifPresent(lot -> require(lot.merchantId().equals(merchantId), CommonErrorCode.FORBIDDEN));
+        tx.find(WholesaleOffer.class, listingId)
+                .ifPresent(offer -> require(offer.merchantId().equals(merchantId), CommonErrorCode.FORBIDDEN));
+    }
+
+    private static FreightPolicy toFreightPolicy(FreightPolicyRequestDTO dto) {
+        if (dto == null) {
+            return null;
+        }
+        return new FreightPolicy(
+                FreightMode.parse(dto.mode()),
+                dto.fixedFeeCents(),
+                dto.firstUnits(),
+                dto.firstFeeCents(),
+                dto.nextUnits(),
+                dto.nextFeeCents(),
+                dto.unitGrossWeightGrams(),
+                dto.firstWeightGrams(),
+                dto.stepWeightGrams(),
+                dto.stepFeeCents(),
+                dto.estimatedMinCents(),
+                dto.estimatedMaxCents(),
+                dto.logisticsNote(),
+                dto.handlingTerms());
     }
 
     @RetryOnDeadlock

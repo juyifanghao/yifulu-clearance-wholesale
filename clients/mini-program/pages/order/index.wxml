@@ -7,7 +7,9 @@
       <view class="row-between">
         <view>
           <view class="status-banner-title">{{order.stateText}}</view>
-          <view wx:if="{{order.state === 'PENDING_PAYMENT' && order.payExpired}}" class="status-banner-sub">订单支付时效已截止，请重新下单</view>
+          <view wx:if="{{order.state === 'AWAITING_FREIGHT_QUOTE'}}" class="status-banner-sub">库存已预占锁定，待商家核定运费与装卸条款后再开放支付</view>
+          <view wx:elif="{{order.state === 'AWAITING_FREIGHT_CONFIRM'}}" class="status-banner-sub">商家已核定运费 ¥{{order.freightText}}，应付总额 ¥{{order.totalText}}，请确认后支付或拒绝取消</view>
+          <view wx:elif="{{order.state === 'PENDING_PAYMENT' && order.payExpired}}" class="status-banner-sub">订单支付时效已截止，请重新下单</view>
           <view wx:elif="{{order.state === 'PENDING_PAYMENT' && order.payDeadlineText}}" class="status-banner-sub">请在 {{order.payDeadlineText}} 前付款</view>
           <view wx:elif="{{order.state === 'PAYMENT_EXCEPTION'}}" class="status-banner-sub">款项 ¥{{order.totalText}} 已收到，因原订单已超期关闭，订单暂停履约，待财务核实退回（{{order.paymentStateText}}）</view>
           <view wx:elif="{{order.state === 'CANCELLED' && order.paymentState === 'REFUNDED_EXCEPTION'}}" class="status-banner-sub">异常收款已全额退回 ¥{{order.refundedText || order.totalText}}，无需再次付款</view>
@@ -25,6 +27,43 @@
           <view class="step-dot"></view>
           <view class="step-label">{{step.label}}</view>
         </view>
+      </view>
+    </view>
+
+    <view wx:if="{{order.state === 'AWAITING_FREIGHT_QUOTE'}}" class="card">
+      <view class="card-head">
+        <text class="card-title">大宗协商运费 · 等待商家核价</text>
+      </view>
+      <view class="note">库存已为您锁定，当前暂不可支付。商家核定运费与装卸条款后，您可在此核对最终总价并选择确认付款或拒绝取消。</view>
+      <view wx:if="{{order.freightNote}}" class="kv" style="margin-top:8rpx">
+        <text class="k">装卸条款</text>
+        <text class="v">{{order.freightNote}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{order.state === 'AWAITING_FREIGHT_CONFIRM'}}" class="card">
+      <view class="card-head">
+        <text class="card-title">商家已核定运费 · 请确认最终总价</text>
+      </view>
+      <view class="kv">
+        <text class="k">商品货款</text>
+        <text class="v">¥{{order.goodsText}}</text>
+      </view>
+      <view class="kv">
+        <text class="k">核定运费</text>
+        <text class="v">¥{{order.freightText}}</text>
+      </view>
+      <view class="kv">
+        <text class="k">应付总额</text>
+        <text class="v price" style="font-size:30rpx">¥{{order.totalText}}</text>
+      </view>
+      <view wx:if="{{order.freightNote}}" class="kv">
+        <text class="k">运费/装卸说明</text>
+        <text class="v">{{order.freightNote}}</text>
+      </view>
+      <view class="row" style="margin-top:14rpx">
+        <button class="subtle" bindtap="rejectFreight" disabled="{{busy}}">拒绝并取消</button>
+        <button class="primary" bindtap="confirmFreight" disabled="{{busy}}">确认运费并去付款</button>
       </view>
     </view>
 
@@ -207,7 +246,12 @@
         </view>
         <view class="summary-row">
           <text class="muted">运费</text>
-          <text>{{order.isPickup && order.freightCents === 0 ? '免运费（门店自提）' : '¥' + order.freightText}}</text>
+          <text wx:if="{{order.awaitingFreightQuote}}">待商家核定</text>
+          <text wx:elif="{{order.isFreightCollect}}">¥0.00（专线运费到付，非包邮）</text>
+          <text wx:else="">{{order.isPickup && order.freightCents === 0 ? '免运费（门店自提）' : '¥' + order.freightText}}</text>
+        </view>
+        <view wx:if="{{order.isFreightCollect && order.freightNote}}" class="note" style="margin-top:6rpx">
+          专线到付说明：{{order.freightNote}}
         </view>
         <view class="summary-row" style="padding-top:14rpx;margin-top:6rpx;border-top:1rpx solid #f2f3f5">
           <text style="font-weight:700">{{order.paymentState === 'PAID' ? '实付合计' : (order.state === 'CANCELLED' ? '订单合计' : '应付合计')}}</text>
@@ -336,6 +380,14 @@
         <text class="k">下单时间</text>
         <text class="v">{{order.createdText}}</text>
       </view>
+      <view wx:if="{{order.purchasePurposeText}}" class="kv">
+        <text class="k">采购用途</text>
+        <text class="v">{{order.purchasePurposeText}}</text>
+      </view>
+      <view wx:if="{{order.disclosureAckAtText}}" class="kv">
+        <text class="k">瑕疵知情确认</text>
+        <text class="v">已确认（{{order.disclosureAckAtText}}）</text>
+      </view>
     </view>
 
     <view wx:for="{{refunds}}" wx:key="id" class="card" data-id="{{item.id}}" bindtap="openAf">
@@ -352,8 +404,8 @@
       <view class="muted" style="margin-top:8rpx">{{item.reason}}</view>
     </view>
 
-    <view wx:if="{{order.state === 'PENDING_PAYMENT' || order.paymentState === 'PAID'}}" class="row" style="margin-top:8rpx">
-      <button wx:if="{{order.state === 'PENDING_PAYMENT'}}" class="subtle" bindtap="cancel" disabled="{{busy}}">取消订单</button>
+    <view wx:if="{{order.state === 'PENDING_PAYMENT' || order.state === 'AWAITING_FREIGHT_QUOTE' || order.paymentState === 'PAID'}}" class="row" style="margin-top:8rpx">
+      <button wx:if="{{order.state === 'PENDING_PAYMENT' || order.state === 'AWAITING_FREIGHT_QUOTE'}}" class="subtle" bindtap="cancel" disabled="{{busy}}">取消订单</button>
       <button wx:if="{{order.paymentState === 'PAID'}}" class="secondary" bindtap="aftersales">申请售后/退款</button>
     </view>
 

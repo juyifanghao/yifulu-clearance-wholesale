@@ -533,6 +533,14 @@ async function runCheckoutSubmit(page, deps) {
     }
   }
   const activeQuote = page.data.quote;
+  if (activeQuote && activeQuote.requiresDisclosureAck && !page.data.disclosureAcknowledged) {
+    page.setData({
+      error: "请先阅读并勾选确认清仓商品成色、瑕疵及交接售后披露条款后再提交订单",
+      errorRef: "",
+      authState: "",
+    });
+    return;
+  }
   const shownBeforePlace = page.data.lastShownQuote || {
     id: activeQuote.id || "",
     goodsCents: Number(activeQuote.goodsCents || 0),
@@ -546,6 +554,14 @@ async function runCheckoutSubmit(page, deps) {
       activeQuote,
       page.data.selections,
       Boolean(page.data.fromCart),
+      {
+        purchasePurpose: page.data.purchasePurpose || "ENTERPRISE_PROCUREMENT",
+        disclosureAcknowledged: activeQuote.requiresDisclosureAck
+          ? Boolean(page.data.disclosureAcknowledged)
+          : page.data.disclosureAcknowledged
+            ? true
+            : null,
+      },
     );
   } catch (err) {
     page.setData({

@@ -114,7 +114,12 @@ function resolveListingUnavailableMessage(cause) {
  *   shopName?: string | null,
  *   fulfillmentModes?: ReadonlyArray<string | null | undefined> | null,
  *   method?: string | null,
- *   quote?: { freightCents?: number | null } | null,
+ *   quote?: {
+ *     freightCents?: number | null,
+ *     freightMode?: string | null,
+ *     freightSettlement?: string | null,
+ *     freightPendingConfirmation?: boolean,
+ *   } | null,
  *   hasValidItems?: boolean,
  * } | null | undefined} opts
  * @returns {{
@@ -163,10 +168,22 @@ function buildDisclosureView(opts) {
 
   let freightRule = "按收货地区计费";
   if (quote) {
-    freightRule =
-      Number(quote.freightCents || 0) === 0
-        ? "免运费"
-        : "¥" + money(quote.freightCents);
+    if (
+      quote.freightPendingConfirmation ||
+      quote.freightMode === "NEGOTIATED_FREIGHT"
+    ) {
+      freightRule = "大宗协商运费（下单锁库待商家核价）";
+    } else if (
+      quote.freightSettlement === "COLLECT_ON_DELIVERY" ||
+      quote.freightMode === "FREIGHT_COLLECT"
+    ) {
+      freightRule = "专线运费到付（线下付给物流商，非包邮）";
+    } else {
+      freightRule =
+        Number(quote.freightCents || 0) === 0
+          ? "免运费"
+          : "¥" + money(quote.freightCents);
+    }
   } else if (method === "PICKUP") {
     freightRule = "免运费";
   }

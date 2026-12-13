@@ -19,7 +19,10 @@ class MarketFlywayMigratorPrimaryKeyTest {
         assertFalse(location.startsWith("filesystem:"), "V2 迁移不得退化为 filesystem 回退路径");
 
         ClassLoader loader = MarketFlywayMigrator.class.getClassLoader();
-        for (String script : List.of("V1__baseline.sql", "V2__aftersales_partial_compensation.sql")) {
+        for (String script : List.of(
+                "V1__baseline.sql",
+                "V2__aftersales_partial_compensation.sql",
+                "V3__freight_policy_and_order_lock.sql")) {
             URL resource = loader.getResource("db/migration-v2/" + script);
             assertNotNull(resource, "生产主类路径缺少 V2 迁移脚本: " + script);
             assertFalse(

@@ -7,6 +7,8 @@ import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentIdRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
+import com.yifulu.market.api.dto.trade.OrderConfirmFreightRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderQuoteFreightRequestDTO;
 import com.yifulu.market.api.dto.trade.PlaceOrderRequestDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
@@ -154,5 +156,23 @@ public class CommerceCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody PlaceOrderRequestDTO request) {
         return trade.from(checkout.place(actor, idempotencyKey, CommandRequestMapper.from(request)));
+    }
+
+    @CommandEndpoint("order.quoteFreight")
+    @PostMapping("/order.quoteFreight")
+    public TradeOrderResponseDTO quoteFreight(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody OrderQuoteFreightRequestDTO request) {
+        return trade.from(checkout.quoteFreight(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("order.confirmFreight")
+    @PostMapping("/order.confirmFreight")
+    public TradeOrderResponseDTO confirmFreight(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody OrderConfirmFreightRequestDTO request) {
+        return trade.from(checkout.confirmFreight(actor, idempotencyKey, request));
     }
 }

@@ -12,13 +12,25 @@ public record PlaceOrderRequestDTO(
         String pickupPointId,
         Boolean fromCart,
         @Positive long expectedTotalCents,
-        String expectedPreviewId) {
+        String expectedPreviewId,
+        String purchasePurpose,
+        Boolean disclosureAcknowledged) {
+    public PlaceOrderRequestDTO(
+            List<SelectionRequestDTO> selections,
+            DeliveryRequestDTO delivery,
+            String pickupPointId,
+            Boolean fromCart,
+            long expectedTotalCents,
+            String expectedPreviewId) {
+        this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, expectedPreviewId, null, null);
+    }
+
     public PlaceOrderRequestDTO(
             List<SelectionRequestDTO> selections,
             DeliveryRequestDTO delivery,
             String pickupPointId,
             Boolean fromCart,
             long expectedTotalCents) {
-        this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, null);
+        this(selections, delivery, pickupPointId, fromCart, expectedTotalCents, null, null, null);
     }
 }

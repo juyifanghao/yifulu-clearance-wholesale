@@ -29,9 +29,10 @@ import {
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
-import { formatMoneyYuan } from "../../domain/money";
+import { formatMoneyFromCents, formatMoneyYuan } from "../../domain/money";
 import {
   isOrderAfterSalesBlocked,
+  isOrderAwaitingFreight,
   isOrderCompleted,
   resolveOrderStatusCode,
 } from "../../domain/orderModel";
@@ -124,6 +125,8 @@ export function ShippingPage({
     merchantId || initialOrders[0]?.merchantId || products[0]?.merchantId || "";
   const canReadOrders = canReadWorkspaceResource(access, "orders");
   const canShip = hasPermission(access, "merchant.order.ship");
+  const canQuoteFreight =
+    canShip || hasPermission(access, "merchant.quote.reply");
   const canVerifyPickup = hasPermission(access, "merchant.pickup.verify");
 
   const [filters, setFilters] =
@@ -275,6 +278,21 @@ export function ShippingPage({
       : base;
   }, [initialOrders, queriedOrders, activeLocalUpdatedOrders]);
 
+  const freightPendingOrders = useMemo(() => {
+    const byId = new Map<string, Order>();
+    for (const ord of initialOrders) {
+      if (isOrderAwaitingFreight(ord)) byId.set(ord.id, ord);
+    }
+    for (const ord of queriedOrders) {
+      if (isOrderAwaitingFreight(ord)) byId.set(ord.id, ord);
+    }
+    for (const ord of activeLocalUpdatedOrders) {
+      if (isOrderAwaitingFreight(ord)) byId.set(ord.id, ord);
+      else byId.delete(ord.id);
+    }
+    return Array.from(byId.values());
+  }, [initialOrders, queriedOrders, activeLocalUpdatedOrders]);
+
   const shipmentsByOrder = useMemo(
     () => buildShipmentsByOrderMap(shipments),
     [shipments],
@@ -374,7 +392,9 @@ export function ShippingPage({
   );
 
   const selectedOrder = drawer.selectedId
-    ? (mergedOrders.find((order) => order.id === drawer.selectedId) ?? null)
+    ? (mergedOrders.find((order) => order.id === drawer.selectedId) ??
+      freightPendingOrders.find((order) => order.id === drawer.selectedId) ??
+      null)
     : null;
 
   const selectedProduct = useMemo(
@@ -1041,6 +1061,66 @@ export function ShippingPage({
         onConfirmHandover={handleStationConfirmHandover}
       />
 
+      {freightPendingOrders.length > 0 && (
+        <Card
+          size="small"
+          className="border-brand-merchant-border bg-brand-merchant-soft/30 shadow-card"
+          data-testid="merchant-freight-quote-panel"
+          title={
+            <Space size={8}>
+              <span>大宗协商运费待核价订单</span>
+              <Tag color="warning" className="m-0">
+                {freightPendingOrders.length} 单
+              </Tag>
+            </Space>
+          }
+        >
+          <div className="divide-y divide-line">
+            {freightPendingOrders.map((ord) => (
+              <div
+                key={ord.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyId id={ord.id} />
+                    <ConsoleStatusTag domain="order" code={ord.state} />
+                    <span className="text-dense font-medium text-ink-primary">
+                      {ord.buyer}
+                    </span>
+                  </div>
+                  <div className="text-dense text-ink-secondary">
+                    {ord.item} · 货款{" "}
+                    {typeof ord.goodsCents === "number"
+                      ? formatMoneyFromCents(ord.goodsCents)
+                      : formatMoneyYuan(ord.amount)}
+                    {ord.state === "AWAITING_FREIGHT_CONFIRM" &&
+                    typeof ord.freightCents === "number"
+                      ? ` · 已报运费 ${formatMoneyFromCents(ord.freightCents)}`
+                      : ""}
+                  </div>
+                  {ord.freightNote && (
+                    <div className="text-caption text-ink-muted">
+                      条款/说明：{ord.freightNote}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  size="small"
+                  type="primary"
+                  disabled={!canQuoteFreight}
+                  onClick={() => openDetail(ord.id)}
+                >
+                  {ord.state === "AWAITING_FREIGHT_CONFIRM"
+                    ? "调整核定运费"
+                    : "录入核定运费"}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <ConsoleTableCard<Order>
         header={
           <Tabs
@@ -1163,11 +1243,15 @@ export function ShippingPage({
           wechatSyncByShipment={wechatSyncMaps.byShipment}
           mode={drawer.mode}
           canShip={canShip}
+          canQuoteFreight={canQuoteFreight}
           canVerifyPickup={canVerifyPickup}
           health={healthQuery.data}
           onModeChange={(nextMode) =>
             setDrawer((prev) => ({ ...prev, mode: nextMode }))
           }
+          onFreightQuoted={(updated) => {
+            syncUpdatedOrder(updated);
+          }}
           onShipmentCreated={(updated) => {
             const tabEpochAtAction = manualTabEpochRef.current;
             syncUpdatedOrder(updated);

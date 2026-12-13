@@ -103,7 +103,11 @@ public class ReliabilityJobs {
     }
 
     private int expireUnderLease(AtomicInteger changed) {
-        for (TradeOrderState targetState : List.of(TradeOrderState.PENDING_PAYMENT, TradeOrderState.CLOSING)) {
+        for (TradeOrderState targetState : List.of(
+                TradeOrderState.AWAITING_FREIGHT_QUOTE,
+                TradeOrderState.AWAITING_FREIGHT_CONFIRM,
+                TradeOrderState.PENDING_PAYMENT,
+                TradeOrderState.CLOSING)) {
             expireOrdersInState(targetState, changed);
         }
         expireOperationalTimeouts(changed.get());

@@ -27,6 +27,7 @@ import type {
   MixedBatchPolicyResponseDTO,
   PickupPointResponseDTO,
   SellerType,
+  StorefrontFreightConfigResponseDTO,
   StorefrontResponseDTO,
   WholesaleOfferResponseDTO,
 } from "../generated/contracts";
@@ -167,6 +168,7 @@ export interface MerchantStorefrontView {
   servicePhone: string;
   pickupAddress: string;
   categories: string[];
+  freightConfig?: StorefrontFreightConfigResponseDTO | null;
 }
 
 export interface MerchantPickupPointItem {
@@ -1041,6 +1043,13 @@ export async function fetchMerchantStorefront(options: {
       { signal: options.signal },
       { surface: "merchant" },
     );
+    const sfResource = await httpClient
+      .request<StorefrontResponseDTO | null>(
+        `/api/resources/storefronts/${encodeURIComponent(options.merchantId)}`,
+        { signal: options.signal },
+        { surface: "merchant" },
+      )
+      .catch(() => null);
     return {
       merchantId: String(publicShop?.merchantId || options.merchantId),
       sellerType: normalizeMerchantSellerType(
@@ -1054,6 +1063,7 @@ export async function fetchMerchantStorefront(options: {
       categories: Array.isArray(publicShop?.categories)
         ? publicShop.categories.map(String)
         : [],
+      freightConfig: sfResource?.freightConfig ?? null,
     };
   } catch (error) {
     if (isAbortSignalError(error)) throw error;
@@ -1091,6 +1101,7 @@ export async function fetchMerchantStorefront(options: {
       servicePhone: String(sf?.servicePhone ?? ""),
       pickupAddress: String(sf?.pickupAddress ?? ""),
       categories: [],
+      freightConfig: sf?.freightConfig ?? null,
     };
   }
 }
@@ -1929,6 +1940,19 @@ export function useSaveMerchantStorefrontMutation(
 ) {
   return useCommandMutation({
     command: "merchant.storefront",
+    surface: "merchant",
+    invalidateKeys: [
+      merchantQueryKeys.storefrontPrefix(userId, merchantId),
+    ],
+  });
+}
+
+export function useSaveStorefrontFreightPolicyMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation({
+    command: "merchant.freightPolicy",
     surface: "merchant",
     invalidateKeys: [
       merchantQueryKeys.storefrontPrefix(userId, merchantId),

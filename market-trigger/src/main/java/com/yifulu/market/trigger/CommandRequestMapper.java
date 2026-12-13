@@ -111,7 +111,8 @@ public final class CommandRequestMapper {
         if (r == null)
             return null;
         return new Commands.PlaceOrder(mapList(r.selections(), CommandRequestMapper::from), from(r.delivery()),
-                r.pickupPointId(), r.fromCart(), r.expectedTotalCents(), r.expectedPreviewId());
+                r.pickupPointId(), r.fromCart(), r.expectedTotalCents(), r.expectedPreviewId(),
+                r.purchasePurpose(), r.disclosureAcknowledged());
     }
 
     private static ClearanceLot.AssetLine from(AssetLineRequestDTO r) {

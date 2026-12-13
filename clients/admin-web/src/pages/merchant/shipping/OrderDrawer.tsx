@@ -17,10 +17,14 @@ import type {
   ToastMessage,
   WechatShippingSyncItem,
 } from "../../../types";
-import { isOrderAfterSalesBlocked } from "../../../domain/orderModel";
+import {
+  isOrderAfterSalesBlocked,
+  isOrderAwaitingFreight,
+} from "../../../domain/orderModel";
 import { copyTextToClipboard } from "../../../utils/clipboard";
 import { shortCode } from "../../../utils/format";
 import { OrderDetailSummary, OrderDrawerFooter } from "./OrderDetailSummary";
+import { OrderFreightQuoteCard } from "./OrderFreightQuoteCard";
 import { OrderShipForm } from "./OrderShipForm";
 import { OrderShipmentList } from "./OrderShipmentList";
 import {
@@ -55,9 +59,11 @@ export function OrderDrawer({
   wechatSyncByShipment,
   mode,
   canShip,
+  canQuoteFreight,
   canVerifyPickup,
   health,
   onModeChange,
+  onFreightQuoted,
   onShipmentCreated,
   onShipmentUpdated,
   onPickupLookup,
@@ -72,9 +78,11 @@ export function OrderDrawer({
   wechatSyncByShipment?: ReadonlyMap<string, WechatShippingSyncItem>;
   mode: DrawerMode;
   canShip: boolean;
+  canQuoteFreight?: boolean;
   canVerifyPickup: boolean;
   health?: HealthStatus | null;
   onModeChange: (mode: DrawerMode) => void;
+  onFreightQuoted?: (order: Order) => Promise<void> | void;
   onShipmentCreated: (order: Order) => Promise<void> | void;
   onShipmentUpdated: (shipment: MerchantShipment) => Promise<void> | void;
   onPickupLookup: (shipment: MerchantShipment, code: string) => Promise<void>;
@@ -548,7 +556,17 @@ export function OrderDrawer({
         />
 
         {mode === "detail" ? (
-          <OrderShipmentList
+          isOrderAwaitingFreight(order) ? (
+            <OrderFreightQuoteCard
+              liveUserId={liveUserId}
+              merchantId={effectiveMerchantId}
+              order={order}
+              canQuoteFreight={canQuoteFreight ?? canShip}
+              onFreightQuoted={onFreightQuoted}
+              onNotify={onNotify}
+            />
+          ) : (
+            <OrderShipmentList
             orderShipments={orderShipments}
             wechatSyncByShipment={wechatSyncByShipment}
             canShip={canShip}
@@ -593,6 +611,7 @@ export function OrderDrawer({
             }
             onVerifyPickup={(s) => void handleVerifyPickup(s)}
           />
+          )
         ) : (
           <OrderShipForm
             order={order}

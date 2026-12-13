@@ -101,8 +101,8 @@ class RelationalFoundationMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(2, migrateResult.migrationsExecuted);
-                assertEquals("2", migrateResult.targetSchemaVersion);
+                assertEquals(3, migrateResult.migrationsExecuted);
+                assertEquals("3", migrateResult.targetSchemaVersion);
                 verifySchemaInvariants(dataSource);
 
                 // 2) 初始化字段级加密与盲索引组件（双密钥环 + 独立 HMAC 密钥）
@@ -575,6 +575,9 @@ class RelationalFoundationMySqlIT {
             // 乐观锁 CAS 更新：正确 version 命中 1 行并升版；陈旧 version 并发冲突返回 0 行
             int firstUpdated = orderMapper.updateOrderOptimistic(
                     anchor.orderId(),
+                    orderA.freightCents(),
+                    orderA.totalCents(),
+                    orderA.freightNote(),
                     orderA.freightHeldCents(),
                     orderA.freightPaidCents(),
                     "COMPLETED",
@@ -586,6 +589,9 @@ class RelationalFoundationMySqlIT {
             assertEquals(1, firstUpdated);
             int staleConflict = orderMapper.updateOrderOptimistic(
                     anchor.orderId(),
+                    orderA.freightCents(),
+                    orderA.totalCents(),
+                    orderA.freightNote(),
                     orderA.freightHeldCents(),
                     orderA.freightPaidCents(),
                     "CLOSED",

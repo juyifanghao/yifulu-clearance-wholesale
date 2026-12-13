@@ -126,7 +126,8 @@ class RelationalBatchHydratorUnitTest {
                         "主营日用百货",
                         "13800138000",
                         "义乌国际商贸城一区",
-                        FIXED_TIME));
+                        FIXED_TIME,
+                        null));
             }
             if ("selectShipmentsByIds".equals(method.getName())) {
                 return List.of(new ShipmentRow(

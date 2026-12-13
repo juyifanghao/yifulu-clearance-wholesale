@@ -32,7 +32,12 @@ export interface BuyerOrderLineLike {
 export interface BuyerOrderLike {
   state: string;
   paymentState: string;
+  goodsCents?: number;
+  freightCents?: number;
   totalCents: number;
+  freightMode?: string;
+  freightSettlement?: string;
+  freightNote?: string;
   delivery?: { method?: string };
   lines?: readonly BuyerOrderLineLike[];
   shipped?: Record<string, number>;
@@ -314,6 +319,55 @@ export function resolveBuyerOrderStatus(
       refundedAmountCents: effectiveRefundedCents,
       heldRefundCents,
       amountTag: "实付",
+    };
+  }
+
+  if (order.state === "AWAITING_FREIGHT_QUOTE" && order.paymentState !== "PAID") {
+    return {
+      label: "待商家核定运费",
+      bucket: "PENDING_PAY",
+      tone: "orange",
+      stepIndex: 0,
+      showStepper: true,
+      canPay: false,
+      canCancel: true,
+      isPaymentException: false,
+      isRefundedException: false,
+      capturedAmountCents: 0,
+      refundedAmountCents: effectiveRefundedCents,
+      heldRefundCents,
+      paymentNotice: {
+        tone: "notice",
+        text: "大宗协商运费锁单中：库存已为您预占锁定，待商家录入核定运费与装卸条款后方可确认并支付。",
+      },
+      amountTag: "货款（待核运费）",
+    };
+  }
+
+  if (order.state === "AWAITING_FREIGHT_CONFIRM" && order.paymentState !== "PAID") {
+    const freightYuan = formatStorefrontYuan(order.freightCents ?? 0);
+    const totalYuan = formatStorefrontYuan(order.totalCents);
+    const noteSuffix = order.freightNote?.trim()
+      ? `；装卸/运费说明：${order.freightNote.trim()}`
+      : "";
+    return {
+      label: "待确认核定运费",
+      bucket: "PENDING_PAY",
+      tone: "orange",
+      stepIndex: 0,
+      showStepper: true,
+      canPay: false,
+      canCancel: true,
+      isPaymentException: false,
+      isRefundedException: false,
+      capturedAmountCents: 0,
+      refundedAmountCents: effectiveRefundedCents,
+      heldRefundCents,
+      paymentNotice: {
+        tone: "notice",
+        text: `商家已报出核定运费 ¥${freightYuan}，订单最终应付总额 ¥${totalYuan}${noteSuffix}。请核对后选择确认并去付款，或拒绝运费并取消订单释放库存。`,
+      },
+      amountTag: "待确认总额",
     };
   }
 

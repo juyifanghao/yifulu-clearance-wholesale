@@ -54,6 +54,13 @@ export interface CommercialDisclosureInput {
   chosenPickupStoreName?: string | null;
   fulfillmentModes: ReadonlyArray<string | undefined | null>;
   displayFreightCents: number;
+  freightMode?: string | null;
+  freightSettlement?: string | null;
+  freightPendingConfirmation?: boolean;
+  estimatedFreightMinCents?: number | null;
+  estimatedFreightMaxCents?: number | null;
+  freightNote?: string | null;
+  handlingTerms?: string | null;
 }
 
 export interface ResolvedCommercialDisclosures {
@@ -129,10 +136,30 @@ export function resolveCommercialDisclosures(
     }
   }
 
-  const freightRuleText =
-    input.displayFreightCents === 0
-      ? "¥0.00（免运费）· 下单锁价"
-      : `¥${centsToYuanInput(input.displayFreightCents)} · 下单锁价`;
+  let freightRuleText: string;
+  if (input.freightPendingConfirmation || input.freightMode === "NEGOTIATED_FREIGHT") {
+    freightRuleText = input.handlingTerms?.trim()
+      ? `大宗协商运费（下单锁库待商家核价）· ${input.handlingTerms.trim()}`
+      : "大宗协商运费 · 提交锁单后由商家核定运费并经买家确认后开放支付";
+  } else if (
+    input.freightSettlement === "COLLECT_ON_DELIVERY" ||
+    input.freightMode === "FREIGHT_COLLECT"
+  ) {
+    const hasMin = typeof input.estimatedFreightMinCents === "number";
+    const hasMax = typeof input.estimatedFreightMaxCents === "number";
+    const estRange =
+      hasMin && hasMax
+        ? `预估 ¥${centsToYuanInput(input.estimatedFreightMinCents ?? 0)}~¥${centsToYuanInput(input.estimatedFreightMaxCents ?? 0)}`
+        : hasMin
+          ? `预估约 ¥${centsToYuanInput(input.estimatedFreightMinCents ?? 0)} 起`
+          : "";
+    const parts = ["专线运费到付（线下付给物流商，非包邮）", estRange, input.freightNote?.trim() ?? ""].filter(Boolean);
+    freightRuleText = parts.join(" · ");
+  } else if (input.displayFreightCents === 0) {
+    freightRuleText = "¥0.00（免运费）· 下单锁价";
+  } else {
+    freightRuleText = `¥${centsToYuanInput(input.displayFreightCents)} · 下单锁价`;
+  }
 
   return {
     sellerTypeKnown,

@@ -62,6 +62,8 @@ function humanizeExplain(explain) {
 }
 
 const labels = {
+  AWAITING_FREIGHT_QUOTE: "待商家核定运费",
+  AWAITING_FREIGHT_CONFIRM: "待确认核定运费",
   PENDING_PAYMENT: "待付款",
   ACTIVE: "待收货",
   CLOSING: "处理中",
@@ -209,6 +211,21 @@ const enums = {
     DELIVERED: "已签收",
     EXCEPTION: "物流异常",
     UNKNOWN: "轨迹更新中",
+  },
+  purchasePurpose: {
+    PERSONAL_USE: "个人自用",
+    STORE_RESTOCK: "个体门店进货",
+    ENTERPRISE_PROCUREMENT: "企业采购",
+  },
+  freightMode: {
+    FIXED: "固定运费",
+    FREE: "卖家包邮",
+    PER_UNIT: "按件阶梯运费",
+    BY_WEIGHT: "按重阶梯运费",
+    FREIGHT_COLLECT: "专线运费到付",
+    NEGOTIATED_FREIGHT: "大宗协商运费",
+    PICKUP_FREE: "门店自提免运费",
+    MIXED: "组合运费",
   },
 };
 function label(group, value) {

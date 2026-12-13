@@ -6,7 +6,7 @@ import com.yifulu.market.types.CodedEnum;
 
 /** 交易订单生命周期状态值对象。 */
 public enum TradeOrderState implements CodedEnum {
-    PENDING_PAYMENT, CLOSING, ACTIVE, COMPLETED, CLOSED, CANCELLED, PAYMENT_EXCEPTION;
+    AWAITING_FREIGHT_QUOTE, AWAITING_FREIGHT_CONFIRM, PENDING_PAYMENT, CLOSING, ACTIVE, COMPLETED, CLOSED, CANCELLED, PAYMENT_EXCEPTION;
 
     @Override
     public ErrorCode invalidError() {
@@ -26,8 +26,27 @@ public enum TradeOrderState implements CodedEnum {
         throw new BusinessException(TradeErrorCode.INVALID_ORDER_STATE);
     }
 
+    public boolean isAwaitingFreightQuote() {
+        return this == AWAITING_FREIGHT_QUOTE;
+    }
+
+    public boolean isAwaitingFreightConfirm() {
+        return this == AWAITING_FREIGHT_CONFIRM;
+    }
+
+    public boolean isAwaitingFreight() {
+        return this == AWAITING_FREIGHT_QUOTE || this == AWAITING_FREIGHT_CONFIRM;
+    }
+
     public boolean isPayableWindow() {
         return this == PENDING_PAYMENT || this == CLOSING;
+    }
+
+    public boolean isCancellableUnpaidWindow() {
+        return this == AWAITING_FREIGHT_QUOTE
+                || this == AWAITING_FREIGHT_CONFIRM
+                || this == PENDING_PAYMENT
+                || this == CLOSING;
     }
 
     public boolean isActive() {

@@ -523,6 +523,13 @@ public class CommandReceiptQueryService {
                 PermissionCatalog.MERCHANT_CLEARANCE_EDIT);
         registerSelf(map, CommandId.CHECKOUT_PREVIEW, CheckoutQuote.class);
         registerSelf(map, CommandId.ORDER_PLACE, TradeOrder.class);
+        registerMerchant(
+                map,
+                CommandId.ORDER_QUOTE_FREIGHT,
+                TradeOrder.class,
+                PermissionCatalog.MERCHANT_ORDER_SHIP,
+                PermissionCatalog.MERCHANT_QUOTE_REPLY);
+        registerSelf(map, CommandId.ORDER_CONFIRM_FREIGHT, TradeOrder.class);
     }
 
     private static void registerPaymentEntries(Map<String, Entry> map) {
@@ -654,6 +661,8 @@ public class CommandReceiptQueryService {
         registerPlatform(
                 map, CommandId.MERCHANT_RESTORE, Merchant.class, PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
         registerMerchant(map, CommandId.MERCHANT_STOREFRONT, Storefront.class, PermissionCatalog.MERCHANT_SHOP_EDIT);
+        registerMerchant(
+                map, CommandId.MERCHANT_FREIGHT_POLICY, Storefront.class, PermissionCatalog.MERCHANT_SHOP_EDIT);
         registerMerchant(
                 map,
                 CommandId.MERCHANT_PICKUP_POINT_CREATE,

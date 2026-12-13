@@ -16,7 +16,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE id = #{id}
             """)
@@ -28,7 +30,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE id = #{id}
             FOR UPDATE
@@ -41,7 +45,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -56,7 +62,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -71,7 +79,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE phone_bidx = #{phoneBidx}
             ORDER BY created_at DESC, id DESC
@@ -119,7 +129,9 @@ public interface TradeOrderMapper {
                 goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                 delivery_method, receiver, phone_enc, phone_bidx, address,
                 pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                freight_mode, freight_settlement, freight_note, purchase_purpose,
+                disclosure_ack_digest, disclosure_ack_at
             ) VALUES (
                 #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.scene},
                 #{row.sellerType}, #{row.goodsCents}, #{row.freightCents},
@@ -128,7 +140,9 @@ public interface TradeOrderMapper {
                 #{row.address}, #{row.pickupPointId}, #{row.pickupPointName},
                 #{row.pickupPointPhone}, #{row.pickupPointHours}, #{row.payeeRef},
                 #{row.state}, #{row.paymentState}, #{row.paidAt}, #{row.createdAt},
-                #{row.expiresAt}, #{row.updatedAt}
+                #{row.expiresAt}, #{row.updatedAt}, #{row.freightMode},
+                #{row.freightSettlement}, #{row.freightNote}, #{row.purchasePurpose},
+                #{row.disclosureAckDigest}, #{row.disclosureAckAt}
             )
             """)
     int insertOrder(@Param("row") TradeOrderRow row);
@@ -156,10 +170,13 @@ public interface TradeOrderMapper {
             """)
     int insertOrderLines(@Param("lines") List<TradeOrderLineRow> lines);
 
-    /** 显式乐观锁更新订单主表状态、运费退款池与付款确认时间（命中 PRIMARY）。 */
+    /** 显式乐观锁更新订单主表状态、运费核价、运费退款池与付款确认时间（命中 PRIMARY）。 */
     @Update("""
             UPDATE trade_order
             SET version = version + 1,
+                freight_cents = #{freightCents},
+                total_cents = #{totalCents},
+                freight_note = #{freightNote},
                 freight_held_cents = #{freightHeldCents},
                 freight_paid_cents = #{freightPaidCents},
                 state = #{state},
@@ -172,6 +189,9 @@ public interface TradeOrderMapper {
             """)
     int updateOrderOptimistic(
             @Param("id") String id,
+            @Param("freightCents") long freightCents,
+            @Param("totalCents") long totalCents,
+            @Param("freightNote") String freightNote,
             @Param("freightHeldCents") long freightHeldCents,
             @Param("freightPaidCents") long freightPaidCents,
             @Param("state") String state,
@@ -203,7 +223,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -221,7 +243,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -243,7 +267,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -259,7 +285,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{beforeCreatedAt}
@@ -279,7 +307,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -297,7 +327,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -319,7 +351,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -335,7 +369,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND (created_at < #{beforeCreatedAt}
@@ -355,7 +391,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE state = #{state}
             ORDER BY created_at DESC, id DESC
@@ -371,7 +409,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE state = #{state}
               AND (created_at < #{beforeCreatedAt}
@@ -391,7 +431,9 @@ public interface TradeOrderMapper {
                    goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
                    delivery_method, receiver, phone_enc, phone_bidx, address,
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
-                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
+                   payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+                   freight_mode, freight_settlement, freight_note, purchase_purpose,
+                   disclosure_ack_digest, disclosure_ack_at
             FROM trade_order
             WHERE state = #{state}
               AND expires_at < #{now}

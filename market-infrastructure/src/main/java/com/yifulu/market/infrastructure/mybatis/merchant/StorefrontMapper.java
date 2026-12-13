@@ -19,7 +19,8 @@ public interface StorefrontMapper {
                    intro,
                    service_phone,
                    pickup_address,
-                   updated_at
+                   updated_at,
+                   freight_config_json
             FROM storefront
             WHERE merchant_id = #{merchantId}
             """)
@@ -36,7 +37,8 @@ public interface StorefrontMapper {
                 intro,
                 service_phone,
                 pickup_address,
-                updated_at
+                updated_at,
+                freight_config_json
             ) VALUES (
                 #{merchantId},
                 #{version},
@@ -46,7 +48,8 @@ public interface StorefrontMapper {
                 #{intro},
                 #{servicePhone},
                 #{pickupAddress},
-                #{updatedAt}
+                #{updatedAt},
+                #{freightConfigJson}
             )
             """)
     int insertStorefront(
@@ -58,7 +61,8 @@ public interface StorefrontMapper {
             @Param("intro") String intro,
             @Param("servicePhone") String servicePhone,
             @Param("pickupAddress") String pickupAddress,
-            @Param("updatedAt") LocalDateTime updatedAt);
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("freightConfigJson") String freightConfigJson);
 
     /** 基于显式预期版本执行店铺资料乐观锁更新（命中 PRIMARY）。 */
     @Update("""
@@ -69,7 +73,8 @@ public interface StorefrontMapper {
                 intro = #{intro},
                 service_phone = #{servicePhone},
                 pickup_address = #{pickupAddress},
-                updated_at = #{updatedAt}
+                updated_at = #{updatedAt},
+                freight_config_json = #{freightConfigJson}
             WHERE merchant_id = #{merchantId}
               AND version = #{expectedVersion}
             """)
@@ -81,5 +86,6 @@ public interface StorefrontMapper {
             @Param("servicePhone") String servicePhone,
             @Param("pickupAddress") String pickupAddress,
             @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("freightConfigJson") String freightConfigJson,
             @Param("expectedVersion") long expectedVersion);
 }

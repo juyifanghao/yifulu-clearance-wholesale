@@ -21,6 +21,8 @@ export const PAYMENT_STATE_LABEL: Record<string, string> = {
 };
 
 export const ORDER_RAW_STATE_LABEL: Record<string, string> = {
+  AWAITING_FREIGHT_QUOTE: "待核定运费",
+  AWAITING_FREIGHT_CONFIRM: "待确认运费",
   PENDING_PAYMENT: "待付款",
   ACTIVE: "履约进行中",
   COMPLETED: "已完成",
@@ -28,6 +30,23 @@ export const ORDER_RAW_STATE_LABEL: Record<string, string> = {
   CLOSED: "已关闭",
   CLOSING: "关闭核对中",
   PAYMENT_EXCEPTION: "付款异常",
+};
+
+export const FREIGHT_MODE_LABEL: Record<string, string> = {
+  FIXED: "固定运费",
+  FREE: "卖家包邮",
+  PER_UNIT: "按件阶梯运费",
+  BY_WEIGHT: "按重阶梯运费",
+  FREIGHT_COLLECT: "专线运费到付",
+  NEGOTIATED_FREIGHT: "大宗协商运费",
+  PICKUP_FREE: "门店自提免运费",
+  MIXED: "组合运费",
+};
+
+export const PURCHASE_PURPOSE_LABEL: Record<string, string> = {
+  PERSONAL_USE: "个人自用",
+  STORE_RESTOCK: "个体门店进货",
+  ENTERPRISE_PROCUREMENT: "企业采购",
 };
 
 export const AFTERSALES_RAW_LABEL: Record<string, string> = {
@@ -273,6 +292,7 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   SuspendMerchant: "暂停商家经营",
   RestoreMerchant: "恢复商家经营",
   SaveStorefront: "更新店铺资料",
+  SaveStorefrontFreightPolicy: "配置店铺多模运费策略",
   CreatePickupPoint: "新增门店自提点",
   UpdatePickupPoint: "更新门店自提点",
   ChangeMerchantMember: "调整店铺成员角色",
@@ -291,6 +311,8 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   BatchChangeCart: "批量更新采购进货单",
   PreviewCheckout: "生成结算预览单",
   PlaceTradeOrder: "提交采购订单",
+  QuoteOrderFreight: "录入协商订单核定运费",
+  ConfirmOrderFreight: "买家确认核定运费",
   CancelTradeOrder: "取消未付款订单",
   ConfirmUnpaidAndClose: "核实未付并关闭订单",
   CreatePaymentOrder: "发起订单付款单",

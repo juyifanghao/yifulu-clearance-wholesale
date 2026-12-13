@@ -12,4 +12,5 @@ public record StorefrontRow(
         String intro,
         String servicePhone,
         String pickupAddress,
-        LocalDateTime updatedAt) {}
+        LocalDateTime updatedAt,
+        String freightConfigJson) {}

@@ -179,6 +179,8 @@ export interface Merchant {
 }
 
 export type OrderStatusCode =
+  | "AWAITING_FREIGHT_QUOTE"
+  | "AWAITING_FREIGHT_CONFIRM"
   | "PENDING_PAYMENT"
   | "CLOSING"
   | "TO_SHIP"
@@ -202,7 +204,18 @@ export interface Order {
   mode: ProductMode;
   item: string;
   amount: number;
+  goodsCents?: number;
+  freightCents?: number;
+  totalCents?: number;
+  freightMode?: string;
+  freightSettlement?: string;
+  freightNote?: string;
+  purchasePurpose?: string;
+  disclosureAckDigest?: string;
+  disclosureAckAt?: string;
   status:
+    | "待核定运费"
+    | "待确认运费"
     | "待付款"
     | "关单核实中"
     | "待发货"

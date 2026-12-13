@@ -325,6 +325,15 @@ export interface CheckoutQuoteView {
   totalCents: number;
   expiresAt: string;
   fromCart?: boolean;
+  freightMode?: string;
+  freightSettlement?: string;
+  freightPendingConfirmation?: boolean;
+  estimatedFreightMinCents?: number | null;
+  estimatedFreightMaxCents?: number | null;
+  freightNote?: string;
+  handlingTerms?: string;
+  requiresDisclosureAck?: boolean;
+  disclosureSummaryDigest?: string;
 }
 
 export interface CheckoutPriceSnapshot {
@@ -385,6 +394,12 @@ export interface BuyerOrder {
   createdAt?: string;
   expiresAt?: string;
   sellerType?: string;
+  freightMode?: string;
+  freightSettlement?: string;
+  freightNote?: string;
+  purchasePurpose?: string;
+  disclosureAckDigest?: string;
+  disclosureAckAt?: string | null;
 }
 
 export interface BuyerShipment {

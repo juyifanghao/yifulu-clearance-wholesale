@@ -11,6 +11,8 @@ import { formatShanghaiDateTime } from "./dateTime";
 export type { OrderStatusCode } from "../types";
 
 export const ORDER_STATUS_LABELS: Record<OrderStatusCode, Order["status"]> = {
+  AWAITING_FREIGHT_QUOTE: "待核定运费",
+  AWAITING_FREIGHT_CONFIRM: "待确认运费",
   PENDING_PAYMENT: "待付款",
   CLOSING: "关单核实中",
   TO_SHIP: "待发货",
@@ -30,6 +32,8 @@ export const orderStatusLabel = (code: OrderStatusCode) => ORDER_STATUS_LABELS[c
 export type OrderStatusTone = "blue" | "green" | "orange" | "red" | "gray";
 
 const ORDER_STATUS_TONES: Record<OrderStatusCode, OrderStatusTone> = {
+  AWAITING_FREIGHT_QUOTE: "orange",
+  AWAITING_FREIGHT_CONFIRM: "orange",
   PENDING_PAYMENT: "orange",
   CLOSING: "orange",
   TO_SHIP: "orange",
@@ -68,6 +72,8 @@ export const PLATFORM_ORDER_TAB_LABELS: Record<PlatformOrderTab, string> = {
 };
 
 export const ORDER_STATUS_TO_PLATFORM_TAB: Record<OrderStatusCode, PlatformOrderBucketTab> = {
+  AWAITING_FREIGHT_QUOTE: "PENDING_PAYMENT",
+  AWAITING_FREIGHT_CONFIRM: "PENDING_PAYMENT",
   PENDING_PAYMENT: "PENDING_PAYMENT",
   CLOSING: "EXCEPTION",
   TO_SHIP: "TO_SHIP",
@@ -149,6 +155,8 @@ export function deriveOrderStatusCode({
   if (state === "CANCELLED" || state === "CLOSED") return "CLOSED";
   if (state === "CLOSING") return "CLOSING";
   if (state === "COMPLETED") return "COMPLETED";
+  if (state === "AWAITING_FREIGHT_QUOTE") return "AWAITING_FREIGHT_QUOTE";
+  if (state === "AWAITING_FREIGHT_CONFIRM") return "AWAITING_FREIGHT_CONFIRM";
   if (paymentState !== "PAID") return "PENDING_PAYMENT";
   const hasUnshipped =
     shippedQuantity < totalQuantity ||
@@ -203,6 +211,8 @@ export function resolveOrderStatusCode(order: StatusInput): OrderStatusCode {
     state === "CANCELLED" ||
     state === "CLOSED" ||
     state === "COMPLETED" ||
+    state === "AWAITING_FREIGHT_QUOTE" ||
+    state === "AWAITING_FREIGHT_CONFIRM" ||
     (paymentState && paymentState !== "PAID")
   ) {
     return deriveOrderStatusCode({
@@ -237,6 +247,10 @@ const PAID_ACTIVE_STATUS_CODES: ReadonlySet<OrderStatusCode> = new Set([
 ]);
 
 export const isOrderPendingPayment = (order: StatusInput) => resolveOrderStatusCode(order) === "PENDING_PAYMENT";
+export const isOrderAwaitingFreight = (order: StatusInput) => {
+  const code = resolveOrderStatusCode(order);
+  return code === "AWAITING_FREIGHT_QUOTE" || code === "AWAITING_FREIGHT_CONFIRM";
+};
 export const isOrderClosed = (order: StatusInput) => resolveOrderStatusCode(order) === "CLOSED";
 export const isOrderCompleted = (order: StatusInput) => resolveOrderStatusCode(order) === "COMPLETED";
 export const isOrderToShip = (order: StatusInput) => resolveOrderStatusCode(order) === "TO_SHIP";
@@ -301,6 +315,10 @@ export function orderPaymentStateFallbackLabel(order: StatusInput): string {
       return "关单核实中";
     case "CLOSED":
       return "已关闭";
+    case "AWAITING_FREIGHT_QUOTE":
+      return "待核定运费";
+    case "AWAITING_FREIGHT_CONFIRM":
+      return "待确认运费";
     case "PENDING_PAYMENT":
       return "待支付";
     default:
@@ -422,6 +440,42 @@ export function mapTradeOrder(raw: RawTradeOrder, { merchantName, existingOrder,
       existingOrder?.item ||
       "订单商品",
     amount: centsToYuan(raw?.totalCents),
+    goodsCents:
+      typeof raw?.goodsCents === "number"
+        ? raw.goodsCents
+        : existingOrder?.goodsCents,
+    freightCents:
+      typeof raw?.freightCents === "number"
+        ? raw.freightCents
+        : existingOrder?.freightCents,
+    totalCents:
+      typeof raw?.totalCents === "number"
+        ? raw.totalCents
+        : existingOrder?.totalCents,
+    freightMode:
+      typeof raw?.freightMode === "string" && raw.freightMode
+        ? raw.freightMode
+        : existingOrder?.freightMode,
+    freightSettlement:
+      typeof raw?.freightSettlement === "string" && raw.freightSettlement
+        ? raw.freightSettlement
+        : existingOrder?.freightSettlement,
+    freightNote:
+      typeof raw?.freightNote === "string"
+        ? raw.freightNote
+        : existingOrder?.freightNote,
+    purchasePurpose:
+      typeof raw?.purchasePurpose === "string" && raw.purchasePurpose
+        ? raw.purchasePurpose
+        : existingOrder?.purchasePurpose,
+    disclosureAckDigest:
+      typeof raw?.disclosureAckDigest === "string"
+        ? raw.disclosureAckDigest
+        : existingOrder?.disclosureAckDigest,
+    disclosureAckAt:
+      typeof raw?.disclosureAckAt === "string"
+        ? raw.disclosureAckAt
+        : existingOrder?.disclosureAckAt,
     statusCode,
     status: orderStatusLabel(statusCode),
     createdAt:

@@ -1018,6 +1018,39 @@ export function useShipMerchantOrderMutation(
   });
 }
 
+export function useQuoteOrderFreightMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation<
+    {
+      order: Order;
+      freightCents: number;
+      handlingTerms?: string;
+      note?: string;
+    },
+    Order
+  >({
+    mutationFn: async ({ order, freightCents, handlingTerms, note }) => {
+      const raw = await httpClient.command(
+        "order.quoteFreight",
+        {
+          orderId: order.id,
+          freightCents,
+          handlingTerms: handlingTerms ?? "",
+          note: note ?? "",
+        },
+        { surface: "merchant" },
+      );
+      return mapTradeOrderToOrder(raw, order, order.merchant);
+    },
+    invalidateKeys: [
+      queryKeys.merchant.resourcePrefix(userId, merchantId, "orders"),
+      queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
+    ],
+  });
+}
+
 export function useIssueMerchantWaybillMutation() {
   return useCommandMutation<
     {

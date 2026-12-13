@@ -59,6 +59,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   PC_STOREFRONT_DISABLED: "网页端买家商城暂未开放，请使用微信小程序选购",
   QUOTE_BELOW_MIN_UNIT_PRICE: "议价总金额折算单价不能低于 0.01 元",
   CLEARANCE_DIRECT_BUY_ONLY: "清仓商品请直接下单",
+  CLEARANCE_DISCLOSURE_ACK_REQUIRED: "请先阅读并勾选确认清仓商品成色、瑕疵及交接售后披露条款后再提交订单",
   CART_LIMIT: "进货车已满（最多 100 款），请先清理",
   INVALID_CART_BATCH: "进货车信息已更新，请刷新重试",
   INVALID_CART_MUTATION: "操作冲突，请刷新重试",
@@ -217,6 +218,10 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INVALID_SHIPMENT_LINE: "包裹商品明细与订单不一致，请下拉刷新后重试",
   INVALID_INVOICE_PROFILE_STATE: "所选发票抬头状态不可用，请重新选择抬头",
   INVALID_EVIDENCE_PURPOSE: "上传图片用途类型有误，请从对应入口重新上传",
+  INVALID_FREIGHT_POLICY: "运费策略参数配置无效，请核对后重试",
+  INVALID_PURCHASE_PURPOSE: "请选择有效的采购用途（个人自用、个体门店进货或企业采购）",
+  ORDER_FREIGHT_NOT_CONFIRMABLE: "当前订单状态暂不支持确认或拒绝核定运费，请刷新查看最新状态",
+  ORDER_FREIGHT_NOT_QUOTABLE: "当前订单状态暂不支持录入核定运费，请刷新查看最新状态",
 }));
 
 const FIELD_NAMES = Object.freeze(Object.assign(Object.create(null), {

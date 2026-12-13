@@ -517,6 +517,16 @@ export const buyerClient = {
 
   cancelOrder: (orderId: string) =>
     buyerCommand<"order.cancel", BuyerOrder>("order.cancel", { orderId }),
+  confirmOrderFreight: (
+    orderId: string,
+    accept: boolean,
+    expectedTotalCents?: number | null,
+  ) =>
+    buyerCommand<"order.confirmFreight", BuyerOrder>("order.confirmFreight", {
+      orderId,
+      accept,
+      expectedTotalCents: expectedTotalCents ?? null,
+    }),
   receiveShipment: (shipmentId: string, cumulative: Record<string, number>) =>
     buyerCommand<"shipment.receive", BuyerShipment>("shipment.receive", {
       shipmentId,

@@ -1,5 +1,7 @@
 package com.yifulu.market.cases.commerce;
 
+import com.yifulu.market.api.dto.trade.OrderConfirmFreightRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderQuoteFreightRequestDTO;
 import com.yifulu.market.cases.catalog.ListingLifecycleCases;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseRuntime;
@@ -15,7 +17,9 @@ import com.yifulu.market.cases.shared.RetryOnDeadlock;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.adapter.repository.CheckoutStockRepository;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
@@ -42,9 +46,13 @@ import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
+import com.yifulu.market.domain.trade.model.valobj.PurchasePurpose;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.trade.service.CheckoutFreight;
 import com.yifulu.market.domain.trade.service.CheckoutPricing;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
@@ -59,6 +67,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -123,12 +132,25 @@ public class CheckoutCases {
             Map<String, Long> versions,
             List<OrderLine> lines,
             List<LinePricing> pricing,
-            CheckoutFreight freight) {
-        private static PricingDraft forMerchant(Merchant merchant) {
+            CheckoutFreight freight,
+            StorefrontFreightConfig freightConfig) {
+        private static PricingDraft forMerchant(ReadRepository tx, Merchant merchant) {
             var versions = new TreeMap<String, Long>();
             versions.put("merchant:" + merchant.id(), merchant.version());
-            return new PricingDraft(versions, new ArrayList<>(), new ArrayList<>(), new CheckoutFreight());
+            var storefront = tx.find(Storefront.class, merchant.id());
+            StorefrontFreightConfig freightConfig = storefront
+                    .map(Storefront::freightConfig)
+                    .orElse(StorefrontFreightConfig.empty());
+            if (storefront.isPresent() && !freightConfig.isEmpty()) {
+                versions.put("storefront:" + merchant.id(), storefront.get().version());
+            }
+            return new PricingDraft(versions, new ArrayList<>(), new ArrayList<>(), new CheckoutFreight(),
+                    freightConfig);
         }
+    }
+
+    private record DisclosureAckInfo(boolean requiresDisclosureAck, String disclosureSummaryDigest) {
+        private static final DisclosureAckInfo NONE = new DisclosureAckInfo(false, "");
     }
 
     private record WholesaleSelectionBatch(
@@ -136,7 +158,7 @@ public class CheckoutCases {
             Map<String, Integer> quantityByOfferId,
             Map<String, List<WholesaleOffer>> offersByMixedGroupId) {}
 
-    private record ClearanceLineResult(Instant expiry, Quotation lockedQuotation) {}
+    private record ClearanceLineResult(Instant expiry, Quotation lockedQuotation, DisclosureAckInfo disclosureAck) {}
 
     /** 纯只读内存试算：不落库 checkout_quote*、不写 command_receipt、不发 Outbox/站内信。 */
     public CheckoutQuote preview(Actor buyer, Commands.Preview command) {
@@ -157,11 +179,12 @@ public class CheckoutCases {
                         : null;
                 List<Aggregate> products = loadPurchasableProducts(tx, sortedSelections);
                 CheckoutScope scope = resolveScope(tx, products, cartCheck);
-                PricingDraft draft = PricingDraft.forMerchant(scope.merchant());
+                PricingDraft draft = PricingDraft.forMerchant(tx, scope.merchant());
                 Instant expiry = runtime.now().plus(runtime.settings().quoteTtl());
+                DisclosureAckInfo disclosureAck = DisclosureAckInfo.NONE;
                 if (scope.scene() == MarketScene.CLEARANCE) {
                     require(sortedSelections.size() == 1, CatalogErrorCode.ONE_CLEARANCE_LOT_PER_ORDER);
-                    expiry = buildClearanceLine(
+                    ClearanceLineResult clearanceResult = buildClearanceLine(
                             tx,
                             buyer,
                             scope,
@@ -169,7 +192,9 @@ public class CheckoutCases {
                             sortedSelections.get(0),
                             expiry,
                             draft,
-                            false).expiry();
+                            false);
+                    expiry = clearanceResult.expiry();
+                    disclosureAck = clearanceResult.disclosureAck();
                 } else {
                     buildWholesaleLines(tx, scope, command.delivery(), sortedSelections, draft);
                 }
@@ -179,7 +204,8 @@ public class CheckoutCases {
                 long goodsTotalCents = draft.lines().stream()
                         .mapToLong(OrderLine::goodsCents)
                         .reduce(0L, Checks::addAmount);
-                long freightCents = draft.freight().totalCents(resolvedDelivery.method());
+                CheckoutFreight.Summary freightSummary = draft.freight().evaluate(resolvedDelivery.method());
+                long freightCents = freightSummary.freightCents();
                 long totalCents = Checks.addAmount(goodsTotalCents, freightCents);
                 String previewId = deterministicPreviewId(
                         buyer.userId(),
@@ -189,7 +215,8 @@ public class CheckoutCases {
                         resolvedDelivery,
                         fromCart,
                         goodsTotalCents,
-                        freightCents,
+                        freightSummary,
+                        disclosureAck,
                         draft.versions());
                 return new CheckoutQuote(
                         previewId,
@@ -207,7 +234,16 @@ public class CheckoutCases {
                         scope.merchant().payeeRef(),
                         expiry,
                         fromCart,
-                        scope.merchant().sellerType().name());
+                        scope.merchant().sellerType().name(),
+                        freightSummary.freightMode(),
+                        freightSummary.freightSettlement(),
+                        freightSummary.freightPendingConfirmation(),
+                        freightSummary.estimatedFreightMinCents(),
+                        freightSummary.estimatedFreightMaxCents(),
+                        freightSummary.freightNote(),
+                        freightSummary.handlingTerms(),
+                        disclosureAck.requiresDisclosureAck(),
+                        disclosureAck.disclosureSummaryDigest());
             });
             commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(false));
             return quote;
@@ -267,9 +303,10 @@ public class CheckoutCases {
                             ? validateCartForCheckout(tx, buyer, sortedSelections)
                             : null;
                     CheckoutScope scope = resolveScope(tx, lockedProducts, cartCheck);
-                    PricingDraft draft = PricingDraft.forMerchant(scope.merchant());
+                    PricingDraft draft = PricingDraft.forMerchant(tx, scope.merchant());
                     Instant initialExpiry = runtime.now().plus(runtime.settings().quoteTtl());
                     Quotation lockedQuotation = null;
+                    DisclosureAckInfo disclosureAck = DisclosureAckInfo.NONE;
                     if (scope.scene() == MarketScene.CLEARANCE) {
                         require(sortedSelections.size() == 1, CatalogErrorCode.ONE_CLEARANCE_LOT_PER_ORDER);
                         ClearanceLineResult clearanceResult = buildClearanceLine(
@@ -282,6 +319,7 @@ public class CheckoutCases {
                                 draft,
                                 true);
                         lockedQuotation = clearanceResult.lockedQuotation();
+                        disclosureAck = clearanceResult.disclosureAck();
                     } else {
                         buildWholesaleLines(tx, scope, command.delivery(), sortedSelections, draft);
                     }
@@ -290,10 +328,28 @@ public class CheckoutCases {
                     long goodsTotalCents = draft.lines().stream()
                             .mapToLong(OrderLine::goodsCents)
                             .reduce(0L, Checks::addAmount);
-                    long freightCents = draft.freight().totalCents(resolvedDelivery.method());
+                    CheckoutFreight.Summary freightSummary = draft.freight().evaluate(resolvedDelivery.method());
+                    long freightCents = freightSummary.freightCents();
                     long actualTotalCents = Checks.addAmount(goodsTotalCents, freightCents);
 
-                    // 4. 实时总价与买家确认的 expectedTotalCents 精确比价，并核验试算内容与逐行版本摘要；若变动则整体回滚，零库存扣减零建单
+                    // 4. 校验采购用途与清仓瑕疵知情确认守卫，再比价与核验试算摘要；任意失败整体回滚
+                    boolean explicitPurpose = command.purchasePurpose() != null
+                            && !command.purchasePurpose().isBlank();
+                    PurchasePurpose purchasePurpose = explicitPurpose
+                            ? PurchasePurpose.parse(command.purchasePurpose())
+                            : PurchasePurpose.ENTERPRISE_PROCUREMENT;
+                    boolean enforceDisclosureAck = explicitPurpose || command.disclosureAcknowledged() != null;
+                    if (enforceDisclosureAck
+                            && disclosureAck.requiresDisclosureAck()
+                            && !Boolean.TRUE.equals(command.disclosureAcknowledged())) {
+                        throw new BusinessException(TradeErrorCode.CLEARANCE_DISCLOSURE_ACK_REQUIRED);
+                    }
+                    String ackDigest = Boolean.TRUE.equals(command.disclosureAcknowledged())
+                            && !disclosureAck.disclosureSummaryDigest().isEmpty()
+                                    ? disclosureAck.disclosureSummaryDigest()
+                                    : "";
+                    Instant ackAt = ackDigest.isEmpty() ? null : runtime.now();
+
                     require(actualTotalCents == command.expectedTotalCents(), TradeErrorCode.PRICE_CHANGED);
                     String actualPreviewId = deterministicPreviewId(
                             buyer.userId(),
@@ -303,7 +359,8 @@ public class CheckoutCases {
                             resolvedDelivery,
                             fromCart,
                             goodsTotalCents,
-                            freightCents,
+                            freightSummary,
+                            disclosureAck,
                             draft.versions());
                     if (command.expectedPreviewId() != null && !command.expectedPreviewId().isBlank()) {
                         require(actualPreviewId.equals(command.expectedPreviewId().strip()),
@@ -337,6 +394,9 @@ public class CheckoutCases {
                         tx.save(consumedQuotation, lockedQuotation.version());
                     }
                     Instant deadline = runtime.now().plus(runtime.settings().reservationTtl());
+                    String initialState = freightSummary.freightPendingConfirmation()
+                            ? TradeOrderState.AWAITING_FREIGHT_QUOTE.name()
+                            : TradeOrderState.PENDING_PAYMENT.name();
                     TradeOrder order = new TradeOrder(
                             orderId,
                             0,
@@ -349,14 +409,20 @@ public class CheckoutCases {
                             actualTotalCents,
                             resolvedDelivery,
                             scope.merchant().payeeRef(),
-                            "PENDING_PAYMENT",
+                            initialState,
                             "UNPAID",
                             Map.of(),
                             Map.of(),
                             RefundBudget.empty(),
                             runtime.now(),
                             deadline,
-                            scope.merchant().sellerType().name());
+                            scope.merchant().sellerType().name(),
+                            freightSummary.freightMode(),
+                            freightSummary.freightSettlement(),
+                            freightSummary.freightNote(),
+                            purchasePurpose.name(),
+                            ackDigest,
+                            ackAt);
                     tx.save(new StockReservation(
                             orderId,
                             0,
@@ -380,6 +446,116 @@ public class CheckoutCases {
                 (tx, committed) -> authorization.owner(buyer, committed));
     }
 
+    private static final Set<String> FREIGHT_QUOTE_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_SHIP,
+            PermissionCatalog.MERCHANT_QUOTE_REPLY);
+
+    /** 商家录入或修订大宗协商运费及装卸条款，将订单置为待买家确认（AWAITING_FREIGHT_CONFIRM）。 */
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "QuoteOrderFreight")
+    public TradeOrder quoteFreight(Actor actor, String idempotencyKey, OrderQuoteFreightRequestDTO command) {
+        return commandKernel.write(
+                actor,
+                CommandId.ORDER_QUOTE_FREIGHT,
+                idempotencyKey,
+                command,
+                TradeOrder.class,
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    TradeOrder order = tx.get(TradeOrder.class, Checks.text(command.orderId(), "ORDER_ID", 80));
+                    authorization.merchantAny(tx, actor, order.merchantId(), FREIGHT_QUOTE_PERMISSIONS);
+                },
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    String orderId = Checks.text(command.orderId(), "ORDER_ID", 80);
+                    Checks.amount(command.freightCents());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
+                    authorization.merchantAny(tx, actor, order.merchantId(), FREIGHT_QUOTE_PERMISSIONS);
+                    require(order.stateEnum().isAwaitingFreight(), TradeErrorCode.ORDER_FREIGHT_NOT_QUOTABLE);
+                    require(!runtime.now().isAfter(order.expiresAt()), TradeErrorCode.ORDER_EXPIRED);
+                    String combinedNote = composeFreightQuoteNote(command.handlingTerms(), command.note());
+                    Instant extendedDeadline = runtime.now().plus(runtime.settings().reservationTtl());
+                    TradeOrder quoted = order.quoteFreight(command.freightCents(), combinedNote, extendedDeadline);
+                    StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
+                    StockReservation extendedHold = hold.extendDeadline(quoted.expiresAt());
+                    if (extendedHold != hold) {
+                        tx.save(extendedHold, hold.version());
+                    }
+                    tx.save(quoted, order.version());
+                    eventJournal.emit(tx, actor, OutboxEventType.ORDER_FREIGHT_QUOTED, quoted);
+                    return quoted;
+                },
+                (tx, committed) -> authorization.merchantAny(
+                        tx, actor, committed.merchantId(), FREIGHT_QUOTE_PERMISSIONS));
+    }
+
+    /** 买家确认或拒绝商家核定运费：接受则开放支付（PENDING_PAYMENT），拒绝则取消并原子释放预占库存。 */
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "ConfirmOrderFreight")
+    public TradeOrder confirmFreight(Actor buyer, String idempotencyKey, OrderConfirmFreightRequestDTO command) {
+        return commandKernel.write(
+                buyer,
+                CommandId.ORDER_CONFIRM_FREIGHT,
+                idempotencyKey,
+                command,
+                TradeOrder.class,
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    authorization.owner(buyer,
+                            tx.get(TradeOrder.class, Checks.text(command.orderId(), "ORDER_ID", 80)));
+                },
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    authorization.lockActiveUser(tx, buyer);
+                    String orderId = Checks.text(command.orderId(), "ORDER_ID", 80);
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
+                    authorization.owner(buyer, order);
+                    require(order.stateEnum() == TradeOrderState.AWAITING_FREIGHT_CONFIRM,
+                            TradeErrorCode.ORDER_FREIGHT_NOT_CONFIRMABLE);
+                    if (command.accept()) {
+                        require(!runtime.now().isAfter(order.expiresAt()), TradeErrorCode.ORDER_EXPIRED);
+                        require(command.expectedTotalCents() != null
+                                && command.expectedTotalCents().longValue() == order.totalCents(),
+                                TradeErrorCode.PRICE_CHANGED);
+                        Instant paymentDeadline = runtime.now().plus(runtime.settings().reservationTtl());
+                        TradeOrder confirmed = order.confirmFreight(paymentDeadline);
+                        StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
+                        StockReservation extendedHold = hold.extendDeadline(confirmed.expiresAt());
+                        if (extendedHold != hold) {
+                            tx.save(extendedHold, hold.version());
+                        }
+                        tx.save(confirmed, order.version());
+                        eventJournal.emit(tx, buyer, OutboxEventType.ORDER_FREIGHT_CONFIRMED, confirmed);
+                        return confirmed;
+                    }
+                    StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
+                    require(hold.isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
+                    for (var entry : hold.quantities().entrySet()) {
+                        InventoryItem stock = tx.getForUpdate(InventoryItem.class, entry.getKey());
+                        tx.save(stock.release(entry.getValue()), stock.version());
+                    }
+                    tx.save(hold.release(), hold.version());
+                    TradeOrder cancelled = order.cancel();
+                    tx.save(cancelled, order.version());
+                    eventJournal.emit(tx, buyer, OutboxEventType.STOCK_RELEASED, cancelled);
+                    eventJournal.emit(tx, buyer, OutboxEventType.ORDER_CANCELLED, cancelled);
+                    return cancelled;
+                },
+                (tx, committed) -> authorization.owner(buyer, committed));
+    }
+
+    private static String composeFreightQuoteNote(String handlingTerms, String note) {
+        String terms = handlingTerms == null ? "" : handlingTerms.strip();
+        String extra = note == null ? "" : note.strip();
+        if (terms.isEmpty() && extra.isEmpty()) {
+            return "";
+        }
+        String joined = !terms.isEmpty() && !extra.isEmpty()
+                ? terms + "｜" + extra
+                : (!terms.isEmpty() ? terms : extra);
+        return Checks.text(joined, "FREIGHT_NOTE", 500);
+    }
+
     private String deterministicPreviewId(
             String buyerId,
             String merchantId,
@@ -388,11 +564,17 @@ public class CheckoutCases {
             Delivery resolvedDelivery,
             boolean fromCart,
             long goodsTotalCents,
-            long freightCents,
+            CheckoutFreight.Summary freightSummary,
+            DisclosureAckInfo disclosureAck,
             Map<String, Long> versions) {
         var basis = new StringBuilder();
         basis.append(buyerId).append('|').append(merchantId).append('|').append(scene)
-                .append('|').append(goodsTotalCents).append('|').append(freightCents)
+                .append('|').append(goodsTotalCents).append('|').append(freightSummary.freightCents())
+                .append('|').append(freightSummary.freightMode())
+                .append('|').append(freightSummary.freightSettlement())
+                .append('|').append(freightSummary.freightPendingConfirmation())
+                .append('|').append(disclosureAck.requiresDisclosureAck())
+                .append('|').append(disclosureAck.disclosureSummaryDigest())
                 .append('|').append(fromCart)
                 .append('|').append(resolvedDelivery.method().name())
                 .append('|').append(resolvedDelivery.pickupPointId())
@@ -561,8 +743,35 @@ public class CheckoutCases {
         draft.lines().add(line);
         draft.pricing().add(CheckoutPricing.clearanceBreakdown(lot, line));
         draft.versions().put("clearance:" + lot.id(), lot.version());
-        draft.freight().include(lot.id(), lot.deliveryFeeCents());
-        return new ClearanceLineResult(expiry, lockedQuotation);
+        FreightPolicy policy = draft.freightConfig().resolveForListing(lot.id(), lot.deliveryFeeCents());
+        draft.freight().include(lot.id(), selection.quantity(), policy);
+        DisclosureAckInfo disclosureAck = new DisclosureAckInfo(
+                requiresClearanceDisclosureAck(lot),
+                clearanceDisclosureDigest(lot));
+        return new ClearanceLineResult(expiry, lockedQuotation, disclosureAck);
+    }
+
+    private static boolean requiresClearanceDisclosureAck(ClearanceLot lot) {
+        Disclosure disclosure = lot.disclosure();
+        String condition = disclosure.condition();
+        boolean brandNewCondition = "NEW".equalsIgnoreCase(condition)
+                || "BRAND_NEW".equalsIgnoreCase(condition)
+                || "NEW_OVERSTOCK".equalsIgnoreCase(condition);
+        String defects = disclosure.defects() == null ? "" : disclosure.defects().strip();
+        boolean noDefects = defects.isEmpty()
+                || "无".equals(defects)
+                || "无瑕疵".equals(defects)
+                || "无缺陷".equals(defects)
+                || "none".equalsIgnoreCase(defects);
+        return !brandNewCondition || !noDefects;
+    }
+
+    private String clearanceDisclosureDigest(ClearanceLot lot) {
+        Disclosure d = lot.disclosure();
+        String payload = lot.id() + "|" + lot.version() + "|" + d.condition() + "|" + d.defects()
+                + "|" + d.handoverTerms() + "|" + d.afterSalesTerms() + "|" + d.policyVersion();
+        String hash = runtime.security().hash(payload);
+        return "disc_" + hash.substring(0, Math.min(32, hash.length()));
     }
 
     private void buildWholesaleLines(
@@ -589,7 +798,8 @@ public class CheckoutCases {
                     offer.supplierId(), offer.supplierSkuCode(), offer.supplierCostCents());
             draft.lines().add(line);
             draft.pricing().add(CheckoutPricing.wholesaleBreakdown(offer, line, tier, skuMinimumWaived));
-            draft.freight().include(offer.spuId(), offer.deliveryFeeCents());
+            FreightPolicy policy = draft.freightConfig().resolveForListing(offer.id(), offer.deliveryFeeCents());
+            draft.freight().include(offer.spuId(), quantity, policy);
         }
     }
 

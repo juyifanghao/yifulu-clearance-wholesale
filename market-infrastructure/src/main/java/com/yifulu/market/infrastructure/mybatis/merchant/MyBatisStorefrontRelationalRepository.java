@@ -1,8 +1,11 @@
 package com.yifulu.market.infrastructure.mybatis.merchant;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.yifulu.market.domain.merchant.adapter.repository.StorefrontRelationalRepository;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -16,6 +19,9 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * 商家公开店铺展示资料（{@link Storefront}）受控 MyBatis 关系型仓储适配器。
  */
 public final class MyBatisStorefrontRelationalRepository implements StorefrontRelationalRepository {
+    private static final TypeReference<StorefrontFreightConfig> FREIGHT_CONFIG_TYPE = new TypeReference<>() {
+    };
+
     private final SpringMyBatisTx tx;
 
     public MyBatisStorefrontRelationalRepository(SqlSessionFactory sessionFactory) {
@@ -55,11 +61,12 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
         String servicePhone = nullableText(storefront.servicePhone());
         String pickupAddress = nullableText(storefront.pickupAddress());
         LocalDateTime updatedAtUtc = MerchantSqlErrors.toUtcDateTime(storefront.updatedAt());
+        String freightConfigJson = serializeFreightConfig(storefront.freightConfig());
 
         if (expectedVersion < 0L) {
-            insertInitial(storefront, servicePhone, pickupAddress, updatedAtUtc);
+            insertInitial(storefront, servicePhone, pickupAddress, updatedAtUtc, freightConfigJson);
         } else {
-            updateExisting(storefront, expectedVersion, servicePhone, pickupAddress, updatedAtUtc);
+            updateExisting(storefront, expectedVersion, servicePhone, pickupAddress, updatedAtUtc, freightConfigJson);
         }
     }
 
@@ -67,7 +74,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
             Storefront storefront,
             String servicePhone,
             String pickupAddress,
-            LocalDateTime updatedAtUtc) {
+            LocalDateTime updatedAtUtc,
+            String freightConfigJson) {
         MerchantSqlErrors.requireInitialVersion(storefront.version());
         try {
             tx.inWriteTransaction(session -> {
@@ -80,7 +88,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                         storefront.intro(),
                         servicePhone,
                         pickupAddress,
-                        updatedAtUtc);
+                        updatedAtUtc,
+                        freightConfigJson);
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -93,7 +102,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
             long expectedVersion,
             String servicePhone,
             String pickupAddress,
-            LocalDateTime updatedAtUtc) {
+            LocalDateTime updatedAtUtc,
+            String freightConfigJson) {
         MerchantSqlErrors.requireNextVersion(storefront.version(), expectedVersion);
         try {
             tx.inWriteTransaction(session -> {
@@ -105,6 +115,7 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                         servicePhone,
                         pickupAddress,
                         updatedAtUtc,
+                        freightConfigJson,
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 return null;
@@ -121,6 +132,20 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
         return value;
     }
 
+    private static String serializeFreightConfig(StorefrontFreightConfig config) {
+        if (config == null || config.isEmpty()) {
+            return null;
+        }
+        return MyBatisJson.writeValue(config);
+    }
+
+    private static StorefrontFreightConfig deserializeFreightConfig(String json) {
+        if (json == null || json.isBlank()) {
+            return StorefrontFreightConfig.empty();
+        }
+        return MyBatisJson.readValue(json, FREIGHT_CONFIG_TYPE);
+    }
+
     public static Storefront toDomain(StorefrontRow row) {
         String merchantId = row.merchantId();
         return new Storefront(
@@ -133,6 +158,7 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                 row.intro(),
                 row.servicePhone() == null ? "" : row.servicePhone(),
                 row.pickupAddress() == null ? "" : row.pickupAddress(),
-                MerchantSqlErrors.fromUtcDateTime(row.updatedAt()));
+                MerchantSqlErrors.fromUtcDateTime(row.updatedAt()),
+                deserializeFreightConfig(row.freightConfigJson()));
     }
 }

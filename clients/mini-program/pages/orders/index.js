@@ -40,14 +40,17 @@ function decorateOrder(x) {
       : d.address || ""
     : "";
   const primaryAction =
-    x.state === "PENDING_PAYMENT"
-      ? "去支付"
-      : x.state === "ACTIVE" && isPickup && refinedActive === "待自提"
-        ? "查看提货码"
-        : x.state === "ACTIVE" && refinedActive === "待收货"
-          ? "确认收货"
-          : "查看详情";
+    x.state === "AWAITING_FREIGHT_CONFIRM"
+      ? "确认运费"
+      : x.state === "PENDING_PAYMENT"
+        ? "去支付"
+        : x.state === "ACTIVE" && isPickup && refinedActive === "待自提"
+          ? "查看提货码"
+          : x.state === "ACTIVE" && refinedActive === "待收货"
+            ? "确认收货"
+            : "查看详情";
   const isPrimaryHighlight =
+    x.state === "AWAITING_FREIGHT_CONFIRM" ||
     x.state === "PENDING_PAYMENT" ||
     (x.state === "ACTIVE" &&
       ((isPickup && refinedActive === "待自提") || refinedActive === "待收货"));

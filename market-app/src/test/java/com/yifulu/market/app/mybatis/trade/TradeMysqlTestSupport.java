@@ -150,8 +150,8 @@ public final class TradeMysqlTestSupport {
                 .locations("classpath:db/migration-v2")
                 .load()
                 .migrate();
-        assertEquals(2, result.migrationsExecuted, "应完整执行 V1-V2 迁移脚本");
-        assertEquals("2", result.targetSchemaVersion);
+        assertEquals(3, result.migrationsExecuted, "应完整执行 V1-V3 迁移脚本");
+        assertEquals("3", result.targetSchemaVersion);
     }
 
     /** 灌入外键依赖主数据（用户、商家、清仓批次），全程使用 JDBC 4.2 setObject 写 UTC 时间。 */
@@ -314,7 +314,7 @@ public final class TradeMysqlTestSupport {
         for (int i = 1; i <= 280; i++) {
             int mIdx = ((i - 1) % 12) + 1;
             int uIdx = ((i - 1) % 12) + 1;
-            TradeOrderState st = states[(i - 1) % states.length];
+            TradeOrderState st = states[((i - 1) + ((i - 1) / 12)) % states.length];
             OrderPaymentState payState = switch (st) {
                 case ACTIVE, COMPLETED, CLOSED -> OrderPaymentState.PAID;
                 case PAYMENT_EXCEPTION -> OrderPaymentState.CAPTURED_EXCEPTION;
