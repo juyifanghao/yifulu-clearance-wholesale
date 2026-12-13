@@ -250,8 +250,26 @@
   overflow: hidden;
 }
 
+.cart-line .line-body {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .cart-spec-row {
   margin-top: 6rpx;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cart-spec-row .tag {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
 }
 
 .cart-rule-text {
