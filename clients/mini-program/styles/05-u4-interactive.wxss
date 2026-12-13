@@ -9,7 +9,7 @@
   justify-content: space-between;
   align-items: center;
   font-size: 21rpx;
-  color: #86909c;
+  color: var(--ink-3);
   margin-bottom: 8rpx;
 }
 
@@ -23,24 +23,24 @@
   display: inline-block;
   vertical-align: middle;
   padding: 6rpx 20rpx;
-  border-radius: 24rpx;
-  background: #ffffff;
-  color: #4e5969;
+  border-radius: 999rpx;
+  background: var(--surface);
+  color: var(--ink-2);
   font-size: 22rpx;
-  border: 1rpx solid #eceef2;
+  border: 1rpx solid var(--line);
   max-width: 260rpx;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 吸顶排序与现货筛选栏 */
+/* 吸顶排序、现货开关与能力筛选胶囊条 */
 
 .sticky-filter-wrap {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: #f5f6f8;
+  background: var(--canvas);
   padding: 6rpx 0 12rpx;
 }
 
@@ -48,7 +48,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #ffffff;
+  background: var(--surface);
   border-radius: 16rpx;
   padding: 12rpx 18rpx;
   box-shadow: 0 2rpx 10rpx rgba(15, 23, 42, 0.03);
@@ -62,31 +62,50 @@
 
 .filter-item {
   font-size: 24rpx;
-  color: #4e5969;
+  color: var(--ink-2);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 4rpx;
+  white-space: nowrap;
 }
 
 .filter-item.active {
-  color: #ff5000;
+  color: var(--brand-orange);
   font-weight: 700;
 }
 
+/* 彻底修复筛选项隐身裸文字：独立白底圆角胶囊 + 横向滚动容器 */
+
+.capability-bar {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 12rpx 20rpx;
+  overflow-x: auto;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
 .filter-toggle {
-  padding: 4rpx 18rpx;
-  border-radius: 24rpx;
-  font-size: 22rpx;
-  background: #f5f6f8;
-  color: #4e5969;
-  border: 1rpx solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #FFFFFF;
+  color: #334155;
+  border: 1rpx solid #E2E8F0;
+  border-radius: 999rpx;
+  padding: 10rpx 22rpx;
+  font-size: 23rpx;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .filter-toggle.active {
-  background: #fff3eb;
-  color: #ff5000;
-  border-color: #ffb894;
+  background: var(--brand-soft);
+  color: var(--brand-orange);
+  border: 1rpx solid var(--brand-border);
   font-weight: 600;
 }
 
@@ -103,30 +122,35 @@
   align-items: center;
   justify-content: space-between;
   gap: 8rpx;
+  font-variant-numeric: tabular-nums;
 }
 
 .goods-quick-btn {
-  width: 50rpx;
-  height: 50rpx;
-  line-height: 48rpx;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #ff7300 0%, #ff5000 100%);
-  color: #ffffff;
-  font-size: 34rpx;
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 46rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #FF7300 0%, var(--brand-orange) 100%);
+  color: #FFFFFF;
+  font-size: 32rpx;
   font-weight: 700;
   text-align: center;
   flex: none;
-  box-shadow: 0 4rpx 12rpx rgba(255, 80, 0, 0.25);
+  box-shadow: 0 4rpx 12rpx rgba(255, 80, 0, 0.26);
+}
+
+.goods-quick-btn:active {
+  opacity: 0.84;
 }
 
 .goods-quick-clearance {
-  background: linear-gradient(135deg, #f53f3f 0%, #e02e24 100%);
+  background: linear-gradient(135deg, #F43F5E 0%, var(--clearance-crimson) 100%);
   font-size: 22rpx;
-  line-height: 50rpx;
-  box-shadow: 0 4rpx 12rpx rgba(224, 46, 36, 0.24);
+  line-height: 48rpx;
+  box-shadow: 0 4rpx 12rpx rgba(225, 29, 72, 0.24);
 }
 
-/* 双列流光骨架屏 */
+/* 双列流光骨架屏（与 344rpx 1:1 封面等高） */
 
 @keyframes shimmerPulse {
   0% { opacity: 0.55; }
@@ -139,14 +163,14 @@
 }
 
 .sk-block {
-  background: linear-gradient(90deg, #eef0f3 0%, #f6f7f9 50%, #eef0f3 100%);
+  background: linear-gradient(90deg, #EEF0F3 0%, #F6F7F9 50%, #EEF0F3 100%);
   border-radius: 10rpx;
 }
 
 .sk-cover {
   width: 100%;
-  height: 332rpx;
-  border-radius: 0;
+  height: 344rpx;
+  border-radius: 20rpx 20rpx 0 0;
 }
 
 .sk-title {
@@ -169,7 +193,7 @@
 .sk-circle {
   width: 48rpx;
   height: 48rpx;
-  border-radius: 50%;
+  border-radius: 999rpx;
 }
 
 /* 进货车：店铺全选与一键调量胶囊 */
@@ -189,12 +213,13 @@
   align-items: center;
   gap: 6rpx;
   padding: 6rpx 20rpx;
-  border-radius: 24rpx;
-  background: #e8ffea;
-  color: #009a29;
-  border: 1rpx solid #b7eb8f;
+  border-radius: 999rpx;
+  background: var(--sample-soft);
+  color: var(--sample-emerald);
+  border: 1rpx solid #A7F3D0;
   font-size: 22rpx;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .checkout-line {
@@ -202,7 +227,7 @@
   align-items: center;
   gap: 18rpx;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f5f6f8;
+  border-bottom: 1rpx solid var(--line);
 }
 
 .checkout-line:last-child {
@@ -213,7 +238,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #86909c;
+  color: var(--ink-3);
   font-size: 22rpx;
   font-weight: 600;
 }
@@ -235,11 +260,18 @@
   margin-bottom: 4rpx;
 }
 
+.service-cell-img {
+  width: 72rpx;
+  height: 72rpx;
+  display: block;
+  margin: 0 auto 10rpx;
+}
+
 .order-thumb {
   width: 96rpx;
   height: 96rpx;
   border-radius: 12rpx;
-  background: #f2f3f5;
+  background: #F1F5F9;
   flex: none;
 }
 
@@ -254,30 +286,31 @@
 
 .quick-pill {
   padding: 8rpx 22rpx;
-  border-radius: 28rpx;
-  background: #f5f6f8;
-  color: #4e5969;
+  border-radius: 999rpx;
+  background: var(--canvas);
+  color: var(--ink-2);
   font-size: 23rpx;
-  border: 1rpx solid #e5e6eb;
+  border: 1rpx solid #E2E8F0;
+  white-space: nowrap;
 }
 
 .quick-pill.active {
-  background: #fff3eb;
-  color: #ff5000;
-  border-color: #ff5000;
+  background: var(--brand-soft);
+  color: var(--brand-orange);
+  border-color: var(--brand-border);
   font-weight: 600;
 }
 
 .chip.disabled {
   opacity: 0.45;
-  background: #f2f3f5;
-  color: #a6adb4;
+  background: #F1F5F9;
+  color: var(--ink-4);
 }
 
 .af-timeline {
   margin-top: 16rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #f2f3f5;
+  border-top: 1rpx solid var(--line);
 }
 
 /* 通用分段选择控件（开票页与订单开票抽屉共用） */
@@ -293,16 +326,16 @@
   text-align: center;
   padding: 14rpx 12rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
-  border: 2rpx solid #e5e6eb;
+  background: #F8FAFC;
+  border: 2rpx solid #E2E8F0;
   font-size: 24rpx;
-  color: #4e5969;
+  color: var(--ink-2);
 }
 
 .seg-btn.active {
-  background: #fff3eb;
-  border-color: #ff5000;
-  color: #ff5000;
+  background: var(--brand-soft);
+  border-color: var(--brand-orange);
+  color: var(--brand-orange);
   font-weight: 600;
 }
 

@@ -1,3 +1,33 @@
-.seller-badge{display:inline-block;margin-left:8rpx;padding:2rpx 10rpx;font-size:19rpx;font-weight:600;line-height:28rpx;border-radius:6rpx;color:#fff;background:linear-gradient(135deg,#ff6a00,#ff5000);vertical-align:middle;flex:none}
-.seller-badge-factory{background:linear-gradient(135deg,#1677ff,#0958d9)}
-.seller-badge-merchant{background:#fff3eb;color:#d45500;border:1rpx solid #ffd6bf}
+.seller-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 8rpx;
+  padding: 2rpx 10rpx;
+  font-size: 19rpx;
+  font-weight: 600;
+  line-height: 26rpx;
+  border-radius: 6rpx;
+  color: #FFFFFF;
+  background: linear-gradient(135deg, #FF6A00 0%, #FF5000 100%);
+  vertical-align: middle;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.seller-badge-self {
+  color: #FFFFFF;
+  background: linear-gradient(135deg, #FF6A00 0%, #FF5000 100%);
+  box-shadow: 0 2rpx 6rpx rgba(255, 80, 0, 0.2);
+}
+
+.seller-badge-factory {
+  color: #FFFFFF;
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+}
+
+.seller-badge-merchant {
+  background: #FFF4EE;
+  color: #D93800;
+  border: 1rpx solid #FFC7AD;
+}

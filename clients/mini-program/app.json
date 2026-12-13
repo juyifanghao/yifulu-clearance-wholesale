@@ -23,30 +23,40 @@
     "backgroundColor": "#F5F6F8"
   },
   "tabBar": {
-    "color": "#6E737D",
+    "color": "#64748B",
     "selectedColor": "#FF5000",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "black",
     "list": [
       {
         "pagePath": "pages/home/index",
-        "text": "首页"
+        "text": "首页",
+        "iconPath": "assets/tabbar/home.png",
+        "selectedIconPath": "assets/tabbar/home-active.png"
       },
       {
         "pagePath": "pages/clearance/index",
-        "text": "清仓"
+        "text": "清仓",
+        "iconPath": "assets/tabbar/clearance.png",
+        "selectedIconPath": "assets/tabbar/clearance-active.png"
       },
       {
         "pagePath": "pages/wholesale/index",
-        "text": "批发"
+        "text": "批发",
+        "iconPath": "assets/tabbar/wholesale.png",
+        "selectedIconPath": "assets/tabbar/wholesale-active.png"
       },
       {
         "pagePath": "pages/cart/index",
-        "text": "进货车"
+        "text": "进货车",
+        "iconPath": "assets/tabbar/cart.png",
+        "selectedIconPath": "assets/tabbar/cart-active.png"
       },
       {
         "pagePath": "pages/orders/index",
-        "text": "订单"
+        "text": "订单",
+        "iconPath": "assets/tabbar/orders.png",
+        "selectedIconPath": "assets/tabbar/orders-active.png"
       }
     ]
   },
