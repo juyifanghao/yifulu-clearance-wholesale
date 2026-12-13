@@ -1,90 +1,311 @@
-/* 页面复用 app.wxss 的表单、卡片与状态样式。 */
-
-/* 以下为 cart 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
-
-/* 进货车 */
+/* 进货车页面专属样式（商业级 B2B 图文货源卡与混批凑单进度条） */
 
 .cart-group {
-  background: #ffffff;
-  border-radius: 20rpx;
-  margin-bottom: 18rpx;
-  padding: 10rpx 22rpx 20rpx;
-  box-shadow: 0 4rpx 18rpx rgba(15, 23, 42, 0.04);
+  background: var(--surface);
+  border-radius: 22rpx;
+  margin-bottom: 20rpx;
+  padding: 6rpx 22rpx 22rpx;
+  box-shadow: 0 4rpx 20rpx rgba(15, 23, 42, 0.04);
 }
 
 .group-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  gap: 12rpx;
+  padding: 18rpx 0 16rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.group-shop-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.group-shop-icon {
+  width: 30rpx;
+  height: 30rpx;
+  flex: none;
+  opacity: 0.85;
 }
 
 .group-name {
   font-weight: 700;
   font-size: 28rpx;
-  color: #1f2329;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.group-chevron {
+  color: var(--ink-4);
+  font-size: 26rpx;
+  flex: none;
+}
+
+/* 混批凑单进度条（未达标琥珀黄 / 达标祖母绿） */
+
+.mixed-bar {
+  margin-top: 14rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+}
+
+.mixed-bar.short {
+  background: #FFFBEB;
+  border: 1rpx solid #FDE68A;
+  color: #B45309;
+}
+
+.mixed-bar.ok {
+  background: #ECFDF5;
+  border: 1rpx solid #A7F3D0;
+  color: #047857;
+}
+
+.mixed-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.mixed-pill {
+  flex: none;
+  font-size: 20rpx;
+  font-weight: 700;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  white-space: nowrap;
+}
+
+.mixed-bar.short .mixed-pill {
+  background: #FEF3C7;
+  color: #B45309;
+}
+
+.mixed-bar.ok .mixed-pill {
+  background: #D1FAE5;
+  color: #047857;
+}
+
+.mixed-text {
+  font-size: 22rpx;
+  font-weight: 600;
+  line-height: 1.4;
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mixed-track {
+  margin-top: 10rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  overflow: hidden;
+}
+
+.mixed-bar.short .mixed-track {
+  background: rgba(217, 119, 6, 0.16);
+}
+
+.mixed-bar.ok .mixed-track {
+  background: rgba(5, 150, 105, 0.16);
+}
+
+.mixed-fill {
+  height: 100%;
+  border-radius: 999rpx;
+}
+
+.mixed-bar.short .mixed-fill {
+  background: linear-gradient(90deg, #F59E0B 0%, #D97706 100%);
+}
+
+.mixed-bar.ok .mixed-fill {
+  background: linear-gradient(90deg, #10B981 0%, #059669 100%);
+}
+
+/* 进货车图文行 */
 
 .cart-line {
   display: flex;
-  padding: 20rpx 0;
-  border-bottom: 1rpx solid #f5f6f8;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding: 22rpx 0;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.cart-line-muted {
+  opacity: 0.72;
+}
+
+.check-hit {
+  padding: 6rpx 6rpx 6rpx 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
 }
 
 .check {
-  width: 56rpx;
+  width: 44rpx;
+  padding-top: 52rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  padding-top: 6rpx;
 }
 
 .check-box {
   width: 38rpx;
   height: 38rpx;
   border-radius: 50%;
-  border: 2rpx solid #c9cdd4;
-  text-align: center;
-  line-height: 38rpx;
-  font-size: 22rpx;
-  color: #ffffff;
+  border: 2rpx solid #CBD5E1;
+  background: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: none;
 }
 
 .check-box.on {
-  background: #ff5000;
-  border-color: #ff5000;
+  background: linear-gradient(135deg, #FF7300 0%, var(--brand-orange) 100%);
+  border-color: var(--brand-orange);
+  box-shadow: 0 3rpx 8rpx rgba(255, 80, 0, 0.24);
+}
+
+.check-box.disabled {
+  background: #F1F5F9;
+  border-color: #E2E8F0;
+}
+
+.check-tick {
+  width: 16rpx;
+  height: 9rpx;
+  border-left: 3.5rpx solid #FFFFFF;
+  border-bottom: 3.5rpx solid #FFFFFF;
+  transform: rotate(-45deg);
+  margin-top: -4rpx;
+}
+
+/* 144x144rpx 圆角商品缩略图 */
+
+.cart-thumb-wrap {
+  width: 144rpx;
+  height: 144rpx;
+  flex: none;
+}
+
+.cart-thumb {
+  width: 144rpx;
+  height: 144rpx;
+  border-radius: 14rpx;
+  background: #F3F5F8;
+  display: block;
+}
+
+.cart-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  border: 1rpx solid #E2E8F0;
+  box-sizing: border-box;
+}
+
+.cart-thumb-placeholder-icon {
+  width: 44rpx;
+  height: 44rpx;
+  opacity: 0.42;
+}
+
+.cart-thumb-placeholder-text {
+  font-size: 19rpx;
+  color: var(--ink-4);
+}
+
+.line-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+
+.cart-item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 27rpx;
+  font-weight: 700;
+  color: var(--ink-1);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cart-spec-row {
+  margin-top: 6rpx;
+}
+
+.cart-rule-text {
+  margin-top: 4rpx;
+  font-variant-numeric: tabular-nums;
 }
 
 .line-foot {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-top: 12rpx;
+  align-items: flex-end;
+  margin-top: 14rpx;
   gap: 12rpx;
 }
 
+.cart-price-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.cart-unit-price {
+  font-size: 32rpx;
+}
+
+.cart-stepper {
+  flex: none;
+}
+
+.cart-stepper .step-btn {
+  width: 50rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  font-size: 28rpx;
+}
+
+.cart-stepper input {
+  width: 84rpx;
+  height: 48rpx;
+  min-height: 48rpx;
+  font-size: 25rpx;
+}
+
 .line-status {
-  color: #e02e24;
+  color: var(--clearance-crimson);
   font-size: 22rpx;
-  margin-top: 6rpx;
+  font-weight: 600;
 }
 
 .link-btn {
-  color: #86909c;
-  font-size: 23rpx;
-  padding: 4rpx 0 4rpx 14rpx;
-}
-
-.group-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 18rpx;
-  gap: 16rpx;
-}
-
-.mixed.short {
-  background: #fff7e8;
-  color: #d46b08;
+  color: var(--ink-4);
+  font-size: 22rpx;
+  padding: 2rpx 0 4rpx 12rpx;
+  flex: none;
+  white-space: nowrap;
 }
 
 .quick-fix-row {
@@ -98,10 +319,58 @@
 .quick-fix-pill {
   display: inline-block;
   padding: 4rpx 16rpx;
-  border-radius: 22rpx;
-  background: #fff3eb;
-  color: #ff5000;
-  border: 1rpx solid #ffb894;
+  border-radius: 999rpx;
+  background: var(--brand-soft);
+  color: var(--brand-orange);
+  border: 1rpx solid var(--brand-border);
   font-size: 21rpx;
   font-weight: 600;
+}
+
+/* 店铺独立结算底座 */
+
+.group-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background: #F8FAFC;
+  border: 1rpx solid var(--line);
+  gap: 16rpx;
+}
+
+.group-foot-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-subtotal-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.group-subtotal-price {
+  font-size: 36rpx;
+  font-weight: 800;
+  color: var(--brand-orange);
+  line-height: 1.1;
+}
+
+.group-hint {
+  margin-top: 6rpx;
+  line-height: 1.35;
+}
+
+.cart-checkout-btn {
+  flex: none;
+  height: 70rpx;
+  line-height: 70rpx;
+  padding: 0 30rpx;
+  font-size: 26rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }

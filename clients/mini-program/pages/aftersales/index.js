@@ -2,7 +2,76 @@ const ui = require("../../utils/ui");
 const afterSalesView = require("../../utils/afterSalesView");
 const { api, run, form } = ui;
 
+/** @param {any} item */
+function buildCaseBannerMeta(item) {
+  const s = (item && item.state) || "";
+  if (s === "COUNTER_OFFERED") {
+    return {
+      bannerClass: "status-banner-orange",
+      bannerTitle: "商家已还价 · 请确认协商方案",
+      bannerSub: item.counterAmountText
+        ? "商家提出定额协商赔偿 ¥" + item.counterAmountText + "，确认接受后将按协商金额原路退款"
+        : "商家已提出协商赔偿方案，请核对后选择接受或拒绝",
+    };
+  }
+  if (s === "REJECTED") {
+    return {
+      bannerClass: "status-banner-crimson",
+      bannerTitle: "商家已驳回售后申请",
+      bannerSub: "如对处理结果有异议，可补充争议说明并申请平台客服介入仲裁",
+    };
+  }
+  if (s === "DISPUTED") {
+    return {
+      bannerClass: "status-banner-crimson",
+      bannerTitle: "平台客服介入处理中",
+      bannerSub: "平台正在核实双方举证与交易流水，请留意服务单进度更新",
+    };
+  }
+  if (s === "RETURN_REQUIRED") {
+    return {
+      bannerClass: "status-banner-orange",
+      bannerTitle: "待寄回退货商品",
+      bannerSub: "商家已同意退货，请尽快寄出退货包裹并在下方回填物流单号",
+    };
+  }
+  if (s === "RETURN_IN_TRANSIT") {
+    return {
+      bannerClass: "status-banner-orange",
+      bannerTitle: "退货包裹寄回途中",
+      bannerSub: "待商家签收并验货无误后，系统将原路退回对应款项",
+    };
+  }
+  if (s === "APPROVED" || s === "REFUNDING") {
+    return {
+      bannerClass: "status-banner-orange",
+      bannerTitle: "退款处理中",
+      bannerSub: "审核已通过，款项正在按原支付渠道退回，请注意查收",
+    };
+  }
+  if (s === "REFUNDED") {
+    return {
+      bannerClass: "status-banner-orange",
+      bannerTitle: "退款已原路退回",
+      bannerSub: "本次售后退款已完成，资金已退回至原付款账户",
+    };
+  }
+  if (s === "APPLIED") {
+    return {
+      bannerClass: "status-banner-orange",
+      bannerTitle: "售后申请已提交 · 待商家审核",
+      bannerSub: "商家将在规定时效内响应，您可随时在此查看处理进度",
+    };
+  }
+  return {
+    bannerClass: "status-banner-orange",
+    bannerTitle: (item && item.stateText) || "售后服务单",
+    bannerSub: "当前服务单已结束归档，可随时查阅历史进度记录",
+  };
+}
+
 Page({
+  _evSeq: 0,
   data: {
     id: "",
     orderId: "",
@@ -25,6 +94,7 @@ Page({
     reason: "",
     evidenceIds: [],
     evidenceItems: [],
+    remoteEvidenceThumbs: /** @type {Record<string, string>} */ ({}),
     includeFreight: false,
     carrier: "",
     trackingNo: "",
@@ -58,11 +128,18 @@ Page({
         const x = await api.request(
           "/api/resources/aftersales/" + encodeURIComponent(this.data.id),
         );
+        const decorated = Object.assign(
+          {},
+          afterSalesView.decorateCase(x),
+        );
+        Object.assign(decorated, buildCaseBannerMeta(decorated));
         this.setData({
-          item: afterSalesView.decorateCase(x),
+          item: decorated,
           orderId: x.orderId,
+          remoteEvidenceThumbs: {},
           loaded: true,
         });
+        this.hydrateRemoteEvidence(decorated.evidenceList || []);
       } else if (this.data.orderId) {
         const o = await api.request(
           "/api/resources/orders/" + encodeURIComponent(this.data.orderId),
@@ -306,13 +383,70 @@ Page({
       .filter(Boolean);
     wx.previewImage({ urls: urls.length ? urls : [current], current });
   },
+  hydrateRemoteEvidence(evidenceList) {
+    if (
+      !Array.isArray(evidenceList) ||
+      !evidenceList.length ||
+      typeof wx === "undefined" ||
+      typeof wx.downloadFile !== "function"
+    ) {
+      return;
+    }
+    const s = api.session && api.session();
+    if (!s || !s.token) return;
+    const seq = (this._evSeq || 0) + 1;
+    this._evSeq = seq;
+    const targets = evidenceList.slice(0, 8);
+    Promise.allSettled(
+      targets.map(
+        (evId) =>
+          new Promise((resolve) => {
+            wx.downloadFile({
+              url: api.url("/api/evidence/" + encodeURIComponent(evId)),
+              header: { Authorization: "Bearer " + s.token },
+              success: (res) => {
+                if (res && res.statusCode === 200 && res.tempFilePath) {
+                  resolve({ evId, path: res.tempFilePath });
+                } else {
+                  resolve({ evId, path: "" });
+                }
+              },
+              fail: () => resolve({ evId, path: "" }),
+            });
+          }),
+      ),
+    ).then((results) => {
+      if (this._evSeq !== seq) return;
+      /** @type {Record<string, string>} */
+      const nextMap = Object.assign({}, this.data.remoteEvidenceThumbs);
+      let changed = false;
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value && r.value.path) {
+          nextMap[r.value.evId] = r.value.path;
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.setData({ remoteEvidenceThumbs: nextMap });
+      }
+    });
+  },
   previewRemoteEvidence(e) {
     const evidenceId = e.currentTarget.dataset.id;
-    if (
-      !evidenceId ||
-      typeof wx.downloadFile !== "function" ||
-      typeof wx.previewImage !== "function"
-    ) {
+    if (!evidenceId || typeof wx.previewImage !== "function") {
+      return Promise.resolve();
+    }
+    const cachedMap = this.data.remoteEvidenceThumbs || {};
+    if (cachedMap[evidenceId]) {
+      const list = (this.data.item && this.data.item.evidenceList) || [];
+      const urls = list.map((id) => cachedMap[id]).filter(Boolean);
+      wx.previewImage({
+        urls: urls.length ? urls : [cachedMap[evidenceId]],
+        current: cachedMap[evidenceId],
+      });
+      return Promise.resolve();
+    }
+    if (typeof wx.downloadFile !== "function") {
       return Promise.resolve();
     }
     return run(this, async () => {
@@ -329,6 +463,10 @@ Page({
       if (downloaded.statusCode !== 200) {
         throw new Error("图片加载失败，请重试");
       }
+      const nextMap = Object.assign({}, this.data.remoteEvidenceThumbs, {
+        [evidenceId]: downloaded.tempFilePath,
+      });
+      this.setData({ remoteEvidenceThumbs: nextMap });
       wx.previewImage({
         urls: [downloaded.tempFilePath],
         current: downloaded.tempFilePath,

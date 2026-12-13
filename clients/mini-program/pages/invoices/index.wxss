@@ -1,14 +1,121 @@
-.seg-row{display:flex;gap:12rpx;margin:8rpx 0 12rpx}
-.seg-btn{flex:1;text-align:center;padding:14rpx 12rpx;border-radius:10rpx;background:#f7f8fa;border:2rpx solid #e5e6eb;font-size:24rpx;color:#555}
-.seg-btn.active{background:#fff3e8;border-color:#ff6a00;color:#ff6a00;font-weight:600}
-.seg-btn.disabled{opacity:0.45}
+/* 电子发票中心专属样式（复用全局 .seg-* 与 .btn-sm，无 size="mini" 拉扯） */
+
+.invoice-guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 20rpx 22rpx;
+  margin-bottom: 16rpx;
+  border-radius: 20rpx;
+  background: linear-gradient(135deg, #ECFDF5 0%, #EFF6FF 100%);
+  border: 1rpx solid #BAE6FD;
+}
+
+.invoice-guide-icon {
+  width: 60rpx;
+  height: 60rpx;
+  flex: none;
+}
+
+.invoice-guide-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.invoice-guide-title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.invoice-guide-desc {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #334155;
+}
+
+.invoice-tab-num {
+  margin-left: 4rpx;
+  font-size: 22rpx;
+}
+
+/* 发票记录与可开票卡片顶部金额排布 */
+
+.invoice-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14rpx;
+  padding-bottom: 16rpx;
+  margin-bottom: 10rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.invoice-amount-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.invoice-card-amount {
+  font-size: 40rpx;
+}
+
+.invoice-top-badges {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: none;
+}
+
+.invoice-kv-list .kv {
+  padding: 10rpx 0;
+}
+
+.invoice-title-val {
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.invoice-order-link {
+  margin: 0;
+}
+
+.eligible-shop-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
+
+.eligible-order-no {
+  margin-top: 6rpx;
+}
+
+.eligible-amount-col {
+  text-align: right;
+  flex: none;
+}
+
+.eligible-amount {
+  font-size: 34rpx;
+  margin-top: 2rpx;
+}
+
+.eligible-policy-note {
+  margin: 8rpx 0 0;
+}
+
+/* 票据历史展开块 */
 
 .invoice-history {
   margin-top: 14rpx;
   padding: 16rpx 18rpx;
   border-radius: 14rpx;
-  background: #f7f8fa;
-  border: 1rpx solid #eceef2;
+  background: #F8FAFC;
+  border: 1rpx solid var(--line);
 }
 
 .invoice-history-head {
@@ -20,13 +127,14 @@
 
 .invoice-history-title {
   font-size: 24rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-weight: 700;
+  color: var(--ink-1);
 }
 
 .invoice-history-toggle {
   font-size: 22rpx;
-  color: #ff5000;
+  color: var(--brand-orange);
+  font-weight: 600;
 }
 
 .invoice-history-item {
@@ -35,7 +143,7 @@
   align-items: center;
   gap: 16rpx;
   padding: 12rpx 0;
-  border-top: 1rpx solid #eceef2;
+  border-top: 1rpx solid var(--line);
 }
 
 .invoice-history-meta {
@@ -52,7 +160,7 @@
 
 .invoice-history-code {
   font-size: 23rpx;
-  color: #1f2329;
+  color: var(--ink-1);
   word-break: break-all;
 }
 
@@ -61,30 +169,37 @@
   word-break: break-all;
 }
 
-.invoice-history-pdf {
-  flex-shrink: 0;
-  margin: 0;
-  padding: 0 20rpx;
-  height: 54rpx;
-  line-height: 54rpx;
-  font-size: 22rpx;
-  white-space: nowrap;
-}
-
 .invoice-history-empty {
   padding: 8rpx 0;
 }
 
-.row.invoice-actions {
-  gap: 12rpx;
+/* 抬头管理与底部抽屉 */
+
+.profile-top-actions {
+  margin-bottom: 14rpx;
 }
 
-.row.invoice-actions > button {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 0 22rpx;
-  height: 60rpx;
-  line-height: 60rpx;
-  font-size: 24rpx;
-  white-space: nowrap;
+.profile-card-head {
+  margin-bottom: 8rpx;
+}
+
+.profile-meta-line {
+  margin-top: 4rpx;
+}
+
+.profile-sheet-head {
+  margin-bottom: 12rpx;
+  padding-right: 48rpx;
+}
+
+.sheet-title {
+  font-size: 30rpx;
+}
+
+.sheet-policy-note {
+  margin: 10rpx 0 12rpx;
+}
+
+.sheet-actions {
+  margin-top: 18rpx;
 }

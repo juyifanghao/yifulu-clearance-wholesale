@@ -1,40 +1,309 @@
-/* 页面复用 app.wxss 的表单、卡片与状态样式，并补充价格变动提醒与履约披露卡片样式。 */
+/* 结算页专属样式（配送卡片、采购用途胶囊、清仓守护确认卡与吸底提交栏） */
+
+.section-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.section-icon {
+  width: 32rpx;
+  height: 32rpx;
+  flex: none;
+}
+
+.refresh-link {
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* 配送方式双卡切换 */
+
+.delivery-cards {
+  display: flex;
+  gap: 14rpx;
+  margin-bottom: 12rpx;
+}
+
+.delivery-option-card {
+  flex: 1;
+  padding: 18rpx 16rpx;
+  border-radius: 16rpx;
+  background: #F8FAFC;
+  border: 2rpx solid #E2E8F0;
+  box-sizing: border-box;
+}
+
+.delivery-option-card.active {
+  background: var(--brand-soft);
+  border-color: var(--brand-orange);
+  box-shadow: 0 4rpx 12rpx rgba(255, 80, 0, 0.1);
+}
+
+.delivery-option-title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: var(--ink-1);
+}
+
+.delivery-option-card.active .delivery-option-title {
+  color: var(--brand-orange);
+}
+
+.delivery-option-sub {
+  margin-top: 4rpx;
+  font-size: 21rpx;
+  color: var(--ink-3);
+}
+
+.delivery-option-card.active .delivery-option-sub {
+  color: var(--brand-orange-deep);
+}
+
+.pickup-point-name {
+  font-weight: 700;
+  font-size: 27rpx;
+  color: var(--ink-1);
+}
+
+.contact-form-grid {
+  display: flex;
+  gap: 14rpx;
+}
+
+.contact-field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 商品清单行 */
+
+.checkout-thumb {
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 14rpx;
+  background: #F3F5F8;
+  flex: none;
+}
+
+.thumb-fallback-icon {
+  width: 44rpx;
+  height: 44rpx;
+  opacity: 0.42;
+}
+
+.checkout-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12rpx;
+}
+
+.checkout-item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--ink-1);
+  line-height: 1.38;
+}
+
+.checkout-qty {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex: none;
+}
+
+.checkout-sub-meta {
+  margin-top: 4rpx;
+}
+
+.checkout-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8rpx;
+  gap: 10rpx;
+}
+
+.checkout-line-price {
+  margin-left: auto;
+  font-size: 29rpx;
+}
+
+/* 采购用途分段胶囊 */
+
+.purpose-seg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12rpx;
+  margin-top: 4rpx;
+}
+
+.purpose-pill {
+  padding: 16rpx 8rpx;
+  border-radius: 999rpx;
+  text-align: center;
+  font-size: 23rpx;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: #F8FAFC;
+  border: 2rpx solid #E2E8F0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.purpose-pill.active {
+  background: var(--brand-soft);
+  border-color: var(--brand-orange);
+  color: var(--brand-orange);
+  font-weight: 700;
+}
+
+/* 费用汇总与提醒块 */
+
+.freight-pending-text {
+  color: var(--brand-orange-deep);
+  font-weight: 600;
+  font-size: 24rpx;
+}
+
+.summary-total-row {
+  padding-top: 14rpx;
+  margin-top: 8rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.summary-total-label {
+  font-weight: 700;
+  color: var(--ink-1);
+}
+
 .price-diff-box {
   margin-top: 16rpx;
   padding: 18rpx 20rpx;
   border-radius: 14rpx;
-  background: #fffbeb;
-  border: 2rpx solid #f59e0b;
+  background: #FFFBEB;
+  border: 2rpx solid #FDE68A;
 }
 
 .price-diff-title {
-  font-size: 26rpx;
+  font-size: 25rpx;
   font-weight: 700;
-  color: #b45309;
+  color: #B45309;
   margin-bottom: 6rpx;
 }
 
 .price-diff-desc {
-  font-size: 24rpx;
-  line-height: 1.45;
-  color: #92400e;
+  font-size: 23rpx;
+  line-height: 1.48;
+  color: #92400E;
 }
 
 .price-diff-meta {
   margin-top: 8rpx;
   padding-top: 8rpx;
-  border-top: 1rpx dashed #fcd34d;
+  border-top: 1rpx dashed #FCD34D;
   font-size: 22rpx;
-  color: #92400e;
+  color: #92400E;
+}
+
+/* 清仓瑕疵知情确认守护卡（浅玫红 #FFF1F3 / #FECDD3） */
+
+.disclosure-ack-card {
+  margin-top: 16rpx;
+  padding: 20rpx;
+  border-radius: 16rpx;
+  background: #FFF1F3;
+  border: 2rpx solid #FECDD3;
+}
+
+.disclosure-ack-card.checked {
+  border-color: #FB7185;
+  box-shadow: 0 4rpx 14rpx rgba(225, 29, 72, 0.08);
+}
+
+.disclosure-ack-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 14rpx;
+}
+
+.disclosure-ack-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #9F1239;
+}
+
+.disclosure-ack-badge {
+  flex: none;
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  background: #FFE4E6;
+  color: #E11D48;
+}
+
+.disclosure-ack-card.checked .disclosure-ack-badge {
+  background: #ECFDF5;
+  color: #059669;
+}
+
+.disclosure-ack-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+}
+
+.ack-checkbox {
+  width: 38rpx;
+  height: 38rpx;
+  margin-top: 4rpx;
+  border-radius: 10rpx;
+  border: 2rpx solid #FDA4AF;
+  background: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+}
+
+.ack-checkbox.on {
+  background: linear-gradient(135deg, #F43F5E 0%, #E11D48 100%);
+  border-color: #E11D48;
+}
+
+.ack-tick {
+  width: 16rpx;
+  height: 9rpx;
+  border-left: 3.5rpx solid #FFFFFF;
+  border-bottom: 3.5rpx solid #FFFFFF;
+  transform: rotate(-45deg);
+  margin-top: -4rpx;
+}
+
+.disclosure-ack-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: #881337;
 }
 
 .disclosure-card .kv {
-  margin-top: 10rpx;
+  margin-top: 6rpx;
 }
 
-/* 以下为 checkout 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
-
-/* 结算底部固定提交栏 */
+/* 吸底提交栏（防 style: v2 184px 挤压） */
 
 .checkout-bar {
   position: fixed;
@@ -45,29 +314,40 @@
   justify-content: space-between;
   align-items: center;
   gap: 20rpx;
-  background: #ffffff;
-  border-top: 1rpx solid #eceef2;
+  background: var(--surface);
+  border-top: 1rpx solid var(--line);
   padding: 16rpx 24rpx;
   padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
   z-index: 15;
-  box-shadow: 0 -4rpx 20rpx rgba(15, 23, 42, 0.05);
+  box-shadow: 0 -6rpx 22rpx rgba(15, 23, 42, 0.06);
 }
 
-.checkout-submit-btn {
+.checkout-bar-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.checkout-bar-label {
+  margin-right: 8rpx;
+}
+
+.checkout-bar-pending {
+  font-weight: 700;
+  font-size: 26rpx;
+  color: var(--ink-1);
+}
+
+button.primary.checkout-submit-btn:not([size="mini"]) {
+  width: auto;
+  min-width: 224rpx;
+  max-width: 340rpx;
   margin: 0;
-  padding: 0 44rpx;
-  height: 80rpx;
-  line-height: 80rpx;
-  border-radius: 40rpx;
+  padding: 0 38rpx;
+  height: 82rpx;
+  line-height: 82rpx;
+  border-radius: 999rpx;
   font-size: 28rpx;
   font-weight: 700;
   flex: none;
-}
-
-.checkout-thumb {
-  width: 112rpx;
-  height: 112rpx;
-  border-radius: 14rpx;
-  background: #f2f3f5;
-  flex: none;
+  white-space: nowrap;
 }

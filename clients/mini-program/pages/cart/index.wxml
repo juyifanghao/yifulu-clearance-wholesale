@@ -2,58 +2,83 @@
 <view class="page">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
-  <view wx:if="{{loaded && !busy && !groups.length && authState !== 'LOGIN_REQUIRED'}}" class="state-card">
-    <view class="state-title">进货车还是空的</view>
-    <view class="state-action">
-      <view class="btn btn-primary" bindtap="goBrowse">去逛批发</view>
+  <view wx:if="{{loaded && !busy && !groups.length && authState !== 'LOGIN_REQUIRED'}}" class="empty-panel">
+    <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
+    <view class="empty-panel-title">进货车还是空的</view>
+    <view class="empty-panel-desc">挑选心仪批发货源或企业清仓批次，享同店混批与阶梯批价</view>
+    <view class="empty-panel-action">
+      <view class="btn btn-primary" bindtap="goBrowse">去逛源头批发</view>
     </view>
   </view>
 
   <view wx:for="{{groups}}" wx:for-item="group" wx:key="merchantId" class="cart-group">
     <view class="group-head">
       <view class="group-head-left">
-        <view class="check-box {{group.allSelected ? 'on' : ''}}" data-id="{{group.merchantId}}" bindtap="toggleGroup">{{group.allSelected ? '✓' : ''}}</view>
-        <view class="group-name" bindtap="openShop" data-merchant-id="{{group.merchantId}}">
-          <text>{{group.merchantName}} ›</text>
+        <view class="check-hit" data-id="{{group.merchantId}}" bindtap="toggleGroup">
+          <view class="check-box {{group.allSelected ? 'on' : ''}}">
+            <view wx:if="{{group.allSelected}}" class="check-tick"></view>
+          </view>
+        </view>
+        <view class="group-shop-row" bindtap="openShop" data-merchant-id="{{group.merchantId}}">
+          <image class="group-shop-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
+          <text class="group-name">{{group.merchantName}}</text>
+          <text class="group-chevron">›</text>
           <seller-badge source="{{group}}"/>
         </view>
       </view>
       <text wx:if="{{!group.merchantActive}}" class="tag tag-gray">暂停接单</text>
     </view>
 
-    <view wx:for="{{group.mixedViews}}" wx:for-item="mix" wx:key="id" class="mixed {{mix.satisfied ? '' : 'short'}}">
-      {{mix.text}}
+    <view wx:for="{{group.mixedViews}}" wx:for-item="mix" wx:key="id" class="mixed-bar {{mix.satisfied ? 'ok' : 'short'}}">
+      <view class="mixed-bar-head">
+        <text class="mixed-pill">{{mix.satisfied ? '已享混批' : '混批凑单'}}</text>
+        <text class="mixed-text">{{mix.text}}</text>
+      </view>
+      <view wx:if="{{!mix.unitConflict}}" class="mixed-track">
+        <view class="mixed-fill" style="width: {{mix.percent}}%"></view>
+      </view>
     </view>
 
-    <view wx:for="{{group.lines}}" wx:key="listingId" class="cart-line">
+    <view wx:for="{{group.lines}}" wx:key="listingId" class="cart-line {{!item.openable ? 'cart-line-muted' : ''}}">
       <view class="check" data-id="{{item.listingId}}" bindtap="toggle">
-        <view class="check-box {{item.selected ? 'on' : ''}}">{{item.selected ? '✓' : ''}}</view>
+        <view class="check-box {{item.selected ? 'on' : ''}} {{!item.openable && !item.selected ? 'disabled' : ''}}">
+          <view wx:if="{{item.selected}}" class="check-tick"></view>
+        </view>
       </view>
+
+      <view class="cart-thumb-wrap" data-id="{{item.listingId}}" bindtap="openDetail">
+        <image wx:if="{{item.thumb}}" class="cart-thumb" src="{{item.thumb}}" mode="aspectFill"/>
+        <view wx:else="" class="cart-thumb cart-thumb-fallback">
+          <image class="cart-thumb-placeholder-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
+          <text class="cart-thumb-placeholder-text">源头货品</text>
+        </view>
+      </view>
+
       <view class="line-body">
-        <view class="row-between">
-          <view class="goods-title" style="flex:1" data-id="{{item.listingId}}" bindtap="openDetail">{{item.title}}</view>
+        <view class="line-title-row">
+          <view class="cart-item-title" data-id="{{item.listingId}}" bindtap="openDetail">{{item.title}}</view>
           <text class="link-btn" data-id="{{item.listingId}}" bindtap="remove">删除</text>
         </view>
-        <view wx:if="{{item.specSummary}}" style="margin-top:6rpx">
+        <view wx:if="{{item.specSummary}}" class="cart-spec-row">
           <text class="tag tag-gray">{{item.specSummary}}</text>
         </view>
-        <view wx:if="{{item.ruleText}}" class="muted" style="margin-top:4rpx">{{item.ruleText}}</view>
+        <view wx:if="{{item.ruleText}}" class="muted cart-rule-text">{{item.ruleText}}</view>
         <view wx:if="{{item.versionChanged}}" class="hint">价格已更新</view>
         <view wx:if="{{item.statusText}}" class="quick-fix-row">
-          <text class="line-status" style="margin-top:0">{{item.statusText}}</text>
+          <text class="line-status">{{item.statusText}}</text>
           <text wx:if="{{item.fixQty}}" class="quick-fix-pill" data-id="{{item.listingId}}" data-qty="{{item.fixQty}}" bindtap="quickFix">{{item.fixLabel}}</text>
         </view>
 
         <view class="line-foot">
-          <view>
+          <view class="cart-price-block">
             <view wx:if="{{item.hasPrice}}" class="price-row">
               <text class="price-symbol">¥</text>
-              <text class="price-num" style="font-size:32rpx">{{item.unitPriceText}}</text>
+              <text class="price-num cart-unit-price">{{item.unitPriceText}}</text>
               <text class="price-unit">/{{item.unit}}</text>
             </view>
-            <view wx:if="{{item.hasPrice}}" class="muted">小计 ¥{{item.subtotalText}}</view>
+            <view wx:if="{{item.hasPrice}}" class="muted tabular-nums">小计 ¥{{item.subtotalText}}</view>
           </view>
-          <view class="stepper">
+          <view class="stepper cart-stepper">
             <view class="step-btn {{item.canMinus ? '' : 'off'}}" data-id="{{item.listingId}}" data-delta="-1" bindtap="step">-</view>
             <input type="number" value="{{item.quantity}}" data-id="{{item.listingId}}" bindblur="edit" confirm-type="done" bindconfirm="edit" disabled="{{busy}}"/>
             <view class="step-btn {{item.canPlus ? '' : 'off'}}" data-id="{{item.listingId}}" data-delta="1" bindtap="step">+</view>
@@ -63,14 +88,14 @@
     </view>
 
     <view class="group-foot">
-      <view class="line-body">
-        <view>
-          <text class="muted">已选 {{group.selectedCount}} 款 · 合计 </text>
-          <text class="price" style="font-size:34rpx">¥{{group.selectedGoodsText}}</text>
+      <view class="group-foot-summary">
+        <view class="group-subtotal-row">
+          <text class="muted">已选 {{group.selectedCount}} 款 · 店铺小计</text>
+          <text class="group-subtotal-price tabular-nums">¥{{group.selectedGoodsText}}</text>
         </view>
-        <view wx:if="{{group.checkoutHint}}" class="hint">{{group.checkoutHint}}</view>
+        <view wx:if="{{group.checkoutHint}}" class="hint group-hint">{{group.checkoutHint}}</view>
       </view>
-      <view class="btn {{group.canCheckout && !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
+      <view class="btn cart-checkout-btn {{group.canCheckout && !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
         去结算 ({{group.selectedCount}})
       </view>
     </view>

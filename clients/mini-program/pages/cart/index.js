@@ -17,14 +17,44 @@ const UNAVAILABLE_STATUSES = [
 const DELIVERY_CONFLICT_HINT =
   "所选商品配送方式冲突（仅快递与仅自提不可合单），请分批勾选结算";
 
+/** @type {Record<string, string>} */
+const thumbCache = {};
+
+function resolveDirectThumb(line) {
+  if (!line || typeof line !== "object") return "";
+  const raw =
+    line.cover ||
+    line.image ||
+    (Array.isArray(line.images) && line.images.length ? line.images[0] : "");
+  if (raw && line.listingId) {
+    return ui.mediaUrl(line.listingId, raw);
+  }
+  if (
+    line.listingId &&
+    Object.prototype.hasOwnProperty.call(thumbCache, line.listingId)
+  ) {
+    return thumbCache[line.listingId] || "";
+  }
+  return "";
+}
+
 function formatMixed(p) {
   if (p.unitConflict) {
     return {
       id: p.mixedGroupId,
       satisfied: false,
+      unitConflict: true,
+      percent: 0,
       text: "商品单位不同，暂不支持混批",
     };
   }
+  const minVal = Math.max(0, Number(p.minimum || 0));
+  const curVal = Math.max(0, Number(p.current || 0));
+  const percent = p.satisfied
+    ? 100
+    : minVal > 0
+      ? Math.max(4, Math.min(96, Math.round((curVal / minVal) * 100)))
+      : 0;
   const waived =
     p.skuMinimumWaived !== undefined
       ? !!p.skuMinimumWaived
@@ -34,6 +64,8 @@ function formatMixed(p) {
     return {
       id: p.mixedGroupId,
       satisfied: !!p.satisfied,
+      unitConflict: false,
+      percent,
       text: p.satisfied
         ? "已满 " +
           p.minimum +
@@ -50,6 +82,8 @@ function formatMixed(p) {
   return {
     id: p.mixedGroupId,
     satisfied: !!p.satisfied,
+    unitConflict: false,
+    percent,
     text: p.satisfied
       ? "已满 ¥" +
         ui.money(p.minimum) +
@@ -175,6 +209,7 @@ function decorateGroup(group) {
           ) > line.quantity;
     return Object.assign({}, line, {
       listingId: line.listingId,
+      thumb: resolveDirectThumb(line),
       title: line.title || "已失效商品",
       specSummary: ui.specText(line.specs),
       unit,
@@ -243,6 +278,7 @@ function decorateGroup(group) {
 }
 
 Page({
+  _thumbSeq: 0,
   data: {
     groups: [],
     cart: null,
@@ -286,6 +322,69 @@ Page({
         groups,
         loaded: true,
       });
+      this.hydrateThumbs(groups);
+    });
+  },
+  hydrateThumbs(groups) {
+    if (typeof wx === "undefined" || typeof wx.request !== "function") return;
+    if (!api || typeof api.request !== "function") return;
+    /** @type {string[]} */
+    const missing = [];
+    /** @type {Record<string, boolean>} */
+    const seen = {};
+    for (const g of groups || []) {
+      for (const l of (g && g.lines) || []) {
+        const id = l && l.listingId;
+        if (
+          id &&
+          l.openable &&
+          !l.thumb &&
+          !seen[id] &&
+          !Object.prototype.hasOwnProperty.call(thumbCache, id)
+        ) {
+          seen[id] = true;
+          missing.push(id);
+        }
+      }
+    }
+    if (!missing.length) return;
+    const seq = (this._thumbSeq || 0) + 1;
+    this._thumbSeq = seq;
+    const targets = missing.slice(0, 24);
+    Promise.allSettled(
+      targets.map((id) =>
+        api
+          .request("/api/catalog/" + encodeURIComponent(id))
+          .then((detail) => ({ id, detail }))
+          .catch(() => ({ id, detail: null })),
+      ),
+    ).then((results) => {
+      if (this._thumbSeq !== seq) return;
+      let changed = false;
+      for (const r of results) {
+        if (r.status !== "fulfilled" || !r.value) continue;
+        const { id, detail } = r.value;
+        const firstImg =
+          detail && Array.isArray(detail.images) && detail.images.length
+            ? detail.images[0]
+            : detail && (detail.cover || detail.image)
+              ? detail.cover || detail.image
+              : "";
+        const resolved = firstImg ? ui.mediaUrl(id, firstImg) : "";
+        thumbCache[id] = resolved;
+        if (resolved) changed = true;
+      }
+      if (!changed) return;
+      const nextGroups = (this.data.groups || []).map((g) =>
+        Object.assign({}, g, {
+          lines: (g.lines || []).map((l) =>
+            !l.thumb && thumbCache[l.listingId]
+              ? Object.assign({}, l, { thumb: thumbCache[l.listingId] })
+              : l,
+          ),
+        }),
+      );
+      this.setData({ groups: nextGroups });
     });
   },
   findContext(listingId) {

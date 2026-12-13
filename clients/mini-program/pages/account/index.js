@@ -29,6 +29,7 @@ Page({
     authState: "",
     current: null,
     accountText: "",
+    accountInitial: "买",
     frequentScene: "",
     frequentItems: [],
     frequentLoading: false,
@@ -41,9 +42,11 @@ Page({
   },
   onShow() {
     const s = api.session();
+    const label = s && s.userId ? ui.accountLabel(s.userId) : "";
     this.setData({
       current: s,
-      accountText: s && s.userId ? ui.accountLabel(s.userId) : "",
+      accountText: label,
+      accountInitial: label ? String(label).slice(0, 1) : "买",
     });
     if (s && s.token) {
       this.loadFrequentItems();
@@ -180,6 +183,7 @@ Page({
         this.setData({
           current: null,
           accountText: "",
+          accountInitial: "买",
           frequentItems: [],
           frequentLoaded: false,
           frequentError: "",
@@ -243,6 +247,7 @@ Page({
       this.setData({
         current: null,
         accountText: "",
+        accountInitial: "买",
         frequentItems: [],
         frequentLoaded: false,
         frequentError: "",
