@@ -2,7 +2,9 @@ package com.yifulu.market.cases.operations;
 
 import com.yifulu.market.cases.fulfillment.SupplierDispatchView;
 import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.merchant.MerchantReadinessEvaluator;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
@@ -50,12 +52,17 @@ public final class ResourceListEnricher {
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
     private final ResourceMaskingPolicy maskingPolicy;
+    private WechatPayPort wechatPayPort;
 
     public ResourceListEnricher(
             ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, ResourceMaskingPolicy maskingPolicy) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.maskingPolicy = Objects.requireNonNull(maskingPolicy, "maskingPolicy");
+    }
+
+    public void setWechatPayPort(WechatPayPort wechatPayPort) {
+        this.wechatPayPort = wechatPayPort;
     }
 
     public ReadPage projectDispatchPage(ReadRepository tx, ReadPage page, Function<SupplierDispatchView, ?> mapper) {
@@ -275,6 +282,9 @@ public final class ResourceListEnricher {
             row.put("_pickupAddress", storefront != null ? storefront.pickupAddress() : "");
             row.put("_logoRef", storefront != null ? storefront.logoRef() : "");
             row.put("_pickupPointCount", Math.toIntExact(pickupCounts.getOrDefault(merchant.id(), 0L)));
+            var readiness = MerchantReadinessEvaluator.evaluate(merchant, runtime.settings(), wechatPayPort);
+            row.put("readinessState", readiness.state().name());
+            row.put("readinessMissingItems", readiness.missingItems());
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());

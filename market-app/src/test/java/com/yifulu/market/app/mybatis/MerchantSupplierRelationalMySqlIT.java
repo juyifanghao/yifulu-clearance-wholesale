@@ -111,8 +111,8 @@ class MerchantSupplierRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(3, migrateResult.migrationsExecuted);
-                assertEquals("3", migrateResult.targetSchemaVersion);
+                assertEquals(4, migrateResult.migrationsExecuted);
+                assertEquals("4", migrateResult.targetSchemaVersion);
 
                 // 2) 初始化字段级加密器、独立盲索引器与受控 MyBatis SqlSessionFactory
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
@@ -637,12 +637,20 @@ class MerchantSupplierRelationalMySqlIT {
         sampleParams.put(merchantPrefix + "selectByPayeeRef", Map.of("payeeRef", "PAYEE-M002-UNIQUE"));
         sampleParams.put(merchantPrefix + "selectByStateKeyset",
                 Map.of("state", MerchantState.ACTIVE.name(), "afterId", "mer_001", "limit", 20));
-        sampleParams.put(merchantPrefix + "updateMerchantOptimistic", Map.of(
-                "id", "mer_001", "legalName", "易富路商贸", "qualificationRef", "QUAL-1",
-                "categoriesJson", "[\"CAT_ELEC\"]",
-                "state", MerchantState.ACTIVE.name(), "reason", "ok",
-                "payeeRef", "PAYEE-M002-UNIQUE",
-                "sellerType", SellerType.SELF_OPERATED.name(), "expectedVersion", 1L));
+        sampleParams.put(merchantPrefix + "updateMerchantOptimistic", Map.ofEntries(
+                Map.entry("id", "mer_001"),
+                Map.entry("legalName", "易富路商贸"),
+                Map.entry("qualificationRef", "QUAL-1"),
+                Map.entry("categoriesJson", "[\"CAT_ELEC\"]"),
+                Map.entry("state", MerchantState.ACTIVE.name()),
+                Map.entry("reason", "ok"),
+                Map.entry("payeeRef", "PAYEE-M002-UNIQUE"),
+                Map.entry("sellerType", SellerType.SELF_OPERATED.name()),
+                Map.entry("supportedInvoiceTypes", "NORMAL,SPECIAL"),
+                Map.entry("priceTaxInclusive", true),
+                Map.entry("freightInvoicable", true),
+                Map.entry("invoiceLeadDays", 7),
+                Map.entry("expectedVersion", 1L)));
 
         // StorefrontMapper (2 non-INSERT statements)
         sampleParams.put(storefrontPrefix + "selectByMerchantId", Map.of("merchantId", "mer_001"));

@@ -6,6 +6,7 @@ import com.yifulu.market.cases.fulfillment.SupplierDispatchView;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.identity.IdentityQueryService;
 import com.yifulu.market.cases.identity.ReadAccessPolicy;
+import com.yifulu.market.cases.merchant.MerchantReadinessEvaluator;
 import com.yifulu.market.cases.merchant.SupplierReconciliationQueryService;
 import com.yifulu.market.cases.shared.CaseRuntime;
 import com.yifulu.market.cases.shared.CaseSupport;
@@ -14,9 +15,11 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.time.Instant;
@@ -114,6 +117,15 @@ public class QueryFacade {
 
     public List<Category> categories(String scene) {
         return catalog.categories(scene);
+    }
+
+    public void setWechatPayPort(WechatPayPort wechatPayPort) {
+        catalog.setWechatPayPort(wechatPayPort);
+        resources.setWechatPayPort(wechatPayPort);
+    }
+
+    public MerchantReadinessEvaluator.Result evaluateMerchantReadiness(Merchant merchant) {
+        return catalog.evaluateReadiness(merchant);
     }
 
     public CatalogQueryService.ShopView shop(String merchantId) {

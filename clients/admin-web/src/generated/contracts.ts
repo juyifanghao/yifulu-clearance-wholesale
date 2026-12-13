@@ -802,6 +802,7 @@ export interface EnrichedINVOICESStaff {
   invoiceType?: string;
   issuedAt?: string | null;
   issuedBy?: string;
+  issuerMode?: string;
   merchantId?: string;
   orderId?: string;
   ownerId?: string;
@@ -879,10 +880,13 @@ export interface EnrichedMERCHANTSBuyer {
   ownerId?: string;
   payeeRef?: string;
   qualificationRef?: string;
+  readinessMissingItems?: Array<string>;
+  readinessState?: string;
   reason?: string;
   selfOperated?: boolean;
   sellerType?: string;
   state?: string;
+  taxPolicy?: MerchantTaxPolicyDTO;
   version?: number;
 }
 
@@ -900,10 +904,13 @@ export interface EnrichedMERCHANTSStaff {
   ownerId?: string;
   payeeRef?: string;
   qualificationRef?: string;
+  readinessMissingItems?: Array<string>;
+  readinessState?: string;
   reason?: string;
   selfOperated?: boolean;
   sellerType?: string;
   state?: string;
+  taxPolicy?: MerchantTaxPolicyDTO;
   version?: number;
 }
 
@@ -1367,6 +1374,7 @@ export interface InvoiceRequestResponseDTO {
   invoiceType: string;
   issuedAt: string | null;
   issuedBy: string;
+  issuerMode: string;
   merchantId: string;
   orderId: string;
   ownerId: string;
@@ -1399,6 +1407,7 @@ export interface InvoiceResponseDTO {
   invoiceType: string;
   issuedAt: string | null;
   issuedBy: string;
+  issuerMode: string;
   merchantId: string;
   orderId: string;
   ownerId: string;
@@ -1500,10 +1509,13 @@ export interface MerchantResponseDTO {
   ownerId: string;
   payeeRef: string;
   qualificationRef: string;
+  readinessMissingItems: Array<string>;
+  readinessState: string;
   reason: string;
   selfOperated: boolean;
   sellerType: string;
   state: string;
+  taxPolicy: MerchantTaxPolicyDTO;
   version: number;
 }
 
@@ -1530,6 +1542,21 @@ export interface MerchantSellerTypeChangeRequestDTO {
 export interface MerchantStatusReasonRequestDTO {
   merchantId: string;
   reason: string;
+}
+
+export interface MerchantTaxPolicyDTO {
+  freightInvoicable: boolean;
+  issueLeadDays: number;
+  priceTaxInclusive: boolean;
+  supportedInvoiceTypes: Array<string>;
+}
+
+export interface MerchantTaxPolicySaveRequestDTO {
+  freightInvoicable: boolean;
+  issueLeadDays: number;
+  merchantId: string;
+  priceTaxInclusive: boolean;
+  supportedInvoiceTypes: Array<string>;
 }
 
 export interface MixedBatchPolicyResponseDTO {
@@ -1559,6 +1586,45 @@ export interface OrderConfirmFreightRequestDTO {
 
 export interface OrderIdRequestDTO {
   orderId: string;
+}
+
+export interface OrderProcurementDocumentResponseDTO {
+  antiCounterfeitSha256: string;
+  buyerId: string;
+  deliveryMethod: string;
+  documentNo: string;
+  freightCents: number;
+  fulfillmentModesSummary: string;
+  generatedAt: string;
+  goodsCents: number;
+  lines: Array<OrderProcurementDocumentResponseDTOProcurementLineDTO>;
+  merchantId: string;
+  netPaidCents: number;
+  orderCreatedAt: string;
+  orderId: string;
+  orderState: string;
+  payeeRefSummary: string;
+  paymentState: string;
+  refundedCents: number;
+  scene: string;
+  sellerLegalName: string;
+  sellerType: string;
+  shopName: string;
+  taxPromise: MerchantTaxPolicyDTO;
+  taxPromiseSummary: string;
+  totalCents: number;
+}
+
+export interface OrderProcurementDocumentResponseDTOProcurementLineDTO {
+  fulfillmentMode: string;
+  lineId: string;
+  lineSubtotalCents: number;
+  listingId: string;
+  priceBasis: string;
+  quantity: number;
+  specAndDisclosureSummary: string;
+  title: string;
+  unitPriceCents: number;
 }
 
 export interface OrderQuoteFreightRequestDTO {
@@ -1964,9 +2030,12 @@ export interface ShopResponseDTO {
   merchantId: string;
   pickupAddress: string;
   pickupPoints: Array<ShopResponseDTOPickupPointDTO>;
+  readinessMissingItems: Array<string>;
+  readinessState: string;
   sellerType: string;
   servicePhone: string;
   shopName: string;
+  taxPolicy: MerchantTaxPolicyDTO;
 }
 
 export interface ShopResponseDTOPickupPointDTO {
@@ -2360,6 +2429,7 @@ export const COMMAND_NAMES = [
   "merchant.sellerType",
   "merchant.storefront",
   "merchant.suspend",
+  "merchant.taxPolicy",
   "order.cancel",
   "order.confirmFreight",
   "order.place",
@@ -2445,6 +2515,7 @@ export interface CommandPayloads {
   "merchant.sellerType": MerchantSellerTypeChangeRequestDTO;
   "merchant.storefront": StorefrontSaveRequestDTO;
   "merchant.suspend": MerchantStatusReasonRequestDTO;
+  "merchant.taxPolicy": MerchantTaxPolicySaveRequestDTO;
   "order.cancel": OrderIdRequestDTO;
   "order.confirmFreight": OrderConfirmFreightRequestDTO;
   "order.place": PlaceOrderRequestDTO;
@@ -2528,6 +2599,7 @@ export interface CommandResultMap {
   "merchant.sellerType": MerchantResponseDTO;
   "merchant.storefront": StorefrontResponseDTO;
   "merchant.suspend": MerchantResponseDTO;
+  "merchant.taxPolicy": MerchantResponseDTO;
   "order.cancel": TradeOrderResponseDTO;
   "order.confirmFreight": TradeOrderResponseDTO;
   "order.place": TradeOrderResponseDTO;
@@ -2625,6 +2697,7 @@ export interface ApiPathResponses {
   "/api/commands/merchant.sellerType": MerchantResponseDTO;
   "/api/commands/merchant.storefront": StorefrontResponseDTO;
   "/api/commands/merchant.suspend": MerchantResponseDTO;
+  "/api/commands/merchant.taxPolicy": MerchantResponseDTO;
   "/api/commands/order.cancel": TradeOrderResponseDTO;
   "/api/commands/order.confirmFreight": TradeOrderResponseDTO;
   "/api/commands/order.place": TradeOrderResponseDTO;
@@ -2668,6 +2741,7 @@ export interface ApiPathResponses {
   "/api/health": HealthResponseDTO;
   "/api/me": IdentityMeResponseDTO;
   "/api/orders/{orderId}/aftersales-pools": AfterSalesPoolsResponseDTO;
+  "/api/orders/{orderId}/document": OrderProcurementDocumentResponseDTO;
   "/api/pickup-code/lookup": PickupPreviewResponseDTO;
   "/api/pickup-code/{shipmentId}": PickupCodeResponseDTO;
   "/api/query": PageResponseDTOObject;
@@ -2708,6 +2782,8 @@ export type KnownApiPath =
   | `/api/commands/${CommandName}`
   | `/api/orders/${string}/aftersales-pools`
   | `/api/orders/${string}/aftersales-pools?${string}`
+  | `/api/orders/${string}/document`
+  | `/api/orders/${string}/document?${string}`
   | `/api/shipments/${string}/tracking`
   | `/api/shipments/${string}/tracking?${string}`
   | `/api/suppliers/${string}/api-key`
@@ -2731,6 +2807,7 @@ export type ResolveApiPathResponse<P extends string> =
           ? CommandResultMap[C]
           : unknown
         : StripApiQuery<P> extends `/api/orders/${infer P0}/aftersales-pools` ? ((P0) extends `${string}/${string}` ? unknown : AfterSalesPoolsResponseDTO)
+          : StripApiQuery<P> extends `/api/orders/${infer P0}/document` ? ((P0) extends `${string}/${string}` ? unknown : OrderProcurementDocumentResponseDTO)
           : StripApiQuery<P> extends `/api/shipments/${infer P0}/tracking` ? ((P0) extends `${string}/${string}` ? unknown : TrackingResultResponseDTO)
           : StripApiQuery<P> extends `/api/suppliers/${infer P0}/api-key` ? ((P0) extends `${string}/${string}` ? unknown : SupplierApiKeyResponseDTO)
           : StripApiQuery<P> extends `/api/resources/${infer P0}/${infer P1}` ? ((P0 | P1) extends `${string}/${string}` ? unknown : HttpData)

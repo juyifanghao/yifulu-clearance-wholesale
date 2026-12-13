@@ -1,7 +1,10 @@
 package com.yifulu.market.domain.invoice.model.aggregate;
 
-import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
+import static com.yifulu.market.types.BusinessException.require;
+
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceBuyerKind;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceIssuerMode;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceType;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
@@ -11,10 +14,9 @@ import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import static com.yifulu.market.types.BusinessException.require;
 
 /**
- * 自营订单开票申请与开具/红冲记录。
+ * 订单开票申请与开具/红冲记录（支持 Mode-A 平台自营 PLATFORM_SELF_OPERATED 与 Mode-C 商家直收 MERCHANT_DIRECT）。
  * 金额由服务端按订单净已付金额权威计算；已开具订单若发生退款，系统在退款事实落账同一事务内自动标记为 RED_FLUSH_REQUIRED。
  */
 @AggregateCode("InvoiceRequest")
@@ -47,7 +49,9 @@ public record InvoiceRequest(
         Instant redFlushedAt,
         Instant createdAt,
         Instant updatedAt,
-        List<TaxInvoiceDocument> history, boolean tracksDocumentsFromCreation) implements Aggregate {
+        List<TaxInvoiceDocument> history,
+        boolean tracksDocumentsFromCreation,
+        String issuerMode) implements Aggregate {
     public InvoiceRequest {
         history = history == null ? List.of() : List.copyOf(history);
         Checks.text(id, "ID", 80);
@@ -78,6 +82,9 @@ public record InvoiceRequest(
         redFlushedBy = InvoiceProfile.norm(redFlushedBy);
         Checks.notNull(createdAt, "CREATED_AT");
         Checks.notNull(updatedAt, "UPDATED_AT");
+        issuerMode = (issuerMode == null || issuerMode.isBlank())
+                ? InvoiceIssuerMode.PLATFORM_SELF_OPERATED.name()
+                : InvoiceIssuerMode.parse(issuerMode).name();
         if (parsedState.hasIssuedBlueInvoice()) {
             Checks.text(invoiceNo, "INVOICE_NO", 80);
             Checks.text(evidenceId, "INVOICE_EVIDENCE", 80);
@@ -95,6 +102,44 @@ public record InvoiceRequest(
         }
     }
 
+    public InvoiceRequest(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String orderId,
+            long amountCents,
+            String invoiceType,
+            String buyerKind,
+            String title,
+            String taxId,
+            String email,
+            String bankName,
+            String bankAccount,
+            String registerAddress,
+            String registerPhone,
+            String state,
+            String invoiceNo,
+            String evidenceId,
+            String issuedBy,
+            Instant issuedAt,
+            String rejectReason,
+            String redFlushReason,
+            String redFlushInvoiceNo,
+            String redFlushEvidenceId,
+            String redFlushedBy,
+            Instant redFlushedAt,
+            Instant createdAt,
+            Instant updatedAt,
+            List<TaxInvoiceDocument> history,
+            boolean tracksDocumentsFromCreation) {
+        this(id, version, ownerId, merchantId, orderId, amountCents, invoiceType, buyerKind, title, taxId, email,
+                bankName, bankAccount, registerAddress, registerPhone, state, invoiceNo, evidenceId, issuedBy,
+                issuedAt, rejectReason, redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy,
+                redFlushedAt, createdAt, updatedAt, history, tracksDocumentsFromCreation,
+                InvoiceIssuerMode.PLATFORM_SELF_OPERATED.name());
+    }
+
     public InvoiceRequestState stateEnum() {
         return InvoiceRequestState.parse(state);
     }
@@ -105,6 +150,14 @@ public record InvoiceRequest(
 
     public InvoiceBuyerKind buyerKindEnum() {
         return InvoiceBuyerKind.parse(buyerKind);
+    }
+
+    public InvoiceIssuerMode issuerModeEnum() {
+        return InvoiceIssuerMode.parse(issuerMode);
+    }
+
+    public boolean isMerchantDirect() {
+        return issuerModeEnum().isMerchantDirect();
     }
 
     /** 账号注销前检查：存在待开票、待红冲或未完成红冲金额核验记录时阻止注销。 */
@@ -128,11 +181,34 @@ public record InvoiceRequest(
             String registerAddress,
             String registerPhone,
             Instant now) {
+        return create(
+                id, ownerId, merchantId, orderId, amountCents,
+                invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
+                InvoiceIssuerMode.PLATFORM_SELF_OPERATED.name(), now);
+    }
+
+    public static InvoiceRequest create(
+            String id,
+            String ownerId,
+            String merchantId,
+            String orderId,
+            long amountCents,
+            String invoiceType,
+            String buyerKind,
+            String title,
+            String taxId,
+            String email,
+            String bankName,
+            String bankAccount,
+            String registerAddress,
+            String registerPhone,
+            String issuerMode,
+            Instant now) {
         return new InvoiceRequest(
                 id, 0, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 InvoiceRequestState.REQUESTED.name(), "", "", "", null, "", "", "", "", "", null, now, now, List.of(),
-                true);
+                true, issuerMode);
     }
 
     public InvoiceRequest resubmit(
@@ -146,6 +222,24 @@ public record InvoiceRequest(
             String nextBankAccount,
             String nextRegisterAddress,
             String nextRegisterPhone,
+            Instant now) {
+        return resubmit(
+                nextAmountCents, nextType, nextBuyerKind, nextTitle, nextTaxId, nextEmail,
+                nextBankName, nextBankAccount, nextRegisterAddress, nextRegisterPhone, issuerMode, now);
+    }
+
+    public InvoiceRequest resubmit(
+            long nextAmountCents,
+            String nextType,
+            String nextBuyerKind,
+            String nextTitle,
+            String nextTaxId,
+            String nextEmail,
+            String nextBankName,
+            String nextBankAccount,
+            String nextRegisterAddress,
+            String nextRegisterPhone,
+            String nextIssuerMode,
             Instant now) {
         InvoiceRequestState currentState = stateEnum();
         require(currentState.isRejected() || (currentState.isRedFlushed() && nextAmountCents > 0),
@@ -164,7 +258,7 @@ public record InvoiceRequest(
                 fromRedFlushed ? redFlushEvidenceId : "",
                 fromRedFlushed ? redFlushedBy : "",
                 fromRedFlushed ? redFlushedAt : null,
-                createdAt, now, history, tracksDocumentsFromCreation);
+                createdAt, now, history, tracksDocumentsFromCreation, nextIssuerMode);
     }
 
     public InvoiceRequest issue(String number, String fileId, String financeUserId, Instant now) {
@@ -186,7 +280,7 @@ public record InvoiceRequest(
                 redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
                 recordDocument(new TaxInvoiceDocument(number.strip(), number.strip(), fileId.strip(), fileSha256,
                         amountCents, financeUserId, now, null, null)),
-                tracksDocumentsFromCreation);
+                tracksDocumentsFromCreation, issuerMode);
     }
 
     public InvoiceRequest reject(String reason, Instant now) {
@@ -197,7 +291,7 @@ public record InvoiceRequest(
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 InvoiceRequestState.REJECTED.name(), "", "", "", null, reason.strip(),
                 redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
-                history, tracksDocumentsFromCreation);
+                history, tracksDocumentsFromCreation, issuerMode);
     }
 
     public InvoiceRequest requireRedFlush(String reason, Instant now) {
@@ -214,14 +308,14 @@ public record InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 InvoiceRequestState.RED_FLUSH_REQUIRED.name(), invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason,
-                nextReason, "", "", "", null, createdAt, now, history, tracksDocumentsFromCreation);
+                nextReason, "", "", "", null, createdAt, now, history, tracksDocumentsFromCreation, issuerMode);
     }
 
     public InvoiceRequest withHistoricalDocuments(List<TaxInvoiceDocument> documents) {
         return new InvoiceRequest(id, version, ownerId, merchantId, orderId, amountCents, invoiceType, buyerKind,
                 title, taxId, email, bankName, bankAccount, registerAddress, registerPhone, state, invoiceNo,
                 evidenceId, issuedBy, issuedAt, rejectReason, redFlushReason, redFlushInvoiceNo, redFlushEvidenceId,
-                redFlushedBy, redFlushedAt, createdAt, updatedAt, documents, tracksDocumentsFromCreation);
+                redFlushedBy, redFlushedAt, createdAt, updatedAt, documents, tracksDocumentsFromCreation, issuerMode);
     }
 
     public boolean requiresRedAmountVerification() {
@@ -290,6 +384,6 @@ public record InvoiceRequest(
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 nextState.name(), invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason, redFlushReason,
                 redNo.strip(), normalizedFile, registeredBy, registeredAt, createdAt, now, recordDocument(document),
-                tracksDocumentsFromCreation);
+                tracksDocumentsFromCreation, issuerMode);
     }
 }

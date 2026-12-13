@@ -6,6 +6,9 @@ public interface WechatPayPort {
     default boolean enabled() {
         return true;
     }
+    default boolean payeeSuspended(String merchantId, String payeeRef) {
+        return false;
+    }
     boolean configured(String merchantId, String payeeRef);
     record PayRequest(String merchantId, String payeeRef, String outTradeNo, long amountCents, String openId,
             String description, Instant expiresAt) {}

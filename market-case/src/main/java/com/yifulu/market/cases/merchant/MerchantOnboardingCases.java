@@ -15,6 +15,7 @@ import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantResubmitRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicySaveRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontFreightPolicySaveRequestDTO;
@@ -39,6 +40,8 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.ReadRepository;
 import java.util.HashSet;
 import java.util.List;
@@ -63,9 +66,15 @@ public class MerchantOnboardingCases {
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
     private final AuthorizationCases authorization;
+    private WechatPayPort wechatPayPort;
 
     public MerchantOnboardingCases(CaseSupport support, AuthorizationCases authorization) {
-        this(support, support, support, support, authorization);
+        this(support, support, support, support, authorization, null);
+    }
+
+    public MerchantOnboardingCases(
+            CaseSupport support, AuthorizationCases authorization, WechatPayPort wechatPayPort) {
+        this(support, support, support, support, authorization, wechatPayPort);
     }
 
     @Autowired
@@ -75,11 +84,31 @@ public class MerchantOnboardingCases {
             EventJournal eventJournal,
             CaseRuntime runtime,
             AuthorizationCases authorization) {
+        this(commandKernel, actorAuthorization, eventJournal, runtime, authorization, null);
+    }
+
+    public MerchantOnboardingCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            AuthorizationCases authorization,
+            WechatPayPort wechatPayPort) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.actorAuthorization = Objects.requireNonNull(actorAuthorization, "actorAuthorization");
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.wechatPayPort = wechatPayPort;
+    }
+
+    @Autowired(required = false)
+    public void setWechatPayPort(WechatPayPort wechatPayPort) {
+        this.wechatPayPort = wechatPayPort;
+    }
+
+    public MerchantReadinessEvaluator.Result evaluateReadiness(Merchant merchant) {
+        return MerchantReadinessEvaluator.evaluate(merchant, runtime.settings(), wechatPayPort);
     }
 
     @RetryOnDeadlock
@@ -635,6 +664,36 @@ public class MerchantOnboardingCases {
                     eventJournal.emit(tx, actor, OutboxEventType.MERCHANT_MEMBER_CHANGED, merchant);
                     return merchant;
                 });
+    }
+
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "SaveMerchantTaxPolicy")
+    public Merchant saveTaxPolicy(Actor actor, String key, MerchantTaxPolicySaveRequestDTO command) {
+        return commandKernel.write(
+                actor,
+                CommandId.MERCHANT_TAX_POLICY,
+                key,
+                command,
+                Merchant.class,
+                tx -> actorAuthorization.merchant(
+                        tx,
+                        actor,
+                        Checks.text(command.merchantId(), "MERCHANT", 80),
+                        PermissionCatalog.MERCHANT_SHOP_EDIT),
+                tx -> {
+                    var merchant = tx.getForUpdate(Merchant.class, Checks.text(command.merchantId(), "MERCHANT", 80));
+                    var policy = new MerchantTaxPolicy(
+                            command.supportedInvoiceTypes(),
+                            command.priceTaxInclusive(),
+                            command.freightInvoicable(),
+                            command.issueLeadDays());
+                    var updated = merchant.updateTaxPolicy(policy);
+                    tx.save(updated, merchant.version());
+                    eventJournal.emit(tx, actor, OutboxEventType.MERCHANT_TAX_POLICY_UPDATED, updated);
+                    return updated;
+                },
+                (tx, committed) -> actorAuthorization.merchant(
+                        tx, actor, committed.id(), PermissionCatalog.MERCHANT_SHOP_EDIT));
     }
 
     private void validateMemberSubsetGrant(

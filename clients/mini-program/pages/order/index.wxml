@@ -355,11 +355,14 @@
       </block>
 
       <block wx:else="">
-        <view wx:if="{{merchantSellerType && merchantSellerType !== 'SELF_OPERATED'}}" class="muted">
+        <view wx:if="{{taxPolicySummary}}" class="muted" style="margin-bottom:8rpx">
+          卖家税票承诺：{{taxPolicySummary}}
+        </view>
+        <view wx:if="{{!canRequestOnlineInvoice && merchantSellerType && merchantSellerType !== 'SELF_OPERATED'}}" class="muted">
           入驻商家订单请联系卖家开票
         </view>
         <view wx:else="" class="row-between">
-          <text class="muted">普票 / 专票</text>
+          <text class="muted">在线申请电子发票</text>
           <view class="btn btn-sm btn-ghost" bindtap="openInvoiceForm">申请开票 ›</view>
         </view>
       </block>

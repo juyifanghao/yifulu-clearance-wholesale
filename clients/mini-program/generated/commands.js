@@ -44,6 +44,7 @@ const ALL = Object.freeze([
   "merchant.sellerType",
   "merchant.storefront",
   "merchant.suspend",
+  "merchant.taxPolicy",
   "order.cancel",
   "order.confirmFreight",
   "order.place",

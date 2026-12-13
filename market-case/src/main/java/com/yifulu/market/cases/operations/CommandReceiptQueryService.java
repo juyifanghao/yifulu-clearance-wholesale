@@ -380,13 +380,35 @@ public class CommandReceiptQueryService {
         if (evidence.purposeEnum() == EvidencePurpose.WAREHOUSE_RECEIPT) {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
         } else if (evidence.purposeEnum() == EvidencePurpose.INVOICE) {
-            authorization.platformAny(
+            boolean platformAllowed = authorization.hasPlatformAny(
                     tx,
                     actor,
                     Set.of(
                             PermissionCatalog.PLATFORM_PAYMENT_VERIFY,
                             PermissionCatalog.PLATFORM_RECONCILIATION_READ));
+            require(platformAllowed || hasInvoicingEnabledMerchantAuthority(tx, actor), CommonErrorCode.FORBIDDEN);
         }
+    }
+
+    private boolean hasInvoicingEnabledMerchantAuthority(ReadRepository tx, Actor actor) {
+        var ctx = authorization.accessContext(tx, actor);
+        for (var entry : ctx.merchants().entrySet()) {
+            String merchantId = entry.getKey();
+            boolean hasPerm = entry.getValue().owner()
+                    || com.yifulu.market.cases.identity.ReadAccessPolicy.MERCHANT_INVOICE_PERMISSIONS.stream()
+                            .anyMatch(entry.getValue().permissions()::contains);
+            if (!hasPerm) {
+                continue;
+            }
+            var merchant = tx.find(Merchant.class, merchantId).orElse(null);
+            if (merchant != null
+                    && merchant.isActive()
+                    && !merchant.selfOperated()
+                    && merchant.taxPolicy().supportsOnlineInvoicing()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasAnyMerchantPermission(ReadRepository tx, Actor actor, Set<String> required) {
@@ -612,15 +634,24 @@ public class CommandReceiptQueryService {
         registerSelf(map, CommandId.INVOICE_PROFILE_SAVE, InvoiceProfile.class);
         registerSelf(map, CommandId.INVOICE_PROFILE_DELETE, InvoiceProfile.class);
         registerSelf(map, CommandId.INVOICE_REQUEST, InvoiceRequest.class);
-        registerPlatform(
-                map, CommandId.INVOICE_ISSUE, InvoiceRequest.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
-        registerPlatform(
-                map, CommandId.INVOICE_REJECT, InvoiceRequest.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
-        registerPlatform(
+        registerMerchantOrPlatform(
+                map,
+                CommandId.INVOICE_ISSUE,
+                InvoiceRequest.class,
+                Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                com.yifulu.market.cases.identity.ReadAccessPolicy.MERCHANT_INVOICE_PERMISSIONS);
+        registerMerchantOrPlatform(
+                map,
+                CommandId.INVOICE_REJECT,
+                InvoiceRequest.class,
+                Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                com.yifulu.market.cases.identity.ReadAccessPolicy.MERCHANT_INVOICE_PERMISSIONS);
+        registerMerchantOrPlatform(
                 map,
                 CommandId.INVOICE_MARK_RED_FLUSHED,
                 InvoiceRequest.class,
-                PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+                Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                com.yifulu.market.cases.identity.ReadAccessPolicy.MERCHANT_INVOICE_PERMISSIONS);
     }
 
     private static void registerCatalogAndInventoryEntries(Map<String, Entry> map) {
@@ -661,6 +692,7 @@ public class CommandReceiptQueryService {
         registerPlatform(
                 map, CommandId.MERCHANT_RESTORE, Merchant.class, PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
         registerMerchant(map, CommandId.MERCHANT_STOREFRONT, Storefront.class, PermissionCatalog.MERCHANT_SHOP_EDIT);
+        registerMerchant(map, CommandId.MERCHANT_TAX_POLICY, Merchant.class, PermissionCatalog.MERCHANT_SHOP_EDIT);
         registerMerchant(
                 map, CommandId.MERCHANT_FREIGHT_POLICY, Storefront.class, PermissionCatalog.MERCHANT_SHOP_EDIT);
         registerMerchant(

@@ -21,6 +21,7 @@ import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
 import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
 import com.yifulu.market.api.dto.inventory.InventoryItemResponseDTO;
 import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicyDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
@@ -51,10 +52,12 @@ import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.cases.merchant.MerchantReadinessEvaluator;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
@@ -154,8 +157,14 @@ public final class CommandResponseMapper {
     public static UserAccountResponseDTO from(UserAccount value) {
         return GovernanceResponseMapper.from(value);
     }
+    public static MerchantTaxPolicyDTO from(MerchantTaxPolicy value) {
+        return GovernanceResponseMapper.from(value);
+    }
     public static MerchantResponseDTO from(Merchant value) {
         return GovernanceResponseMapper.from(value);
+    }
+    public static MerchantResponseDTO from(Merchant value, MerchantReadinessEvaluator.Result readiness) {
+        return GovernanceResponseMapper.from(value, readiness);
     }
     public static PickupPointResponseDTO from(PickupPoint value) {
         return GovernanceResponseMapper.from(value);

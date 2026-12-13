@@ -3,7 +3,13 @@
  */
 const { label, shortId, state, timeText } = require("./format");
 const { receiptQuantities } = require("./receipt");
-const { validateInvoiceHeader, decorateProfile, decorateOrderInvoice } = require("./invoice");
+const {
+  validateInvoiceHeader,
+  decorateProfile,
+  decorateOrderInvoice,
+  supportsOnlineInvoicing,
+  summarizeTaxPolicy,
+} = require("./invoice");
 const {
   calcOrderHeldRefundCents, decoratePayment, decorateShipment,
   decorateOrderDetail, calcAfterSalesAmountText,
@@ -83,7 +89,7 @@ function resolveBankPayee(bankEnabled, health, isLiveMode) {
   return !isLiveMode ? Object.assign({}, SANDBOX_BANK_PAYEE) : null;
 }
 
-/** 组装订单详情页主视图 `setData` 补丁。 @param {{ order: any, health: any, shipments: any[], payments: any[], aftersales: any[], invoices: any[], invoiceProfiles: any[], invoiceLoadError: string, vouchers: any[], merchantSellerType: string, shopServicePhone: string }} input */
+/** 组装订单详情页主视图 `setData` 补丁。 @param {{ order: any, health: any, shipments: any[], payments: any[], aftersales: any[], invoices: any[], invoiceProfiles: any[], invoiceLoadError: string, vouchers: any[], merchantSellerType: string, shopServicePhone: string, shopTaxPolicy?: any, canRequestOnlineInvoice?: boolean, taxPolicySummary?: string }} input */
 function buildOrderDetailState(input) {
   const o = input.order;
   const h = input.health || {};
@@ -127,6 +133,15 @@ function buildOrderDetailState(input) {
     invoiceLoadError: input.invoiceLoadError,
     merchantSellerType: input.merchantSellerType,
     shopServicePhone: input.shopServicePhone,
+    shopTaxPolicy: input.shopTaxPolicy || null,
+    canRequestOnlineInvoice: Boolean(
+      input.canRequestOnlineInvoice != null
+        ? input.canRequestOnlineInvoice
+        : supportsOnlineInvoicing(input.shopTaxPolicy, input.merchantSellerType),
+    ),
+    taxPolicySummary:
+      input.taxPolicySummary ||
+      summarizeTaxPolicy(input.shopTaxPolicy, input.merchantSellerType),
     logisticsTrackingConfigured: Boolean(h.logisticsTrackingConfigured),
     liveMode: isLiveMode,
     bank: bankEnabled,
@@ -206,11 +221,24 @@ function mergeWechatInvoiceTitle(currentForm, res) {
 function resolveShopMeta(order, shop) {
   let merchantSellerType = (order && order.sellerType) || "";
   let shopServicePhone = "";
+  let shopTaxPolicy = null;
   if (shop) {
     if (!merchantSellerType) merchantSellerType = shop.sellerType || "";
     shopServicePhone = shop.servicePhone || "";
+    if (shop.taxPolicy) shopTaxPolicy = shop.taxPolicy;
   }
-  return { merchantSellerType, shopServicePhone };
+  const canRequestOnlineInvoice = supportsOnlineInvoicing(
+    shopTaxPolicy,
+    merchantSellerType,
+  );
+  const taxPolicySummary = summarizeTaxPolicy(shopTaxPolicy, merchantSellerType);
+  return {
+    merchantSellerType,
+    shopServicePhone,
+    shopTaxPolicy,
+    canRequestOnlineInvoice,
+    taxPolicySummary,
+  };
 }
 
 /**

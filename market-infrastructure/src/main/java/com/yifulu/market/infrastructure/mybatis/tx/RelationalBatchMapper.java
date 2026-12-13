@@ -279,7 +279,8 @@ public interface RelationalBatchMapper {
     @Select("""
             <script>
             SELECT id, version, owner_id, legal_name, qualification_ref, categories_json,
-                   state, reason, payee_ref, seller_type
+                   state, reason, payee_ref, seller_type,
+                   supported_invoice_types, price_tax_inclusive, freight_invoicable, invoice_lead_days
             FROM merchant
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -367,7 +368,7 @@ public interface RelationalBatchMapper {
                    bank_name, bank_account_enc, register_address, register_phone,
                    state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                    red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
-                   red_flushed_by, red_flushed_at, created_at, updated_at
+                   red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
             FROM invoice_request
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">

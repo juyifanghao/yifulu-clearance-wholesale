@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -7,6 +8,7 @@ import {
   ShoppingCart,
   Truck,
 } from "lucide-react";
+import { OrderProcurementDocumentModal } from "../../../components/OrderProcurementDocumentModal";
 import { computeBuyerOrderFulfillmentQuantities } from "../../../domain/buyerOrderView";
 import { PURCHASE_PURPOSE_LABEL } from "../../../constants/domainLabels";
 import type { QueryErrorInfo } from "../../../utils/queryError";
@@ -104,11 +106,15 @@ export function BuyerOrderCard({
   onOpenInvoiceModal: (target: InvoiceModalTarget) => void;
   onOpenAfterSales: (order: BuyerOrder) => void;
 }) {
+  const [docOrderId, setDocOrderId] = useState<string | null>(null);
   const status = orderStatusInfo(order, orderPayment);
   const fulfillment = computeBuyerOrderFulfillmentQuantities(order);
   const shopName = shop?.shopName || "认证源头商家";
   const isSelfOperated =
     (order.sellerType || shop?.sellerType) === "SELF_OPERATED";
+  const supportedInvoiceTypes = shop?.taxPolicy?.supportedInvoiceTypes ?? [];
+  const supportsOnlineInvoice =
+    isSelfOperated || supportedInvoiceTypes.length > 0;
   const isPickup = order.delivery?.method === "PICKUP";
   const invStatus = existingInv ? invoiceStateLabelOf(existingInv.state) : null;
   const refundedCents = orderRefundedCents(order);
@@ -598,11 +604,20 @@ export function BuyerOrderCard({
               </>
             )}
 
+          <button
+            type="button"
+            className={SF_BTN_GHOST_SM}
+            onClick={() => setDocOrderId(order.id)}
+          >
+            <FileText size={13} />
+            采购确认单
+          </button>
+
           {order.paymentState === "PAID" &&
             order.state !== "CANCELLED" &&
             order.state !== "CLOSED" && (
               <>
-                {isSelfOperated &&
+                {supportsOnlineInvoice &&
                   (existingIssuedEvidenceId && existingInv ? (
                     <button
                       type="button"
@@ -671,6 +686,13 @@ export function BuyerOrderCard({
             )}
         </div>
       </div>
+
+      <OrderProcurementDocumentModal
+        orderId={docOrderId}
+        surface="buyer"
+        onClose={() => setDocOrderId(null)}
+        onNotify={onNotify}
+      />
     </article>
   );
 }

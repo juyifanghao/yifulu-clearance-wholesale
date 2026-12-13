@@ -62,7 +62,8 @@ public final class ReadModelMapper {
                 value.createdAt(),
                 value.updatedAt(),
                 value.requiresRedAmountVerification(),
-                value.history().stream().map(ReadModelMapper::from).toList());
+                value.history().stream().map(ReadModelMapper::from).toList(),
+                value.issuerMode());
     }
 
     public static InvoiceDocumentResponseDTO from(TaxInvoiceDocument doc) {

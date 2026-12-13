@@ -514,7 +514,8 @@ class ReadViewIdentityContractTest {
             case "aftersales", "payments", "refunds" ->
                 Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")
                         .contains(perm);
-            case "invoices" -> "merchant.order.read".equals(perm);
+            case "invoices" -> Set.of("merchant.order.read", "merchant.refund.request", "merchant.shop.edit")
+                    .contains(perm);
             case "wechatShipping" -> Set.of("merchant.order.read", "merchant.order.ship").contains(perm);
             case "orders", "shipments" ->
                 Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify").contains(perm);

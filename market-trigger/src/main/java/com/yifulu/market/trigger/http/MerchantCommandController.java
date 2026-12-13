@@ -9,12 +9,14 @@ import com.yifulu.market.api.dto.merchant.MerchantResubmitRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantReviewRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicySaveRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontFreightPolicySaveRequestDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
 import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import jakarta.validation.Valid;
 import com.yifulu.market.cases.merchant.MerchantOnboardingCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -27,7 +29,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 商家入驻、审核、主体类型、店铺、自提点、成员与类目管理命令控制器（11 条显式端点）。 */
+/** 商家入驻、审核、主体类型、税票政策、店铺、自提点、成员与类目管理命令控制器（12 条显式端点）。 */
 @RestController
 @RequestMapping("/api/commands")
 public class MerchantCommandController {
@@ -45,7 +47,7 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MerchantApplyRequestDTO request) {
-        return CommandResponseMapper.from(merchant.apply(actor, idempotencyKey, request));
+        return toMerchantResponse(merchant.apply(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.review")
@@ -54,7 +56,7 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MerchantReviewRequestDTO request) {
-        return CommandResponseMapper.from(
+        return toMerchantResponse(
                 merchant.reviewMerchant(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
@@ -64,7 +66,7 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MerchantSellerTypeChangeRequestDTO request) {
-        return CommandResponseMapper.from(
+        return toMerchantResponse(
                 merchant.changeSellerType(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
@@ -74,7 +76,7 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MerchantResubmitRequestDTO request) {
-        return CommandResponseMapper.from(merchant.resubmitMerchant(actor, idempotencyKey, request));
+        return toMerchantResponse(merchant.resubmitMerchant(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.suspend")
@@ -83,7 +85,7 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MerchantStatusReasonRequestDTO request) {
-        return CommandResponseMapper.from(merchant.suspendMerchant(actor, idempotencyKey, request));
+        return toMerchantResponse(merchant.suspendMerchant(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.restore")
@@ -92,7 +94,16 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MerchantStatusReasonRequestDTO request) {
-        return CommandResponseMapper.from(merchant.restoreMerchant(actor, idempotencyKey, request));
+        return toMerchantResponse(merchant.restoreMerchant(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("merchant.taxPolicy")
+    @PostMapping("/merchant.taxPolicy")
+    public MerchantResponseDTO taxPolicy(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody MerchantTaxPolicySaveRequestDTO request) {
+        return toMerchantResponse(merchant.saveTaxPolicy(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("merchant.storefront")
@@ -137,7 +148,7 @@ public class MerchantCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody MemberChangeRequestDTO request) {
-        return CommandResponseMapper.from(merchant.member(actor, idempotencyKey, request));
+        return toMerchantResponse(merchant.member(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("category.save")
@@ -148,5 +159,9 @@ public class MerchantCommandController {
             @Valid @RequestBody CategorySaveRequestDTO request) {
         return CommandResponseMapper.from(
                 merchant.saveCategory(actor, idempotencyKey, CommandRequestMapper.from(request)));
+    }
+
+    private MerchantResponseDTO toMerchantResponse(Merchant result) {
+        return CommandResponseMapper.from(result, merchant.evaluateReadiness(result));
     }
 }

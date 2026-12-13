@@ -24,6 +24,7 @@ import type {
   FulfillmentMode,
   InventoryItemResponseDTO,
   MerchantResponseDTO,
+  MerchantTaxPolicyDTO,
   MixedBatchPolicyResponseDTO,
   PickupPointResponseDTO,
   SellerType,
@@ -46,6 +47,7 @@ import type {
   DashboardSummary,
   LiveUser,
   Order,
+  PlatformInvoiceItem,
   Product,
   ProductStatus,
   Quote,
@@ -192,6 +194,9 @@ export interface MerchantQualificationView {
   qualificationRef: string;
   payeeRef: string;
   reason: string;
+  taxPolicy: MerchantTaxPolicyDTO;
+  readinessState: string;
+  readinessMissingItems: string[];
 }
 
 /* ==========================================================================
@@ -224,6 +229,10 @@ export const merchantQueryKeys = {
     queryKeys.merchant.resourcePrefix(userId, merchantId, "afterSales"),
   afterSales: (userId?: string | null, merchantId?: string | null) =>
     queryKeys.merchant.resource(userId, merchantId, "afterSales"),
+  invoicesPrefix: (userId?: string | null, merchantId?: string | null) =>
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "invoices"),
+  invoices: (userId?: string | null, merchantId?: string | null) =>
+    queryKeys.merchant.resource(userId, merchantId, "invoices"),
   wholesaleCatalogPrefix: (
     userId?: string | null,
     merchantId?: string | null,
@@ -1135,10 +1144,39 @@ export async function fetchMerchantQualification(
       { surface: "merchant" },
     );
     if (!raw) return null;
+    const sellerType = normalizeMerchantSellerType(raw.sellerType);
+    const defaultPolicy: MerchantTaxPolicyDTO = {
+      supportedInvoiceTypes:
+        sellerType === "SELF_OPERATED" ? ["NORMAL", "SPECIAL"] : [],
+      priceTaxInclusive: true,
+      freightInvoicable: true,
+      issueLeadDays: 7,
+    };
+    const rawPolicy = raw.taxPolicy;
+    const taxPolicy: MerchantTaxPolicyDTO = rawPolicy
+      ? {
+          supportedInvoiceTypes: Array.isArray(rawPolicy.supportedInvoiceTypes)
+            ? rawPolicy.supportedInvoiceTypes.map(String)
+            : defaultPolicy.supportedInvoiceTypes,
+          priceTaxInclusive:
+            typeof rawPolicy.priceTaxInclusive === "boolean"
+              ? rawPolicy.priceTaxInclusive
+              : true,
+          freightInvoicable:
+            typeof rawPolicy.freightInvoicable === "boolean"
+              ? rawPolicy.freightInvoicable
+              : true,
+          issueLeadDays:
+            typeof rawPolicy.issueLeadDays === "number" &&
+            rawPolicy.issueLeadDays > 0
+              ? rawPolicy.issueLeadDays
+              : 7,
+        }
+      : defaultPolicy;
     return {
       id: String(raw.id ?? merchantId),
       legalName: String(raw.legalName ?? ""),
-      sellerType: normalizeMerchantSellerType(raw.sellerType),
+      sellerType,
       state: String(raw.state ?? "ACTIVE"),
       categories: Array.isArray(raw.categories)
         ? raw.categories.map(String)
@@ -1146,6 +1184,18 @@ export async function fetchMerchantQualification(
       qualificationRef: String(raw.qualificationRef ?? ""),
       payeeRef: String(raw.payeeRef ?? ""),
       reason: typeof raw.reason === "string" ? raw.reason.trim() : "",
+      taxPolicy,
+      readinessState:
+        typeof raw.readinessState === "string" && raw.readinessState.trim()
+          ? raw.readinessState.trim()
+          : String(raw.state ?? "ACTIVE") === "ACTIVE"
+            ? raw.payeeRef
+              ? "READY_FOR_TRADE"
+              : "APPROVED_PENDING_PAYEE"
+            : String(raw.state ?? "ACTIVE"),
+      readinessMissingItems: Array.isArray(raw.readinessMissingItems)
+        ? raw.readinessMissingItems.map(String)
+        : [],
     };
   } catch (cause) {
     if (isAbortSignalError(cause)) throw cause;
@@ -1155,6 +1205,28 @@ export async function fetchMerchantQualification(
     ) {
       return null;
     }
+    throw cause;
+  }
+}
+
+export async function fetchMerchantInvoices(
+  merchantId: string,
+  signal?: AbortSignal,
+): Promise<PlatformInvoiceItem[]> {
+  if (!merchantId) return [];
+  try {
+    const page = await httpClient.queryPage<PlatformInvoiceItem>({
+      view: "invoices",
+      scope: "merchant",
+      merchantId,
+      enrich: true,
+      signal,
+      surface: "merchant",
+    });
+    return page.items;
+  } catch (cause) {
+    if (isAbortSignalError(cause)) throw cause;
+    if (isForbiddenQueryError(cause)) return [];
     throw cause;
   }
 }
@@ -1931,6 +2003,65 @@ export function useBatchMerchantListingMutation(
             merchantQueryKeys.dashboardPrefix(userId, merchantId),
           ]
         : [],
+  });
+}
+
+export function useMerchantInvoicesQuery(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: merchantQueryKeys.invoices(userId, merchantId),
+    queryFn: ({ signal }) => fetchMerchantInvoices(merchantId ?? "", signal),
+    enabled: Boolean(enabled && merchantId),
+  });
+}
+
+export function useSaveMerchantTaxPolicyMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation({
+    command: "merchant.taxPolicy",
+    surface: "merchant",
+    invalidateKeys: [
+      merchantQueryKeys.qualificationPrefix(userId, merchantId),
+      merchantQueryKeys.storefrontPrefix(userId, merchantId),
+    ],
+  });
+}
+
+export function useMerchantIssueInvoiceMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation({
+    command: "invoice.issue",
+    surface: "merchant",
+    invalidateKeys: [merchantQueryKeys.invoicesPrefix(userId, merchantId)],
+  });
+}
+
+export function useMerchantRejectInvoiceMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation({
+    command: "invoice.reject",
+    surface: "merchant",
+    invalidateKeys: [merchantQueryKeys.invoicesPrefix(userId, merchantId)],
+  });
+}
+
+export function useMerchantMarkRedFlushedMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation({
+    command: "invoice.markRedFlushed",
+    surface: "merchant",
+    invalidateKeys: [merchantQueryKeys.invoicesPrefix(userId, merchantId)],
   });
 }
 

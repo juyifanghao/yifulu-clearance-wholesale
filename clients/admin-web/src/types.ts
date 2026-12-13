@@ -3,6 +3,7 @@ import type {
   FulfillmentMode,
   InvoiceDocumentResponseDTO,
   MarketScene,
+  MerchantTaxPolicyDTO,
   SellerType,
   TimelineEntryResponseDTO,
   WaybillResultResponseDTO,
@@ -143,6 +144,9 @@ export interface ShopInfo {
   servicePhone: string;
   pickupAddress: string;
   categories: string[];
+  taxPolicy?: MerchantTaxPolicyDTO;
+  readinessState?: string;
+  readinessMissingItems?: string[];
 }
 
 export interface CategoryOption {
@@ -168,6 +172,9 @@ export interface Merchant {
   payeeRef?: string;
   qualificationRef?: string;
   reason?: string;
+  taxPolicy?: MerchantTaxPolicyDTO;
+  readinessState?: string;
+  readinessMissingItems?: string[];
   products: number;
   publishedProducts?: number;
   paidAmount: number;
@@ -579,6 +586,7 @@ export interface PlatformInvoiceItem {
   redFlushEvidenceId?: string | null;
   redFlushedAt?: string | null;
   createdAt?: string | null;
+  issuerMode?: string | null;
   updatedAt?: string | null;
 }
 

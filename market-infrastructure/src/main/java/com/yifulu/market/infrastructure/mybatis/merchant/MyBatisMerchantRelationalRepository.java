@@ -4,6 +4,7 @@ import com.yifulu.market.domain.merchant.adapter.repository.KeysetPage;
 import com.yifulu.market.domain.merchant.adapter.repository.MerchantRelationalRepository;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisJson;
@@ -22,7 +23,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 /**
  * 经营主体商家（{@link Merchant}）受控 MyBatis 关系型仓储适配器。
  *
- * <p>基于 V1 透明基线：经营类目内聚为 {@code categories_json}，店主唯一与合法收款主体唯一均由
+ * <p>基于 V1–V4 关系基线：经营类目内聚为 {@code categories_json}，店主唯一与合法收款主体唯一均由
  * {@code uk_merchant_owner} / {@code uk_merchant_payee_ref} 原生唯一索引保障。
  */
 public final class MyBatisMerchantRelationalRepository implements MerchantRelationalRepository {
@@ -90,6 +91,7 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         MerchantSqlErrors.requireInitialVersion(merchant.version());
         String categoriesJson = MyBatisJson.writeStringSet(merchant.categories());
         String payeeRef = normalizeNullablePayee(merchant.payeeRef());
+        MerchantTaxPolicy taxPolicy = merchant.taxPolicy();
         try {
             tx.inWriteTransaction(session -> {
                 session.getMapper(MerchantMapper.class).insertMerchant(
@@ -102,7 +104,11 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
                         merchant.state(),
                         safeReason(merchant.reason()),
                         payeeRef,
-                        merchant.sellerType().name());
+                        merchant.sellerType().name(),
+                        taxPolicy.toCsv(),
+                        taxPolicy.priceTaxInclusive(),
+                        taxPolicy.freightInvoicable(),
+                        taxPolicy.issueLeadDays());
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -117,6 +123,7 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         MerchantSqlErrors.requireNextVersion(merchant.version(), expectedVersion);
         String categoriesJson = MyBatisJson.writeStringSet(merchant.categories());
         String payeeRef = normalizeNullablePayee(merchant.payeeRef());
+        MerchantTaxPolicy taxPolicy = merchant.taxPolicy();
         try {
             tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(MerchantMapper.class).updateMerchantOptimistic(
@@ -128,6 +135,10 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
                         safeReason(merchant.reason()),
                         payeeRef,
                         merchant.sellerType().name(),
+                        taxPolicy.toCsv(),
+                        taxPolicy.priceTaxInclusive(),
+                        taxPolicy.freightInvoicable(),
+                        taxPolicy.issueLeadDays(),
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 return null;
@@ -164,6 +175,12 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         Set<String> categories = MyBatisJson.readStringSet(row.categoriesJson());
         SellerType sellerType = SellerType.parse(row.sellerType());
         String payeeRef = row.payeeRef() == null ? "" : row.payeeRef();
+        MerchantTaxPolicy taxPolicy = MerchantTaxPolicy.fromColumns(
+                sellerType,
+                row.supportedInvoiceTypes(),
+                row.priceTaxInclusive(),
+                row.freightInvoicable(),
+                row.invoiceLeadDays());
         return new Merchant(
                 row.id(),
                 row.version(),
@@ -176,7 +193,8 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
                 safeReason(row.reason()),
                 payeeRef,
                 sellerType == SellerType.SELF_OPERATED,
-                sellerType);
+                sellerType,
+                taxPolicy);
     }
 
     private static String normalizeNullablePayee(String payeeRef) {

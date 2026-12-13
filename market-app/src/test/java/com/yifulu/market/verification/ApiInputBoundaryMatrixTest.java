@@ -194,7 +194,7 @@ public class ApiInputBoundaryMatrixTest {
     void allRegisteredCommandsAndDedicatedPostRoutesRejectTopLevelMalformedBodiesWithout500OrReceipts() {
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-top-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(80, commandTypes.size(), "Expected all 80 registered commands in native command controllers");
+            assertEquals(81, commandTypes.size(), "Expected all 81 registered commands in native command controllers");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
             List<Actor> actors = List.of(MarketTestWorld.ADMIN, MarketTestWorld.SELLER, MarketTestWorld.BUYER);
@@ -241,7 +241,7 @@ public class ApiInputBoundaryMatrixTest {
                     }
                 }
             }
-            assertEquals(80 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
+            assertEquals(81 * actors.size() * TOP_LEVEL_MALFORMED_BODIES.size(), commandChecks);
             assertEquals(initialReceipts, env.f.count(CommandReceipt.class),
                     "Malformed top-level command requests must never persist CommandReceipt");
 
@@ -283,7 +283,7 @@ public class ApiInputBoundaryMatrixTest {
         boolean pr186Merged = isPr186FulfillmentQuantityMapHardened();
         try (var env = new SeededMatrixEnvironment(tempDir.resolve("wx-matrix-sim.json"))) {
             Map<String, Class<?>> commandTypes = env.commandTypes();
-            assertEquals(80, commandTypes.size());
+            assertEquals(81, commandTypes.size());
 
             List<Actor> matrixActors = List.of(
                     MarketTestWorld.ADMIN,
@@ -956,6 +956,7 @@ public class ApiInputBoundaryMatrixTest {
                     case "images" -> productImageId;
                     case "evidenceIds" -> buyerAfterSalesEvidenceId;
                     case "memberUserIds" -> supplierOperator.userId();
+                    case "supportedInvoiceTypes" -> "NORMAL";
                     default -> "ITEM_1";
                 };
             }

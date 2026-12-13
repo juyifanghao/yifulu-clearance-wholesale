@@ -28,6 +28,9 @@ Page({
     invoiceLoadError: "",
     merchantSellerType: "",
     shopServicePhone: "",
+    shopTaxPolicy: null,
+    canRequestOnlineInvoice: false,
+    taxPolicySummary: "",
     invoiceFormOpen: false,
     canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     selectedProfileId: "__INLINE__",
@@ -88,7 +91,13 @@ Page({
           // keep snapshotted o.sellerType when storefront lookup is unavailable
         }
       }
-      const { merchantSellerType, shopServicePhone } = orderModel.resolveShopMeta(o, shop);
+      const {
+        merchantSellerType,
+        shopServicePhone,
+        shopTaxPolicy,
+        canRequestOnlineInvoice,
+        taxPolicySummary,
+      } = orderModel.resolveShopMeta(o, shop);
       const rawPayment = (pa || []).find((x) => x.orderId === o.id) || null;
       let vouchers = [];
       if (rawPayment && rawPayment.channel === "BANK") {
@@ -100,7 +109,8 @@ Page({
       const detailState = orderModel.buildOrderDetailState({
         order: o, health: h, shipments: sh, payments: pa, aftersales: af,
         invoices, invoiceProfiles, invoiceLoadError, vouchers,
-        merchantSellerType, shopServicePhone,
+        merchantSellerType, shopServicePhone, shopTaxPolicy,
+        canRequestOnlineInvoice, taxPolicySummary,
       });
       detailState.shipments = attachShipmentLineItems(o, detailState.shipments);
       this.setData(detailState);

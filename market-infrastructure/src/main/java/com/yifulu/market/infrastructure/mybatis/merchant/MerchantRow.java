@@ -11,4 +11,8 @@ public record MerchantRow(
         String state,
         String reason,
         String payeeRef,
-        String sellerType) {}
+        String sellerType,
+        String supportedInvoiceTypes,
+        boolean priceTaxInclusive,
+        boolean freightInvoicable,
+        int invoiceLeadDays) {}
