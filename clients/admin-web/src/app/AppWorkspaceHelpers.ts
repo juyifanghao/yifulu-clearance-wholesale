@@ -42,6 +42,16 @@ export interface RouterLocationLike {
   readonly hash?: string;
 }
 
+export interface WorkspaceRouteRedirectInput {
+  readonly routeHash: string;
+  readonly workspace: Workspace;
+  readonly healthChecking: boolean;
+  readonly sessionChecking: boolean;
+  readonly pcStorefrontEnabled: boolean;
+  readonly liveUser: LiveUser | null;
+  readonly availableWorkspaces: readonly Workspace[];
+}
+
 /** 计算工作区对应的标准 URL Hash，并在发生变化时通过回调写入路由 */
 export function syncHashForWorkspace(
   targetWorkspace: Workspace,
@@ -173,6 +183,52 @@ export function resolveBackofficeFallbackWorkspace(
   return liveUser
     ? (backofficeWorkspacesForUser(liveUser)[0] ?? "platform")
     : "platform";
+}
+
+/**
+ * 顶层路由单点权威重定向投影：
+ * 1. PC 商城关闭时将 #market/* 回退至当前账号首个可用后台；
+ * 2. 已登录且具备后台角色的用户访问未授权后台 Hash 时回退至首个可用后台（保留纯买家入驻引导门禁）；
+ * 3. 非标准根路径规范化至目标工作空间标准 Hash。
+ */
+export function resolveWorkspaceRouteRedirect({
+  routeHash,
+  workspace,
+  healthChecking,
+  sessionChecking,
+  pcStorefrontEnabled,
+  liveUser,
+  availableWorkspaces,
+}: WorkspaceRouteRedirectInput): string | null {
+  if (workspace === "buyer") {
+    if (healthChecking) return null;
+    if (!pcStorefrontEnabled) {
+      return buildWorkspaceSectionPath(
+        resolveBackofficeFallbackWorkspace(liveUser),
+        "dashboard",
+      );
+    }
+    const syncedBuyerHash = resolveSyncedHash("buyer", routeHash);
+    return syncedBuyerHash !== null ? hashToRouterPath(syncedBuyerHash) : null;
+  }
+
+  if (!healthChecking && !sessionChecking && liveUser) {
+    const allowedBackoffice = backofficeWorkspacesForUser(liveUser);
+    const needsOnboarding = allowedBackoffice.length === 0;
+    if (
+      !needsOnboarding &&
+      (!availableWorkspaces.includes(workspace) ||
+        !allowedBackoffice.includes(workspace))
+    ) {
+      const fallback = resolveBackofficeFallbackWorkspace(liveUser);
+      if (fallback !== workspace) {
+        return buildWorkspaceSectionPath(fallback, "dashboard");
+      }
+    }
+  }
+
+  const syncedHash = resolveSyncedHash(workspace, routeHash);
+  return syncedHash !== null ? hashToRouterPath(syncedHash) : null;
 }
 
 /** 登录成功后依据当前工作台偏好、账号权限与 PC 商城开关决定落点工作台 */

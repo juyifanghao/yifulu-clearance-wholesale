@@ -17,6 +17,8 @@ import {
   loadFavoriteIds,
   loadFootprintIds,
   recordFootprintId,
+  removeFavoriteId,
+  removeFavoriteIds,
   toggleFavoriteId,
 } from "./app/buyerQuickStorage";
 import { isSceneEnabled } from "./app/storefrontCatalogRules";
@@ -335,6 +337,11 @@ export function StorefrontApp({
     return () => window.clearTimeout(timer);
   }, [filters.keywordInput]);
 
+  const visibleCategories = useMemo(
+    () => data.categories.filter((cat) => cat.enabled !== false),
+    [data.categories],
+  );
+
   useEffect(() => {
     if (
       filters.scene !== "ALL" &&
@@ -359,13 +366,23 @@ export function StorefrontApp({
     if (!data.capabilities.clearanceEnabled && filters.inspectionOnly) {
       dispatchFilter({ type: "SET_INSPECTION_ONLY", inspectionOnly: false });
     }
+    if (
+      data.categoriesLoaded &&
+      filters.selectedCategory !== "ALL" &&
+      !visibleCategories.some((cat) => cat.code === filters.selectedCategory)
+    ) {
+      dispatchFilter({ type: "SET_CATEGORY", category: "ALL" });
+    }
   }, [
     data.capabilities,
+    data.categoriesLoaded,
     filters.inspectionOnly,
     filters.mixedBatchOnly,
     filters.sampleOnly,
     filters.scene,
+    filters.selectedCategory,
     filters.sellerFilter,
+    visibleCategories,
   ]);
 
   const filteredItems = useMemo(
@@ -448,19 +465,31 @@ export function StorefrontApp({
     [onNotify, user?.id],
   );
 
-  const favoriteItems = useMemo(() => {
-    const byId = new Map(data.allItems.map((it) => [it.id, it]));
-    return favoriteIds
-      .map((id) => byId.get(id))
-      .filter((it): it is CatalogItem => Boolean(it));
-  }, [data.allItems, favoriteIds]);
+  const baseCatalogById = useMemo(
+    () => new Map(data.baseCatalogItems.map((it) => [it.id, it])),
+    [data.baseCatalogItems],
+  );
 
-  const footprintItems = useMemo(() => {
-    const byId = new Map(data.allItems.map((it) => [it.id, it]));
-    return footprintIds
-      .map((id) => byId.get(id))
-      .filter((it): it is CatalogItem => Boolean(it));
-  }, [data.allItems, footprintIds]);
+  const favoriteItems = useMemo(
+    () =>
+      favoriteIds
+        .map((id) => baseCatalogById.get(id))
+        .filter((it): it is CatalogItem => Boolean(it)),
+    [baseCatalogById, favoriteIds],
+  );
+
+  const staleFavoriteIds = useMemo(() => {
+    if (!data.baseCatalogReady) return [];
+    return favoriteIds.filter((id) => !baseCatalogById.has(id));
+  }, [baseCatalogById, data.baseCatalogReady, favoriteIds]);
+
+  const footprintItems = useMemo(
+    () =>
+      footprintIds
+        .map((id) => baseCatalogById.get(id))
+        .filter((it): it is CatalogItem => Boolean(it)),
+    [baseCatalogById, footprintIds],
+  );
 
   const heroSeamless =
     nav.route.pageView === "market" &&
@@ -470,6 +499,10 @@ export function StorefrontApp({
       sellerFilter: filters.sellerFilter,
       appliedKeyword: filters.appliedKeyword,
       pickupOnly: filters.pickupOnly,
+      singleUnitOnly: filters.singleUnitOnly,
+      sampleOnly: filters.sampleOnly,
+      mixedBatchOnly: filters.mixedBatchOnly,
+      inspectionOnly: filters.inspectionOnly,
     });
 
   return (
@@ -486,13 +519,15 @@ export function StorefrontApp({
         user={user}
         userId={user?.id ?? null}
         capabilities={data.capabilities}
+        visibleCategories={visibleCategories}
+        categoriesLoaded={data.categoriesLoaded}
         pageView={nav.route.pageView}
         heroSeamless={heroSeamless}
         scene={filters.scene}
         pickupOnly={filters.pickupOnly}
         keyword={filters.keywordInput}
         cartCount={data.cartItemCount}
-        favoriteCount={favoriteIds.length}
+        favoriteCount={favoriteItems.length}
         footprintCount={footprintItems.length}
         onSceneChange={(next) => {
           dispatchFilter({ type: "SET_SCENE", scene: next });
@@ -556,6 +591,7 @@ export function StorefrontApp({
         route={nav.route}
         filters={filters}
         categories={data.categories}
+        categoriesLoaded={data.categoriesLoaded}
         allItems={data.allItems}
         filteredItems={filteredItems}
         catalogLoading={data.catalogLoading}
@@ -567,6 +603,7 @@ export function StorefrontApp({
         cart={data.cart}
         cartItemCount={data.cartItemCount}
         favoriteIds={favoriteIdSet}
+        favoriteCount={favoriteItems.length}
         footprintCount={footprintItems.length}
         onCloseProductDetail={nav.handleCloseProductDetail}
         onRetryColdProduct={nav.retryColdProduct}
@@ -619,11 +656,29 @@ export function StorefrontApp({
         open={quickListMode !== null}
         mode={quickListMode ?? "favorites"}
         items={quickListMode === "footprints" ? footprintItems : favoriteItems}
+        staleCount={
+          quickListMode === "favorites" ? staleFavoriteIds.length : 0
+        }
+        onClearStale={
+          quickListMode === "favorites" && staleFavoriteIds.length > 0
+            ? () => {
+                const count = staleFavoriteIds.length;
+                setFavoriteIds(
+                  removeFavoriteIds(staleFavoriteIds, user?.id ?? null),
+                );
+                onNotify(`已清理 ${count} 件失效收藏`, "info");
+              }
+            : undefined
+        }
         onClose={() => setQuickListMode(null)}
         onSelectProduct={(item) => handleSelectProductWithFootprint(item)}
         onRemoveFavorite={(listingId) => {
-          const target = data.allItems.find((it) => it.id === listingId);
-          if (target) handleToggleFavorite(target);
+          const target = baseCatalogById.get(listingId);
+          setFavoriteIds(removeFavoriteId(listingId, user?.id ?? null));
+          onNotify(
+            target ? `已取消收藏「${target.title}」` : "已移除失效收藏",
+            "info",
+          );
         }}
         onClearFootprints={() => {
           setFootprintIds(clearFootprintIds(user?.id ?? null));

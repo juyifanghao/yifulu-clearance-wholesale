@@ -9,6 +9,7 @@ import {
 } from "../../../queries/storefrontQueries";
 import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
+  IllustrationFallback,
   PriceDisplay,
   ProductPhoto,
   SF_BTN_GHOST_SM,
@@ -308,12 +309,21 @@ export function BuyerInquiriesTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-4 p-4">
-                      <ProductPhoto
-                        listingId={q.lotId}
-                        imageId={lookupImage(q.lotId)}
-                        title={lotTitle}
-                        className="h-16 w-16 shrink-0 rounded-xl border border-line"
-                      />
+                      {validity.effectiveState === "EXPIRED" ||
+                      validity.effectiveState === "INVALIDATED" ||
+                      validity.expired ||
+                      q._actionable === false ? (
+                        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-line bg-canvas-subtle">
+                          <IllustrationFallback title={lotTitle} compact />
+                        </div>
+                      ) : (
+                        <ProductPhoto
+                          listingId={q.lotId}
+                          imageId={lookupImage(q.lotId)}
+                          title={lotTitle}
+                          className="h-16 w-16 shrink-0 rounded-xl border border-line"
+                        />
+                      )}
                       <div className="min-w-0 flex-1 space-y-1">
                         <button
                           type="button"
@@ -488,12 +498,21 @@ export function BuyerInquiriesTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-4 p-4">
-                      <ProductPhoto
-                        listingId={apt.lotId}
-                        imageId={lookupImage(apt.lotId)}
-                        title={aptLotTitle}
-                        className="h-16 w-16 shrink-0 rounded-xl border border-line"
-                      />
+                      {aptValidity.effectiveState === "EXPIRED" ||
+                      aptValidity.effectiveState === "INVALIDATED" ||
+                      apt._expired === true ||
+                      Boolean(apt._invalidReason) ? (
+                        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-line bg-canvas-subtle">
+                          <IllustrationFallback title={aptLotTitle} compact />
+                        </div>
+                      ) : (
+                        <ProductPhoto
+                          listingId={apt.lotId}
+                          imageId={lookupImage(apt.lotId)}
+                          title={aptLotTitle}
+                          className="h-16 w-16 shrink-0 rounded-xl border border-line"
+                        />
+                      )}
                       <div className="min-w-0 flex-1 space-y-1">
                         <button
                           type="button"

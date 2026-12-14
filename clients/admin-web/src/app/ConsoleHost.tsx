@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo } from "react";
+import { Suspense, lazy, useMemo } from "react";
 import { Route, Routes } from "react-router-dom";
 import { Toasts } from "../components/ui";
 import {
@@ -13,7 +13,6 @@ import type {
   Workspace,
 } from "../types";
 import { AppAuthGate, needsBackofficeOnboarding } from "./AppAuthGate";
-import { resolveBackofficeFallbackWorkspace } from "./AppWorkspaceHelpers";
 import type { AllowedSellerType } from "./useRuntimeHealth";
 import {
   ConsoleThemeProvider,
@@ -103,29 +102,6 @@ export function ConsoleHost({
       availableWorkspaces.includes(workspace) &&
       allowedBackoffice.includes(workspace),
   );
-  const fallbackWorkspace = liveUser
-    ? resolveBackofficeFallbackWorkspace(liveUser)
-    : null;
-
-  useEffect(() => {
-    if (
-      !sessionChecking &&
-      liveUser &&
-      !needsBackofficeOnboarding(liveUser) &&
-      !workspaceAuthorized &&
-      fallbackWorkspace &&
-      fallbackWorkspace !== workspace
-    ) {
-      onWorkspaceChange(fallbackWorkspace);
-    }
-  }, [
-    sessionChecking,
-    liveUser,
-    workspaceAuthorized,
-    fallbackWorkspace,
-    workspace,
-    onWorkspaceChange,
-  ]);
 
   if (sessionChecking) {
     return <WorkspaceLoadingFallback />;

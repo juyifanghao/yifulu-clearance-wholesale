@@ -1,13 +1,20 @@
+import { useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
-import { ArrowUpDown, RotateCcw, X } from "lucide-react";
+import { ArrowUpDown, ChevronDown, RotateCcw, X } from "lucide-react";
 import type { CategoryOption, SellerType } from "../../../types";
-import type { SceneCounts } from "../app/storefrontCatalogRules";
+import {
+  ALL_SELLER_FILTER_OPTIONS,
+  type SceneCounts,
+} from "../app/storefrontCatalogRules";
 import type { StorefrontSellerFilter } from "../app/storefrontFilterReducer";
 import { SF_CONTAINER, StorefrontCheckbox } from "../StorefrontPrimitives";
-import type {
-  StorefrontCapabilities,
-  StorefrontScene,
-  StorefrontSort,
+import { categoryNameOf } from "../storefrontFormat";
+import {
+  isFactorySellerEnabled,
+  isSelfOperatedOnly,
+  type StorefrontCapabilities,
+  type StorefrontScene,
+  type StorefrontSort,
 } from "../storefrontTypes";
 
 const SORT_OPTIONS: Array<[StorefrontSort, string]> = [
@@ -74,12 +81,29 @@ export function CatalogFilterBar({
   onSortChange: (sort: StorefrontSort) => void;
   onResetFilters: () => void;
 }) {
-  const activeCategoryName =
-    visibleCategories.find((c) => c.code === selectedCategory)?.name ??
-    selectedCategory;
+  const [moreCategoriesOpen, setMoreCategoriesOpen] = useState(false);
+  const primaryCategories = visibleCategories.slice(0, 7);
+  const overflowCategories = visibleCategories.slice(7);
+  const activeOverflowCategory =
+    overflowCategories.find((cat) => cat.code === selectedCategory) ?? null;
+
+  const activeCategoryName = categoryNameOf(
+    selectedCategory,
+    visibleCategories,
+  );
   const activeSellerName =
     sellerFilterOptions.find(([code]) => code === sellerFilter)?.[1] ??
-    sellerFilter;
+    ALL_SELLER_FILTER_OPTIONS.find(([code]) => code === sellerFilter)?.[1] ??
+    "优选商家";
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
+  const selfOpOnly = isSelfOperatedOnly(capabilities);
+  const wholesaleTabLabel = factoryEnabled
+    ? "源头批发"
+    : selfOpOnly
+      ? "自营批发"
+      : "精选批发";
+  const showDualSceneTabs =
+    capabilities.wholesaleEnabled && capabilities.clearanceEnabled;
 
   return (
     <section
@@ -115,15 +139,15 @@ export function CatalogFilterBar({
                 >
                   全部
                 </Tabs.Tab>
-                {capabilities.wholesaleEnabled && (
+                {showDualSceneTabs && capabilities.wholesaleEnabled && (
                   <Tabs.Tab
                     value="WHOLESALE"
                     className="relative py-1 text-console font-medium text-ink-secondary transition-colors hover:text-brand-storefront data-[active]:font-bold data-[active]:text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-transparent data-[active]:after:bg-brand-storefront"
                   >
-                    源头批发
+                    {wholesaleTabLabel}
                   </Tabs.Tab>
                 )}
-                {capabilities.clearanceEnabled && (
+                {showDualSceneTabs && capabilities.clearanceEnabled && (
                   <Tabs.Tab
                     value="CLEARANCE"
                     className="relative py-1 text-console font-medium text-ink-secondary transition-colors hover:text-brand-storefront data-[active]:font-bold data-[active]:text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-transparent data-[active]:after:bg-brand-storefront"
@@ -143,15 +167,15 @@ export function CatalogFilterBar({
                 <div
                   role="group"
                   aria-label="垂类快捷切换"
-                  className="hidden flex-wrap items-center gap-x-4 gap-y-1 md:flex"
+                  className="flex max-w-full items-center gap-x-4 gap-y-1 overflow-x-auto md:flex-wrap md:overflow-visible"
                 >
-                  {visibleCategories.slice(0, 7).map((cat) => {
+                  {primaryCategories.map((cat) => {
                     const active = selectedCategory === cat.code;
                     return (
                       <button
                         key={cat.code}
                         type="button"
-                        className={`relative py-1 text-console transition-colors ${
+                        className={`relative shrink-0 whitespace-nowrap py-1 text-console transition-colors ${
                           active
                             ? "font-bold text-brand-storefront after:absolute after:right-0 after:bottom-0 after:left-0 after:h-[2px] after:rounded-full after:bg-brand-storefront"
                             : "font-medium text-ink-body hover:text-brand-storefront"
@@ -164,6 +188,34 @@ export function CatalogFilterBar({
                       </button>
                     );
                   })}
+                  {overflowCategories.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="catalog-more-categories-btn"
+                      aria-expanded={moreCategoriesOpen}
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                        activeOverflowCategory || moreCategoriesOpen
+                          ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                          : "border-line bg-canvas-subtle text-ink-secondary hover:border-brand-storefront-border hover:text-brand-storefront"
+                      }`}
+                      onClick={() => setMoreCategoriesOpen((prev) => !prev)}
+                    >
+                      <span>
+                        {moreCategoriesOpen
+                          ? "收起"
+                          : activeOverflowCategory
+                            ? `${activeOverflowCategory.name} · 更多类目 (${overflowCategories.length})`
+                            : `更多类目 (${overflowCategories.length})`}
+                      </span>
+                      <ChevronDown
+                        size={12}
+                        className={`transition-transform duration-150 ${
+                          moreCategoriesOpen ? "rotate-180" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -263,6 +315,39 @@ export function CatalogFilterBar({
           </div>
         </div>
 
+        {moreCategoriesOpen && overflowCategories.length > 0 && (
+          <div
+            data-testid="catalog-more-categories-panel"
+            role="group"
+            aria-label="更多类目列表"
+            className="flex flex-wrap items-center gap-2 border-t border-line/60 py-2"
+          >
+            <span className="text-caption font-medium text-ink-muted">
+              更多类目：
+            </span>
+            {overflowCategories.map((cat) => {
+              const active = selectedCategory === cat.code;
+              return (
+                <button
+                  key={cat.code}
+                  type="button"
+                  className={`rounded-full border px-3 py-0.5 text-caption font-medium transition-colors ${
+                    active
+                      ? "border-brand-storefront bg-brand-storefront-soft font-semibold text-brand-storefront"
+                      : "border-line bg-canvas-subtle text-ink-body hover:border-brand-storefront-border hover:text-brand-storefront"
+                  }`}
+                  onClick={() => {
+                    onSelectCategory(active ? "ALL" : cat.code);
+                    setMoreCategoriesOpen(false);
+                  }}
+                >
+                  {cat.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* 仅在有筛选或搜索条件时展示轻量已选条件条（避免未筛选时制造多余白条） */}
         {hasAnyFilter && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 py-2 text-caption">
@@ -274,7 +359,7 @@ export function CatalogFilterBar({
                   className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 font-medium text-brand-storefront"
                   onClick={() => onSceneChange("ALL")}
                 >
-                  频道：{scene === "WHOLESALE" ? "源头批发" : "企业清仓"}
+                  频道：{scene === "WHOLESALE" ? wholesaleTabLabel : "企业清仓"}
                   <X size={11} />
                 </button>
               )}

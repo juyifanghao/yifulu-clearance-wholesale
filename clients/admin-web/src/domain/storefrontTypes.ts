@@ -19,6 +19,8 @@ export interface StorefrontCapabilities {
   wholesaleEnabled: boolean;
   clearanceEnabled: boolean;
   externalMerchantEntryEnabled: boolean;
+  factorySellerEnabled?: boolean;
+  selfOperatedOnly?: boolean;
 }
 
 export const DEFAULT_ENABLED_SCENES: MarketScene[] = ["WHOLESALE", "CLEARANCE"];
@@ -34,7 +36,42 @@ export const DEFAULT_STOREFRONT_CAPABILITIES: StorefrontCapabilities = {
   wholesaleEnabled: true,
   clearanceEnabled: true,
   externalMerchantEntryEnabled: true,
+  factorySellerEnabled: true,
+  selfOperatedOnly: false,
 };
+
+export function isFactorySellerEnabled(
+  capabilities: Pick<
+    StorefrontCapabilities,
+    "allowedSellerTypes" | "factorySellerEnabled"
+  >,
+): boolean {
+  if (
+    Array.isArray(capabilities.allowedSellerTypes) &&
+    capabilities.allowedSellerTypes.length > 0
+  ) {
+    return capabilities.allowedSellerTypes.includes("FACTORY");
+  }
+  return capabilities.factorySellerEnabled !== false;
+}
+
+export function isSelfOperatedOnly(
+  capabilities: Pick<
+    StorefrontCapabilities,
+    "allowedSellerTypes" | "selfOperatedOnly"
+  >,
+): boolean {
+  if (
+    Array.isArray(capabilities.allowedSellerTypes) &&
+    capabilities.allowedSellerTypes.length > 0
+  ) {
+    return (
+      capabilities.allowedSellerTypes.length === 1 &&
+      capabilities.allowedSellerTypes[0] === "SELF_OPERATED"
+    );
+  }
+  return Boolean(capabilities.selfOperatedOnly);
+}
 
 export function resolveStorefrontCapabilities(
   health?: Pick<HealthStatus, "enabledScenes" | "allowedSellerTypes"> | null,
@@ -60,16 +97,24 @@ export function resolveStorefrontCapabilities(
     externalMerchantEntryEnabled: allowedSellerTypes.some(
       (type) => type !== "SELF_OPERATED",
     ),
+    factorySellerEnabled: allowedSellerTypes.includes("FACTORY"),
+    selfOperatedOnly:
+      allowedSellerTypes.length === 1 &&
+      allowedSellerTypes[0] === "SELF_OPERATED",
   };
 }
 
 export interface BuyerLiveStats {
-  pendingPay: number;
-  pendingReceive: number;
-  pendingPickup: number;
-  activeInquiries: number;
-  pendingQuoteCount?: number;
-  pendingAppointmentCount?: number;
+  pendingPay: number | null;
+  pendingReceive: number | null;
+  pendingPickup: number | null;
+  activeInquiries: number | null;
+  invoiceCount: number | null;
+  pendingQuoteCount?: number | null;
+  pendingAppointmentCount?: number | null;
+  ordersError?: boolean;
+  inquiriesError?: boolean;
+  invoicesError?: boolean;
 }
 
 export interface SavedBuyerAddress {

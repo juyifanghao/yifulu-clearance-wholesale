@@ -9,15 +9,17 @@ import {
   SF_SPINNER,
   SF_STATE_BOX,
 } from "../StorefrontPrimitives";
-import type {
-  BuyerCenterTab,
-  BuyerInquirySubTab,
-  BuyerLiveStats,
-  BuyerOrder,
-  BuyerOrderBucket,
-  CartView,
-  CatalogItem,
-  CheckoutSelection,
+import {
+  isFactorySellerEnabled,
+  isSelfOperatedOnly,
+  type BuyerCenterTab,
+  type BuyerInquirySubTab,
+  type BuyerLiveStats,
+  type BuyerOrder,
+  type BuyerOrderBucket,
+  type CartView,
+  type CatalogItem,
+  type CheckoutSelection,
 } from "../storefrontTypes";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -59,6 +61,7 @@ export interface StorefrontMainViewProps {
   route: StorefrontRouteState;
   filters: StorefrontFilterState;
   categories: CategoryOption[];
+  categoriesLoaded?: boolean;
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
   catalogLoading: boolean;
@@ -70,6 +73,7 @@ export interface StorefrontMainViewProps {
   cart?: CartView | null;
   cartItemCount: number;
   favoriteIds: Set<string>;
+  favoriteCount?: number;
   footprintCount: number;
   onCloseProductDetail: () => void;
   onRetryColdProduct?: () => void;
@@ -120,6 +124,7 @@ export function StorefrontMainView({
   route,
   filters,
   categories,
+  categoriesLoaded = false,
   allItems,
   filteredItems,
   catalogLoading,
@@ -131,6 +136,7 @@ export function StorefrontMainView({
   cart,
   cartItemCount,
   favoriteIds,
+  favoriteCount,
   footprintCount,
   onCloseProductDetail,
   onRetryColdProduct,
@@ -164,6 +170,8 @@ export function StorefrontMainView({
   onRetryCatalog,
   onNotify,
 }: StorefrontMainViewProps) {
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
+  const selfOpOnly = isSelfOperatedOnly(capabilities);
   return (
     <>
       <main className="flex-1">
@@ -242,7 +250,10 @@ export function StorefrontMainView({
             <ShopView
               merchantId={route.activeShopId}
               categories={categories}
+              categoriesLoaded={categoriesLoaded}
               capabilities={capabilities}
+              favoriteIds={favoriteIds}
+              onToggleFavorite={onToggleFavorite}
               onBackToMarket={onBackToCatalogFromShop}
               onSelectProduct={onSelectProduct}
               onQuickAddToCart={onQuickAddToCart}
@@ -300,6 +311,7 @@ export function StorefrontMainView({
             user={user}
             capabilities={capabilities}
             categories={categories}
+            categoriesLoaded={categoriesLoaded}
             allItems={allItems}
             filteredItems={filteredItems}
             loading={catalogLoading}
@@ -318,6 +330,7 @@ export function StorefrontMainView({
             buyerStatsError={buyerStatsError}
             onRetryBuyerStats={onRetryBuyerStats}
             favoriteIds={favoriteIds}
+            favoriteCount={favoriteCount}
             footprintCount={footprintCount}
             onSceneChange={(next) =>
               dispatchFilter({ type: "SET_SCENE", scene: next })
@@ -372,11 +385,11 @@ export function StorefrontMainView({
         )}
       </main>
 
-      {/* ⑦ 右侧统一垂直悬浮工具条（单一图层、无重叠遮挡、z-40 统一层级） */}
+      {/* ⑦ 右侧统一垂直悬浮工具条（w-[64px] + whitespace-nowrap 彻底消除 3+1 孤字折行） */}
       {route.pageView !== "buyer-center" && (
         <aside
           aria-label="快捷工具栏"
-          className="fixed right-3 bottom-24 z-40 hidden w-[56px] flex-col overflow-hidden rounded-2xl border border-[#eceef2] bg-white/95 shadow-[0_8px_28px_rgba(15,23,42,0.10)] backdrop-blur-xs lg:flex"
+          className="fixed right-3 bottom-24 z-40 hidden w-[64px] flex-col overflow-hidden rounded-2xl border border-[#eceef2] bg-white/95 shadow-[0_8px_28px_rgba(15,23,42,0.10)] backdrop-blur-xs lg:flex"
         >
           <button
             type="button"
@@ -384,7 +397,7 @@ export function StorefrontMainView({
             onClick={onOpenCart}
           >
             <ShoppingCart size={18} strokeWidth={1.9} />
-            <span>进货单</span>
+            <span className="whitespace-nowrap">进货单</span>
             {cartItemCount > 0 && (
               <span className="absolute top-1.5 right-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-storefront px-1 text-[9px] leading-none font-bold text-white">
                 {cartItemCount > 99 ? "99+" : cartItemCount}
@@ -398,7 +411,7 @@ export function StorefrontMainView({
             onClick={() => onOpenBuyerCenter("orders")}
           >
             <FileText size={18} strokeWidth={1.9} />
-            <span>我的订单</span>
+            <span className="whitespace-nowrap">我的订单</span>
           </button>
 
           {capabilities.clearanceEnabled && (
@@ -408,7 +421,7 @@ export function StorefrontMainView({
               onClick={() => onOpenBuyerCenter("quotes", "ALL", "quotes")}
             >
               <Handshake size={18} strokeWidth={1.9} />
-              <span>议价看货</span>
+              <span className="whitespace-nowrap">议价看货</span>
             </button>
           )}
 
@@ -418,7 +431,7 @@ export function StorefrontMainView({
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           >
             <ArrowUp size={18} strokeWidth={1.9} />
-            <span>回顶部</span>
+            <span className="whitespace-nowrap">回顶部</span>
           </button>
         </aside>
       )}
@@ -432,9 +445,15 @@ export function StorefrontMainView({
             <strong className="text-sm font-bold text-ink-storefront">
               易富路 ·{" "}
               {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
-                ? "源头批发 & 企业清仓"
+                ? factoryEnabled
+                  ? "源头批发 & 企业清仓"
+                  : "自营直采 & 企业清仓"
                 : capabilities.wholesaleEnabled
-                  ? "源头工厂批发市场"
+                  ? selfOpOnly
+                    ? "自营直采批发商城"
+                    : factoryEnabled
+                      ? "源头工厂批发市场"
+                      : "优选批发商城"
                   : "企业清仓交易市场"}
             </strong>
             <p className="text-caption">
@@ -448,7 +467,7 @@ export function StorefrontMainView({
                 className="transition-colors hover:text-brand-storefront"
                 onClick={onOpenShopApply}
               >
-                工厂 / 批发商入驻
+                {factoryEnabled ? "工厂 / 批发商入驻" : "批发商入驻"}
               </button>
             )}
             <button

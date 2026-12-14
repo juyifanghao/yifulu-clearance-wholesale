@@ -70,6 +70,7 @@ export const EMPTY_BUYER_STATS: BuyerLiveStats = {
   pendingReceive: 0,
   pendingPickup: 0,
   activeInquiries: 0,
+  invoiceCount: 0,
 };
 
 export function extractPrimaryCatalogImage(
@@ -167,14 +168,17 @@ export function useStorefrontCategoriesQuery(scene?: string) {
   return useQuery<CategoryOption[]>(
     {
       queryKey: queryKeys.buyer.resource(null, "categories", { scene }),
-      queryFn: () => buyerClient.loadCategories(scene).catch(() => []),
+      queryFn: () => buyerClient.loadCategories(scene),
       staleTime: 60_000,
     },
     queryClient,
   );
 }
 
-export function useStorefrontCatalogQuery(params: CatalogQueryParams = {}) {
+export function useStorefrontCatalogQuery(
+  params: CatalogQueryParams = {},
+  enabled = true,
+) {
   const queryClient = useAppQueryClient();
   return useQuery<CatalogItem[]>(
     {
@@ -191,6 +195,7 @@ export function useStorefrontCatalogQuery(params: CatalogQueryParams = {}) {
         mixedBatchOnly: Boolean(params.mixedBatchOnly),
         inspectionOnly: Boolean(params.inspectionOnly),
       }),
+      enabled,
       queryFn: async ({ signal }) => {
         const items = await buyerClient.loadCatalog({ ...params, signal });
         seedListingSnapshotsInCache(queryClient, items);
@@ -255,14 +260,49 @@ export function useStorefrontCartQuery(userId: string | null | undefined) {
   );
 }
 
-export function useStorefrontBuyerStatsQuery(userId: string | null | undefined) {
+export function useStorefrontBuyerStatsQuery(
+  userId: string | null | undefined,
+  options?: { clearanceEnabled?: boolean; enabled?: boolean },
+) {
   const queryClient = useAppQueryClient();
   const activeUserId = (userId ?? "").trim();
+  const clearanceEnabled = options?.clearanceEnabled ?? true;
+  const queryEnabled = Boolean(activeUserId) && (options?.enabled ?? true);
   return useQuery<BuyerLiveStats>(
     {
-      queryKey: queryKeys.buyer.resource(activeUserId || null, "stats"),
-      enabled: Boolean(activeUserId),
+      queryKey: queryKeys.buyer.resource(activeUserId || null, "stats", {
+        clearanceEnabled,
+      }),
+      enabled: queryEnabled,
       queryFn: async ({ signal }) => {
+        if (!clearanceEnabled) {
+          const [ordRes, invRes] = await Promise.allSettled([
+            buyerClient.loadBuyerOrders(undefined, signal),
+            buyerClient.loadBuyerInvoices(signal),
+          ]);
+          if (ordRes.status === "rejected" && invRes.status === "rejected") {
+            throw ordRes.reason;
+          }
+          const orderSummary =
+            ordRes.status === "fulfilled"
+              ? summarizeBuyerOrderStats(ordRes.value)
+              : null;
+          const invoiceCount =
+            invRes.status === "fulfilled" ? invRes.value.length : null;
+          return {
+            pendingPay: orderSummary ? orderSummary.pendingPay : null,
+            pendingReceive: orderSummary ? orderSummary.pendingReceive : null,
+            pendingPickup: orderSummary ? orderSummary.pendingPickup : null,
+            activeInquiries: 0,
+            invoiceCount,
+            pendingQuoteCount: 0,
+            pendingAppointmentCount: 0,
+            ordersError: ordRes.status === "rejected",
+            inquiriesError: false,
+            invoicesError: invRes.status === "rejected",
+          };
+        }
+
         const [ordRes, quoRes, aptRes] = await Promise.allSettled([
           buyerClient.loadBuyerOrders(undefined, signal),
           buyerClient.loadBuyerQuotes(signal),
@@ -275,25 +315,40 @@ export function useStorefrontBuyerStatsQuery(userId: string | null | undefined) 
         ) {
           throw ordRes.reason;
         }
-        const ords = ordRes.status === "fulfilled" ? ordRes.value : [];
-        const quos = quoRes.status === "fulfilled" ? quoRes.value : [];
-        const apts = aptRes.status === "fulfilled" ? aptRes.value : [];
-        const { pendingPay, pendingReceive, pendingPickup } =
-          summarizeBuyerOrderStats(ords);
+        const orderSummary =
+          ordRes.status === "fulfilled"
+            ? summarizeBuyerOrderStats(ordRes.value)
+            : null;
         const nowMs = Date.now();
-        const pendingQuoteCount = quos.filter(
-          (q) => resolveQuoteValidity(q, nowMs).effectiveState === "ISSUED",
-        ).length;
-        const pendingAppointmentCount = apts.filter(
-          (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
-        ).length;
+        const pendingQuoteCount =
+          quoRes.status === "fulfilled"
+            ? quoRes.value.filter(
+                (q) => resolveQuoteValidity(q, nowMs).effectiveState === "ISSUED",
+              ).length
+            : null;
+        const pendingAppointmentCount =
+          aptRes.status === "fulfilled"
+            ? aptRes.value.filter(
+                (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
+              ).length
+            : null;
+        const inquiriesError =
+          quoRes.status === "rejected" || aptRes.status === "rejected";
+        const activeInquiries =
+          pendingQuoteCount !== null && pendingAppointmentCount !== null
+            ? pendingQuoteCount + pendingAppointmentCount
+            : null;
         return {
-          pendingPay,
-          pendingReceive,
-          pendingPickup,
-          activeInquiries: pendingQuoteCount + pendingAppointmentCount,
+          pendingPay: orderSummary ? orderSummary.pendingPay : null,
+          pendingReceive: orderSummary ? orderSummary.pendingReceive : null,
+          pendingPickup: orderSummary ? orderSummary.pendingPickup : null,
+          activeInquiries,
+          invoiceCount: null,
           pendingQuoteCount,
           pendingAppointmentCount,
+          ordersError: ordRes.status === "rejected",
+          inquiriesError,
+          invoicesError: false,
         };
       },
     },

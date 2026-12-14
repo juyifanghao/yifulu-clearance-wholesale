@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, RefreshCw, X } from "lucide-react";
-import {
-  nextExpiryDelayMs,
-  resolveQuoteValidity,
-} from "../../domain/clearanceValidity";
-import { isActivePickupCodeCandidate } from "../../domain/pickupCodeValidity";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
+import { useExpiryClock } from "../../hooks/useExpiryClock";
 import { queryKeys } from "../../queries/queryKeys";
 import { useStorefrontBuyerCenterQuery } from "../../queries/storefrontQueries";
 import { copyTextToClipboard } from "../../utils/clipboard";
@@ -96,7 +92,6 @@ export function BuyerCenterView({
   const [localPickupCodes, setLocalPickupCodes] = useState<
     Record<string, string>
   >({});
-  const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
   const [trackingTarget, setTrackingTarget] = useState<BuyerShipment | null>(
     null,
   );
@@ -269,27 +264,41 @@ export function BuyerCenterView({
     [invoices],
   );
 
-  useEffect(() => {
-    setQuoteNowMs(Date.now());
-  }, [quotes, shipments]);
+  const expiryTimestamps = useMemo(() => {
+    const timestamps: Array<string | null | undefined> = [];
+    for (const q of quotes) {
+      if (
+        q.state === "REQUESTED" ||
+        q.state === "ISSUED" ||
+        q.state === "ACCEPTED"
+      ) {
+        timestamps.push(q.expiresAt, q._lot?.expiresAt);
+      }
+    }
+    for (const s of shipments) {
+      if (s.method === "PICKUP" && s.state === "READY") {
+        timestamps.push(s.pickupExpiresAt);
+      }
+    }
+    for (const apt of appointments) {
+      const st = String(apt.state ?? "REQUESTED").trim().toUpperCase();
+      if (st === "REQUESTED" || st === "ACCEPTED" || st === "CONFIRMED") {
+        timestamps.push(apt.requestedAt);
+      }
+    }
+    for (const order of orders) {
+      if (
+        order.paymentState !== "PAID" &&
+        order.state !== "CLOSED" &&
+        order.state !== "COMPLETED"
+      ) {
+        timestamps.push(order.expiresAt);
+      }
+    }
+    return timestamps;
+  }, [appointments, orders, quotes, shipments]);
 
-  useEffect(() => {
-    const delay = nextExpiryDelayMs(
-      [
-        ...quotes.flatMap((q) => {
-          const v = resolveQuoteValidity(q, quoteNowMs);
-          return v.actionable ? [q.expiresAt, q._lot?.expiresAt] : [];
-        }),
-        ...shipments
-          .filter((s) => isActivePickupCodeCandidate(s, quoteNowMs))
-          .map((s) => s.pickupExpiresAt),
-      ],
-      quoteNowMs,
-    );
-    if (delay === null) return;
-    const timer = window.setTimeout(() => setQuoteNowMs(Date.now()), delay);
-    return () => window.clearTimeout(timer);
-  }, [quotes, shipments, quoteNowMs]);
+  const [quoteNowMs, refreshQuoteNow] = useExpiryClock(expiryTimestamps);
 
   const { activeInquiries: pendingInquiriesCount } = summarizeBuyerInquiryStats(
     quotes,
@@ -428,6 +437,7 @@ export function BuyerCenterView({
             ) : activeTab === "frequent" ? (
               <BuyerFrequentItemsTab
                 userId={userId}
+                capabilities={capabilities}
                 onOpenProductById={onOpenProductById}
                 onOpenShop={onOpenShop}
                 onReorder={onReorder}
@@ -447,7 +457,7 @@ export function BuyerCenterView({
                 quoteNowMs={quoteNowMs}
                 quotesError={queryErrors.quotes}
                 appointmentsError={queryErrors.appointments}
-                onSyncQuoteNow={() => setQuoteNowMs(Date.now())}
+                onSyncQuoteNow={refreshQuoteNow}
                 onReload={loadAll}
                 onBackToMarket={onBackToMarket}
                 onOpenProductById={onOpenProductById}

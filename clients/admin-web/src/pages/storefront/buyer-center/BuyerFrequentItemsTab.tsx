@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, Repeat, ShoppingCart } from "lucide-react";
 import type { FrequentPurchaseItemResponseDTO } from "../../../generated/contracts";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import { queryKeys } from "../../../queries/queryKeys";
 import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "../app/storefrontCatalogRules";
+import {
+  IllustrationFallback,
   SF_ALERT_ERROR,
   SF_BTN_GHOST_SM,
   SF_BTN_PRIMARY_SM,
@@ -17,9 +22,11 @@ import {
   translateStorefrontError,
 } from "../storefrontApi";
 import { formatDateTime, formatYuan } from "../storefrontFormat";
+import { isFactorySellerEnabled, isSelfOperatedOnly } from "../storefrontTypes";
 
 interface BuyerFrequentItemsTabProps {
   userId?: string;
+  capabilities?: StorefrontCapabilities;
   onOpenProductById: (listingId: string) => void;
   onOpenShop: (merchantId: string) => void;
   onReorder: (
@@ -30,6 +37,7 @@ interface BuyerFrequentItemsTabProps {
 
 export function BuyerFrequentItemsTab({
   userId,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   onOpenProductById,
   onOpenShop,
   onReorder,
@@ -38,6 +46,22 @@ export function BuyerFrequentItemsTab({
   const queryClient = useAppQueryClient();
   const [scene, setScene] = useState<"" | "WHOLESALE" | "CLEARANCE">("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const showSceneFilters =
+    capabilities.wholesaleEnabled && capabilities.clearanceEnabled;
+  const wholesaleLabel = isFactorySellerEnabled(capabilities)
+    ? "源头批发"
+    : isSelfOperatedOnly(capabilities)
+      ? "自营批发"
+      : "精选批发";
+
+  useEffect(() => {
+    if (scene === "CLEARANCE" && !capabilities.clearanceEnabled) {
+      setScene("");
+    } else if (scene === "WHOLESALE" && !capabilities.wholesaleEnabled) {
+      setScene("");
+    }
+  }, [capabilities.clearanceEnabled, capabilities.wholesaleEnabled, scene]);
 
   const frequentQuery = useQuery(
     {
@@ -111,27 +135,31 @@ export function BuyerFrequentItemsTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={filterPillClass(scene === "")}
-            onClick={() => setScene("")}
-          >
-            全部
-          </button>
-          <button
-            type="button"
-            className={filterPillClass(scene === "WHOLESALE")}
-            onClick={() => setScene("WHOLESALE")}
-          >
-            源头批发
-          </button>
-          <button
-            type="button"
-            className={filterPillClass(scene === "CLEARANCE")}
-            onClick={() => setScene("CLEARANCE")}
-          >
-            企业清仓
-          </button>
+          {showSceneFilters && (
+            <>
+              <button
+                type="button"
+                className={filterPillClass(scene === "")}
+                onClick={() => setScene("")}
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                className={filterPillClass(scene === "WHOLESALE")}
+                onClick={() => setScene("WHOLESALE")}
+              >
+                {wholesaleLabel}
+              </button>
+              <button
+                type="button"
+                className={filterPillClass(scene === "CLEARANCE")}
+                onClick={() => setScene("CLEARANCE")}
+              >
+                企业清仓
+              </button>
+            </>
+          )}
           <button
             type="button"
             className={SF_BTN_GHOST_SM}
@@ -188,9 +216,10 @@ export function BuyerFrequentItemsTab({
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {items.map((item) => {
-            const thumb = item.image
-              ? mediaUrlOf(item.listingId, item.image)
-              : "";
+            const thumb =
+              item.purchasable && item.image && !failedImages[item.listingId]
+                ? mediaUrlOf(item.listingId, item.image)
+                : "";
             const canQuickCart = item.purchasable && item.scene === "WHOLESALE";
             return (
               <article
@@ -208,11 +237,15 @@ export function BuyerFrequentItemsTab({
                         src={thumb}
                         alt={item.title}
                         className="h-full w-full object-cover"
+                        onError={() =>
+                          setFailedImages((prev) => ({
+                            ...prev,
+                            [item.listingId]: true,
+                          }))
+                        }
                       />
                     ) : (
-                      <span className="flex h-full w-full items-center justify-center text-caption text-ink-muted">
-                        暂无图
-                      </span>
+                      <IllustrationFallback title={item.title} compact />
                     )}
                   </button>
                   <div className="min-w-0 flex-1 space-y-1">

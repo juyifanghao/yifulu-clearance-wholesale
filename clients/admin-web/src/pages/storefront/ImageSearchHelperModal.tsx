@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { Camera, Search, Upload, X } from "lucide-react";
+import { SEARCH_KEYWORD_MAX_LENGTH } from "./app/storefrontCatalogRules";
 import {
   SF_BTN_OUTLINE_SM,
   SF_BTN_PRIMARY,
@@ -52,6 +53,14 @@ export function ImageSearchHelperModal({
     };
   }, [selectedFile]);
 
+  useEffect(() => {
+    if (!open) {
+      setSelectedFile(null);
+      setFeatureKeyword("");
+      setFileError("");
+    }
+  }, [open]);
+
   const handleFilePick = (file: File | null | undefined) => {
     if (!file) return;
     if (file.type && !/^image\/(jpeg|png|webp)$/.test(file.type)) {
@@ -60,14 +69,17 @@ export function ImageSearchHelperModal({
     }
     setFileError("");
     setSelectedFile(file);
-    const extracted = extractSuggestedKeywordFromFileName(file.name);
+    const extracted = extractSuggestedKeywordFromFileName(file.name).slice(
+      0,
+      SEARCH_KEYWORD_MAX_LENGTH,
+    );
     if (extracted && !featureKeyword.trim()) {
       setFeatureKeyword(extracted);
     }
   };
 
   const handleSubmit = (kw: string) => {
-    const trimmed = kw.trim();
+    const trimmed = kw.trim().slice(0, SEARCH_KEYWORD_MAX_LENGTH);
     if (!trimmed) return;
     onSearchKeyword(trimmed);
     onClose();
@@ -145,10 +157,15 @@ export function ImageSearchHelperModal({
               <input
                 id={`${inputId}-kw`}
                 type="text"
+                maxLength={SEARCH_KEYWORD_MAX_LENGTH}
                 className={SF_INPUT}
                 placeholder="例如：加厚周转箱、不锈钢工作台、封箱胶带..."
                 value={featureKeyword}
-                onChange={(e) => setFeatureKeyword(e.target.value)}
+                onChange={(e) =>
+                  setFeatureKeyword(
+                    e.target.value.slice(0, SEARCH_KEYWORD_MAX_LENGTH),
+                  )
+                }
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();

@@ -50,6 +50,28 @@ export function toggleFavoriteId(
   return { ids: next, added: !exists };
 }
 
+export function removeFavoriteId(
+  listingId: string,
+  userId?: string | null,
+): string[] {
+  return removeFavoriteIds([listingId], userId);
+}
+
+export function removeFavoriteIds(
+  idsToRemove: ReadonlyArray<string>,
+  userId?: string | null,
+): string[] {
+  const removeSet = new Set(
+    idsToRemove.map((id) => id.trim()).filter(Boolean),
+  );
+  const key = `${FAVORITES_STORAGE_NS}.${scopeSuffix(userId)}`;
+  const existing = readIdList(key);
+  if (removeSet.size === 0) return existing;
+  const next = existing.filter((id) => !removeSet.has(id));
+  writeIdList(key, next);
+  return next;
+}
+
 export function loadFootprintIds(userId?: string | null): string[] {
   return readIdList(`${FOOTPRINTS_STORAGE_NS}.${scopeSuffix(userId)}`);
 }

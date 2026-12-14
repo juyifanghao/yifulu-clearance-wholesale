@@ -252,7 +252,7 @@ describe("Storefront 1688-style Homepage Redesign", () => {
 
     // ② 左侧双列 8 行紧凑分类导航（无多余「全部分类」标题行、无个位数 SKU 统计、16 项、36px 行高、14px 字号）
     const categoryAside = screen.getByLabelText("全部分类导航");
-    expect(categoryAside.className).toContain("lg:h-[332px]");
+    expect(categoryAside.className).toContain("xl:h-[332px]");
     expect(within(categoryAside).queryByText("全部分类")).toBeNull();
     expect(within(categoryAside).queryByText(/^\d+款$/)).toBeNull();
     expect(within(categoryAside).queryByText("全部货源")).toBeNull();
@@ -275,10 +275,10 @@ describe("Storefront 1688-style Homepage Redesign", () => {
 
     // ④ 右侧买家工作台（332px 等高 + 唯一实心橙主按钮 + 底部 4 个 #F8FAFC 小胶囊）
     const workbench = screen.getByLabelText("买家快捷工作台");
-    expect(workbench.className).toContain("lg:h-[332px]");
+    expect(workbench.className).toContain("xl:h-[332px]");
     expect(within(workbench).getByText("收藏")).toBeTruthy();
     expect(within(workbench).getByText("足迹")).toBeTruthy();
-    expect(within(workbench).getByText("自提点")).toBeTruthy();
+    expect(within(workbench).getByText("自提")).toBeTruthy();
     expect(within(workbench).getByText("专票")).toBeTruthy();
     expect(within(workbench).getByRole("button", { name: "进入买家中心" })).toBeTruthy();
 

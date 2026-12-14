@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveWorkspaceRouteRedirect } from "../src/app/AppWorkspaceHelpers";
 import { ConsoleHost } from "../src/app/ConsoleHost";
 import { MerchantWorkspaceContent } from "../src/app/MerchantWorkspaceContent";
 import { resolveAccessContext } from "../src/domain/accessControl";
@@ -215,13 +216,25 @@ function createConsoleHostBaseProps(
 
 describe("Issue #559: Unauthorized Backoffice Workspace URL Hash Guard in ConsoleHost", () => {
   it("blocks pure merchant hitting #platform and #platform/settings and redirects to merchant", async () => {
-    for (const [initialEntry, section] of [
-      ["/platform", "dashboard"],
-      ["/platform/settings", "settings"],
+    for (const [initialEntry, routeHash, section] of [
+      ["/platform", "#platform", "dashboard"],
+      ["/platform/settings", "#platform/settings", "settings"],
     ] as const) {
       cleanup();
       platformWorkspaceSpy.mockReset();
       const onWorkspaceChange = vi.fn();
+
+      expect(
+        resolveWorkspaceRouteRedirect({
+          routeHash,
+          workspace: "platform",
+          healthChecking: false,
+          sessionChecking: false,
+          pcStorefrontEnabled: true,
+          liveUser: pureMerchantUser,
+          availableWorkspaces: ["merchant", "buyer"],
+        }),
+      ).toBe("/merchant");
 
       const { container } = render(
         <MemoryRouter initialEntries={[initialEntry]}>
@@ -238,18 +251,28 @@ describe("Issue #559: Unauthorized Backoffice Workspace URL Hash Guard in Consol
         </MemoryRouter>,
       );
 
-      await waitFor(() => {
-        expect(onWorkspaceChange).toHaveBeenCalledWith("merchant");
-      });
       expect(screen.queryByTestId("platform-workspace-shell")).toBeNull();
       expect(container.querySelector(".app-root")).toBeNull();
       expect(container.querySelector(".live-loading")).not.toBeNull();
       expect(platformWorkspaceSpy).not.toHaveBeenCalled();
+      expect(onWorkspaceChange).not.toHaveBeenCalled();
     }
   });
 
   it("blocks pure supplier hitting #platform and redirects to supplier", async () => {
     const onWorkspaceChange = vi.fn();
+
+    expect(
+      resolveWorkspaceRouteRedirect({
+        routeHash: "#platform/settings",
+        workspace: "platform",
+        healthChecking: false,
+        sessionChecking: false,
+        pcStorefrontEnabled: true,
+        liveUser: pureSupplierUser,
+        availableWorkspaces: ["supplier", "buyer"],
+      }),
+    ).toBe("/supplier");
 
     const { container } = render(
       <MemoryRouter initialEntries={["/platform/settings"]}>
@@ -266,22 +289,32 @@ describe("Issue #559: Unauthorized Backoffice Workspace URL Hash Guard in Consol
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(onWorkspaceChange).toHaveBeenCalledWith("supplier");
-    });
     expect(screen.queryByTestId("platform-workspace-shell")).toBeNull();
     expect(container.querySelector(".app-root")).toBeNull();
     expect(platformWorkspaceSpy).not.toHaveBeenCalled();
+    expect(onWorkspaceChange).not.toHaveBeenCalled();
   });
 
   it("blocks pure platform reviewer hitting #merchant and #supplier and redirects to platform", async () => {
-    for (const [workspace, initialEntry] of [
-      ["merchant", "/merchant/dashboard"],
-      ["supplier", "/supplier"],
+    for (const [workspace, initialEntry, routeHash] of [
+      ["merchant", "/merchant/dashboard", "#merchant/dashboard"],
+      ["supplier", "/supplier", "#supplier"],
     ] as const) {
       cleanup();
       supplierPortalSpy.mockReset();
       const onWorkspaceChange = vi.fn();
+
+      expect(
+        resolveWorkspaceRouteRedirect({
+          routeHash,
+          workspace,
+          healthChecking: false,
+          sessionChecking: false,
+          pcStorefrontEnabled: true,
+          liveUser: purePlatformReviewer,
+          availableWorkspaces: ["platform", "buyer"],
+        }),
+      ).toBe("/platform");
 
       const { container } = render(
         <MemoryRouter initialEntries={[initialEntry]}>
@@ -298,18 +331,28 @@ describe("Issue #559: Unauthorized Backoffice Workspace URL Hash Guard in Consol
         </MemoryRouter>,
       );
 
-      await waitFor(() => {
-        expect(onWorkspaceChange).toHaveBeenCalledWith("platform");
-      });
       expect(screen.queryByTestId("supplier-portal-shell")).toBeNull();
       expect(screen.queryByTestId("merchant-dashboard-stub")).toBeNull();
       expect(container.querySelector(".app-root")).toBeNull();
       expect(supplierPortalSpy).not.toHaveBeenCalled();
+      expect(onWorkspaceChange).not.toHaveBeenCalled();
     }
   });
 
   it("allows authorized pure platform reviewer hitting #platform/settings without redirect", async () => {
     const onWorkspaceChange = vi.fn();
+
+    expect(
+      resolveWorkspaceRouteRedirect({
+        routeHash: "#platform/settings",
+        workspace: "platform",
+        healthChecking: false,
+        sessionChecking: false,
+        pcStorefrontEnabled: true,
+        liveUser: purePlatformReviewer,
+        availableWorkspaces: ["platform", "buyer"],
+      }),
+    ).toBeNull();
 
     render(
       <MemoryRouter initialEntries={["/platform/settings"]}>

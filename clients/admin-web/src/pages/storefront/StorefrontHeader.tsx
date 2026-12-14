@@ -21,7 +21,7 @@ import {
   hasSupplierWorkspace,
 } from "../../domain/accessControl";
 import { resolveMerchantEntry } from "../../domain/merchantEntry";
-import type { LiveUser, Workspace } from "../../types";
+import type { CategoryOption, LiveUser, Workspace } from "../../types";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   SEARCH_KEYWORD_MAX_LENGTH,
@@ -37,10 +37,12 @@ import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
 import { ImageSearchHelperModal } from "./ImageSearchHelperModal";
 import { StorefrontCompactStickyBar } from "./StorefrontCompactStickyBar";
 import { SF_CONTAINER } from "./StorefrontPrimitives";
-import type {
-  BuyerCenterTab,
-  StorefrontPageView,
-  StorefrontScene,
+import {
+  isFactorySellerEnabled,
+  isSelfOperatedOnly,
+  type BuyerCenterTab,
+  type StorefrontPageView,
+  type StorefrontScene,
 } from "./storefrontTypes";
 
 export {
@@ -51,25 +53,40 @@ export {
 };
 
 function brandSubtitleFor(capabilities: StorefrontCapabilities): string {
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
+  const selfOpOnly = isSelfOperatedOnly(capabilities);
   if (capabilities.wholesaleEnabled && capabilities.clearanceEnabled) {
-    return "源头批发 · 企业清仓";
+    return factoryEnabled ? "源头批发 · 企业清仓" : "自营直采 · 企业清仓";
   }
-  if (capabilities.wholesaleEnabled) return "源头工厂批发市场";
+  if (capabilities.wholesaleEnabled) {
+    return selfOpOnly
+      ? "自营直采批发商城"
+      : factoryEnabled
+        ? "源头工厂批发市场"
+        : "优选批发商城";
+  }
   if (capabilities.clearanceEnabled) return "企业撤场清仓专场";
   return "B2B 批发商城";
 }
 
 function searchPlaceholderFor(capabilities: StorefrontCapabilities): string {
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
   if (capabilities.wholesaleEnabled && capabilities.clearanceEnabled) {
-    return "搜索源头批发好货、企业撤场设备、门店耗材...";
+    return factoryEnabled
+      ? "搜索源头批发好货、企业撤场设备、门店耗材..."
+      : "搜索自营批发货源、企业撤场设备、门店耗材...";
   }
   if (capabilities.wholesaleEnabled) {
-    return "搜索源头批发好货、门店耗材、办公与五金...";
+    return factoryEnabled
+      ? "搜索源头批发好货、门店耗材、办公与五金..."
+      : "搜索自营精选货源、门店耗材、办公与五金...";
   }
   if (capabilities.clearanceEnabled) {
-    return "搜索企业撤场设备、工厂尾货、仓储货架...";
+    return factoryEnabled
+      ? "搜索企业撤场设备、工厂尾货、仓储货架..."
+      : "搜索企业撤场设备、闲置资产、仓储货架...";
   }
-  return "搜索商品标题、类目、商家名称或 SKU 编码...";
+  return "搜索商品标题、商家名称或 SKU 编码...";
 }
 
 const COMPACT_HEADER_SCROLL_THRESHOLD = 140;
@@ -80,6 +97,8 @@ export function StorefrontHeader({
   user,
   userId,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
+  visibleCategories = [],
+  categoriesLoaded = false,
   pageView,
   heroSeamless,
   scene,
@@ -109,6 +128,8 @@ export function StorefrontHeader({
   user: LiveUser | null;
   userId?: string | null;
   capabilities?: StorefrontCapabilities;
+  visibleCategories?: CategoryOption[];
+  categoriesLoaded?: boolean;
   pageView: StorefrontPageView;
   heroSeamless?: boolean;
   scene: StorefrontScene;
@@ -224,13 +245,48 @@ export function StorefrontHeader({
     onHotKeyword(kw);
   };
 
-  const sceneTabs: Array<[StorefrontScene, string]> = [["ALL", "全部货源"]];
-  if (capabilities.wholesaleEnabled) {
-    sceneTabs.push(["WHOLESALE", "源头批发"]);
-  }
-  if (capabilities.clearanceEnabled) {
-    sceneTabs.push(["CLEARANCE", "清仓捡漏"]);
-  }
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
+  const selfOpOnly = isSelfOperatedOnly(capabilities);
+  const dualSceneEnabled =
+    capabilities.wholesaleEnabled && capabilities.clearanceEnabled;
+  const packagingEnabled =
+    !categoriesLoaded ||
+    visibleCategories.some(
+      (cat) => cat.code === "PACKAGING" && cat.enabled !== false,
+    );
+  const equipmentEnabled =
+    !categoriesLoaded ||
+    visibleCategories.some(
+      (cat) => cat.code === "EQUIPMENT" && cat.enabled !== false,
+    );
+
+  const wholesaleMenuTitle = factoryEnabled
+    ? "源头厂货"
+    : selfOpOnly
+      ? "自营直采"
+      : "精选货源";
+  const wholesaleAllItemLabel = factoryEnabled
+    ? "全部源头批发"
+    : selfOpOnly
+      ? "全部自营货源"
+      : "全部批发货源";
+
+  const sceneTabs: Array<[StorefrontScene, string]> = dualSceneEnabled
+    ? [
+        ["ALL", "全部货源"],
+        ["WHOLESALE", factoryEnabled ? "源头批发" : "精选批发"],
+        ["CLEARANCE", "清仓捡漏"],
+      ]
+    : [
+        [
+          "ALL",
+          capabilities.wholesaleEnabled
+            ? selfOpOnly
+              ? "自营货源"
+              : "全部货源"
+            : "清仓货源",
+        ],
+      ];
 
   const searchPlaceholder = searchPlaceholderFor(capabilities);
 
@@ -304,7 +360,7 @@ export function StorefrontHeader({
                       className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
                       onClick={() => toggleDropdown("wholesale")}
                     >
-                      <span>源头厂货</span>
+                      <span>{wholesaleMenuTitle}</span>
                       <ChevronDown
                         size={14}
                         className={`transition-transform duration-150 ${
@@ -316,7 +372,7 @@ export function StorefrontHeader({
                     {openDropdown === "wholesale" && (
                       <div
                         role="menu"
-                        aria-label="源头厂货菜单"
+                        aria-label={`${wholesaleMenuTitle}菜单`}
                         className="absolute top-[calc(100%+6px)] left-0 z-50 w-40 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
                       >
                         <button
@@ -329,31 +385,35 @@ export function StorefrontHeader({
                             onSceneChange("WHOLESALE");
                           }}
                         >
-                          全部源头批发
+                          {wholesaleAllItemLabel}
                         </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onSceneChange("WHOLESALE");
-                            onSellerFilterChange?.("FACTORY");
-                          }}
-                        >
-                          源头工厂直供
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onSelectCategory?.("PACKAGING");
-                          }}
-                        >
-                          爆款包装耗材
-                        </button>
+                        {factoryEnabled && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onSceneChange("WHOLESALE");
+                              onSellerFilterChange?.("FACTORY");
+                            }}
+                          >
+                            源头工厂直供
+                          </button>
+                        )}
+                        {packagingEnabled && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onSelectCategory?.("PACKAGING");
+                            }}
+                          >
+                            爆款包装耗材
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -394,18 +454,20 @@ export function StorefrontHeader({
                         >
                           全部企业清仓
                         </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
-                          onClick={() => {
-                            setOpenDropdown(null);
-                            onSceneChange("CLEARANCE");
-                            onSelectCategory?.("EQUIPMENT");
-                          }}
-                        >
-                          商用撤场设备
-                        </button>
+                        {equipmentEnabled && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onSceneChange("CLEARANCE");
+                              onSelectCategory?.("EQUIPMENT");
+                            }}
+                          >
+                            商用撤场设备
+                          </button>
+                        )}
                         <button
                           type="button"
                           role="menuitem"
@@ -472,7 +534,9 @@ export function StorefrontHeader({
                             <Store size={14} aria-hidden="true" />
                             {ownerRejectedMerchant
                               ? "重新提交开店申请"
-                              : "工厂/批发商免费入驻"}
+                              : factoryEnabled
+                                ? "工厂/批发商免费入驻"
+                                : "批发商免费入驻"}
                           </button>
                         )}
                         {hasSupplierCenter && (
