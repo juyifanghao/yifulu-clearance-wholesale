@@ -548,7 +548,18 @@ export interface BuyerQuote {
     version?: number;
     title?: string;
     expiresAt?: string;
+    listingState?: string | null;
+    available?: number | null;
   } | null;
+}
+
+export interface BuyerAppointmentLotSnapshot {
+  id?: string;
+  version?: number | null;
+  title?: string | null;
+  expiresAt?: string | null;
+  listingState?: string | null;
+  available?: number | null;
 }
 
 export interface BuyerAppointment {
@@ -561,6 +572,12 @@ export interface BuyerAppointment {
   message?: string;
   state: "REQUESTED" | "ACCEPTED" | "DECLINED" | (string & {});
   reply?: string;
+  _lotTitle?: string | null;
+  _effectiveState?: string | null;
+  _expired?: boolean | null;
+  _invalidReason?: string | null;
+  _actionable?: boolean | null;
+  _lot?: BuyerAppointmentLotSnapshot | null;
 }
 
 export type BuyerAfterSalesTimelineItem = Omit<

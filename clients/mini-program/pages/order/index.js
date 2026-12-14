@@ -555,11 +555,18 @@ Page({
     });
   },
   code(e) {
-    this.setData({ pickup: "" });
     return run(this, async () => {
       const id = e.currentTarget.dataset.id;
       const parcel = orderModel.findOrderShipment(this.data.shipments, id);
-      if (!parcel || !parcel.pickupQty || parcel.pickupExpired) return;
+      if (
+        !parcel ||
+        !parcel.pickupQty ||
+        parcel.pickupExpired ||
+        Boolean(this.data.order && this.data.order.hasAfterSalesHold)
+      ) {
+        return;
+      }
+      this.setData({ pickup: "" });
       const value = await api.request("/api/pickup-code/" + id);
       this.setData({ pickup: value.code, pickupParcel: parcel.shortNo });
     });

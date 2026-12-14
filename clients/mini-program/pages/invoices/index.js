@@ -401,20 +401,36 @@ Page({
   },
   deleteProfile(e) {
     const profileId = e.currentTarget.dataset.id;
+    if (!profileId) return Promise.resolve();
     return run(this, async () => {
-      const confirm = await new Promise((resolve) =>
-        wx.showModal({
-          title: "删除发票抬头？",
-          content: "删除后不影响已开具或已提交的订单发票记录。",
-          success: resolve,
-        }),
-      );
-      if (!confirm.confirm) return;
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "删除发票抬头？",
+            content: "删除后不影响已开具或已提交的订单发票记录。",
+            success: resolve,
+          }),
+        );
+        if (!confirm.confirm) return;
+      }
       await api.command(
         "invoice.profileDelete",
         { profileId },
         "invp.del." + profileId,
       );
+      /** @type {Record<string, unknown>} */
+      const resetPatch = {};
+      if (this.data.editingId === profileId) {
+        resetPatch.formOpen = false;
+        resetPatch.editingId = "";
+        resetPatch.form = emptyInvoiceForm();
+      }
+      if (this.data.selectedProfileId === profileId) {
+        resetPatch.selectedProfileId = "__INLINE__";
+      }
+      if (Object.keys(resetPatch).length > 0) {
+        this.setData(resetPatch);
+      }
       if (typeof wx.showToast === "function") {
         wx.showToast({ title: "抬头已删除", icon: "none" });
       }
