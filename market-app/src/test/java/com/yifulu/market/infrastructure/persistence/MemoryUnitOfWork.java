@@ -22,6 +22,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
@@ -917,6 +918,16 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         if (m == null || !m.state().equals("ACTIVE")) {
                             return null;
                         }
+                        boolean merchantKeywordMatched = false;
+                        if (kw != null) {
+                            String shopName = find(Storefront.class, listing.merchantId())
+                                    .map(Storefront::shopName)
+                                    .filter(Objects::nonNull)
+                                    .orElse("");
+                            String legalName = m.legalName() == null ? "" : m.legalName();
+                            merchantKeywordMatched = shopName.toLowerCase(Locale.ROOT).contains(kw)
+                                    || legalName.toLowerCase(Locale.ROOT).contains(kw);
+                        }
                         if (listing.scene().equals("CLEARANCE")) {
                             if (catalogQuery.spuId() != null
                                     || catalogQuery.sampleOnly()
@@ -936,7 +947,9 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             if (catalogQuery.singleUnitOnly() && !"PIECE".equals(lot.saleMode())) {
                                 return null;
                             }
-                            if (kw != null && !lot.title().toLowerCase(Locale.ROOT).contains(kw)) {
+                            if (kw != null
+                                    && !lot.title().toLowerCase(Locale.ROOT).contains(kw)
+                                    && !merchantKeywordMatched) {
                                 return null;
                             }
                             if (catalogQuery.inStockOnly()) {
@@ -971,7 +984,8 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         }
                         if (kw != null
                                 && !off.title().toLowerCase(Locale.ROOT).contains(kw)
-                                && !off.skuCode().toLowerCase(Locale.ROOT).contains(kw)) {
+                                && !off.skuCode().toLowerCase(Locale.ROOT).contains(kw)
+                                && !merchantKeywordMatched) {
                             return null;
                         }
                         if (catalogQuery.inStockOnly()) {

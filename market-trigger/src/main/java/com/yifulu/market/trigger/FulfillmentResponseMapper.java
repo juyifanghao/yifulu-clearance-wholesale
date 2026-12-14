@@ -42,6 +42,14 @@ final class FulfillmentResponseMapper {
     static WechatShippingSyncResponseDTO from(WechatShippingSync value) {
         if (value == null)
             return null;
+        String projectedError;
+        if (value.uploadInProgress()) {
+            projectedError = "WECHAT_SHIPPING_IN_PROGRESS";
+        } else if (value.waitingForFinalReport()) {
+            projectedError = "WECHAT_SHIPPING_WAITING_FOR_FINAL";
+        } else {
+            projectedError = value.lastError();
+        }
         return new WechatShippingSyncResponseDTO(
                 value.id(),
                 value.version(),
@@ -56,7 +64,7 @@ final class FulfillmentResponseMapper {
                 value.trackingNo(),
                 value.state(),
                 value.attempts(),
-                value.waitingForFinalReport() ? "WECHAT_SHIPPING_WAITING_FOR_FINAL" : value.lastError(),
+                projectedError,
                 value.providerTraceId(),
                 value.nextAttemptAt(),
                 value.syncedAt(),

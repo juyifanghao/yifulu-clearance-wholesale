@@ -27,6 +27,7 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.wholesale.model.valobj.SamplePolicy;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -36,10 +37,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 公共目录单品/详情读模型组装、同款兄弟 SKU 聚合及批内快照只读缓存。 */
 public final class CatalogDetailHydrator {
@@ -47,6 +51,13 @@ public final class CatalogDetailHydrator {
     private static final String AVAILABILITY_AVAILABLE = "AVAILABLE";
     private static final String AVAILABILITY_RESERVED = "RESERVED";
     private static final String AVAILABILITY_SOLD_OUT = "SOLD_OUT";
+    private static final Pattern EXPLICIT_HAO_NUMBER = Pattern.compile(
+            "(?:(?<!\\d)(\\d{1,3})|([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]))号");
+    private static final Pattern DI_ORDINAL_NUMBER = Pattern.compile(
+            "第(?:(?<!\\d)(\\d{1,3})(?!\\d)|([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]))");
+    private static final Pattern ARABIC_NUMBER = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)");
+    private static final Pattern CHINESE_UNIT_OR_PREFIX_NUMBER = Pattern.compile(
+            "(?:^([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])|([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])(?=[期区仓店点馆楼门栋座]))");
 
     private record BaseCatalogFields(
             String id,
@@ -408,7 +419,105 @@ public final class CatalogDetailHydrator {
             }
             cursor = page.size() == 500 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
+        if (points.size() > 1) {
+            Collator collator = Collator.getInstance(Locale.CHINA);
+            points.sort(Comparator
+                    .comparingInt(
+                            (CatalogQueryService.PickupPointView point) -> extractPickupPointOrdinal(point.name()))
+                    .thenComparing(point -> point.name() == null ? "" : point.name(), collator)
+                    .thenComparing(point -> point.name() == null ? "" : point.name())
+                    .thenComparing(point -> point.id() == null ? "" : point.id()));
+        }
         return points;
+    }
+
+    static int extractPickupPointOrdinal(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            return Integer.MAX_VALUE;
+        }
+        String name = rawName.strip();
+        int explicit = matchOrdinal(EXPLICIT_HAO_NUMBER.matcher(name));
+        if (explicit > 0) {
+            return explicit;
+        }
+        int di = matchOrdinal(DI_ORDINAL_NUMBER.matcher(name));
+        if (di > 0) {
+            return di;
+        }
+        Matcher arabic = ARABIC_NUMBER.matcher(name);
+        while (arabic.find()) {
+            int parsed = parseArabicOrdinal(arabic.group(1));
+            if (parsed > 0) {
+                return parsed;
+            }
+        }
+        Matcher chinese = CHINESE_UNIT_OR_PREFIX_NUMBER.matcher(name);
+        while (chinese.find()) {
+            String token = chinese.group(1) != null ? chinese.group(1) : chinese.group(2);
+            int parsed = parseChineseOrdinal(token);
+            if (parsed > 0) {
+                return parsed;
+            }
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static int matchOrdinal(Matcher matcher) {
+        while (matcher.find()) {
+            int parsed = matcher.group(1) != null
+                    ? parseArabicOrdinal(matcher.group(1))
+                    : parseChineseOrdinal(matcher.group(2));
+            if (parsed > 0) {
+                return parsed;
+            }
+        }
+        return -1;
+    }
+
+    private static int parseArabicOrdinal(String token) {
+        int parsed = Integer.parseInt(token);
+        return (parsed >= 1 && parsed <= 999) ? parsed : -1;
+    }
+
+    private static int parseChineseOrdinal(String token) {
+        if (token == null || token.isEmpty()) {
+            return -1;
+        }
+        int tenIdx = token.indexOf('十');
+        if (tenIdx < 0) {
+            return token.length() == 1 ? chineseDigit(token.charAt(0)) : -1;
+        }
+        int tens = tenIdx == 0 ? 1 : (tenIdx == 1 ? chineseDigit(token.charAt(0)) : -1);
+        if (tens <= 0) {
+            return -1;
+        }
+        int ones;
+        if (tenIdx == token.length() - 1) {
+            ones = 0;
+        } else if (tenIdx == token.length() - 2) {
+            ones = chineseDigit(token.charAt(tenIdx + 1));
+            if (ones <= 0) {
+                return -1;
+            }
+        } else {
+            return -1;
+        }
+        return tens * 10 + ones;
+    }
+
+    private static int chineseDigit(char ch) {
+        return switch (ch) {
+            case '一' -> 1;
+            case '二' -> 2;
+            case '三' -> 3;
+            case '四' -> 4;
+            case '五' -> 5;
+            case '六' -> 6;
+            case '七' -> 7;
+            case '八' -> 8;
+            case '九' -> 9;
+            default -> -1;
+        };
     }
 
     public static boolean dropshipSupplierActive(

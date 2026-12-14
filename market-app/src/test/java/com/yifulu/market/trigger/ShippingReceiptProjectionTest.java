@@ -19,7 +19,11 @@ class ShippingReceiptProjectionTest {
         assertEquals("WECHAT_SHIPPING_WAITING_FOR_FINAL", CommandResponseMapper.from(finalReport).lastError());
         var active = finalReport.beginUpload(true, true, now.plusSeconds(301));
         assertFalse(active.waitingForFinalReport());
-        assertEquals(active.lastError(), CommandResponseMapper.from(active).lastError());
+        assertTrue(active.uploadInProgress());
+        assertEquals("WECHAT_SHIPPING_IN_PROGRESS", CommandResponseMapper.from(active).lastError());
+        var repair = active.requireRepairAfterUpload();
+        assertTrue(repair.uploadInProgress());
+        assertEquals("WECHAT_SHIPPING_IN_PROGRESS", CommandResponseMapper.from(repair).lastError());
         assertEquals("", CommandResponseMapper.from(active.markSynced("trace", now.plusSeconds(302))).lastError());
     }
 }

@@ -18,12 +18,14 @@ import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogSort;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -176,33 +178,36 @@ public class CatalogQueryService {
 
     public List<Category> categories(String scene) {
         CommandValidation validation = runtime.validation();
-        if (scene != null && !scene.isBlank()) {
-            validation.requireSceneEnabled(scene);
+        String normalizedScene = blank(scene);
+        if (normalizedScene != null) {
+            validation.requireSceneEnabled(normalizedScene);
         }
-        return runtime.readOnly(tx -> {
-            var categories = new LinkedHashMap<String, Category>();
-            var defaults = new ArrayList<>(runtime.settings().categories());
-            Collections.sort(defaults);
-            for (int index = 0; index < defaults.size(); index++) {
-                categories.put(defaults.get(index), Category.builtin(defaults.get(index), index));
+        return runtime.readOnly(tx -> activePublicCategories(tx, normalizedScene));
+    }
+
+    private List<Category> activePublicCategories(ReadRepository tx, String normalizedScene) {
+        var categories = new LinkedHashMap<String, Category>();
+        var defaults = new ArrayList<>(runtime.settings().categories());
+        Collections.sort(defaults);
+        for (int index = 0; index < defaults.size(); index++) {
+            categories.put(defaults.get(index), Category.builtin(defaults.get(index), index));
+        }
+        String cursor = null;
+        do {
+            var page = tx.query(Category.class, new Repository.Query(null, null, null, cursor, CATALOG_PAGE_LIMIT));
+            for (var category : page) {
+                categories.put(category.code(), category);
             }
-            String cursor = null;
-            do {
-                var page = tx.query(Category.class, new Repository.Query(null, null, null, cursor, CATALOG_PAGE_LIMIT));
-                for (var category : page) {
-                    categories.put(category.code(), category);
-                }
-                cursor = page.size() == CATALOG_PAGE_LIMIT ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
-            return categories.values().stream()
-                    .filter(category -> scene == null || scene.isBlank()
-                            ? (runtime.validation().categoryAllowed(tx, category.code(), null)
-                                    && runtime.settings().enabledScenes().stream()
-                                            .anyMatch(enabledScene -> category.supportsScene(enabledScene.name())))
-                            : runtime.validation().categoryAllowed(tx, category.code(), scene))
-                    .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
-                    .toList();
-        });
+            cursor = page.size() == CATALOG_PAGE_LIMIT ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return categories.values().stream()
+                .filter(category -> normalizedScene == null
+                        ? (runtime.validation().categoryAllowed(tx, category.code(), null)
+                                && runtime.settings().enabledScenes().stream()
+                                        .anyMatch(enabledScene -> category.supportsScene(enabledScene.name())))
+                        : runtime.validation().categoryAllowed(tx, category.code(), normalizedScene))
+                .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
+                .toList();
     }
 
     public ShopView shop(String merchantId) {
@@ -214,6 +219,15 @@ public class CatalogQueryService {
             var storefront = tx.find(Storefront.class, merchant.id());
             var pickupPoints = detailHydrator.enabledPickupPoints(tx, merchant.id());
             var readiness = evaluateReadiness(merchant);
+            Set<String> merchantCategories = merchant.categories();
+            var visibleCategories = new LinkedHashSet<String>();
+            if (!merchantCategories.isEmpty()) {
+                for (var category : activePublicCategories(tx, null)) {
+                    if (merchantCategories.contains(category.code())) {
+                        visibleCategories.add(category.code());
+                    }
+                }
+            }
             return new ShopView(
                     merchant.id(),
                     merchant.sellerType().name(),
@@ -223,7 +237,7 @@ public class CatalogQueryService {
                     storefront.map(Storefront::intro).orElse(""),
                     storefront.map(Storefront::servicePhone).orElse(""),
                     storefront.map(Storefront::pickupAddress).orElse(""),
-                    merchant.categories(),
+                    Collections.unmodifiableSet(visibleCategories),
                     pickupPoints,
                     merchant.taxPolicy(),
                     readiness.state().name(),

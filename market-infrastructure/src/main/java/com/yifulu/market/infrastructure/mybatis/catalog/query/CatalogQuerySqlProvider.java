@@ -12,12 +12,16 @@ public final class CatalogQuerySqlProvider {
     private CatalogQuerySqlProvider() {
     }
 
-    /** 公开清仓目录关系表按 ID 升序直查（clearance_lot + merchant [+ inventory_item]）。 */
+    /** 公开清仓目录关系表按 ID 升序直查（clearance_lot + merchant [+ inventory_item] [+ storefront]）。 */
     public static String searchClearanceCatalogIds(Map<String, Object> params) {
         boolean inStockOnly = Boolean.TRUE.equals(params.get("inStockOnly"));
+        boolean hasKeyword = params.get("keywordLike") != null;
         var sql = new StringBuilder();
         sql.append("SELECT cl.id FROM clearance_lot cl")
                 .append(" INNER JOIN merchant m ON m.id = cl.merchant_id");
+        if (hasKeyword) {
+            sql.append(" LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id");
+        }
         if (inStockOnly) {
             sql.append(" INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = cl.stock_id");
         }
@@ -33,12 +37,16 @@ public final class CatalogQuerySqlProvider {
         return sql.toString();
     }
 
-    /** 公开批发目录关系表按 ID 升序直查（wholesale_offer + merchant [+ inventory_item]）。 */
+    /** 公开批发目录关系表按 ID 升序直查（wholesale_offer + merchant [+ inventory_item] [+ storefront]）。 */
     public static String searchWholesaleCatalogIds(Map<String, Object> params) {
         boolean inStockOnly = Boolean.TRUE.equals(params.get("inStockOnly"));
+        boolean hasKeyword = params.get("keywordLike") != null;
         var sql = new StringBuilder();
         sql.append("SELECT wo.id FROM wholesale_offer wo")
                 .append(" INNER JOIN merchant m ON m.id = wo.merchant_id");
+        if (hasKeyword) {
+            sql.append(" LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id");
+        }
         if (inStockOnly) {
             sql.append(" INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = wo.stock_id");
         }
@@ -55,15 +63,19 @@ public final class CatalogQuerySqlProvider {
         return sql.toString();
     }
 
-    /** 公开清仓目录按价格复合游标直查（clearance_lot + merchant [+ inventory_item]）。 */
+    /** 公开清仓目录按价格复合游标直查（clearance_lot + merchant [+ inventory_item] [+ storefront]）。 */
     public static String searchClearanceCatalogByPrice(Map<String, Object> params) {
         boolean inStockOnly = Boolean.TRUE.equals(params.get("inStockOnly"));
         boolean ascending = Boolean.TRUE.equals(params.get("ascending"));
         boolean hasCursor = Boolean.TRUE.equals(params.get("hasCursor"));
+        boolean hasKeyword = params.get("keywordLike") != null;
         var sql = new StringBuilder();
         sql.append("SELECT cl.id AS id, cl.unit_or_lot_price_cents AS sort_price_cents")
                 .append(" FROM clearance_lot cl")
                 .append(" INNER JOIN merchant m ON m.id = cl.merchant_id");
+        if (hasKeyword) {
+            sql.append(" LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id");
+        }
         if (inStockOnly) {
             sql.append(" INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = cl.stock_id");
         }
@@ -81,15 +93,19 @@ public final class CatalogQuerySqlProvider {
         return sql.toString();
     }
 
-    /** 公开批发目录按起批单价复合游标直查（wholesale_offer + merchant [+ inventory_item]）。 */
+    /** 公开批发目录按起批单价复合游标直查（wholesale_offer + merchant [+ inventory_item] [+ storefront]）。 */
     public static String searchWholesaleCatalogByPrice(Map<String, Object> params) {
         boolean inStockOnly = Boolean.TRUE.equals(params.get("inStockOnly"));
         boolean ascending = Boolean.TRUE.equals(params.get("ascending"));
         boolean hasCursor = Boolean.TRUE.equals(params.get("hasCursor"));
+        boolean hasKeyword = params.get("keywordLike") != null;
         var sql = new StringBuilder();
         sql.append("SELECT wo.id AS id, wo.min_price_cents AS sort_price_cents")
                 .append(" FROM wholesale_offer wo")
                 .append(" INNER JOIN merchant m ON m.id = wo.merchant_id");
+        if (hasKeyword) {
+            sql.append(" LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id");
+        }
         if (inStockOnly) {
             sql.append(" INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = wo.stock_id");
         }
@@ -122,7 +138,9 @@ public final class CatalogQuerySqlProvider {
             sql.append(" AND cl.sale_mode = 'PIECE'");
         }
         if (params.get("keywordLike") != null) {
-            sql.append(" AND cl.title LIKE #{keywordLike} ESCAPE '!'");
+            sql.append(" AND (cl.title LIKE #{keywordLike} ESCAPE '!'")
+                    .append(" OR sf.shop_name LIKE #{keywordLike} ESCAPE '!'")
+                    .append(" OR m.legal_name LIKE #{keywordLike} ESCAPE '!')");
         }
     }
 
@@ -147,7 +165,9 @@ public final class CatalogQuerySqlProvider {
         }
         if (params.get("keywordLike") != null) {
             sql.append(" AND (wo.title LIKE #{keywordLike} ESCAPE '!'")
-                    .append(" OR wo.sku_code LIKE #{keywordLike} ESCAPE '!')");
+                    .append(" OR wo.sku_code LIKE #{keywordLike} ESCAPE '!'")
+                    .append(" OR sf.shop_name LIKE #{keywordLike} ESCAPE '!'")
+                    .append(" OR m.legal_name LIKE #{keywordLike} ESCAPE '!')");
         }
     }
 
