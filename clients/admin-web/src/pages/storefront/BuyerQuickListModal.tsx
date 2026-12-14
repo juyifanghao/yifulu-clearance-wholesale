@@ -14,6 +14,8 @@ export function BuyerQuickListModal({
   open,
   mode,
   items,
+  staleCount = 0,
+  onClearStale,
   onClose,
   onSelectProduct,
   onRemoveFavorite,
@@ -22,6 +24,8 @@ export function BuyerQuickListModal({
   open: boolean;
   mode: BuyerQuickListMode;
   items: CatalogItem[];
+  staleCount?: number;
+  onClearStale?: () => void;
   onClose: () => void;
   onSelectProduct: (item: CatalogItem) => void;
   onRemoveFavorite: (listingId: string) => void;
@@ -41,6 +45,25 @@ export function BuyerQuickListModal({
       maxWidthClass="max-w-xl"
     >
       <div className="space-y-3">
+        {isFav && staleCount > 0 && (
+          <div
+            data-testid="stale-favorites-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-caption text-amber-900"
+          >
+            <span>有 {staleCount} 件收藏商品已下架或失效</span>
+            {onClearStale && (
+              <button
+                type="button"
+                className={`${SF_BTN_GHOST_SM} text-status-danger hover:bg-status-danger-soft`}
+                onClick={onClearStale}
+              >
+                <Trash2 size={12} />
+                一键清理失效收藏
+              </button>
+            )}
+          </div>
+        )}
+
         {!isFav && items.length > 0 && (
           <div className="flex items-center justify-between text-caption text-ink-muted">
             <span>仅保存在当前浏览器本地，点击货源可快速回到详情页</span>

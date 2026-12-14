@@ -29,6 +29,7 @@ export function CatalogGrid({
   user,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   categories,
+  categoriesLoaded = false,
   allItems,
   filteredItems,
   loading,
@@ -47,6 +48,7 @@ export function CatalogGrid({
   buyerStatsError = "",
   onRetryBuyerStats,
   favoriteIds,
+  favoriteCount,
   footprintCount,
   onSceneChange,
   onSelectCategory,
@@ -74,6 +76,7 @@ export function CatalogGrid({
   user: LiveUser | null;
   capabilities?: StorefrontCapabilities;
   categories: CategoryOption[];
+  categoriesLoaded?: boolean;
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
   loading: boolean;
@@ -92,6 +95,7 @@ export function CatalogGrid({
   buyerStatsError?: string;
   onRetryBuyerStats?: () => void;
   favoriteIds: Set<string>;
+  favoriteCount?: number;
   footprintCount: number;
   onSceneChange: (scene: StorefrontScene) => void;
   onSelectCategory: (code: string) => void;
@@ -125,6 +129,7 @@ export function CatalogGrid({
       buildCatalogSummary({
         allItems,
         categories,
+        categoriesLoaded,
         capabilities,
         scene,
         selectedCategory,
@@ -141,6 +146,7 @@ export function CatalogGrid({
       appliedKeyword,
       capabilities,
       categories,
+      categoriesLoaded,
       inspectionOnly,
       mixedBatchOnly,
       pickupOnly,
@@ -167,6 +173,8 @@ export function CatalogGrid({
           <CatalogHeroSection
             user={user}
             capabilities={capabilities}
+            visibleCategories={summary.visibleCategories}
+            categoriesLoaded={categoriesLoaded}
             selectedCategory={selectedCategory}
             heroSceneCards={summary.heroSceneCards}
             hotWholesaleItems={summary.hotWholesaleItems}
@@ -175,7 +183,7 @@ export function CatalogGrid({
             buyerStats={buyerStats}
             buyerStatsError={buyerStatsError}
             onRetryBuyerStats={onRetryBuyerStats}
-            favoriteCount={favoriteIds.size}
+            favoriteCount={favoriteCount ?? favoriteIds.size}
             footprintCount={footprintCount}
             onSelectCategory={onSelectCategory}
             onSceneChange={onSceneChange}

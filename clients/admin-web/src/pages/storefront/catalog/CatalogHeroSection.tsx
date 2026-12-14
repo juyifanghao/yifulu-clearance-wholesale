@@ -10,6 +10,7 @@ import {
   HardHat,
   Laptop,
   Layers,
+  LayoutGrid,
   MapPin,
   Monitor,
   Package,
@@ -27,26 +28,28 @@ import {
   Wrench,
 } from "lucide-react";
 import { resolveMerchantEntry } from "../../../domain/merchantEntry";
-import type { LiveUser } from "../../../types";
+import type { CategoryOption, LiveUser } from "../../../types";
 import {
   PriceDisplay,
   ProductPhoto,
   SF_CONTAINER,
 } from "../StorefrontPrimitives";
 import { catalogImageIds, itemUnitLabel, moqUnitPriceCentsOf } from "../storefrontFormat";
-import type {
-  BuyerCenterTab,
-  BuyerInquirySubTab,
-  BuyerLiveStats,
-  BuyerOrderBucket,
-  CatalogItem,
-  StorefrontCapabilities,
-  StorefrontScene,
+import {
+  isFactorySellerEnabled,
+  isSelfOperatedOnly,
+  type BuyerCenterTab,
+  type BuyerInquirySubTab,
+  type BuyerLiveStats,
+  type BuyerOrderBucket,
+  type CatalogItem,
+  type StorefrontCapabilities,
+  type StorefrontScene,
 } from "../storefrontTypes";
 import {
-  HERO_CATEGORY_SHORTCUTS,
   resolveClearanceTrustTag,
   resolveConsumableTag,
+  resolveHeroCategoryShortcuts,
   resolveHotWholesaleTag,
   type HeroCategoryShortcut,
   type HeroSceneCardData,
@@ -91,6 +94,8 @@ function renderHeroCategoryIcon(iconKey: HeroCategoryShortcut["iconKey"]) {
       return <Warehouse {...props} />;
     case "SECURITY":
       return <Camera {...props} />;
+    case "CUSTOM":
+      return <LayoutGrid {...props} />;
     case "DIGITAL_OFFICE":
       return <Laptop {...props} />;
   }
@@ -99,6 +104,8 @@ function renderHeroCategoryIcon(iconKey: HeroCategoryShortcut["iconKey"]) {
 export function CatalogHeroSection({
   user,
   capabilities,
+  visibleCategories = [],
+  categoriesLoaded = false,
   selectedCategory,
   heroSceneCards,
   hotWholesaleItems,
@@ -122,6 +129,8 @@ export function CatalogHeroSection({
 }: {
   user: LiveUser | null;
   capabilities: StorefrontCapabilities;
+  visibleCategories?: CategoryOption[];
+  categoriesLoaded?: boolean;
   selectedCategory: string;
   heroSceneCards: HeroSceneCardData[];
   hotWholesaleItems: CatalogItem[];
@@ -149,12 +158,40 @@ export function CatalogHeroSection({
   onOpenFootprints: () => void;
 }) {
   const { hasMerchantCenter, ownerRejectedMerchant } = resolveMerchantEntry(user);
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
+  const selfOpOnly = isSelfOperatedOnly(capabilities);
+  const enabledCategoryCodes = new Set(
+    visibleCategories
+      .filter((cat) => cat.enabled !== false)
+      .map((cat) => cat.code),
+  );
+  const packagingEnabled =
+    !categoriesLoaded || enabledCategoryCodes.has("PACKAGING");
+  const equipmentEnabled =
+    !categoriesLoaded || enabledCategoryCodes.has("EQUIPMENT");
+  const heroCategoryShortcuts = resolveHeroCategoryShortcuts(
+    visibleCategories,
+    categoriesLoaded,
+  );
+  const hasPartialStatsError = Boolean(
+    buyerStats.ordersError ||
+      buyerStats.inquiriesError ||
+      buyerStats.invoicesError,
+  );
+  const displayStatsError =
+    buyerStatsError || (hasPartialStatsError ? "部分采购统计读取失败" : "");
 
   const bannerTitle =
     capabilities.wholesaleEnabled && capabilities.clearanceEnabled
-      ? "源头厂货 & 企业撤场清仓"
+      ? factoryEnabled
+        ? "源头厂货 & 企业撤场清仓"
+        : "自营直采 & 企业撤场清仓"
       : capabilities.wholesaleEnabled
-        ? "源头厂货 & 自营直采"
+        ? factoryEnabled
+          ? "源头厂货 & 自营直采"
+          : selfOpOnly
+            ? "自营严选 & 阶梯直采"
+            : "优选批发 & 阶梯直采"
         : "企业撤场清仓 & 尾货特卖";
 
   const handleSceneCardClick = (card: HeroSceneCardData) => {
@@ -164,7 +201,8 @@ export function CatalogHeroSection({
       return;
     }
     if (card.id === "equipment") {
-      onSelectCategory("EQUIPMENT");
+      if (equipmentEnabled) onSelectCategory("EQUIPMENT");
+      else if (capabilities.clearanceEnabled) onSceneChange("CLEARANCE");
       onScrollToCatalog();
       return;
     }
@@ -174,7 +212,8 @@ export function CatalogHeroSection({
       return;
     }
     if (card.id === "consumable") {
-      onSelectCategory("PACKAGING");
+      if (packagingEnabled) onSelectCategory("PACKAGING");
+      else if (capabilities.wholesaleEnabled) onSceneChange("WHOLESALE");
       onScrollToCatalog();
       return;
     }
@@ -250,18 +289,18 @@ export function CatalogHeroSection({
         </div>
       </div>
 
-      {/* 下层：5 列严格等高黄金首屏行（高度锁定 332px：左分类 8 行 + 中间 3 列榜单 + 右采购工作台） */}
+      {/* 下层：xl(1280px+) 5 列严格等高黄金首屏行；lg(1024-1279px) 宽裕 3 列自适应防挤压重叠 */}
       <div
         data-testid="hero-bento-row"
-        className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-2 lg:grid-cols-[206px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_248px] xl:grid-cols-[224px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_268px]"
+        className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[224px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_268px]"
       >
-        {/* ③ 左侧紧凑 8 行双列分类卡片（删掉多余「全部分类」标题行，行高 36px，14px font-medium #1F2937，锁定 ~332px 等高） */}
+        {/* ③ 左侧紧凑 8 行双列分类卡片（动态过滤已停用类目并自动补入新增第 8+ 类目） */}
         <aside
           aria-label="全部分类导航"
-          className="flex flex-col justify-center rounded-2xl border border-[#FFE8DB] bg-white px-2.5 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]"
+          className="flex flex-col justify-center overflow-y-auto rounded-2xl border border-[#FFE8DB] bg-white px-2.5 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.05)] xl:h-[332px]"
         >
-          <div className="grid grid-cols-2 grid-rows-8 gap-x-1 gap-y-[3px]">
-            {HERO_CATEGORY_SHORTCUTS.map((entry) => {
+          <div className="grid grid-cols-2 auto-rows-[36px] gap-x-1 gap-y-[3px]">
+            {heroCategoryShortcuts.map((entry) => {
               const active =
                 selectedCategory === entry.categoryCode &&
                 entry.id === entry.categoryCode.toLowerCase();
@@ -287,21 +326,25 @@ export function CatalogHeroSection({
           </div>
         </aside>
 
-        {/* 中部第 1 列：源头直采热榜（3 行横向商品卡，与左右严格等高 332px） */}
-        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]">
+        {/* 中部第 1 列：源头直采热榜（3 行横向商品卡） */}
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] xl:h-[332px]">
           <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#FF5500] text-white">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#FF5500] text-white">
                 <Flame size={12} aria-hidden="true" />
               </span>
-              <h2 className="text-[14px] font-extrabold text-[#1F2937]">
-                源头直采热榜
+              <h2 className="min-w-0 truncate text-[14px] font-extrabold text-[#1F2937]">
+                {factoryEnabled
+                  ? "源头直采热榜"
+                  : selfOpOnly
+                    ? "自营热销榜单"
+                    : "优选直采热榜"}
               </h2>
             </div>
             {capabilities.wholesaleEnabled && (
               <button
                 type="button"
-                className="inline-flex items-center text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+                className="inline-flex shrink-0 items-center whitespace-nowrap text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
                 onClick={() => onSceneChange("WHOLESALE")}
               >
                 更多
@@ -347,27 +390,27 @@ export function CatalogHeroSection({
             ))}
             {hotWholesaleItems.length === 0 && (
               <div className="flex flex-1 items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
-                源头热榜商品上新中
+                {factoryEnabled ? "源头热榜商品上新中" : "热销精选货源上新中"}
               </div>
             )}
           </div>
         </div>
 
-        {/* 中部第 2 列：企业撤场清仓（2×2 高密度方卡，与左右严格等高 332px） */}
-        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]">
+        {/* 中部第 2 列：企业撤场清仓 / 阶梯批价优选（2×2 高密度方卡） */}
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] xl:h-[332px]">
           <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#FF6A1A] text-white">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#FF6A1A] text-white">
                 <Tag size={12} aria-hidden="true" />
               </span>
-              <h2 className="text-[14px] font-extrabold text-[#1F2937]">
+              <h2 className="min-w-0 truncate text-[14px] font-extrabold text-[#1F2937]">
                 {capabilities.clearanceEnabled ? "企业撤场清仓" : "阶梯批价优选"}
               </h2>
             </div>
             {capabilities.clearanceEnabled && (
               <button
                 type="button"
-                className="inline-flex items-center text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+                className="inline-flex shrink-0 items-center whitespace-nowrap text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
                 onClick={() => onSceneChange("CLEARANCE")}
               >
                 更多
@@ -411,28 +454,31 @@ export function CatalogHeroSection({
             ))}
             {clearanceBentoItems.length === 0 && (
               <div className="col-span-2 row-span-2 flex items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
-                清仓专场货源上新中
+                {capabilities.clearanceEnabled
+                  ? "清仓专场货源上新中"
+                  : "优选批发货源上新中"}
               </div>
             )}
           </div>
         </div>
 
-        {/* 中部第 3 列：爆款快消耗材（2×2 高密度方卡，与左右严格等高 332px） */}
-        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]">
+        {/* 中部第 3 列：爆款快消耗材（2×2 高密度方卡） */}
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-[#FFE8DB] bg-gradient-to-b from-[#FFF7F2] via-white to-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)] xl:h-[332px]">
           <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#FF7A1F] text-white">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#FF7A1F] text-white">
                 <Sparkles size={12} aria-hidden="true" />
               </span>
-              <h2 className="text-[14px] font-extrabold text-[#1F2937]">
+              <h2 className="min-w-0 truncate text-[14px] font-extrabold text-[#1F2937]">
                 爆款快消耗材
               </h2>
             </div>
             <button
               type="button"
-              className="inline-flex items-center text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
+              className="inline-flex shrink-0 items-center whitespace-nowrap text-[12px] font-medium text-[#64748B] transition-colors hover:text-[#FF5500]"
               onClick={() => {
-                onSelectCategory("PACKAGING");
+                if (packagingEnabled) onSelectCategory("PACKAGING");
+                else if (capabilities.wholesaleEnabled) onSceneChange("WHOLESALE");
                 onScrollToCatalog();
               }}
             >
@@ -482,10 +528,10 @@ export function CatalogHeroSection({
           </div>
         </div>
 
-        {/* ④ 右侧采购工作台（高度收回 332px 消除空白断层；未登录态无 0 无双橙按钮，唯一实心橙主按钮「立即登录」） */}
+        {/* ④ 右侧采购工作台 */}
         <aside
           aria-label="买家快捷工作台"
-          className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#FFE8DB] bg-white px-4 py-4 shadow-[0_8px_24px_rgba(15,23,42,0.05)] lg:h-[332px]"
+          className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#FFE8DB] bg-white px-4 py-4 shadow-[0_8px_24px_rgba(15,23,42,0.05)] xl:h-[332px]"
         >
           {user ? (
             <>
@@ -516,7 +562,9 @@ export function CatalogHeroSection({
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
                 >
                   <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                    {buyerStatsError ? "--" : buyerStats.pendingPay}
+                    {buyerStatsError || buyerStats.pendingPay == null
+                      ? "--"
+                      : buyerStats.pendingPay}
                   </strong>
                   <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                     待付款
@@ -528,7 +576,9 @@ export function CatalogHeroSection({
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_PICKUP")}
                 >
                   <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                    {buyerStatsError ? "--" : buyerStats.pendingPickup}
+                    {buyerStatsError || buyerStats.pendingPickup == null
+                      ? "--"
+                      : buyerStats.pendingPickup}
                   </strong>
                   <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                     待自提
@@ -540,7 +590,9 @@ export function CatalogHeroSection({
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
                 >
                   <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                    {buyerStatsError ? "--" : buyerStats.pendingReceive}
+                    {buyerStatsError || buyerStats.pendingReceive == null
+                      ? "--"
+                      : buyerStats.pendingReceive}
                   </strong>
                   <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                     待收货
@@ -553,7 +605,9 @@ export function CatalogHeroSection({
                     onClick={() => onOpenBuyerCenter("quotes", "ALL", "quotes")}
                   >
                     <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                      {buyerStatsError ? "--" : buyerStats.activeInquiries}
+                      {buyerStatsError || buyerStats.activeInquiries == null
+                        ? "--"
+                        : buyerStats.activeInquiries}
                     </strong>
                     <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                       议价看货
@@ -566,9 +620,9 @@ export function CatalogHeroSection({
                     onClick={() => onOpenBuyerCenter("invoices")}
                   >
                     <strong className="text-[16px] leading-tight font-extrabold text-[#FF5500] tabular-nums">
-                      {buyerStatsError
+                      {buyerStatsError || buyerStats.invoiceCount == null
                         ? "--"
-                        : buyerStats.pendingPay + buyerStats.pendingReceive}
+                        : buyerStats.invoiceCount}
                     </strong>
                     <span className="mt-1 text-[11px] font-medium text-[#64748B]">
                       开票记录
@@ -576,12 +630,12 @@ export function CatalogHeroSection({
                   </button>
                 )}
               </div>
-              {buyerStatsError && (
+              {displayStatsError && (
                 <div
                   role="alert"
                   className="flex items-center justify-between gap-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700"
                 >
-                  <span className="truncate">{buyerStatsError}</span>
+                  <span className="truncate">{displayStatsError}</span>
                   {onRetryBuyerStats && (
                     <button
                       type="button"
@@ -642,7 +696,11 @@ export function CatalogHeroSection({
                     阶梯批价
                   </strong>
                   <span className="mt-1 text-[12px] leading-tight text-[#64748B]">
-                    源头厂货直采
+                    {factoryEnabled
+                      ? "源头厂货直采"
+                      : selfOpOnly
+                        ? "平台自营直采"
+                        : "优选货源直采"}
                   </span>
                 </div>
 
@@ -705,15 +763,15 @@ export function CatalogHeroSection({
             </>
           )}
 
-          {/* 底部 4 个 #F8FAFC 浅灰圆角小胶囊（收藏 / 足迹 / 自提点 / 专票） */}
+          {/* 底部 4 个 #F8FAFC 浅灰圆角小胶囊（收藏 / 足迹 / 自提 / 专票，严格 2 字对称防截断） */}
           <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
-              className="relative inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              className="relative inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-0.5 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
               onClick={onOpenFavorites}
             >
-              <Star size={12} strokeWidth={1.9} aria-hidden="true" />
-              <span className="truncate">收藏</span>
+              <Star size={12} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">收藏</span>
               {favoriteCount > 0 && (
                 <span className="absolute -top-1 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#FF5500] px-1 text-[9px] leading-none font-bold text-white">
                   {favoriteCount > 99 ? "99+" : favoriteCount}
@@ -723,11 +781,11 @@ export function CatalogHeroSection({
 
             <button
               type="button"
-              className="relative inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              className="relative inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-0.5 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
               onClick={onOpenFootprints}
             >
-              <Footprints size={12} strokeWidth={1.9} aria-hidden="true" />
-              <span className="truncate">足迹</span>
+              <Footprints size={12} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">足迹</span>
               {footprintCount > 0 && (
                 <span className="absolute -top-1 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#FF8A4C] px-1 text-[9px] leading-none font-bold text-white">
                   {footprintCount > 99 ? "99+" : footprintCount}
@@ -737,23 +795,23 @@ export function CatalogHeroSection({
 
             <button
               type="button"
-              className="inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              className="inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-0.5 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
               onClick={() => {
                 onTogglePickupOnly(true);
                 onScrollToCatalog();
               }}
             >
-              <MapPin size={12} strokeWidth={1.9} aria-hidden="true" />
-              <span className="truncate">自提点</span>
+              <MapPin size={12} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">自提</span>
             </button>
 
             <button
               type="button"
-              className="inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-1 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
+              className="inline-flex h-[32px] items-center justify-center gap-1 rounded-full bg-[#F8FAFC] px-0.5 text-[11px] font-medium text-[#475569] transition-colors hover:bg-[#FFF4EE] hover:text-[#FF5500]"
               onClick={() => onOpenBuyerCenter("invoices")}
             >
-              <FileCheck2 size={12} strokeWidth={1.9} aria-hidden="true" />
-              <span className="truncate">专票</span>
+              <FileCheck2 size={12} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">专票</span>
             </button>
           </div>
         </aside>

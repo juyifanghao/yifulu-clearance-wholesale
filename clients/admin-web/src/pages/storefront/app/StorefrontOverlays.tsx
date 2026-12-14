@@ -160,6 +160,7 @@ export function StorefrontOverlays({
         <Suspense fallback={null}>
           <StorefrontAuthModal
             open={authModal.open}
+            capabilities={capabilities}
             initialMode={authModal.mode}
             promptText={authModal.prompt}
             onClose={onCloseAuthModal}
@@ -173,6 +174,7 @@ export function StorefrontOverlays({
           <StorefrontOpenShopModal
             open={openShopModal}
             user={user}
+            capabilities={capabilities}
             onClose={onCloseOpenShopModal}
             onApplied={onShopApplied}
             onNotify={onNotify}

@@ -11,6 +11,12 @@ import {
   SF_INPUT,
   StorefrontDialog,
 } from "../StorefrontPrimitives";
+import {
+  isFactorySellerEnabled,
+  isSelfOperatedOnly,
+  resolveStorefrontCapabilities,
+  type StorefrontCapabilities,
+} from "../storefrontTypes";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 
 const DEMO_QUICK_LOGINS: ReadonlyArray<{ login: string; role: string }> = [
@@ -82,12 +88,14 @@ export function isWeakPassword(raw: string): boolean {
 
 export function StorefrontAuthModal({
   open,
+  capabilities,
   initialMode = "login",
   promptText = "",
   onClose,
   onLoggedIn,
 }: {
   open: boolean;
+  capabilities?: StorefrontCapabilities;
   initialMode?: "login" | "register";
   promptText?: string;
   onClose: () => void;
@@ -95,6 +103,10 @@ export function StorefrontAuthModal({
 }) {
   const healthQuery = useStorefrontHealthQuery();
   const health = healthQuery.data ?? null;
+  const effectiveCapabilities =
+    capabilities ?? resolveStorefrontCapabilities(health);
+  const factoryEnabled = isFactorySellerEnabled(effectiveCapabilities);
+  const selfOpOnly = isSelfOperatedOnly(effectiveCapabilities);
   const registrationAllowed = health?.pcStorefrontEnabled !== false;
   const isDemoEnv = health?.liveMode === false;
 
@@ -235,10 +247,26 @@ export function StorefrontAuthModal({
           </span>
           <div>
             <strong className="block text-base font-bold text-ink-storefront">
-              易富路 · 源头批发清仓网
+              {effectiveCapabilities.wholesaleEnabled &&
+              effectiveCapabilities.clearanceEnabled
+                ? factoryEnabled
+                  ? "易富路 · 源头批发清仓网"
+                  : "易富路 · 自营批发清仓网"
+                : effectiveCapabilities.wholesaleEnabled
+                  ? selfOpOnly
+                    ? "易富路 · 自营批发采购网"
+                    : factoryEnabled
+                      ? "易富路 · 源头批发采购网"
+                      : "易富路 · 优选批发采购网"
+                  : "易富路 · 企业清仓专场"}
             </strong>
             <span className="text-caption text-ink-muted">
-              企业集采 · 门店进货 · 尾货清仓
+              {effectiveCapabilities.wholesaleEnabled &&
+              effectiveCapabilities.clearanceEnabled
+                ? "企业集采 · 门店进货 · 尾货清仓"
+                : effectiveCapabilities.wholesaleEnabled
+                  ? "企业集采 · 门店进货 · 阶梯批价"
+                  : "企业清仓 · 现场看货 · 阶梯议价"}
             </span>
           </div>
         </div>

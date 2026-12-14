@@ -28,7 +28,7 @@ import {
 } from "./storefrontFormat";
 
 export const SF_CONTAINER =
-  "mx-auto w-full max-w-[1380px] px-4 sm:px-6 lg:pr-[82px] 2xl:max-w-[1400px] 2xl:px-6";
+  "mx-auto w-full max-w-[1380px] px-4 sm:px-6 lg:pr-[88px] 2xl:max-w-[1400px] 2xl:px-6";
 
 export const SF_BTN_BASE =
   "inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50";
@@ -137,7 +137,7 @@ export function PriceDisplay({
   const fracClass =
     size === "xl" ? "text-sm font-bold" : "text-dense font-semibold";
   return (
-    <span className="inline-flex items-baseline gap-0.5 font-sans text-brand-storefront tabular-nums">
+    <span className="inline-flex max-w-full items-baseline gap-0.5 overflow-hidden font-sans whitespace-nowrap text-brand-storefront tabular-nums">
       <em className="text-dense font-bold not-italic">¥</em>
       <strong className={`${wholeClass} tracking-tight`}>{whole}</strong>
       <span className={fracClass}>.{fraction}</span>
@@ -152,7 +152,7 @@ export function PriceDisplay({
 
 const COMPACT_THUMB_CLASS_RE = /\b(?:h|w|size)-(?:[6-9]|1[0-6])\b/;
 
-function IllustrationFallback({
+export function IllustrationFallback({
   category,
   title,
   compact = false,
@@ -284,40 +284,38 @@ export function OrderPhoto({
     !useOrderMedia && listingId && snapshotImageId
       ? mediaUrlOf(listingId, snapshotImageId)
       : "";
+  const cachedOrderMediaUrl = useOrderMedia
+    ? (storefrontApi.getCachedOrderMediaUrl?.(orderId, snapshotImageId) ?? "")
+    : "";
   const [publicFailed, setPublicFailed] = useState(false);
-  const [blobUrl, setBlobUrl] = useState("");
+  const [blobUrl, setBlobUrl] = useState(cachedOrderMediaUrl);
   const [blobFailed, setBlobFailed] = useState(false);
 
   useEffect(() => {
     setPublicFailed(false);
     setBlobFailed(false);
-    setBlobUrl("");
-  }, [orderId, listingId, snapshotImageId]);
+    setBlobUrl(cachedOrderMediaUrl);
+  }, [orderId, listingId, snapshotImageId, cachedOrderMediaUrl]);
 
   useEffect(() => {
-    if (!useOrderMedia) {
+    if (!useOrderMedia || cachedOrderMediaUrl) {
       return;
     }
     let cancelled = false;
-    let created = "";
     storefrontApi
       .fetchOrderMediaObjectUrl(orderId, snapshotImageId)
       .then((url) => {
-        if (cancelled) {
-          URL.revokeObjectURL(url);
-          return;
+        if (!cancelled && url) {
+          setBlobUrl(url);
         }
-        created = url;
-        setBlobUrl(url);
       })
       .catch(() => {
         if (!cancelled) setBlobFailed(true);
       });
     return () => {
       cancelled = true;
-      if (created) URL.revokeObjectURL(created);
     };
-  }, [useOrderMedia, orderId, snapshotImageId]);
+  }, [useOrderMedia, orderId, snapshotImageId, cachedOrderMediaUrl]);
 
   if (publicSrc && !publicFailed) {
     return (

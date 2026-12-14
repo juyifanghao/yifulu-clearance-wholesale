@@ -57,11 +57,25 @@ export function useStorefrontCatalogAndBuyerData({
   const queryClient = useAppQueryClient();
   const [buyerCenterRefreshKey, setBuyerCenterRefreshKey] = useState(0);
 
-  const { capabilities } = useStorefrontCapabilitiesQuery();
+  const { capabilities, isLoading: capabilitiesLoading } =
+    useStorefrontCapabilitiesQuery();
+  const hasServerCapabilityFilter = Boolean(
+    catalogParams?.singleUnitOnly ||
+      catalogParams?.sampleOnly ||
+      catalogParams?.mixedBatchOnly ||
+      catalogParams?.inspectionOnly,
+  );
   const categoriesQuery = useStorefrontCategoriesQuery();
   const catalogQuery = useStorefrontCatalogQuery(catalogParams);
+  const baseCatalogQuery = useStorefrontCatalogQuery(
+    {},
+    hasServerCapabilityFilter,
+  );
   const cartQuery = useStorefrontCartQuery(user?.id);
-  const statsQuery = useStorefrontBuyerStatsQuery(user?.id);
+  const statsQuery = useStorefrontBuyerStatsQuery(user?.id, {
+    clearanceEnabled: capabilities.clearanceEnabled,
+    enabled: !capabilitiesLoading,
+  });
 
   const latestCartRef = useRef<CartView | null>(null);
   const latestCatalogRef = useRef<CatalogItem[]>([]);
@@ -70,10 +84,20 @@ export function useStorefrontCatalogAndBuyerData({
     () => catalogQuery.data ?? [],
     [catalogQuery.data],
   );
+  const baseCatalogItems = useMemo(
+    () => (hasServerCapabilityFilter ? (baseCatalogQuery.data ?? []) : allItems),
+    [allItems, baseCatalogQuery.data, hasServerCapabilityFilter],
+  );
+  const baseCatalogReady = hasServerCapabilityFilter
+    ? !baseCatalogQuery.isPending &&
+      !baseCatalogQuery.isError &&
+      baseCatalogQuery.isSuccess
+    : !catalogQuery.isPending && !catalogQuery.isError && catalogQuery.isSuccess;
   const categories = useMemo(
     () => categoriesQuery.data ?? [],
     [categoriesQuery.data],
   );
+  const categoriesLoaded = categoriesQuery.isSuccess;
   const cart = user ? (cartQuery.data ?? null) : null;
   const buyerStats = user
     ? (statsQuery.data ?? EMPTY_BUYER_STATS)
@@ -108,9 +132,21 @@ export function useStorefrontCatalogAndBuyerData({
 
   const refreshCatalog = useCallback(
     async (_showSpinner = false) => {
-      await Promise.all([categoriesQuery.refetch(), catalogQuery.refetch()]);
+      const tasks: Array<Promise<unknown>> = [
+        categoriesQuery.refetch(),
+        catalogQuery.refetch(),
+      ];
+      if (hasServerCapabilityFilter) {
+        tasks.push(baseCatalogQuery.refetch());
+      }
+      await Promise.all(tasks);
     },
-    [catalogQuery, categoriesQuery],
+    [
+      baseCatalogQuery,
+      catalogQuery,
+      categoriesQuery,
+      hasServerCapabilityFilter,
+    ],
   );
 
   const refreshCart = useCallback(async () => {
@@ -375,7 +411,10 @@ export function useStorefrontCatalogAndBuyerData({
 
   return {
     categories,
+    categoriesLoaded,
     allItems,
+    baseCatalogItems,
+    baseCatalogReady,
     catalogLoading: catalogQuery.isPending,
     catalogError,
     cart,

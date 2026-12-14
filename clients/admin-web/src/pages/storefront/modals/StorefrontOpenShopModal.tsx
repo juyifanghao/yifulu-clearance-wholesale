@@ -16,6 +16,11 @@ import {
 import { SingleImageUploadCard } from "../StorefrontWidgets";
 import { translateStorefrontError } from "../storefrontApi";
 import { categoryNameOf } from "../storefrontFormat";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  isFactorySellerEnabled,
+  type StorefrontCapabilities,
+} from "../storefrontTypes";
 
 const FALLBACK_CATEGORIES: CategoryOption[] = [
   { code: "GENERAL", name: "日用百货" },
@@ -28,16 +33,19 @@ const FALLBACK_CATEGORIES: CategoryOption[] = [
 export function StorefrontOpenShopModal({
   open,
   user = null,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   onClose,
   onApplied,
   onNotify,
 }: {
   open: boolean;
   user?: LiveUser | null;
+  capabilities?: StorefrontCapabilities;
   onClose: () => void;
   onApplied: (updatedUser: LiveUser) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
   const rejectedMerchant = resolveMerchantEntry(user).ownerRejectedMerchant;
   const rejectedMerchantId = rejectedMerchant?.id;
   const isResubmit = Boolean(rejectedMerchantId);
@@ -156,7 +164,9 @@ export function StorefrontOpenShopModal({
 
   const title = rejectedMerchant
     ? "修改并重新提交开店申请"
-    : "源头工厂 / 批发商家免费入驻";
+    : factoryEnabled
+      ? "源头工厂 / 批发商家免费入驻"
+      : "批发商家免费入驻";
 
   return (
     <StorefrontDialog

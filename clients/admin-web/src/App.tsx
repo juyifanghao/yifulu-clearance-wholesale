@@ -1,13 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { HashRouter, useLocation, useNavigate } from "react-router-dom";
+import { HashRouter, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   buildWorkspaceSectionPath,
   createHashRouterWindow,
   hashFromRouterLocation,
   hashToRouterPath,
-  resolveBackofficeFallbackWorkspace,
   resolvePostLoginWorkspace,
+  resolveWorkspaceRouteRedirect,
   resolveWorkspaceSwitchDecision,
 } from "./app/AppWorkspaceHelpers";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
@@ -85,11 +85,7 @@ function DualHostRouterDispatcher() {
         });
         return;
       }
-      const currentActualHash =
-        typeof window !== "undefined" && window.location.hash
-          ? window.location.hash
-          : routeHash;
-      const nextHash = resolveSyncedHash(targetWorkspace, currentActualHash);
+      const nextHash = resolveSyncedHash(targetWorkspace, routeHash);
       if (nextHash !== null) {
         navigate(hashToRouterPath(nextHash), { replace: true });
       }
@@ -106,21 +102,15 @@ function DualHostRouterDispatcher() {
     [navigate, workspace],
   );
 
-  useEffect(() => {
-    if (healthChecking && workspace === "buyer") return;
-    if (!pcStorefrontEnabled && workspace === "buyer") {
-      const fallback = resolveBackofficeFallbackWorkspace(liveUser);
-      syncWorkspaceRoute(fallback, true);
-      return;
-    }
-    syncWorkspaceRoute(workspace, false);
-  }, [
+  const redirectPath = resolveWorkspaceRouteRedirect({
+    routeHash,
     workspace,
-    pcStorefrontEnabled,
     healthChecking,
+    sessionChecking,
+    pcStorefrontEnabled,
     liveUser,
-    syncWorkspaceRoute,
-  ]);
+    availableWorkspaces,
+  });
 
   const onRedirect = useCallback(
     (next: Workspace) => {
@@ -252,6 +242,10 @@ function DualHostRouterDispatcher() {
       syncWorkspaceRoute,
     ],
   );
+
+  if (redirectPath && redirectPath !== location.pathname) {
+    return <Navigate to={redirectPath} replace />;
+  }
 
   if (workspace === "buyer") {
     if (healthChecking || !pcStorefrontEnabled) {

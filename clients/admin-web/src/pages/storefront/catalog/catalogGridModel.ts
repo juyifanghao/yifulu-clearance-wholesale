@@ -11,10 +11,11 @@ import {
   lowestUnitPriceCents,
   supportsPickup,
 } from "../storefrontFormat";
-import type {
-  CatalogItem,
-  StorefrontCapabilities,
-  StorefrontScene,
+import {
+  isFactorySellerEnabled,
+  type CatalogItem,
+  type StorefrontCapabilities,
+  type StorefrontScene,
 } from "../storefrontTypes";
 
 export type CatalogSellerFilter = StorefrontSellerFilter;
@@ -39,7 +40,8 @@ export interface HeroCategoryShortcut {
     | "DISPLAY"
     | "RACK"
     | "SECURITY"
-    | "DIGITAL_OFFICE";
+    | "DIGITAL_OFFICE"
+    | "CUSTOM";
 }
 
 /** 首页左侧双列 8 行紧凑分类导航（16 项、36px 行高、零 SKU 计数，锁定 330px 与右侧榜单严丝合缝等高） */
@@ -61,6 +63,40 @@ export const HERO_CATEGORY_SHORTCUTS: readonly HeroCategoryShortcut[] = [
   { id: "security", label: "安防监控", categoryCode: "HARDWARE", iconKey: "SECURITY" },
   { id: "digital_office", label: "数码办公", categoryCode: "OFFICE", iconKey: "DIGITAL_OFFICE" },
 ];
+
+/**
+ * 动态解析首页左栏快捷分类导航：
+ * - 类目字典未成功加载时回退内置快捷项避免空栏；
+ * - 加载成功后过滤已停用内置类目，并把平台新增的第 8+ 启用类目自动补入快捷导航。
+ */
+export function resolveHeroCategoryShortcuts(
+  visibleCategories: ReadonlyArray<CategoryOption>,
+  categoriesLoaded: boolean,
+): HeroCategoryShortcut[] {
+  if (!categoriesLoaded) {
+    return Array.from(HERO_CATEGORY_SHORTCUTS);
+  }
+  const enabledCodes = new Set(
+    visibleCategories
+      .filter((cat) => cat.enabled !== false)
+      .map((cat) => cat.code),
+  );
+  const filteredBuiltins = HERO_CATEGORY_SHORTCUTS.filter((entry) =>
+    enabledCodes.has(entry.categoryCode),
+  );
+  const coveredCodes = new Set(
+    filteredBuiltins.map((entry) => entry.categoryCode),
+  );
+  const dynamicExtras: HeroCategoryShortcut[] = visibleCategories
+    .filter((cat) => cat.enabled !== false && !coveredCodes.has(cat.code))
+    .map((cat) => ({
+      id: cat.code.toLowerCase(),
+      label: cat.name,
+      categoryCode: cat.code,
+      iconKey: "CUSTOM" as const,
+    }));
+  return [...filteredBuiltins, ...dynamicExtras];
+}
 
 export interface HeroSceneCardData {
   id: "factory" | "equipment" | "clearance" | "pickup" | "consumable";
@@ -167,6 +203,7 @@ export function isCatalogHeroCollapsed(params: {
 export function buildCatalogSummary({
   allItems,
   categories,
+  categoriesLoaded = false,
   capabilities,
   scene,
   selectedCategory,
@@ -180,6 +217,7 @@ export function buildCatalogSummary({
 }: {
   allItems: CatalogItem[];
   categories: CategoryOption[];
+  categoriesLoaded?: boolean;
   capabilities: StorefrontCapabilities;
   scene: StorefrontScene;
   selectedCategory: string;
@@ -300,16 +338,40 @@ export function buildCatalogSummary({
     pickUnique(wholesalePool, sceneCardUsed) ??
     pickUnique(availableFirst, sceneCardUsed);
 
+  const visibleCategories = categories.filter((cat) => cat.enabled !== false);
+  const enabledCategoryCodes = new Set(visibleCategories.map((cat) => cat.code));
+  const factoryEnabled = isFactorySellerEnabled(capabilities);
+
   const heroSceneCards: HeroSceneCardData[] = [
-    { id: "factory", label: "源头厂货", item: factoryCardItem },
-    { id: "equipment", label: "撤场设备", item: equipmentCardItem },
+    {
+      id: "factory",
+      label: factoryEnabled ? "源头厂货" : "自营严选",
+      item: factoryCardItem,
+    },
+    ...(!categoriesLoaded || enabledCategoryCodes.has("EQUIPMENT")
+      ? [
+          {
+            id: "equipment" as const,
+            label: capabilities.clearanceEnabled ? "撤场设备" : "商用设备",
+            item: equipmentCardItem,
+          },
+        ]
+      : []),
     {
       id: "clearance",
       label: capabilities.clearanceEnabled ? "尾货特卖" : "特惠热批",
       item: clearanceCardItem,
     },
     { id: "pickup", label: "同城自提", item: pickupCardItem },
-    { id: "consumable", label: "爆款耗材", item: consumableCardItem },
+    ...(!categoriesLoaded || enabledCategoryCodes.has("PACKAGING")
+      ? [
+          {
+            id: "consumable" as const,
+            label: "爆款耗材",
+            item: consumableCardItem,
+          },
+        ]
+      : []),
   ];
 
   const hotWholesaleItems = collectUpTo(
@@ -359,7 +421,6 @@ export function buildCatalogSummary({
     4,
   );
 
-  const visibleCategories = categories.filter((cat) => cat.enabled !== false);
   const sellerFilterOptions = resolveVisibleSellerFilterOptions(capabilities);
 
   return {

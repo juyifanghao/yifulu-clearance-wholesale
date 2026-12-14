@@ -21,9 +21,11 @@ import type {
   WholesaleTierItem,
 } from "./storefrontTypes";
 
-const CN_ORDER_WEIGHT: Record<string, number> = {
+const CN_DIGIT_VALUE: Record<string, number> = {
+  零: 0,
   一: 1,
   二: 2,
+  两: 2,
   三: 3,
   四: 4,
   五: 5,
@@ -31,20 +33,47 @@ const CN_ORDER_WEIGHT: Record<string, number> = {
   七: 7,
   八: 8,
   九: 9,
-  十: 10,
 };
+
+function parseChineseNumeral(raw: string): number | null {
+  if (!raw) return null;
+  if (raw === "十") return 10;
+  const tenIdx = raw.indexOf("十");
+  if (tenIdx !== -1) {
+    const tensRaw = raw.slice(0, tenIdx);
+    const onesRaw = raw.slice(tenIdx + 1);
+    const tens = tensRaw ? CN_DIGIT_VALUE[tensRaw] : 1;
+    const ones = onesRaw ? CN_DIGIT_VALUE[onesRaw] : 0;
+    if (tens === undefined || ones === undefined) return null;
+    return tens * 10 + ones;
+  }
+  if (raw.length === 1 && CN_DIGIT_VALUE[raw] !== undefined) {
+    return CN_DIGIT_VALUE[raw];
+  }
+  return null;
+}
 
 export function sortPickupPoints(points: PickupPointItem[] | undefined | null): PickupPointItem[] {
   if (!Array.isArray(points) || points.length <= 1) return points ?? [];
   const rank = (name: string): number => {
-    const match = name.match(/([一二三四五六七八九十])号/);
-    if (match && CN_ORDER_WEIGHT[match[1]]) return CN_ORDER_WEIGHT[match[1]];
+    const cnMatch = name.match(
+      /([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])号/,
+    );
+    if (cnMatch) {
+      const parsed = parseChineseNumeral(cnMatch[1]);
+      if (parsed !== null) return parsed;
+    }
     const numMatch = name.match(/(\d+)号/);
     if (numMatch) return Number(numMatch[1]);
-    return 999;
+    const leadingNumMatch = name.match(/^\s*(\d+)/);
+    if (leadingNumMatch) return Number(leadingNumMatch[1]);
+    return Number.MAX_SAFE_INTEGER;
   };
   return [...points].sort(
-    (a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name, "zh-CN"),
+    (a, b) =>
+      rank(a.name) - rank(b.name) ||
+      a.name.localeCompare(b.name, "zh-CN") ||
+      a.id.localeCompare(b.id),
   );
 }
 
@@ -183,7 +212,7 @@ export function categoryNameOf(
   const hit = categories?.find((item) => item.code === code);
   if (hit?.name) return hit.name;
   if (DEFAULT_CATEGORY_NAMES[code]) return DEFAULT_CATEGORY_NAMES[code];
-  return /^[A-Z0-9_]+$/.test(code) ? "优选品类" : code;
+  return /^[A-Za-z0-9_-]+$/.test(code) ? "优选品类" : code;
 }
 
 export function sellerBadgeInfo(sellerType: string | undefined | null): {

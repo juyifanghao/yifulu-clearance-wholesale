@@ -8,6 +8,7 @@ import {
 import type { CategoryOption } from "../../types";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
+  SEARCH_KEYWORD_MAX_LENGTH,
   computeSceneCounts,
   filterCatalogItemsExcludingScene,
   isSceneEnabled,
@@ -34,14 +35,20 @@ import type {
 export function ShopView({
   merchantId,
   categories,
+  categoriesLoaded = false,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
+  favoriteIds,
+  onToggleFavorite,
   onBackToMarket,
   onSelectProduct,
   onQuickAddToCart,
 }: {
   merchantId: string;
   categories: CategoryOption[];
+  categoriesLoaded?: boolean;
   capabilities?: StorefrontCapabilities;
+  favoriteIds?: Set<string>;
+  onToggleFavorite?: (item: CatalogItem) => void;
   onBackToMarket: () => void;
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
   onQuickAddToCart?: (item: CatalogItem) => Promise<void>;
@@ -80,16 +87,46 @@ export function ShopView({
     ? translateStorefrontError(rawError, "店铺信息暂时未能读取")
     : "";
 
+  const hasCategoryDict = categoriesLoaded || categories.length > 0;
+  const enabledCategoryCodes = useMemo(
+    () =>
+      new Set(
+        categories
+          .filter((cat) => cat.enabled !== false)
+          .map((cat) => cat.code),
+      ),
+    [categories],
+  );
+  const itemCategoryCodes = useMemo(
+    () => new Set(items.map((item) => item.category).filter(Boolean)),
+    [items],
+  );
+
+  const visibleShopHeaderCategories = useMemo(
+    () =>
+      (shop?.categories ?? []).filter(
+        (code) =>
+          Boolean(code) &&
+          (!hasCategoryDict ||
+            enabledCategoryCodes.has(code) ||
+            itemCategoryCodes.has(code)),
+      ),
+    [enabledCategoryCodes, hasCategoryDict, itemCategoryCodes, shop?.categories],
+  );
+
   const shopCategoryCodes = useMemo(() => {
-    const codes = new Set<string>();
-    for (const c of shop?.categories ?? []) {
-      if (c) codes.add(c);
-    }
+    const codes = new Set<string>(visibleShopHeaderCategories);
     for (const item of items) {
       if (item.category) codes.add(item.category);
     }
     return Array.from(codes);
-  }, [items, shop?.categories]);
+  }, [items, visibleShopHeaderCategories]);
+
+  useEffect(() => {
+    if (shopCategory !== "ALL" && !shopCategoryCodes.includes(shopCategory)) {
+      setShopCategory("ALL");
+    }
+  }, [shopCategory, shopCategoryCodes]);
 
   const multiSkuKeys = useMemo(() => buildMultiSkuSpuSet(items), [items]);
 
@@ -144,20 +181,44 @@ export function ShopView({
       {loading ? (
         <ProductGridSkeleton count={10} />
       ) : error || !shop ? (
-        <div className={`${SF_STATE_BOX} border-red-200`}>
+        <div className={`${SF_STATE_BOX} border-red-200`} role="alert">
           <h3 className="text-base font-bold text-ink-storefront">
             未能打开该店铺
           </h3>
           <p className="text-console text-ink-muted">
             {error || "店铺可能已暂停营业"}
           </p>
-          <button
-            type="button"
-            className={SF_BTN_PRIMARY}
-            onClick={onBackToMarket}
-          >
-            返回商城首页
-          </button>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
+            {(shopQueryResult.isError || catalogQueryResult.isError) && (
+              <button
+                type="button"
+                className={SF_BTN_PRIMARY}
+                onClick={() => {
+                  const retries: Array<Promise<unknown>> = [];
+                  if (shopQueryResult.isError) {
+                    retries.push(shopQueryResult.refetch());
+                  }
+                  if (catalogQueryResult.isError) {
+                    retries.push(catalogQueryResult.refetch());
+                  }
+                  void Promise.all(retries);
+                }}
+              >
+                重新加载
+              </button>
+            )}
+            <button
+              type="button"
+              className={
+                shopQueryResult.isError || catalogQueryResult.isError
+                  ? SF_BTN_OUTLINE
+                  : SF_BTN_PRIMARY
+              }
+              onClick={onBackToMarket}
+            >
+              返回商城首页
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -193,7 +254,7 @@ export function ShopView({
                       企业：{shop.legalName}
                     </span>
                   )}
-                  {(shop.categories ?? []).map((code) => (
+                  {visibleShopHeaderCategories.map((code) => (
                     <span
                       key={code}
                       className="rounded-md border border-line bg-canvas-subtle px-2.5 py-0.5 text-ink-secondary"
@@ -347,8 +408,13 @@ export function ShopView({
                   />
                   <input
                     type="text"
+                    maxLength={SEARCH_KEYWORD_MAX_LENGTH}
                     value={shopQuery}
-                    onChange={(e) => setShopQuery(e.target.value)}
+                    onChange={(e) =>
+                      setShopQuery(
+                        e.target.value.slice(0, SEARCH_KEYWORD_MAX_LENGTH),
+                      )
+                    }
                     className="h-9 w-48 rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-dense text-ink-storefront outline-none focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15"
                     placeholder="搜本店商品…"
                   />
@@ -429,8 +495,10 @@ export function ShopView({
             <ProductCardGrid
               items={filtered}
               multiSkuKeys={multiSkuKeys}
+              favoriteIds={favoriteIds}
               onSelectProduct={onSelectProduct}
               onQuickAddToCart={onQuickAddToCart}
+              onToggleFavorite={onToggleFavorite}
             />
           )}
         </>
