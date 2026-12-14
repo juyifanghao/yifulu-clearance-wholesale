@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Alert, Button, Card, Drawer, Empty, Space } from "antd";
+import { Alert, Button, Card, Empty, Space } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
 import { CopyId } from "../../../components/ui";
 import { isForbiddenQueryError } from "../../../queries/financeQueries";
@@ -71,14 +72,13 @@ export function ApprovedAfterSalesRefundDrawer({
       : null;
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open={open}
       size="large"
       destroyOnHidden
+      busy={requestRefundMutation.isPending}
       title="待发起退款的已批售后单"
-      onClose={() => {
-        if (!requestRefundMutation.isPending) onClose();
-      }}
+      onClose={onClose}
       extra={
         <Button
           size="small"
@@ -223,6 +223,6 @@ export function ApprovedAfterSalesRefundDrawer({
           </div>
         )}
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

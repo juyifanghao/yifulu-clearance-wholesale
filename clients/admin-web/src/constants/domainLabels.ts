@@ -1,4 +1,9 @@
-import type { Merchant, Product } from "../types";
+import type {
+  Merchant,
+  Product,
+  WechatShippingSyncItem,
+  WechatShippingSyncState,
+} from "../types";
 
 export const productStatusLabel: Record<Product["status"], string> = {
   PUBLISHED: "已上架",
@@ -110,7 +115,10 @@ export const INVOICE_STATE_LABEL: Record<string, string> = {
 export const isInvoiceRedFlushRequired = (state?: string | null): boolean =>
   state === "RED_FLUSH_REQUIRED" || state === "RED_FLUSH_PENDING" || state === "RED_FLUSH_PENDING_VERIFICATION";
 
-export const WECHAT_SHIPPING_SYNC_STATE_LABEL: Record<string, string> = {
+export const WECHAT_SHIPPING_SYNC_STATE_LABEL: Record<
+  WechatShippingSyncState,
+  string
+> = {
   PENDING: "待同步",
   SYNCED: "已同步",
   SKIPPED_NON_WECHAT: "非微信支付跳过",
@@ -275,13 +283,166 @@ export const humanizeReconciliationMismatch = (raw: string): {
   };
 };
 
+const WECHAT_SYNC_SEVERITY: Readonly<Record<WechatShippingSyncState, number>> = {
+  DEAD: 6,
+  FAILED: 5,
+  PENDING: 4,
+  SYNCED: 3,
+  SKIPPED_NOT_CONFIGURED: 2,
+  SKIPPED_NON_WECHAT: 1,
+};
+
+/** 微信发货同步异常告警谓词（FAILED / DEAD 需人工关注或重试）。 */
+export const isWechatShippingAbnormal = (
+  item: Pick<WechatShippingSyncItem, "state">,
+): boolean => item.state === "FAILED" || item.state === "DEAD";
+
+/** 多包裹拆单场景按严重度择优选择订单主同步记录，避免正常包裹遮蔽异常包裹。 */
+export const pickOrderPrimaryWechatSync = (
+  records: ReadonlyArray<WechatShippingSyncItem>,
+): WechatShippingSyncItem | undefined => {
+  let primary: WechatShippingSyncItem | undefined;
+  let bestRank = -1;
+  for (const rec of records) {
+    const rank = WECHAT_SYNC_SEVERITY[rec.state] ?? 0;
+    if (rank > bestRank) {
+      bestRank = rank;
+      primary = rec;
+    }
+  }
+  return primary;
+};
+
+/** 统一微信发货同步履约模式文案，杜绝裸露 logisticsType=4 等协议整型码。 */
+export const formatWechatLogisticsLabel = (
+  item: Pick<WechatShippingSyncItem, "logisticsType" | "expressCompany">,
+): string =>
+  item.logisticsType === 4
+    ? "门店自提核销"
+    : item.expressCompany?.trim() || "快递物流";
+
+const WECHAT_IN_PROGRESS_SENTINEL = /^WECHAT_SHIPPING_IN_PROGRESS(?::.*)?$/;
+
 export const humanizeWechatShippingError = (err?: string | null): string => {
   if (!err || !err.trim()) return "";
-  return err
-    .trim()
+  const trimmed = err.trim();
+  if (WECHAT_IN_PROGRESS_SENTINEL.test(trimmed)) {
+    return "正在向微信上报发货信息，请稍后刷新查看";
+  }
+  if (trimmed === "WECHAT_SHIPPING_WAITING_FOR_FINAL") {
+    return "等待同单其他包裹同步后统一上报";
+  }
+  if (trimmed === "WECHAT_SHIPPING_VERIFY_RESULT") {
+    return "上报结果待确认，请先核查微信后台记录后再重试";
+  }
+  if (trimmed === "WECHAT_SHIPPING_UPLOAD_FAILED") {
+    return "微信发货信息上报失败，请稍后重试";
+  }
+  const stripped = trimmed
+    .replace(/^WECHAT_ERR_-?\d+:\s*/i, "")
     .replace(/[（(]WECHAT_SHIPPING_UPLOAD_ENABLED[)）]/g, "")
     .replace(/未配置小程序发货上报凭证/g, "当前环境未开通小程序发货信息上报")
+    .replace(/WECHAT_SHIPPING_UPLOAD_FAILED/g, "微信发货信息上报失败，请稍后重试")
     .trim();
+  if (!stripped) {
+    return "微信发货信息上报失败，请稍后重试";
+  }
+  return stripped;
+};
+
+export interface WechatSyncPresentation {
+  statusCode: WechatShippingSyncState | "VERIFY_REQUIRED";
+  severity: "error" | "warning" | "info" | "muted";
+  prefix: string;
+  message: string;
+  showCardAlert: boolean;
+  isWaitingForFinal: boolean;
+  isAwaitingVerification: boolean;
+}
+
+/** 商家端与财务端共享的微信发货同步状态/说明反腐投影函数。 */
+export const resolveWechatSyncPresentation = (
+  item: Pick<WechatShippingSyncItem, "state" | "lastError">,
+): WechatSyncPresentation => {
+  const raw = (item.lastError ?? "").trim();
+  const isInProgress = WECHAT_IN_PROGRESS_SENTINEL.test(raw);
+  const isWaitingForFinal =
+    item.state === "PENDING" && raw === "WECHAT_SHIPPING_WAITING_FOR_FINAL";
+  const isAwaitingVerification =
+    item.state === "DEAD" && raw === "WECHAT_SHIPPING_VERIFY_RESULT";
+
+  if (isAwaitingVerification) {
+    return {
+      statusCode: "VERIFY_REQUIRED",
+      severity: "warning",
+      prefix: "核查提示：",
+      message: "上报结果待确认，请先核查微信后台记录后再重试",
+      showCardAlert: true,
+      isWaitingForFinal: false,
+      isAwaitingVerification: true,
+    };
+  }
+
+  if (item.state === "PENDING" && isInProgress) {
+    return {
+      statusCode: "PENDING",
+      severity: "info",
+      prefix: "同步进度：",
+      message: "正在向微信上报发货信息，请稍后刷新查看",
+      showCardAlert: false,
+      isWaitingForFinal: false,
+      isAwaitingVerification: false,
+    };
+  }
+
+  if (isWaitingForFinal) {
+    return {
+      statusCode: "PENDING",
+      severity: "info",
+      prefix: "同步说明：",
+      message: "等待同单其他包裹同步后统一上报",
+      showCardAlert: false,
+      isWaitingForFinal: true,
+      isAwaitingVerification: false,
+    };
+  }
+
+  if (
+    item.state === "SKIPPED_NON_WECHAT" ||
+    item.state === "SKIPPED_NOT_CONFIGURED"
+  ) {
+    return {
+      statusCode: item.state,
+      severity: "muted",
+      prefix: "说明：",
+      message: humanizeWechatShippingError(raw),
+      showCardAlert: false,
+      isWaitingForFinal: false,
+      isAwaitingVerification: false,
+    };
+  }
+
+  if (item.state === "FAILED" || item.state === "DEAD") {
+    return {
+      statusCode: item.state,
+      severity: "error",
+      prefix: "失败原因：",
+      message: humanizeWechatShippingError(raw),
+      showCardAlert: true,
+      isWaitingForFinal: false,
+      isAwaitingVerification: false,
+    };
+  }
+
+  return {
+    statusCode: item.state,
+    severity: "muted",
+    prefix: "",
+    message: humanizeWechatShippingError(raw),
+    showCardAlert: false,
+    isWaitingForFinal: false,
+    isAwaitingVerification: false,
+  };
 };
 
 export const AUDIT_COMMAND_LABEL: Record<string, string> = {

@@ -594,6 +594,14 @@ export interface PlatformInvoiceItem {
   updatedAt?: string | null;
 }
 
+export type WechatShippingSyncState =
+  | "PENDING"
+  | "SYNCED"
+  | "SKIPPED_NON_WECHAT"
+  | "SKIPPED_NOT_CONFIGURED"
+  | "FAILED"
+  | "DEAD";
+
 export interface WechatShippingSyncItem {
   id: string;
   version: number;
@@ -606,7 +614,7 @@ export interface WechatShippingSyncItem {
   logisticsType: number;
   expressCompany?: string | null;
   trackingNo?: string | null;
-  state: string;
+  state: WechatShippingSyncState;
   attempts: number;
   lastError?: string | null;
   providerTraceId?: string | null;

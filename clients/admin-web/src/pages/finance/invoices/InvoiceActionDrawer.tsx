@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Alert, Button, Drawer, Input, Space } from "antd";
+import { Alert, Button, Input, Space } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { ConsoleEvidenceUpload } from "../../../components/console/ConsoleEvidenceUpload";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
 import {
@@ -172,15 +173,21 @@ export function InvoiceActionDrawer({
 
   const { item, mode } = modal;
   const amountCheckRequired = requiresAmountCheck(item);
+  const dirty =
+    mode !== "detail" &&
+    (invoiceNoInput.trim() !== modal.defaultNo.trim() ||
+      redAmountInput.trim().length > 0 ||
+      invoiceReasonInput.trim().length > 0 ||
+      invoicePdfFile !== null);
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="large"
       destroyOnHidden
-      mask={{ closable: !submitMutation.isPending }}
-      closable={!submitMutation.isPending}
-      onClose={() => !submitMutation.isPending && onClose()}
+      busy={submitMutation.isPending}
+      dirty={dirty}
+      onClose={onClose}
       title={
         <div>
           <Space size={8} align="center">
@@ -208,9 +215,12 @@ export function InvoiceActionDrawer({
           </div>
         </div>
       }
-      footer={
+      footer={(controls) => (
         <div className="flex justify-end gap-2">
-          <Button disabled={submitMutation.isPending} onClick={onClose}>
+          <Button
+            disabled={submitMutation.isPending}
+            onClick={controls.requestClose}
+          >
             {mode === "detail" ? "关闭" : "取消"}
           </Button>
           {mode !== "detail" && (
@@ -231,7 +241,7 @@ export function InvoiceActionDrawer({
             </Button>
           )}
         </div>
-      }
+      )}
     >
       <form
         id="invoice-action-form"
@@ -353,6 +363,6 @@ export function InvoiceActionDrawer({
 
         {modalError && <Alert type="error" showIcon title={modalError} />}
       </form>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

@@ -27,7 +27,9 @@ export const availableToShip = (line: OrderLineItem) => Math.max(0, quantityToSh
 export const tabForOrder = (order: Order): ShippingTab => {
   const code = resolveOrderStatusCode(order);
   if (code === "COMPLETED") return "DONE";
-  if (code === "AFTER_SALES") return "AFTER_SALES";
+  if (code === "AFTER_SALES" || isOrderAfterSalesBlocked(order)) {
+    return "AFTER_SALES";
+  }
 
   const wLines = warehouseLines(order);
   if (wLines.length > 0) {
@@ -49,9 +51,8 @@ export const tabForOrder = (order: Order): ShippingTab => {
     );
     if (wTotal > 0 && wShipped < wTotal) {
       if (
-        isOrderAfterSalesBlocked(order) ||
-        (wRemainingBeforeFreeze > 0 &&
-          wFrozenUnshipped >= wRemainingBeforeFreeze)
+        wRemainingBeforeFreeze > 0 &&
+        wFrozenUnshipped >= wRemainingBeforeFreeze
       ) {
         return "AFTER_SALES";
       }
@@ -62,24 +63,70 @@ export const tabForOrder = (order: Order): ShippingTab => {
     }
   }
 
-  if (
-    (code === "TO_SHIP" || code === "PARTIALLY_SHIPPED") &&
-    isOrderAfterSalesBlocked(order)
-  ) {
-    return "AFTER_SALES";
-  }
   const bucket = getShippingBucket(order);
   return bucket === "OTHER" ? "SHIPPED" : bucket;
 };
 
+export type ShippingStatusTagColor =
+  | "warning"
+  | "processing"
+  | "success"
+  | "error"
+  | "default";
+
+export interface ShippingOrderStatusDisplay {
+  label: string;
+  color: ShippingStatusTagColor;
+  afterSalesBlocked: boolean;
+}
+
+const ORDER_TONE_TAG_COLOR: Readonly<Record<string, ShippingStatusTagColor>> = {
+  orange: "warning",
+  blue: "processing",
+  green: "success",
+  red: "error",
+  gray: "default",
+};
+
 export const orderStatusTone = (order: Order, hasReadyPickup = false) => {
-  if (hasReadyPickup) return "orange";
   const code = resolveOrderStatusCode(order);
+  if (code === "AFTER_SALES" || isOrderAfterSalesBlocked(order)) return "red";
+  if (hasReadyPickup) return "orange";
   if (code === "COMPLETED") return "gray";
   if (code === "SHIPPED" || code === "IN_TRANSIT" || code === "PENDING_RECEIPT") {
     return "green";
   }
   return getOrderStatusTone(order);
+};
+
+/** 统一 M05 订单展示状态纯函数（全序：售后冻结 > 待自提 > 底层订单态），由表格列、详情抽屉与 CSV 导出共同消费。 */
+export const resolveShippingOrderStatusDisplay = (
+  order: Order,
+  hasReadyPickup: boolean,
+): ShippingOrderStatusDisplay => {
+  const afterSalesBlocked =
+    resolveOrderStatusCode(order) === "AFTER_SALES" ||
+    isOrderAfterSalesBlocked(order);
+  if (afterSalesBlocked) {
+    return {
+      label: "售后冻结",
+      color: "error",
+      afterSalesBlocked: true,
+    };
+  }
+  if (hasReadyPickup) {
+    return {
+      label: "待自提",
+      color: "warning",
+      afterSalesBlocked: false,
+    };
+  }
+  const tone = orderStatusTone(order, false);
+  return {
+    label: order.status,
+    color: ORDER_TONE_TAG_COLOR[tone] ?? "default",
+    afterSalesBlocked: false,
+  };
 };
 
 export const deliveryDisplayLabel = (delivery: Order["delivery"]) =>
@@ -130,7 +177,10 @@ export const orderVisualProduct = (order: Order, products: Product[]): Product =
   };
 };
 
-export const exportOrders = (orders: Order[]) => {
+export const exportOrders = (
+  orders: Order[],
+  readyPickupOrderIds?: ReadonlySet<string>,
+) => {
   const headers = [
     "订单编号",
     "采购客户",
@@ -141,16 +191,22 @@ export const exportOrders = (orders: Order[]) => {
     "下单时间",
     "交付方式",
   ];
-  const rows = orders.map((order) => [
-    order.id,
-    order.buyer,
-    order.item,
-    order.amount,
-    warehouseLines(order).reduce((sum, line) => sum + line.shipped, 0),
-    order.status,
-    order.createdAt,
-    deliveryDisplayLabel(order.delivery),
-  ]);
+  const rows = orders.map((order) => {
+    const statusDisplay = resolveShippingOrderStatusDisplay(
+      order,
+      Boolean(readyPickupOrderIds?.has(order.id)),
+    );
+    return [
+      order.id,
+      order.buyer,
+      order.item,
+      order.amount,
+      warehouseLines(order).reduce((sum, line) => sum + line.shipped, 0),
+      statusDisplay.label,
+      order.createdAt,
+      deliveryDisplayLabel(order.delivery),
+    ];
+  });
   downloadCsvFile(
     `订单发货-${formatShanghaiDate()}.csv`,
     headers,

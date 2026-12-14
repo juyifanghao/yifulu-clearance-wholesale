@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Drawer, Space } from "antd";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import {
   fetchMerchantShipmentTracking,
   formatMerchantClientError,
@@ -20,6 +21,7 @@ import type {
 import {
   isOrderAfterSalesBlocked,
   isOrderAwaitingFreight,
+  resolveOrderStatusCode,
 } from "../../../domain/orderModel";
 import { copyTextToClipboard } from "../../../utils/clipboard";
 import { shortCode } from "../../../utils/format";
@@ -46,6 +48,7 @@ import {
   formatReceiverCopyText,
   quantityToShip,
   resolveOrderShipmentValidation,
+  resolveShippingOrderStatusDisplay,
   warehouseLines,
   type DrawerMode,
 } from "./shippingHelpers";
@@ -98,7 +101,10 @@ export function OrderDrawer({
     () => initialShipForm,
   );
   const [copiedAddr, setCopiedAddr] = useState(false);
-  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
+  const [freightCardState, setFreightCardState] = useState({
+    busy: false,
+    dirty: false,
+  });
   const [extension, setExtension] =
     useState<PickupExtensionState>(INITIAL_EXTENSION);
   const [correction, setCorrection] =
@@ -112,6 +118,15 @@ export function OrderDrawer({
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<number | null>(null);
   const trackingInFlightRef = useRef(new Set<string>());
+
+  const handleFreightCardStateChange = useCallback(
+    (next: { busy: boolean; dirty: boolean }) => {
+      setFreightCardState((prev) =>
+        prev.busy === next.busy && prev.dirty === next.dirty ? prev : next,
+      );
+    },
+    [],
+  );
 
   const shipMutation = useShipMerchantOrderMutation(
     liveUserId,
@@ -225,26 +240,37 @@ export function OrderDrawer({
   const total = lines.reduce((sum, line) => sum + quantityToShip(line), 0);
   const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
   const remaining = lines.reduce((sum, line) => sum + availableToShip(line), 0);
-  const afterSalesBlocked = isOrderAfterSalesBlocked(order);
+  const afterSalesBlocked =
+    resolveOrderStatusCode(order) === "AFTER_SALES" ||
+    isOrderAfterSalesBlocked(order);
+  const hasReadyPickup = orderShipments.some(
+    (s) => s.method === "PICKUP" && s.state === "READY",
+  );
+  const statusDisplay = resolveShippingOrderStatusDisplay(
+    order,
+    hasReadyPickup,
+  );
 
   const correctingShipment = correction.shipmentId
     ? (orderShipments.find((item) => item.id === correction.shipmentId) ?? null)
     : null;
 
-  const dirty = isOrderDrawerDirty({
-    mode,
-    shipForm,
-    initialShipForm,
-    extension,
-    correction,
-    correctionBaseline: correctingShipment
-      ? {
-          carrier: correctingShipment.carrier,
-          trackingNo: correctingShipment.trackingNo,
-        }
-      : null,
-    pickupVerify,
-  });
+  const dirty =
+    freightCardState.dirty ||
+    isOrderDrawerDirty({
+      mode,
+      shipForm,
+      initialShipForm,
+      extension,
+      correction,
+      correctionBaseline: correctingShipment
+        ? {
+            carrier: correctingShipment.carrier,
+            trackingNo: correctingShipment.trackingNo,
+          }
+        : null,
+      pickupVerify,
+    });
 
   const anyBusy =
     shipForm.busy ||
@@ -253,17 +279,8 @@ export function OrderDrawer({
     correctMutation.isPending ||
     extendMutation.isPending ||
     correction.busy ||
-    pickupVerify.verifyingShipmentId !== null;
-
-  const requestClose = () => {
-    if (anyBusy) return;
-    if (dirty && !dirtyConfirmOpen) {
-      setDirtyConfirmOpen(true);
-      return;
-    }
-    setDirtyConfirmOpen(false);
-    onClose();
-  };
+    pickupVerify.verifyingShipmentId !== null ||
+    freightCardState.busy;
 
   const handleCopyReceiver = async () => {
     const ok = await copyTextToClipboard(formatReceiverCopyText(order));
@@ -441,6 +458,13 @@ export function OrderDrawer({
       setPickupVerifyError(shipment.id, "当前岗位无核销提货码权限");
       return;
     }
+    if (afterSalesBlocked) {
+      setPickupVerifyError(
+        shipment.id,
+        "订单存在处理中的售后申请，暂不可核销提货",
+      );
+      return;
+    }
     const code = (pickupVerify.codes[shipment.id] ?? "").trim();
     if (!code) {
       setPickupVerifyError(shipment.id, "请输入买家出示的自提核销码");
@@ -471,11 +495,15 @@ export function OrderDrawer({
   };
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="large"
       destroyOnHidden
-      onClose={requestClose}
+      dirty={dirty}
+      busy={anyBusy}
+      dirtyConfirmTitle="当前有尚未提交保存的编辑内容，确认放弃并关闭吗？"
+      dirtyConfirmDescription="关闭后尚未提交的运单、核价、延期或核销录入内容将被丢弃。"
+      onClose={onClose}
       title={
         <div>
           <div className="text-base font-semibold text-ink-primary">
@@ -486,62 +514,36 @@ export function OrderDrawer({
                 : "录单发货"}
           </div>
           <div className="text-caption font-normal text-ink-muted">
-            订单 #{shortCode(order.id)} · {order.status}
+            订单 #{shortCode(order.id)} · {statusDisplay.label}
           </div>
         </div>
       }
-      footer={
+      footer={(controls) => (
         <OrderDrawerFooter
           order={order}
           mode={mode}
           canShip={canShip}
           afterSalesBlocked={afterSalesBlocked}
           remaining={remaining}
-          busy={shipForm.busy || shipMutation.isPending}
+          busy={anyBusy}
+          submitBusy={shipForm.busy || shipMutation.isPending}
           onModeChange={handleModeChange}
           onConfirmShipment={() => void confirmShipment()}
-          onClose={requestClose}
+          onClose={controls.requestClose}
         />
-      }
+      )}
     >
       <div className="space-y-4">
         {afterSalesBlocked && (
           <Alert
             type="warning"
             showIcon
-            title="该订单存在进行中的售后退款冻结，已暂停发货"
-            description="为避免触发后端售后冻结拦截，请先前往「售后服务」完成处置后再安排发货。"
+            title="该订单存在进行中的售后退款冻结，已暂停发货与自提核销"
+            description="为避免触发后端售后冻结拦截，请先前往「售后服务」完成处置后再安排发货或自提核销。"
           />
         )}
         {mode === "detail" && shipForm.error && (
           <Alert type="error" showIcon title={shipForm.error} />
-        )}
-        {dirty && dirtyConfirmOpen && (
-          <Alert
-            type="warning"
-            showIcon
-            title="当前有尚未提交保存的编辑内容，确认放弃已填写内容吗？"
-            action={
-              <Space size={6}>
-                <Button
-                  size="small"
-                  onClick={() => setDirtyConfirmOpen(false)}
-                >
-                  继续填写
-                </Button>
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => {
-                    setDirtyConfirmOpen(false);
-                    onClose();
-                  }}
-                >
-                  放弃修改
-                </Button>
-              </Space>
-            }
-          />
         )}
 
         <OrderDetailSummary
@@ -562,55 +564,57 @@ export function OrderDrawer({
               merchantId={effectiveMerchantId}
               order={order}
               canQuoteFreight={canQuoteFreight ?? canShip}
+              onStateChange={handleFreightCardStateChange}
               onFreightQuoted={onFreightQuoted}
               onNotify={onNotify}
             />
           ) : (
             <OrderShipmentList
-            orderShipments={orderShipments}
-            wechatSyncByShipment={wechatSyncByShipment}
-            canShip={canShip}
-            canVerifyPickup={canVerifyPickup}
-            busy={shipForm.busy || extendMutation.isPending}
-            trackingMap={trackingMap}
-            extension={extension}
-            correction={correction}
-            pickupVerify={pickupVerify}
-            onLoadTracking={(id) => void handleLoadShipmentTracking(id)}
-            onExtensionChange={(patch) =>
-              setExtension((prev) => ({ ...prev, ...patch }))
-            }
-            onConfirmExtension={(s) => void handleConfirmExtension(s)}
-            onStartCorrection={(s) =>
-              setCorrection({
-                shipmentId: s.id,
-                carrier: s.carrier,
-                trackingNo: s.trackingNo,
-                reason: "",
-                busy: false,
-                error: "",
-              })
-            }
-            onCorrectionChange={(patch) =>
-              setCorrection((prev) => ({ ...prev, ...patch }))
-            }
-            onCancelCorrection={() =>
-              setCorrection((prev) => ({ ...prev, shipmentId: null }))
-            }
-            onSubmitCorrection={(s) => void submitTrackingCorrection(s)}
-            onPickupCodeChange={(shipmentId, code) =>
-              setPickupVerify((prev) => {
-                const nextErrors = { ...prev.errors };
-                delete nextErrors[shipmentId];
-                return {
-                  ...prev,
-                  errors: nextErrors,
-                  codes: { ...prev.codes, [shipmentId]: code },
-                };
-              })
-            }
-            onVerifyPickup={(s) => void handleVerifyPickup(s)}
-          />
+              orderShipments={orderShipments}
+              wechatSyncByShipment={wechatSyncByShipment}
+              canShip={canShip}
+              canVerifyPickup={canVerifyPickup}
+              afterSalesBlocked={afterSalesBlocked}
+              busy={shipForm.busy || extendMutation.isPending}
+              trackingMap={trackingMap}
+              extension={extension}
+              correction={correction}
+              pickupVerify={pickupVerify}
+              onLoadTracking={(id) => void handleLoadShipmentTracking(id)}
+              onExtensionChange={(patch) =>
+                setExtension((prev) => ({ ...prev, ...patch }))
+              }
+              onConfirmExtension={(s) => void handleConfirmExtension(s)}
+              onStartCorrection={(s) =>
+                setCorrection({
+                  shipmentId: s.id,
+                  carrier: s.carrier,
+                  trackingNo: s.trackingNo,
+                  reason: "",
+                  busy: false,
+                  error: "",
+                })
+              }
+              onCorrectionChange={(patch) =>
+                setCorrection((prev) => ({ ...prev, ...patch }))
+              }
+              onCancelCorrection={() =>
+                setCorrection((prev) => ({ ...prev, shipmentId: null }))
+              }
+              onSubmitCorrection={(s) => void submitTrackingCorrection(s)}
+              onPickupCodeChange={(shipmentId, code) =>
+                setPickupVerify((prev) => {
+                  const nextErrors = { ...prev.errors };
+                  delete nextErrors[shipmentId];
+                  return {
+                    ...prev,
+                    errors: nextErrors,
+                    codes: { ...prev.codes, [shipmentId]: code },
+                  };
+                })
+              }
+              onVerifyPickup={(s) => void handleVerifyPickup(s)}
+            />
           )
         ) : (
           <OrderShipForm
@@ -638,6 +642,6 @@ export function OrderDrawer({
           />
         )}
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

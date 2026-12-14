@@ -170,6 +170,10 @@ export const merchantOpsQueryKeys = {
     queryKeys.merchant.resourcePrefix(userId, merchantId, "shipments"),
   shipments: (userId?: string | null, merchantId?: string | null) =>
     queryKeys.merchant.resource(userId, merchantId, "shipments"),
+  readyPickupShipments: (userId?: string | null, merchantId?: string | null) =>
+    queryKeys.merchant.resource(userId, merchantId, "shipments", {
+      state: "READY",
+    }),
   wechatShippingPrefix: (userId?: string | null, merchantId?: string | null) =>
     queryKeys.merchant.resourcePrefix(userId, merchantId, "wechatShipping"),
   wechatShipping: (userId?: string | null, merchantId?: string | null) =>
@@ -292,6 +296,7 @@ export async function fetchMerchantOrderById(options: {
 
 export async function fetchMerchantShipmentsPage(options: {
   merchantId: string;
+  state?: string;
   cursor?: string | null;
   signal?: AbortSignal;
 }): Promise<PagedResponse<MerchantShipment>> {
@@ -303,6 +308,7 @@ export async function fetchMerchantShipmentsPage(options: {
     scope: "merchant",
     surface: "merchant",
     merchantId: options.merchantId,
+    state: options.state,
     cursor: options.cursor ?? null,
     signal: options.signal,
   });
@@ -787,6 +793,41 @@ export function useMerchantShipmentsQuery(
 ) {
   return useInfiniteQuery(
     merchantShipmentsInfiniteQueryOptions(userId, merchantId, enabled),
+    useAppQueryClient(),
+  );
+}
+
+export function merchantReadyPickupShipmentsInfiniteQueryOptions(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+  enabled = true,
+) {
+  return infiniteQueryOptions({
+    queryKey: merchantOpsQueryKeys.readyPickupShipments(userId, merchantId),
+    enabled: Boolean(enabled && merchantId),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      fetchMerchantShipmentsPage({
+        merchantId: merchantId ?? "",
+        state: "READY",
+        cursor: pageParam,
+        signal,
+      }),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
+export function useMerchantReadyPickupShipmentsQuery(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+  enabled = true,
+) {
+  return useInfiniteQuery(
+    merchantReadyPickupShipmentsInfiniteQueryOptions(
+      userId,
+      merchantId,
+      enabled,
+    ),
     useAppQueryClient(),
   );
 }

@@ -4,12 +4,12 @@ import {
   Button,
   DatePicker,
   Descriptions,
-  Drawer,
   Input,
   Segmented,
   Space,
 } from "antd";
 import dayjs from "dayjs";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
 import { CopyId } from "../../../components/ui";
 import { formatPayeeAccount } from "../../../constants/domainLabels";
@@ -96,14 +96,24 @@ export function BankVerificationDrawer({
       ? dayjs(draft.bankReceivedAt)
       : null;
 
+  const initialDraft = target?.initialDraft ?? EMPTY_BANK_VERIFICATION_DRAFT;
+  const dirty = Boolean(
+    target &&
+      (draft.bankApprove !== initialDraft.bankApprove ||
+        draft.bankReference.trim() !== initialDraft.bankReference.trim() ||
+        draft.bankAmountYuan.trim() !== initialDraft.bankAmountYuan.trim() ||
+        draft.bankReceivedAt.trim() !== initialDraft.bankReceivedAt.trim() ||
+        draft.bankNote.trim() !== initialDraft.bankNote.trim()),
+  );
+
   return (
-    <Drawer
+    <ConsoleDrawer
       open={Boolean(target)}
       size="large"
       destroyOnHidden
-      mask={{ closable: !busy }}
-      closable={!busy}
-      onClose={() => !busy && onClose()}
+      busy={busy}
+      dirty={dirty}
+      onClose={onClose}
       title={
         target ? (
           <div>
@@ -119,10 +129,10 @@ export function BankVerificationDrawer({
           "核验银行对公转账水单"
         )
       }
-      footer={
+      footer={(controls) =>
         target ? (
           <div className="flex justify-end gap-2">
-            <Button disabled={busy} onClick={onClose}>
+            <Button disabled={busy} onClick={controls.requestClose}>
               取消
             </Button>
             <Button
@@ -344,6 +354,6 @@ export function BankVerificationDrawer({
           )}
         </form>
       )}
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

@@ -31,6 +31,7 @@ export function SupplierCorrectTrackingModal({
       destroyOnHidden
       mask={{ closable: !busy }}
       closable={!busy}
+      keyboard={!busy}
       onCancel={onRequestClose}
       title={
         correctModal ? (
@@ -43,17 +44,50 @@ export function SupplierCorrectTrackingModal({
         ) : null
       }
       footer={
-        <Space>
-          <Button disabled={busy} onClick={onRequestClose}>取消</Button>
-          <Button
-            type="primary"
-            htmlType="submit"
-            form="supplier-correct-tracking-form"
-            loading={busy}
-          >
-            {busy ? "提交中…" : "确认更正单号"}
-          </Button>
-        </Space>
+        <div className="space-y-2.5">
+          {correctDirty && correctState.dirtyConfirm && (
+            <div
+              role="alertdialog"
+              aria-label="未保存修改关闭确认"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-warning bg-status-warning-soft px-3 py-2 text-left"
+            >
+              <span className="text-console font-medium text-ink-primary">
+                单号更正信息尚未保存，确认放弃已填写内容吗？
+              </span>
+              <Space size={6}>
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => onPatch({ dirtyConfirm: false })}
+                >
+                  继续填写
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  type="primary"
+                  disabled={busy}
+                  onClick={onDiscardClose}
+                >
+                  放弃关闭
+                </Button>
+              </Space>
+            </div>
+          )}
+          <div className="flex justify-end">
+            <Space>
+              <Button disabled={busy} onClick={onRequestClose}>取消</Button>
+              <Button
+                type="primary"
+                htmlType="submit"
+                form="supplier-correct-tracking-form"
+                loading={busy}
+              >
+                {busy ? "提交中…" : "确认更正单号"}
+              </Button>
+            </Space>
+          </div>
+        </div>
       }
     >
       {correctModal && (
@@ -63,19 +97,6 @@ export function SupplierCorrectTrackingModal({
           onSubmit={onSubmit}
           className="space-y-3.5 pt-1"
         >
-          {correctDirty && correctState.dirtyConfirm && (
-            <Alert
-              type="warning"
-              showIcon
-              title="单号更正信息尚未保存，确认放弃已填写内容吗？"
-              action={
-                <Space size={6}>
-                  <Button size="small" onClick={() => onPatch({ dirtyConfirm: false })}>继续填写</Button>
-                  <Button size="small" danger onClick={onDiscardClose}>放弃关闭</Button>
-                </Space>
-              }
-            />
-          )}
 
           <div className="flex flex-wrap gap-1.5">
             {CARRIER_PRESETS.map((item) => (

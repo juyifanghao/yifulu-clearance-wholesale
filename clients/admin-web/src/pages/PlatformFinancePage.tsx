@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
-import { Tabs } from "antd";
+import { Tabs, Tag } from "antd";
+import { isWechatShippingAbnormal } from "../constants/domainLabels";
 import {
   ANONYMOUS_ACCESS,
   hasAnyPermission,
@@ -191,6 +192,25 @@ export function PlatformFinancePage({
     [primaryErrorCause],
   );
 
+  const wechatShippingError = useMemo(() => {
+    if (
+      !canReadWechatShipping ||
+      !wechatShippingQuery.error ||
+      isForbiddenQueryError(wechatShippingQuery.error)
+    ) {
+      return null;
+    }
+    return classifyQueryError(
+      wechatShippingQuery.error,
+      "读取微信发货同步状态失败，请稍后重试",
+    );
+  }, [canReadWechatShipping, wechatShippingQuery.error]);
+
+  const wechatAbnormalCount = useMemo(
+    () => wechatShippings.filter(isWechatShippingAbnormal).length,
+    [wechatShippings],
+  );
+
   const isReloading =
     overviewQuery.isFetching ||
     paymentsQuery.isFetching ||
@@ -303,7 +323,23 @@ export function PlatformFinancePage({
     },
     {
       key: "wechatShipping",
-      label: `微信发货同步 (${wechatShippings.length}${wechatShippingQuery.hasNextPage ? "+" : ""})`,
+      label: (
+        <span className="inline-flex items-center gap-1.5">
+          <span>
+            微信发货同步 (
+            {wechatShippingError && wechatShippings.length === 0
+              ? "—"
+              : `${wechatShippings.length}${wechatShippingQuery.hasNextPage ? "+" : ""}`}
+            )
+          </span>
+          {wechatAbnormalCount > 0 && (
+            <Tag color="error" className="m-0 text-2xs">
+              {wechatAbnormalCount}
+              {wechatShippingQuery.hasNextPage ? "+" : ""} 异常
+            </Tag>
+          )}
+        </span>
+      ),
     },
   ];
 
@@ -407,9 +443,15 @@ export function PlatformFinancePage({
             canReadWechatShipping={canReadWechatShipping}
             canVerify={canVerify}
             health={healthQuery.data ?? null}
-            loading={wechatShippingQuery.isLoading}
+            loading={
+              wechatShippingQuery.isLoading ||
+              (wechatShippingQuery.isFetching &&
+                !wechatShippingQuery.isFetchingNextPage)
+            }
+            error={wechatShippingError}
             hasMore={Boolean(wechatShippingQuery.hasNextPage)}
             loadingMore={wechatShippingQuery.isFetchingNextPage}
+            onRetry={() => void wechatShippingQuery.refetch()}
             onLoadMore={() => void wechatShippingQuery.fetchNextPage()}
             onFinanceMutated={onFinanceMutated}
             onNotify={onNotify}
