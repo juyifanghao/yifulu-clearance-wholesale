@@ -98,6 +98,7 @@ export interface StorefrontMainViewProps {
     inquirySub?: BuyerInquirySubTab,
   ) => void;
   onBuyerTabChange: (nextTab: BuyerCenterTab) => void;
+  onOpenOrder?: (orderId: string) => void;
   onOpenProductById: (listingId: string) => void;
   onPayOrder: (order: BuyerOrder) => void;
   onCheckoutWithQuote: (selections: CheckoutSelection[]) => void;
@@ -154,6 +155,7 @@ export function StorefrontMainView({
   onRequireLogin,
   onOpenBuyerCenter,
   onBuyerTabChange,
+  onOpenOrder,
   onOpenProductById,
   onPayOrder,
   onCheckoutWithQuote,
@@ -273,6 +275,7 @@ export function StorefrontMainView({
                 initialInquirySubTab={route.buyerInquirySubTab}
                 highlightOrderId={route.highlightOrderId}
                 onTabChange={onBuyerTabChange}
+                onOpenOrder={onOpenOrder}
                 onBackToMarket={onGoHome}
                 onOpenShop={onOpenShop}
                 onOpenProductById={onOpenProductById}

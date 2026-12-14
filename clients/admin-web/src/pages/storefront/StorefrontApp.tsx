@@ -307,7 +307,9 @@ export function StorefrontApp({
     if (!pendingBuyerRouteAuthRef.current) {
       pendingBuyerRouteAuthRef.current = true;
       const targetTab = nav.route.buyerTab;
-      pendingAfterLoginRef.current = () => openBuyerTabDirectly(targetTab);
+      const targetHighlightOrderId = nav.route.highlightOrderId;
+      pendingAfterLoginRef.current = () =>
+        openBuyerTabDirectly(targetTab, targetHighlightOrderId);
       setAuthModal({
         open: true,
         mode: "login",
@@ -320,6 +322,7 @@ export function StorefrontApp({
     data.capabilities.clearanceEnabled,
     effectiveSessionChecking,
     nav.route.buyerTab,
+    nav.route.highlightOrderId,
     nav.route.pageView,
     openBuyerTabDirectly,
     user,
@@ -628,6 +631,7 @@ export function StorefrontApp({
         }
         onOpenBuyerCenter={nav.handleOpenBuyerCenter}
         onBuyerTabChange={nav.handleBuyerTabChange}
+        onOpenOrder={nav.openOrderInBuyerCenter}
         onOpenProductById={(listingId) => {
           void nav.handleOpenProductById(listingId);
         }}

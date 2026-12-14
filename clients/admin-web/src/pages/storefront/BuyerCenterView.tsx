@@ -39,6 +39,7 @@ import {
   SF_STATE_BOX,
 } from "./StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import { buildBuyerOrderHash, pushStorefrontHash } from "./storefrontRouting";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
@@ -57,6 +58,7 @@ export function BuyerCenterView({
   initialInquirySubTab = "quotes",
   highlightOrderId,
   onTabChange,
+  onOpenOrder,
   onBackToMarket,
   onOpenShop,
   onOpenProductById,
@@ -73,6 +75,7 @@ export function BuyerCenterView({
   initialInquirySubTab?: BuyerInquirySubTab;
   highlightOrderId?: string;
   onTabChange: (next: BuyerCenterTab) => void;
+  onOpenOrder?: (orderId: string) => void;
   onBackToMarket: () => void;
   onOpenShop: (merchantId: string) => void;
   onOpenProductById: (listingId: string) => void;
@@ -89,6 +92,7 @@ export function BuyerCenterView({
   const buyerCenterQuery = useStorefrontBuyerCenterQuery(tabInstanceKey);
 
   const [actionError, setActionError] = useState("");
+  const [localHighlightOrderId, setLocalHighlightOrderId] = useState("");
   const [localPickupCodes, setLocalPickupCodes] = useState<
     Record<string, string>
   >({});
@@ -222,7 +226,28 @@ export function BuyerCenterView({
     closeTrackingModal();
     setModalTargets({ invoice: null, afOrder: null });
     setActionError("");
+    if (activeTab !== "orders") {
+      setLocalHighlightOrderId("");
+    }
   }, [activeTab, userId, closeTrackingModal]);
+
+  const effectiveHighlightOrderId =
+    highlightOrderId?.trim() || localHighlightOrderId;
+
+  const handleOpenOrder = useCallback(
+    (orderId: string) => {
+      const cleanId = orderId.trim();
+      if (!cleanId) return;
+      if (onOpenOrder) {
+        onOpenOrder(cleanId);
+        return;
+      }
+      setLocalHighlightOrderId(cleanId);
+      onTabChange("orders");
+      pushStorefrontHash(buildBuyerOrderHash(cleanId));
+    },
+    [onOpenOrder, onTabChange],
+  );
 
   const loadAll = useCallback(async () => {
     setActionError("");
@@ -280,10 +305,14 @@ export function BuyerCenterView({
         timestamps.push(s.pickupExpiresAt);
       }
     }
-    for (const apt of appointments) {
+    for (const apt of appointments as ReadonlyArray<
+      (typeof appointments)[number] & {
+        _lot?: { expiresAt?: string | null } | null;
+      }
+    >) {
       const st = String(apt.state ?? "REQUESTED").trim().toUpperCase();
       if (st === "REQUESTED" || st === "ACCEPTED" || st === "CONFIRMED") {
-        timestamps.push(apt.requestedAt);
+        timestamps.push(apt.requestedAt, apt._lot?.expiresAt);
       }
     }
     for (const order of orders) {
@@ -412,7 +441,7 @@ export function BuyerCenterView({
                 latestVoucherByOrderId={latestVoucherByOrderId}
                 invoicesByOrder={invoicesByOrder}
                 bucketCounts={bucketCounts}
-                highlightOrderId={highlightOrderId}
+                highlightOrderId={effectiveHighlightOrderId}
                 pickupCodes={pickupCodes}
                 quoteNowMs={quoteNowMs}
                 ordersError={queryErrors.orders}
@@ -462,6 +491,7 @@ export function BuyerCenterView({
                 onBackToMarket={onBackToMarket}
                 onOpenProductById={onOpenProductById}
                 onCheckoutWithQuote={onCheckoutWithQuote}
+                onOpenOrder={handleOpenOrder}
                 onDataChanged={onDataChanged}
                 onNotify={onNotify}
               />
@@ -473,6 +503,7 @@ export function BuyerCenterView({
                 shopsById={shopsById}
                 afterSalesError={queryErrors.afterSales}
                 onReload={loadAll}
+                onOpenOrder={handleOpenOrder}
                 onNotify={onNotify}
               />
             ) : activeTab === "addresses" ? (

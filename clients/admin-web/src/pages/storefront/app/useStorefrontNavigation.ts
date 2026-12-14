@@ -16,6 +16,7 @@ import type { LiveUser, ToastMessage } from "../../../types";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
   buildBuyerHash,
+  buildBuyerOrderHash,
   pushStorefrontHash,
   replaceStorefrontHash,
   type ParsedStorefrontRoute,
@@ -292,21 +293,41 @@ export function useStorefrontNavigation({
     [allItems, onNotify, openProductDetailPage, queryClient],
   );
 
-  const openOrderInBuyerCenter = useCallback((orderId: string) => {
-    dispatchRoute({ type: "VIEW_ORDER_IN_CENTER", orderId });
-    pushStorefrontHash("#market/buyer/orders");
-    window.scrollTo(0, 0);
-  }, []);
+  const openOrderInBuyerCenter = useCallback(
+    (orderId: string) => {
+      const cleanId = orderId.trim();
+      suppressMountResetRef.current = false;
+      dispatchRoute({ type: "VIEW_ORDER_IN_CENTER", orderId: cleanId });
+      pushStorefrontHash(buildBuyerOrderHash(cleanId));
+      if (!cleanId) {
+        window.scrollTo(0, 0);
+      }
+    },
+    [suppressMountResetRef],
+  );
 
   const redirectGuestToMarket = useCallback(() => {
     dispatchRoute({ type: "SET_PAGE_VIEW", pageView: "market" });
     replaceStorefrontHash("#market");
   }, []);
 
-  const openBuyerTabDirectly = useCallback((tab: BuyerCenterTab) => {
-    dispatchRoute({ type: "OPEN_BUYER_CENTER", tab });
-    replaceStorefrontHash(buildBuyerHash(tab));
-  }, []);
+  const openBuyerTabDirectly = useCallback(
+    (tab: BuyerCenterTab, highlightOrderId?: string) => {
+      const cleanHighlight =
+        tab === "orders" ? (highlightOrderId?.trim() ?? "") : "";
+      if (cleanHighlight) {
+        dispatchRoute({
+          type: "VIEW_ORDER_IN_CENTER",
+          orderId: cleanHighlight,
+        });
+        replaceStorefrontHash(buildBuyerOrderHash(cleanHighlight));
+        return;
+      }
+      dispatchRoute({ type: "OPEN_BUYER_CENTER", tab });
+      replaceStorefrontHash(buildBuyerHash(tab));
+    },
+    [],
+  );
 
   return {
     route,
