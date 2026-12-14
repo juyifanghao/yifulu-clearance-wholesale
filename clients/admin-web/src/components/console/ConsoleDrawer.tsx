@@ -95,7 +95,7 @@ export function ConsoleDrawer({
       <Drawer
         open={open}
         size={size}
-        width={width}
+        {...(width !== undefined ? { width } : {})}
         title={title}
         extra={extra}
         destroyOnHidden={destroyOnHidden}
