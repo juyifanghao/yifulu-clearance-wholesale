@@ -4,7 +4,11 @@ export type ParsedStorefrontRoute =
   | { view: "market" }
   | { view: "product"; listingId: string }
   | { view: "shop"; merchantId: string }
-  | { view: "buyer-center"; buyerTab: BuyerCenterTab };
+  | {
+      view: "buyer-center";
+      buyerTab: BuyerCenterTab;
+      highlightOrderId?: string;
+    };
 
 export function safeDecode(segment: string): string {
   try {
@@ -43,6 +47,27 @@ export function buildBuyerHash(tab: BuyerCenterTab): string {
   return `#market/buyer/${buyerTabToHashSegment(tab)}`;
 }
 
+export function buildBuyerOrderHash(orderId?: string): string {
+  const cleanId = orderId?.trim() ?? "";
+  return cleanId
+    ? `#market/buyer/orders?order=${encodeURIComponent(cleanId)}`
+    : buildBuyerHash("orders");
+}
+
+function extractQueryParam(query: string, key: string): string {
+  if (!query) return "";
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const eqIdx = part.indexOf("=");
+    const rawKey = eqIdx === -1 ? part : part.slice(0, eqIdx);
+    if (safeDecode(rawKey) === key) {
+      const rawVal = eqIdx === -1 ? "" : part.slice(eqIdx + 1);
+      return safeDecode(rawVal).trim();
+    }
+  }
+  return "";
+}
+
 export function parseStorefrontHash(rawHash: string): ParsedStorefrontRoute | null {
   const hash = (rawHash || "").trim();
   if (
@@ -59,9 +84,12 @@ export function parseStorefrontHash(rawHash: string): ParsedStorefrontRoute | nu
     return { view: "market" };
   }
   const rest = hash.slice("#market/".length);
-  const slashIdx = rest.indexOf("/");
-  const kind = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
-  const param = slashIdx === -1 ? "" : rest.slice(slashIdx + 1).split("?")[0];
+  const qIdx = rest.indexOf("?");
+  const pathPart = qIdx === -1 ? rest : rest.slice(0, qIdx);
+  const queryPart = qIdx === -1 ? "" : rest.slice(qIdx + 1);
+  const slashIdx = pathPart.indexOf("/");
+  const kind = slashIdx === -1 ? pathPart : pathPart.slice(0, slashIdx);
+  const param = slashIdx === -1 ? "" : pathPart.slice(slashIdx + 1);
 
   if (kind === "product" && param) {
     const listingId = safeDecode(param).trim();
@@ -76,8 +104,13 @@ export function parseStorefrontHash(rawHash: string): ParsedStorefrontRoute | nu
     }
   }
   if (kind === "buyer") {
-    const tab = buyerTabFromSegment(safeDecode(param).trim() || "orders");
-    return { view: "buyer-center", buyerTab: tab ?? "orders" };
+    const buyerTab =
+      buyerTabFromSegment(safeDecode(param).trim() || "orders") ?? "orders";
+    const highlightOrderId =
+      buyerTab === "orders" ? extractQueryParam(queryPart, "order") : "";
+    return highlightOrderId
+      ? { view: "buyer-center", buyerTab, highlightOrderId }
+      : { view: "buyer-center", buyerTab };
   }
   return { view: "market" };
 }

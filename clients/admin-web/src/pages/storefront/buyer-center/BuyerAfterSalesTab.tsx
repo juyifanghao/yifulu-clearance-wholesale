@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import { Image as ImageIcon } from "lucide-react";
 import { QueryErrorBanner } from "../../../components/ui/LayoutPrimitives";
 import { formatAfterSalesTimelineNote } from "../../../domain/afterSalesTimeline";
@@ -25,7 +31,7 @@ import {
   formatYuan,
   shortDocNo,
 } from "../storefrontFormat";
-import { buildBuyerHash } from "../storefrontRouting";
+import { buildBuyerOrderHash, pushStorefrontHash } from "../storefrontRouting";
 import type { BuyerAfterSales, ShopDetail } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { allocationYuan, storefrontToneBadgeClass } from "./buyerCenterModels";
@@ -163,6 +169,59 @@ export function BuyerAfterSalesTab({
     };
   }, []);
 
+  const clearReturnFormState = useCallback((afId: string) => {
+    setReturnTargetId((prev) => (prev === afId ? "" : prev));
+    setReturnDrafts((prev) => {
+      if (!(afId in prev)) return prev;
+      const next = { ...prev };
+      delete next[afId];
+      return next;
+    });
+    setReturnFormErrors((prev) => {
+      if (!(afId in prev)) return prev;
+      const next = { ...prev };
+      delete next[afId];
+      return next;
+    });
+  }, []);
+
+  const clearDisputeFormState = useCallback((afId: string) => {
+    setDisputeTargetId((prev) => (prev === afId ? "" : prev));
+    setDisputeDrafts((prev) => {
+      if (!(afId in prev)) return prev;
+      const next = { ...prev };
+      delete next[afId];
+      return next;
+    });
+    setDisputeFormErrors((prev) => {
+      if (!(afId in prev)) return prev;
+      const next = { ...prev };
+      delete next[afId];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (disputeTargetId) {
+      const target = afterSales.find((item) => item.id === disputeTargetId);
+      if (!target || target.state !== "REJECTED") {
+        clearDisputeFormState(disputeTargetId);
+      }
+    }
+    if (returnTargetId) {
+      const target = afterSales.find((item) => item.id === returnTargetId);
+      if (!target || target.state !== "RETURN_REQUIRED") {
+        clearReturnFormState(returnTargetId);
+      }
+    }
+  }, [
+    afterSales,
+    clearDisputeFormState,
+    clearReturnFormState,
+    disputeTargetId,
+    returnTargetId,
+  ]);
+
   const getReturnDraft = (afId: string): ReturnDraft =>
     returnDrafts[afId] ?? DEFAULT_RETURN_DRAFT;
 
@@ -184,12 +243,15 @@ export function BuyerAfterSalesTab({
   };
 
   const jumpToOrder = (orderId: string) => {
+    const cleanId = orderId.trim();
+    if (!cleanId) return;
     if (onOpenOrder) {
-      onOpenOrder(orderId);
+      onOpenOrder(cleanId);
       return;
     }
+    pushStorefrontHash(buildBuyerOrderHash(cleanId));
     if (typeof window !== "undefined") {
-      window.location.hash = buildBuyerHash("orders");
+      window.dispatchEvent(new Event("hashchange"));
     }
   };
 
@@ -228,6 +290,10 @@ export function BuyerAfterSalesTab({
         await storefrontApi.withdrawAfterSales(afId);
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("已撤回售后申请", "info");
+        if (tabMountedRef.current) {
+          clearDisputeFormState(afId);
+          clearReturnFormState(afId);
+        }
         await onReload();
       } catch (cause) {
         if (actionGateRef.current.isCurrent(epoch)) {
@@ -276,17 +342,7 @@ export function BuyerAfterSalesTab({
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("退货物流单号已提交", "success");
         if (tabMountedRef.current) {
-          setReturnTargetId("");
-          setReturnDrafts((prev) => {
-            const next = { ...prev };
-            delete next[afId];
-            return next;
-          });
-          setReturnFormErrors((prev) => {
-            const next = { ...prev };
-            delete next[afId];
-            return next;
-          });
+          clearReturnFormState(afId);
         }
         await onReload();
       } catch (cause) {
@@ -329,17 +385,7 @@ export function BuyerAfterSalesTab({
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("已提交平台客服仲裁", "success");
         if (tabMountedRef.current) {
-          setDisputeTargetId("");
-          setDisputeDrafts((prev) => {
-            const next = { ...prev };
-            delete next[afId];
-            return next;
-          });
-          setDisputeFormErrors((prev) => {
-            const next = { ...prev };
-            delete next[afId];
-            return next;
-          });
+          clearDisputeFormState(afId);
         }
         await onReload();
       } catch (cause) {
@@ -671,11 +717,7 @@ export function BuyerAfterSalesTab({
                         type="button"
                         className={SF_BTN_GHOST_SM}
                         onClick={() => {
-                          setReturnTargetId("");
-                          setReturnFormErrors((prev) => ({
-                            ...prev,
-                            [af.id]: "",
-                          }));
+                          clearReturnFormState(af.id);
                         }}
                       >
                         取消
@@ -691,7 +733,7 @@ export function BuyerAfterSalesTab({
                   </form>
                 )}
 
-                {disputeTargetId === af.id && (
+                {disputeTargetId === af.id && af.state === "REJECTED" && (
                   <form
                     className="space-y-3 border-t border-line bg-canvas-subtle p-4"
                     onSubmit={(e) => {
@@ -725,11 +767,7 @@ export function BuyerAfterSalesTab({
                         type="button"
                         className={SF_BTN_GHOST_SM}
                         onClick={() => {
-                          setDisputeTargetId("");
-                          setDisputeFormErrors((prev) => ({
-                            ...prev,
-                            [af.id]: "",
-                          }));
+                          clearDisputeFormState(af.id);
                         }}
                       >
                         取消

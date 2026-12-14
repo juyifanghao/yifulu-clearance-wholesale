@@ -38,7 +38,10 @@ export function createInitialStorefrontRouteState(): StorefrontRouteState {
     buyerTab: bootRoute.view === "buyer-center" ? bootRoute.buyerTab : "orders",
     buyerOrderBucket: "ALL",
     buyerInquirySubTab: "quotes",
-    highlightOrderId: "",
+    highlightOrderId:
+      bootRoute.view === "buyer-center"
+        ? (bootRoute.highlightOrderId?.trim() ?? "")
+        : "",
     detailItem: null,
     coldProductId: bootRoute.view === "product" ? bootRoute.listingId : "",
     coldProductLoading: bootRoute.view === "product",
@@ -85,6 +88,7 @@ export function storefrontRouteReducer(
           ...state,
           pageView: "market",
           activeShopId: "",
+          highlightOrderId: "",
           coldProductId: "",
           coldProductLoading: false,
           coldProductError: "",
@@ -107,15 +111,19 @@ export function storefrontRouteReducer(
         return {
           ...state,
           activeShopId: parsed.merchantId,
+          highlightOrderId: "",
           pageView: "shop",
           coldProductId: "",
           coldProductLoading: false,
           coldProductError: "",
         };
       }
+      const nextHighlightOrderId = parsed.highlightOrderId?.trim() ?? "";
       return {
         ...state,
         buyerTab: parsed.buyerTab,
+        buyerOrderBucket: nextHighlightOrderId ? "ALL" : state.buyerOrderBucket,
+        highlightOrderId: nextHighlightOrderId,
         pageView: "buyer-center",
         coldProductId: "",
         coldProductLoading: false,
@@ -174,17 +182,19 @@ export function storefrontRouteReducer(
         buyerTab: action.tab,
         buyerOrderBucket: action.orderBucket ?? state.buyerOrderBucket,
         buyerInquirySubTab: action.inquirySub ?? state.buyerInquirySubTab,
+        highlightOrderId: "",
         pageView: "buyer-center",
         coldProductId: "",
         coldProductLoading: false,
         coldProductError: "",
       };
     case "SET_BUYER_TAB":
-      return { ...state, buyerTab: action.tab };
-    case "VIEW_ORDER_IN_CENTER":
+      return { ...state, buyerTab: action.tab, highlightOrderId: "" };
+    case "VIEW_ORDER_IN_CENTER": {
+      const cleanOrderId = action.orderId.trim();
       return {
         ...state,
-        highlightOrderId: action.orderId,
+        highlightOrderId: cleanOrderId,
         buyerTab: "orders",
         buyerOrderBucket: "ALL",
         pageView: "buyer-center",
@@ -192,6 +202,7 @@ export function storefrontRouteReducer(
         coldProductLoading: false,
         coldProductError: "",
       };
+    }
     case "COLD_PRODUCT_START":
       return { ...state, coldProductLoading: true, coldProductError: "" };
     case "COLD_PRODUCT_LOADED":

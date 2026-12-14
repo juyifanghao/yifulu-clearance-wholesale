@@ -103,15 +103,29 @@ export function BuyerOrdersTab({
   onDataChanged?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
-  const [orderBucket, setOrderBucket] =
-    useState<BuyerOrderBucket>(initialOrderBucket);
+  const cleanHighlightId = highlightOrderId?.trim() ?? "";
+  const [orderBucket, setOrderBucket] = useState<BuyerOrderBucket>(() =>
+    cleanHighlightId ? "ALL" : initialOrderBucket,
+  );
   const [orderSearch, setOrderSearch] = useState("");
   const [actionBusyId, setActionBusyId] = useState("");
   const tabMountedRef = useRef(true);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const orderNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const lastScrolledOrderIdRef = useRef("");
 
   useEffect(() => {
-    setOrderBucket(initialOrderBucket);
-  }, [initialOrderBucket]);
+    setOrderBucket(cleanHighlightId ? "ALL" : initialOrderBucket);
+  }, [cleanHighlightId, initialOrderBucket]);
+
+  useEffect(() => {
+    if (!cleanHighlightId) {
+      lastScrolledOrderIdRef.current = "";
+      return;
+    }
+    setOrderBucket("ALL");
+    setOrderSearch("");
+  }, [cleanHighlightId]);
 
   useEffect(() => {
     tabMountedRef.current = true;
@@ -173,6 +187,29 @@ export function BuyerOrdersTab({
     shopsById,
     shipmentsByOrderId,
   ]);
+
+  const targetOrderVisible = useMemo(
+    () =>
+      Boolean(cleanHighlightId) &&
+      filteredOrders.some((order) => order.id === cleanHighlightId),
+    [cleanHighlightId, filteredOrders],
+  );
+
+  useEffect(() => {
+    if (!cleanHighlightId || !targetOrderVisible) return;
+    if (lastScrolledOrderIdRef.current === cleanHighlightId) return;
+    const el =
+      orderNodeMapRef.current.get(cleanHighlightId) ??
+      Array.from(
+        listContainerRef.current?.querySelectorAll<HTMLElement>(
+          "[data-buyer-order-id]",
+        ) ?? [],
+      ).find((node) => node.dataset.buyerOrderId === cleanHighlightId) ??
+      null;
+    if (!el) return;
+    lastScrolledOrderIdRef.current = cleanHighlightId;
+    el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [cleanHighlightId, targetOrderVisible]);
 
   const runOrderAction = (
     lockKey: string,
@@ -430,39 +467,52 @@ export function BuyerOrdersTab({
           )}
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div ref={listContainerRef} className="space-y-3.5">
           {filteredOrders.map((order) => (
-            <BuyerOrderCard
+            <div
               key={order.id}
-              order={order}
-              orderPayment={paymentByOrderId.get(order.id)}
-              latestVoucher={latestVoucherByOrderId.get(order.id)}
-              shop={shopsById[order.merchantId]}
-              orderShipments={shipmentsByOrderId.get(order.id) ?? []}
-              shipmentsError={shipmentsError}
-              existingInv={invoicesByOrder.get(order.id)}
-              highlighted={highlightOrderId === order.id}
-              pickupCodes={pickupCodes}
-              quoteNowMs={quoteNowMs}
-              actionBusyId={actionBusyId}
-              onReload={() => void onReload()}
-              onNotify={onNotify}
-              onOpenShop={onOpenShop}
-              onOpenProductById={onOpenProductById}
-              onCopyText={onCopyText}
-              onPickupCodeLoaded={onPickupCodeLoaded}
-              onPickupCodeError={onPickupCodeError}
-              onOpenTracking={onOpenTracking}
-              onConfirmReceive={(sh, cum) => void handleConfirmReceive(sh, cum)}
-              onReorder={(o) => void handleReorder(o)}
-              onCancelOrder={(id) => void handleCancelOrder(id)}
-              onConfirmOrderFreight={(o, accept) =>
-                void handleConfirmOrderFreight(o, accept)
-              }
-              onPayOrder={onPayOrder}
-              onOpenInvoiceModal={onOpenInvoiceModal}
-              onOpenAfterSales={onOpenAfterSales}
-            />
+              data-buyer-order-id={order.id}
+              ref={(node) => {
+                if (node) {
+                  orderNodeMapRef.current.set(order.id, node);
+                } else {
+                  orderNodeMapRef.current.delete(order.id);
+                }
+              }}
+            >
+              <BuyerOrderCard
+                order={order}
+                orderPayment={paymentByOrderId.get(order.id)}
+                latestVoucher={latestVoucherByOrderId.get(order.id)}
+                shop={shopsById[order.merchantId]}
+                orderShipments={shipmentsByOrderId.get(order.id) ?? []}
+                shipmentsError={shipmentsError}
+                existingInv={invoicesByOrder.get(order.id)}
+                highlighted={
+                  cleanHighlightId !== "" && cleanHighlightId === order.id
+                }
+                pickupCodes={pickupCodes}
+                quoteNowMs={quoteNowMs}
+                actionBusyId={actionBusyId}
+                onReload={() => void onReload()}
+                onNotify={onNotify}
+                onOpenShop={onOpenShop}
+                onOpenProductById={onOpenProductById}
+                onCopyText={onCopyText}
+                onPickupCodeLoaded={onPickupCodeLoaded}
+                onPickupCodeError={onPickupCodeError}
+                onOpenTracking={onOpenTracking}
+                onConfirmReceive={(sh, cum) => void handleConfirmReceive(sh, cum)}
+                onReorder={(o) => void handleReorder(o)}
+                onCancelOrder={(id) => void handleCancelOrder(id)}
+                onConfirmOrderFreight={(o, accept) =>
+                  void handleConfirmOrderFreight(o, accept)
+                }
+                onPayOrder={onPayOrder}
+                onOpenInvoiceModal={onOpenInvoiceModal}
+                onOpenAfterSales={onOpenAfterSales}
+              />
+            </div>
           ))}
         </div>
       )}
