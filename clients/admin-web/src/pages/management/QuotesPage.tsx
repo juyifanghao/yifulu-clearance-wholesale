@@ -10,6 +10,7 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import { resolveMerchantQuoteStatus } from "../../domain/clearanceValidity";
+import { useExpiryClock } from "../../hooks/useExpiryClock";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformQuotesQuery } from "../../queries/platform/platformOrdersQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
@@ -66,13 +67,28 @@ export function QuotesPage({
     [propQuotes, quotesQuery.data?.pages],
   );
 
+  const quoteExpiryTimestamps = useMemo(
+    () =>
+      quotes.flatMap((quote) => {
+        const status = resolveMerchantQuoteStatus(quote);
+        return status === "待回复" ||
+          status === "已报价" ||
+          status === "已接受" ||
+          status === "已接受 · 待下单"
+          ? [quote.expiresAtIso, quote.lotExpiresAtIso]
+          : [];
+      }),
+    [quotes],
+  );
+  const [quoteNowMs] = useExpiryClock(quoteExpiryTimestamps);
+
   const liveQuotes = useMemo(
     () =>
       quotes.map((quote) => ({
         ...quote,
-        status: resolveMerchantQuoteStatus(quote),
+        status: resolveMerchantQuoteStatus(quote, quoteNowMs),
       })),
-    [quotes],
+    [quotes, quoteNowMs],
   );
 
   const visible = useMemo(

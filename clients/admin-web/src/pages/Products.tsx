@@ -13,6 +13,8 @@ import {
   hasPermission,
   type AccessContext,
 } from "../domain/accessControl";
+import { resolveClearanceLotState } from "../domain/clearanceValidity";
+import { useExpiryClock } from "../hooks/useExpiryClock";
 import { isForbiddenQueryError } from "../queries/financeQueries";
 import {
   useBatchModerateListingsMutation,
@@ -93,10 +95,51 @@ export function ProductPage({
     [propProducts, productsQuery.data?.pages],
   );
 
-  const modeProducts = useMemo(
+  const rawModeProducts = useMemo(
     () =>
       products.filter((product) => mode === "all" || product.mode === mode),
     [products, mode],
+  );
+  const clearanceExpiryTimestamps = useMemo(
+    () =>
+      rawModeProducts
+        .filter(
+          (product) =>
+            product.mode === "clearance" &&
+            product.status === "PUBLISHED" &&
+            !product.expired,
+        )
+        .map((product) => product.expiresAtIso ?? product.expiresAt),
+    [rawModeProducts],
+  );
+  const [productNowMs] = useExpiryClock(clearanceExpiryTimestamps);
+  const modeProducts = useMemo(
+    () =>
+      rawModeProducts.map((product) => {
+        if (product.mode !== "clearance") return product;
+        const validity = resolveClearanceLotState(
+          {
+            listingState: product.status,
+            effectiveState: product.effectiveState,
+            expired: product.expired,
+            expiresAt: product.expiresAt,
+            expiresAtIso: product.expiresAtIso,
+          },
+          productNowMs,
+        );
+        if (
+          product.expired === validity.expired &&
+          product.effectiveState === validity.effectiveState
+        ) {
+          return product;
+        }
+        return {
+          ...product,
+          expired: validity.expired,
+          effectiveState: validity.effectiveState,
+        };
+      }),
+    [rawModeProducts, productNowMs],
   );
   const pendingCountInMode = useMemo(
     () => modeProducts.filter((p) => p.status === "PENDING_REVIEW").length,

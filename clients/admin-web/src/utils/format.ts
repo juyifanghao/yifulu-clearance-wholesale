@@ -19,18 +19,51 @@ export const CATEGORY_LABELS: Record<string, string> = {
   CATERING: "餐饮耗材",
 };
 
-export const formatCategory = (raw?: string | null): string => {
+const DYNAMIC_CATEGORY_LABELS = new Map<string, string>();
+const RAW_CATEGORY_CODE_RE = /^[A-Z][A-Z0-9_]+$/;
+
+/** 注册动态拉取的平台类目名称映射，供全局 `formatCategory` / `formatCategories` 统一解析。 */
+export const registerCategoryLabels = (
+  categories: ReadonlyArray<{ code?: string | null; name?: string | null }>,
+): void => {
+  for (const item of categories) {
+    const code = item.code?.trim().toUpperCase();
+    const name = item.name?.trim();
+    if (code && name) {
+      DYNAMIC_CATEGORY_LABELS.set(code, name);
+    }
+  }
+};
+
+export const formatCategory = (
+  raw?: string | null,
+  customLabels?: ReadonlyMap<string, string> | Readonly<Record<string, string>>,
+): string => {
   if (!raw) return "未分类";
   const trimmed = raw.trim();
   if (!trimmed) return "未分类";
   const upper = trimmed.toUpperCase();
+  if (customLabels) {
+    const customHit =
+      customLabels instanceof Map
+        ? customLabels.get(upper) ?? customLabels.get(trimmed)
+        : (customLabels as Readonly<Record<string, string>>)[upper] ??
+          (customLabels as Readonly<Record<string, string>>)[trimmed];
+    if (customHit) return customHit;
+  }
+  const dynamicHit = DYNAMIC_CATEGORY_LABELS.get(upper);
+  if (dynamicHit) return dynamicHit;
   if (CATEGORY_LABELS[upper]) return CATEGORY_LABELS[upper];
+  if (RAW_CATEGORY_CODE_RE.test(trimmed)) {
+    return `扩展类目（${trimmed}）`;
+  }
   return trimmed;
 };
 
 export const formatCategories = (
   raw?: string | string[] | null,
   separator = " · ",
+  customLabels?: ReadonlyMap<string, string> | Readonly<Record<string, string>>,
 ): string => {
   const parts = Array.isArray(raw)
     ? raw
@@ -42,7 +75,7 @@ export const formatCategories = (
       parts
         .map((item) => item.trim())
         .filter(Boolean)
-        .map((item) => formatCategory(item)),
+        .map((item) => formatCategory(item, customLabels)),
     ),
   );
   return translated.length > 0 ? translated.join(separator) : "综合百货";

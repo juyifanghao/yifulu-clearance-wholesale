@@ -1,4 +1,12 @@
-import { Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Card, Empty } from "antd";
 import { ConsoleLayout } from "../components/console/ConsoleLayout";
 import {
@@ -52,6 +60,17 @@ const BUILTIN_PLATFORM_ROLE_CODES = new Set([
   "SUPPORT",
 ]);
 
+function doesPlatformSearchSeedMatchSection(
+  seedSection: PlatformSection,
+  activeSection: PlatformSection,
+): boolean {
+  if (seedSection === activeSection) return true;
+  return (
+    seedSection === "products" &&
+    (activeSection === "clearance" || activeSection === "wholesale")
+  );
+}
+
 export interface PlatformWorkspaceContentProps {
   workspaceScopeKey: string;
   section: PlatformSection;
@@ -86,6 +105,9 @@ export function PlatformWorkspaceContent({
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
   const [quickSearchActivated, setQuickSearchActivated] = useState(false);
+  const searchSeedSeqRef = useRef(0);
+  const pendingSearchTargetRef = useRef<PlatformSection | null>(null);
+  const prevSectionRef = useRef<PlatformSection>(section);
 
   const canManageRoles = hasPermission(access, "platform.role.manage");
   const hasCustomPlatformRole = Boolean(
@@ -165,9 +187,23 @@ export function PlatformWorkspaceContent({
     [sharedProductsQuery.data?.pages],
   );
 
+  useEffect(() => {
+    if (prevSectionRef.current !== section) {
+      prevSectionRef.current = section;
+      setSearchSeed((prev) =>
+        prev && doesPlatformSearchSeedMatchSection(prev.section, section)
+          ? prev
+          : null,
+      );
+    }
+  }, [section]);
+
   const handleQuickSearchSelect = useCallback(
     (target: PlatformSection, keyword: string) => {
-      setSearchSeed(createQuickSearchSeed(target, keyword));
+      const nextSeq = Math.max(Date.now(), searchSeedSeqRef.current + 1);
+      searchSeedSeqRef.current = nextSeq;
+      pendingSearchTargetRef.current = target;
+      setSearchSeed(createQuickSearchSeed(target, keyword, nextSeq));
     },
     [],
   );
@@ -177,6 +213,22 @@ export function PlatformWorkspaceContent({
       queryKey: platformQueryKeys.scope(liveUser?.id),
     });
   }, [queryClient, liveUser?.id]);
+
+  const handleShellSectionChange = useCallback(
+    (next: PlatformSection) => {
+      if (
+        pendingSearchTargetRef.current &&
+        doesPlatformSearchSeedMatchSection(pendingSearchTargetRef.current, next)
+      ) {
+        pendingSearchTargetRef.current = null;
+      } else {
+        pendingSearchTargetRef.current = null;
+        setSearchSeed(null);
+      }
+      onSectionChange(next);
+    },
+    [onSectionChange],
+  );
 
   const onNavigate = useCallback(
     (next: PlatformSection) => {
@@ -188,9 +240,9 @@ export function PlatformWorkspaceContent({
         onNotify("当前角色没有该模块的访问权限", "warning");
         return;
       }
-      onSectionChange(next);
+      handleShellSectionChange(next);
     },
-    [access, enabledScenes, onNotify, onSectionChange],
+    [access, enabledScenes, handleShellSectionChange, onNotify],
   );
 
   const sectionEnabledByScene = isSectionEnabledByScenes(
@@ -361,7 +413,7 @@ export function PlatformWorkspaceContent({
       merchants={sharedMerchants}
       availableWorkspaces={availableWorkspaces}
       onWorkspaceChange={onWorkspaceChange}
-      onSectionChange={onSectionChange}
+      onSectionChange={handleShellSectionChange}
       onQuickSearchSelect={handleQuickSearchSelect}
       onQuickSearchFocus={() => setQuickSearchActivated(true)}
       onLogout={onLogout}

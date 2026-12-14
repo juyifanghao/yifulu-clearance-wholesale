@@ -14,6 +14,7 @@ import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
 import { CopyId } from "../../../components/primitives";
 import { formatMoneyFromCents, formatMoneyYuan } from "../../../domain/money";
 import type { Product, Quote, ToastMessage } from "../../../types";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 import { InquiryReplyDrawer } from "./InquiryReplyDrawer";
 import { type InquiryTab, quoteStatusTone } from "./inquiryHelpers";
 
@@ -36,6 +37,8 @@ export interface QuoteInquiriesPanelProps {
   totalQuotes?: number;
   hasMore?: boolean;
   loadingMore?: boolean;
+  error?: QueryErrorInfo | null;
+  hideCountsForEmptyError?: boolean;
   counts: Record<InquiryTab, number>;
   resolvedQuotes?: ReadonlyArray<Quote>;
   expiringSoon: number;
@@ -51,6 +54,7 @@ export interface QuoteInquiriesPanelProps {
   onSelectQuote: (id: string | null) => void;
   onQuoteChange: (quote: Quote) => void;
   onOpenOrder?: (orderId: string) => void;
+  onReload?: () => Promise<void> | void;
   onLoadMore?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -65,6 +69,8 @@ export function QuoteInquiriesPanel({
   totalQuotes,
   hasMore = false,
   loadingMore = false,
+  error = null,
+  hideCountsForEmptyError,
   counts,
   resolvedQuotes,
   expiringSoon,
@@ -80,6 +86,7 @@ export function QuoteInquiriesPanel({
   onSelectQuote,
   onQuoteChange,
   onOpenOrder,
+  onReload,
   onLoadMore,
   onNotify,
 }: QuoteInquiriesPanelProps) {
@@ -87,6 +94,8 @@ export function QuoteInquiriesPanel({
     totalQuotes ??
     resolvedQuotes?.length ??
     counts.WAIT + counts.QUOTED + counts.DEAL + counts.CLOSED;
+  const isEmptyError =
+    hideCountsForEmptyError ?? Boolean(error && loadedCount === 0);
   const consumedCount = resolvedQuotes
     ? resolvedQuotes.filter((q) => q.status === "已下单成交").length
     : 0;
@@ -216,7 +225,9 @@ export function QuoteInquiriesPanel({
           }}
         >
           {quote.status === "待回复"
-            ? "去报价"
+            ? canReply && isMerchantActive
+              ? "去报价"
+              : "查看报价"
             : quote.status === "已报价" && canReply && isMerchantActive
               ? "改报 / 详情"
               : "查看报价"}
@@ -228,7 +239,7 @@ export function QuoteInquiriesPanel({
   const kpis: Array<{
     key: string;
     label: string;
-    value: number;
+    value: string | number;
     caption?: string;
     active: boolean;
     highlight?: boolean;
@@ -237,24 +248,24 @@ export function QuoteInquiriesPanel({
     {
       key: "WAIT",
       label: "待报价询盘",
-      value: counts.WAIT,
+      value: isEmptyError ? "—" : counts.WAIT,
       active: !expiringOnly && tab === "WAIT",
-      highlight: counts.WAIT > 0,
+      highlight: !isEmptyError && counts.WAIT > 0,
       onClick: () => onTabChange("WAIT"),
     },
     {
       key: "QUOTED",
       label: "已报价待确认",
-      value: counts.QUOTED,
+      value: isEmptyError ? "—" : counts.QUOTED,
       active: !expiringOnly && tab === "QUOTED",
       onClick: () => onTabChange("QUOTED"),
     },
     {
       key: "DEAL",
       label: "已接受 / 已成交",
-      value: counts.DEAL,
+      value: isEmptyError ? "—" : counts.DEAL,
       caption:
-        counts.DEAL > 0 && resolvedQuotes
+        !isEmptyError && counts.DEAL > 0 && resolvedQuotes
           ? `已下单 ${consumedCount} · 待下单 ${acceptedPendingCount}`
           : undefined,
       active: !expiringOnly && tab === "DEAL",
@@ -263,9 +274,9 @@ export function QuoteInquiriesPanel({
     {
       key: "EXPIRING",
       label: "48小时内临期",
-      value: expiringSoon,
+      value: isEmptyError ? "—" : expiringSoon,
       active: expiringOnly,
-      highlight: expiringSoon > 0,
+      highlight: !isEmptyError && expiringSoon > 0,
       onClick: () => {
         if (onSelectExpiringSoon) {
           onSelectExpiringSoon();
@@ -323,10 +334,22 @@ export function QuoteInquiriesPanel({
             onChange={(key) => onTabChange(key as InquiryTab)}
             className="mb-0"
             items={[
-              { key: "WAIT", label: `待报价 (${counts.WAIT})` },
-              { key: "QUOTED", label: `已报价 (${counts.QUOTED})` },
-              { key: "DEAL", label: `已接受 / 已成交 (${counts.DEAL})` },
-              { key: "CLOSED", label: `已关闭 (${counts.CLOSED})` },
+              {
+                key: "WAIT",
+                label: `待报价 (${isEmptyError ? "—" : counts.WAIT})`,
+              },
+              {
+                key: "QUOTED",
+                label: `已报价 (${isEmptyError ? "—" : counts.QUOTED})`,
+              },
+              {
+                key: "DEAL",
+                label: `已接受 / 已成交 (${isEmptyError ? "—" : counts.DEAL})`,
+              },
+              {
+                key: "CLOSED",
+                label: `已关闭 (${isEmptyError ? "—" : counts.CLOSED})`,
+              },
             ]}
           />
         }
@@ -363,8 +386,18 @@ export function QuoteInquiriesPanel({
             )}
           </>
         }
+        error={
+          error
+            ? {
+                title: "读取清仓议价单失败",
+                message: error.message,
+                retryText: "重试",
+                onRetry: onReload ? () => void onReload() : undefined,
+              }
+            : null
+        }
         columns={columns}
-        dataSource={filtered}
+        dataSource={isEmptyError ? [] : filtered}
         rowKey="id"
         loading={loading}
         scroll={{ x: 980 }}

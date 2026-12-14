@@ -3,13 +3,13 @@ import {
   Alert,
   Button,
   Descriptions,
-  Drawer,
   Form,
   Input,
   Popconfirm,
   Space,
   Tag,
 } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { CopyId } from "../../../components/primitives";
 import {
   formatMerchantClientError,
@@ -73,7 +73,6 @@ export function AppointmentReplyDrawer({
   const [busyMode, setBusyMode] = useState<
     "accept" | "decline" | "cancel" | null
   >(null);
-  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [error, setError] = useState("");
   const mountedRef = useRef(true);
 
@@ -98,16 +97,6 @@ export function AppointmentReplyDrawer({
   const busy =
     busyMode !== null || replyMutation.isPending || cancelMutation.isPending;
   const controlsDisabled = !isFormInteractive || busy;
-
-  const requestClose = () => {
-    if (busy) return;
-    if (dirty && !dirtyConfirmOpen) {
-      setDirtyConfirmOpen(true);
-      return;
-    }
-    setDirtyConfirmOpen(false);
-    onClose();
-  };
 
   const submitReply = async (accept: boolean) => {
     if (busy) return;
@@ -203,22 +192,26 @@ export function AppointmentReplyDrawer({
   };
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="default"
       destroyOnHidden
-      onClose={requestClose}
+      dirty={dirty}
+      busy={busy}
+      dirtyConfirmTitle="当前填写的预约回复内容尚未提交，确认放弃吗？"
+      dirtyConfirmDescription="关闭后尚未提交的接待说明将被丢弃。"
+      onClose={onClose}
       title={
         <div>
           <div className="text-base font-semibold text-ink-primary">
-            {isRequested ? "处理实地看货预约" : "看货预约详情"}
+            {isRequested && canPerformWrite ? "处理实地看货预约" : "看货预约详情"}
           </div>
           <div className="text-caption font-normal text-ink-muted">
             #{shortCode(appointment.id)} · {meta.label}
           </div>
         </div>
       }
-      footer={
+      footer={({ requestClose }) => (
         <div className="flex items-center justify-end gap-2">
           <Button disabled={busy} onClick={requestClose}>
             关闭
@@ -266,34 +259,9 @@ export function AppointmentReplyDrawer({
             </Popconfirm>
           )}
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
-        {dirty && dirtyConfirmOpen && (
-          <Alert
-            type="warning"
-            showIcon
-            title="当前填写的预约回复内容尚未提交，确认放弃吗？"
-            action={
-              <Space size={6}>
-                <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
-                  继续编辑
-                </Button>
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => {
-                    setDirtyConfirmOpen(false);
-                    onClose();
-                  }}
-                >
-                  放弃修改
-                </Button>
-              </Space>
-            }
-          />
-        )}
-
         {(isRequested || isAccepted) && !isMerchantActive && (
           <Alert
             type="warning"
@@ -454,6 +422,6 @@ export function AppointmentReplyDrawer({
 
         {error && <Alert type="error" showIcon title={error} />}
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

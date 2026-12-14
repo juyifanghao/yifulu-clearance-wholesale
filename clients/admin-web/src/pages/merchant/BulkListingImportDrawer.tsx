@@ -9,7 +9,6 @@ import {
 import {
   Alert,
   Button,
-  Drawer,
   Input,
   Segmented,
   Space,
@@ -18,6 +17,7 @@ import {
   Typography,
   Upload,
 } from "antd";
+import { ConsoleDrawer } from "../../components/console/ConsoleDrawer";
 import type {
   BulkListingImportResponseDTO,
   BulkListingImportRowResultDTO,
@@ -238,24 +238,33 @@ export function BulkListingImportDrawer({
 
   const resultRows: BulkListingImportRowResultDTO[] =
     previewResult?.results ?? [];
+  const isBusy = uploadingImage || submitting !== null;
+  const isDirty = Boolean(
+    (rawText.trim().length > 0 || Boolean(defaultImageId)) && !committedResult,
+  );
 
   return (
-    <Drawer
+    <ConsoleDrawer
       title="批量导入商品 / 清仓资产清单"
       open={open}
       onClose={onClose}
       width={860}
-      destroyOnClose={false}
+      dirty={isDirty}
+      busy={isBusy}
+      dirtyConfirmTitle="当前粘贴的批量导入清单尚未提交，确认放弃并关闭吗？"
+      dirtyConfirmDescription="关闭后尚未提交的导入表格草稿与预检状态将被放弃。"
       extra={
         <Space>
           <Button
             icon={<DownloadOutlined />}
+            disabled={isBusy}
             onClick={handleDownloadTemplate}
           >
             下载 CSV 模板
           </Button>
           <Button
             icon={<FileExcelOutlined />}
+            disabled={isBusy}
             onClick={handleFillSample}
           >
             填入示例
@@ -449,6 +458,6 @@ export function BulkListingImportDrawer({
           </div>
         )}
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

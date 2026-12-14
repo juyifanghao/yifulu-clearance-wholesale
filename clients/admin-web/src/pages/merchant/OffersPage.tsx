@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type Key } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Key,
+} from "react";
 import type { InfiniteData } from "@tanstack/react-query";
 import {
   AppstoreOutlined,
@@ -28,6 +35,7 @@ import {
   ANONYMOUS_ACCESS,
   canSeeSection,
   hasPermission,
+  resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
 import { formatMoneyYuan } from "../../domain/money";
@@ -47,8 +55,13 @@ import {
   type MerchantWholesaleCatalogPage,
   type MerchantWholesaleDetail,
 } from "../../queries/merchantQueries";
-import type { Product, ProductStatus, ToastMessage } from "../../types";
-import { formatCategory } from "../../utils/format";
+import type {
+  Product,
+  ProductStatus,
+  SearchSeed,
+  ToastMessage,
+} from "../../types";
+import { formatCategory, registerCategoryLabels } from "../../utils/format";
 import { BulkListingImportDrawer } from "./BulkListingImportDrawer";
 import { MixedBatchPolicyDrawer } from "./offers/MixedBatchPolicyDrawer";
 import { QuoteEditor } from "./offers/QuoteEditor";
@@ -102,6 +115,7 @@ export interface OffersPageProps {
   merchantId?: string;
   merchantName?: string;
   merchantState?: string;
+  searchSeed?: SearchSeed | null;
   access?: AccessContext;
   onProductsChange?: (products: Product[]) => void;
   onRefreshProducts?: () => Promise<void> | void;
@@ -123,6 +137,7 @@ export function OffersPage({
   merchantId,
   merchantName,
   merchantState,
+  searchSeed,
   access = ANONYMOUS_ACCESS,
   onRefreshProducts,
   onNotify,
@@ -136,17 +151,20 @@ export function OffersPage({
     CLOSED_OFFERS_OVERLAY,
   );
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const lastSearchSeedSeqRef = useRef<number | null>(null);
 
   const effectiveMerchantId =
     merchantId || propProducts[0]?.merchantId || "m-001";
+  const policy = resolveMerchantActionPolicy(access, merchantState);
   const canCreate = hasPermission(access, "merchant.wholesale.create");
   const canEdit = hasPermission(access, "merchant.wholesale.edit");
   const canAdjustStock = hasPermission(access, "merchant.inventory.adjust");
   const canReadInventory = canSeeSection("merchant", "inventory", access);
-  const isMerchantActive = !merchantState || merchantState === "ACTIVE";
-  const canCreateEffective = canCreate && isMerchantActive;
-  const canEditEffective = canEdit && isMerchantActive;
-  const canAdjustStockEffective = canAdjustStock && isMerchantActive;
+  const isMerchantActive = policy.isMerchantActive;
+  const canCreateEffective = policy.canCreateWholesale;
+  const canEditEffective = policy.canEditWholesale;
+  const canSuspendEffective = policy.canSuspendWholesale;
+  const canAdjustStockEffective = policy.canAdjustInventory;
   const inactiveShopReason = "当前店铺非营业状态，暂不可执行写操作";
 
   useEffect(() => {
@@ -155,6 +173,26 @@ export function OffersPage({
     setBulkImportOpen(false);
     setFilters((prev) => ({ ...prev, page: 1 }));
   }, [effectiveMerchantId]);
+
+  useEffect(() => {
+    if (!searchSeed) return;
+    if (
+      searchSeed.section !== "products" &&
+      searchSeed.section !== "wholesale"
+    ) {
+      return;
+    }
+    if (lastSearchSeedSeqRef.current === searchSeed.seq) return;
+    lastSearchSeedSeqRef.current = searchSeed.seq;
+    setSelectedRowKeys([]);
+    setFilters({
+      tab: "all",
+      query: searchSeed.keyword.slice(0, OFFERS_SEARCH_MAX_LENGTH),
+      categoryFilter: ALL_CATEGORIES_FILTER,
+      stockFilter: ALL_STOCK_SOURCES_FILTER,
+      page: 1,
+    });
+  }, [searchSeed]);
 
   const catalogQuery = useMerchantWholesaleCatalogQuery(
     liveUserId,
@@ -169,6 +207,11 @@ export function OffersPage({
     effectiveMerchantId,
     "WHOLESALE",
   );
+  useEffect(() => {
+    if (categoriesQuery.data?.length) {
+      registerCategoryLabels(categoriesQuery.data);
+    }
+  }, [categoriesQuery.data]);
   const storefrontQuery = useMerchantStorefrontQuery(
     liveUserId,
     effectiveMerchantId,
@@ -363,15 +406,9 @@ export function OffersPage({
 
   const handleSuspendOne = useCallback(
     async (product: Product, options?: { silent?: boolean }) => {
-      if (!canEdit) {
+      if (!canSuspendEffective) {
         if (!options?.silent) {
           onNotify("当前岗位无商品下架权限", "warning");
-        }
-        return;
-      }
-      if (!isMerchantActive) {
-        if (!options?.silent) {
-          onNotify(inactiveShopReason, "warning");
         }
         return;
       }
@@ -400,9 +437,7 @@ export function OffersPage({
       }
     },
     [
-      canEdit,
-      inactiveShopReason,
-      isMerchantActive,
+      canSuspendEffective,
       onNotify,
       onRefreshProducts,
       patchCachedCatalogStatuses,
@@ -460,13 +495,20 @@ export function OffersPage({
 
   const handleBatchAction = useCallback(
     async (action: "suspend" | "resubmit") => {
-      if (!canEdit) {
-        onNotify("当前岗位无批量操作权限", "warning");
-        return;
-      }
-      if (!isMerchantActive) {
-        onNotify(inactiveShopReason, "warning");
-        return;
+      if (action === "suspend") {
+        if (!canSuspendEffective) {
+          onNotify("当前岗位无批量操作权限", "warning");
+          return;
+        }
+      } else {
+        if (!canEdit) {
+          onNotify("当前岗位无批量操作权限", "warning");
+          return;
+        }
+        if (!isMerchantActive) {
+          onNotify(inactiveShopReason, "warning");
+          return;
+        }
       }
       const targets =
         action === "suspend"
@@ -537,6 +579,7 @@ export function OffersPage({
     [
       batchMutation,
       canEdit,
+      canSuspendEffective,
       inactiveShopReason,
       isMerchantActive,
       onNotify,
@@ -758,19 +801,15 @@ export function OffersPage({
                 okText="确认下架"
                 cancelText="取消"
                 okButtonProps={{ danger: true }}
-                disabled={!canEditEffective || suspendMutation.isPending}
+                disabled={!canSuspendEffective || suspendMutation.isPending}
                 onConfirm={() => void handleSuspendOne(product)}
               >
                 <Button
                   size="small"
                   danger
-                  disabled={!canEditEffective || suspendMutation.isPending}
+                  disabled={!canSuspendEffective || suspendMutation.isPending}
                   title={
-                    !canEdit
-                      ? "当前岗位无商品下架权限"
-                      : !isMerchantActive
-                        ? inactiveShopReason
-                        : undefined
+                    !canSuspendEffective ? "当前岗位无商品下架权限" : undefined
                   }
                 >
                   下架
@@ -805,6 +844,7 @@ export function OffersPage({
       canEdit,
       canEditEffective,
       canReadInventory,
+      canSuspendEffective,
       categoryLabelMap,
       handleResubmitOne,
       handleSuspendOne,
@@ -928,7 +968,7 @@ export function OffersPage({
         <Alert
           type="warning"
           showIcon
-          title="当前店铺非营业状态，商品发布、改价、调库存、提审与上下架等写操作已锁定，仅支持只读查看。"
+          title="当前店铺非营业状态，商品发布、改价、调库存与重新提审已锁定；仍可对在售商品执行下架或只读查看。"
         />
       )}
 
@@ -1095,19 +1135,17 @@ export function OffersPage({
                   okText="确认下架"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}
-                  disabled={!canEditEffective || batchMutation.isPending}
+                  disabled={!canSuspendEffective || batchMutation.isPending}
                   onConfirm={() => void handleBatchAction("suspend")}
                 >
                   <Button
                     size="small"
                     danger
-                    disabled={!canEditEffective}
+                    disabled={!canSuspendEffective}
                     title={
-                      !canEdit
+                      !canSuspendEffective
                         ? "当前岗位无批量操作权限"
-                        : !isMerchantActive
-                          ? inactiveShopReason
-                          : undefined
+                        : undefined
                     }
                     loading={batchMutation.isPending}
                   >

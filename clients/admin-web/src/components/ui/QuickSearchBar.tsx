@@ -128,9 +128,21 @@ export function QuickSearchBar({
     if (!keyword) return [] as SearchHit[];
     const result: SearchHit[] = [];
 
-    if (canSeeSection(workspace, "products", access)) {
+    const canSeeProductsSection = canSeeSection(workspace, "products", access);
+    const canSeeClearanceSection =
+      workspace === "merchant"
+        ? canSeeSection("merchant", "clearance", access)
+        : canSeeProductsSection;
+
+    if (canSeeProductsSection || canSeeClearanceSection) {
       for (const p of products) {
         if (!clearanceEnabled && p.mode === "clearance") continue;
+        if (workspace === "merchant") {
+          if (p.mode === "clearance" && !canSeeClearanceSection) continue;
+          if (p.mode !== "clearance" && !canSeeProductsSection) continue;
+        } else if (!canSeeProductsSection) {
+          continue;
+        }
         const hay = `${p.title} ${p.skuCode ?? ""} ${formatCategory(p.category)} ${p.merchantName}`.toLowerCase();
         if (hay.includes(keyword)) {
           const target: PlatformSection =

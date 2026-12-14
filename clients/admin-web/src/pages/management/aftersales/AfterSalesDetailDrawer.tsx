@@ -201,6 +201,9 @@ export function AfterSalesDetailDrawer({
           />
         ) : null
       }
+      closable={!caseBusy}
+      keyboard={!caseBusy}
+      mask={{ closable: !caseBusy }}
       onClose={() => !caseBusy && onActiveCaseChange(null)}
       footer={
         <div className="flex items-center justify-end">

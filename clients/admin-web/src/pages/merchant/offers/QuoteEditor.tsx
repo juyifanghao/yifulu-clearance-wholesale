@@ -188,6 +188,14 @@ export function QuoteEditor({
     Form.useWatch("revSupplierCostYuan", profileForm) ??
     initialProfileBundle.values.revSupplierCostYuan;
 
+  const detailLoadError = !initialDetail && detailQuery.isError
+    ? detailQuery.error
+    : null;
+  const detailUnavailable =
+    !initialDetail &&
+    !detailQuery.data &&
+    (detailQuery.isLoading || detailQuery.isError);
+
   const isBusy =
     repriceMutation.isPending ||
     reviseMutation.isPending ||
@@ -195,7 +203,7 @@ export function QuoteEditor({
     resubmitting;
 
   const savePricing = async () => {
-    if (isBusy) return;
+    if (isBusy || detailUnavailable) return;
     if (!canEdit) {
       setError(readOnlyReason || "当前岗位无商品编辑权限");
       return;
@@ -317,7 +325,7 @@ export function QuoteEditor({
   };
 
   const saveProfileRevision = async () => {
-    if (isBusy) return;
+    if (isBusy || detailUnavailable) return;
     const currentValues = profileForm.getFieldsValue();
     const validation = validateQuoteProfileRevision(
       canEdit,
@@ -434,7 +442,7 @@ export function QuoteEditor({
           {activeTab === "pricing" ? (
             <Button
               type="primary"
-              disabled={!canEdit || uploading}
+              disabled={!canEdit || uploading || detailUnavailable}
               loading={repriceMutation.isPending}
               onClick={() => void savePricing()}
             >
@@ -443,7 +451,7 @@ export function QuoteEditor({
           ) : (
             <Button
               type="primary"
-              disabled={!canEdit || uploading || detailQuery.isLoading}
+              disabled={!canEdit || uploading || detailUnavailable}
               loading={reviseMutation.isPending}
               onClick={() => void saveProfileRevision()}
             >
@@ -460,6 +468,26 @@ export function QuoteEditor({
       <div className="space-y-4">
         {!canEdit && (
           <Alert type="warning" showIcon title={readOnlyBannerText} />
+        )}
+        {Boolean(detailLoadError) && (
+          <Alert
+            type="error"
+            showIcon
+            title="商品详情读取失败，暂不可保存修订"
+            description={formatMerchantClientError(
+              detailLoadError,
+              "请点击重试重新拉取商品最新版本与明细后再保存",
+            )}
+            action={
+              <Button
+                size="small"
+                danger
+                onClick={() => void detailQuery.refetch()}
+              >
+                重试
+              </Button>
+            }
+          />
         )}
         <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas-subtle p-3">
           <MerchantProductVisual product={product} />

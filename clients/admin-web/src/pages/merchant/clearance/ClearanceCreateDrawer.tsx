@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import {
-  Alert,
   Button,
   Card,
   Checkbox,
-  Drawer,
   Form,
   Input,
   Segmented,
@@ -13,6 +11,7 @@ import {
   Space,
   Tag,
 } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { formatDateTimeInput } from "../../../domain/dateTime";
 import {
   UNIT_MAX_LENGTH,
@@ -127,7 +126,7 @@ export function ClearanceCreateDrawer({
     initialState.selectedExpiryDays,
   );
   const [showMoreTerms, setShowMoreTerms] = useState(false);
-  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
@@ -135,7 +134,6 @@ export function ClearanceCreateDrawer({
   const uploadingRef = useRef(false);
   const blobRegistryRef = useRef<ClearanceBlobRegistry | null>(null);
   const baselineRef = useRef<ClearanceCreateFormState>(initialState);
-  const errorAlertRef = useRef<HTMLDivElement | null>(null);
 
   const createLotMutation = useCreateClearanceLotMutation(
     liveUserId,
@@ -193,17 +191,12 @@ export function ClearanceCreateDrawer({
     }
   }, [formInstance, selectableCategories, watchedCategory]);
 
-  useEffect(() => {
-    if (error) {
-      errorAlertRef.current?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [error]);
+  const watchedAllValues = Form.useWatch([], formInstance);
 
   const isBusy = createLotMutation.isPending || uploading;
 
   const clearFeedback = () => {
     setError("");
-    setDirtyConfirmOpen(false);
   };
 
   const assembleCurrentState = (): ClearanceCreateFormState => {
@@ -255,19 +248,18 @@ export function ClearanceCreateDrawer({
     };
   };
 
-  const requestClose = () => {
-    if (isBusy) return;
-    const dirty = isClearanceCreateDirty(
-      assembleCurrentState(),
-      baselineRef.current,
-    );
-    if (dirty && !dirtyConfirmOpen) {
-      setDirtyConfirmOpen(true);
-      return;
-    }
-    setDirtyConfirmOpen(false);
-    onClose();
+  const syncDirtyState = () => {
+    const vals = formInstance.getFieldsValue(
+      true,
+    ) as Partial<ClearanceCreateAntdValues>;
+    if (Object.keys(vals).length === 0) return;
+    setIsDirty(isClearanceCreateDirty(assembleCurrentState(), baselineRef.current));
   };
+
+  useEffect(() => {
+    syncDirtyState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watchedAllValues, images, selectedExpiryDays]);
 
   const addFiles = async (files: File[]) => {
     if (uploadingRef.current || isBusy) return;
@@ -340,61 +332,31 @@ export function ClearanceCreateDrawer({
   };
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="large"
       title="发布清仓批次"
-      onClose={requestClose}
-      footer={
-        <div className="space-y-2">
-          {dirtyConfirmOpen && (
-            <Alert
-              type="warning"
-              showIcon
-              className="text-left"
-              title="当前填写的清仓批次内容尚未发布，确认放弃已编辑内容吗？"
-              action={
-                <Space size={6}>
-                  <Button
-                    size="small"
-                    onClick={() => setDirtyConfirmOpen(false)}
-                  >
-                    继续编辑
-                  </Button>
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => {
-                      setDirtyConfirmOpen(false);
-                      onClose();
-                    }}
-                  >
-                    放弃修改
-                  </Button>
-                </Space>
-              }
-            />
-          )}
-          {error && (
-            <div ref={errorAlertRef}>
-              <Alert type="error" showIcon className="text-left" title={error} />
-            </div>
-          )}
-          <div className="flex items-center justify-end gap-2">
-            <Button disabled={isBusy} onClick={requestClose}>
-              取消
-            </Button>
-            <Button
-              type="primary"
-              disabled={!canCreate || uploading}
-              loading={createLotMutation.isPending}
-              onClick={() => void submit()}
-            >
-              确认发布清仓批次
-            </Button>
-          </div>
+      dirty={isDirty}
+      busy={isBusy}
+      error={error || undefined}
+      dirtyConfirmTitle="当前填写的清仓批次内容尚未发布，确认放弃已编辑内容吗？"
+      dirtyConfirmDescription="关闭后尚未提交的清仓批次表单内容将被丢弃。"
+      onClose={onClose}
+      footer={({ requestClose }) => (
+        <div className="flex items-center justify-end gap-2">
+          <Button disabled={isBusy} onClick={requestClose}>
+            取消
+          </Button>
+          <Button
+            type="primary"
+            disabled={!canCreate || uploading}
+            loading={createLotMutation.isPending}
+            onClick={() => void submit()}
+          >
+            确认发布清仓批次
+          </Button>
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
         <Form<ClearanceCreateAntdValues>
@@ -426,7 +388,10 @@ export function ClearanceCreateDrawer({
             deliveryFeeYuan: initialState.deliveryFeeYuan,
             expiresAt: initialState.expiresAt,
           }}
-          onValuesChange={clearFeedback}
+          onValuesChange={() => {
+            clearFeedback();
+            syncDirtyState();
+          }}
         >
           <Form.Item name="fulfillmentMode" hidden>
             <Input />
@@ -875,6 +840,6 @@ export function ClearanceCreateDrawer({
           </Card>
         </Form>
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

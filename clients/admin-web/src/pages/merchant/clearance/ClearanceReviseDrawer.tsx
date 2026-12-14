@@ -5,7 +5,6 @@ import {
   Card,
   Checkbox,
   Col,
-  Drawer,
   Form,
   Input,
   InputNumber,
@@ -14,10 +13,12 @@ import {
   Statistic,
   Tag,
 } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
 import { CopyId } from "../../../components/primitives";
 import { formatDateTimeInput } from "../../../domain/dateTime";
 import type { DeliveryMethod, FulfillmentMode } from "../../../generated/contracts";
+import { useExpiryClock } from "../../../hooks/useExpiryClock";
 import {
   formatMerchantClientError,
   useReviseClearanceLotMutation,
@@ -86,6 +87,7 @@ export function ClearanceReviseDrawer({
   canEdit,
   canReadInventory,
   isMerchantActive = true,
+  nowMs,
   onClose,
   onResubmit,
   onRestock,
@@ -97,6 +99,7 @@ export function ClearanceReviseDrawer({
   canEdit: boolean;
   canReadInventory: boolean;
   isMerchantActive?: boolean;
+  nowMs?: number;
   onClose: () => void;
   onResubmit: () => Promise<void>;
   onRestock?: (quantity: number, reason: string) => Promise<void>;
@@ -118,7 +121,7 @@ export function ClearanceReviseDrawer({
   );
   const [restockQuantity, setRestockQuantity] = useState<number | null>(1);
   const [restockReason, setRestockReason] = useState("");
-  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState("");
@@ -126,12 +129,21 @@ export function ClearanceReviseDrawer({
   const mountedRef = useRef(true);
   const uploadingRef = useRef(false);
   const blobRegistryRef = useRef<ClearanceBlobRegistry | null>(null);
-  const errorAlertRef = useRef<HTMLDivElement | null>(null);
 
   const reviseMutation = useReviseClearanceLotMutation(
     liveUserId,
     lot.merchantId,
   );
+
+  const fallbackExpiryList = useMemo(
+    () =>
+      nowMs === undefined && lot.listingState === "PUBLISHED" && !lot.expired
+        ? [lot.expiresAt]
+        : [],
+    [lot.expired, lot.expiresAt, lot.listingState, nowMs],
+  );
+  const [fallbackNowMs] = useExpiryClock(fallbackExpiryList);
+  const effectiveNowMs = nowMs ?? fallbackNowMs;
 
   const getBlobRegistry = (): ClearanceBlobRegistry => {
     if (!blobRegistryRef.current) {
@@ -148,27 +160,23 @@ export function ClearanceReviseDrawer({
     };
   }, []);
 
-  useEffect(() => {
-    if (error) {
-      errorAlertRef.current?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [error]);
-
   const showStock = canReadInventory && lot.hasInventory;
   const isPublished = lot.listingState === "PUBLISHED";
   const isSoldTakeAll = isClearanceLotSoldTakeAll(lot);
   const hasReserved = isClearanceLotReserved(lot);
   const canEditFields =
     canEdit && isMerchantActive && !isSoldTakeAll && !hasReserved;
-  const expired = isLotExpired(lot);
+  const expired = isLotExpired(lot, effectiveNowMs);
   const notExpired = !expired;
   const restockQuota = lot.refundRestockQuota ?? 0;
   const resubmitGuard = getClearanceResubmitGuard({
     lot,
     canEdit,
     isMerchantActive,
+    nowMs: effectiveNowMs,
   });
 
+  const watchedAllValues = Form.useWatch([], formInstance);
   const watchedCondition =
     Form.useWatch("condition", formInstance) ?? initialState.condition;
   const watchedFulfillmentMode =
@@ -187,7 +195,6 @@ export function ClearanceReviseDrawer({
 
   const clearFeedback = () => {
     setError("");
-    setDirtyConfirmOpen(false);
   };
 
   const assembleCurrentState = (): ClearanceReviseFormState => {
@@ -229,19 +236,34 @@ export function ClearanceReviseDrawer({
     };
   };
 
-  const requestClose = () => {
-    if (isBusy) return;
-    const dirty =
+  const syncDirtyState = (nextRestockReason = restockReason) => {
+    const vals = formInstance.getFieldsValue(
+      true,
+    ) as Partial<ClearanceReviseAntdValues>;
+    const hasFormValues = Object.keys(vals).length > 0;
+    const nextDirty =
       (canEditFields &&
+        hasFormValues &&
         isClearanceReviseDirty(assembleCurrentState(), initialState)) ||
-      Boolean(showStock && onRestock && restockQuota > 0 && restockReason.trim());
-    if (dirty && !dirtyConfirmOpen) {
-      setDirtyConfirmOpen(true);
-      return;
-    }
-    setDirtyConfirmOpen(false);
-    onClose();
+      Boolean(
+        showStock && onRestock && restockQuota > 0 && nextRestockReason.trim(),
+      );
+    setIsDirty(nextDirty);
   };
+
+  useEffect(() => {
+    syncDirtyState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    watchedAllValues,
+    images,
+    selectedExpiryDays,
+    restockReason,
+    canEditFields,
+    showStock,
+    onRestock,
+    restockQuota,
+  ]);
 
   const addFiles = async (files: File[]) => {
     if (uploadingRef.current || isBusy) return;
@@ -341,75 +363,45 @@ export function ClearanceReviseDrawer({
   };
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="large"
-      title={`${canEdit ? "编辑清仓批次" : "查看清仓批次"} · ${statusLabel(effectiveLotState(lot))} · ${
+      title={`${canEditFields ? "编辑清仓批次" : "查看清仓批次"} · ${statusLabel(effectiveLotState(lot, effectiveNowMs))} · ${
         lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"
       }`}
-      onClose={requestClose}
-      footer={
-        <div className="space-y-2">
-          {dirtyConfirmOpen && (
-            <Alert
-              type="warning"
-              showIcon
-              className="text-left"
-              title="当前修改的清仓批次内容尚未保存，确认放弃已编辑内容吗？"
-              action={
-                <Space size={6}>
-                  <Button
-                    size="small"
-                    onClick={() => setDirtyConfirmOpen(false)}
-                  >
-                    继续编辑
-                  </Button>
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => {
-                      setDirtyConfirmOpen(false);
-                      onClose();
-                    }}
-                  >
-                    放弃修改
-                  </Button>
-                </Space>
-              }
-            />
-          )}
-          {error && (
-            <div ref={errorAlertRef}>
-              <Alert type="error" showIcon className="text-left" title={error} />
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button disabled={isBusy} onClick={requestClose}>
-              关闭
+      dirty={isDirty}
+      busy={isBusy}
+      error={error || undefined}
+      dirtyConfirmTitle="当前修改的清仓批次内容尚未保存，确认放弃已编辑内容吗？"
+      dirtyConfirmDescription="关闭后尚未提交的清仓批次修订内容将被丢弃。"
+      onClose={onClose}
+      footer={({ requestClose }) => (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button disabled={isBusy} onClick={requestClose}>
+            关闭
+          </Button>
+          {resubmitGuard.visible && (
+            <Button
+              disabled={isBusy || resubmitGuard.disabled}
+              loading={actionBusy}
+              title={resubmitGuard.reason}
+              onClick={() => void handleResubmit()}
+            >
+              直接重新提审
             </Button>
-            {resubmitGuard.visible && (
-              <Button
-                disabled={isBusy || resubmitGuard.disabled}
-                loading={actionBusy}
-                title={resubmitGuard.reason}
-                onClick={() => void handleResubmit()}
-              >
-                直接重新提审
-              </Button>
-            )}
-            {canEditFields && (
-              <Button
-                type="primary"
-                disabled={uploading || actionBusy}
-                loading={reviseMutation.isPending}
-                onClick={() => void submitRevise()}
-              >
-                {isPublished ? "下架并保存修改" : "保存修订并重新送审"}
-              </Button>
-            )}
-          </div>
+          )}
+          {canEditFields && (
+            <Button
+              type="primary"
+              disabled={uploading || actionBusy}
+              loading={reviseMutation.isPending}
+              onClick={() => void submitRevise()}
+            >
+              {isPublished ? "下架并保存修改" : "保存修订并重新送审"}
+            </Button>
+          )}
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
         <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas-subtle p-3">
@@ -505,7 +497,9 @@ export function ClearanceReviseDrawer({
                     value={restockReason}
                     onChange={(e) => {
                       clearFeedback();
-                      setRestockReason(e.target.value);
+                      const nextValue = e.target.value;
+                      setRestockReason(nextValue);
+                      syncDirtyState(nextValue);
                     }}
                     placeholder="填写仓库验收返仓说明"
                   />
@@ -629,7 +623,10 @@ export function ClearanceReviseDrawer({
             baseUnit: initialState.baseUnit ?? "",
             unitsPerPackage: initialState.unitsPerPackage ?? "",
           }}
-          onValuesChange={clearFeedback}
+          onValuesChange={() => {
+            clearFeedback();
+            syncDirtyState();
+          }}
         >
           <Form.Item name="fulfillmentMode" hidden>
             <Input />
@@ -891,6 +888,6 @@ export function ClearanceReviseDrawer({
           </Card>
         </Form>
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

@@ -682,7 +682,7 @@ describe("M03 Clearance API, Visual & Drawer/Page integration (#509-#517)", () =
     ).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并关闭" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -730,7 +730,7 @@ describe("M03 Clearance API, Visual & Drawer/Page integration (#509-#517)", () =
     ).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并关闭" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
