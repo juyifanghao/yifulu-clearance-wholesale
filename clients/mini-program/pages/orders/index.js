@@ -39,12 +39,30 @@ function decorateOrder(x) {
       ? d.pickupPointName + (d.address ? " · " + d.address : "")
       : d.address || ""
     : "";
+  const rb = (x && x.refundBudget) || {};
+  const heldFromMap =
+    Object.keys(rb.heldCents || {}).reduce(
+      (s, k) => s + Number(rb.heldCents[k] || 0),
+      0,
+    ) + Number(rb.freightHeld || 0);
+  const refundHeldCents = Math.max(
+    0,
+    Number(rb.held || 0) || 0,
+    Number((x && x.refundHeldCents) || 0) || 0,
+    heldFromMap,
+  );
+  const hasAfterSalesHold = refundHeldCents > 0;
+  const canShowPickupCodeShortcut =
+    x.state === "ACTIVE" &&
+    isPickup &&
+    refinedActive === "待自提" &&
+    !hasAfterSalesHold;
   const primaryAction =
     x.state === "AWAITING_FREIGHT_CONFIRM"
       ? "确认运费"
       : x.state === "PENDING_PAYMENT"
         ? "去支付"
-        : x.state === "ACTIVE" && isPickup && refinedActive === "待自提"
+        : canShowPickupCodeShortcut
           ? "查看提货码"
           : x.state === "ACTIVE" && refinedActive === "待收货"
             ? "确认收货"
@@ -52,9 +70,8 @@ function decorateOrder(x) {
   const isPrimaryHighlight =
     x.state === "AWAITING_FREIGHT_CONFIRM" ||
     x.state === "PENDING_PAYMENT" ||
-    (x.state === "ACTIVE" &&
-      ((isPickup && refinedActive === "待自提") || refinedActive === "待收货"));
-  const rb = (x && x.refundBudget) || {};
+    canShowPickupCodeShortcut ||
+    (x.state === "ACTIVE" && refinedActive === "待收货");
   const refundedCents =
     typeof rb.refunded === "number"
       ? rb.refunded
@@ -86,6 +103,7 @@ function decorateOrder(x) {
     freightText: money(x.freightCents),
     totalText: money(x.totalCents),
     refundedText,
+    hasAfterSalesHold,
     isPaymentException,
     isRefundedException,
     stateText: isRefundedException
@@ -289,6 +307,7 @@ Page({
         loaded: true,
         busy: false,
       });
+      this.prefetchOrderThumbs(decorated, token);
     } catch (e) {
       if (!guard.isCurrentList(token)) {
         return;
@@ -327,6 +346,54 @@ Page({
       "/pages/order/index?id=" +
         encodeURIComponent(e.currentTarget.dataset.id),
     );
+  },
+  prefetchOrderThumbs(orders, token) {
+    /** @type {Array<{orderId: string, evidenceId: string}>} */
+    const entries = [];
+    for (const ord of orders || []) {
+      if (!ord || !ord.id) continue;
+      for (const ln of ord.previewLines || []) {
+        if (ln && ln.evidenceId && !ln.thumb) {
+          entries.push({ orderId: ord.id, evidenceId: ln.evidenceId });
+        }
+      }
+    }
+    if (!entries.length) return Promise.resolve();
+    return ui.prefetchOrderMedia(entries).then((resolved) => {
+      if (!resolved || !Object.keys(resolved).length) return;
+      const live = api.session && api.session();
+      if (
+        !live ||
+        (live.userId || "") !== token.userId ||
+        this.data.stateFilter !== token.stateFilter
+      ) {
+        return;
+      }
+      let changed = false;
+      const nextItems = (this.data.items || []).map((ord) => {
+        if (!ord || !ord.id) return ord;
+        let ordChanged = false;
+        const mapLine = (ln) => {
+          if (!ln || ln.thumb || !ln.evidenceId) return ln;
+          const hit = resolved[ord.id + ":" + ln.evidenceId];
+          if (!hit) return ln;
+          ordChanged = true;
+          changed = true;
+          return Object.assign({}, ln, { thumb: hit });
+        };
+        const nextLines = (ord.lines || []).map(mapLine);
+        const nextPreviewLines = (ord.previewLines || []).map(mapLine);
+        return ordChanged
+          ? Object.assign({}, ord, {
+              lines: nextLines,
+              previewLines: nextPreviewLines,
+            })
+          : ord;
+      });
+      if (changed) {
+        this.setData({ items: nextItems });
+      }
+    });
   },
   onThumbError(e) {
     return ui.fallbackOrderThumb(e, (orderId, _evId, tempPath, lineId) => {

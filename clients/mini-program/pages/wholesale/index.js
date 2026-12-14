@@ -48,16 +48,29 @@ Page({
       this.search();
     }
   },
-  load(cursor) {
+  load(cursor, opts) {
+    const forceRefresh = Boolean(opts && opts.forceRefresh === true);
     return run(this, async () => {
-      if (!this.data.categories.length) {
+      let activeCategory = this.data.category;
+      if (!this.data.categories.length || (!cursor && forceRefresh)) {
         const categories = await api.request("/api/categories?scene=" + SCENE);
-        this.setData({ categories, names: ui.categoryNames(categories) });
+        const names = ui.categoryNames(categories);
+        /** @type {Record<string, unknown>} */
+        const catPatch = { categories, names };
+        if (
+          activeCategory &&
+          Array.isArray(categories) &&
+          !categories.some((c) => c && c.code === activeCategory)
+        ) {
+          activeCategory = "";
+          catPatch.category = "";
+        }
+        this.setData(catPatch);
       }
       await loadCatalogPage(this, {
         scene: SCENE,
         q: this.data.q,
-        category: this.data.category,
+        category: activeCategory,
         sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
         inStockOnly: this.data.onlyInStock ? true : "",
         singleUnitOnly: this.data.singleUnitOnly ? true : "",

@@ -7,7 +7,7 @@
         <view class="brand-mark">易</view>
         <view class="brand-copy">
           <view class="brand-name">易富路批采</view>
-          <view class="brand-sub">{{clearanceEnabled ? '源头批发 · 企业清仓' : '直营批发选品'}}</view>
+          <view class="brand-sub">{{homeBrandSub}}</view>
         </view>
       </view>
       <view class="brand-links">
@@ -39,9 +39,9 @@
     </view>
 
     <view class="entries-compact">
-      <view class="entry-compact entry-wholesale" bindtap="openWholesale">
+      <view wx:if="{{wholesaleEnabled}}" class="entry-compact entry-wholesale" bindtap="openWholesale">
         <view class="entry-compact-body">
-          <view class="entry-pill entry-pill-wholesale">工厂直供·阶梯价</view>
+          <view class="entry-pill entry-pill-wholesale">{{factorySellerEnabled ? '工厂直供·阶梯价' : '自营严选·阶梯价'}}</view>
           <view class="entry-compact-title">源头批发</view>
           <view class="entry-compact-sub">满量立减 · 店铺混批</view>
         </view>
@@ -99,7 +99,7 @@
           </view>
           <view class="filter-toggle filter-toggle-sm {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
         </view>
-        <view wx:if="{{clearanceEnabled}}" class="scene-switch">
+        <view wx:if="{{wholesaleEnabled && clearanceEnabled}}" class="scene-switch">
           <text class="scene-pill {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部</text>
           <text class="scene-pill {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
           <text class="scene-pill {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>

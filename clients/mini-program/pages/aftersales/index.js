@@ -72,6 +72,7 @@ function buildCaseBannerMeta(item) {
 
 Page({
   _evSeq: 0,
+  _rowThumbSeq: 0,
   data: {
     id: "",
     orderId: "",
@@ -159,15 +160,15 @@ Page({
               )
             : Promise.resolve(null),
         ]);
-        this.setData(
-          afterSalesView.buildOrderAfterSalesFormState(
-            o,
-            allShipments,
-            pools,
-            this.data.type,
-            this.data.includeFreight,
-          ),
+        const formState = afterSalesView.buildOrderAfterSalesFormState(
+          o,
+          allShipments,
+          pools,
+          this.data.type,
+          this.data.includeFreight,
         );
+        this.setData(formState);
+        this.prefetchOrderRowThumbs(o.id, formState.rows || []);
       } else {
         const list = (await api.all("aftersales")) || [];
         this.setData({
@@ -577,6 +578,39 @@ Page({
         carrier,
         trackingNo,
       });
+    });
+  },
+  prefetchOrderRowThumbs(orderId, rows) {
+    if (!orderId || !Array.isArray(rows) || !rows.length) {
+      return Promise.resolve();
+    }
+    const entries = rows
+      .filter((r) => r && r.evidenceId && !r.thumb)
+      .map((r) => ({ orderId, evidenceId: r.evidenceId }));
+    if (!entries.length) return Promise.resolve();
+    const seq = (this._rowThumbSeq || 0) + 1;
+    this._rowThumbSeq = seq;
+    return ui.prefetchOrderMedia(entries).then((resolved) => {
+      if (
+        this._rowThumbSeq !== seq ||
+        !resolved ||
+        !Object.keys(resolved).length ||
+        !this.data.order ||
+        this.data.order.id !== orderId
+      ) {
+        return;
+      }
+      let changed = false;
+      const nextRows = (this.data.rows || []).map((r) => {
+        if (!r || r.thumb || !r.evidenceId) return r;
+        const hit = resolved[orderId + ":" + r.evidenceId];
+        if (!hit) return r;
+        changed = true;
+        return Object.assign({}, r, { thumb: hit });
+      });
+      if (changed) {
+        this.setData({ rows: nextRows });
+      }
     });
   },
   onThumbError(e) {

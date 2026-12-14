@@ -76,7 +76,7 @@ async function loadCatalogPage(page, params, extraPatch) {
 function createCatalogListHandlers(refreshMethod = "search") {
   return {
     onPullDownRefresh() {
-      this[refreshMethod]().then(() => {
+      return Promise.resolve(this[refreshMethod]({ forceRefresh: true })).finally(() => {
         if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
       });
     },
@@ -212,12 +212,13 @@ const searchHandlers = {
     this.setData({ category: e.currentTarget.dataset.code || "" });
     return this.search();
   },
-  search() {
+  search(opts) {
     if (this.data.q && String(this.data.q).trim()) {
       this.setData({ searchHistory: ui.saveSearchHistory(this.data.q) });
     }
     this.setData({ rawItems: [], items: [], cursor: "" });
-    return this.load("");
+    const forceRefresh = Boolean(opts && opts.forceRefresh === true);
+    return this.load("", forceRefresh ? { forceRefresh: true } : undefined);
   },
 };
 

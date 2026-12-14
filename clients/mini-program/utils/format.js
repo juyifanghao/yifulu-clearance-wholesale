@@ -304,23 +304,74 @@ function snapshotImageId(line) {
   }
 }
 /**
+ * Resolve an order-line snapshot thumbnail without ever calling anonymous `/api/media/...`.
+ * Direct HTTP(S) URLs are returned as-is; internal evidence IDs use cached authenticated order media
+ * and otherwise return `""` so the UI renders its placeholder while prefetch runs.
  * @param {{orderId?: string, listingId?: string, disclosureSnapshot?: string}} line Order line with historical disclosure.
  * @param {string} [orderId] Order whose downloaded media takes priority.
+ * @returns {string}
  */
 function snapshotThumb(line, orderId) {
   if (!line) return "";
   const imgId = snapshotImageId(line);
   if (!imgId) return "";
+  const ref = String(imgId).trim();
+  if (!ref) return "";
+  if (isAbsoluteHttpUrl(ref)) return ref;
   const resolvedOrderId = orderId || line.orderId || "";
   if (
     resolvedOrderId &&
     api &&
     typeof api.cachedOrderMedia === "function"
   ) {
-    const cached = api.cachedOrderMedia(resolvedOrderId, imgId);
+    const cached = api.cachedOrderMedia(resolvedOrderId, ref);
     if (cached) return cached;
   }
-  return line.listingId ? mediaUrl(line.listingId, imgId) : "";
+  return "";
+}
+/**
+ * Batch-prefetch authenticated order snapshot thumbnails via `/api/order-media/{orderId}/{evidenceId}`.
+ * @param {Array<{orderId?: string, evidenceId?: string}>} entries
+ * @returns {Promise<Record<string, string>>}
+ */
+function prefetchOrderMedia(entries) {
+  if (
+    !Array.isArray(entries) ||
+    !entries.length ||
+    !api ||
+    typeof api.downloadOrderMedia !== "function"
+  ) {
+    return Promise.resolve({});
+  }
+  /** @type {Map<string, {orderId: string, evidenceId: string}>} */
+  const unique = new Map();
+  for (const entry of entries) {
+    const orderId = entry && entry.orderId ? String(entry.orderId).trim() : "";
+    const evidenceId =
+      entry && entry.evidenceId ? String(entry.evidenceId).trim() : "";
+    if (!orderId || !evidenceId || isAbsoluteHttpUrl(evidenceId)) continue;
+    const key = orderId + ":" + evidenceId;
+    if (!unique.has(key)) {
+      unique.set(key, { orderId, evidenceId });
+    }
+  }
+  if (!unique.size) return Promise.resolve({});
+  const tasks = Array.from(unique.entries()).map(([key, item]) =>
+    Promise.resolve()
+      .then(() => api.downloadOrderMedia(item.orderId, item.evidenceId))
+      .then((tempPath) => ({ key, tempPath: tempPath || "" }))
+      .catch(() => ({ key, tempPath: "" })),
+  );
+  return Promise.all(tasks).then((results) => {
+    /** @type {Record<string, string>} */
+    const resolved = {};
+    for (const item of results) {
+      if (item && item.tempPath) {
+        resolved[item.key] = item.tempPath;
+      }
+    }
+    return resolved;
+  });
 }
 function fallbackOrderThumb(e, onResolved) {
   const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
@@ -343,6 +394,104 @@ function fallbackOrderThumb(e, onResolved) {
       return tempPath || "";
     })
     .catch(() => "");
+}
+
+/** @type {Record<string, number>} */
+const CN_NUM_DIGITS = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+const CN_PICKUP_ORDINAL_RE =
+  /([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?:号|仓|店|库|门|栋|区|期|分店|门店|自提点|网点)/;
+const CN_PICKUP_TAIL_RE =
+  /([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])$/;
+const ARABIC_PICKUP_ORDINAL_RE = /(\d+)/;
+
+/**
+ * Parse Chinese numerals 1..99 (e.g. 一, 二, 十, 十一, 二十, 九十九).
+ * @param {string | null | undefined} raw
+ * @returns {number | null}
+ */
+function parseChineseNumber(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (s === "十") return 10;
+  const tenIdx = s.indexOf("十");
+  if (tenIdx !== -1) {
+    const tensPart = s.slice(0, tenIdx);
+    const onesPart = s.slice(tenIdx + 1);
+    const tens = tensPart ? CN_NUM_DIGITS[tensPart] : 1;
+    const ones = onesPart ? CN_NUM_DIGITS[onesPart] : 0;
+    if (
+      typeof tens !== "number" ||
+      typeof ones !== "number" ||
+      tens < 1 ||
+      tens > 9 ||
+      ones < 0 ||
+      ones > 9
+    ) {
+      return null;
+    }
+    return tens * 10 + ones;
+  }
+  if (s.length === 1 && typeof CN_NUM_DIGITS[s] === "number" && CN_NUM_DIGITS[s] >= 1) {
+    return CN_NUM_DIGITS[s];
+  }
+  return null;
+}
+
+/**
+ * Extract natural sort ordinal from a pickup point name (Chinese 1..99 or Arabic 1..999).
+ * @param {string | null | undefined} name
+ * @returns {number}
+ */
+function pickupPointOrdinal(name) {
+  const text = String(name || "").trim();
+  if (!text) return Number.MAX_SAFE_INTEGER;
+  const cnMatch = text.match(CN_PICKUP_ORDINAL_RE) || text.match(CN_PICKUP_TAIL_RE);
+  if (cnMatch) {
+    const val = parseChineseNumber(cnMatch[1]);
+    if (val !== null) return val;
+  }
+  const numMatch = text.match(ARABIC_PICKUP_ORDINAL_RE);
+  if (numMatch) {
+    const val = Number(numMatch[1]);
+    if (Number.isFinite(val) && val >= 0) return val;
+  }
+  return Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * Natural sort for enabled pickup points: Chinese numerals (一..九十九), Arabic numbers (1..999),
+ * then `localeCompare("zh-CN")` and stable `id` tie-breaker.
+ * @template {{id?: string, name?: string}} T
+ * @param {ReadonlyArray<T> | null | undefined} points
+ * @returns {T[]}
+ */
+function sortPickupPoints(points) {
+  if (!Array.isArray(points)) return [];
+  if (points.length <= 1) return points.slice();
+  return points.slice().sort((a, b) => {
+    const nameA = String((a && a.name) || "").trim();
+    const nameB = String((b && b.name) || "").trim();
+    const rankDiff = pickupPointOrdinal(nameA) - pickupPointOrdinal(nameB);
+    if (rankDiff !== 0) return rankDiff;
+    const nameDiff = nameA.localeCompare(nameB, "zh-CN");
+    if (nameDiff !== 0) return nameDiff;
+    const idA = String((a && a.id) || "");
+    const idB = String((b && b.id) || "");
+    return idA.localeCompare(idB);
+  });
 }
 
 function query(params) {
@@ -427,7 +576,9 @@ module.exports = {
   images,
   snapshotImageId,
   snapshotThumb,
+  prefetchOrderMedia,
   fallbackOrderThumb,
+  sortPickupPoints,
   query,
   pad2,
   shanghaiDateText,

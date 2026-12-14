@@ -57,12 +57,15 @@ function setSession(value) {
   wx.setStorageSync(SESSION, value);
 }
 const orderMediaTempCache = new Map();
+/** @type {Map<string, Promise<string>>} */
+const orderMediaInflight = new Map();
 
 function clearSession() {
   const prev = session();
   sessionEpoch += 1;
   pendingCommandKeys.clear();
   orderMediaTempCache.clear();
+  orderMediaInflight.clear();
   if (prev && prev.userId) {
     clearOrderPlaceHandle(prev.userId);
     for (const userKey of [
@@ -462,11 +465,14 @@ async function downloadOrderMedia(orderId, evidenceId) {
   const cacheKey = orderId + ":" + evidenceId;
   const hit = orderMediaTempCache.get(cacheKey);
   if (hit) return hit;
+  const pending = orderMediaInflight.get(cacheKey);
+  if (pending) return pending;
   const s = session();
   if (!s || !s.token || typeof wx === "undefined" || typeof wx.downloadFile !== "function") {
     return "";
   }
-  const downloaded = await new Promise((resolve, reject) =>
+  const reqEpoch = sessionEpoch;
+  const task = new Promise((resolve, reject) =>
     wx.downloadFile({
       url: url(
         "/api/order-media/" +
@@ -478,16 +484,33 @@ async function downloadOrderMedia(orderId, evidenceId) {
       success: resolve,
       fail: reject,
     }),
-  );
-  if (!downloaded || downloaded.statusCode !== 200 || !downloaded.tempFilePath) {
-    return "";
-  }
-  if (orderMediaTempCache.size >= 120) {
-    const oldest = orderMediaTempCache.keys().next().value;
-    if (oldest) orderMediaTempCache.delete(oldest);
-  }
-  orderMediaTempCache.set(cacheKey, downloaded.tempFilePath);
-  return downloaded.tempFilePath;
+  )
+    .then((downloaded) => {
+      if (
+        !downloaded ||
+        downloaded.statusCode !== 200 ||
+        !downloaded.tempFilePath
+      ) {
+        return "";
+      }
+      if (reqEpoch !== sessionEpoch) {
+        return "";
+      }
+      if (orderMediaTempCache.size >= 120) {
+        const oldest = orderMediaTempCache.keys().next().value;
+        if (oldest) orderMediaTempCache.delete(oldest);
+      }
+      orderMediaTempCache.set(cacheKey, downloaded.tempFilePath);
+      return downloaded.tempFilePath;
+    })
+    .catch(() => "")
+    .finally(() => {
+      if (orderMediaInflight.get(cacheKey) === task) {
+        orderMediaInflight.delete(cacheKey);
+      }
+    });
+  orderMediaInflight.set(cacheKey, task);
+  return task;
 }
 function shipmentTracking(shipmentId) {
   return request("/api/shipments/" + encodeURIComponent(shipmentId) + "/tracking");

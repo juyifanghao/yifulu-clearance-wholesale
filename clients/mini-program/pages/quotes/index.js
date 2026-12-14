@@ -154,7 +154,41 @@ function resolveAppointmentItemValidity(item, nowMs) {
   };
 }
 
+function applyQuoteValidityFields(x, nowMs) {
+  const validity = resolveQuoteItemValidity(x, nowMs);
+  const rawQuoteState = String((x && x.state) || "").trim().toUpperCase();
+  return Object.assign({}, x, {
+    effectiveState: validity.effectiveState,
+    invalidReason: validity.invalidReason,
+    invalidHint: validity.invalidHint,
+    stateText: validity.stateText || state(x.state),
+    stateTone: validity.stateTone,
+    canWithdraw: validity.canWithdraw,
+    canAcceptAndBuy: validity.canAcceptAndBuy,
+    canBuy: validity.canBuy,
+    showDisabledAccept:
+      !validity.canOrder &&
+      !validity.expired &&
+      (rawQuoteState === "ISSUED" || rawQuoteState === "ACCEPTED") &&
+      (validity.invalidReason === "OUT_OF_STOCK" || x._actionable === false),
+  });
+}
+
+function applyAppointmentValidityFields(a, nowMs) {
+  const aptValidity = resolveAppointmentItemValidity(a, nowMs);
+  return Object.assign({}, a, {
+    stateText: aptValidity.stateText,
+    invalidHint: aptValidity.invalidHint,
+    canCancel: aptValidity.canCancel,
+    stateTone: aptValidity.stateTone,
+  });
+}
+
 Page({
+  /** @type {number | null} */
+  _expiryTimer: null,
+  _hidden: false,
+  _unloaded: false,
   data: {
     tab: "quotes",
     items: [],
@@ -173,7 +207,10 @@ Page({
     }
   },
   onShow() {
+    this._hidden = false;
+    this._unloaded = false;
     if (!api.session()) {
+      this.clearExpiryTimer();
       this.setData({
         items: [],
         appointments: [],
@@ -187,6 +224,92 @@ Page({
       return;
     }
     this.load();
+  },
+  onHide() {
+    this._hidden = true;
+    this.clearExpiryTimer();
+  },
+  onUnload() {
+    this._unloaded = true;
+    this._hidden = true;
+    this.clearExpiryTimer();
+  },
+  clearExpiryTimer() {
+    if (this._expiryTimer !== null) {
+      clearTimeout(this._expiryTimer);
+      this._expiryTimer = null;
+    }
+  },
+  collectExpiryTimestamps() {
+    /** @type {Array<string | null | undefined>} */
+    const list = [];
+    for (const q of this.data.items || []) {
+      if (!q) continue;
+      if (
+        q.effectiveState !== "CONSUMED" &&
+        q.effectiveState !== "WITHDRAWN" &&
+        q.effectiveState !== "EXPIRED" &&
+        q.effectiveState !== "INVALIDATED"
+      ) {
+        if (q.expiresAt) list.push(q.expiresAt);
+        if (q._lot && q._lot.expiresAt) list.push(q._lot.expiresAt);
+      }
+    }
+    for (const a of this.data.appointments || []) {
+      if (!a) continue;
+      const rawState = String(a.state || "REQUESTED").trim().toUpperCase();
+      if (rawState !== "DECLINED" && rawState !== "CANCELLED") {
+        if (a.requestedAt) list.push(a.requestedAt);
+        if (a._lot && a._lot.expiresAt) list.push(a._lot.expiresAt);
+      }
+    }
+    return list;
+  },
+  scheduleExpiryRefresh(nowMs) {
+    this.clearExpiryTimer();
+    if (this._hidden || this._unloaded) return;
+    const delay = clearanceValidity.nextExpiryDelayMs(
+      this.collectExpiryTimestamps(),
+      nowMs,
+    );
+    if (delay === null) return;
+    this._expiryTimer = setTimeout(() => {
+      this._expiryTimer = null;
+      if (this._hidden || this._unloaded) return;
+      this.refreshExpiryView(Date.now());
+    }, delay);
+  },
+  refreshExpiryView(nowMs) {
+    const currentMs = typeof nowMs === "number" ? nowMs : Date.now();
+    let changed = false;
+    const nextItems = (this.data.items || []).map((x) => {
+      const next = applyQuoteValidityFields(x, currentMs);
+      if (
+        next.effectiveState !== x.effectiveState ||
+        next.stateText !== x.stateText ||
+        next.canAcceptAndBuy !== x.canAcceptAndBuy ||
+        next.canBuy !== x.canBuy ||
+        next.canWithdraw !== x.canWithdraw
+      ) {
+        changed = true;
+      }
+      return next;
+    });
+    const nextAppointments = (this.data.appointments || []).map((a) => {
+      const next = applyAppointmentValidityFields(a, currentMs);
+      if (
+        next.stateText !== a.stateText ||
+        next.canCancel !== a.canCancel ||
+        next.stateTone !== a.stateTone
+      ) {
+        changed = true;
+      }
+      return next;
+    });
+    if (changed) {
+      this.setData({ items: nextItems, appointments: nextAppointments });
+    }
+    this.scheduleExpiryRefresh(currentMs);
   },
   onPullDownRefresh() {
     if (!api.session()) {
@@ -289,7 +412,6 @@ Page({
         appointmentsError,
         items: items.map((x) => {
           const meta = (x.lotId && metaMap[x.lotId]) || null;
-          const validity = resolveQuoteItemValidity(x, nowMs);
           const shortNo = "#" + ui.shortId(x.id);
           const fallbackUnit =
             x.saleMode === "TAKE_ALL"
@@ -298,48 +420,36 @@ Page({
                 ? "件"
                 : "批";
           const enrichedTitle = x._lotTitle ? String(x._lotTitle).trim() : "";
-          const rawQuoteState = String(x.state || "").trim().toUpperCase();
-          return Object.assign({}, x, {
-            shortNo,
-            lotTitle: enrichedTitle || (meta && meta.title) || "清仓议价商品",
-            merchantName: (meta && meta.merchantName) || "",
-            thumb: (meta && meta.thumb) || "",
-            unitText: x._lotUnit || (meta && meta.unitText) || fallbackUnit,
-            goodsText: money(x.goodsTotalCents),
-            hasQuotePrice: Number(x.goodsTotalCents) > 0,
-            effectiveState: validity.effectiveState,
-            invalidReason: validity.invalidReason,
-            invalidHint: validity.invalidHint,
-            stateText: validity.stateText || state(x.state),
-            stateTone: validity.stateTone,
-            expiresText: ui.timeText(x.expiresAt),
-            canWithdraw: validity.canWithdraw,
-            canAcceptAndBuy: validity.canAcceptAndBuy,
-            canBuy: validity.canBuy,
-            showDisabledAccept:
-              !validity.canOrder &&
-              !validity.expired &&
-              (rawQuoteState === "ISSUED" || rawQuoteState === "ACCEPTED") &&
-              (validity.invalidReason === "OUT_OF_STOCK" || x._actionable === false),
-          });
+          return applyQuoteValidityFields(
+            Object.assign({}, x, {
+              shortNo,
+              lotTitle: enrichedTitle || (meta && meta.title) || "清仓议价商品",
+              merchantName: (meta && meta.merchantName) || "",
+              thumb: (meta && meta.thumb) || "",
+              unitText: x._lotUnit || (meta && meta.unitText) || fallbackUnit,
+              goodsText: money(x.goodsTotalCents),
+              hasQuotePrice: Number(x.goodsTotalCents) > 0,
+              expiresText: ui.timeText(x.expiresAt),
+            }),
+            nowMs,
+          );
         }),
         appointments: rawAppointments.map((a) => {
           const meta = (a.lotId && metaMap[a.lotId]) || null;
-          const aptValidity = resolveAppointmentItemValidity(a, nowMs);
           const enrichedTitle = a._lotTitle ? String(a._lotTitle).trim() : "";
-          return Object.assign({}, a, {
-            shortNo: "#" + ui.shortId(a.id),
-            lotTitle: enrichedTitle || (meta && meta.title) || "清仓看货商品",
-            merchantName: (meta && meta.merchantName) || "",
-            thumb: (meta && meta.thumb) || "",
-            requestedText: ui.timeText(a.requestedAt),
-            stateText: aptValidity.stateText,
-            invalidHint: aptValidity.invalidHint,
-            canCancel: aptValidity.canCancel,
-            stateTone: aptValidity.stateTone,
-          });
+          return applyAppointmentValidityFields(
+            Object.assign({}, a, {
+              shortNo: "#" + ui.shortId(a.id),
+              lotTitle: enrichedTitle || (meta && meta.title) || "清仓看货商品",
+              merchantName: (meta && meta.merchantName) || "",
+              thumb: (meta && meta.thumb) || "",
+              requestedText: ui.timeText(a.requestedAt),
+            }),
+            nowMs,
+          );
         }),
       });
+      this.scheduleExpiryRefresh(nowMs);
     });
   },
   accept(e) {
