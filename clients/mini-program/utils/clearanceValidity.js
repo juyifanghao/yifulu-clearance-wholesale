@@ -202,6 +202,35 @@ function resolveQuoteValidity(input, nowMs) {
   return buildQuoteValidity(activeState, false, null, q._actionable !== false);
 }
 
+const DEFAULT_MAX_EXPIRY_DELAY_MS = 60 * 60 * 1000;
+
+/**
+ * Computes milliseconds until the earliest upcoming expiry timestamp,
+ * capped at `maxDelayMs` (default 1 hour) for multi-hop precision wakeups.
+ * @param {ReadonlyArray<string | null | undefined>} isoTimestamps
+ * @param {number} [nowMs]
+ * @param {number} [maxDelayMs]
+ * @returns {number | null}
+ */
+function nextExpiryDelayMs(isoTimestamps, nowMs, maxDelayMs) {
+  const now = typeof nowMs === "number" ? nowMs : Date.now();
+  const cap =
+    typeof maxDelayMs === "number" && maxDelayMs > 0
+      ? maxDelayMs
+      : DEFAULT_MAX_EXPIRY_DELAY_MS;
+  /** @type {number | null} */
+  let earliest = null;
+  for (const iso of isoTimestamps || []) {
+    const ts = parseIsoTimestampMs(iso);
+    if (ts === null || ts <= now) continue;
+    const delay = ts - now + 250;
+    if (earliest === null || delay < earliest) {
+      earliest = delay;
+    }
+  }
+  return earliest === null ? null : Math.min(earliest, cap);
+}
+
 /**
  * @param {string | null | undefined} code
  * @returns {boolean}
@@ -215,4 +244,5 @@ module.exports = {
   isNegotiatedQuoteInvalidCode,
   parseIsoTimestampMs,
   resolveQuoteValidity,
+  nextExpiryDelayMs,
 };

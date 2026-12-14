@@ -1,7 +1,13 @@
 /** @module detailModel
  * 商品详情视图模型、规格选择与阶梯价计算纯函数模块。
  */
-const { money, images, timeText, shanghaiDateText } = require("./format");
+const {
+  money,
+  images,
+  timeText,
+  shanghaiDateText,
+  sortPickupPoints,
+} = require("./format");
 const {
   decorateListing,
   specModel,
@@ -321,7 +327,7 @@ function buildDetailViewState(raw, categoryNames, cartCount) {
     raw.deliveryMethods.includes("PICKUP");
   const pickupPoints =
     supportsPickup && Array.isArray(raw.pickupPoints)
-      ? raw.pickupPoints.filter((p) => p && p.enabled !== false)
+      ? sortPickupPoints(raw.pickupPoints.filter((p) => p && p.enabled !== false))
       : [];
   return {
     decorated,

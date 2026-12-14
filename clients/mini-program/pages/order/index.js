@@ -7,7 +7,9 @@ const {
   decoratePayment,
   buildSnapshotView,
   isOrderPaymentExpired,
+  isPickupShipmentExpired,
 } = require("../../utils/orderView");
+const { nextExpiryDelayMs } = require("../../utils/clearanceValidity");
 const orderModel = require("../../utils/orderDetailModel");
 
 function settleCall(fn) {
@@ -15,6 +17,11 @@ function settleCall(fn) {
 }
 
 Page({
+  _thumbSeq: 0,
+  /** @type {number | null} */
+  _expiryTimer: null,
+  _hidden: false,
+  _unloaded: false,
   data: {
     id: "",
     order: null,
@@ -47,6 +54,7 @@ Page({
     wechat: false,
     simulator: false,
     pickup: "",
+    pickupParcel: "",
     payerNote: "",
   },
   onLoad(o) {
@@ -56,7 +64,98 @@ Page({
     });
   },
   onShow() {
-    if (api.requireLogin()) this.load();
+    this._hidden = false;
+    this._unloaded = false;
+    if (api.requireLogin()) {
+      this.load();
+    } else {
+      this.clearExpiryTimer();
+    }
+  },
+  onHide() {
+    this._hidden = true;
+    this.clearExpiryTimer();
+  },
+  onUnload() {
+    this._unloaded = true;
+    this._hidden = true;
+    this.clearExpiryTimer();
+  },
+  clearExpiryTimer() {
+    if (this._expiryTimer !== null) {
+      clearTimeout(this._expiryTimer);
+      this._expiryTimer = null;
+    }
+  },
+  collectExpiryTimestamps() {
+    /** @type {Array<string | null | undefined>} */
+    const list = [];
+    const order = this.data.order;
+    if (order && order.state === "PENDING_PAYMENT") {
+      list.push(order.payDeadline || order.expiresAt);
+    }
+    for (const s of this.data.shipments || []) {
+      if (s && s.method === "PICKUP" && s.state === "READY" && s.pickupExpiresAt) {
+        list.push(s.pickupExpiresAt);
+      }
+    }
+    return list;
+  },
+  scheduleExpiryRefresh(nowMs) {
+    this.clearExpiryTimer();
+    if (this._hidden || this._unloaded) return;
+    const delay = nextExpiryDelayMs(this.collectExpiryTimestamps(), nowMs);
+    if (delay === null) return;
+    this._expiryTimer = setTimeout(() => {
+      this._expiryTimer = null;
+      if (this._hidden || this._unloaded) return;
+      this.refreshExpiryView(Date.now());
+    }, delay);
+  },
+  refreshExpiryView(nowMs) {
+    const currentMs = typeof nowMs === "number" ? nowMs : Date.now();
+    /** @type {Record<string, any>} */
+    const patch = {};
+    let changed = false;
+    const order = this.data.order;
+    if (order && order.state === "PENDING_PAYMENT") {
+      const nextPayExpired = isOrderPaymentExpired(order, currentMs);
+      if (Boolean(order.payExpired) !== nextPayExpired) {
+        patch.order = Object.assign({}, order, { payExpired: nextPayExpired });
+        changed = true;
+      }
+    }
+    const shipments = this.data.shipments || [];
+    let shipmentsChanged = false;
+    let activePickupExpired = false;
+    const nextShipments = shipments.map((s) => {
+      if (!s || s.method !== "PICKUP" || s.state !== "READY") return s;
+      const nextPickupExpired = isPickupShipmentExpired(s, currentMs);
+      if (Boolean(s.pickupExpired) === nextPickupExpired) return s;
+      shipmentsChanged = true;
+      if (
+        nextPickupExpired &&
+        this.data.pickup &&
+        (!this.data.pickupParcel || this.data.pickupParcel === s.shortNo)
+      ) {
+        activePickupExpired = true;
+      }
+      return Object.assign({}, s, {
+        pickupExpired: nextPickupExpired,
+        stateText: nextPickupExpired ? "自提已过期" : "已备妥待自提",
+      });
+    });
+    if (shipmentsChanged) {
+      patch.shipments = nextShipments;
+      changed = true;
+    }
+    if (activePickupExpired) {
+      patch.pickup = "";
+    }
+    if (changed) {
+      this.setData(patch);
+    }
+    this.scheduleExpiryRefresh(currentMs);
   },
   onPullDownRefresh() {
     if (!api.session || !api.session()) {
@@ -114,6 +213,8 @@ Page({
       });
       detailState.shipments = attachShipmentLineItems(o, detailState.shipments);
       this.setData(detailState);
+      this.prefetchOrderThumbs(detailState.order);
+      this.scheduleExpiryRefresh();
     });
   },
   setTracking(shipmentId, entry) {
@@ -494,6 +595,41 @@ Page({
   },
   aftersales() {
     ui.go("/pages/aftersales/index?orderId=" + encodeURIComponent(this.data.id));
+  },
+  prefetchOrderThumbs(order) {
+    if (!order || !order.id || !Array.isArray(order.lines) || !order.lines.length) {
+      return Promise.resolve();
+    }
+    const entries = order.lines
+      .filter((ln) => ln && ln.evidenceId && !ln.thumb)
+      .map((ln) => ({ orderId: order.id, evidenceId: ln.evidenceId }));
+    if (!entries.length) return Promise.resolve();
+    const seq = (this._thumbSeq || 0) + 1;
+    this._thumbSeq = seq;
+    return ui.prefetchOrderMedia(entries).then((resolved) => {
+      if (
+        this._thumbSeq !== seq ||
+        !resolved ||
+        !Object.keys(resolved).length ||
+        !this.data.order ||
+        this.data.order.id !== order.id
+      ) {
+        return;
+      }
+      let changed = false;
+      const nextLines = (this.data.order.lines || []).map((ln) => {
+        if (!ln || ln.thumb || !ln.evidenceId) return ln;
+        const hit = resolved[order.id + ":" + ln.evidenceId];
+        if (!hit) return ln;
+        changed = true;
+        return Object.assign({}, ln, { thumb: hit });
+      });
+      if (changed) {
+        this.setData({
+          order: Object.assign({}, this.data.order, { lines: nextLines }),
+        });
+      }
+    });
   },
   onThumbError(e) {
     return ui.fallbackOrderThumb(e, (_orderId, _evId, tempPath, lineId) => {

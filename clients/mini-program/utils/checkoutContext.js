@@ -4,6 +4,7 @@ const {
   resolveListingUnavailableMessage,
 } = require("./listingAvailability");
 const { resolveListingUnit } = require("./catalog");
+const { sortPickupPoints } = require("./format");
 
 const CHECKOUT_SELECTIONS_KEY = "market.checkout.selections";
 const CHECKOUT_FROM_CART_KEY = "market.checkout.fromCart";
@@ -75,8 +76,10 @@ function createInitialCheckoutData(canChooseAddress) {
 }
 
 function normalizePickupPoints(rawList, activeId) {
-  const clean = (Array.isArray(rawList) ? rawList : []).filter(
-    (p) => p && p.id && p.enabled !== false,
+  const clean = sortPickupPoints(
+    (Array.isArray(rawList) ? rawList : []).filter(
+      (p) => p && p.id && p.enabled !== false,
+    ),
   );
   const chosenId = clean.some((p) => p.id === activeId)
     ? activeId

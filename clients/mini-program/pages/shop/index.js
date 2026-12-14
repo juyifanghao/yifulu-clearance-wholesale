@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { shopLogoUrl } = require("../../utils/format");
+const { shopLogoUrl, sortPickupPoints } = require("../../utils/format");
 const {
   createCatalogListHandlers,
   loadCatalogPage,
@@ -132,12 +132,14 @@ Page({
           api.request(
             "/api/shops/" + encodeURIComponent(this.data.merchantId),
           ),
-          api.request("/api/categories"),
+          api.request("/api/categories").catch(() => []),
         ]);
         const names = ui.categoryNames(categories);
-        const pickupPoints = Array.isArray(shop.pickupPoints)
-          ? shop.pickupPoints.filter((p) => p && p.enabled !== false)
-          : [];
+        const pickupPoints = sortPickupPoints(
+          Array.isArray(shop.pickupPoints)
+            ? shop.pickupPoints.filter((p) => p && p.enabled !== false)
+            : [],
+        );
         const hasLogoRef = Boolean(
           shop && typeof shop.logoRef === "string" && shop.logoRef.trim(),
         );
@@ -153,7 +155,7 @@ Page({
           taxPolicySummary,
           names,
           pickupPoints,
-          shopCategories: (shop.categories || []).map((c) => names[c] || c),
+          shopCategories: ui.resolveShopCategories(shop.categories, names),
         });
         if (typeof wx.setNavigationBarTitle === "function" && shop.shopName) {
           wx.setNavigationBarTitle({ title: shop.shopName });

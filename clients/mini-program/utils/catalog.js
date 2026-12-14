@@ -300,7 +300,7 @@ function decorateListing(x, categoryMap) {
     stockText: stockText(x),
     insufficientForMoq: meta.insufficientForMoq,
     soldOut: meta.soldOut,
-    categoryText: (categoryMap && categoryMap[x.category]) || x.category || "",
+    categoryText: resolveCategoryText(x.category, categoryMap),
     saleModeText: x.saleMode ? label("saleMode", x.saleMode) : "",
     conditionText:
       x.disclosure && x.disclosure.condition
@@ -364,6 +364,68 @@ function filterAndSortListings(rawItems, opts) {
   }
   return filtered;
 }
+const TECHNICAL_CATEGORY_CODE_RE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * @param {string | null | undefined} value
+ * @returns {boolean}
+ */
+function isTechnicalCategoryCode(value) {
+  const text = String(value || "").trim();
+  return Boolean(text) && TECHNICAL_CATEGORY_CODE_RE.test(text);
+}
+
+/**
+ * Resolve a category code to its localized buyer-facing name.
+ * Returns `""` when the dictionary misses a technical ASCII code (e.g. `HARDWARE`, `DISABLED_CAT`).
+ * @param {string | null | undefined} code
+ * @param {Record<string, string> | null | undefined} categoryMap
+ * @returns {string}
+ */
+function resolveCategoryText(code, categoryMap) {
+  const raw = String(code || "").trim();
+  if (!raw) return "";
+  if (
+    categoryMap &&
+    Object.prototype.hasOwnProperty.call(categoryMap, raw) &&
+    categoryMap[raw]
+  ) {
+    return String(categoryMap[raw]).trim();
+  }
+  return isTechnicalCategoryCode(raw) ? "" : raw;
+}
+
+/**
+ * Filter and map shop category codes against the live enabled category dictionary.
+ * Never exposes disabled codes or raw technical ASCII codes even when the dictionary is empty.
+ * @param {ReadonlyArray<string> | null | undefined} categoryCodes
+ * @param {Record<string, string> | null | undefined} categoryMap
+ * @returns {string[]}
+ */
+function resolveShopCategories(categoryCodes, categoryMap) {
+  const list = Array.isArray(categoryCodes) ? categoryCodes : [];
+  const dict = categoryMap && typeof categoryMap === "object" ? categoryMap : null;
+  const hasDictEntries = Boolean(dict && Object.keys(dict).length > 0);
+  const seen = new Set();
+  /** @type {string[]} */
+  const out = [];
+  for (const rawCode of list) {
+    const code = String(rawCode || "").trim();
+    if (!code) continue;
+    let text = "";
+    if (dict && Object.prototype.hasOwnProperty.call(dict, code) && dict[code]) {
+      text = String(dict[code]).trim();
+    } else if (!hasDictEntries && !isTechnicalCategoryCode(code)) {
+      text = code;
+    }
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      out.push(text);
+    }
+  }
+  return out;
+}
+
 function categoryNames(list) {
   const map = {};
   for (const c of list || []) map[c.code] = c.name;
@@ -575,6 +637,9 @@ module.exports = {
   stockText,
   decorateListing,
   filterAndSortListings,
+  isTechnicalCategoryCode,
+  resolveCategoryText,
+  resolveShopCategories,
   categoryNames,
   specModel,
   stepQuantity,

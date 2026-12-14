@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const capabilities = require("../../utils/capabilities");
 const { api, run, form } = ui;
 
 function decorateFrequentItem(raw) {
@@ -6,7 +7,11 @@ function decorateFrequentItem(raw) {
   const minOrderQty = Math.max(1, Number(item.minOrderQty || 1));
   const unit = String(item.unit || "件").trim() || "件";
   const imageSrc =
-    item.listingId && item.image ? ui.mediaUrl(item.listingId, item.image) : "";
+    item.purchasable === false
+      ? ""
+      : item.listingId && item.image
+        ? ui.mediaUrl(item.listingId, item.image)
+        : "";
   return Object.assign({}, item, {
     minOrderQty,
     unit,
@@ -30,6 +35,11 @@ Page({
     current: null,
     accountText: "",
     accountInitial: "买",
+    wholesaleEnabled: true,
+    clearanceEnabled: true,
+    factorySellerEnabled: true,
+    accountGuestDesc: "同步常购清单、阶梯议价与电子发票",
+    healthChecked: false,
     frequentScene: "",
     frequentItems: [],
     frequentLoading: false,
@@ -40,7 +50,45 @@ Page({
     confirmation: "",
     deletedNotice: "",
   },
+  applyCapabilities(caps, markChecked) {
+    if (!caps) return false;
+    /** @type {Record<string, unknown>} */
+    const patch = {
+      wholesaleEnabled: caps.wholesaleEnabled,
+      clearanceEnabled: caps.clearanceEnabled,
+      factorySellerEnabled: caps.factorySellerEnabled,
+      accountGuestDesc: caps.accountGuestDesc,
+    };
+    if (markChecked) patch.healthChecked = true;
+    let sceneChanged = false;
+    if (
+      (!caps.clearanceEnabled && this.data.frequentScene === "CLEARANCE") ||
+      (!caps.wholesaleEnabled && this.data.frequentScene === "WHOLESALE")
+    ) {
+      patch.frequentScene = "";
+      sceneChanged = true;
+    }
+    this.setData(patch);
+    return sceneChanged;
+  },
+  async syncCapabilities(force) {
+    if (!force && this.data.healthChecked) return;
+    const h = await Promise.resolve()
+      .then(() => api.request("/api/health"))
+      .catch(() => null);
+    capabilities.persistHealthCapabilities(h);
+    const caps = capabilities.resolveDeploymentCapabilities(h);
+    const sceneChanged = this.applyCapabilities(caps, true);
+    const s = api.session && api.session();
+    if (sceneChanged && s && s.token) {
+      await this.loadFrequentItems();
+    }
+  },
   onShow() {
+    const cachedCaps = capabilities.readCachedCapabilities();
+    if (cachedCaps) {
+      this.applyCapabilities(cachedCaps, false);
+    }
     const s = api.session();
     const label = s && s.userId ? ui.accountLabel(s.userId) : "";
     this.setData({
@@ -48,6 +96,7 @@ Page({
       accountText: label,
       accountInitial: label ? String(label).slice(0, 1) : "买",
     });
+    this.syncCapabilities(false);
     if (s && s.token) {
       this.loadFrequentItems();
     } else {
@@ -104,6 +153,12 @@ Page({
   pickFrequentScene(e) {
     const nextScene =
       (e && e.currentTarget && e.currentTarget.dataset.scene) || "";
+    if (nextScene === "CLEARANCE" && !this.data.clearanceEnabled) {
+      return Promise.resolve();
+    }
+    if (nextScene === "WHOLESALE" && !this.data.wholesaleEnabled) {
+      return Promise.resolve();
+    }
     if (nextScene === this.data.frequentScene) {
       return Promise.resolve();
     }

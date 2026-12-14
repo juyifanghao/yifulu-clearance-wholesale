@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const capabilities = require("../../utils/capabilities");
 const {
   createCatalogListHandlers,
   searchHandlers,
@@ -27,7 +28,11 @@ Page({
     searchHistory: [],
     cursor: "",
     loaded: false,
+    wholesaleEnabled: true,
     clearanceEnabled: true,
+    factorySellerEnabled: true,
+    homeWholesalePill: "工厂直供·阶梯价",
+    homeBrandSub: "源头批发 · 企业清仓",
     healthChecked: false,
     loggedIn: false,
     userId: "",
@@ -38,7 +43,18 @@ Page({
     authState: "",
   },
   onLoad() {
-    this.setData({ searchHistory: ui.getSearchHistory() });
+    const cachedCaps = capabilities.readCachedCapabilities();
+    const initPatch = { searchHistory: ui.getSearchHistory() };
+    if (cachedCaps) {
+      Object.assign(initPatch, {
+        wholesaleEnabled: cachedCaps.wholesaleEnabled,
+        clearanceEnabled: cachedCaps.clearanceEnabled,
+        factorySellerEnabled: cachedCaps.factorySellerEnabled,
+        homeWholesalePill: cachedCaps.homeWholesalePill,
+        homeBrandSub: cachedCaps.homeBrandSub,
+      });
+    }
+    this.setData(initPatch);
     this.search();
   },
   onShow() {
@@ -56,42 +72,60 @@ Page({
     this.setData({ scene: e.currentTarget.dataset.scene || "" });
     return this.search();
   },
-  load(cursor) {
+  load(cursor, opts) {
+    const forceRefresh = Boolean(opts && opts.forceRefresh === true);
     return run(this, async () => {
-      if (!this.data.healthChecked) {
+      if (!this.data.healthChecked || (!cursor && forceRefresh)) {
         const h = await Promise.resolve()
           .then(() => api.request("/api/health"))
           .catch(() => null);
-        if (h && Array.isArray(h.enabledScenes)) {
-          try {
-            wx.setStorageSync("market.enabledScenes", h.enabledScenes);
-          } catch (ignored) {}
-        }
-        const clearanceEnabled =
-          !h ||
-          !Array.isArray(h.enabledScenes) ||
-          h.enabledScenes.includes("CLEARANCE");
-        const patch = { healthChecked: true, clearanceEnabled };
-        if (!clearanceEnabled && this.data.scene === "CLEARANCE") {
+        capabilities.persistHealthCapabilities(h);
+        const caps = capabilities.resolveDeploymentCapabilities(h);
+        /** @type {Record<string, unknown>} */
+        const patch = {
+          healthChecked: true,
+          wholesaleEnabled: caps.wholesaleEnabled,
+          clearanceEnabled: caps.clearanceEnabled,
+          factorySellerEnabled: caps.factorySellerEnabled,
+          homeWholesalePill: caps.homeWholesalePill,
+          homeBrandSub: caps.homeBrandSub,
+        };
+        if (
+          (!caps.clearanceEnabled && this.data.scene === "CLEARANCE") ||
+          (!caps.wholesaleEnabled && this.data.scene === "WHOLESALE")
+        ) {
           patch.scene = "";
         }
-        if (!clearanceEnabled && this.data.inspectionOnly) {
+        if (!caps.clearanceEnabled && this.data.inspectionOnly) {
           patch.inspectionOnly = false;
         }
         this.setData(patch);
       }
-      if (!this.data.categories.length) {
+      let activeCategory = this.data.category;
+      if (!this.data.categories.length || (!cursor && forceRefresh)) {
         const categories = await api.request("/api/categories");
-        this.setData({ categories, names: ui.categoryNames(categories) });
+        const names = ui.categoryNames(categories);
+        /** @type {Record<string, unknown>} */
+        const catPatch = { categories, names };
+        if (
+          activeCategory &&
+          Array.isArray(categories) &&
+          !categories.some((c) => c && c.code === activeCategory)
+        ) {
+          activeCategory = "";
+          catPatch.category = "";
+        }
+        this.setData(catPatch);
       }
       const effectiveScene =
-        !this.data.clearanceEnabled && this.data.scene === "CLEARANCE"
+        (!this.data.clearanceEnabled && this.data.scene === "CLEARANCE") ||
+        (!this.data.wholesaleEnabled && this.data.scene === "WHOLESALE")
           ? ""
           : this.data.scene;
       await loadCatalogPage(this, {
         scene: effectiveScene,
         q: this.data.q,
-        category: this.data.category,
+        category: activeCategory,
         sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
         inStockOnly: this.data.onlyInStock ? true : "",
         singleUnitOnly: this.data.singleUnitOnly ? true : "",

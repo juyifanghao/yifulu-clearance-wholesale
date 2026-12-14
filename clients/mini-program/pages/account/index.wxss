@@ -138,6 +138,10 @@ button.hero-logout-btn:not([size="mini"]) {
   gap: 8rpx;
 }
 
+.quick-tools-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .quick-tool-item {
   display: flex;
   flex-direction: column;

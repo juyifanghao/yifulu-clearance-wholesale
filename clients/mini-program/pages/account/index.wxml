@@ -30,23 +30,23 @@
         <view class="buyer-id-avatar">买</view>
         <view class="buyer-id-meta">
           <view class="buyer-id-name">登录易富路批采</view>
-          <view class="buyer-guest-desc">同步常购清单、阶梯议价与电子发票</view>
+          <view class="buyer-guest-desc">{{clearanceEnabled ? '同步常购清单、阶梯议价与电子发票' : '同步常购清单、快速复购与电子发票'}}</view>
         </view>
       </view>
       <view class="hero-login-btn" bindtap="goLogin">去登录</view>
     </view>
   </view>
 
-  <!-- 4 格快捷采购工具栏 -->
+  <!-- 快捷采购工具栏 -->
   <view class="card quick-tools-card">
-    <view class="quick-tools-grid">
+    <view class="quick-tools-grid {{clearanceEnabled ? '' : 'quick-tools-grid-3'}}">
       <navigator class="quick-tool-item" url="/pages/orders/index" open-type="switchTab">
         <view class="quick-tool-icon-box">
           <image class="quick-tool-icon" src="/assets/icons/srv-account.png" mode="aspectFit"/>
         </view>
         <text class="quick-tool-label">订单列表</text>
       </navigator>
-      <navigator class="quick-tool-item" url="/pages/quotes/index">
+      <navigator wx:if="{{clearanceEnabled}}" class="quick-tool-item" url="/pages/quotes/index">
         <view class="quick-tool-icon-box">
           <image class="quick-tool-icon" src="/assets/icons/srv-quote.png" mode="aspectFit"/>
         </view>
@@ -79,8 +79,8 @@
 
     <view class="frequent-tabs">
       <view class="frequent-tab {{frequentScene === '' ? 'active' : ''}}" data-scene="" bindtap="pickFrequentScene">全部</view>
-      <view class="frequent-tab {{frequentScene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickFrequentScene">源头批发</view>
-      <view class="frequent-tab {{frequentScene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickFrequentScene">企业清仓</view>
+      <view wx:if="{{wholesaleEnabled}}" class="frequent-tab {{frequentScene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickFrequentScene">源头批发</view>
+      <view wx:if="{{clearanceEnabled}}" class="frequent-tab {{frequentScene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickFrequentScene">企业清仓</view>
     </view>
 
     <view wx:if="{{purchasableWholesaleCount > 1}}" class="frequent-batch-bar">
