@@ -22,7 +22,10 @@ import type { LiveSession, LiveUser } from "../types";
 
 const MAX_BLOB_CACHE_ENTRIES = 160;
 const MAX_PENDING_COMMAND_KEYS = 200;
+const BLOB_REVOKE_GRACE_MS = 10_000;
+const IMAGE_FILENAME_RE = /\.(?:png|jpe?g|webp|gif|bmp|avif)$/i;
 const evidenceUrlCache = new Map<string, string>();
+const evidenceInflight = new Map<string, Promise<string>>();
 const orderMediaCache = new Map<string, string>();
 const orderMediaInflight = new Map<string, Promise<string | undefined>>();
 const pendingCommandKeys = createBoundedIdempotencyPool(
@@ -36,14 +39,33 @@ const revokeIfBlobUrl = (url?: string) => {
   }
 };
 
+const scheduleRevokeIfBlobUrl = (url?: string) => {
+  if (!url || !url.startsWith("blob:")) return;
+  setTimeout(() => {
+    revokeIfBlobUrl(url);
+  }, BLOB_REVOKE_GRACE_MS);
+};
+
 const putBoundedBlobCache = (
   cache: Map<string, string>,
   key: string,
   objectUrl: string,
 ) => {
   const existing = cache.get(key);
+  if (existing === objectUrl) {
+    cache.delete(key);
+    cache.set(key, objectUrl);
+    return;
+  }
+  if (existing && !existing.startsWith("blob:") && objectUrl.startsWith("blob:")) {
+    // Preserve permanent CDN/OSS publicUrl over ephemeral local blob URLs
+    scheduleRevokeIfBlobUrl(objectUrl);
+    cache.delete(key);
+    cache.set(key, existing);
+    return;
+  }
   if (existing && existing !== objectUrl) {
-    revokeIfBlobUrl(existing);
+    scheduleRevokeIfBlobUrl(existing);
   }
   cache.delete(key);
   cache.set(key, objectUrl);
@@ -52,7 +74,7 @@ const putBoundedBlobCache = (
     if (oldestKey === undefined) break;
     const oldestUrl = cache.get(oldestKey);
     cache.delete(oldestKey);
-    revokeIfBlobUrl(oldestUrl);
+    scheduleRevokeIfBlobUrl(oldestUrl);
   }
 };
 
@@ -76,6 +98,7 @@ const clearSessionCaches = () => {
     }
   }
   orderMediaInflight.clear();
+  evidenceInflight.clear();
   for (const url of evidenceUrlCache.values()) {
     revokeIfBlobUrl(url);
   }
@@ -285,23 +308,42 @@ export const apiCoreMethods = {
     return task;
   },
   async fetchEvidenceObjectUrl(evidenceId: string): Promise<string> {
+    const cached = evidenceUrlCache.get(evidenceId);
+    if (cached) return cached;
+    const inflight = evidenceInflight.get(evidenceId);
+    if (inflight) return inflight;
     const reqEpoch = sessionEpoch;
     const reqToken = token;
-    const headers = reqToken
-      ? new Headers({ Authorization: `Bearer ${reqToken}` })
-      : undefined;
-    const response = await fetch(
-      `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
-      { headers, credentials: "include" },
-    );
-    if (!response.ok) {
-      throw new Error(`凭证文件加载失败（${response.status}）`);
-    }
-    const blob = await response.blob();
-    if (sessionEpoch !== reqEpoch || token !== reqToken) {
-      throw Object.assign(new Error("Session changed"), { name: "AbortError" });
-    }
-    return URL.createObjectURL(blob);
+    let settled = false;
+    let task: Promise<string> | undefined;
+    task = (async () => {
+      try {
+        const headers = reqToken
+          ? new Headers({ Authorization: `Bearer ${reqToken}` })
+          : undefined;
+        const response = await fetch(
+          `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
+          { headers, credentials: "include" },
+        );
+        if (!response.ok) {
+          throw new Error(`凭证文件加载失败（${response.status}）`);
+        }
+        const blob = await response.blob();
+        if (sessionEpoch !== reqEpoch || token !== reqToken) {
+          throw Object.assign(new Error("Session changed"), { name: "AbortError" });
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        putBoundedBlobCache(evidenceUrlCache, evidenceId, objectUrl);
+        return evidenceUrlCache.get(evidenceId) ?? objectUrl;
+      } finally {
+        settled = true;
+        if (task && evidenceInflight.get(evidenceId) === task) {
+          evidenceInflight.delete(evidenceId);
+        }
+      }
+    })();
+    if (!settled) evidenceInflight.set(evidenceId, task);
+    return task;
   },
   async uploadEvidence(
     file: File,
@@ -344,9 +386,12 @@ export const apiCoreMethods = {
       file.name.toLowerCase().endsWith(".pdf")
         ? "application/pdf"
         : file.type);
+    const isProductImage =
+      mediaType.startsWith("image/") ||
+      (!mediaType && IMAGE_FILENAME_RE.test(file.name));
     if (
       purpose === "PRODUCT" &&
-      mediaType.startsWith("image/") &&
+      isProductImage &&
       uploaded?.id &&
       sessionEpoch === reqEpoch &&
       token === reqToken

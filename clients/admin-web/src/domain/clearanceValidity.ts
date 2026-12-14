@@ -360,11 +360,11 @@ export function nextExpiryDelayMs(
     const ts = parseIsoTimestampMs(iso);
     if (ts === null || ts <= nowMs) continue;
     const delay = ts - nowMs + 250;
-    if (delay <= maxDelayMs && (earliest === null || delay < earliest)) {
+    if (earliest === null || delay < earliest) {
       earliest = delay;
     }
   }
-  return earliest;
+  return earliest === null ? null : Math.min(earliest, maxDelayMs);
 }
 
 export function formatQuoteSummary(

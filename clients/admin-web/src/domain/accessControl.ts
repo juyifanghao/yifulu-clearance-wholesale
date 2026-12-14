@@ -299,3 +299,59 @@ export function getAccessEpochKey(access: AccessContext): string {
       : [access.merchantId, access.isMerchantOwner, sortedUnique(access.merchantRoles), access.merchantState]),
   ]);
 }
+
+export interface MerchantActionPolicy {
+  readonly effectiveState: string | undefined;
+  readonly isMerchantActive: boolean;
+  readonly canCreateWholesale: boolean;
+  readonly canEditWholesale: boolean;
+  /** 允许暂停营业（SUSPENDED）商家主动下架在售批发商品以收敛风险敞口，仅禁发品/编辑/重提。 */
+  readonly canSuspendWholesale: boolean;
+  readonly canCreateClearance: boolean;
+  readonly canEditClearance: boolean;
+  /** 允许暂停营业（SUSPENDED）商家主动下架在售清仓批次以收敛风险敞口，仅禁发品/编辑/重提。 */
+  readonly canSuspendClearance: boolean;
+  readonly canAdjustInventory: boolean;
+  readonly canManageSuppliers: boolean;
+  readonly canReplyQuotes: boolean;
+  readonly canReplyAppointments: boolean;
+}
+
+/**
+ * 商家后台统一的「RBAC 权限 × 店铺经营状态」能力策略投影：
+ * - 商业供给扩张型操作（发布、编辑、重提、库存调整、供应商管理、对外报价与看货确认）严格要求 `isMerchantActive`；
+ * - 防御性风险收敛操作（`listing.suspend` 主动下架）在 `SUSPENDED` 态仍允许具备编辑权限的商家执行，保持 M02/M03 与后端对称。
+ */
+export function resolveMerchantActionPolicy(
+  access: MaybeAccess,
+  merchantStateOverride?: string | null,
+): MerchantActionPolicy {
+  const effectiveState =
+    merchantStateOverride ??
+    (hasScope(access) && access.scope === "merchant"
+      ? access.merchantState
+      : undefined);
+  const isMerchantActive = !effectiveState || effectiveState === "ACTIVE";
+  const hasWholesaleEdit = hasPermission(access, "merchant.wholesale.edit");
+  const hasClearanceEdit = hasPermission(access, "merchant.clearance.edit");
+
+  return {
+    effectiveState,
+    isMerchantActive,
+    canCreateWholesale:
+      hasPermission(access, "merchant.wholesale.create") && isMerchantActive,
+    canEditWholesale: hasWholesaleEdit && isMerchantActive,
+    canSuspendWholesale: hasWholesaleEdit,
+    canCreateClearance:
+      hasPermission(access, "merchant.clearance.create") && isMerchantActive,
+    canEditClearance: hasClearanceEdit && isMerchantActive,
+    canSuspendClearance: hasClearanceEdit,
+    canAdjustInventory:
+      hasPermission(access, "merchant.inventory.adjust") && isMerchantActive,
+    canManageSuppliers:
+      hasPermission(access, "merchant.staff.manage") && isMerchantActive,
+    canReplyQuotes:
+      hasPermission(access, "merchant.quote.reply") && isMerchantActive,
+    canReplyAppointments: hasClearanceEdit && isMerchantActive,
+  };
+}

@@ -104,7 +104,15 @@ const VALID_DISCLOSURE_CONDITIONS = new Set([
   "OTHER",
 ]);
 
-function resolveBuiltSpaDir() {
+const ACTIVE_AFTERSALES_STATES = new Set([
+  "APPLIED",
+  "APPROVED",
+  "DISPUTED",
+  "RETURN_SHIPPED",
+  "REFUNDING",
+]);
+
+function resolveBuiltSpaDir({ required = true } = {}) {
   const candidates = [
     path.join(REPO_ROOT, "market-app/src/main/resources/static/console"),
     path.join(ADMIN_WEB_DIR, "dist"),
@@ -112,13 +120,14 @@ function resolveBuiltSpaDir() {
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, "index.html"))) return dir;
   }
+  if (!required) return null;
   throw new Error(
     "Built SPA index.html not found; run `npm --prefix clients/admin-web run build` or `python tools/build_console.py --skip-install` first",
   );
 }
 
-export async function startSimulatedContractServer() {
-  const spaDir = resolveBuiltSpaDir();
+export async function startSimulatedContractServer({ requireSpa = true } = {}) {
+  const spaDir = resolveBuiltSpaDir({ required: requireSpa });
   const adminLogin = "e2e_sim_admin";
   const adminPassword = `SimAdm_${crypto.randomBytes(8).toString("hex")}!9`;
 
@@ -207,6 +216,47 @@ export async function startSimulatedContractServer() {
       if (qty >= t.threshold) price = t.unitPriceCents;
     }
     return price;
+  };
+
+  const isCategoryEnabled = (code) => {
+    const visited = new Set();
+    let cur = String(code ?? "").trim();
+    while (cur && !visited.has(cur)) {
+      visited.add(cur);
+      const cat = categories.get(cur);
+      if (!cat) return true;
+      if (cat.enabled === false) return false;
+      cur = String(cat.parentCode ?? "").trim();
+    }
+    return true;
+  };
+
+  const hasBlockingAfterSales = (ord) => {
+    if (!ord) return false;
+    if (Number(ord.refundHeldCents ?? 0) > 0) return true;
+    for (const asCase of afterSales.values()) {
+      if (asCase.orderId === ord.id && ACTIVE_AFTERSALES_STATES.has(asCase.state)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const remainingQtyOfShipment = (shp, lineId) =>
+    Math.max(0, Number(shp?.quantities?.[lineId] ?? 0) - Number(shp?.received?.[lineId] ?? 0));
+
+  const willPickupCompleteOrder = (ord, shp) => {
+    if (!ord || !shp) return false;
+    for (const ln of ord.lines ?? []) {
+      const ordered = Number(ln.quantity ?? 0);
+      const alreadyReceived = Number(ord.received?.[ln.lineId] ?? 0);
+      const delta = remainingQtyOfShipment(shp, ln.lineId);
+      const refundedQty = Number(ord.refunded?.[ln.lineId] ?? 0);
+      if (alreadyReceived + delta + refundedQty < ordered) {
+        return false;
+      }
+    }
+    return true;
   };
 
   const buildCatalogItem = (lst) => {
@@ -337,6 +387,11 @@ export async function startSimulatedContractServer() {
     const method = req.method ?? "GET";
 
     if (!pathname.startsWith("/api/") && !pathname.startsWith("/actuator/")) {
+      if (!spaDir) {
+        res.writeHead(404);
+        res.end("Not Found");
+        return;
+      }
       let relPath = pathname.startsWith("/console/")
         ? pathname.slice("/console/".length)
         : pathname === "/console"
@@ -372,10 +427,34 @@ export async function startSimulatedContractServer() {
       return;
     }
 
+    if (method === "GET" && pathname.startsWith("/api/media/")) {
+      const rest = pathname.slice("/api/media/".length);
+      const slashIdx = rest.indexOf("/");
+      const listingId = decodeURIComponent(slashIdx >= 0 ? rest.slice(0, slashIdx) : rest);
+      const lst = listings.get(listingId);
+      const target = offers.get(listingId) ?? lots.get(listingId);
+      if (lst || target) {
+        const state = lst?.state ?? target?.state;
+        const merchantId = lst?.merchantId ?? target?.merchantId;
+        const mer = merchantId ? merchants.get(merchantId) : null;
+        const expired =
+          lst?.scene === "CLEARANCE" &&
+          target?.expiresAt &&
+          Number.isFinite(Date.parse(target.expiresAt)) &&
+          Date.parse(target.expiresAt) <= Date.now();
+        if (state !== "PUBLISHED" || (mer && mer.state !== "ACTIVE") || expired) {
+          sendJson(res, 422, { code: "LISTING_NOT_PUBLISHED", message: "商品当前非在售状态" });
+          return;
+        }
+      }
+      res.writeHead(200, { "Content-Type": "image/png" });
+      res.end(PNG_1X1_BUFFER);
+      return;
+    }
+
     if (
       method === "GET" &&
-      (pathname.startsWith("/api/media/") ||
-        pathname.startsWith("/api/evidence/") ||
+      (pathname.startsWith("/api/evidence/") ||
         pathname.startsWith("/api/order-media/"))
     ) {
       res.writeHead(200, { "Content-Type": "image/png" });
@@ -443,7 +522,16 @@ export async function startSimulatedContractServer() {
     }
 
     if (method === "GET" && pathname === "/api/categories") {
-      sendJson(res, 200, [...categories.values()]);
+      const sceneFilter = parsedUrl.searchParams.get("scene");
+      const enabledCategories = [...categories.values()]
+        .filter((c) => isCategoryEnabled(c.code))
+        .filter((c) => !sceneFilter || !Array.isArray(c.scenes) || c.scenes.includes(sceneFilter))
+        .sort(
+          (a, b) =>
+            Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0) ||
+            String(a.code ?? "").localeCompare(String(b.code ?? "")),
+        );
+      sendJson(res, 200, enabledCategories);
       return;
     }
 
@@ -453,10 +541,30 @@ export async function startSimulatedContractServer() {
     }
 
     if (method === "GET" && pathname === "/api/catalog") {
-      const sceneFilter = parsedUrl.searchParams.get("scene");
+      const sceneFilter = (parsedUrl.searchParams.get("scene") ?? "").trim();
+      const categoryFilter = (parsedUrl.searchParams.get("category") ?? "").trim();
+      const merchantIdFilter = (parsedUrl.searchParams.get("merchantId") ?? "").trim();
+      const qFilter = (parsedUrl.searchParams.get("q") ?? "").trim().toLowerCase();
       const items = [...listings.values()]
-        .filter((l) => l.state === "PUBLISHED" && (!sceneFilter || l.scene === sceneFilter))
-        .map(buildCatalogItem);
+        .filter((l) => {
+          if (l.state !== "PUBLISHED") return false;
+          if (sceneFilter && l.scene !== sceneFilter) return false;
+          if (merchantIdFilter && l.merchantId !== merchantIdFilter) return false;
+          const mer = merchants.get(l.merchantId);
+          if (mer && mer.state !== "ACTIVE") return false;
+          return true;
+        })
+        .map(buildCatalogItem)
+        .filter((item) => {
+          if (!isCategoryEnabled(item.category)) return false;
+          if (categoryFilter && item.category !== categoryFilter) return false;
+          if (!qFilter) return true;
+          const mer = merchants.get(item.merchantId);
+          const shop = shops.get(item.merchantId);
+          return [item.title, item.skuCode, shop?.shopName, mer?.legalName]
+            .filter((v) => typeof v === "string" && v.length > 0)
+            .some((v) => v.toLowerCase().includes(qFilter));
+        });
       sendJson(res, 200, { items, nextCursor: null });
       return;
     }
@@ -477,6 +585,7 @@ export async function startSimulatedContractServer() {
       const mer = merchants.get(mid);
       const shop = shops.get(mid);
       const pts = [...pickupPoints.values()].filter((p) => p.merchantId === mid && p.enabled);
+      const visibleCategories = (mer?.categories ?? []).filter((code) => isCategoryEnabled(code));
       sendJson(res, 200, {
         merchantId: mid,
         legalName: mer?.legalName ?? "",
@@ -486,7 +595,7 @@ export async function startSimulatedContractServer() {
         servicePhone: shop?.servicePhone ?? "",
         pickupAddress: shop?.pickupAddress ?? "",
         sellerType: mer?.sellerType ?? "MERCHANT",
-        categories: mer?.categories ?? [],
+        categories: visibleCategories,
         pickupPoints: pts,
       });
       return;
@@ -546,6 +655,15 @@ export async function startSimulatedContractServer() {
 
     if (method === "GET" && pathname.startsWith("/api/pickup-code/")) {
       const shpId = decodeURIComponent(pathname.slice("/api/pickup-code/".length));
+      const shp = shipments.get(shpId);
+      const ord = shp ? orders.get(shp.orderId) : null;
+      if (ord && hasBlockingAfterSales(ord)) {
+        sendJson(res, 422, {
+          code: "AFTERSALES_BLOCKS_HANDOVER",
+          message: "当前订单存在处理中的售后申请，暂不可核销提货",
+        });
+        return;
+      }
       sendJson(res, 200, { code: pickupCodeByShipment.get(shpId) ?? "" });
       return;
     }
@@ -558,6 +676,13 @@ export async function startSimulatedContractServer() {
         return;
       }
       const ord = orders.get(shp.orderId);
+      if (hasBlockingAfterSales(ord)) {
+        sendJson(res, 422, {
+          code: "AFTERSALES_BLOCKS_HANDOVER",
+          message: "当前订单存在处理中的售后申请，暂不可核销提货",
+        });
+        return;
+      }
       sendJson(res, 200, {
         shipmentId: shp.id,
         orderId: ord.id,
@@ -566,14 +691,16 @@ export async function startSimulatedContractServer() {
         phone: ord.delivery.phone,
         pickupLocation: shp.pickupLocation || "杭州萧山一号自提网点",
         pickupExpiresAt: shp.pickupExpiresAt,
-        willCompleteOrder: true,
-        lines: ord.lines.map((l) => ({
-          lineId: l.lineId,
-          title: l.title,
-          orderedQty: l.quantity,
-          shipmentQty: shp.quantities[l.lineId] ?? l.quantity,
-          receivedQty: shp.received[l.lineId] ?? 0,
-        })),
+        willCompleteOrder: willPickupCompleteOrder(ord, shp),
+        lines: ord.lines
+          .filter((l) => remainingQtyOfShipment(shp, l.lineId) > 0)
+          .map((l) => ({
+            lineId: l.lineId,
+            title: l.title,
+            orderedQty: l.quantity,
+            shipmentQty: remainingQtyOfShipment(shp, l.lineId),
+            receivedQty: ord.received?.[l.lineId] ?? 0,
+          })),
       });
       return;
     }
@@ -626,7 +753,17 @@ export async function startSimulatedContractServer() {
       const pay = payments.get(ref.paymentId);
       if (pay) pay.refundedCents = (pay.refundedCents ?? 0) + ref.amountCents;
       const asCase = ref.afterSalesId ? afterSales.get(ref.afterSalesId) : null;
-      if (asCase) asCase.state = "REFUNDED";
+      if (asCase) {
+        asCase.state = "REFUNDED";
+        const ord = orders.get(asCase.orderId);
+        if (ord) {
+          ord.refundHeldCents = Math.max(0, Number(ord.refundHeldCents ?? 0) - Number(ref.amountCents ?? 0));
+          ord.refunded = ord.refunded ?? {};
+          for (const [lid, qty] of Object.entries(asCase.allocation?.quantities ?? {})) {
+            ord.refunded[lid] = Number(ord.refunded[lid] ?? 0) + Number(qty);
+          }
+        }
+      }
       sendJson(res, 200, ref);
       return;
     }
@@ -826,6 +963,7 @@ export async function startSimulatedContractServer() {
         off.tiers = body.tiers;
         off.minOrderQty = body.minOrderQty;
         off.purchaseStep = body.purchaseStep;
+        off.state = "PENDING_REVIEW";
         off.version += 1;
         const lst = listings.get(off.id);
         if (lst) {
@@ -834,6 +972,30 @@ export async function startSimulatedContractServer() {
           lst.version += 1;
         }
         sendJson(res, 200, off, true);
+        return;
+      }
+      if (cmd === "listing.suspend") {
+        const lst = listings.get(body.listingId);
+        if (!lst) {
+          sendJson(res, 404, { code: "NOT_FOUND", message: "商品不存在" });
+          return;
+        }
+        lst.state = "SUSPENDED";
+        lst.version += 1;
+        const target = lst.scene === "WHOLESALE" ? offers.get(lst.targetId) : lots.get(lst.targetId);
+        if (target) target.state = "SUSPENDED";
+        sendJson(res, 200, lst, true);
+        return;
+      }
+      if (cmd === "merchant.suspend") {
+        const mer = merchants.get(body.merchantId);
+        if (!mer) {
+          sendJson(res, 404, { code: "NOT_FOUND", message: "商家不存在" });
+          return;
+        }
+        mer.state = "SUSPENDED";
+        mer.version += 1;
+        sendJson(res, 200, mer, true);
         return;
       }
       if (cmd === "clearance.create") {
@@ -965,11 +1127,13 @@ export async function startSimulatedContractServer() {
           goodsCents,
           freightCents,
           totalCents,
+          refundHeldCents: 0,
           createdAt: new Date().toISOString(),
           delivery,
           lines,
           shipped: {},
           received: {},
+          refunded: {},
         };
         orders.set(ord.id, ord);
         sendJson(res, 200, ord, true);
@@ -1032,17 +1196,30 @@ export async function startSimulatedContractServer() {
       }
       if (cmd === "shipment.pickup") {
         const shp = shipments.get(body.shipmentId);
-        const expectedCode = pickupCodeByShipment.get(shp.id);
+        const expectedCode = pickupCodeByShipment.get(shp?.id);
         if (!shp || String(body.code ?? "").trim() !== expectedCode) {
           sendJson(res, 400, { code: "PICKUP_CODE_INVALID", message: "核销码错误" });
           return;
         }
-        shp.state = "RECEIVED";
-        shp.received = { ...shp.quantities };
-        shipmentByPickupCode.delete(expectedCode);
         const ord = orders.get(shp.orderId);
-        ord.received = { ...shp.quantities };
-        ord.state = "COMPLETED";
+        if (hasBlockingAfterSales(ord)) {
+          sendJson(res, 422, {
+            code: "AFTERSALES_BLOCKS_HANDOVER",
+            message: "当前订单存在处理中的售后申请，暂不可核销提货",
+          });
+          return;
+        }
+        const completesOrder = willPickupCompleteOrder(ord, shp);
+        for (const [lid, q] of Object.entries(shp.quantities ?? {})) {
+          const delta = remainingQtyOfShipment(shp, lid);
+          shp.received[lid] = Number(shp.received[lid] ?? 0) + delta;
+          ord.received[lid] = Number(ord.received[lid] ?? 0) + delta;
+        }
+        shp.state = "RECEIVED";
+        shipmentByPickupCode.delete(expectedCode);
+        if (completesOrder) {
+          ord.state = "COMPLETED";
+        }
         ord.version += 1;
         sendJson(res, 200, shp, true);
         return;
@@ -1050,10 +1227,13 @@ export async function startSimulatedContractServer() {
       if (cmd === "aftersales.open") {
         const ord = orders.get(body.orderId);
         const cents = {};
+        let heldAmount = body.includeFreight ? Number(ord.freightCents ?? 0) : 0;
         for (const [lid, qty] of Object.entries(body.quantities ?? {})) {
           const ln = ord.lines.find((x) => x.lineId === lid);
           const unit = Math.round(ln.goodsCents / ln.quantity);
-          cents[lid] = unit * Number(qty);
+          const lineCents = unit * Number(qty);
+          cents[lid] = lineCents;
+          heldAmount += lineCents;
         }
         const asCase = {
           id: nextId("as"),
@@ -1069,6 +1249,7 @@ export async function startSimulatedContractServer() {
           createdAt: new Date().toISOString(),
           timeline: [{ occurredAt: new Date().toISOString(), actorId: actor.id, actorRole: "BUYER", action: "APPLY", targetState: "APPLIED", note: body.reason }],
         };
+        ord.refundHeldCents = Number(ord.refundHeldCents ?? 0) + heldAmount;
         afterSales.set(asCase.id, asCase);
         sendJson(res, 200, asCase, true);
         return;
@@ -1077,6 +1258,15 @@ export async function startSimulatedContractServer() {
         const asCase = afterSales.get(body.afterSalesId);
         asCase.state = body.approve ? "APPROVED" : "REJECTED";
         asCase.version += 1;
+        if (!body.approve) {
+          const ord = orders.get(asCase.orderId);
+          if (ord) {
+            const heldAmount =
+              Object.values(asCase.allocation?.cents ?? {}).reduce((s, n) => s + Number(n), 0) +
+              Number(asCase.allocation?.freightCents ?? 0);
+            ord.refundHeldCents = Math.max(0, Number(ord.refundHeldCents ?? 0) - heldAmount);
+          }
+        }
         sendJson(res, 200, asCase, true);
         return;
       }

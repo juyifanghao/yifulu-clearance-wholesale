@@ -1,16 +1,25 @@
 import type { ReactNode } from "react";
-import { Button, Empty, Table, type TableProps } from "antd";
+import { Alert, Button, Empty, Table, type TableProps } from "antd";
+
+export interface ConsoleTableErrorState {
+  title?: string;
+  message: string;
+  retryText?: string;
+  onRetry?: () => void;
+}
 
 export interface ConsoleTableCardProps<RecordType extends object> {
   header?: ReactNode;
   toolbar?: ReactNode;
   toolbarExtra?: ReactNode;
   banner?: ReactNode;
+  error?: ConsoleTableErrorState | null;
   selectionBar?: ReactNode;
   columns: TableProps<RecordType>["columns"];
   dataSource: readonly RecordType[];
   rowKey: TableProps<RecordType>["rowKey"];
   rowSelection?: TableProps<RecordType>["rowSelection"];
+  onRow?: TableProps<RecordType>["onRow"];
   loading?: boolean;
   size?: TableProps<RecordType>["size"];
   pagination?: TableProps<RecordType>["pagination"];
@@ -28,18 +37,21 @@ export interface ConsoleTableCardProps<RecordType extends object> {
 /**
  * 统一后台筛选栏 + Ant Design v6 Table 薄封装原语：
  * - 默认开启 `scroll={{ x: "max-content" }}`，根治 1366×768 高密度列挤压折行；
- * - 内置批量选择操作栏、游标分页“加载更多”底栏、受控分页与统一空态。
+ * - 内置一等公民 `error` 状态（区分冷错态与有缓存热刷错态，杜绝 500 故障伪装为正常 0 条空态）；
+ * - 支持透传 `onRow`、批量选择操作栏、游标分页“加载更多”底栏、受控分页与统一空态。
  */
 export function ConsoleTableCard<RecordType extends object>({
   header,
   toolbar,
   toolbarExtra,
   banner,
+  error,
   selectionBar,
   columns,
   dataSource,
   rowKey,
   rowSelection,
+  onRow,
   loading = false,
   size = "middle",
   pagination = false,
@@ -53,6 +65,23 @@ export function ConsoleTableCard<RecordType extends object>({
   emptyDescription,
   className,
 }: ConsoleTableCardProps<RecordType>) {
+  const isColdError = Boolean(error && dataSource.length === 0);
+  const errorAlert = error ? (
+    <Alert
+      type="error"
+      showIcon
+      title={error.title ?? "数据加载失败"}
+      description={error.message !== (error.title ?? "数据加载失败") ? error.message : undefined}
+      action={
+        error.onRetry ? (
+          <Button size="small" danger onClick={error.onRetry}>
+            {error.retryText ?? "重试"}
+          </Button>
+        ) : undefined
+      }
+    />
+  ) : null;
+
   return (
     <section
       className={[
@@ -81,19 +110,29 @@ export function ConsoleTableCard<RecordType extends object>({
         </div>
       )}
 
-      {banner && <div className="px-4 pt-3">{banner}</div>}
+      {(banner || errorAlert) && (
+        <div className="space-y-2.5 px-4 pt-3">
+          {errorAlert}
+          {banner}
+        </div>
+      )}
 
       <Table<RecordType>
         columns={columns}
         dataSource={[...dataSource]}
         rowKey={rowKey}
         rowSelection={rowSelection}
+        onRow={onRow}
         loading={loading}
         size={size}
         pagination={pagination}
         scroll={scroll}
         locale={{
-          emptyText: (
+          emptyText: isColdError ? (
+            <div className="py-6 text-center text-console text-ink-muted">
+              数据读取异常，请点击上方「{error?.retryText ?? "重试"}」重新加载
+            </div>
+          ) : (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={
