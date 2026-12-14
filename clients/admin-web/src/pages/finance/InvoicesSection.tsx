@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button, Empty, Space, Tag, type TableColumnsType } from "antd";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
@@ -55,6 +55,10 @@ export function InvoicesSection({
   const [invoiceModal, setInvoiceModal] = useState<InvoiceModalState | null>(
     null,
   );
+  const [openingEvidenceIds, setOpeningEvidenceIds] = useState<
+    Record<string, boolean>
+  >({});
+  const openingEvidenceRef = useRef<Set<string>>(new Set());
 
   const openInvoiceAction = (
     mode: InvoiceActionMode,
@@ -105,6 +109,9 @@ export function InvoicesSection({
   );
 
   const openEvidencePdf = async (evidenceId: string, label: string) => {
+    if (!evidenceId || openingEvidenceRef.current.has(evidenceId)) return;
+    openingEvidenceRef.current.add(evidenceId);
+    setOpeningEvidenceIds((prev) => ({ ...prev, [evidenceId]: true }));
     try {
       const url = await api.fetchEvidenceObjectUrl(evidenceId);
       const win = window.open(url, "_blank", "noopener,noreferrer");
@@ -122,6 +129,14 @@ export function InvoicesSection({
         cause instanceof Error ? cause.message : "发票 PDF 加载失败",
         "warning",
       );
+    } finally {
+      openingEvidenceRef.current.delete(evidenceId);
+      setOpeningEvidenceIds((prev) => {
+        if (!prev[evidenceId]) return prev;
+        const next = { ...prev };
+        delete next[evidenceId];
+        return next;
+      });
     }
   };
 
@@ -307,6 +322,8 @@ export function InvoicesSection({
             {inv.evidenceId && (
               <Button
                 size="small"
+                loading={Boolean(openingEvidenceIds[inv.evidenceId])}
+                disabled={Boolean(openingEvidenceIds[inv.evidenceId])}
                 onClick={() =>
                   void openEvidencePdf(
                     inv.evidenceId ?? "",
@@ -320,6 +337,8 @@ export function InvoicesSection({
             {inv.redFlushEvidenceId && (
               <Button
                 size="small"
+                loading={Boolean(openingEvidenceIds[inv.redFlushEvidenceId])}
+                disabled={Boolean(openingEvidenceIds[inv.redFlushEvidenceId])}
                 onClick={() =>
                   void openEvidencePdf(
                     inv.redFlushEvidenceId ?? "",

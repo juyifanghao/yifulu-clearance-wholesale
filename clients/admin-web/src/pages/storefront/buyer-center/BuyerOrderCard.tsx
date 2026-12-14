@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -107,6 +107,8 @@ export function BuyerOrderCard({
   onOpenAfterSales: (order: BuyerOrder) => void;
 }) {
   const [docOrderId, setDocOrderId] = useState<string | null>(null);
+  const [downloadingInvoice, setDownloadingInvoice] = useState(false);
+  const downloadingInvoiceRef = useRef(false);
   const status = orderStatusInfo(order, orderPayment);
   const fulfillment = computeBuyerOrderFulfillmentQuantities(order);
   const shopName = shop?.shopName || "认证源头商家";
@@ -622,7 +624,11 @@ export function BuyerOrderCard({
                     <button
                       type="button"
                       className={SF_BTN_OUTLINE_SM}
+                      disabled={downloadingInvoice}
                       onClick={() => {
+                        if (downloadingInvoiceRef.current) return;
+                        downloadingInvoiceRef.current = true;
+                        setDownloadingInvoice(true);
                         void (async () => {
                           try {
                             await storefrontApi.downloadEvidenceFile(
@@ -637,11 +643,14 @@ export function BuyerOrderCard({
                               ),
                               "warning",
                             );
+                          } finally {
+                            downloadingInvoiceRef.current = false;
+                            setDownloadingInvoice(false);
                           }
                         })();
                       }}
                     >
-                      下载电子发票
+                      {downloadingInvoice ? "下载中…" : "下载电子发票"}
                     </button>
                   ) : canResubmitRedFlushed ? (
                     <button

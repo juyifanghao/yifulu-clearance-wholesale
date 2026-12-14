@@ -59,6 +59,10 @@ export function BuyerInvoicesTab({
   const [editingProfile, setEditingProfile] =
     useState<InvoiceProfileItem | null>(null);
   const [actionBusyId, setActionBusyId] = useState("");
+  const [downloadingEvidenceIds, setDownloadingEvidenceIds] = useState<
+    Record<string, boolean>
+  >({});
+  const downloadingEvidenceRef = useRef<Set<string>>(new Set());
   const tabMountedRef = useRef(true);
 
   useEffect(() => {
@@ -68,19 +72,43 @@ export function BuyerInvoicesTab({
     };
   }, []);
 
-  const handleDownloadInvoicePdf = async (
+  const runExclusiveEvidenceDownload = async (
     evidenceId: string,
     filename: string,
+    rethrowError: boolean,
   ) => {
+    if (!evidenceId || downloadingEvidenceRef.current.has(evidenceId)) return;
+    downloadingEvidenceRef.current.add(evidenceId);
+    if (tabMountedRef.current) {
+      setDownloadingEvidenceIds((prev) => ({ ...prev, [evidenceId]: true }));
+    }
     try {
       await storefrontApi.downloadEvidenceFile(evidenceId, filename);
     } catch (cause) {
+      if (rethrowError) {
+        throw new Error(
+          translateStorefrontError(cause, "电子发票下载失败，请稍后重试"),
+        );
+      }
       onNotify(
         translateStorefrontError(cause, "电子发票下载失败，请稍后重试"),
         "warning",
       );
+    } finally {
+      downloadingEvidenceRef.current.delete(evidenceId);
+      if (tabMountedRef.current) {
+        setDownloadingEvidenceIds((prev) => {
+          if (!prev[evidenceId]) return prev;
+          const next = { ...prev };
+          delete next[evidenceId];
+          return next;
+        });
+      }
     }
   };
+
+  const handleDownloadInvoicePdf = (evidenceId: string, filename: string) =>
+    runExclusiveEvidenceDownload(evidenceId, filename, false);
 
   const handleDeleteInvoiceProfile = (profileId: string) =>
     actionGateRef.current.runExclusive(
@@ -329,6 +357,9 @@ export function BuyerInvoicesTab({
                         <button
                           type="button"
                           className={SF_BTN_OUTLINE_SM}
+                          disabled={Boolean(
+                            downloadingEvidenceIds[issuedEvidenceId],
+                          )}
                           onClick={() =>
                             void handleDownloadInvoicePdf(
                               issuedEvidenceId,
@@ -336,7 +367,9 @@ export function BuyerInvoicesTab({
                             )
                           }
                         >
-                          下载发票 PDF
+                          {downloadingEvidenceIds[issuedEvidenceId]
+                            ? "下载中…"
+                            : "下载发票 PDF"}
                         </button>
                       )}
                       {canResubmitRedFlushed && linkedOrder && (
@@ -377,7 +410,7 @@ export function BuyerInvoicesTab({
                       variant="storefront"
                       load={() => storefrontApi.loadInvoiceDetail(inv.id)}
                       download={(id, number) =>
-                        storefrontApi.downloadEvidenceFile(id, `${number}.pdf`)
+                        runExclusiveEvidenceDownload(id, `${number}.pdf`, true)
                       }
                       currentState={inv.state}
                       currentInvoiceNo={inv.invoiceNo}

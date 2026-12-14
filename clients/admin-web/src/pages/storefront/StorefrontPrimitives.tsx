@@ -45,8 +45,9 @@ export const SF_BTN_OUTLINE_SM = `${SF_BTN_SM} border border-line-strong bg-surf
 export const SF_BTN_GHOST = `${SF_BTN_MD} border border-transparent bg-canvas-storefront text-ink-secondary hover:bg-line hover:text-ink-storefront`;
 export const SF_BTN_GHOST_SM = `${SF_BTN_SM} border border-transparent bg-canvas-storefront text-ink-secondary hover:bg-line hover:text-ink-storefront`;
 
-export const SF_INPUT =
-  "h-9 w-full rounded-lg border border-line-strong bg-surface px-3 text-console text-ink-storefront outline-none transition-colors placeholder:text-ink-placeholder focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15 disabled:bg-canvas-subtle disabled:text-ink-muted";
+export const SF_INPUT_INLINE =
+  "h-9 rounded-lg border border-line-strong bg-surface px-3 text-console text-ink-storefront outline-none transition-colors placeholder:text-ink-placeholder focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15 disabled:bg-canvas-subtle disabled:text-ink-muted";
+export const SF_INPUT = `${SF_INPUT_INLINE} w-full`;
 export const SF_SELECT =
   "h-9 w-full rounded-lg border border-line-strong bg-surface px-3 text-console text-ink-storefront outline-none transition-colors focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15 disabled:bg-canvas-subtle";
 export const SF_TEXTAREA =

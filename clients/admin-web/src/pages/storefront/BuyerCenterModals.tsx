@@ -98,6 +98,7 @@ export function InvoiceRequestModal({
   const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const submittingRef = useRef(false);
   const lastInitializedKeyRef = useRef("");
 
   const availableProfiles = useMemo(() => {
@@ -119,6 +120,11 @@ export function InvoiceRequestModal({
   useEffect(() => {
     if (!order) {
       lastInitializedKeyRef.current = "";
+      submittingRef.current = false;
+      setSubmitting(false);
+      setModalError("");
+      setLocalCreatedProfiles([]);
+      setDraft(INITIAL_INVOICE_DRAFT);
       return;
     }
     const nextKey = `${order.id}:${existingInvoice?.id ?? ""}`;
@@ -135,6 +141,7 @@ export function InvoiceRequestModal({
       : undefined;
     if (matchedProfile) {
       setSelectedProfileId(matchedProfile.id);
+      setDraft(INITIAL_INVOICE_DRAFT);
     } else if (existingInvoice) {
       setSelectedProfileId("NEW");
       setDraft(draftFromExistingInvoice(existingInvoice));
@@ -152,13 +159,14 @@ export function InvoiceRequestModal({
   const isRejectedResubmit = existingInvoice?.state === "REJECTED";
 
   const handleDialogClose = () => {
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
     onClose();
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setModalError("");
     try {
@@ -191,6 +199,7 @@ export function InvoiceRequestModal({
     } catch (cause) {
       setModalError(translateStorefrontError(cause, "提交开票申请失败"));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

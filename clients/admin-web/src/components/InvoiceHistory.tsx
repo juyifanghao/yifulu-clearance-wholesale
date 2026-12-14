@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronDown, ChevronUp, FileText } from "lucide-react";
 import { describeInvoiceHistoryDocument } from "../domain/invoicePresentation";
 import { centsToYuanInput } from "../domain/money";
@@ -21,17 +21,27 @@ export function InvoiceHistory({
 }: Props) {
   const [documents, setDocuments] = useState<InvoiceDocumentResponseDTO[]>();
   const [busy, setBusy] = useState(false);
+  const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const busyRef = useRef(false);
 
-  async function act(action: () => Promise<void>) {
+  async function act(
+    action: () => Promise<void>,
+    evidenceId: string | null = null,
+  ) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setError("");
     setBusy(true);
+    setActiveEvidenceId(evidenceId);
     try {
       await action();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "票据读取失败");
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      setActiveEvidenceId(null);
     }
   }
 
@@ -53,11 +63,14 @@ export function InvoiceHistory({
           className={toggleClass}
           aria-expanded={Boolean(documents)}
           disabled={busy}
-          onClick={() =>
-            documents
-              ? setDocuments(undefined)
-              : void act(async () => setDocuments((await load()).history ?? []))
-          }
+          onClick={() => {
+            if (busyRef.current) return;
+            if (documents) {
+              setDocuments(undefined);
+            } else {
+              void act(async () => setDocuments((await load()).history ?? []));
+            }
+          }}
         >
           {documents ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           {documents ? "收起票据历史" : "查看票据历史"}
@@ -101,11 +114,11 @@ export function InvoiceHistory({
                     className={pdfBtnClass}
                     disabled={busy}
                     onClick={() =>
-                      void act(() => download(evidenceId, docLabel))
+                      void act(() => download(evidenceId, docLabel), evidenceId)
                     }
                   >
                     <FileText size={12} />
-                    查看 PDF
+                    {activeEvidenceId === evidenceId ? "打开中…" : "查看 PDF"}
                   </button>
                 )}
               </div>
