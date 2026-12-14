@@ -2,6 +2,10 @@ import { ReloadOutlined, WechatOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Modal, Space, Table, Tag, type TableProps } from "antd";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
 import { CopyId } from "../../../components/primitives";
+import {
+  formatWechatLogisticsLabel,
+  resolveWechatSyncPresentation,
+} from "../../../constants/domainLabels";
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
 import type { HealthStatus, WechatShippingSyncItem } from "../../../types";
 
@@ -9,6 +13,7 @@ export function WechatShippingSyncModal({
   open,
   items,
   loading,
+  error = null,
   hasMore,
   loadingMore,
   health,
@@ -19,6 +24,7 @@ export function WechatShippingSyncModal({
   open: boolean;
   items: ReadonlyArray<WechatShippingSyncItem>;
   loading: boolean;
+  error?: { message: string } | null;
   hasMore: boolean;
   loadingMore: boolean;
   health?: HealthStatus | null;
@@ -26,6 +32,7 @@ export function WechatShippingSyncModal({
   onLoadMore: () => void;
   onClose: () => void;
 }) {
+  const isColdError = Boolean(error && items.length === 0);
   const columns: TableProps<WechatShippingSyncItem>["columns"] = [
     {
       title: "关联订单 / 包裹",
@@ -48,8 +55,8 @@ export function WechatShippingSyncModal({
         <div className="space-y-0.5">
           <div className="text-dense font-medium text-ink-primary">
             {row.logisticsType === 4
-              ? "到店自提（logisticsType=4）"
-              : `${row.expressCompany || "快递物流"} · ${row.trackingNo || "—"}`}
+              ? formatWechatLogisticsLabel(row)
+              : `${formatWechatLogisticsLabel(row)} · ${row.trackingNo || "—"}`}
           </div>
           {row.transactionId && (
             <div className="text-caption text-ink-muted">
@@ -62,32 +69,48 @@ export function WechatShippingSyncModal({
     {
       title: "微信发货同步状态",
       key: "state",
-      render: (_, row) => (
-        <Space size={4} wrap>
-          <ConsoleStatusTag domain="wechatShipping" code={row.state} />
-          <Tag className="m-0 text-2xs">尝试 {row.attempts} 次</Tag>
-        </Space>
-      ),
+      render: (_, row) => {
+        const presentation = resolveWechatSyncPresentation(row);
+        return (
+          <Space size={4} wrap>
+            <ConsoleStatusTag
+              domain="wechatShipping"
+              code={presentation.statusCode}
+            />
+            <Tag className="m-0 text-2xs">尝试 {row.attempts} 次</Tag>
+          </Space>
+        );
+      },
     },
     {
-      title: "同步时间 / 错误诊断",
+      title: "同步时间 / 说明与诊断",
       key: "detail",
-      render: (_, row) => (
-        <div className="max-w-xs space-y-0.5 text-caption">
-          <div className="text-ink-secondary">
-            {row.syncedAt
-              ? `已同步：${formatShanghaiDateTime(row.syncedAt)}`
-              : row.updatedAt
-                ? `最近更新：${formatShanghaiDateTime(row.updatedAt)}`
-                : "等待微信发货信息上报"}
-          </div>
-          {row.lastError && (
-            <div className="break-words text-status-danger">
-              失败原因：{row.lastError}
+      render: (_, row) => {
+        const presentation = resolveWechatSyncPresentation(row);
+        const messageToneClass =
+          presentation.severity === "error"
+            ? "text-status-danger"
+            : presentation.severity === "warning"
+              ? "text-status-warning"
+              : "text-ink-muted";
+        return (
+          <div className="max-w-xs space-y-0.5 text-caption">
+            <div className="text-ink-secondary">
+              {row.syncedAt
+                ? `已同步：${formatShanghaiDateTime(row.syncedAt)}`
+                : row.updatedAt
+                  ? `最近更新：${formatShanghaiDateTime(row.updatedAt)}`
+                  : "等待微信发货信息上报"}
             </div>
-          )}
-        </div>
-      ),
+            {presentation.message && (
+              <div className={`break-words ${messageToneClass}`}>
+                {presentation.prefix}
+                {presentation.message}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -106,7 +129,9 @@ export function WechatShippingSyncModal({
       footer={
         <div className="flex items-center justify-between">
           <span className="text-caption text-ink-muted">
-            已加载 {items.length} 条微信发货同步记录
+            {isColdError
+              ? "微信发货同步记录加载失败"
+              : `已加载 ${items.length}${hasMore ? "+" : ""} 条微信发货同步记录`}
           </span>
           <Space>
             {hasMore && (
@@ -125,6 +150,20 @@ export function WechatShippingSyncModal({
       }
     >
       <div className="space-y-3">
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            title="读取微信发货同步状态失败"
+            description={error.message}
+            action={
+              <Button size="small" danger loading={loading} onClick={onReload}>
+                重试
+              </Button>
+            }
+          />
+        )}
+
         {health?.wechatShippingMode === "SIMULATOR" && (
           <Alert
             type="info"
@@ -142,7 +181,11 @@ export function WechatShippingSyncModal({
           pagination={false}
           scroll={{ x: "max-content" }}
           locale={{
-            emptyText: (
+            emptyText: isColdError ? (
+              <div className="py-6 text-center text-console text-ink-muted">
+                微信发货同步状态读取异常，请点击上方「重试」重新加载
+              </div>
+            ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description="当前暂无微信支付订单发货同步记录（对公转账订单无需上报微信发货管理）"

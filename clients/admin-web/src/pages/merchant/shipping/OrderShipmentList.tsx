@@ -10,6 +10,7 @@ import {
   Timeline,
 } from "antd";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { resolveWechatSyncPresentation } from "../../../constants/domainLabels";
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
 import type { MerchantShipment } from "../../../queries/merchantQueries";
 import type { WechatShippingSyncItem } from "../../../types";
@@ -49,6 +50,7 @@ export function OrderShipmentList({
   wechatSyncByShipment,
   canShip,
   canVerifyPickup,
+  afterSalesBlocked = false,
   busy,
   trackingMap,
   extension,
@@ -68,6 +70,7 @@ export function OrderShipmentList({
   wechatSyncByShipment?: ReadonlyMap<string, WechatShippingSyncItem>;
   canShip: boolean;
   canVerifyPickup: boolean;
+  afterSalesBlocked?: boolean;
   busy: boolean;
   trackingMap: Record<string, ShipmentTrackingState>;
   extension: PickupExtensionState;
@@ -105,8 +108,17 @@ export function OrderShipmentList({
           canShip;
         const tracking = trackingMap[shipment.id];
         const wxSync = wechatSyncByShipment?.get(shipment.id);
+        const wxPresentation = wxSync
+          ? resolveWechatSyncPresentation(wxSync)
+          : null;
         const stateMeta = resolveShipmentStateMeta(shipment.state);
         const verifyError = pickupVerify.errors[shipment.id];
+        const verifyDisabled = !canVerifyPickup || afterSalesBlocked;
+        const verifyDisabledTitle = !canVerifyPickup
+          ? "当前岗位无自提核销权限"
+          : afterSalesBlocked
+            ? "订单存在处理中的售后申请，暂不可核销提货"
+            : undefined;
 
         return (
           <Card
@@ -123,10 +135,10 @@ export function OrderShipmentList({
                 </strong>
 
                 <Space size={6} wrap>
-                  {wxSync && (
+                  {wxPresentation && (
                     <ConsoleStatusTag
                       domain="wechatShipping"
-                      code={wxSync.state}
+                      code={wxPresentation.statusCode}
                     />
                   )}
                   {shipment.method === "SHIP" && (
@@ -163,13 +175,26 @@ export function OrderShipmentList({
                 </div>
               )}
 
-              {wxSync?.lastError && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  title={`微信发货同步提示：${wxSync.lastError}`}
-                />
-              )}
+              {wxPresentation &&
+                wxPresentation.showCardAlert &&
+                wxPresentation.message && (
+                  <Alert
+                    type={
+                      wxPresentation.severity === "error" ? "error" : "warning"
+                    }
+                    showIcon
+                    title={`${wxPresentation.prefix}${wxPresentation.message}`}
+                  />
+                )}
+
+              {wxPresentation &&
+                !wxPresentation.showCardAlert &&
+                wxPresentation.message && (
+                  <div className="text-caption text-ink-muted">
+                    {wxPresentation.prefix}
+                    {wxPresentation.message}
+                  </div>
+                )}
 
               {shipment.method === "SHIP" && tracking && (
                 <div className="rounded-md border border-line bg-canvas-subtle p-3">
@@ -309,14 +334,16 @@ export function OrderShipmentList({
                       maxLength={10}
                       inputMode="numeric"
                       disabled={
-                        !canVerifyPickup ||
+                        verifyDisabled ||
                         pickupVerify.verifyingShipmentId === shipment.id
                       }
+                      title={verifyDisabledTitle}
                       onChange={(e) =>
                         onPickupCodeChange(shipment.id, e.target.value)
                       }
                       onPressEnter={(e) => {
                         e.preventDefault();
+                        if (verifyDisabled) return;
                         onVerifyPickup(shipment);
                       }}
                       placeholder="输入买家 8 位自提核销码"
@@ -329,12 +356,21 @@ export function OrderShipmentList({
                       loading={
                         pickupVerify.verifyingShipmentId === shipment.id
                       }
-                      disabled={!canVerifyPickup}
-                      onClick={() => onVerifyPickup(shipment)}
+                      disabled={verifyDisabled}
+                      title={verifyDisabledTitle}
+                      onClick={() => {
+                        if (verifyDisabled) return;
+                        onVerifyPickup(shipment);
+                      }}
                     >
                       核查并转至核销台
                     </Button>
                   </div>
+                  {afterSalesBlocked && (
+                    <div className="text-caption text-status-warning">
+                      订单存在处理中的售后申请，暂不可核销提货
+                    </div>
+                  )}
                   {verifyError && (
                     <Alert type="error" showIcon title={verifyError} />
                   )}
@@ -351,6 +387,7 @@ export function OrderShipmentList({
         destroyOnHidden
         mask={{ closable: !correction.busy }}
         closable={!correction.busy}
+        keyboard={!correction.busy}
         title="更正快递物流运单号"
         onCancel={() => !correction.busy && onCancelCorrection()}
         footer={

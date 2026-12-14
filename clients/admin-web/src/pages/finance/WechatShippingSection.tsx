@@ -3,7 +3,11 @@ import { Alert, Button, Empty, type TableColumnsType } from "antd";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { CopyId } from "../../components/ui";
-import { humanizeWechatShippingError } from "../../constants/domainLabels";
+import {
+  formatWechatLogisticsLabel,
+  isWechatShippingAbnormal,
+  resolveWechatSyncPresentation,
+} from "../../constants/domainLabels";
 import { useRetryWechatShippingMutation } from "../../queries/financeQueries";
 import { formatClientError } from "../../services/httpClient";
 import type {
@@ -19,8 +23,10 @@ export function WechatShippingSection({
   canVerify,
   health,
   loading = false,
+  error = null,
   hasMore = false,
   loadingMore = false,
+  onRetry,
   onLoadMore,
   onFinanceMutated,
   onNotify,
@@ -31,8 +37,10 @@ export function WechatShippingSection({
   canVerify: boolean;
   health?: HealthStatus | null;
   loading?: boolean;
+  error?: { message: string } | null;
   hasMore?: boolean;
   loadingMore?: boolean;
+  onRetry?: () => void;
   onLoadMore?: () => void;
   onFinanceMutated?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -88,9 +96,7 @@ export function WechatShippingSection({
       render: (_, item) => (
         <div className="space-y-0.5">
           <div className="font-semibold text-ink-primary">
-            {item.logisticsType === 4
-              ? "门店自提核销"
-              : item.expressCompany || "快递发货"}
+            {formatWechatLogisticsLabel(item)}
           </div>
           <div className="text-dense text-ink-muted">
             <CopyId id={item.shipmentId} />
@@ -116,25 +122,22 @@ export function WechatShippingSection({
       title: "渠道回执与说明",
       key: "trace",
       render: (_, item) => {
-        const waitingForFinal =
-          item.state === "PENDING" &&
-          item.lastError === "WECHAT_SHIPPING_WAITING_FOR_FINAL";
-        const awaitingVerification =
-          item.state === "DEAD" &&
-          item.lastError === "WECHAT_SHIPPING_VERIFY_RESULT";
-        const cleanError = humanizeWechatShippingError(item.lastError);
+        const presentation = resolveWechatSyncPresentation(item);
+        const messageToneClass =
+          presentation.severity === "error"
+            ? "text-status-danger"
+            : presentation.severity === "warning"
+              ? "text-status-warning"
+              : "text-ink-muted";
         return (
           <div className="space-y-0.5">
             <div className="font-medium text-ink-primary">
               {item.providerTraceId || "—"}
             </div>
-            {cleanError && (
-              <div className="text-dense text-ink-muted">
-                {waitingForFinal
-                  ? "其他包裹确认后自动上报末包。如需另行上报，请先核查渠道记录。"
-                  : awaitingVerification
-                    ? "请先核查渠道是否已收到本次发货上报"
-                    : cleanError}
+            {presentation.message && (
+              <div className={`text-dense ${messageToneClass}`}>
+                {presentation.prefix}
+                {presentation.message}
               </div>
             )}
           </div>
@@ -146,13 +149,11 @@ export function WechatShippingSection({
       key: "state",
       width: 140,
       render: (_, item) => {
-        const awaitingVerification =
-          item.state === "DEAD" &&
-          item.lastError === "WECHAT_SHIPPING_VERIFY_RESULT";
+        const presentation = resolveWechatSyncPresentation(item);
         return (
           <ConsoleStatusTag
             domain="wechatShipping"
-            code={awaitingVerification ? "VERIFY_REQUIRED" : item.state}
+            code={presentation.statusCode}
           />
         );
       },
@@ -162,16 +163,10 @@ export function WechatShippingSection({
       key: "actions",
       width: 160,
       render: (_, item) => {
-        const waitingForFinal =
-          item.state === "PENDING" &&
-          item.lastError === "WECHAT_SHIPPING_WAITING_FOR_FINAL";
-        const awaitingVerification =
-          item.state === "DEAD" &&
-          item.lastError === "WECHAT_SHIPPING_VERIFY_RESULT";
+        const presentation = resolveWechatSyncPresentation(item);
         const retryable =
-          waitingForFinal ||
-          item.state === "FAILED" ||
-          item.state === "DEAD" ||
+          presentation.isWaitingForFinal ||
+          isWechatShippingAbnormal(item) ||
           item.state === "SKIPPED_NOT_CONFIGURED";
         if (!retryable) {
           return <span className="text-dense text-ink-muted">—</span>;
@@ -191,7 +186,8 @@ export function WechatShippingSection({
           >
             {isCurrentPending
               ? "提交中…"
-              : awaitingVerification || waitingForFinal
+              : presentation.isAwaitingVerification ||
+                  presentation.isWaitingForFinal
                 ? "核查后重新上报"
                 : "重新同步"}
           </Button>
@@ -212,6 +208,15 @@ export function WechatShippingSection({
             className="mb-3"
           />
         ) : null
+      }
+      error={
+        error
+          ? {
+              title: "读取微信发货同步状态失败",
+              message: error.message,
+              onRetry,
+            }
+          : null
       }
       columns={columns}
       dataSource={visibleWechatShippings}

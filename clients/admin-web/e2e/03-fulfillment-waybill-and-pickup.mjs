@@ -78,8 +78,17 @@ export async function runFulfillmentWaybillAndPickup({
     ]);
     assert.equal(expressShipResp.status(), 200, "Express shipment.create must succeed");
 
-    // 发货完成后抽屉自动切为详情态且列表跳到“已发货”标签；关闭抽屉并切回“待发货”处理自提单
-    await page.getByRole("button", { name: "关闭" }).first().click();
+    // 发货完成后等待抽屉完成异步刷新退出忙态并切换为详情态，再点击底栏关闭并等待遮罩彻底消失后切回“待发货”
+    await page.getByText("订单详情").first().waitFor({ timeout: 12_000 });
+    const closeDrawerBtn = page
+      .locator(".ant-drawer-footer")
+      .getByRole("button", { name: /关\s*闭/ })
+      .first();
+    await closeDrawerBtn.waitFor({ state: "visible", timeout: 12_000 });
+    await closeDrawerBtn.click();
+    await page
+      .locator(".ant-drawer-open")
+      .waitFor({ state: "hidden", timeout: 12_000 });
     await page.getByRole("tab", { name: /待发货/ }).first().click();
     await page.getByText(pickupReceiver).first().waitFor({ timeout: 10_000 });
 

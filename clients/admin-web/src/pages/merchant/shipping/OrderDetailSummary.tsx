@@ -226,6 +226,7 @@ export function OrderDrawerFooter({
   afterSalesBlocked = false,
   remaining = 1,
   busy,
+  submitBusy,
   onModeChange,
   onConfirmShipment,
   onClose,
@@ -236,16 +237,20 @@ export function OrderDrawerFooter({
   afterSalesBlocked?: boolean;
   remaining?: number;
   busy: boolean;
+  submitBusy?: boolean;
   onModeChange: (mode: DrawerMode) => void;
   onConfirmShipment: () => void;
   onClose: () => void;
 }) {
+  const isSubmitting = submitBusy ?? busy;
   const shipDisabled = !canShip || afterSalesBlocked || remaining <= 0;
   return (
     <div className="flex items-center justify-end gap-2">
       {mode === "detail" ? (
         <Space>
-          <Button onClick={onClose}>关闭</Button>
+          <Button disabled={busy} onClick={onClose}>
+            关闭
+          </Button>
           {isOrderAwaitingShipment(order) &&
             (order.delivery === "自提" ? (
               <>
@@ -257,11 +262,11 @@ export function OrderDrawerFooter({
                 </Button>
                 <Button
                   type="primary"
-                  loading={busy}
-                  disabled={shipDisabled}
+                  loading={isSubmitting}
+                  disabled={shipDisabled || busy}
                   onClick={onConfirmShipment}
                 >
-                  {busy
+                  {isSubmitting
                     ? "通知中…"
                     : afterSalesBlocked
                       ? "售后冻结禁发"
@@ -275,7 +280,7 @@ export function OrderDrawerFooter({
             ) : (
               <Button
                 type="primary"
-                disabled={shipDisabled}
+                disabled={shipDisabled || busy}
                 onClick={() => onModeChange("ship")}
               >
                 {afterSalesBlocked
@@ -295,11 +300,11 @@ export function OrderDrawerFooter({
           </Button>
           <Button
             type="primary"
-            loading={busy}
-            disabled={shipDisabled}
+            loading={isSubmitting}
+            disabled={shipDisabled || busy}
             onClick={onConfirmShipment}
           >
-            {busy
+            {isSubmitting
               ? "提交中…"
               : afterSalesBlocked
                 ? "售后冻结禁发"

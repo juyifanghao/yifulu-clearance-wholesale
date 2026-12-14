@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Card, Input, Space } from "antd";
 import {
   centsToYuanInput,
@@ -16,6 +16,7 @@ export function OrderFreightQuoteCard({
   merchantId,
   order,
   canQuoteFreight,
+  onStateChange,
   onFreightQuoted,
   onNotify,
 }: {
@@ -23,16 +24,21 @@ export function OrderFreightQuoteCard({
   merchantId: string;
   order: Order;
   canQuoteFreight: boolean;
+  onStateChange?: (state: { busy: boolean; dirty: boolean }) => void;
   onFreightQuoted?: (updated: Order) => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [freightYuan, setFreightYuan] = useState<string>(() =>
+  const initialFreightYuan =
     typeof order.freightCents === "number" && order.freightCents > 0
       ? centsToYuanInput(order.freightCents)
-      : "",
+      : "";
+  const initialHandlingTerms = order.freightNote ?? "";
+
+  const [freightYuan, setFreightYuan] = useState<string>(
+    () => initialFreightYuan,
   );
   const [handlingTerms, setHandlingTerms] = useState<string>(
-    () => order.freightNote ?? "",
+    () => initialHandlingTerms,
   );
   const [note, setNote] = useState<string>("");
   const [error, setError] = useState<string>("");
@@ -41,6 +47,18 @@ export function OrderFreightQuoteCard({
     liveUserId,
     merchantId,
   );
+
+  const dirty =
+    freightYuan.trim() !== initialFreightYuan.trim() ||
+    handlingTerms.trim() !== initialHandlingTerms.trim() ||
+    note.trim().length > 0;
+
+  useEffect(() => {
+    onStateChange?.({ busy: quoteFreightMutation.isPending, dirty });
+    return () => {
+      onStateChange?.({ busy: false, dirty: false });
+    };
+  }, [dirty, onStateChange, quoteFreightMutation.isPending]);
 
   const parsedFreightCents = parseYuanToCents(freightYuan);
   const previewTotalCents =

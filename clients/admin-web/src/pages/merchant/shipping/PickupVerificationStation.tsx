@@ -9,6 +9,7 @@ export function PickupVerificationStation({
   stationRef,
   readyPickupCount,
   readyPickupOrderCount,
+  hasMore = false,
   loadError = false,
   canVerifyPickup,
   station,
@@ -20,6 +21,7 @@ export function PickupVerificationStation({
   stationRef: RefObject<HTMLDivElement | null>;
   readyPickupCount: number;
   readyPickupOrderCount?: number;
+  hasMore?: boolean;
   loadError?: boolean;
   canVerifyPickup: boolean;
   station: PickupStationState;
@@ -29,6 +31,7 @@ export function PickupVerificationStation({
   onConfirmHandover: () => Promise<void> | void;
 }) {
   const { code, lookupBusy, verifyBusy, preview, error } = station;
+  const suffix = hasMore ? "+" : "";
 
   return (
     <div ref={stationRef} aria-label="到店自提核销台">
@@ -55,8 +58,8 @@ export function PickupVerificationStation({
                     <Tag color="orange" variant="filled" className="m-0">
                       {readyPickupOrderCount !== undefined &&
                       readyPickupOrderCount !== readyPickupCount
-                        ? `待自提 ${readyPickupCount} 笔（${readyPickupOrderCount} 单）`
-                        : `待自提 ${readyPickupCount} 笔`}
+                        ? `待自提 ${readyPickupCount}${suffix} 笔（${readyPickupOrderCount}${suffix} 单）`
+                        : `待自提 ${readyPickupCount}${suffix} 笔`}
                     </Tag>
                   )
                 )}

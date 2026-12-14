@@ -720,13 +720,16 @@ describe("Issue #548 (Drawer): Full dirty-state tracking, extension cancel, and 
       target: { value: "买家临时出差" },
     });
 
-    // Both Drawer header X ("关闭") and footer button ("关 闭") route through requestClose
+    // Both Drawer header X ("关闭") and footer button ("关 闭") route through ConsoleDrawer requestClose
     fireEvent.click(screen.getByRole("button", { name: "关 闭" }));
     expect(onClose).not.toHaveBeenCalled();
     expect(
-      screen.getByText("当前有尚未提交保存的编辑内容，确认放弃已填写内容吗？"),
+      screen.getByText("当前有尚未提交保存的编辑内容，确认放弃并关闭吗？"),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "继续填写" }));
+    // Repeated close while dirty confirm is visible must stay idempotent and never discard data
+    fireEvent.click(screen.getByRole("button", { name: "关 闭" }));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
 
     // Cancel extension panel clears dirty state
     fireEvent.click(screen.getByRole("button", { name: /^取\s*消$/ }));
@@ -764,10 +767,10 @@ describe("Issue #548 (Drawer): Full dirty-state tracking, extension cancel, and 
     fireEvent.change(codeInputs[0], { target: { value: "11112223" } });
     expect(within(card1).queryByText(expectedVerifyErr)).toBeNull();
 
-    // Because verify codes are non-empty, clicking 关闭 triggers dirty guard; clicking 放弃修改 calls onClose
+    // Because verify codes are non-empty, clicking 关闭 triggers sticky dirty guard; clicking 放弃修改并关闭 calls onClose
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并关闭" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

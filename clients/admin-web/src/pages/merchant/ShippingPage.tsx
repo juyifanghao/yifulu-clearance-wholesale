@@ -24,6 +24,11 @@ import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId } from "../../components/primitives";
 import {
+  isWechatShippingAbnormal,
+  pickOrderPrimaryWechatSync,
+  resolveWechatSyncPresentation,
+} from "../../constants/domainLabels";
+import {
   ANONYMOUS_ACCESS,
   canReadWorkspaceResource,
   hasPermission,
@@ -31,16 +36,15 @@ import {
 } from "../../domain/accessControl";
 import { formatMoneyFromCents, formatMoneyYuan } from "../../domain/money";
 import {
-  isOrderAfterSalesBlocked,
   isOrderAwaitingFreight,
   isOrderCompleted,
-  resolveOrderStatusCode,
 } from "../../domain/orderModel";
 import {
   flattenInfinitePages,
   formatMerchantClientError,
   lookupPickupCode,
   useMerchantOrdersQuery,
+  useMerchantReadyPickupShipmentsQuery,
   useMerchantRuntimeHealthQuery,
   useMerchantShipmentsQuery,
   useMerchantWechatShippingQuery,
@@ -57,9 +61,9 @@ import {
   availableToShip,
   deliveryDisplayLabel,
   exportOrders,
-  orderStatusTone,
   orderVisualProduct,
   quantityToShip,
+  resolveShippingOrderStatusDisplay,
   shouldApplyAutoTabAfterRefresh,
   tabForOrder,
   warehouseLines,
@@ -74,24 +78,16 @@ import {
   buildWechatSyncMaps,
   computeShippingCounts,
   filterShippingOrders,
+  isShippingOrderAfterSalesBlocked,
   mergeActiveWarehouseOrders,
   resolveQuickPickupFallbackLocation,
+  type PickupLookupScope,
   type PickupStationState,
   type ShippingDrawerState,
   type ShippingFilterState,
   type ShippingQuickState,
 } from "./shipping/shippingPageModel";
 import { useShippingAutoTab } from "./shipping/useShippingAutoTab";
-
-const ORDER_TONE_TAG_COLOR: Readonly<
-  Record<string, "warning" | "processing" | "success" | "error" | "default">
-> = {
-  orange: "warning",
-  blue: "processing",
-  green: "success",
-  red: "error",
-  gray: "default",
-};
 
 export interface ShippingPageProps {
   liveUserId?: string;
@@ -147,7 +143,9 @@ export function ShippingPage({
     }>
   >([]);
 
-  const manualTabEpochRef = useRef(0);
+  const hasManualTabRef = useRef(false);
+  const tabEpochRef = useRef(0);
+  const prevMerchantIdRef = useRef(effectiveMerchantId);
   const appliedSeedTabSeqRef = useRef<number | null>(null);
   const stationRef = useRef<HTMLDivElement | null>(null);
   const stationLookupBusyRef = useRef(false);
@@ -160,7 +158,14 @@ export function ShippingPage({
   }, [searchSeed]);
 
   useEffect(() => {
-    manualTabEpochRef.current += 1;
+    if (prevMerchantIdRef.current === effectiveMerchantId) {
+      return;
+    }
+    prevMerchantIdRef.current = effectiveMerchantId;
+    tabEpochRef.current += 1;
+    hasManualTabRef.current = false;
+    appliedSeedTabSeqRef.current = null;
+    setFilters(INITIAL_FILTER_STATE);
     setDrawer(INITIAL_DRAWER_STATE);
     setQuick(INITIAL_QUICK_STATE);
     setStation(INITIAL_STATION_STATE);
@@ -169,7 +174,8 @@ export function ShippingPage({
   }, [effectiveMerchantId]);
 
   const selectTabManually = useCallback((nextTab: ShippingTab) => {
-    manualTabEpochRef.current += 1;
+    hasManualTabRef.current = true;
+    tabEpochRef.current += 1;
     setSelectedKeys([]);
     setFilters((prev) => ({ ...prev, tab: nextTab }));
   }, []);
@@ -202,6 +208,13 @@ export function ShippingPage({
     effectiveMerchantId,
     Boolean(effectiveMerchantId && canReadOrders),
   );
+  const readyPickupShipmentsQuery = useMerchantReadyPickupShipmentsQuery(
+    liveUserId,
+    effectiveMerchantId,
+    Boolean(
+      effectiveMerchantId && canReadOrders && shipmentsQuery.hasNextPage,
+    ),
+  );
   const wechatShippingQuery = useMerchantWechatShippingQuery(
     liveUserId,
     effectiveMerchantId,
@@ -226,6 +239,23 @@ export function ShippingPage({
     () => flattenInfinitePages(shipmentsQuery.data?.pages),
     [shipmentsQuery.data?.pages],
   );
+  const readyPickupExtraShipments = useMemo(
+    () => flattenInfinitePages(readyPickupShipmentsQuery.data?.pages),
+    [readyPickupShipmentsQuery.data?.pages],
+  );
+  const allShipments = useMemo(() => {
+    if (readyPickupExtraShipments.length === 0) return shipments;
+    const byId = new Map<string, MerchantShipment>();
+    for (const s of shipments) {
+      byId.set(s.id, s);
+    }
+    for (const s of readyPickupExtraShipments) {
+      if (!byId.has(s.id)) {
+        byId.set(s.id, s);
+      }
+    }
+    return Array.from(byId.values());
+  }, [shipments, readyPickupExtraShipments]);
   const wechatSyncItems = useMemo(
     () => flattenInfinitePages(wechatShippingQuery.data?.pages),
     [wechatShippingQuery.data?.pages],
@@ -294,25 +324,40 @@ export function ShippingPage({
   }, [initialOrders, queriedOrders, activeLocalUpdatedOrders]);
 
   const shipmentsByOrder = useMemo(
-    () => buildShipmentsByOrderMap(shipments),
-    [shipments],
+    () => buildShipmentsByOrderMap(allShipments),
+    [allShipments],
   );
   const wechatSyncMaps = useMemo(
     () => buildWechatSyncMaps(wechatSyncItems),
     [wechatSyncItems],
   );
 
+  const mergedOrderById = useMemo(
+    () => new Map(mergedOrders.map((order) => [order.id, order])),
+    [mergedOrders],
+  );
   const readyPickupShipments = useMemo(
     () =>
-      shipments.filter((s) => s.method === "PICKUP" && s.state === "READY"),
-    [shipments],
+      allShipments.filter((s) => s.method === "PICKUP" && s.state === "READY"),
+    [allShipments],
+  );
+  const actionableReadyPickupShipments = useMemo(
+    () =>
+      readyPickupShipments.filter((s) => {
+        const ord = mergedOrderById.get(s.orderId);
+        return !ord || !isShippingOrderAfterSalesBlocked(ord);
+      }),
+    [readyPickupShipments, mergedOrderById],
   );
   const readyPickupOrderIds = useMemo(
-    () => new Set(readyPickupShipments.map((s) => s.orderId)),
-    [readyPickupShipments],
+    () => new Set(actionableReadyPickupShipments.map((s) => s.orderId)),
+    [actionableReadyPickupShipments],
   );
 
-  const rawError = ordersQuery.error ?? shipmentsQuery.error;
+  const rawError =
+    ordersQuery.error ??
+    shipmentsQuery.error ??
+    readyPickupShipmentsQuery.error;
   const loadError = useMemo(
     () =>
       rawError
@@ -322,6 +367,16 @@ export function ShippingPage({
           )
         : null,
     [rawError],
+  );
+  const wechatShippingError = useMemo(
+    () =>
+      wechatShippingQuery.error
+        ? classifyQueryError(
+            wechatShippingQuery.error,
+            "读取微信发货同步状态失败，请重试",
+          )
+        : null,
+    [wechatShippingQuery.error],
   );
 
   const isInitialLoading =
@@ -337,7 +392,7 @@ export function ShippingPage({
   useShippingAutoTab({
     loading: isInitialLoading,
     loadError,
-    manualTabEpochRef,
+    hasManualTabRef,
     currentTab: filters.tab,
     waitCount: counts.WAIT,
     partialCount: counts.PARTIAL,
@@ -361,10 +416,13 @@ export function ShippingPage({
       );
     if (!matched) return;
     appliedSeedTabSeqRef.current = searchSeed.seq;
-    const nextTab: ShippingTab = readyPickupOrderIds.has(matched.id)
-      ? "PICKUP_WAIT"
-      : tabForOrder(matched);
-    manualTabEpochRef.current += 1;
+    const nextTab: ShippingTab =
+      !isShippingOrderAfterSalesBlocked(matched) &&
+      readyPickupOrderIds.has(matched.id)
+        ? "PICKUP_WAIT"
+        : tabForOrder(matched);
+    hasManualTabRef.current = true;
+    tabEpochRef.current += 1;
     setSelectedKeys([]);
     setFilters((prev) => ({ ...prev, tab: nextTab, query: searchSeed.keyword }));
   }, [searchSeed, mergedOrders, readyPickupOrderIds]);
@@ -404,28 +462,47 @@ export function ShippingPage({
 
   const { refetch: refetchOrders } = ordersQuery;
   const { refetch: refetchShipments } = shipmentsQuery;
+  const { refetch: refetchReadyPickupShipments } = readyPickupShipmentsQuery;
   const { refetch: refetchWechatShipping } = wechatShippingQuery;
+  const shouldRefetchReadyPickup = Boolean(shipmentsQuery.hasNextPage);
 
   const reloadFulfillment = useCallback(async (): Promise<boolean> => {
     try {
-      const [ordersRes, shipmentsRes] = await Promise.all([
+      const [ordersRes, shipmentsRes, wechatRes, readyRes] = await Promise.all([
         refetchOrders(),
         refetchShipments(),
         refetchWechatShipping(),
+        shouldRefetchReadyPickup
+          ? refetchReadyPickupShipments()
+          : Promise.resolve(null),
       ]);
       const ordersOk = !ordersRes.isError && !ordersRes.error;
       const shipmentsOk = !shipmentsRes.isError && !shipmentsRes.error;
+      const wechatOk = !wechatRes.isError && !wechatRes.error;
+      const readyOk = !readyRes || (!readyRes.isError && !readyRes.error);
       if (ordersOk) {
         setLocalUpdatedOrders([]);
       }
-      return ordersOk && shipmentsOk;
+      return ordersOk && shipmentsOk && wechatOk && readyOk;
     } catch {
       return false;
     }
-  }, [refetchOrders, refetchShipments, refetchWechatShipping]);
+  }, [
+    refetchOrders,
+    refetchShipments,
+    refetchWechatShipping,
+    refetchReadyPickupShipments,
+    shouldRefetchReadyPickup,
+  ]);
 
   const handleManualRefresh = async () => {
-    if (refreshing || ordersQuery.isFetching || shipmentsQuery.isFetching) {
+    if (
+      refreshing ||
+      ordersQuery.isFetching ||
+      shipmentsQuery.isFetching ||
+      readyPickupShipmentsQuery.isFetching ||
+      wechatShippingQuery.isFetching
+    ) {
       return;
     }
     setRefreshing(true);
@@ -461,7 +538,10 @@ export function ShippingPage({
   );
 
   const handleStationLookup = useCallback(
-    async (rawCode = station.code, targetShipment?: MerchantShipment) => {
+    async (
+      rawCode = station.code,
+      scope: PickupLookupScope = { kind: "station" },
+    ) => {
       const cleanCode = rawCode.replace(/\s+/g, "");
       if (
         !canVerifyPickup ||
@@ -503,8 +583,18 @@ export function ShippingPage({
       stationRef.current?.scrollIntoView?.({ block: "start" });
       try {
         const preview = await lookupPickupCode(capturedMerchant, cleanCode);
-        if (capturedMerchant !== effectiveMerchantId) return;
-        if (targetShipment && preview.shipmentId !== targetShipment.id) {
+        if (capturedMerchant !== prevMerchantIdRef.current) return;
+        if (scope.kind === "order" && preview.orderId !== scope.orderId) {
+          setStation((prev) => ({
+            ...prev,
+            error: "提货码不属于当前订单，请重新核对",
+          }));
+          return;
+        }
+        if (
+          scope.kind === "shipment" &&
+          preview.shipmentId !== scope.shipmentId
+        ) {
           setStation((prev) => ({
             ...prev,
             error: "提货码与所选包裹不符，请重新核对",
@@ -516,14 +606,14 @@ export function ShippingPage({
           preview,
           verifiedCode: cleanCode,
         }));
-        if (targetShipment) {
+        if (scope.kind === "order" || scope.kind === "shipment") {
           setQuick((prev) => ({
             ...prev,
-            rowPickupCodes: { ...prev.rowPickupCodes, [targetShipment.id]: "" },
+            rowPickupCodes: { ...prev.rowPickupCodes, [scope.orderId]: "" },
           }));
         }
       } catch (cause) {
-        if (capturedMerchant !== effectiveMerchantId) return;
+        if (capturedMerchant !== prevMerchantIdRef.current) return;
         const msg = formatMerchantClientError(cause, "核查提货码失败");
         setStation((prev) => ({ ...prev, error: msg }));
         onNotify(msg, "warning");
@@ -550,7 +640,8 @@ export function ShippingPage({
       setStation((prev) => ({ ...prev, error: "当前岗位无提货码核销权限" }));
       return;
     }
-    const tabEpochAtHandover = manualTabEpochRef.current;
+    const capturedMerchant = effectiveMerchantId;
+    const tabEpochAtHandover = tabEpochRef.current;
     setStation((prev) => ({ ...prev, error: "", verifyBusy: true }));
     try {
       const fallbackOrder = mergedOrders.find(
@@ -562,21 +653,44 @@ export function ShippingPage({
         orderId: currentPreview.orderId,
         fallbackOrder,
       });
-      if (!outcome.executed) return;
+      if (
+        !outcome.executed ||
+        capturedMerchant !== prevMerchantIdRef.current
+      ) {
+        return;
+      }
       setStation(INITIAL_STATION_STATE);
       if (outcome.data.order) {
         syncUpdatedOrder(outcome.data.order);
         const completedWhole =
           outcome.data.order.state === "COMPLETED" ||
           isOrderCompleted(outcome.data.order);
+        const returnedShipmentStillReady =
+          outcome.data.shipment?.method === "PICKUP" &&
+          outcome.data.shipment?.state === "READY";
+        const hasOtherReadyPickup = allShipments.some(
+          (s) =>
+            s.orderId === currentPreview.orderId &&
+            s.id !== currentPreview.shipmentId &&
+            s.method === "PICKUP" &&
+            s.state === "READY",
+        );
+        const stillHasReadyPickup =
+          !completedWhole &&
+          !isShippingOrderAfterSalesBlocked(outcome.data.order) &&
+          (returnedShipmentStillReady || hasOtherReadyPickup);
         if (
           shouldApplyAutoTabAfterRefresh(
             tabEpochAtHandover,
-            manualTabEpochRef.current,
+            tabEpochRef.current,
           )
         ) {
           applyAutoTab(
-            completedWhole ? "DONE" : tabForOrder(outcome.data.order),
+            completedWhole
+              ? "DONE"
+              : stillHasReadyPickup
+                ? "PICKUP_WAIT"
+                : tabForOrder(outcome.data.order),
           );
         }
         onNotify(
@@ -589,6 +703,7 @@ export function ShippingPage({
         onNotify("自提核销交接已完成", "success");
       }
     } catch (cause) {
+      if (capturedMerchant !== prevMerchantIdRef.current) return;
       const msg = formatMerchantClientError(cause, "确认当面交付核销失败");
       setStation((prev) => ({ ...prev, error: msg }));
       onNotify(msg, "warning");
@@ -614,7 +729,8 @@ export function ShippingPage({
     if (quickShipMutation.isPending) return;
     const fallbackLoc = resolveQuickPickupFallbackLocation(order);
     const expiresIso = new Date(Date.now() + 7 * 86400_000).toISOString();
-    const tabEpochAtAction = manualTabEpochRef.current;
+    const capturedMerchant = effectiveMerchantId;
+    const tabEpochAtAction = tabEpochRef.current;
     setQuick((prev) => ({ ...prev, busyOrderId: order.id }));
     try {
       const outcome = await quickShipMutation.submitAsync({
@@ -626,18 +742,21 @@ export function ShippingPage({
         pickupLocation: fallbackLoc,
         pickupExpiresAt: expiresIso,
       });
-      if (!outcome.executed) return;
+      if (
+        !outcome.executed ||
+        capturedMerchant !== prevMerchantIdRef.current
+      ) {
+        return;
+      }
       syncUpdatedOrder(outcome.data);
       if (
-        shouldApplyAutoTabAfterRefresh(
-          tabEpochAtAction,
-          manualTabEpochRef.current,
-        )
+        shouldApplyAutoTabAfterRefresh(tabEpochAtAction, tabEpochRef.current)
       ) {
         applyAutoTab("PICKUP_WAIT");
       }
       onNotify("已备妥并通知买家到店自提（7天内有效）", "success");
     } catch (cause) {
+      if (capturedMerchant !== prevMerchantIdRef.current) return;
       onNotify(
         formatMerchantClientError(cause, "自提备货提交失败"),
         "warning",
@@ -647,18 +766,27 @@ export function ShippingPage({
     }
   };
 
+  const hasMoreOrders = Boolean(ordersQuery.hasNextPage);
   const hasMoreCursor = Boolean(
-    ordersQuery.hasNextPage || shipmentsQuery.hasNextPage,
+    ordersQuery.hasNextPage ||
+      shipmentsQuery.hasNextPage ||
+      readyPickupShipmentsQuery.hasNextPage,
   );
   const loadingMore = Boolean(
-    ordersQuery.isFetchingNextPage || shipmentsQuery.isFetchingNextPage,
+    ordersQuery.isFetchingNextPage ||
+      shipmentsQuery.isFetchingNextPage ||
+      readyPickupShipmentsQuery.isFetchingNextPage,
   );
+  const cursorSuffix = hasMoreCursor ? "+" : "";
 
   const handleLoadMore = async () => {
     await Promise.all([
       ordersQuery.hasNextPage ? ordersQuery.fetchNextPage() : Promise.resolve(),
       shipmentsQuery.hasNextPage
         ? shipmentsQuery.fetchNextPage()
+        : Promise.resolve(),
+      readyPickupShipmentsQuery.hasNextPage
+        ? readyPickupShipmentsQuery.fetchNextPage()
         : Promise.resolve(),
     ]);
   };
@@ -677,10 +805,7 @@ export function ShippingPage({
     }));
 
   const wechatFailedCount = useMemo(
-    () =>
-      wechatSyncItems.filter(
-        (item) => item.state === "FAILED" || item.state === "RETRYING",
-      ).length,
+    () => wechatSyncItems.filter(isWechatShippingAbnormal).length,
     [wechatSyncItems],
   );
 
@@ -753,38 +878,36 @@ export function ShippingPage({
     {
       title: "履约与微信同步状态",
       key: "status",
-      width: 135,
+      width: 150,
       render: (_, order) => {
         const orderShips = shipmentsByOrder.get(order.id) ?? [];
-        const hasReadyPickup = orderShips.some(
+        const readyPickupShipmentsForOrder = orderShips.filter(
           (s) => s.method === "PICKUP" && s.state === "READY",
         );
-        const afterSalesBlocked =
-          resolveOrderStatusCode(order) === "AFTER_SALES" ||
-          isOrderAfterSalesBlocked(order);
-        const tone = orderStatusTone(order, hasReadyPickup);
+        const statusDisplay = resolveShippingOrderStatusDisplay(
+          order,
+          readyPickupShipmentsForOrder.length > 0,
+        );
         const wxRecords = wechatSyncMaps.byOrder.get(order.id) ?? [];
-        const latestWx = wxRecords[0];
+        const primaryWx = pickOrderPrimaryWechatSync(wxRecords);
+        const primaryWxPresentation = primaryWx
+          ? resolveWechatSyncPresentation(primaryWx)
+          : null;
         return (
           <Space orientation="vertical" size={4}>
-            <Tag
-              color={
-                afterSalesBlocked
-                  ? "error"
-                  : (ORDER_TONE_TAG_COLOR[tone] ?? "default")
-              }
-              className="m-0"
-            >
-              {afterSalesBlocked
-                ? "售后冻结"
-                : hasReadyPickup
-                  ? "待自提"
-                  : order.status}
+            <Tag color={statusDisplay.color} className="m-0">
+              {statusDisplay.label}
             </Tag>
-            {latestWx && (
+            {!statusDisplay.afterSalesBlocked &&
+              readyPickupShipmentsForOrder.length > 1 && (
+                <Tag color="orange" className="m-0">
+                  共 {readyPickupShipmentsForOrder.length} 批待自提
+                </Tag>
+              )}
+            {primaryWxPresentation && (
               <ConsoleStatusTag
                 domain="wechatShipping"
-                code={latestWx.state}
+                code={primaryWxPresentation.statusCode}
               />
             )}
           </Space>
@@ -804,28 +927,37 @@ export function ShippingPage({
       title: "快捷操作",
       key: "actions",
       fixed: "right",
-      width: 240,
+      width: 310,
       render: (_, order) => {
         const lines = warehouseLines(order);
         const orderShips = shipmentsByOrder.get(order.id) ?? [];
-        const readyPickupShipment = orderShips.find(
+        const readyPickupShipmentsForOrder = orderShips.filter(
           (s) => s.method === "PICKUP" && s.state === "READY",
         );
-        const afterSalesBlocked =
-          resolveOrderStatusCode(order) === "AFTER_SALES" ||
-          isOrderAfterSalesBlocked(order);
+        const hasReadyPickup = readyPickupShipmentsForOrder.length > 0;
+        const afterSalesBlocked = isShippingOrderAfterSalesBlocked(order);
         const orderTab = tabForOrder(order);
         const canShipNow =
           canShip &&
           (orderTab === "WAIT" || orderTab === "PARTIAL") &&
           !afterSalesBlocked &&
           lines.some((line) => availableToShip(line) > 0);
+        const inlinePickupDisabled =
+          !canVerifyPickup ||
+          afterSalesBlocked ||
+          station.lookupBusy ||
+          station.verifyBusy;
+        const inlinePickupTitle = !canVerifyPickup
+          ? "当前岗位无自提核销权限"
+          : afterSalesBlocked
+            ? "订单存在处理中的售后申请，暂不可核销提货"
+            : undefined;
 
         return (
           <Space size={6} wrap onClick={(e) => e.stopPropagation()}>
             {canShipNow &&
               (order.delivery === "自提" ? (
-                readyPickupShipment ? (
+                hasReadyPickup ? (
                   <Button size="small" onClick={() => openShip(order.id)}>
                     继续备货
                   </Button>
@@ -853,73 +985,55 @@ export function ShippingPage({
                 </Button>
               ) : null)}
 
-            {readyPickupShipment ? (
-              <>
-                <Space.Compact size="small">
-                  <Input
-                    value={quick.rowPickupCodes[readyPickupShipment.id] ?? ""}
-                    maxLength={10}
-                    inputMode="numeric"
-                    disabled={
-                      !canVerifyPickup ||
-                      station.lookupBusy ||
-                      station.verifyBusy
-                    }
-                    title={
-                      canVerifyPickup ? undefined : "当前岗位无自提核销权限"
-                    }
-                    onChange={(e) =>
-                      setQuick((prev) => ({
-                        ...prev,
-                        rowPickupCodes: {
-                          ...prev.rowPickupCodes,
-                          [readyPickupShipment.id]: e.target.value,
-                        },
-                      }))
-                    }
-                    onPressEnter={(e) => {
-                      e.preventDefault();
-                      if (!canVerifyPickup) return;
-                      void handleStationLookup(
-                        quick.rowPickupCodes[readyPickupShipment.id] ?? "",
-                        readyPickupShipment,
-                      );
-                    }}
-                    placeholder="提货码"
-                    aria-label="列表快捷提货码输入"
-                    className="w-24"
-                  />
-                  <Button
-                    type="primary"
-                    disabled={
-                      !canVerifyPickup ||
-                      station.lookupBusy ||
-                      station.verifyBusy
-                    }
-                    title={
-                      canVerifyPickup ? undefined : "当前岗位无自提核销权限"
-                    }
-                    onClick={() =>
-                      void handleStationLookup(
-                        quick.rowPickupCodes[readyPickupShipment.id] ?? "",
-                        readyPickupShipment,
-                      )
-                    }
-                  >
-                    核对交付数量
-                  </Button>
-                </Space.Compact>
-                {!canVerifyPickup && (
-                  <Button size="small" onClick={() => openDetail(order.id)}>
-                    查看详情
-                  </Button>
-                )}
-              </>
-            ) : (
-              <Button size="small" onClick={() => openDetail(order.id)}>
-                查看详情
-              </Button>
+            {hasReadyPickup && (
+              <Space.Compact size="small">
+                <Input
+                  value={quick.rowPickupCodes[order.id] ?? ""}
+                  maxLength={10}
+                  inputMode="numeric"
+                  disabled={inlinePickupDisabled}
+                  title={inlinePickupTitle}
+                  onChange={(e) =>
+                    setQuick((prev) => ({
+                      ...prev,
+                      rowPickupCodes: {
+                        ...prev.rowPickupCodes,
+                        [order.id]: e.target.value,
+                      },
+                    }))
+                  }
+                  onPressEnter={(e) => {
+                    e.preventDefault();
+                    if (!canVerifyPickup || afterSalesBlocked) return;
+                    void handleStationLookup(
+                      quick.rowPickupCodes[order.id] ?? "",
+                      { kind: "order", orderId: order.id },
+                    );
+                  }}
+                  placeholder="提货码"
+                  aria-label="列表快捷提货码输入"
+                  className="w-24"
+                />
+                <Button
+                  type="primary"
+                  disabled={inlinePickupDisabled}
+                  title={inlinePickupTitle}
+                  onClick={() => {
+                    if (!canVerifyPickup || afterSalesBlocked) return;
+                    void handleStationLookup(
+                      quick.rowPickupCodes[order.id] ?? "",
+                      { kind: "order", orderId: order.id },
+                    );
+                  }}
+                >
+                  核对交付数量
+                </Button>
+              </Space.Compact>
             )}
+
+            <Button size="small" onClick={() => openDetail(order.id)}>
+              查看详情
+            </Button>
           </Space>
         );
       },
@@ -935,19 +1049,43 @@ export function ShippingPage({
     {
       key: "WAIT",
       label: "待发货订单",
-      value: counts.WAIT,
+      value: hasMoreCursor ? `${counts.WAIT}+` : counts.WAIT,
       highlight: counts.WAIT > 0,
     },
-    { key: "PARTIAL", label: "部分发货", value: counts.PARTIAL },
+    {
+      key: "PARTIAL",
+      label: "部分发货",
+      value: hasMoreCursor ? `${counts.PARTIAL}+` : counts.PARTIAL,
+    },
     {
       key: "PICKUP_WAIT",
       label: "待自提核销",
-      value: loadError ? "—" : counts.PICKUP_WAIT,
+      value: loadError
+        ? "—"
+        : hasMoreCursor
+          ? `${counts.PICKUP_WAIT}+`
+          : counts.PICKUP_WAIT,
       highlight: !loadError && counts.PICKUP_WAIT > 0,
     },
-    { key: "SHIPPED", label: "已发 / 运输中", value: counts.SHIPPED },
-    { key: "DONE", label: "已完成", value: counts.DONE },
+    {
+      key: "SHIPPED",
+      label: "已发 / 运输中",
+      value: hasMoreCursor ? `${counts.SHIPPED}+` : counts.SHIPPED,
+    },
+    {
+      key: "DONE",
+      label: "已完成",
+      value: hasMoreCursor ? `${counts.DONE}+` : counts.DONE,
+    },
   ];
+
+  const wechatButtonSuffix = wechatShippingError
+    ? " (读取异常)"
+    : wechatFailedCount > 0
+      ? ` (${wechatFailedCount}${wechatShippingQuery.hasNextPage ? "+" : ""} 异常)`
+      : wechatSyncItems.length > 0
+        ? ` (${wechatSyncItems.length}${wechatShippingQuery.hasNextPage ? "+" : ""})`
+        : "";
 
   return (
     <div className="space-y-4">
@@ -957,27 +1095,27 @@ export function ShippingPage({
             订单发货与自提核销
           </h1>
           <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            支持拆单分批发货、电子面单取号打印、运单号更正、到店自提核销及微信小程序发货信息同步核对（工作台「待发货」= 待发货订单 + 部分发货，已排除纯代发与售后冻结）
+            支持拆单分批发货、电子面单取号打印、运单号更正、到店自提核销及微信小程序发货信息同步核对（工作台「待发货」= 待发货订单 + 部分发货，已排除纯代发与售后冻结
+            {hasMoreCursor
+              ? `；当前展示已加载的前 ${mergedOrders.length}+ 笔订单统计`
+              : ""}
+            ）
           </p>
         </div>
 
         <Space wrap>
           <Button
+            danger={Boolean(wechatShippingError || wechatFailedCount > 0)}
             icon={<WechatOutlined className="text-wechat" />}
             onClick={() => setWechatModalOpen(true)}
           >
-            微信发货同步状态
-            {wechatFailedCount > 0
-              ? ` (${wechatFailedCount} 异常)`
-              : wechatSyncItems.length > 0
-                ? ` (${wechatSyncItems.length})`
-                : ""}
+            微信发货同步状态{wechatButtonSuffix}
           </Button>
           <Button
             icon={<DownloadOutlined />}
             disabled={isInitialLoading || filtered.length === 0}
             onClick={() => {
-              exportOrders(filtered);
+              exportOrders(filtered, readyPickupOrderIds);
               onNotify("订单发货明细 CSV 已导出", "success");
             }}
           >
@@ -1035,8 +1173,9 @@ export function ShippingPage({
 
       <PickupVerificationStation
         stationRef={stationRef}
-        readyPickupCount={readyPickupShipments.length}
-        readyPickupOrderCount={counts.PICKUP_WAIT}
+        readyPickupCount={actionableReadyPickupShipments.length}
+        readyPickupOrderCount={readyPickupOrderIds.size}
+        hasMore={Boolean(readyPickupShipmentsQuery.hasNextPage)}
         loadError={Boolean(loadError)}
         canVerifyPickup={canVerifyPickup}
         station={station}
@@ -1070,7 +1209,8 @@ export function ShippingPage({
             <Space size={8}>
               <span>大宗协商运费待核价订单</span>
               <Tag color="warning" className="m-0">
-                {freightPendingOrders.length} 单
+                {freightPendingOrders.length}
+                {hasMoreOrders ? "+" : ""} 单
               </Tag>
             </Space>
           }
@@ -1107,13 +1247,14 @@ export function ShippingPage({
                 </div>
                 <Button
                   size="small"
-                  type="primary"
-                  disabled={!canQuoteFreight}
+                  type={canQuoteFreight ? "primary" : "default"}
                   onClick={() => openDetail(ord.id)}
                 >
-                  {ord.state === "AWAITING_FREIGHT_CONFIRM"
-                    ? "调整核定运费"
-                    : "录入核定运费"}
+                  {!canQuoteFreight
+                    ? "查看详情"
+                    : ord.state === "AWAITING_FREIGHT_CONFIRM"
+                      ? "调整核定运费"
+                      : "录入核定运费"}
                 </Button>
               </div>
             ))}
@@ -1128,17 +1269,41 @@ export function ShippingPage({
             onChange={(key) => selectTabManually(key as ShippingTab)}
             className="mb-0"
             items={[
-              { key: "WAIT", label: `待发货 (${counts.WAIT})` },
-              { key: "PARTIAL", label: `部分发货 (${counts.PARTIAL})` },
+              {
+                key: "WAIT",
+                label: `待发货 (${counts.WAIT}${cursorSuffix})`,
+              },
+              {
+                key: "PARTIAL",
+                label: `部分发货 (${counts.PARTIAL}${cursorSuffix})`,
+              },
               {
                 key: "PICKUP_WAIT",
-                label: `待自提 (${loadError ? "—" : counts.PICKUP_WAIT})`,
+                label: `待自提 (${loadError ? "—" : `${counts.PICKUP_WAIT}${cursorSuffix}`})`,
               },
-              { key: "SHIPPED", label: `已发货 (${counts.SHIPPED})` },
-              { key: "AFTER_SALES", label: `售后冻结 (${counts.AFTER_SALES})` },
-              { key: "DONE", label: `已完成 (${counts.DONE})` },
+              {
+                key: "SHIPPED",
+                label: `已发货 (${counts.SHIPPED}${cursorSuffix})`,
+              },
+              {
+                key: "AFTER_SALES",
+                label: `售后冻结 (${counts.AFTER_SALES}${cursorSuffix})`,
+              },
+              {
+                key: "DONE",
+                label: `已完成 (${counts.DONE}${cursorSuffix})`,
+              },
             ]}
           />
+        }
+        banner={
+          hasMoreCursor && !loadError ? (
+            <Alert
+              type="info"
+              showIcon
+              title={`当前列表与页签计数基于已加载的前 ${mergedOrders.length} 笔订单，点击底部“加载更多”可加载全部历史订单`}
+            />
+          ) : undefined
         }
         toolbar={
           <>
@@ -1178,10 +1343,18 @@ export function ShippingPage({
           <Button
             icon={<ReloadOutlined />}
             loading={
-              refreshing || ordersQuery.isFetching || shipmentsQuery.isFetching
+              refreshing ||
+              ordersQuery.isFetching ||
+              shipmentsQuery.isFetching ||
+              readyPickupShipmentsQuery.isFetching ||
+              wechatShippingQuery.isFetching
             }
             disabled={
-              refreshing || ordersQuery.isFetching || shipmentsQuery.isFetching
+              refreshing ||
+              ordersQuery.isFetching ||
+              shipmentsQuery.isFetching ||
+              readyPickupShipmentsQuery.isFetching ||
+              wechatShippingQuery.isFetching
             }
             onClick={() => void handleManualRefresh()}
           >
@@ -1202,7 +1375,7 @@ export function ShippingPage({
                       set.has(o.id),
                     );
                     if (selectedVisibleOrders.length === 0) return;
-                    exportOrders(selectedVisibleOrders);
+                    exportOrders(selectedVisibleOrders, readyPickupOrderIds);
                     onNotify("已选订单 CSV 已导出", "success");
                   }}
                 >
@@ -1222,6 +1395,24 @@ export function ShippingPage({
           selectedRowKeys: activeSelectedKeys,
           onChange: (keys) => setSelectedKeys(keys),
         }}
+        onRow={(record) => ({
+          onClick: (event) => {
+            const target = event.target as HTMLElement | null;
+            if (
+              target?.closest(
+                'button, input, textarea, select, a, label, .ant-checkbox-wrapper, .ant-btn, .ant-input-affix-wrapper, [role="button"]',
+              )
+            ) {
+              return;
+            }
+            const selection = window.getSelection?.();
+            if (selection && selection.toString().trim().length > 0) {
+              return;
+            }
+            openDetail(record.id);
+          },
+          className: "cursor-pointer",
+        })}
         loading={isInitialLoading}
         hasMore={hasMoreCursor}
         loadingMore={loadingMore}
@@ -1253,12 +1444,12 @@ export function ShippingPage({
             syncUpdatedOrder(updated);
           }}
           onShipmentCreated={(updated) => {
-            const tabEpochAtAction = manualTabEpochRef.current;
+            const tabEpochAtAction = tabEpochRef.current;
             syncUpdatedOrder(updated);
             if (
               shouldApplyAutoTabAfterRefresh(
                 tabEpochAtAction,
-                manualTabEpochRef.current,
+                tabEpochRef.current,
               )
             ) {
               applyAutoTab(
@@ -1270,7 +1461,13 @@ export function ShippingPage({
             setDrawer((prev) => ({ ...prev, mode: "detail" }));
           }}
           onShipmentUpdated={() => {}}
-          onPickupLookup={(shipment, code) => handleStationLookup(code, shipment)}
+          onPickupLookup={(shipment, code) =>
+            handleStationLookup(code, {
+              kind: "shipment",
+              shipmentId: shipment.id,
+              orderId: selectedOrder.id,
+            })
+          }
           onNotify={onNotify}
           onClose={clearDrawerSelection}
         />
@@ -1279,7 +1476,12 @@ export function ShippingPage({
       <WechatShippingSyncModal
         open={wechatModalOpen}
         items={wechatSyncItems}
-        loading={wechatShippingQuery.isLoading}
+        loading={
+          wechatShippingQuery.isLoading ||
+          (wechatShippingQuery.isFetching &&
+            !wechatShippingQuery.isFetchingNextPage)
+        }
+        error={wechatShippingError}
         hasMore={Boolean(wechatShippingQuery.hasNextPage)}
         loadingMore={wechatShippingQuery.isFetchingNextPage}
         health={healthQuery.data}

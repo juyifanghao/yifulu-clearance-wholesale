@@ -1,4 +1,8 @@
-import { isOrderPaidActive } from "../../../domain/orderModel";
+import {
+  isOrderAfterSalesBlocked,
+  isOrderPaidActive,
+  resolveOrderStatusCode,
+} from "../../../domain/orderModel";
 import type {
   MerchantShipment,
   PickupCodeLookupPreview,
@@ -10,6 +14,18 @@ import {
   type DrawerMode,
   type ShippingTab,
 } from "./shippingHelpers";
+
+export type PickupLookupScope =
+  | { kind: "station" }
+  | { kind: "order"; orderId: string }
+  | { kind: "shipment"; shipmentId: string; orderId: string };
+
+export function isShippingOrderAfterSalesBlocked(order: Order): boolean {
+  return (
+    resolveOrderStatusCode(order) === "AFTER_SALES" ||
+    isOrderAfterSalesBlocked(order)
+  );
+}
 
 export interface ShippingFilterState {
   tab: ShippingTab;
@@ -140,13 +156,15 @@ export function computeShippingCounts(
   };
 
   for (const order of mergedOrders) {
-    const hasReadyPickup = Boolean(readyPickupOrderIds?.has(order.id));
-    if (hasReadyPickup) {
+    const afterSalesBlocked = isShippingOrderAfterSalesBlocked(order);
+    const hasActionableReadyPickup =
+      !afterSalesBlocked && Boolean(readyPickupOrderIds?.has(order.id));
+    if (hasActionableReadyPickup) {
       counts.PICKUP_WAIT += 1;
     }
     const tab = tabForOrder(order);
     if (tab === "SHIPPED") {
-      if (!hasReadyPickup) {
+      if (!hasActionableReadyPickup) {
         counts.SHIPPED += 1;
       }
     } else if (tab !== "PICKUP_WAIT") {
@@ -160,13 +178,16 @@ export function computeShippingCounts(
 export function filterShippingOrders(
   mergedOrders: ReadonlyArray<Order>,
   filters: ShippingFilterState,
-  readyPickupOrderIds: Set<string>,
+  readyPickupOrderIds: ReadonlySet<string>,
 ): Order[] {
   return mergedOrders.filter((order) => {
+    const afterSalesBlocked = isShippingOrderAfterSalesBlocked(order);
+    const hasActionableReadyPickup =
+      !afterSalesBlocked && readyPickupOrderIds.has(order.id);
     if (filters.tab === "PICKUP_WAIT") {
-      if (!readyPickupOrderIds.has(order.id)) return false;
+      if (!hasActionableReadyPickup) return false;
     } else {
-      if (filters.tab === "SHIPPED" && readyPickupOrderIds.has(order.id)) {
+      if (filters.tab === "SHIPPED" && hasActionableReadyPickup) {
         return false;
       }
       if (tabForOrder(order) !== filters.tab) {
