@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import { isPickupShipmentExpired } from "../../../domain/pickupCodeValidity";
 import { receiptQuantities } from "../../../domain/receiptQuantities";
@@ -78,6 +79,11 @@ export function BuyerOrderShipmentStrip({
     cumulative: Record<string, number>,
   ) => void;
 }) {
+  const [loadingPickupCodes, setLoadingPickupCodes] = useState<
+    Record<string, boolean>
+  >({});
+  const loadingPickupCodeRef = useRef<Set<string>>(new Set());
+  const isLoadingPickupCode = Boolean(loadingPickupCodes[shipment.id]);
   const shipmentWithHistory = shipment as ShipmentWithHistory;
   const pickupExpired = isPickupShipmentExpired(shipment, quoteNowMs);
   const afterSalesFrozen = heldRefundCents > 0;
@@ -198,18 +204,37 @@ export function BuyerOrderShipmentStrip({
               <button
                 type="button"
                 className={SF_BTN_PRIMARY_SM}
-                onClick={() =>
+                disabled={isLoadingPickupCode}
+                onClick={() => {
+                  const targetId = shipment.id;
+                  if (!targetId || loadingPickupCodeRef.current.has(targetId)) {
+                    return;
+                  }
+                  loadingPickupCodeRef.current.add(targetId);
+                  setLoadingPickupCodes((prev) => ({
+                    ...prev,
+                    [targetId]: true,
+                  }));
                   void storefrontApi
-                    .loadPickupCode(shipment.id)
-                    .then((c) => onPickupCodeLoaded(shipment.id, c))
+                    .loadPickupCode(targetId)
+                    .then((c) => onPickupCodeLoaded(targetId, c))
                     .catch((cause) =>
                       onPickupCodeError(
                         translateStorefrontError(cause, "读取提货码失败"),
                       ),
                     )
-                }
+                    .finally(() => {
+                      loadingPickupCodeRef.current.delete(targetId);
+                      setLoadingPickupCodes((prev) => {
+                        if (!prev[targetId]) return prev;
+                        const next = { ...prev };
+                        delete next[targetId];
+                        return next;
+                      });
+                    });
+                }}
               >
-                查看自提码
+                {isLoadingPickupCode ? "获取中…" : "查看自提码"}
               </button>
             )}
           </div>

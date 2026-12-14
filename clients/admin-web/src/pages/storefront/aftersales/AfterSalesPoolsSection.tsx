@@ -7,7 +7,7 @@ import {
   SF_ALERT_ERROR,
   SF_ALERT_NOTICE,
   SF_BTN_GHOST_SM,
-  SF_INPUT,
+  SF_INPUT_INLINE,
   SF_SELECT,
   StorefrontCheckbox,
 } from "../StorefrontPrimitives";
@@ -248,7 +248,7 @@ export function AfterSalesPoolsSection({
                       onLineAmountYuanChange?.(line.lineId, e.target.value)
                     }
                     placeholder="金额（元）"
-                    className={`${SF_INPUT} w-32 text-right tabular-nums`}
+                    className={`${SF_INPUT_INLINE} w-32 shrink-0 text-right tabular-nums`}
                     aria-label={`${line.title} 索赔金额（元）`}
                   />
                 </div>
@@ -333,7 +333,7 @@ export function AfterSalesPoolsSection({
                     }
                     value={afQtys[line.lineId] ?? "0"}
                     onChange={(e) => onLineQtyChange(line.lineId, e.target.value)}
-                    className={`${SF_INPUT} w-24 text-center tabular-nums`}
+                    className={`${SF_INPUT_INLINE} w-24 shrink-0 text-center tabular-nums`}
                     aria-label={`${line.title} 售后数量`}
                   />
                 </div>
