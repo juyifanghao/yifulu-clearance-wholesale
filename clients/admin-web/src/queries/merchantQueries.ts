@@ -845,17 +845,12 @@ export async function fetchMerchantOfferDetail(
   signal?: AbortSignal,
 ): Promise<MerchantWholesaleDetail | null> {
   if (!offerId) return null;
-  try {
-    const raw = await httpClient.request<WholesaleOfferResponseDTO>(
-      `/api/resources/offers/${encodeURIComponent(offerId)}`,
-      { signal },
-      { surface: "merchant" },
-    );
-    return raw ? normalizeMerchantWholesaleDetail(raw) : null;
-  } catch (cause) {
-    if (isAbortSignalError(cause)) throw cause;
-    return null;
-  }
+  const raw = await httpClient.request<WholesaleOfferResponseDTO>(
+    `/api/resources/offers/${encodeURIComponent(offerId)}`,
+    { signal },
+    { surface: "merchant" },
+  );
+  return raw ? normalizeMerchantWholesaleDetail(raw) : null;
 }
 
 export async function fetchMerchantMixedPolicies(

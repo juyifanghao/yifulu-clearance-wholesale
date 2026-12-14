@@ -122,6 +122,9 @@ export function MerchantReviewDrawer({
       open
       size="large"
       title={`商家准入审核 · ${merchant.name}`}
+      closable={!reviewMutation.isPending}
+      keyboard={!reviewMutation.isPending}
+      mask={{ closable: !reviewMutation.isPending }}
       onClose={() => !reviewMutation.isPending && onClose()}
       footer={
         <div className="flex items-center justify-end gap-2">

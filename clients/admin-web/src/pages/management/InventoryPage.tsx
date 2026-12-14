@@ -4,6 +4,7 @@ import {
   ANONYMOUS_ACCESS,
   canReadWorkspaceResource,
   hasPermission,
+  resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
@@ -24,6 +25,7 @@ import { useInventoryPageActions } from "./inventory/useInventoryPageActions";
 export function InventoryPage({
   products: propProducts,
   merchantId,
+  merchantState,
   liveUserId,
   access = ANONYMOUS_ACCESS,
   hasMoreProducts: propHasMore,
@@ -34,6 +36,7 @@ export function InventoryPage({
 }: {
   products?: Product[];
   merchantId?: string;
+  merchantState?: string;
   liveUserId?: string;
   access?: AccessContext;
   hasMoreProducts?: boolean;
@@ -71,7 +74,13 @@ export function InventoryPage({
     onNotify,
   });
 
-  const canAdjust = hasPermission(access, "merchant.inventory.adjust");
+  const merchantPolicy = resolveMerchantActionPolicy(access, merchantState);
+  const isMerchantActive =
+    scope === "merchant" ? merchantPolicy.isMerchantActive : true;
+  const canAdjust =
+    scope === "merchant"
+      ? merchantPolicy.canAdjustInventory
+      : hasPermission(access, "merchant.inventory.adjust");
   const warningLine = resolveInventoryWarningLine();
 
   const hasMoreProducts = isAutonomous
@@ -123,6 +132,14 @@ export function InventoryPage({
           实时监控双板块商品可售库存水位、低库存预警阈值与盘点调整记录
         </p>
       </div>
+
+      {scope === "merchant" && !isMerchantActive && (
+        <Alert
+          type="warning"
+          showIcon
+          title="当前店铺未处于营业状态，库存调整操作已暂停，仅支持只读查看。"
+        />
+      )}
 
       {Boolean(loadError) && (
         <Alert

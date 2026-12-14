@@ -146,6 +146,9 @@ export function MerchantGovernanceDrawer({
             ? `暂停商家经营 · ${merchant.name}`
             : `恢复商家经营 · ${merchant.name}`
       }
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: !busy }}
       onClose={() => !busy && onClose()}
       footer={
         <div className="flex items-center justify-end gap-2">

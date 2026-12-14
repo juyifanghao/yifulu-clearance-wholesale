@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CopyOutlined,
   ExportOutlined,
@@ -145,7 +145,16 @@ export function StoreSettingsPage({
     effectiveMerchantId,
   );
 
+  const merchantNameRef = useRef(merchantName);
+  const prevMerchantIdRef = useRef<string | null>(null);
+
   useEffect(() => {
+    merchantNameRef.current = merchantName;
+  }, [merchantName]);
+
+  useEffect(() => {
+    if (prevMerchantIdRef.current === effectiveMerchantId) return;
+    prevMerchantIdRef.current = effectiveMerchantId;
     setUserEdited(false);
     setLogoRef("");
     setLogoPreview(null);
@@ -154,12 +163,12 @@ export function StoreSettingsPage({
     setTogglingPointId(null);
     setCopiedPointId(null);
     form.setFieldsValue({
-      shopName: merchantName,
+      shopName: merchantNameRef.current,
       intro: "",
       servicePhone: "",
       pickupAddress: "",
     });
-  }, [effectiveMerchantId, form, merchantName]);
+  }, [effectiveMerchantId, form]);
 
   useEffect(() => {
     const view = storefrontQuery.data;
@@ -247,11 +256,14 @@ export function StoreSettingsPage({
     setShopError("");
     try {
       const id = await uploadMerchantProductEvidence(file);
-      const localUrl = URL.createObjectURL(file);
-      api.cacheEvidenceUrl(id, localUrl);
+      const cachedUrl = api.getCachedEvidenceUrl(id);
+      const previewUrl = cachedUrl ?? URL.createObjectURL(file);
+      if (!cachedUrl) {
+        api.cacheEvidenceUrl(id, previewUrl);
+      }
       setUserEdited(true);
       setLogoRef(id);
-      setLogoPreview(localUrl);
+      setLogoPreview(previewUrl);
       onNotify("店铺标志图片上传成功，点击保存后正式生效", "info");
     } catch (cause) {
       setShopError(
@@ -780,7 +792,11 @@ export function StoreSettingsPage({
                     pagination={false}
                     scroll={{ x: "max-content" }}
                     locale={{
-                      emptyText: (
+                      emptyText: pickupPointsQuery.isError ? (
+                        <div className="py-6 text-center text-console text-ink-muted">
+                          自提门店读取失败，请点击上方「重试」重新加载
+                        </div>
+                      ) : (
                         <Empty
                           image={Empty.PRESENTED_IMAGE_SIMPLE}
                           description="暂未配置自提门店，点击右上角「新增自提门店」可添加直营门店或分仓提货点"
@@ -796,8 +812,47 @@ export function StoreSettingsPage({
               label: "主体资质与收款账户",
               children: qualificationQuery.isPending ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
+              ) : qualificationQuery.isError && !qual ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="主体资质与收款账户读取失败"
+                  description={formatMerchantClientError(
+                    qualificationQuery.error,
+                    "请检查网络连接后点击重试",
+                  )}
+                  action={
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => void qualificationQuery.refetch()}
+                    >
+                      重试
+                    </Button>
+                  }
+                />
               ) : (
                 <div className="space-y-4">
+                  {qualificationQuery.isError && (
+                    <Alert
+                      type="error"
+                      showIcon
+                      title="主体资质最新状态刷新失败"
+                      description={formatMerchantClientError(
+                        qualificationQuery.error,
+                        "当前展示为上次缓存的主体信息，请点击重试刷新",
+                      )}
+                      action={
+                        <Button
+                          size="small"
+                          danger
+                          onClick={() => void qualificationQuery.refetch()}
+                        >
+                          重试
+                        </Button>
+                      }
+                    />
+                  )}
                   <Descriptions
                     bordered
                     size="small"

@@ -701,7 +701,7 @@ describe("M04 Merchant Inquiries & Viewing Appointments Fixes (#519-#528)", () =
     ).toBe(false);
 
     // Readonly AppointmentReplyDrawer disables all 6 preset buttons, textarea, and action buttons + shows readonly notice
-    const replyBtns = screen.getAllByRole("button", { name: "回复接待" });
+    const replyBtns = screen.getAllByRole("button", { name: "查看详情" });
     fireEvent.click(replyBtns[0]);
     expect(
       await screen.findByText("当前岗位仅具备查看权限，无看货预约接待回复与取消权限"),

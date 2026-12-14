@@ -98,7 +98,13 @@ export interface MerchantDashboardTodoAndKpiProps {
   todaySales: number;
   windowSales: number;
   range: TrendRange;
-  onNavigate: (section: Section) => void;
+  onNavigate: (
+    section: Section,
+    navIntent?: {
+      inquiryScene?: "quotes" | "appointments";
+      appointmentTab?: string;
+    },
+  ) => void;
 }
 
 /** 商家经营看板顶部待办统计与今日成交额卡片区。 */
@@ -126,7 +132,7 @@ export function MerchantDashboardTodoAndKpi({
     canAppointments &&
     pendingAppointmentCount !== null &&
     pendingAppointmentCount > 0;
-  const appointmentTarget: Section = canQuotes ? "quotes" : "clearance";
+  const appointmentTarget: Section = "quotes";
 
   return (
     <div className="space-y-3">
@@ -210,7 +216,12 @@ export function MerchantDashboardTodoAndKpi({
             type="link"
             size="small"
             className="h-auto p-0 font-medium"
-            onClick={() => onNavigate(appointmentTarget)}
+            onClick={() =>
+              onNavigate(appointmentTarget, {
+                inquiryScene: "appointments",
+                appointmentTab: "REQUESTED",
+              })
+            }
           >
             前往处理看货预约 <ArrowRightOutlined className="text-2xs" />
           </Button>

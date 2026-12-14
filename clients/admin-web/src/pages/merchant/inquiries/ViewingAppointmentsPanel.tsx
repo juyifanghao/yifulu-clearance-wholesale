@@ -1,6 +1,5 @@
 import { SearchOutlined } from "@ant-design/icons";
 import {
-  Alert,
   Button,
   Card,
   Col,
@@ -187,7 +186,9 @@ export function ViewingAppointmentsPanel({
               onSelectAppointment(apt.id);
             }}
           >
-            {meta.actionable ? "回复接待" : "查看详情"}
+            {meta.actionable && canReply && isMerchantActive
+              ? "回复接待"
+              : "查看详情"}
           </Button>
         );
       },
@@ -265,18 +266,21 @@ export function ViewingAppointmentsPanel({
             onChange={(key) => onTabChange(key as AppointmentTab)}
             className="mb-0"
             items={[
-              { key: "ALL", label: `${APPOINTMENT_TAB_LABELS.ALL} (${aptCounts.ALL})` },
+              {
+                key: "ALL",
+                label: `${APPOINTMENT_TAB_LABELS.ALL} (${hideCountsForEmptyError ? "—" : aptCounts.ALL})`,
+              },
               {
                 key: "REQUESTED",
-                label: `${APPOINTMENT_TAB_LABELS.REQUESTED} (${aptCounts.REQUESTED})`,
+                label: `${APPOINTMENT_TAB_LABELS.REQUESTED} (${hideCountsForEmptyError ? "—" : aptCounts.REQUESTED})`,
               },
               {
                 key: "CONFIRMED",
-                label: `${APPOINTMENT_TAB_LABELS.CONFIRMED} (${aptCounts.CONFIRMED})`,
+                label: `${APPOINTMENT_TAB_LABELS.CONFIRMED} (${hideCountsForEmptyError ? "—" : aptCounts.CONFIRMED})`,
               },
               {
                 key: "DECLINED",
-                label: `${APPOINTMENT_TAB_LABELS.DECLINED} (${aptCounts.DECLINED})`,
+                label: `${APPOINTMENT_TAB_LABELS.DECLINED} (${hideCountsForEmptyError ? "—" : aptCounts.DECLINED})`,
               },
             ]}
           />
@@ -299,20 +303,15 @@ export function ViewingAppointmentsPanel({
             )}
           </>
         }
-        banner={
-          error ? (
-            <Alert
-              type="error"
-              showIcon
-              title="读取实地看货预约记录失败"
-              description={error.message}
-              action={
-                <Button size="small" onClick={() => void onReload()}>
-                  重试
-                </Button>
+        error={
+          error
+            ? {
+                title: "读取实地看货预约记录失败",
+                message: error.message,
+                retryText: "重试",
+                onRetry: () => void onReload(),
               }
-            />
-          ) : undefined
+            : null
         }
         columns={columns}
         dataSource={hideCountsForEmptyError ? [] : filteredAppointments}

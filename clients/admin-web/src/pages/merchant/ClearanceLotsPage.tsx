@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PlusOutlined, ReloadOutlined, UploadOutlined } from "@ant-design/icons";
 import {
   Alert,
@@ -21,11 +21,13 @@ import {
   ANONYMOUS_ACCESS,
   canSeeSection,
   hasPermission,
+  resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
 import type { ClearanceLotEffectiveState } from "../../domain/clearanceValidity";
 import { formatShanghaiDate } from "../../domain/dateTime";
 import { formatMoneyFromCents } from "../../domain/money";
+import { useExpiryClock } from "../../hooks/useExpiryClock";
 import {
   flattenMerchantClearancePages,
   formatMerchantClientError,
@@ -38,8 +40,8 @@ import {
   useSuspendMerchantListingMutation,
   type MerchantClearanceLotRecord,
 } from "../../queries/merchantQueries";
-import type { Product, ToastMessage } from "../../types";
-import { formatCategory } from "../../utils/format";
+import type { Product, SearchSeed, ToastMessage } from "../../types";
+import { formatCategory, registerCategoryLabels } from "../../utils/format";
 import { BulkListingImportDrawer } from "./BulkListingImportDrawer";
 import { ClearanceCreateDrawer } from "./clearance/ClearanceCreateDrawer";
 import { ClearanceReviseDrawer } from "./clearance/ClearanceReviseDrawer";
@@ -81,6 +83,7 @@ export interface ClearanceLotsPageProps {
   liveUserId?: string;
   merchantId?: string;
   merchantState?: string;
+  searchSeed?: SearchSeed | null;
   products?: Product[];
   access?: AccessContext;
   onRefreshProducts?: () => Promise<void> | void;
@@ -95,6 +98,7 @@ export function ClearanceLotsPage({
   liveUserId,
   merchantId,
   merchantState,
+  searchSeed,
   products = [],
   access = ANONYMOUS_ACCESS,
   onRefreshProducts,
@@ -102,11 +106,15 @@ export function ClearanceLotsPage({
 }: ClearanceLotsPageProps) {
   const effectiveMerchantId =
     merchantId || products[0]?.merchantId || "m-001";
+  const policy = resolveMerchantActionPolicy(access, merchantState);
   const canCreate = hasPermission(access, "merchant.clearance.create");
   const canEdit = hasPermission(access, "merchant.clearance.edit");
-  const canAdjustInventory = hasPermission(access, "merchant.inventory.adjust");
   const canReadInventory = canSeeSection("merchant", "inventory", access);
-  const isMerchantActive = !merchantState || merchantState === "ACTIVE";
+  const isMerchantActive = policy.isMerchantActive;
+  const canCreateEffective = policy.canCreateClearance;
+  const canEditEffective = policy.canEditClearance;
+  const canSuspendEffective = policy.canSuspendClearance;
+  const canAdjustInventoryEffective = policy.canAdjustInventory;
 
   const [filters, setFilters] = useState<ClearanceLotsFilterState>(
     INITIAL_CLEARANCE_LOTS_FILTERS,
@@ -115,12 +123,24 @@ export function ClearanceLotsPage({
     CLOSED_CLEARANCE_DRAWER,
   );
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
-  const [lotNowMs, setLotNowMs] = useState<number>(() => Date.now());
+  const lastSearchSeedSeqRef = useRef<number | null>(null);
 
   useEffect(() => {
     setDrawer(CLOSED_CLEARANCE_DRAWER);
     setBulkImportOpen(false);
   }, [effectiveMerchantId]);
+
+  useEffect(() => {
+    if (!searchSeed) return;
+    if (searchSeed.section !== "clearance") return;
+    if (lastSearchSeedSeqRef.current === searchSeed.seq) return;
+    lastSearchSeedSeqRef.current = searchSeed.seq;
+    setFilters({
+      tab: "all",
+      query: searchSeed.keyword,
+      saleModeFilter: "ALL",
+    });
+  }, [searchSeed]);
 
   const lotsQuery = useMerchantClearanceLotsQuery(
     liveUserId,
@@ -160,14 +180,24 @@ export function ClearanceLotsPage({
     [lotsQuery.data?.pages],
   );
 
-  useEffect(() => {
-    setLotNowMs(Date.now());
-  }, [lots]);
+  const activeLotExpiryTimestamps = useMemo(
+    () =>
+      lots
+        .filter((lot) => lot.listingState === "PUBLISHED" && !lot.expired)
+        .map((lot) => lot.expiresAt),
+    [lots],
+  );
+  const [lotNowMs, refreshLotNow] = useExpiryClock(activeLotExpiryTimestamps);
 
   const categoryOptions = useMemo(
     () => categoriesQuery.data ?? [],
     [categoriesQuery.data],
   );
+  useEffect(() => {
+    if (categoryOptions.length > 0) {
+      registerCategoryLabels(categoryOptions);
+    }
+  }, [categoryOptions]);
   const approvedCategories = useMemo(
     () => storefrontQuery.data?.categories ?? [],
     [storefrontQuery.data?.categories],
@@ -212,13 +242,13 @@ export function ClearanceLotsPage({
   );
 
   const handleReload = useCallback(() => {
-    setLotNowMs(Date.now());
+    refreshLotNow();
     void lotsQuery.refetch();
-  }, [lotsQuery]);
+  }, [lotsQuery, refreshLotNow]);
 
   const handleSuspend = useCallback(
     async (lot: MerchantClearanceLotRecord) => {
-      if (!canEdit) {
+      if (!canSuspendEffective) {
         onNotify("当前岗位无清仓批次下架权限", "warning");
         return;
       }
@@ -237,7 +267,7 @@ export function ClearanceLotsPage({
         );
       }
     },
-    [canEdit, onNotify, onRefreshProducts, suspendMutation],
+    [canSuspendEffective, onNotify, onRefreshProducts, suspendMutation],
   );
 
   const handleResubmit = useCallback(
@@ -489,7 +519,7 @@ export function ClearanceLotsPage({
                 size="small"
                 onClick={() => setDrawer({ kind: "revise", lot })}
               >
-                {canEdit ? "编辑" : "查看"}
+                {canEditEffective ? "编辑" : "查看"}
               </Button>
               {state === "PUBLISHED" && (
                 <Popconfirm
@@ -501,14 +531,18 @@ export function ClearanceLotsPage({
                     danger: true,
                     loading: suspendMutation.isPending,
                   }}
-                  disabled={!canEdit || suspendMutation.isPending}
+                  disabled={!canSuspendEffective || suspendMutation.isPending}
                   onConfirm={() => handleSuspend(lot)}
                 >
                   <Button
                     size="small"
                     danger
-                    disabled={!canEdit || suspendMutation.isPending}
-                    title={!canEdit ? "当前岗位无清仓批次下架权限" : undefined}
+                    disabled={!canSuspendEffective || suspendMutation.isPending}
+                    title={
+                      !canSuspendEffective
+                        ? "当前岗位无清仓批次下架权限"
+                        : undefined
+                    }
                   >
                     下架
                   </Button>
@@ -531,7 +565,9 @@ export function ClearanceLotsPage({
     ],
     [
       canEdit,
+      canEditEffective,
       canReadInventory,
+      canSuspendEffective,
       categoryNameMap,
       handleResubmit,
       handleSuspend,
@@ -568,7 +604,7 @@ export function ClearanceLotsPage({
           </Button>
           <Button
             icon={<UploadOutlined />}
-            disabled={!canCreate || !isMerchantActive}
+            disabled={!canCreateEffective}
             title={
               !canCreate
                 ? "当前岗位无批量导入清仓批次权限"
@@ -583,7 +619,7 @@ export function ClearanceLotsPage({
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            disabled={!canCreate || !isMerchantActive}
+            disabled={!canCreateEffective}
             title={
               !canCreate
                 ? "当前岗位无发布清仓批次权限"
@@ -832,7 +868,7 @@ export function ClearanceLotsPage({
           categoryOptions={categoryOptions}
           approvedCategories={approvedCategories}
           suppliers={suppliers}
-          canCreate={canCreate && isMerchantActive}
+          canCreate={canCreateEffective}
           onClose={() => setDrawer(CLOSED_CLEARANCE_DRAWER)}
           onCreated={async () => {
             setDrawer(CLOSED_CLEARANCE_DRAWER);
@@ -851,8 +887,9 @@ export function ClearanceLotsPage({
           canEdit={canEdit}
           canReadInventory={canReadInventory}
           isMerchantActive={isMerchantActive}
+          nowMs={lotNowMs}
           onRestock={
-            isMerchantActive && canAdjustInventory
+            canAdjustInventoryEffective
               ? (quantity, reason) =>
                   handleRestock(editingLot, quantity, reason)
               : undefined
@@ -882,7 +919,7 @@ export function ClearanceLotsPage({
         merchantId={effectiveMerchantId}
         initialScene="CLEARANCE"
         defaultCategory={approvedCategories[0] || "GENERAL"}
-        canImport={canCreate && isMerchantActive}
+        canImport={canCreateEffective}
         onClose={() => setBulkImportOpen(false)}
         onImported={async (res) => {
           setBulkImportOpen(false);

@@ -69,7 +69,13 @@ export interface MerchantDashboardPageProps {
   onWindowChange?: (next: "7d" | "30d") => void;
   onRefresh?: () => Promise<void> | void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
-  onNavigate: (section: Section) => void;
+  onNavigate: (
+    section: Section,
+    navIntent?: {
+      inquiryScene?: "quotes" | "appointments";
+      appointmentTab?: string;
+    },
+  ) => void;
   qualification?: MerchantQualificationView | null;
   merchantInvoices?: PlatformInvoiceItem[];
 }
@@ -269,6 +275,21 @@ export function MerchantDashboardPage({
       if (propSummary === undefined && canReadDashboard && effectiveMerchantId) {
         tasks.push(runRefetch(() => summaryQuery.refetch()));
       }
+      if (
+        propQualification === undefined &&
+        Boolean(liveUserId) &&
+        Boolean(effectiveMerchantId)
+      ) {
+        tasks.push(runRefetch(() => qualificationQuery.refetch()));
+      }
+      if (
+        propMerchantInvoices === undefined &&
+        Boolean(liveUserId) &&
+        canManageInvoices &&
+        Boolean(effectiveMerchantId)
+      ) {
+        tasks.push(runRefetch(() => merchantInvoicesQuery.refetch()));
+      }
       if (propOrders === undefined && canOrders && effectiveMerchantId) {
         tasks.push(runRefetch(() => ordersQuery.refetch()));
       }
@@ -308,20 +329,26 @@ export function MerchantDashboardPage({
     afterSalesQuery,
     canAfterSales,
     canInventory,
+    canManageInvoices,
     canOrders,
     canQuotes,
     canReadDashboard,
     clearanceEnabled,
     effectiveMerchantId,
     inventoryQuery,
+    liveUserId,
+    merchantInvoicesQuery,
     onNotify,
     onRefresh,
     ordersQuery,
     propAfterSales,
+    propMerchantInvoices,
     propOrders,
     propProducts,
+    propQualification,
     propQuotes,
     propSummary,
+    qualificationQuery,
     quotesQuery,
     refreshing,
     summaryQuery,
@@ -362,6 +389,8 @@ export function MerchantDashboardPage({
   const queryError = [
     propSummaryError,
     summaryQuery.error,
+    qualificationQuery.error,
+    merchantInvoicesQuery.error,
     ordersQuery.error,
     quotesQuery.error,
     afterSalesQuery.error,

@@ -3,13 +3,13 @@ import {
   Alert,
   Button,
   Descriptions,
-  Drawer,
   Form,
   Input,
   Popconfirm,
   Space,
   Tag,
 } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
 import { CopyId } from "../../../components/primitives";
 import {
@@ -101,7 +101,6 @@ export function InquiryReplyDrawer({
     quote.status === "待回复" ? 72 : null,
   );
   const [expiresAt, setExpiresAt] = useState(initialExpiresAt);
-  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [error, setError] = useState("");
   const mountedRef = useRef(true);
 
@@ -196,16 +195,6 @@ export function InquiryReplyDrawer({
     }
     return list;
   }, [isRequested, quote.target, referencePrice]);
-
-  const requestClose = () => {
-    if (isBusy) return;
-    if (dirty && !dirtyConfirmOpen) {
-      setDirtyConfirmOpen(true);
-      return;
-    }
-    setDirtyConfirmOpen(false);
-    onClose();
-  };
 
   const submit = async () => {
     if (isBusy) return;
@@ -353,11 +342,15 @@ export function InquiryReplyDrawer({
   const priceSummaryLabel = isRequested ? "期望单价" : "已报单价";
 
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="default"
       destroyOnHidden
-      onClose={requestClose}
+      dirty={dirty}
+      busy={isBusy}
+      dirtyConfirmTitle="当前修改的报价方案尚未提交，确认放弃已填写内容吗？"
+      dirtyConfirmDescription="关闭后尚未提交的报价单价与有效期设置将被丢弃。"
+      onClose={onClose}
       title={
         <div>
           <div className="text-base font-semibold text-ink-primary">
@@ -368,7 +361,7 @@ export function InquiryReplyDrawer({
           </div>
         </div>
       }
-      footer={
+      footer={({ requestClose }) => (
         <div className="flex items-center justify-between gap-2">
           <div>
             {isEditableStatus && (
@@ -422,34 +415,9 @@ export function InquiryReplyDrawer({
             )}
           </Space>
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
-        {dirty && dirtyConfirmOpen && (
-          <Alert
-            type="warning"
-            showIcon
-            title="当前修改的报价方案尚未提交，确认放弃已填写内容吗？"
-            action={
-              <Space size={6}>
-                <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
-                  继续编辑
-                </Button>
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => {
-                    setDirtyConfirmOpen(false);
-                    onClose();
-                  }}
-                >
-                  放弃修改
-                </Button>
-              </Space>
-            }
-          />
-        )}
-
         {isEditableStatus && !isMerchantActive && (
           <Alert
             type="warning"
@@ -617,6 +585,6 @@ export function InquiryReplyDrawer({
 
         {error && <Alert type="error" showIcon title={error} />}
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

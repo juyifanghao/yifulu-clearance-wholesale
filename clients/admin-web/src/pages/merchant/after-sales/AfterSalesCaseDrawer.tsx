@@ -4,11 +4,11 @@ import {
   Alert,
   Button,
   Descriptions,
-  Drawer,
   Space,
   Tag,
   Timeline,
 } from "antd";
+import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { CopyId } from "../../../components/primitives";
 import { resolveAfterSalesTimelineLabel } from "../../../domain/afterSalesTimeline";
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
@@ -67,7 +67,6 @@ export function AfterSalesCaseDrawer({
   onClose,
 }: AfterSalesCaseDrawerProps) {
   const [copiedReturnAddr, setCopiedReturnAddr] = useState(false);
-  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   const actions = useAfterSalesDrawerActions({
@@ -118,22 +117,20 @@ export function AfterSalesCaseDrawer({
     detail.counterLineAmountsCents ?? {},
   ).reduce((sum, val) => sum + Number(val ?? 0), 0);
 
-  const requestClose = () => {
-    if (busy) return;
-    if (actions.dirty && !dirtyConfirmOpen) {
-      setDirtyConfirmOpen(true);
-      return;
-    }
-    setDirtyConfirmOpen(false);
-    onClose();
-  };
-
   return (
-    <Drawer
+    <ConsoleDrawer
       open
       size="large"
       destroyOnHidden
-      onClose={requestClose}
+      dirty={actions.dirty}
+      busy={busy}
+      dirtyConfirmTitle={
+        detail.state === "RETURN_IN_TRANSIT"
+          ? "当前修改的退货验收记录尚未提交，确认放弃并关闭吗？"
+          : "当前填写的审核说明尚未提交，确认放弃并关闭吗？"
+      }
+      dirtyConfirmDescription="关闭后尚未提交的售后处理内容将被丢弃。"
+      onClose={onClose}
       title={
         <div>
           <div className="text-base font-semibold text-ink-primary">
@@ -144,43 +141,15 @@ export function AfterSalesCaseDrawer({
           </div>
         </div>
       }
-      footer={
+      footer={({ requestClose }) => (
         <div className="flex items-center justify-end">
           <Button disabled={busy} onClick={requestClose}>
             关闭
           </Button>
         </div>
-      }
+      )}
     >
       <div className="space-y-4">
-        {actions.dirty && dirtyConfirmOpen && (
-          <Alert
-            type="warning"
-            showIcon
-            title={
-              detail.state === "RETURN_IN_TRANSIT"
-                ? "当前修改的退货验收记录尚未提交，确认放弃已填写内容吗？"
-                : "当前填写的审核说明尚未提交，确认放弃已填写内容吗？"
-            }
-            action={
-              <Space size={6}>
-                <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
-                  继续处理
-                </Button>
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => {
-                    setDirtyConfirmOpen(false);
-                    onClose();
-                  }}
-                >
-                  放弃修改
-                </Button>
-              </Space>
-            }
-          />
-        )}
 
         <Descriptions
           size="small"
@@ -376,6 +345,6 @@ export function AfterSalesCaseDrawer({
           </div>
         )}
       </div>
-    </Drawer>
+    </ConsoleDrawer>
   );
 }

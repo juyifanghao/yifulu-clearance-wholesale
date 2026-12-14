@@ -7,6 +7,7 @@ import {
   canReadWorkspaceResource,
   hasAnyPermission,
   hasPermission,
+  resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
 import { nextExpiryDelayMs } from "../../domain/clearanceValidity";
@@ -166,6 +167,11 @@ export interface InquiriesPageProps {
   products?: Product[];
   merchantId?: string;
   merchantState?: string;
+  navSeed?: {
+    seq: number;
+    scene?: "quotes" | "appointments";
+    aptTab?: string;
+  } | null;
   access?: AccessContext;
   merchantName?: string;
   loading?: boolean;
@@ -180,6 +186,7 @@ export function InquiriesPage({
   products: propProducts,
   merchantId,
   merchantState,
+  navSeed,
   access = ANONYMOUS_ACCESS,
   merchantName,
   loading: propLoading = false,
@@ -194,20 +201,32 @@ export function InquiriesPage({
     access.kind !== "authenticated" ||
     canReadWorkspaceResource(access, "appointments");
   const canReadProducts = canReadWorkspaceResource(access, "products");
+  const policy = resolveMerchantActionPolicy(access, merchantState);
   const canReply = hasPermission(access, "merchant.quote.reply");
   const canReplyAppointment = hasAnyPermission(access, [
     "merchant.quote.reply",
     "merchant.clearance.edit",
   ]);
 
-  const isMerchantActive = !merchantState || merchantState === "ACTIVE";
+  const isMerchantActive = policy.isMerchantActive;
 
   const [scene, setScene] = useState<InquiryScene>(() =>
-    canReadQuotesTab ? "quotes" : "appointments",
+    navSeed?.scene === "appointments"
+      ? "appointments"
+      : canReadQuotesTab
+        ? "quotes"
+        : "appointments",
   );
   const [tab, setTab] = useState<InquiryTab>("WAIT");
   const [expiringOnly, setExpiringOnly] = useState(false);
-  const [aptTab, setAptTab] = useState<AppointmentTab>("ALL");
+  const [aptTab, setAptTab] = useState<AppointmentTab>(() =>
+    navSeed?.aptTab === "REQUESTED" ||
+    navSeed?.aptTab === "CONFIRMED" ||
+    navSeed?.aptTab === "DECLINED" ||
+    navSeed?.aptTab === "ALL"
+      ? navSeed.aptTab
+      : "ALL",
+  );
   const [quoteQuery, setQuoteQuery] = useState("");
   const [appointmentQuery, setAppointmentQuery] = useState("");
   const [selectedDrawer, setSelectedDrawer] =
@@ -216,6 +235,28 @@ export function InquiriesPage({
   const [localAppointments, setLocalAppointments] = useState<
     Record<string, EnrichedMerchantAppointmentItem>
   >({});
+  const lastNavSeedSeqRef = useRef<number | null>(navSeed?.seq ?? null);
+
+  useEffect(() => {
+    if (!navSeed) return;
+    if (lastNavSeedSeqRef.current === navSeed.seq) return;
+    lastNavSeedSeqRef.current = navSeed.seq;
+    if (navSeed.scene === "appointments") {
+      setScene("appointments");
+      setSelectedDrawer((prev) => (prev?.kind === "quote" ? null : prev));
+    } else if (navSeed.scene === "quotes" && canReadQuotesTab) {
+      setScene("quotes");
+      setSelectedDrawer((prev) => (prev?.kind === "appointment" ? null : prev));
+    }
+    if (
+      navSeed.aptTab === "ALL" ||
+      navSeed.aptTab === "REQUESTED" ||
+      navSeed.aptTab === "CONFIRMED" ||
+      navSeed.aptTab === "DECLINED"
+    ) {
+      setAptTab(navSeed.aptTab);
+    }
+  }, [navSeed, canReadQuotesTab]);
 
   const effectiveScene: InquiryScene = canReadQuotesTab
     ? scene
@@ -356,6 +397,14 @@ export function InquiriesPage({
     });
   }, [appointmentsQuery.data?.pages, localAppointments, lotByKey, lotTitleMap]);
 
+  const quotesError = useMemo(
+    () =>
+      propQuotes === undefined && quotesQuery.error
+        ? classifyQueryError(quotesQuery.error, "读取清仓议价单失败，请重试")
+        : null,
+    [propQuotes, quotesQuery.error],
+  );
+
   const appointmentsError = useMemo(
     () =>
       appointmentsQuery.error
@@ -454,13 +503,14 @@ export function InquiriesPage({
   const appointmentsLoading =
     appointmentsQuery.isLoading && appointments.length === 0;
 
+  const showQuotesErrorEmpty = Boolean(quotesError && quotes.length === 0);
   const showAppointmentsErrorEmpty = Boolean(
     appointmentsError && appointments.length === 0,
   );
 
   const csvDisabled =
     effectiveScene === "quotes"
-      ? quotesLoading || filtered.length === 0
+      ? quotesLoading || showQuotesErrorEmpty || filtered.length === 0
       : appointmentsLoading ||
         showAppointmentsErrorEmpty ||
         filteredAppointments.length === 0;
@@ -494,8 +544,10 @@ export function InquiriesPage({
             key: "quotes",
             label: (
               <Space size={6}>
-                <span>清仓议价单 ({quotes.length})</span>
-                {counts.WAIT > 0 && (
+                <span>
+                  清仓议价单 ({showQuotesErrorEmpty ? "—" : quotes.length})
+                </span>
+                {!showQuotesErrorEmpty && counts.WAIT > 0 && (
                   <Tag color="orange" variant="filled" className="m-0 text-2xs">
                     {counts.WAIT} 待报价
                   </Tag>
@@ -605,6 +657,8 @@ export function InquiriesPage({
           totalQuotes={quotes.length}
           hasMore={Boolean(propQuotes === undefined && quotesQuery.hasNextPage)}
           loadingMore={quotesQuery.isFetchingNextPage}
+          error={quotesError}
+          hideCountsForEmptyError={showQuotesErrorEmpty}
           counts={counts}
           resolvedQuotes={resolvedQuotes}
           expiringSoon={expiringSoon}
@@ -625,6 +679,7 @@ export function InquiriesPage({
             onQuoteChange?.(updated);
           }}
           onOpenOrder={onOpenOrder}
+          onReload={() => quotesQuery.refetch().then(() => undefined)}
           onLoadMore={() => void quotesQuery.fetchNextPage()}
           onNotify={onNotify}
         />

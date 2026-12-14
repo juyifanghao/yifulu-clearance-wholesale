@@ -21,6 +21,7 @@ import {
   ANONYMOUS_ACCESS,
   hasAnyPermission,
   hasPermission,
+  resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
 import {
@@ -62,6 +63,7 @@ type ActiveSupplierOverlay =
 export interface SuppliersPageProps {
   liveUserId?: string;
   merchantId?: string;
+  merchantState?: string;
   access?: AccessContext;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -69,6 +71,7 @@ export interface SuppliersPageProps {
 export function SuppliersPage({
   liveUserId,
   merchantId,
+  merchantState,
   access = ANONYMOUS_ACCESS,
   onNotify,
 }: SuppliersPageProps) {
@@ -79,7 +82,10 @@ export function SuppliersPage({
   const [overlay, setOverlay] = useState<ActiveSupplierOverlay>(null);
 
   const effectiveMerchantId = merchantId || "m-001";
-  const canManageSuppliers = hasPermission(access, "merchant.staff.manage");
+  const policy = resolveMerchantActionPolicy(access, merchantState);
+  const isMerchantActive = policy.isMerchantActive;
+  const hasStaffManagePermission = hasPermission(access, "merchant.staff.manage");
+  const canManageSuppliers = policy.canManageSuppliers;
   const canReadDispatches = hasAnyPermission(access, [
     "merchant.order.read",
     "merchant.order.ship",
@@ -252,13 +258,27 @@ export function SuppliersPage({
             type="primary"
             icon={<PlusOutlined />}
             disabled={!canManageSuppliers}
-            title={canManageSuppliers ? undefined : "需商家成员管理权限"}
+            title={
+              !hasStaffManagePermission
+                ? "需商家成员管理权限"
+                : !isMerchantActive
+                  ? "当前店铺非营业状态，暂不可新增或管理代发供应商"
+                  : undefined
+            }
             onClick={() => setOverlay({ kind: "edit", mode: "create" })}
           >
             新增代发供应商
           </Button>
         </Space>
       </div>
+
+      {!isMerchantActive && (
+        <Alert
+          type="warning"
+          showIcon
+          title="当前店铺未处于营业状态，代发供应商新增、编辑、启停及密钥管理已暂停，仅支持只读查看与对账导出。"
+        />
+      )}
 
       {loadError && (
         <Alert

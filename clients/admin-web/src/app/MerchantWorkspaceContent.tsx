@@ -1,4 +1,12 @@
-import { Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQueries } from "@tanstack/react-query";
 import { ShopOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Empty, Select, Space, Tag } from "antd";
@@ -71,6 +79,28 @@ function merchantOptionSuffix(state?: string): string {
   return "";
 }
 
+function doesSearchSeedMatchSection(
+  seedSection: PlatformSection,
+  activeSection: PlatformSection,
+): boolean {
+  if (seedSection === activeSection) return true;
+  return (
+    (seedSection === "products" && activeSection === "wholesale") ||
+    (seedSection === "wholesale" && activeSection === "products")
+  );
+}
+
+interface MerchantNavIntent {
+  inquiryScene?: "quotes" | "appointments";
+  appointmentTab?: string;
+}
+
+interface MerchantInquiryNavSeed {
+  seq: number;
+  scene?: "quotes" | "appointments";
+  aptTab?: string;
+}
+
 const BUILTIN_MERCHANT_ROLE_CODES = new Set([
   "CATALOG",
   "FULFILLMENT",
@@ -119,10 +149,15 @@ export function MerchantWorkspaceContent({
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [resubmitOpen, setResubmitOpen] = useState(false);
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
+  const [inquiryNavSeed, setInquiryNavSeed] =
+    useState<MerchantInquiryNavSeed | null>(null);
   const [quickSearchActivated, setQuickSearchActivated] = useState(false);
   const [savedShopOverride, setSavedShopOverride] = useState<ShopInfo | null>(
     null,
   );
+  const searchSeedSeqRef = useRef(0);
+  const inquiryNavSeqRef = useRef(0);
+  const pendingSearchTargetRef = useRef<PlatformSection | null>(null);
 
   const merchantId = currentMerchant?.id ?? "m-001";
   const merchantState = currentMerchant?.state;
@@ -265,15 +300,54 @@ export function MerchantWorkspaceContent({
     [quickSearchOrdersQuery.data?.pages],
   );
 
+  const prevSectionRef = useRef<PlatformSection>(effectiveSection);
+  const prevMerchantIdRef = useRef<string>(merchantId);
+
+  useEffect(() => {
+    if (prevSectionRef.current !== effectiveSection) {
+      prevSectionRef.current = effectiveSection;
+      setSearchSeed((prev) =>
+        prev && doesSearchSeedMatchSection(prev.section, effectiveSection)
+          ? prev
+          : null,
+      );
+      if (effectiveSection !== "quotes") {
+        setInquiryNavSeed(null);
+      }
+    }
+  }, [effectiveSection]);
+
+  useEffect(() => {
+    if (prevMerchantIdRef.current !== merchantId) {
+      prevMerchantIdRef.current = merchantId;
+      pendingSearchTargetRef.current = null;
+      setSearchSeed(null);
+      setInquiryNavSeed(null);
+    }
+  }, [merchantId]);
+
   const handleQuickSearchSelect = useCallback(
     (target: PlatformSection, keyword: string) => {
-      setSearchSeed(createQuickSearchSeed(target, keyword));
+      const nextSeq = Math.max(Date.now(), searchSeedSeqRef.current + 1);
+      searchSeedSeqRef.current = nextSeq;
+      pendingSearchTargetRef.current = target;
+      setSearchSeed(createQuickSearchSeed(target, keyword, nextSeq));
     },
     [],
   );
 
+  const handleSelectMerchant = useCallback(
+    (nextMerchantId: string) => {
+      pendingSearchTargetRef.current = null;
+      setSearchSeed(null);
+      setInquiryNavSeed(null);
+      onSelectMerchant(nextMerchantId);
+    },
+    [onSelectMerchant],
+  );
+
   const onNavigate = useCallback(
-    (next: PlatformSection) => {
+    (next: PlatformSection, navIntent?: MerchantNavIntent) => {
       if (!isSectionEnabledByScenes("merchant", next, enabledScenes)) {
         onNotify("当前系统运行模式未开启该板块", "warning");
         return;
@@ -281,6 +355,25 @@ export function MerchantWorkspaceContent({
       if (!canSeeSection("merchant", next, access)) {
         onNotify("当前角色没有该模块的访问权限", "warning");
         return;
+      }
+      if (
+        pendingSearchTargetRef.current &&
+        doesSearchSeedMatchSection(pendingSearchTargetRef.current, next)
+      ) {
+        pendingSearchTargetRef.current = null;
+      } else {
+        pendingSearchTargetRef.current = null;
+        setSearchSeed(null);
+      }
+      if (next === "quotes" && navIntent) {
+        inquiryNavSeqRef.current += 1;
+        setInquiryNavSeed({
+          seq: inquiryNavSeqRef.current,
+          scene: navIntent.inquiryScene,
+          aptTab: navIntent.appointmentTab,
+        });
+      } else if (next !== "quotes") {
+        setInquiryNavSeed(null);
       }
       onSectionChange(next);
     },
@@ -358,6 +451,7 @@ export function MerchantWorkspaceContent({
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         merchantState={currentMerchant?.state}
+        searchSeed={searchSeed}
         access={access}
         onNotify={onNotify}
       />
@@ -372,6 +466,7 @@ export function MerchantWorkspaceContent({
         merchantId={currentMerchant?.id}
         merchantName={identity.merchantName}
         merchantState={currentMerchant?.state}
+        searchSeed={searchSeed}
         access={access}
         onNotify={onNotify}
       />
@@ -393,6 +488,7 @@ export function MerchantWorkspaceContent({
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         merchantState={currentMerchant?.state}
+        navSeed={inquiryNavSeed}
         access={access}
         merchantName={identity.merchantName}
         onOpenOrder={
@@ -411,6 +507,7 @@ export function MerchantWorkspaceContent({
       <InventoryPage
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
+        merchantState={currentMerchant?.state}
         access={access}
         onNotify={onNotify}
       />
@@ -420,6 +517,7 @@ export function MerchantWorkspaceContent({
       <SuppliersPage
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
+        merchantState={currentMerchant?.state}
         access={access}
         onNotify={onNotify}
       />
@@ -518,7 +616,7 @@ export function MerchantWorkspaceContent({
   const siderExtra = showMerchantSwitcher ? (
     <Select
       value={activeMerchantValue}
-      onChange={onSelectMerchant}
+      onChange={handleSelectMerchant}
       aria-label="切换当前经营店铺"
       className="w-full"
       suffixIcon={<ShopOutlined />}
@@ -593,7 +691,20 @@ export function MerchantWorkspaceContent({
         availableWorkspaces={availableWorkspaces}
         onWorkspaceChange={onWorkspaceChange}
         onSectionChange={(next) => {
-          if (next !== "finance") onSectionChange(next);
+          if (next === "finance") return;
+          if (
+            pendingSearchTargetRef.current &&
+            doesSearchSeedMatchSection(pendingSearchTargetRef.current, next)
+          ) {
+            pendingSearchTargetRef.current = null;
+          } else {
+            pendingSearchTargetRef.current = null;
+            setSearchSeed(null);
+            if (next !== "quotes") {
+              setInquiryNavSeed(null);
+            }
+          }
+          onSectionChange(next);
         }}
         onQuickSearchSelect={handleQuickSearchSelect}
         onQuickSearchFocus={() => setQuickSearchActivated(true)}
@@ -603,20 +714,6 @@ export function MerchantWorkspaceContent({
         banner={bannerNode}
       >
         <div key={workspaceScopeKey}>
-          {searchSeed &&
-            searchSeed.keyword &&
-            (searchSeed.section === "products" ||
-              searchSeed.section === "clearance") &&
-            searchSeed.section === effectiveSection && (
-              <Alert
-                type="info"
-                showIcon
-                closable
-                onClose={() => setSearchSeed(null)}
-                className="mb-3"
-                title={`已携带顶栏快捷搜索关键词：「${searchSeed.keyword}」`}
-              />
-            )}
           <Suspense fallback={<WorkspaceLoadingFallback />}>{page}</Suspense>
         </div>
       </ConsoleLayout>
