@@ -1,8 +1,12 @@
 import { useMemo } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { AfterSalesPoolsSnapshot } from "../domain/afterSalesPoolCap";
+import {
+  resolveBuyerAppointmentValidity,
+  resolveBuyerQuoteValidity,
+  summarizeBuyerInquiryStats,
+} from "../domain/buyerInquiryValidity";
 import { summarizeBuyerOrderStats } from "../domain/buyerOrderView";
-import { resolveQuoteValidity } from "../domain/clearanceValidity";
 import { selectPrefetchablePickupShipments } from "../domain/pickupCodeValidity";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -320,24 +324,37 @@ export function useStorefrontBuyerStatsQuery(
             ? summarizeBuyerOrderStats(ordRes.value)
             : null;
         const nowMs = Date.now();
-        const pendingQuoteCount =
-          quoRes.status === "fulfilled"
-            ? quoRes.value.filter(
-                (q) => resolveQuoteValidity(q, nowMs).effectiveState === "ISSUED",
-              ).length
-            : null;
-        const pendingAppointmentCount =
-          aptRes.status === "fulfilled"
-            ? aptRes.value.filter(
-                (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
-              ).length
-            : null;
         const inquiriesError =
           quoRes.status === "rejected" || aptRes.status === "rejected";
-        const activeInquiries =
-          pendingQuoteCount !== null && pendingAppointmentCount !== null
-            ? pendingQuoteCount + pendingAppointmentCount
-            : null;
+        let pendingQuoteCount: number | null = null;
+        let pendingAppointmentCount: number | null = null;
+        let activeInquiries: number | null = null;
+        if (quoRes.status === "fulfilled" && aptRes.status === "fulfilled") {
+          const inquirySummary = summarizeBuyerInquiryStats(
+            quoRes.value,
+            aptRes.value,
+            nowMs,
+          );
+          pendingQuoteCount = inquirySummary.pendingQuoteCount;
+          pendingAppointmentCount = inquirySummary.pendingAppointmentCount;
+          activeInquiries = inquirySummary.activeInquiries;
+        } else {
+          pendingQuoteCount =
+            quoRes.status === "fulfilled"
+              ? quoRes.value.filter(
+                  (q) =>
+                    resolveBuyerQuoteValidity(q, nowMs).countsAsPendingInquiry,
+                ).length
+              : null;
+          pendingAppointmentCount =
+            aptRes.status === "fulfilled"
+              ? aptRes.value.filter(
+                  (a) =>
+                    resolveBuyerAppointmentValidity(a, nowMs)
+                      .countsAsPendingAppointment,
+                ).length
+              : null;
+        }
         return {
           pendingPay: orderSummary ? orderSummary.pendingPay : null,
           pendingReceive: orderSummary ? orderSummary.pendingReceive : null,

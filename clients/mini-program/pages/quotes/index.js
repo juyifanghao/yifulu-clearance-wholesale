@@ -73,13 +73,25 @@ function resolveAppointmentItemValidity(item, nowMs) {
   const reqMs = clearanceValidity.parseIsoTimestampMs(a.requestedAt);
   const timeExpired = reqMs !== null && reqMs <= nowMs;
 
+  const lot = a._lot && typeof a._lot === "object" ? a._lot : null;
+  const lotExpiresAtMs = clearanceValidity.parseIsoTimestampMs(lot && lot.expiresAt);
+  const lotTimeExpired = lotExpiresAtMs !== null && lotExpiresAtMs <= nowMs;
+  const lotListingState = String((lot && lot.listingState) || "").trim().toUpperCase();
+  const lotUnpublished = lotListingState.length > 0 && lotListingState !== "PUBLISHED";
+  const lotSoldOut = Boolean(lot && typeof lot.available === "number" && lot.available <= 0);
+  const lotExpiredBeforeArrival =
+    lotTimeExpired &&
+    (!timeExpired ||
+      (lotExpiresAtMs !== null && reqMs !== null && lotExpiresAtMs < reqMs));
+
   if (rawState === "ACCEPTED" || rawState === "CONFIRMED") {
     if (
       serverEffective === "EXPIRED" ||
       a._expired === true ||
       serverReason === "EXPIRED" ||
       serverReason === "LOT_EXPIRED" ||
-      timeExpired
+      timeExpired ||
+      lotTimeExpired
     ) {
       return {
         stateText: "看货已过时",
@@ -91,9 +103,13 @@ function resolveAppointmentItemValidity(item, nowMs) {
     if (
       serverEffective === "INVALIDATED" ||
       serverReason === "LOT_UNAVAILABLE" ||
-      serverReason === "OUT_OF_STOCK"
+      serverReason === "OUT_OF_STOCK" ||
+      lotSoldOut ||
+      lotUnpublished
     ) {
-      const outOfStock = serverReason === "OUT_OF_STOCK";
+      const outOfStock =
+        serverReason === "OUT_OF_STOCK" ||
+        (serverReason !== "LOT_UNAVAILABLE" && lotSoldOut);
       return {
         stateText: outOfStock ? "批次已售罄" : "批次已下架",
         stateTone: "muted",
@@ -116,9 +132,12 @@ function resolveAppointmentItemValidity(item, nowMs) {
     a._expired === true ||
     serverReason === "EXPIRED" ||
     serverReason === "LOT_EXPIRED" ||
-    timeExpired
+    timeExpired ||
+    lotTimeExpired
   ) {
-    const lotExpired = serverReason === "LOT_EXPIRED";
+    const lotExpired =
+      serverReason === "LOT_EXPIRED" ||
+      (serverReason !== "EXPIRED" && lotExpiredBeforeArrival);
     return {
       stateText: lotExpired ? "批次已过期" : "预约已过期",
       stateTone: "muted",
@@ -133,9 +152,13 @@ function resolveAppointmentItemValidity(item, nowMs) {
     serverEffective === "INVALIDATED" ||
     serverReason === "LOT_UNAVAILABLE" ||
     serverReason === "OUT_OF_STOCK" ||
+    lotSoldOut ||
+    lotUnpublished ||
     a._actionable === false
   ) {
-    const outOfStock = serverReason === "OUT_OF_STOCK";
+    const outOfStock =
+      serverReason === "OUT_OF_STOCK" ||
+      (serverReason !== "LOT_UNAVAILABLE" && lotSoldOut);
     return {
       stateText: outOfStock ? "批次已售罄" : "批次已下架失效",
       stateTone: "muted",
@@ -287,6 +310,7 @@ Page({
       if (
         next.effectiveState !== x.effectiveState ||
         next.stateText !== x.stateText ||
+        next.invalidHint !== x.invalidHint ||
         next.canAcceptAndBuy !== x.canAcceptAndBuy ||
         next.canBuy !== x.canBuy ||
         next.canWithdraw !== x.canWithdraw
@@ -299,6 +323,7 @@ Page({
       const next = applyAppointmentValidityFields(a, currentMs);
       if (
         next.stateText !== a.stateText ||
+        next.invalidHint !== a.invalidHint ||
         next.canCancel !== a.canCancel ||
         next.stateTone !== a.stateTone
       ) {

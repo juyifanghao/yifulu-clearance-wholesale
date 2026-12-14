@@ -551,6 +551,7 @@ Page({
         if (!confirm.confirm) return;
       }
       await api.command("aftersales.withdraw", { afterSalesId: this.data.id });
+      this.setData({ reason: "", carrier: "", trackingNo: "" });
     });
   },
   sendBack() {
@@ -578,6 +579,7 @@ Page({
         carrier,
         trackingNo,
       });
+      this.setData({ carrier: "", trackingNo: "" });
     });
   },
   prefetchOrderRowThumbs(orderId, rows) {
