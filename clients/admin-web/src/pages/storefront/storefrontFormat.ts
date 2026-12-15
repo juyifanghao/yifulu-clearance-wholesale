@@ -12,6 +12,7 @@ import {
 import { formatShanghaiDateTime, formatShanghaiDate } from "../../domain/dateTime";
 import { formatStorefrontYuan as formatYuan } from "../../domain/money";
 import { isRecord } from "../../services/apiBoundary";
+import type { MerchantTaxPolicyDTO } from "../../generated/contracts";
 import type { CategoryOption } from "../../types";
 import type {
   BuyerOrder,
@@ -663,15 +664,131 @@ export function afterSalesTimelineLabel(
   return resolveAfterSalesTimelineLabel(actorRole, action, "buyer");
 }
 
-export function invoiceStateLabelOf(state: string | undefined | null): {
+export function invoiceStateLabelOf(
+  state: string | undefined | null,
+  issuerMode?: string | null,
+): {
   label: string;
   tone: "orange" | "green" | "muted";
 } {
   if (!state) return { label: "处理中", tone: "orange" };
+  if (state === "REQUESTED" && issuerMode === "MERCHANT_DIRECT") {
+    return { label: "待商家开票", tone: "orange" };
+  }
   const label = INVOICE_STATE_LABELS[state] ?? "开票处理中";
   if (state === "ISSUED") return { label, tone: "green" };
-  if (state === "REJECTED" || state === "RED_FLUSHED") return { label, tone: "muted" };
+  if (state === "REJECTED" || state === "RED_FLUSHED") {
+    return { label, tone: "muted" };
+  }
   return { label, tone: "orange" };
+}
+
+export function invoiceIssuerModeLabelOf(
+  issuerMode?: string | null,
+): { label: string; tone: "blue" | "green" } {
+  if (issuerMode === "MERCHANT_DIRECT") {
+    return { label: "商家直开", tone: "blue" };
+  }
+  return { label: "平台自营开票", tone: "green" };
+}
+
+/**
+ * 与后端 InvoiceCases.computeInvoiceableCents 1:1 对齐的买家端可开票净额核算：
+ * 生效税票策略 freightInvoicable=false 时扣除未退运费。
+ */
+export function computeBuyerOrderInvoiceableCents(
+  order: Pick<
+    BuyerOrder,
+    "totalCents" | "freightCents" | "refundBudget" | "taxPolicySnapshot"
+  >,
+  shopTaxPolicy?: MerchantTaxPolicyDTO | null,
+): {
+  invoiceableCents: number;
+  freightExcluded: boolean;
+  unrefundedFreightCents: number;
+} {
+  const refundedCents = orderRefundedCents(order);
+  const totalNet = Math.max(0, order.totalCents - refundedCents);
+  const effectiveFreightInvoicable =
+    order.taxPolicySnapshot?.freightInvoicable ??
+    shopTaxPolicy?.freightInvoicable ??
+    true;
+  if (effectiveFreightInvoicable !== false) {
+    return {
+      invoiceableCents: totalNet,
+      freightExcluded: false,
+      unrefundedFreightCents: 0,
+    };
+  }
+  const freightCents = Math.max(0, Number(order.freightCents ?? 0));
+  const freightPaid = Math.max(
+    0,
+    Number(order.refundBudget?.freightPaid ?? 0),
+  );
+  const unrefundedFreightCents = Math.max(0, freightCents - freightPaid);
+  return {
+    invoiceableCents: Math.max(0, totalNet - unrefundedFreightCents),
+    freightExcluded: true,
+    unrefundedFreightCents,
+  };
+}
+
+export function formatTaxPolicyDisclosure(
+  taxPolicy?: MerchantTaxPolicyDTO | null,
+  sellerType?: string | null,
+): {
+  supportsOnlineInvoicing: boolean;
+  badgeText: string;
+  summaryText: string;
+  taxBasisText: string;
+  typesText: string;
+  freightText: string;
+  leadDaysText: string;
+} | null {
+  const effective: MerchantTaxPolicyDTO | null =
+    taxPolicy ??
+    (sellerType === "SELF_OPERATED"
+      ? {
+          supportedInvoiceTypes: ["NORMAL", "SPECIAL"],
+          priceTaxInclusive: true,
+          freightInvoicable: true,
+          issueLeadDays: 7,
+        }
+      : null);
+  if (!effective) return null;
+
+  const taxBasisText = effective.priceTaxInclusive ? "报价含税" : "报价不含税";
+  const rawTypes = effective.supportedInvoiceTypes ?? [];
+  const typeLabels: string[] = [];
+  if (rawTypes.includes("NORMAL")) typeLabels.push("增值税普票");
+  if (rawTypes.includes("SPECIAL")) typeLabels.push("增值税专票");
+
+  if (typeLabels.length === 0) {
+    return {
+      supportsOnlineInvoicing: false,
+      badgeText: "暂不支持线上电子开票",
+      summaryText: `${taxBasisText} · 暂不支持线上电子开票`,
+      taxBasisText,
+      typesText: "暂不支持线上电子开票",
+      freightText: "",
+      leadDaysText: "",
+    };
+  }
+
+  const typesText = typeLabels.join("/");
+  const freightText = effective.freightInvoicable
+    ? "运费可一并开票"
+    : "运费不计入开票";
+  const leadDaysText = `承诺 ${effective.issueLeadDays} 个工作日内开具`;
+  return {
+    supportsOnlineInvoicing: true,
+    badgeText: `支持${typesText}`,
+    summaryText: `${taxBasisText} · 支持${typesText} · ${freightText} · ${leadDaysText}`,
+    taxBasisText,
+    typesText,
+    freightText,
+    leadDaysText,
+  };
 }
 
 export function extractSnapshotFirstImage(snapshotJson: string | undefined | null): string {

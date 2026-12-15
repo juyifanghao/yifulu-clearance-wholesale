@@ -12,6 +12,7 @@ import { useSubmitInvoiceActionMutation } from "../../../queries/financeQueries"
 import type { ApiClientError } from "../../../services/apiBoundary";
 import { formatClientError } from "../../../services/httpClient";
 import type { PlatformInvoiceItem, ToastMessage } from "../../../types";
+import { isSelfOperatedPlatformInvoice } from "../financePageModel";
 import { InvoiceSummaryCards } from "./InvoiceSummaryCards";
 
 export const INVOICE_NO_MAX_LENGTH = 80;
@@ -97,7 +98,9 @@ export function InvoiceActionDrawer({
 
   const submitInvoiceAction = (event: FormEvent) => {
     event.preventDefault();
-    if (modal.mode === "detail") return;
+    if (modal.mode === "detail" || !isSelfOperatedPlatformInvoice(modal.item)) {
+      return;
+    }
     const { mode, item } = modal;
     const trimmedNo = invoiceNoInput.trim();
     const trimmedReason = invoiceReasonInput.trim();
@@ -171,7 +174,10 @@ export function InvoiceActionDrawer({
     });
   };
 
-  const { item, mode } = modal;
+  const { item } = modal;
+  const mode: InvoiceActionMode = isSelfOperatedPlatformInvoice(item)
+    ? modal.mode
+    : "detail";
   const amountCheckRequired = requiresAmountCheck(item);
   const dirty =
     mode !== "detail" &&

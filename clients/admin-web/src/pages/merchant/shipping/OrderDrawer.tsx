@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "antd";
+import { OrderProcurementDocumentModal } from "../../../components/OrderProcurementDocumentModal";
 import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import {
   fetchMerchantShipmentTracking,
@@ -101,6 +102,7 @@ export function OrderDrawer({
     () => initialShipForm,
   );
   const [copiedAddr, setCopiedAddr] = useState(false);
+  const [docOrderId, setDocOrderId] = useState<string | null>(null);
   const [freightCardState, setFreightCardState] = useState({
     busy: false,
     dirty: false,
@@ -528,6 +530,7 @@ export function OrderDrawer({
           busy={anyBusy}
           submitBusy={shipForm.busy || shipMutation.isPending}
           onModeChange={handleModeChange}
+          onOpenDocument={() => setDocOrderId(order.id)}
           onConfirmShipment={() => void confirmShipment()}
           onClose={controls.requestClose}
         />
@@ -642,6 +645,13 @@ export function OrderDrawer({
           />
         )}
       </div>
+
+      <OrderProcurementDocumentModal
+        orderId={docOrderId}
+        surface="merchant"
+        onClose={() => setDocOrderId(null)}
+        onNotify={onNotify}
+      />
     </ConsoleDrawer>
   );
 }

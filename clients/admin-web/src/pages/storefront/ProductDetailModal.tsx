@@ -20,7 +20,10 @@ import {
   type ProductInquiryDrawerMode,
 } from "./product-detail/ProductInquiryDrawer";
 import { defaultInitialQty } from "./product-detail/productDetailMatrix";
-import { useShopLogoRef } from "./product-detail/useShopLogoRef";
+import {
+  useShopLogoRef,
+  useShopTaxPolicy,
+} from "./product-detail/useShopLogoRef";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import {
   catalogImageIds,
@@ -278,6 +281,7 @@ export function ProductDetailModal({
   }, [activeId, retrySeq]);
 
   const shopLogoRef = useShopLogoRef(detail.merchantId);
+  const shopTaxPolicy = useShopTaxPolicy(detail.merchantId);
   const images = useMemo(() => catalogImageIds(detail), [detail]);
   const isClearance = detail.scene === "CLEARANCE";
   const isTakeAll = isClearance && detail.saleMode === "TAKE_ALL";
@@ -452,6 +456,7 @@ export function ProductDetailModal({
             <ProductDetailShopPanel
               detail={detail}
               shopLogoRef={shopLogoRef}
+              taxPolicy={shopTaxPolicy}
               isClearance={isClearance}
               pickupStores={pickupStores}
               onOpenShop={onOpenShop}

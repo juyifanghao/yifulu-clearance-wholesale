@@ -1143,6 +1143,7 @@ export interface FinanceOrderResponseDTO {
   sellerType: string;
   shipped: Record<string, number>;
   state: string;
+  taxPolicySnapshot: MerchantTaxPolicyDTO;
   totalCents: number;
   version: number;
 }
@@ -2260,6 +2261,7 @@ export interface TradeOrderResponseDTO {
   sellerType: string;
   shipped: Record<string, number>;
   state: string;
+  taxPolicySnapshot: MerchantTaxPolicyDTO;
   totalCents: number;
   version: number;
 }

@@ -8,8 +8,10 @@ import {
   SF_SELECT,
   StorefrontDialog,
 } from "./StorefrontPrimitives";
+import type { MerchantTaxPolicyDTO } from "../../generated/contracts";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import {
+  computeBuyerOrderInvoiceableCents,
   formatYuan,
   orderRefundedCents,
   shortDocNo,
@@ -73,9 +75,26 @@ function draftFromExistingInvoice(inv: InvoiceRequestItem): InvoiceProfileDraft 
   };
 }
 
+function resolveEffectiveSupportedTypes(
+  order: BuyerOrder | null,
+  shopTaxPolicy?: MerchantTaxPolicyDTO | null,
+): Array<"NORMAL" | "SPECIAL"> {
+  if (!order) return ["NORMAL", "SPECIAL"];
+  const policy = order.taxPolicySnapshot ?? shopTaxPolicy ?? null;
+  if (policy) {
+    const raw = policy.supportedInvoiceTypes ?? [];
+    const result: Array<"NORMAL" | "SPECIAL"> = [];
+    if (raw.includes("NORMAL")) result.push("NORMAL");
+    if (raw.includes("SPECIAL")) result.push("SPECIAL");
+    return result;
+  }
+  return ["NORMAL", "SPECIAL"];
+}
+
 export function InvoiceRequestModal({
   order,
   existingInvoice = null,
+  shopTaxPolicy = null,
   profiles,
   onClose,
   onSubmitted,
@@ -83,6 +102,7 @@ export function InvoiceRequestModal({
 }: {
   order: BuyerOrder | null;
   existingInvoice?: InvoiceRequestItem | null;
+  shopTaxPolicy?: MerchantTaxPolicyDTO | null;
   profiles: InvoiceProfileItem[];
   onClose: () => void;
   onSubmitted: () => Promise<void>;
@@ -109,6 +129,29 @@ export function InvoiceRequestModal({
     ];
   }, [profiles, localCreatedProfiles]);
 
+  const supportedInvoiceTypes = useMemo(
+    () => resolveEffectiveSupportedTypes(order, shopTaxPolicy),
+    [order, shopTaxPolicy],
+  );
+  const supportsNormal = supportedInvoiceTypes.includes("NORMAL");
+  const supportsSpecial = supportedInvoiceTypes.includes("SPECIAL");
+  const defaultInvoiceType: "NORMAL" | "SPECIAL" = supportsNormal
+    ? "NORMAL"
+    : supportsSpecial
+      ? "SPECIAL"
+      : "NORMAL";
+  const supportedProfiles = useMemo(
+    () =>
+      availableProfiles.filter((p) =>
+        supportedInvoiceTypes.includes(
+          p.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL",
+        ),
+      ),
+    [availableProfiles, supportedInvoiceTypes],
+  );
+  const unsupportedProfilesCount =
+    availableProfiles.length - supportedProfiles.length;
+
   const patchDraft = <K extends keyof InvoiceProfileDraft>(
     field: K,
     value: InvoiceProfileDraft[K],
@@ -127,36 +170,76 @@ export function InvoiceRequestModal({
       setDraft(INITIAL_INVOICE_DRAFT);
       return;
     }
-    const nextKey = `${order.id}:${existingInvoice?.id ?? ""}`;
+    const typesKey = supportedInvoiceTypes.join(",");
+    const nextKey = `${order.id}:${existingInvoice?.id ?? ""}:${typesKey}`;
     if (lastInitializedKeyRef.current === nextKey) return;
     lastInitializedKeyRef.current = nextKey;
     setModalError("");
     setLocalCreatedProfiles([]);
+
+    const defaultDraft: InvoiceProfileDraft =
+      defaultInvoiceType === "SPECIAL"
+        ? applyInvoiceDraftPatch(INITIAL_INVOICE_DRAFT, "invoiceType", "SPECIAL")
+        : INITIAL_INVOICE_DRAFT;
+    const isProfileSupported = (p: InvoiceProfileItem) =>
+      supportedInvoiceTypes.includes(
+        p.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL",
+      );
+
     const matchedProfile = existingInvoice
       ? profiles.find(
           (p) =>
             p.title === existingInvoice.title &&
-            p.invoiceType === existingInvoice.invoiceType,
+            p.invoiceType === existingInvoice.invoiceType &&
+            isProfileSupported(p),
         )
       : undefined;
     if (matchedProfile) {
       setSelectedProfileId(matchedProfile.id);
-      setDraft(INITIAL_INVOICE_DRAFT);
+      setDraft(defaultDraft);
     } else if (existingInvoice) {
+      const existingDraft = draftFromExistingInvoice(existingInvoice);
+      const clampedDraft = supportedInvoiceTypes.includes(
+        existingDraft.invoiceType,
+      )
+        ? existingDraft
+        : applyInvoiceDraftPatch(
+            existingDraft,
+            "invoiceType",
+            defaultInvoiceType,
+          );
       setSelectedProfileId("NEW");
-      setDraft(draftFromExistingInvoice(existingInvoice));
+      setDraft(clampedDraft);
     } else {
-      setSelectedProfileId(profiles.length > 0 ? profiles[0].id : "NEW");
-      setDraft(INITIAL_INVOICE_DRAFT);
+      const firstSupported = profiles.find(isProfileSupported);
+      setSelectedProfileId(firstSupported ? firstSupported.id : "NEW");
+      setDraft(defaultDraft);
     }
-  }, [order, existingInvoice, profiles]);
+  }, [
+    order,
+    existingInvoice,
+    profiles,
+    supportedInvoiceTypes,
+    defaultInvoiceType,
+  ]);
 
   if (!order) return null;
 
   const refundedCents = orderRefundedCents(order);
-  const invoiceableCents = Math.max(0, order.totalCents - refundedCents);
+  const {
+    invoiceableCents,
+    freightExcluded,
+    unrefundedFreightCents,
+  } = computeBuyerOrderInvoiceableCents(order, shopTaxPolicy);
   const isRedFlushedResubmit = existingInvoice?.state === "RED_FLUSHED";
   const isRejectedResubmit = existingInvoice?.state === "REJECTED";
+  const supportedTypesSummary =
+    supportedInvoiceTypes.length > 0
+      ? supportedInvoiceTypes
+          .map((t) => (t === "SPECIAL" ? "增值税专票" : "增值税普票"))
+          .join(" / ")
+      : "";
+  const noSupportedInvoiceTypes = supportedInvoiceTypes.length === 0;
 
   const handleDialogClose = () => {
     if (submitting || submittingRef.current) return;
@@ -228,7 +311,9 @@ export function InvoiceRequestModal({
         className="space-y-3.5 overflow-y-auto p-5"
         onSubmit={(e) => void handleSubmit(e)}
       >
-        {isRedFlushedResubmit || refundedCents > 0 ? (
+        {isRedFlushedResubmit ||
+        refundedCents > 0 ||
+        (freightExcluded && unrefundedFreightCents > 0) ? (
           <div className="space-y-1.5 rounded-xl border border-brand-storefront-border bg-brand-storefront-soft/60 p-3.5 text-dense">
             <div className="flex items-center justify-between text-ink-secondary">
               <span>原订单金额</span>
@@ -240,8 +325,18 @@ export function InvoiceRequestModal({
                 <b className="tabular-nums">- ¥{formatYuan(refundedCents)}</b>
               </div>
             )}
+            {freightExcluded && unrefundedFreightCents > 0 && (
+              <div className="flex items-center justify-between text-ink-secondary">
+                <span>不计入开票运费</span>
+                <b className="tabular-nums">
+                  - ¥{formatYuan(unrefundedFreightCents)}
+                </b>
+              </div>
+            )}
             <div className="flex items-center justify-between border-t border-brand-storefront-border pt-1.5 font-bold text-ink-storefront">
-              <span>可开票金额</span>
+              <span>
+                可开票金额{freightExcluded ? "（不含运费）" : ""}
+              </span>
               <strong className="text-brand-storefront tabular-nums">
                 ¥{formatYuan(invoiceableCents)}
               </strong>
@@ -258,11 +353,27 @@ export function InvoiceRequestModal({
           </div>
         ) : (
           <p className="text-console text-ink-secondary">
-            可开票金额：
+            可开票金额{freightExcluded ? "（不含运费）" : ""}：
             <b className="font-bold text-brand-storefront tabular-nums">
               ¥{formatYuan(invoiceableCents)}
             </b>
           </p>
+        )}
+
+        {supportedTypesSummary ? (
+          <p className="rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-caption text-ink-secondary">
+            卖家当前支持票种：
+            <b className="font-semibold text-ink-storefront">
+              {supportedTypesSummary}
+            </b>
+            {unsupportedProfilesCount > 0
+              ? `（已自动禁用 ${unsupportedProfilesCount} 个不支持票种的历史抬头）`
+              : ""}
+          </p>
+        ) : (
+          <div className={SF_ALERT_ERROR}>
+            该订单下单时卖家暂不支持线上电子开票，无法提交开票申请
+          </div>
         )}
 
         {availableProfiles.length > 0 && (
@@ -272,18 +383,24 @@ export function InvoiceRequestModal({
             </span>
             <select
               value={selectedProfileId}
-              disabled={submitting}
+              disabled={submitting || noSupportedInvoiceTypes}
               onChange={(e) => {
                 setModalError("");
                 setSelectedProfileId(e.target.value);
               }}
               className={SF_SELECT}
             >
-              {availableProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}（{p.invoiceType === "SPECIAL" ? "专票" : "普票"}）
-                </option>
-              ))}
+              {availableProfiles.map((p) => {
+                const typeCode =
+                  p.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL";
+                const allowed = supportedInvoiceTypes.includes(typeCode);
+                return (
+                  <option key={p.id} value={p.id} disabled={!allowed}>
+                    {p.title}（{typeCode === "SPECIAL" ? "专票" : "普票"}
+                    {allowed ? "" : " · 卖家暂不支持"}）
+                  </option>
+                );
+              })}
               <option value="NEW">+ 新建并使用新抬头</option>
             </select>
           </label>
@@ -298,6 +415,7 @@ export function InvoiceRequestModal({
                 </span>
                 <select
                   value={draft.invoiceType}
+                  disabled={submitting || noSupportedInvoiceTypes}
                   onChange={(e) =>
                     patchDraft(
                       "invoiceType",
@@ -306,8 +424,12 @@ export function InvoiceRequestModal({
                   }
                   className={SF_SELECT}
                 >
-                  <option value="NORMAL">普通电子发票</option>
-                  <option value="SPECIAL">增值税专用发票</option>
+                  <option value="NORMAL" disabled={!supportsNormal}>
+                    普通电子发票{supportsNormal ? "" : "（卖家暂不支持）"}
+                  </option>
+                  <option value="SPECIAL" disabled={!supportsSpecial}>
+                    增值税专用发票{supportsSpecial ? "" : "（卖家暂不支持）"}
+                  </option>
                 </select>
               </label>
               {draft.invoiceType === "NORMAL" && (
@@ -456,7 +578,9 @@ export function InvoiceRequestModal({
           <button
             type="submit"
             className={SF_BTN_PRIMARY}
-            disabled={submitting || invoiceableCents <= 0}
+            disabled={
+              submitting || invoiceableCents <= 0 || noSupportedInvoiceTypes
+            }
           >
             {submitting
               ? "提交中…"

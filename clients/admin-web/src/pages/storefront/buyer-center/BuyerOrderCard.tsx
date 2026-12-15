@@ -26,8 +26,10 @@ import {
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
+  computeBuyerOrderInvoiceableCents,
   formatDateTime,
   formatYuan,
+  invoiceIssuerModeLabelOf,
   invoiceStateLabelOf,
   orderHeldRefundCents,
   orderRefundedCents,
@@ -114,11 +116,17 @@ export function BuyerOrderCard({
   const shopName = shop?.shopName || "认证源头商家";
   const isSelfOperated =
     (order.sellerType || shop?.sellerType) === "SELF_OPERATED";
-  const supportedInvoiceTypes = shop?.taxPolicy?.supportedInvoiceTypes ?? [];
+  const effectiveTaxPolicy = order.taxPolicySnapshot ?? shop?.taxPolicy ?? null;
+  const supportedInvoiceTypes = effectiveTaxPolicy?.supportedInvoiceTypes ?? [];
   const supportsOnlineInvoice =
     isSelfOperated || supportedInvoiceTypes.length > 0;
   const isPickup = order.delivery?.method === "PICKUP";
-  const invStatus = existingInv ? invoiceStateLabelOf(existingInv.state) : null;
+  const invStatus = existingInv
+    ? invoiceStateLabelOf(existingInv.state, existingInv.issuerMode)
+    : null;
+  const invIssuerBadge = existingInv
+    ? invoiceIssuerModeLabelOf(existingInv.issuerMode)
+    : null;
   const refundedCents = orderRefundedCents(order);
   const heldRefundCents = orderHeldRefundCents(order);
   const refundBudget = order.refundBudget as
@@ -146,18 +154,21 @@ export function BuyerOrderCard({
     order.state === "ACTIVE" &&
     order.paymentState === "PAID" &&
     fulfillment.shippedQty > 0;
-  const netPaidCents = Math.max(0, order.totalCents - refundedCents);
+  const { invoiceableCents } = computeBuyerOrderInvoiceableCents(
+    order,
+    shop?.taxPolicy,
+  );
   const canResubmitRedFlushed =
     existingInv?.state === "RED_FLUSHED" &&
     !existingInv.redAmountVerificationRequired &&
-    netPaidCents > 0 &&
+    invoiceableCents > 0 &&
     heldRefundCents === 0;
   const redFlushedBadgeLabel = existingInv?.redAmountVerificationRequired
     ? "红冲金额待核"
     : existingInv?.state === "RED_FLUSHED"
       ? canResubmitRedFlushed
         ? "已红冲 · 可重开"
-        : netPaidCents > 0 && heldRefundCents > 0
+        : invoiceableCents > 0 && heldRefundCents > 0
           ? "已红冲 · 售后完结后可重开"
           : "已红冲"
       : null;
@@ -393,7 +404,9 @@ export function BuyerOrderCard({
           <small className="text-caption text-ink-muted">
             {order.freightSettlement === "COLLECT_ON_DELIVERY" ||
             order.freightMode === "FREIGHT_COLLECT"
-              ? "专线运费到付（线下付给物流商）"
+              ? order.freightCents > 0
+                ? `含线上运费 ¥${formatYuan(order.freightCents)} + 部分商品专线到付（线下付给物流商）`
+                : "专线运费到付（线下付给物流商）"
               : order.state === "AWAITING_FREIGHT_QUOTE"
                 ? "运费待商家核定"
                 : order.state === "AWAITING_FREIGHT_CONFIRM"
@@ -515,17 +528,26 @@ export function BuyerOrderCard({
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           {existingInv && invStatus && (
-            <span
-              className={storefrontToneBadgeClass(
-                canResubmitRedFlushed ? "orange" : invStatus.tone,
+            <>
+              {invIssuerBadge && (
+                <span
+                  className={storefrontToneBadgeClass(invIssuerBadge.tone)}
+                >
+                  {invIssuerBadge.label}
+                </span>
               )}
-            >
-              <FileText size={12} />
-              {redFlushedBadgeLabel ?? invStatus.label}
-              {existingInv.invoiceNo
-                ? ` · ${existingInv.state === "RED_FLUSHED" ? "原票号" : "发票号"} ${existingInv.invoiceNo}`
-                : ""}
-            </span>
+              <span
+                className={storefrontToneBadgeClass(
+                  canResubmitRedFlushed ? "orange" : invStatus.tone,
+                )}
+              >
+                <FileText size={12} />
+                {redFlushedBadgeLabel ?? invStatus.label}
+                {existingInv.invoiceNo
+                  ? ` · ${existingInv.state === "RED_FLUSHED" ? "原票号" : "发票号"} ${existingInv.invoiceNo}`
+                  : ""}
+              </span>
+            </>
           )}
         </div>
 
@@ -665,7 +687,8 @@ export function BuyerOrderCard({
                     >
                       重新开票
                     </button>
-                  ) : !existingInv || existingInv.state === "REJECTED" ? (
+                  ) : (!existingInv || existingInv.state === "REJECTED") &&
+                    invoiceableCents > 0 ? (
                     <button
                       type="button"
                       className={SF_BTN_OUTLINE_SM}

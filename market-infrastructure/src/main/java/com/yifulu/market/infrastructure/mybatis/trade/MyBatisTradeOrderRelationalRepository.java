@@ -1,6 +1,8 @@
 package com.yifulu.market.infrastructure.mybatis.trade;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.adapter.repository.KeysetCursor;
 import com.yifulu.market.domain.trade.adapter.repository.KeysetPage;
 import com.yifulu.market.domain.trade.adapter.repository.PaidOrderWindowSummary;
@@ -348,6 +350,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         Delivery delivery = order.delivery();
         FieldCryptoSupport.EncryptedField encryptedPhone = cryptoSupport.encryptWithBlindIndex(
                 TABLE_NAME, order.id(), "phone_enc", BlindIndexScope.PHONE, delivery.phone());
+        MerchantTaxPolicy taxPolicy = order.taxPolicySnapshot();
         return new TradeOrderRow(
                 order.id(),
                 order.version(),
@@ -381,7 +384,11 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 TradeMyBatisSupport.nonNull(order.freightNote()),
                 TradeMyBatisSupport.nonNull(order.purchasePurpose()),
                 TradeMyBatisSupport.nonNull(order.disclosureAckDigest()),
-                TradeMyBatisSupport.toUtcDateTime(order.disclosureAckAt()));
+                TradeMyBatisSupport.toUtcDateTime(order.disclosureAckAt()),
+                taxPolicy == null ? null : taxPolicy.toCsv(),
+                taxPolicy == null ? null : taxPolicy.priceTaxInclusive(),
+                taxPolicy == null ? null : taxPolicy.freightInvoicable(),
+                taxPolicy == null ? null : taxPolicy.issueLeadDays());
     }
 
     private static List<TradeOrderLineRow> toLineRows(TradeOrder order) {
@@ -438,6 +445,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             putIfPositive(received, row.lineId(), row.receivedQty());
         }
         RefundBudget refundBudget = assembleRefundBudget(header, lineRows);
+        MerchantTaxPolicy taxPolicySnapshot = rehydrateTaxPolicySnapshot(header);
         return new TradeOrder(
                 header.id(),
                 header.version(),
@@ -463,7 +471,26 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 header.freightNote(),
                 header.purchasePurpose(),
                 header.disclosureAckDigest(),
-                TradeMyBatisSupport.toInstant(header.disclosureAckAt()));
+                TradeMyBatisSupport.toInstant(header.disclosureAckAt()),
+                taxPolicySnapshot);
+    }
+
+    private static MerchantTaxPolicy rehydrateTaxPolicySnapshot(TradeOrderRow header) {
+        if (header.taxSupportedInvoiceTypes() == null
+                || header.taxPriceInclusive() == null
+                || header.taxFreightInvoicable() == null
+                || header.taxIssueLeadDays() == null) {
+            return null;
+        }
+        SellerType resolvedSellerType = header.sellerType() == null || header.sellerType().isBlank()
+                ? SellerType.MERCHANT
+                : SellerType.parse(header.sellerType());
+        return MerchantTaxPolicy.fromColumns(
+                resolvedSellerType,
+                header.taxSupportedInvoiceTypes(),
+                header.taxPriceInclusive(),
+                header.taxFreightInvoicable(),
+                header.taxIssueLeadDays());
     }
 
     private static RefundBudget assembleRefundBudget(TradeOrderRow header, List<TradeOrderLineRow> lineRows) {

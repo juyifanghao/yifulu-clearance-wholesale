@@ -274,30 +274,41 @@ class MerchantReadinessInvoiceRoutingAndDocTest {
                     f.key(),
                     new MerchantTaxPolicySaveRequestDTO(otherMerchant.id(), Set.of("NORMAL"), true, true, 7));
 
-            // 1. 默认非自营入驻商家未开通线上开票 -> 买家申请开票仍抛 INVOICE_SELF_OPERATED_ONLY（100% 兼容）
-            var order = f.order(f.offer(1, 1, 10).id(), 3);
-            f.paid(order);
-            var normalReq = new InvoiceRequestCreateRequestDTO(
-                    order.id(), null, "NORMAL", "ENTERPRISE", "杭州采买科技有限公司",
+            // 1. 默认非自营入驻商家未开通线上开票 -> 买家下单并申请开票仍抛 INVOICE_SELF_OPERATED_ONLY（100% 兼容）
+            var offer = f.offer(1, 1, 30);
+            var orderBeforeEnable = f.order(offer.id(), 2);
+            f.paid(orderBeforeEnable);
+            var normalReqBeforeEnable = new InvoiceRequestCreateRequestDTO(
+                    orderBeforeEnable.id(), null, "NORMAL", "ENTERPRISE", "杭州采买科技有限公司",
                     "91330100MA27123456", "buyer@example.com", "", "", "", "");
-            var specialReq = new InvoiceRequestCreateRequestDTO(
-                    order.id(), null, "SPECIAL", "ENTERPRISE", "杭州采买科技有限公司",
-                    "91330100MA27123456", "buyer@example.com", "招商银行杭州分行",
-                    "571900123456789", "杭州市滨江区江南大道1号", "0571-88886666");
-            reject("INVOICE_SELF_OPERATED_ONLY", () -> f.invoices.request(BUYER, f.key(), normalReq));
+            reject("INVOICE_SELF_OPERATED_ONLY", () -> f.invoices.request(BUYER, f.key(), normalReqBeforeEnable));
 
-            // 2. 商家仅开通普票 NORMAL -> 申请专票 SPECIAL 抛 INVOICE_TYPE_NOT_SUPPORTED_BY_SELLER
+            // 2. 商家仅开通普票 NORMAL -> 此前历史订单保持下单快照不可开票；新下单申请专票 SPECIAL 抛 INVOICE_TYPE_NOT_SUPPORTED_BY_SELLER
             f.merchantCases.saveTaxPolicy(
                     SELLER,
                     f.key(),
                     new MerchantTaxPolicySaveRequestDTO(f.merchant.id(), Set.of("NORMAL"), true, true, 5));
-            reject("INVOICE_TYPE_NOT_SUPPORTED_BY_SELLER", () -> f.invoices.request(BUYER, f.key(), specialReq));
+            reject("INVOICE_SELF_OPERATED_ONLY", () -> f.invoices.request(BUYER, f.key(), normalReqBeforeEnable));
+            var orderNormalOnly = f.order(offer.id(), 2);
+            f.paid(orderNormalOnly);
+            var specialReqNormalOnly = new InvoiceRequestCreateRequestDTO(
+                    orderNormalOnly.id(), null, "SPECIAL", "ENTERPRISE", "杭州采买科技有限公司",
+                    "91330100MA27123456", "buyer@example.com", "招商银行杭州分行",
+                    "571900123456789", "杭州市滨江区江南大道1号", "0571-88886666");
+            reject("INVOICE_TYPE_NOT_SUPPORTED_BY_SELLER",
+                    () -> f.invoices.request(BUYER, f.key(), specialReqNormalOnly));
 
-            // 3. 商家升级支持 NORMAL + SPECIAL -> 买家成功申请专票，路由到 MERCHANT_DIRECT
+            // 3. 商家升级支持 NORMAL + SPECIAL -> 新下单成功申请专票，路由到 MERCHANT_DIRECT
             f.merchantCases.saveTaxPolicy(
                     SELLER,
                     f.key(),
                     new MerchantTaxPolicySaveRequestDTO(f.merchant.id(), Set.of("NORMAL", "SPECIAL"), true, true, 5));
+            var order = f.order(offer.id(), 3);
+            f.paid(order);
+            var specialReq = new InvoiceRequestCreateRequestDTO(
+                    order.id(), null, "SPECIAL", "ENTERPRISE", "杭州采买科技有限公司",
+                    "91330100MA27123456", "buyer@example.com", "招商银行杭州分行",
+                    "571900123456789", "杭州市滨江区江南大道1号", "0571-88886666");
             InvoiceRequest requested = f.invoices.request(BUYER, f.key(), specialReq);
             assertEquals(InvoiceIssuerMode.MERCHANT_DIRECT.name(), requested.issuerMode());
             assertTrue(requested.isMerchantDirect());
@@ -404,7 +415,10 @@ class MerchantReadinessInvoiceRoutingAndDocTest {
             @SuppressWarnings("unchecked")
             var lines = (List<Map<String, Object>>) doc.get("lines");
             assertEquals(1, lines.size());
-            assertFalse(((String) lines.get(0).get("specAndDisclosureSummary")).isBlank());
+            String lineSummary = (String) lines.get(0).get("specAndDisclosureSummary");
+            assertFalse(lineSummary.isBlank());
+            assertTrue(lineSummary.contains("成色:二手设备"));
+            assertFalse(lineSummary.contains("USED_EQUIPMENT"));
 
             var sellerDocResp = api.get("/api/orders/" + order.id() + "/document", sellerToken);
             assertEquals(200, sellerDocResp.status(), sellerDocResp::bodyText);

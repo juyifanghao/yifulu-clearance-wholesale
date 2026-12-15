@@ -8,6 +8,7 @@ import { formatMoneyFromCents } from "../../../domain/money";
 import { fetchFinanceResource } from "../../../queries/financeQueries";
 import type { PlatformInvoiceItem } from "../../../types";
 import { copyTextToClipboard } from "../../../utils/clipboard";
+import { isSelfOperatedPlatformInvoice } from "../financePageModel";
 
 function CopyTextButton({
   value,
@@ -81,6 +82,8 @@ export function InvoiceSummaryCards({
   );
   const modalDocSummary = hasArchiveInfo ? describeInvoiceSummary(item) : null;
 
+  const selfOperated = isSelfOperatedPlatformInvoice(item);
+
   return (
     <div className="space-y-4">
       <Descriptions
@@ -89,8 +92,22 @@ export function InvoiceSummaryCards({
         column={2}
         items={[
           {
+            key: "issuerMode",
+            label: "开票义务主体",
+            span: 2,
+            children: selfOperated ? (
+              <Tag color="green" variant="filled" className="m-0">
+                平台自营开票
+              </Tag>
+            ) : (
+              <Tag color="default" variant="filled" className="m-0">
+                商家直开（仅审计查看）
+              </Tag>
+            ),
+          },
+          {
             key: "order",
-            label: "关联自营订单",
+            label: selfOperated ? "关联自营订单" : "关联商家订单",
             children: <CopyId id={item.orderId} />,
           },
           {

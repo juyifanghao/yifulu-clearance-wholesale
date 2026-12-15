@@ -228,6 +228,7 @@ export function OrderDrawerFooter({
   busy,
   submitBusy,
   onModeChange,
+  onOpenDocument,
   onConfirmShipment,
   onClose,
 }: {
@@ -239,6 +240,7 @@ export function OrderDrawerFooter({
   busy: boolean;
   submitBusy?: boolean;
   onModeChange: (mode: DrawerMode) => void;
+  onOpenDocument?: () => void;
   onConfirmShipment: () => void;
   onClose: () => void;
 }) {
@@ -251,6 +253,11 @@ export function OrderDrawerFooter({
           <Button disabled={busy} onClick={onClose}>
             关闭
           </Button>
+          {onOpenDocument && (
+            <Button disabled={busy} onClick={onOpenDocument}>
+              采购确认单
+            </Button>
+          )}
           {isOrderAwaitingShipment(order) &&
             (order.delivery === "自提" ? (
               <>

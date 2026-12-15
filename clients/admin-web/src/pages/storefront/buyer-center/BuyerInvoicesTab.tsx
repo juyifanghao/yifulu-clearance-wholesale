@@ -16,16 +16,18 @@ import {
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
+  computeBuyerOrderInvoiceableCents,
   formatYuan,
+  invoiceIssuerModeLabelOf,
   invoiceStateLabelOf,
   orderHeldRefundCents,
-  orderRefundedCents,
   shortDocNo,
 } from "../storefrontFormat";
 import type {
   BuyerOrder,
   InvoiceProfileItem,
   InvoiceRequestItem,
+  ShopDetail,
 } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { BuyerInvoiceProfileForm } from "./BuyerInvoiceProfileForm";
@@ -39,6 +41,7 @@ export function BuyerInvoicesTab({
   profiles,
   invoices,
   ordersById,
+  shopsById,
   invoicesError,
   profilesError,
   onOpenInvoiceModal,
@@ -49,6 +52,7 @@ export function BuyerInvoicesTab({
   profiles: InvoiceProfileItem[];
   invoices: InvoiceRequestItem[];
   ordersById: Map<string, BuyerOrder>;
+  shopsById?: Record<string, ShopDetail>;
   invoicesError: QueryErrorInfo | null;
   profilesError: QueryErrorInfo | null;
   onOpenInvoiceModal: (target: InvoiceModalTarget) => void;
@@ -258,17 +262,26 @@ export function BuyerInvoicesTab({
           </h3>
           <div className="space-y-3">
             {invoices.map((inv) => {
-              const st = invoiceStateLabelOf(inv.state);
+              const st = invoiceStateLabelOf(inv.state, inv.issuerMode);
+              const issuerBadge = invoiceIssuerModeLabelOf(inv.issuerMode);
               const linkedOrder = ordersById.get(inv.orderId) ?? null;
-              const linkedRefunded = linkedOrder
-                ? orderRefundedCents(linkedOrder)
-                : 0;
+              const linkedShopTaxPolicy = linkedOrder
+                ? shopsById?.[linkedOrder.merchantId]?.taxPolicy
+                : undefined;
               const linkedHeld = linkedOrder
                 ? orderHeldRefundCents(linkedOrder)
                 : 0;
-              const linkedNetPaid = linkedOrder
-                ? Math.max(0, linkedOrder.totalCents - linkedRefunded)
-                : 0;
+              const linkedInvoiceable = linkedOrder
+                ? computeBuyerOrderInvoiceableCents(
+                    linkedOrder,
+                    linkedShopTaxPolicy,
+                  )
+                : {
+                    invoiceableCents: 0,
+                    freightExcluded: false,
+                    unrefundedFreightCents: 0,
+                  };
+              const linkedNetPaid = linkedInvoiceable.invoiceableCents;
               const canResubmitRedFlushed =
                 inv.state === "RED_FLUSHED" &&
                 !inv.redAmountVerificationRequired &&
@@ -279,7 +292,7 @@ export function BuyerInvoicesTab({
                 ? "红冲金额待核"
                 : inv.state === "RED_FLUSHED"
                   ? canResubmitRedFlushed
-                    ? `已红冲 · 可开 ¥${formatYuan(linkedNetPaid)}`
+                    ? `已红冲 · 可开 ¥${formatYuan(linkedNetPaid)}${linkedInvoiceable.freightExcluded ? "（不含运费）" : ""}`
                     : linkedOrder && linkedNetPaid > 0 && linkedHeld > 0
                       ? "已红冲 · 售后完结后可重开"
                       : "已红冲"
@@ -306,6 +319,11 @@ export function BuyerInvoicesTab({
                             ¥{formatYuan(inv.amountCents)}
                           </span>
                         </b>
+                        <span
+                          className={storefrontToneBadgeClass(issuerBadge.tone)}
+                        >
+                          {issuerBadge.label}
+                        </span>
                         <span
                           className={storefrontToneBadgeClass(
                             canResubmitRedFlushed ? "orange" : st.tone,

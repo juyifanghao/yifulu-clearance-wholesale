@@ -422,7 +422,8 @@ public class CheckoutCases {
                             freightSummary.freightNote(),
                             purchasePurpose.name(),
                             ackDigest,
-                            ackAt);
+                            ackAt,
+                            scope.merchant().taxPolicy());
                     tx.save(new StockReservation(
                             orderId,
                             0,

@@ -37,6 +37,7 @@ import {
   buildOrderStateById,
   computeFinanceTotals,
   filterFinanceViews,
+  isSelfOperatedPlatformInvoice,
   type FinanceTab,
 } from "./finance/financePageModel";
 import { InvoicesSection } from "./finance/InvoicesSection";
@@ -145,6 +146,14 @@ export function PlatformFinancePage({
   const invoices = useMemo(
     () => flattenInfinitePages(invoicesQuery.data?.pages),
     [invoicesQuery.data?.pages],
+  );
+  const selfOperatedInvoices = useMemo(
+    () => invoices.filter(isSelfOperatedPlatformInvoice),
+    [invoices],
+  );
+  const merchantDirectInvoices = useMemo(
+    () => invoices.filter((inv) => !isSelfOperatedPlatformInvoice(inv)),
+    [invoices],
   );
   const wechatShippings = useMemo(
     () => flattenInfinitePages(wechatShippingQuery.data?.pages),
@@ -274,10 +283,40 @@ export function PlatformFinancePage({
       ),
     [merchants, payments, refunds, reconciliations, invoices],
   );
-  const totals = useMemo(
-    () => computeFinanceTotals(overviewQuery.data),
-    [overviewQuery.data],
-  );
+  const totals = useMemo(() => {
+    const base = computeFinanceTotals(overviewQuery.data);
+    if (!base) return null;
+    if (
+      merchantDirectInvoices.length > 0 &&
+      !invoicesQuery.isLoading &&
+      !invoicesQuery.hasNextPage
+    ) {
+      const selfPendingInvoices = selfOperatedInvoices.filter(
+        (inv) =>
+          inv.state === "REQUESTED" ||
+          inv.state === "RED_FLUSH_REQUIRED" ||
+          inv.state === "RED_FLUSH_PENDING_VERIFICATION" ||
+          Boolean(inv.redAmountVerificationRequired),
+      ).length;
+      const selfPendingRedFlushVerifications = selfOperatedInvoices.filter(
+        (inv) =>
+          inv.state === "RED_FLUSH_PENDING_VERIFICATION" ||
+          Boolean(inv.redAmountVerificationRequired),
+      ).length;
+      return {
+        ...base,
+        pendingInvoices: selfPendingInvoices,
+        pendingRedFlushVerifications: selfPendingRedFlushVerifications,
+      };
+    }
+    return base;
+  }, [
+    overviewQuery.data,
+    merchantDirectInvoices.length,
+    invoicesQuery.isLoading,
+    invoicesQuery.hasNextPage,
+    selfOperatedInvoices,
+  ]);
   const views = useMemo(
     () =>
       filterFinanceViews({
@@ -319,7 +358,7 @@ export function PlatformFinancePage({
     },
     {
       key: "invoices",
-      label: `自营开票 (${invoices.length}${invoicesQuery.hasNextPage ? "+" : ""})`,
+      label: `自营开票 (${selfOperatedInvoices.length}${invoicesQuery.hasNextPage ? "+" : ""})`,
     },
     {
       key: "wechatShipping",
@@ -424,6 +463,7 @@ export function PlatformFinancePage({
           <InvoicesSection
             userId={liveUserId}
             visibleInvoices={views.visibleInvoices}
+            merchantDirectInvoices={views.visibleMerchantDirectInvoices}
             canReadPayments={canReadPayments}
             canVerify={canVerify}
             loading={invoicesQuery.isLoading}
