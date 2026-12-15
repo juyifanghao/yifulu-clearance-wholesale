@@ -60,8 +60,14 @@ export function OrdersPage({
   const canReadProducts = canReadWorkspaceResource(access, "products");
   const canReadInventory = canReadWorkspaceResource(access, "inventory");
 
+  const trimmedQuery = query.trim();
+  const serverPhoneFilter = /^1[3-9]\d{9}$/.test(trimmedQuery)
+    ? trimmedQuery
+    : undefined;
+
   const ordersQuery = usePlatformOrdersQuery(liveUserId, {
     enabled: isAutonomous && canReadOrders,
+    phone: serverPhoneFilter,
   });
   const productsQuery = usePlatformProductsQuery(liveUserId, {
     enabled: propProducts === undefined && isAutonomous && canReadProducts,
@@ -85,7 +91,11 @@ export function OrdersPage({
   }, [searchSeed]);
 
   const visible = useMemo(() => {
-    const baseFiltered = filterOrders(orders, { tab, scene, query });
+    const baseFiltered = filterOrders(orders, {
+      tab,
+      scene,
+      query: isAutonomous && serverPhoneFilter ? "" : query,
+    });
     if (!dateRange) return baseFiltered;
     const [startDay, endDay] = dateRange;
     return baseFiltered.filter((order) => {
@@ -93,7 +103,7 @@ export function OrdersPage({
       if (!orderDay || !/^\d{4}-\d{2}-\d{2}$/.test(orderDay)) return true;
       return orderDay >= startDay && orderDay <= endDay;
     });
-  }, [orders, tab, scene, query, dateRange]);
+  }, [orders, tab, scene, query, dateRange, isAutonomous, serverPhoneFilter]);
 
   const summary = useMemo(() => buildOrdersSummary(orders), [orders]);
 
@@ -177,6 +187,7 @@ export function OrdersPage({
         refreshingDetail={refreshingDetail}
         resolveThumbProduct={resolveThumbProduct}
         onRefresh={handleRefreshDetailOrder}
+        onNotify={onNotify}
         onClose={() => setDetailOrder(null)}
       />
     </div>

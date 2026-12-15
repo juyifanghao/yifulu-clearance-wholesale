@@ -492,6 +492,7 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("publishedAt", anchor.now());
         updateParams.put("baseUnit", "");
         updateParams.put("unitsPerPackage", 1);
+        updateParams.put("allowedPickupPointIdsJson", null);
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateLotOptimistic", updateParams);
         params.put(prefix + "updateAsset", Map.of("item", new ClearanceLotAssetRow(

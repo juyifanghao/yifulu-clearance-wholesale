@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Alert, Button, Input, Space } from "antd";
 import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
 import { ConsoleEvidenceUpload } from "../../../components/console/ConsoleEvidenceUpload";
@@ -8,7 +8,10 @@ import {
   formatMoneyFromCents,
   parseYuanToCents,
 } from "../../../domain/money";
-import { useSubmitInvoiceActionMutation } from "../../../queries/financeQueries";
+import {
+  fetchFinanceResource,
+  useSubmitInvoiceActionMutation,
+} from "../../../queries/financeQueries";
 import type { ApiClientError } from "../../../services/apiBoundary";
 import { formatClientError } from "../../../services/httpClient";
 import type { PlatformInvoiceItem, ToastMessage } from "../../../types";
@@ -71,6 +74,33 @@ export function InvoiceActionDrawer({
   const [invoiceReasonInput, setInvoiceReasonInput] = useState("");
   const [invoicePdfFile, setInvoicePdfFile] = useState<File | null>(null);
   const [modalError, setModalError] = useState("");
+  const [orderNetCents, setOrderNetCents] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (modal.mode !== "redFlush" || !modal.item.orderId) return;
+    let cancelled = false;
+    fetchFinanceResource<{
+      totalCents?: number;
+      refundedCents?: number;
+      netPaidCents?: number;
+    }>("orders", modal.item.orderId)
+      .then((ord) => {
+        if (cancelled || !ord) return;
+        const net =
+          typeof ord.netPaidCents === "number"
+            ? ord.netPaidCents
+            : typeof ord.totalCents === "number"
+              ? Math.max(0, ord.totalCents - Number(ord.refundedCents ?? 0))
+              : null;
+        setOrderNetCents(net);
+      })
+      .catch(() => {
+        if (!cancelled) setOrderNetCents(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modal.item.orderId, modal.mode]);
 
   const submitMutation = useSubmitInvoiceActionMutation(userId, {
     onSuccess: (mode) => {
@@ -260,6 +290,19 @@ export function InvoiceActionDrawer({
           showHistory={mode === "detail"}
           onOpenEvidencePdf={onOpenEvidencePdf}
         />
+
+        {mode === "redFlush" && (
+          <Alert
+            type="warning"
+            showIcon
+            title={`本单原蓝票金额 ${formatMoneyFromCents(item.amountCents)}；若订单已发生部分退款，须先对原蓝票全额红冲归档，随后再按订单最新实付净额重新开票。`}
+            description={
+              orderNetCents != null
+                ? `关联订单当前实付净额参考：${formatMoneyFromCents(orderNetCents)}（全额红冲金额仍须填写原蓝票金额 ${formatMoneyFromCents(item.amountCents)}）。`
+                : undefined
+            }
+          />
+        )}
 
         {(mode === "issue" || mode === "redFlush") && (
           <div className="space-y-3 border-t border-line pt-3">

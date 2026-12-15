@@ -34,7 +34,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE id = #{id}
             """)
@@ -61,7 +64,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE id = #{id}
             FOR UPDATE
@@ -88,7 +94,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -116,7 +125,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -144,7 +156,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE order_id = #{orderId}
             ORDER BY created_at DESC, id DESC
@@ -172,7 +187,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE provider_claim_key = #{providerClaimKey}
             """)
@@ -206,7 +224,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE wx_out_trade_no = #{wxOutTradeNo}
             """)
@@ -240,7 +261,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -272,7 +296,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -308,7 +335,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -340,7 +370,10 @@ public interface PaymentOrderMapper {
                    verification_deadline_at,
                    prepay_requested_at,
                    payer_open_id,
-                   created_at
+                   created_at,
+                   claim_maker_by,
+                   claim_maker_ref,
+                   claim_maker_received_at
             FROM payment_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -426,6 +459,9 @@ public interface PaymentOrderMapper {
                 verification_deadline_at,
                 prepay_requested_at,
                 payer_open_id,
+                claim_maker_by,
+                claim_maker_ref,
+                claim_maker_received_at,
                 created_at,
                 updated_at
             ) VALUES (
@@ -447,6 +483,9 @@ public interface PaymentOrderMapper {
                 #{verificationDeadlineAt},
                 #{prepayRequestedAt},
                 #{payerOpenId},
+                #{claimMakerBy},
+                #{claimMakerRef},
+                #{claimMakerReceivedAt},
                 UTC_TIMESTAMP(3),
                 UTC_TIMESTAMP(3)
             )
@@ -469,7 +508,10 @@ public interface PaymentOrderMapper {
             @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
             @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
             @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
-            @Param("payerOpenId") String payerOpenId);
+            @Param("payerOpenId") String payerOpenId,
+            @Param("claimMakerBy") String claimMakerBy,
+            @Param("claimMakerRef") String claimMakerRef,
+            @Param("claimMakerReceivedAt") LocalDateTime claimMakerReceivedAt);
 
     /** 基于显式版本号执行支付单乐观锁更新（保留已绑定的 wx_out_trade_no，命中 PRIMARY）。 */
     @Update("""
@@ -486,6 +528,9 @@ public interface PaymentOrderMapper {
                 verification_deadline_at = #{verificationDeadlineAt},
                 prepay_requested_at = #{prepayRequestedAt},
                 payer_open_id = #{payerOpenId},
+                claim_maker_by = #{claimMakerBy},
+                claim_maker_ref = #{claimMakerRef},
+                claim_maker_received_at = #{claimMakerReceivedAt},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
               AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
@@ -504,6 +549,9 @@ public interface PaymentOrderMapper {
             @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
             @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
             @Param("payerOpenId") String payerOpenId,
+            @Param("claimMakerBy") String claimMakerBy,
+            @Param("claimMakerRef") String claimMakerRef,
+            @Param("claimMakerReceivedAt") LocalDateTime claimMakerReceivedAt,
             @Param("expectedVersion") long expectedVersion);
 
     /** 基于显式版本号执行支付单乐观锁更新并首次绑定 wx_out_trade_no（已绑定时禁止替换为异值，命中 PRIMARY）。 */
@@ -522,6 +570,9 @@ public interface PaymentOrderMapper {
                 verification_deadline_at = #{verificationDeadlineAt},
                 prepay_requested_at = #{prepayRequestedAt},
                 payer_open_id = #{payerOpenId},
+                claim_maker_by = #{claimMakerBy},
+                claim_maker_ref = #{claimMakerRef},
+                claim_maker_received_at = #{claimMakerReceivedAt},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
               AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
@@ -542,5 +593,8 @@ public interface PaymentOrderMapper {
             @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
             @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
             @Param("payerOpenId") String payerOpenId,
+            @Param("claimMakerBy") String claimMakerBy,
+            @Param("claimMakerRef") String claimMakerRef,
+            @Param("claimMakerReceivedAt") LocalDateTime claimMakerReceivedAt,
             @Param("expectedVersion") long expectedVersion);
 }

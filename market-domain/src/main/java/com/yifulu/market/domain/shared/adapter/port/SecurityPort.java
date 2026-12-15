@@ -10,6 +10,10 @@ public interface SecurityPort {
 
     String hashPassword(String text);
 
+    default String hashBuyerPassword(String text) {
+        return hashPassword(text);
+    }
+
     boolean matches(String text, String hash);
 
     default boolean verifyPassword(String text, String hash) {

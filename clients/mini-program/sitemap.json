@@ -1,6 +1,10 @@
 {
-  "desc": "公开商品页；订单和个人资料不参与搜索",
+  "desc": "公开首页、商品与店铺页；订单、结算、登录、进货车及个人资料不参与搜索",
   "rules": [
+    {
+      "action": "allow",
+      "page": "pages/home/index"
+    },
     {
       "action": "allow",
       "page": "pages/clearance/index"
@@ -8,6 +12,14 @@
     {
       "action": "allow",
       "page": "pages/wholesale/index"
+    },
+    {
+      "action": "allow",
+      "page": "pages/detail/index"
+    },
+    {
+      "action": "allow",
+      "page": "pages/shop/index"
     },
     {
       "action": "disallow",

@@ -133,6 +133,24 @@ export interface PickupPointItem {
   address: string;
   contactPhone: string;
   businessHours?: string | null;
+  supportsHeavyClearance?: boolean;
+}
+
+export interface CatalogFreightPolicyView {
+  mode: string;
+  fixedFeeCents?: number | null;
+  firstUnits?: number | null;
+  firstFeeCents?: number | null;
+  nextUnits?: number | null;
+  nextFeeCents?: number | null;
+  unitGrossWeightGrams?: number | null;
+  firstWeightGrams?: number | null;
+  stepWeightGrams?: number | null;
+  stepFeeCents?: number | null;
+  estimatedMinCents?: number | null;
+  estimatedMaxCents?: number | null;
+  logisticsNote?: string;
+  handlingTerms?: string;
 }
 
 export interface WholesaleTierItem {
@@ -217,6 +235,7 @@ export interface CatalogItem {
   mixedMoqWaivable?: boolean;
   deliveryMethods?: string[];
   deliveryFeeCents?: number;
+  freightPolicy?: CatalogFreightPolicyView | null;
   fulfillmentMode?: string;
   publicUrl?: string | null;
   imageUrls?: string[];
@@ -573,6 +592,7 @@ export interface BuyerAppointment {
   message?: string;
   state: "REQUESTED" | "ACCEPTED" | "DECLINED" | (string & {});
   reply?: string;
+  contactPhone?: string;
   _lotTitle?: string | null;
   _effectiveState?: string | null;
   _expired?: boolean | null;

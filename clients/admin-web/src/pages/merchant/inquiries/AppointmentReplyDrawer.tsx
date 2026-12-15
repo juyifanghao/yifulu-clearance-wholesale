@@ -298,6 +298,15 @@ export function AppointmentReplyDrawer({
               label: "预约客户",
               children: appointment.buyerDisplay,
             },
+            ...(appointment.contactPhone
+              ? [
+                  {
+                    key: "contactPhone",
+                    label: "预约联系电话",
+                    children: <strong>{appointment.contactPhone}</strong>,
+                  },
+                ]
+              : []),
             {
               key: "requestedAt",
               label: "期望到场时间",

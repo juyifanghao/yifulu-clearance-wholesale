@@ -56,7 +56,8 @@ public final class SpecialResponseMapper {
                 view.name(),
                 view.address(),
                 view.contactPhone(),
-                view.businessHours());
+                view.businessHours(),
+                view.supportsHeavyClearance());
     }
 
     public static PageResponseDTO<CatalogItemResponseDTO> toCatalogPage(ReadPage page) {
@@ -96,6 +97,7 @@ public final class SpecialResponseMapper {
                     assets,
                     clearance.deliveryMethods(),
                     clearance.deliveryFeeCents(),
+                    GovernanceResponseMapper.from(clearance.freightPolicy()),
                     clearance.fulfillmentMode(),
                     clearance.contentVersion(),
                     clearance.expiresAt(),
@@ -149,6 +151,7 @@ public final class SpecialResponseMapper {
                 null,
                 wholesale.deliveryMethods(),
                 wholesale.deliveryFeeCents(),
+                GovernanceResponseMapper.from(wholesale.freightPolicy()),
                 wholesale.fulfillmentMode(),
                 wholesale.contentVersion(),
                 null,

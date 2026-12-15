@@ -556,10 +556,20 @@ export const buyerClient = {
       { quotationId },
       idempotencyKey,
     ),
-  requestAppointment: (lotId: string, requestedAt: string, message: string) =>
+  requestAppointment: (
+    lotId: string,
+    requestedAt: string,
+    message: string,
+    contactPhone?: string,
+  ) =>
     buyerCommand<"appointment.request", BuyerAppointment>(
       "appointment.request",
-      { lotId, requestedAt, message },
+      {
+        lotId,
+        requestedAt,
+        message,
+        contactPhone: contactPhone?.trim() || null,
+      },
     ),
   cancelAppointment: (appointmentId: string, idempotencyKey?: string) =>
     buyerCommand<"appointment.cancel", BuyerAppointment>(

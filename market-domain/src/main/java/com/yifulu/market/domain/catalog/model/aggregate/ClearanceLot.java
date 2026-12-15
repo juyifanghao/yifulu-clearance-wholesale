@@ -27,7 +27,7 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode,
         Long supplierCostCents,
         String state, String reviewReason, Instant publishedAt, String stockId,
-        PackagingRule packagingRule) implements Aggregate {
+        PackagingRule packagingRule, List<String> allowedPickupPointIds) implements Aggregate {
     public static final String TAKE_ALL_SALE_UNIT = "整批";
 
     public record AssetLine(String assetRef, String name, int quantity, String unit) {
@@ -89,6 +89,15 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         if (parsedSaleMode.isTakeAll()) {
             require(!packagingRule.hasMultiUnitConversion(), CatalogErrorCode.INVALID_PACKAGING_RULE);
         }
+        if (allowedPickupPointIds == null || allowedPickupPointIds.isEmpty()) {
+            allowedPickupPointIds = List.of();
+        } else {
+            allowedPickupPointIds = allowedPickupPointIds.stream()
+                    .filter(item -> item != null && !item.isBlank())
+                    .map(item -> Checks.text(item, "PICKUP_POINT_ID", 80))
+                    .distinct()
+                    .toList();
+        }
     }
 
     public static String resolveSaleUnit(ClearanceSaleMode parsedSaleMode, List<AssetLine> assets) {
@@ -101,10 +110,22 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
             long deliveryFeeCents, Instant expiresAt,
             FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode,
             Long supplierCostCents,
+            String state, String reviewReason, Instant publishedAt, String stockId,
+            PackagingRule packagingRule) {
+        this(id, version, merchantId, title, category, saleMode, assets, unitOrLotPriceCents, negotiable, disclosure,
+                deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId, supplierSkuCode,
+                supplierCostCents, state, reviewReason, publishedAt, stockId, packagingRule, List.of());
+    }
+    public ClearanceLot(String id, long version, String merchantId, String title, String category,
+            String saleMode, List<AssetLine> assets, long unitOrLotPriceCents,
+            boolean negotiable, Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
+            long deliveryFeeCents, Instant expiresAt,
+            FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode,
+            Long supplierCostCents,
             String state, String reviewReason, Instant publishedAt, String stockId) {
         this(id, version, merchantId, title, category, saleMode, assets, unitOrLotPriceCents, negotiable, disclosure,
                 deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId, supplierSkuCode,
-                supplierCostCents, state, reviewReason, publishedAt, stockId, null);
+                supplierCostCents, state, reviewReason, publishedAt, stockId, null, List.of());
     }
     public ClearanceLot(String id, long version, String merchantId, String title, String category,
             String saleMode, List<AssetLine> assets, long unitOrLotPriceCents,
@@ -194,7 +215,7 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
                 negotiable, disclosure, deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId,
                 supplierSkuCode, supplierCostCents,
                 (approved ? ListingState.PUBLISHED : ListingState.REJECTED).name(), reason, approved ? now : null,
-                stockId, packagingRule);
+                stockId, packagingRule, allowedPickupPointIds);
     }
 
     public ClearanceLot suspend(String reason) {
@@ -203,7 +224,7 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         return new ClearanceLot(id, version + 1, merchantId, title, category, saleMode, assets, unitOrLotPriceCents,
                 negotiable, disclosure, deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId,
                 supplierSkuCode, supplierCostCents, ListingState.SUSPENDED.name(), reason, publishedAt, stockId,
-                packagingRule);
+                packagingRule, allowedPickupPointIds);
     }
 
     public ClearanceLot resubmit() {
@@ -211,7 +232,16 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         return new ClearanceLot(id, version + 1, merchantId, title, category, saleMode, assets, unitOrLotPriceCents,
                 negotiable, disclosure, deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId,
                 supplierSkuCode, supplierCostCents, ListingState.PENDING_REVIEW.name(), "", null, stockId,
-                packagingRule);
+                packagingRule, allowedPickupPointIds);
+    }
+
+    public ClearanceLot archive(String reason) {
+        require(reviewState().isArchivable(), CatalogErrorCode.INVALID_LISTING_STATE);
+        String normalizedReason = (reason == null || reason.isBlank()) ? "已归档清理" : Checks.text(reason, "REASON", 500);
+        return new ClearanceLot(id, version + 1, merchantId, title, category, saleMode, assets, unitOrLotPriceCents,
+                negotiable, disclosure, deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId,
+                supplierSkuCode, supplierCostCents, ListingState.ARCHIVED.name(), normalizedReason, null, stockId,
+                packagingRule, allowedPickupPointIds);
     }
 
     public ClearanceLot revise(String newTitle, long newPriceCents, boolean newNegotiable, Disclosure newDisclosure,
@@ -220,18 +250,42 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
             Long newSupplierCostCents) {
         return revise(newTitle, newPriceCents, newNegotiable, newDisclosure, newDeliveryMethods, newDeliveryFeeCents,
                 newExpiresAt, newFulfillmentMode, newSupplierId, newSupplierSkuCode, newSupplierCostCents,
-                packagingRule);
+                packagingRule, allowedPickupPointIds, false, null);
     }
 
     public ClearanceLot revise(String newTitle, long newPriceCents, boolean newNegotiable, Disclosure newDisclosure,
             Set<DeliveryMethod> newDeliveryMethods, long newDeliveryFeeCents, Instant newExpiresAt,
             FulfillmentMode newFulfillmentMode, String newSupplierId, String newSupplierSkuCode,
             Long newSupplierCostCents, PackagingRule nextPackagingRule) {
+        return revise(newTitle, newPriceCents, newNegotiable, newDisclosure, newDeliveryMethods, newDeliveryFeeCents,
+                newExpiresAt, newFulfillmentMode, newSupplierId, newSupplierSkuCode, newSupplierCostCents,
+                nextPackagingRule, allowedPickupPointIds, false, null);
+    }
+
+    public ClearanceLot revise(String newTitle, long newPriceCents, boolean newNegotiable, Disclosure newDisclosure,
+            Set<DeliveryMethod> newDeliveryMethods, long newDeliveryFeeCents, Instant newExpiresAt,
+            FulfillmentMode newFulfillmentMode, String newSupplierId, String newSupplierSkuCode,
+            Long newSupplierCostCents, PackagingRule nextPackagingRule, boolean keepPublished, Instant now) {
+        return revise(newTitle, newPriceCents, newNegotiable, newDisclosure, newDeliveryMethods, newDeliveryFeeCents,
+                newExpiresAt, newFulfillmentMode, newSupplierId, newSupplierSkuCode, newSupplierCostCents,
+                nextPackagingRule, allowedPickupPointIds, keepPublished, now);
+    }
+
+    public ClearanceLot revise(String newTitle, long newPriceCents, boolean newNegotiable, Disclosure newDisclosure,
+            Set<DeliveryMethod> newDeliveryMethods, long newDeliveryFeeCents, Instant newExpiresAt,
+            FulfillmentMode newFulfillmentMode, String newSupplierId, String newSupplierSkuCode,
+            Long newSupplierCostCents, PackagingRule nextPackagingRule, List<String> nextAllowedPickupPointIds,
+            boolean keepPublished, Instant now) {
+        boolean stayLive = keepPublished && isPublished();
+        String nextState = stayLive ? ListingState.PUBLISHED.name() : ListingState.PENDING_REVIEW.name();
+        String nextReason = stayLive ? "自营在售修订直通生效" : "修订披露和价格，须重新审核";
+        Instant nextPublishedAt = stayLive ? (publishedAt != null ? publishedAt : now) : null;
         return new ClearanceLot(id, version + 1, merchantId, newTitle, category, saleMode, assets, newPriceCents,
                 newNegotiable, newDisclosure, newDeliveryMethods, newDeliveryFeeCents, newExpiresAt,
                 newFulfillmentMode, newSupplierId, newSupplierSkuCode, newSupplierCostCents,
-                ListingState.PENDING_REVIEW.name(), "修订披露和价格，须重新审核", null, stockId,
-                nextPackagingRule == null ? packagingRule : nextPackagingRule);
+                nextState, nextReason, nextPublishedAt, stockId,
+                nextPackagingRule == null ? packagingRule : nextPackagingRule,
+                nextAllowedPickupPointIds == null ? allowedPickupPointIds : nextAllowedPickupPointIds);
     }
 
     public ClearanceLot withReviewProjection(
@@ -239,7 +293,7 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         return new ClearanceLot(id, version, merchantId, title, category, saleMode, assets, unitOrLotPriceCents,
                 negotiable, disclosure, deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId,
                 supplierSkuCode, supplierCostCents, nextState, nextReviewReason, nextPublishedAt, nextStockId,
-                packagingRule);
+                packagingRule, allowedPickupPointIds);
     }
 
     /** 构造统一只读挂牌投影视图，供审核列表与兼容接口响应复用。 */

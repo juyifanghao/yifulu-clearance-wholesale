@@ -75,7 +75,6 @@
           <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneText}}</text>
           <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
           <text wx:if="{{item.negotiable}}" class="tag tag-red">可议价</text>
-          <text wx:if="{{sampleText}}" class="detail-sample-badge">{{sampleText}}</text>
         </view>
 
         <view wx:if="{{mixedText}}" class="detail-mixed-strip">
@@ -98,12 +97,6 @@
       </view>
 
       <view class="card">
-        <view wx:if="{{sampleText}}" class="kv">
-          <text class="k">拿样政策</text>
-          <view class="v">
-            <text class="detail-sample-badge">{{sampleText}}</text>
-          </view>
-        </view>
         <view wx:if="{{item.scene === 'WHOLESALE'}}" class="kv" bindtap="openSheet">
           <text class="k">已选规格</text>
           <view class="v row-between">
@@ -242,43 +235,47 @@
           </view>
         </view>
 
-        <view wx:if="{{nextTier}}" class="tier-unlock-bar" bindtap="applyNextTier">
-          <text class="tier-unlock-text tabular-nums">再加 {{tierDiff}}{{unitText}}，单价立降至 ¥{{nextTierPrice}}</text>
-          <text class="tier-unlock-cta tabular-nums">凑满{{nextTierThreshold}}{{unitText}} ›</text>
-        </view>
+        <view class="sheet-body">
+          <view wx:if="{{nextTier}}" class="tier-unlock-bar" bindtap="applyNextTier">
+            <text class="tier-unlock-text tabular-nums">再加 {{tierDiff}}{{unitText}}，单价立降至 ¥{{nextTierPrice}}</text>
+            <text class="tier-unlock-cta tabular-nums">凑满{{nextTierThreshold}}{{unitText}} ›</text>
+          </view>
 
-        <block wx:if="{{specGroups.length}}">
-          <view wx:for="{{specGroups}}" wx:for-item="group" wx:key="name">
-            <view class="spec-name">{{group.name}}</view>
+          <block wx:if="{{specGroups.length}}">
+            <view wx:for="{{specGroups}}" wx:for-item="group" wx:key="name">
+              <view class="spec-name">{{group.name}}</view>
+              <view class="spec-value-list">
+                <text wx:for="{{group.values}}" wx:for-item="opt" wx:key="value" class="spec-value {{opt.selected ? 'on' : ''}} {{opt.soldOut ? 'off' : ''}}" data-listing-id="{{opt.listingId}}" bindtap="pickSpec">{{opt.value}}</text>
+              </view>
+            </view>
+          </block>
+          <block wx:elif="{{siblingList.length > 1}}">
+            <view class="spec-name">可选规格</view>
             <view class="spec-value-list">
-              <text wx:for="{{group.values}}" wx:for-item="opt" wx:key="value" class="spec-value {{opt.selected ? 'on' : ''}} {{opt.soldOut ? 'off' : ''}}" data-listing-id="{{opt.listingId}}" bindtap="pickSpec">{{opt.value}}</text>
+              <text wx:for="{{siblingList}}" wx:for-item="sib" wx:key="listingId" class="spec-value {{sib.selected ? 'on' : ''}} {{sib.soldOut ? 'off' : ''}}" data-listing-id="{{sib.listingId}}" bindtap="pickSpec">{{sib.label}}</text>
+            </view>
+          </block>
+
+          <view class="qty-row">
+            <view>
+              <view class="detail-qty-title">数量（{{item.unitText}}）</view>
+              <view class="muted tabular-nums">{{item.minOrderQty}}{{item.unitText}}起批，每次加减 {{item.purchaseStep}}{{item.unitText}}</view>
+            </view>
+            <view class="stepper">
+              <view class="step-btn {{canMinus ? '' : 'off'}}" bindtap="minus">-</view>
+              <input type="number" value="{{qty}}" bindinput="qtyInput"/>
+              <view class="step-btn {{canPlus ? '' : 'off'}}" bindtap="plus">+</view>
             </view>
           </view>
-        </block>
-        <block wx:elif="{{siblingList.length > 1}}">
-          <view class="spec-name">可选规格</view>
-          <view class="spec-value-list">
-            <text wx:for="{{siblingList}}" wx:for-item="sib" wx:key="listingId" class="spec-value {{sib.selected ? 'on' : ''}} {{sib.soldOut ? 'off' : ''}}" data-listing-id="{{sib.listingId}}" bindtap="pickSpec">{{sib.label}}</text>
-          </view>
-        </block>
-
-        <view class="qty-row">
-          <view>
-            <view class="detail-qty-title">数量（{{item.unitText}}）</view>
-            <view class="muted tabular-nums">{{item.minOrderQty}}{{item.unitText}}起批，每次加减 {{item.purchaseStep}}{{item.unitText}}</view>
-          </view>
-          <view class="stepper">
-            <view class="step-btn {{canMinus ? '' : 'off'}}" bindtap="minus">-</view>
-            <input type="number" value="{{qty}}" bindinput="qtyInput"/>
-            <view class="step-btn {{canPlus ? '' : 'off'}}" bindtap="plus">+</view>
-          </view>
+          <view wx:if="{{qtyHint}}" class="hint">{{qtyHint}}</view>
+          <view wx:else="" class="muted sheet-subtotal tabular-nums">小计：¥{{estSubtotalText}}</view>
         </view>
-        <view wx:if="{{qtyHint}}" class="hint">{{qtyHint}}</view>
-        <view wx:else="" class="muted sheet-subtotal tabular-nums">小计：¥{{estSubtotalText}}</view>
 
-        <view class="row">
-          <view class="btn {{canAddToCart && !busy ? 'btn-ghost' : 'btn-disabled'}}" bindtap="add">加入进货车</view>
-          <view class="btn {{canSubmit && !busy ? 'btn-primary' : 'btn-disabled'}}" bindtap="buy">立即下单</view>
+        <view class="sheet-footer">
+          <view class="row">
+            <view class="btn {{canAddToCart && !busy ? 'btn-ghost' : 'btn-disabled'}}" bindtap="add">加入进货车</view>
+            <view class="btn {{canSubmit && !busy ? 'btn-primary' : 'btn-disabled'}}" bindtap="buy">立即下单</view>
+          </view>
         </view>
       </view>
     </block>
@@ -297,29 +294,38 @@
           <view class="tab {{clearanceMode === 'APPOINT' ? 'active' : ''}}" data-mode="APPOINT" bindtap="switchClearanceMode">预约看货</view>
         </view>
 
-        <view class="pill-wrap">
-          <text wx:for="{{notePills}}" wx:key="*this" class="quick-pill {{message === item ? 'active' : ''}}" data-note="{{item}}" bindtap="pickQuickNote">{{item}}</text>
+        <view wx:if="{{error}}" class="error">{{error}}</view>
+
+        <view class="sheet-body">
+          <view class="pill-wrap">
+            <text wx:for="{{notePills}}" wx:key="*this" class="quick-pill {{message === item ? 'active' : ''}}" data-note="{{item}}" bindtap="pickQuickNote">{{item}}</text>
+          </view>
+
+          <block wx:if="{{clearanceMode === 'INQUIRE' && item.negotiable}}">
+            <view class="muted tabular-nums">数量：{{qty}} {{item.unitText}}（参考价 ¥{{estSubtotalText}}）</view>
+            <textarea maxlength="1000" value="{{message}}" data-field="message" bindinput="input" placeholder="填写意向价格、提货时间或要求"/>
+          </block>
+
+          <block wx:else="">
+            <view class="label clearance-time-label">选择看货时间</view>
+            <view class="row">
+              <picker mode="date" value="{{visitDate}}" bindchange="pickDate">
+                <view class="tabular-nums">日期：{{visitDate}}</view>
+              </picker>
+              <picker mode="time" value="{{visitTime}}" bindchange="pickTime">
+                <view class="tabular-nums">时间：{{visitTime}}</view>
+              </picker>
+            </view>
+            <view class="label">联系电话 *</view>
+            <input type="number" maxlength="11" value="{{contactPhone}}" data-field="contactPhone" bindinput="input" placeholder="请填写 11 位手机号，便于仓库接待确认"/>
+            <textarea maxlength="1000" value="{{message}}" data-field="message" bindinput="input" placeholder="选填：到场人数或关注事项"/>
+          </block>
         </view>
 
-        <block wx:if="{{clearanceMode === 'INQUIRE' && item.negotiable}}">
-          <view class="muted tabular-nums">数量：{{qty}} {{item.unitText}}（参考价 ¥{{estSubtotalText}}）</view>
-          <textarea maxlength="1000" value="{{message}}" data-field="message" bindinput="input" placeholder="填写意向价格、提货时间或要求"/>
-          <button class="primary" bindtap="inquire" loading="{{busy}}" disabled="{{busy || !canSubmit || clearanceActionDisabled}}">提交议价</button>
-        </block>
-
-        <block wx:else="">
-          <view class="label clearance-time-label">选择看货时间</view>
-          <view class="row">
-            <picker mode="date" value="{{visitDate}}" bindchange="pickDate">
-              <view class="tabular-nums">日期：{{visitDate}}</view>
-            </picker>
-            <picker mode="time" value="{{visitTime}}" bindchange="pickTime">
-              <view class="tabular-nums">时间：{{visitTime}}</view>
-            </picker>
-          </view>
-          <textarea maxlength="1000" value="{{message}}" data-field="message" bindinput="input" placeholder="选填：到场人数、联系方式或关注事项"/>
-          <button class="primary" bindtap="appointment" loading="{{busy}}" disabled="{{busy || clearanceActionDisabled}}">提交预约</button>
-        </block>
+        <view class="sheet-footer">
+          <button wx:if="{{clearanceMode === 'INQUIRE' && item.negotiable}}" class="primary" bindtap="inquire" loading="{{busy}}" disabled="{{busy || !canSubmit || clearanceActionDisabled}}">提交议价</button>
+          <button wx:else="" class="primary" bindtap="appointment" loading="{{busy}}" disabled="{{busy || clearanceActionDisabled}}">提交预约</button>
+        </view>
       </view>
     </block>
   </block>

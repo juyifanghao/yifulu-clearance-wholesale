@@ -12,6 +12,7 @@ export function PaymentRowActions({
   lateException,
   lateRefund,
   verifyPermOrMakerReason,
+  claimDisabledReason,
   testDisabledReason,
   showBankVerify,
   showBankClaim,
@@ -30,6 +31,7 @@ export function PaymentRowActions({
   lateException: boolean;
   lateRefund?: PlatformRefundItem;
   verifyPermOrMakerReason?: string;
+  claimDisabledReason?: string;
   testDisabledReason?: string;
   showBankVerify: boolean;
   showBankClaim: boolean;
@@ -77,19 +79,26 @@ export function PaymentRowActions({
           title={bankDisabledReason}
           onClick={() => voucher && onOpenBankVerify(payment, voucher)}
         >
-          核验水单
+          {voucher?.state === "PRE_VERIFIED" ? "复核水单" : "核验水单"}
         </Button>
       )}
       {showBankClaim && (
         <Button
           size="small"
+          type={payment.claimMakerBy ? "primary" : "default"}
           disabled={Boolean(
-            verifyPermOrMakerReason ?? bankTransferDisabledReason,
+            verifyPermOrMakerReason ??
+              claimDisabledReason ??
+              bankTransferDisabledReason,
           )}
-          title={verifyPermOrMakerReason ?? bankTransferDisabledReason}
+          title={
+            verifyPermOrMakerReason ??
+            claimDisabledReason ??
+            bankTransferDisabledReason
+          }
           onClick={() => onOpenBankClaim(payment)}
         >
-          登记无水单银行到账
+          {payment.claimMakerBy ? "复核无水单到账" : "登记无水单银行到账"}
         </Button>
       )}
       {payment.channel === "WECHAT" && payment.state === "PENDING" && (

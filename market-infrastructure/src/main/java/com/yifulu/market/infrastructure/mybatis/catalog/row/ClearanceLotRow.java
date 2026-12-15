@@ -34,4 +34,5 @@ public record ClearanceLotRow(
         String reviewReason,
         LocalDateTime publishedAt,
         String baseUnit,
-        int unitsPerPackage) {}
+        int unitsPerPackage,
+        String allowedPickupPointIdsJson) {}

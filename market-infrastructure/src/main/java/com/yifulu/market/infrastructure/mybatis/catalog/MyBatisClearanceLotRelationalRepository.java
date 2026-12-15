@@ -85,7 +85,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     lot.reviewReason(),
                     UtcDateTimeCodec.toUtcDateTime(lot.publishedAt()),
                     encodeBaseUnit(lot.packagingRule(), lot.packagingRule().saleUnit()),
-                    lot.packagingRule().unitsPerPackage());
+                    lot.packagingRule().unitsPerPackage(),
+                    encodeAllowedPickupPoints(lot.allowedPickupPointIds()));
             mapper.insertAssets(toAssetRows(lot.id(), lot.merchantId(), lot.assets()));
         } catch (RuntimeException ex) {
             if (UtcDateTimeCodec.isDuplicateKeyMatching(
@@ -132,6 +133,7 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     UtcDateTimeCodec.toUtcDateTime(lot.publishedAt()),
                     encodeBaseUnit(lot.packagingRule(), lot.packagingRule().saleUnit()),
                     lot.packagingRule().unitsPerPackage(),
+                    encodeAllowedPickupPoints(lot.allowedPickupPointIds()),
                     expectedVersion);
             if (updated == 0) {
                 throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
@@ -189,7 +191,22 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 UtcDateTimeCodec.nonNullString(row.reviewReason()),
                 UtcDateTimeCodec.toUtcInstant(row.publishedAt()),
                 row.stockId(),
-                packagingRule);
+                packagingRule,
+                decodeAllowedPickupPoints(row.allowedPickupPointIdsJson()));
+    }
+
+    private static String encodeAllowedPickupPoints(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return null;
+        }
+        return MyBatisJson.writeStringList(ids);
+    }
+
+    private static List<String> decodeAllowedPickupPoints(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        return MyBatisJson.readStringList(json);
     }
 
     private static String encodeBaseUnit(PackagingRule rule, String saleUnit) {
@@ -232,7 +249,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 lot.reviewReason(),
                 UtcDateTimeCodec.truncateToMillis(lot.publishedAt()),
                 lot.stockId(),
-                lot.packagingRule());
+                lot.packagingRule(),
+                lot.allowedPickupPointIds());
     }
 
     private void syncAssetsDiff(String lotId, String merchantId, List<ClearanceLot.AssetLine> assets) {

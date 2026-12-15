@@ -241,6 +241,10 @@ Page({
         merchantSellerType, shopServicePhone, shopTaxPolicy,
         canRequestOnlineInvoice, taxPolicySummary,
       });
+      if (Number((detailState.order && detailState.order.totalCents) || 0) < 200000) {
+        detailState.bank = false;
+        detailState.bankPayee = null;
+      }
       detailState.shipments = attachShipmentLineItems(o, detailState.shipments);
       const effectiveTaxPolicy = (o && o.taxPolicySnapshot) || shopTaxPolicy || null;
       const effectiveCanRequestOnlineInvoice = Boolean(
@@ -635,6 +639,16 @@ Page({
   },
   voucher() {
     if (this.blockIfOrderExpired()) return Promise.resolve();
+    const orderTotalCents = Number(
+      (this.data.order && this.data.order.totalCents) || 0,
+    );
+    if (!this.data.bank || orderTotalCents < 200000) {
+      this.setData({
+        error: "¥2,000 以下订单请使用微信支付，暂不支持对公转账",
+        errorRef: "",
+      });
+      return Promise.resolve();
+    }
     const check = orderModel.validateBankVoucherSubmission(
       this.data.payerNote,
       this.data.payment,

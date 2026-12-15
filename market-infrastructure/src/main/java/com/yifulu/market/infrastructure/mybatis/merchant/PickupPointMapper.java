@@ -20,7 +20,8 @@ public interface PickupPointMapper {
                    contact_phone,
                    business_hours,
                    enabled,
-                   updated_at
+                   updated_at,
+                   supports_heavy_clearance
             FROM pickup_point
             WHERE id = #{id}
             """)
@@ -36,7 +37,8 @@ public interface PickupPointMapper {
                    contact_phone,
                    business_hours,
                    enabled,
-                   updated_at
+                   updated_at,
+                   supports_heavy_clearance
             FROM pickup_point
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -55,7 +57,8 @@ public interface PickupPointMapper {
                    contact_phone,
                    business_hours,
                    enabled,
-                   updated_at
+                   updated_at,
+                   supports_heavy_clearance
             FROM pickup_point USE INDEX (ix_pickup_point_merchant_enabled)
             WHERE merchant_id = #{merchantId}
               AND enabled = 1
@@ -88,7 +91,8 @@ public interface PickupPointMapper {
                 contact_phone,
                 business_hours,
                 enabled,
-                updated_at
+                updated_at,
+                supports_heavy_clearance
             ) VALUES (
                 #{id},
                 #{version},
@@ -98,7 +102,8 @@ public interface PickupPointMapper {
                 #{contactPhone},
                 #{businessHours},
                 #{enabled},
-                #{updatedAt}
+                #{updatedAt},
+                #{supportsHeavyClearance}
             )
             """)
     int insertPickupPoint(
@@ -110,7 +115,8 @@ public interface PickupPointMapper {
             @Param("contactPhone") String contactPhone,
             @Param("businessHours") String businessHours,
             @Param("enabled") boolean enabled,
-            @Param("updatedAt") LocalDateTime updatedAt);
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("supportsHeavyClearance") boolean supportsHeavyClearance);
 
     /** 基于主键、所属商家与显式版本号执行乐观锁更新（命中 PRIMARY）。 */
     @Update("""
@@ -121,7 +127,8 @@ public interface PickupPointMapper {
                 contact_phone = #{contactPhone},
                 business_hours = #{businessHours},
                 enabled = #{enabled},
-                updated_at = #{updatedAt}
+                updated_at = #{updatedAt},
+                supports_heavy_clearance = #{supportsHeavyClearance}
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
               AND version = #{expectedVersion}
@@ -135,5 +142,6 @@ public interface PickupPointMapper {
             @Param("businessHours") String businessHours,
             @Param("enabled") boolean enabled,
             @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("supportsHeavyClearance") boolean supportsHeavyClearance,
             @Param("expectedVersion") long expectedVersion);
 }

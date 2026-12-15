@@ -135,12 +135,14 @@ export function StorefrontApp({
 
   const serverCatalogParams = useMemo(
     () => ({
+      q: filters.appliedKeyword.trim() || undefined,
       singleUnitOnly: filters.singleUnitOnly,
       sampleOnly: filters.sampleOnly,
       mixedBatchOnly: filters.mixedBatchOnly,
       inspectionOnly: filters.inspectionOnly,
     }),
     [
+      filters.appliedKeyword,
       filters.inspectionOnly,
       filters.mixedBatchOnly,
       filters.sampleOnly,
@@ -420,15 +422,12 @@ export function StorefrontApp({
     if (!data.capabilities.externalMerchantEntryEnabled) {
       if (user) {
         const entry = resolveMerchantEntry(user);
-        if (entry.hasMerchantCenter) {
+        if (entry.hasMerchantCenter && !entry.ownerRejectedMerchant) {
           onSwitchWorkspace("merchant", user);
           return;
         }
       }
-      onNotify(
-        "当前环境仅开放平台自营供货模式，暂未开放外部商家入驻或重提申请",
-        "warning",
-      );
+      setOpenShopModal(true);
       return;
     }
     requireLogin((loggedUser) => {

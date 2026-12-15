@@ -626,12 +626,48 @@
   font-size: 27rpx;
 }
 
-/* 规格抽屉与清仓抽屉 */
+/* 规格抽屉与清仓抽屉（弹性列布局 + 可滚动主体 + 安全区吸底操作栏，防止 16 规格遮挡 CTA） */
+
+.sheet {
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 28rpx 24rpx 0;
+}
+
+.sheet .sheet-close {
+  z-index: 3;
+}
+
+.sheet .tabs,
+.sheet > .error {
+  flex: none;
+}
 
 .sheet-head {
+  flex: none;
   display: flex;
   margin-bottom: 20rpx;
   padding-right: 52rpx;
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 16rpx;
+}
+
+.sheet-footer {
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-top: 1rpx solid var(--line);
+  padding: 16rpx 0 calc(20rpx + env(safe-area-inset-bottom));
 }
 
 .sheet-thumb {
@@ -690,6 +726,8 @@
 }
 
 .clearance-sheet-title {
+  flex: none;
+  padding-right: 52rpx;
   font-size: 30rpx;
   margin-bottom: 16rpx;
 }

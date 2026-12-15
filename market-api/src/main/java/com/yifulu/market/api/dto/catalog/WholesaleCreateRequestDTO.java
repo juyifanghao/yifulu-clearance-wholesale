@@ -35,4 +35,18 @@ public record WholesaleCreateRequestDTO(
         String baseUnit,
         Integer unitsPerPackage,
         Long sampleUnitPriceCents,
-        Integer maxSampleQty) {}
+        Integer maxSampleQty,
+        Boolean publishImmediately) {
+    public WholesaleCreateRequestDTO(
+            String merchantId, String spuId, String skuCode, String title, String category, String unit,
+            int minOrderQty, int purchaseStep, List<TierRequestDTO> tiers, String mixedGroupId,
+            Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents, String description, List<String> images,
+            int stock, Map<String, String> specs, FulfillmentMode fulfillmentMode, String supplierId,
+            String supplierSkuCode, Long supplierCostCents, String baseUnit, Integer unitsPerPackage,
+            Long sampleUnitPriceCents, Integer maxSampleQty) {
+        this(merchantId, spuId, skuCode, title, category, unit, minOrderQty, purchaseStep, tiers, mixedGroupId,
+                deliveryMethods, deliveryFeeCents, description, images, stock, specs, fulfillmentMode, supplierId,
+                supplierSkuCode, supplierCostCents, baseUnit, unitsPerPackage, sampleUnitPriceCents, maxSampleQty,
+                null);
+    }
+}

@@ -56,6 +56,7 @@ class AppointmentReplyContractTest {
             expected.put("version", 1);
             expected.put("state", accept ? "ACCEPTED" : "DECLINED");
             expected.put("reply", "  original reply  ");
+            expected.put("contactPhone", "");
             assertEquals(f.json.encode(expected), f.json.encode(result));
             assertEquals(result, f.get(Appointment.class, old.id()));
 

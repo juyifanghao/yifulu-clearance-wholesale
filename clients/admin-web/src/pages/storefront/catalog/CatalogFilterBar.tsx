@@ -109,11 +109,11 @@ export function CatalogFilterBar({
     <section
       id="catalog-feed-anchor"
       aria-label="精选货源筛选导航"
-      className="sticky top-[var(--sf-header-height,60px)] z-30 border-y border-line/80 bg-white/95 backdrop-blur-sm"
+      className="sticky top-[var(--sf-header-height,60px)] z-30 max-w-full overflow-x-hidden border-y border-line/80 bg-white/95 backdrop-blur-sm"
     >
       <div className={SF_CONTAINER}>
         {/* ⑤ 单行轻量吸顶文字栏：精选货源 | 频道 Tab + 垂类文本 Tab | 右侧自提勾选与轻量排序 */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
             <h2 className="shrink-0 text-[16px] font-extrabold tracking-tight text-ink-storefront">
               精选货源
@@ -184,7 +184,7 @@ export function CatalogFilterBar({
                           onSelectCategory(active ? "ALL" : cat.code)
                         }
                       >
-                        {cat.name}
+                        {categoryNameOf(cat.code, visibleCategories)}
                       </button>
                     );
                   })}
@@ -241,21 +241,6 @@ export function CatalogFilterBar({
               >
                 一件起购
               </button>
-              {capabilities.wholesaleEnabled && (
-                <button
-                  type="button"
-                  aria-pressed={sampleOnly}
-                  data-testid="filter-pill-sample"
-                  className={`rounded-full border px-2.5 py-0.5 text-caption font-medium transition-colors ${
-                    sampleOnly
-                      ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
-                      : "border-line bg-canvas-subtle text-ink-secondary hover:border-brand-storefront-border hover:text-brand-storefront"
-                  }`}
-                  onClick={() => onToggleSampleOnly?.(!sampleOnly)}
-                >
-                  支持拿样
-                </button>
-              )}
               {capabilities.wholesaleEnabled && (
                 <button
                   type="button"
@@ -341,7 +326,7 @@ export function CatalogFilterBar({
                     setMoreCategoriesOpen(false);
                   }}
                 >
-                  {cat.name}
+                  {categoryNameOf(cat.code, visibleCategories)}
                 </button>
               );
             })}

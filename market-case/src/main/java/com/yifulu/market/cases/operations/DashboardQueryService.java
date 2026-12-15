@@ -256,9 +256,12 @@ public class DashboardQueryService {
         long pendingPayments = stateCount(tx.countByState(PaymentOrder.class, null), PaymentOrderState.PENDING);
         result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
         populatePlatformInvoiceQueues(context);
+        var voucherCounts = tx.countByState(PaymentVoucher.class, null);
         result.put(
                 "pendingBankVouchers",
-                stateCount(tx.countByState(PaymentVoucher.class, null), PaymentVoucherState.SUBMITTED));
+                Math.addExact(
+                        stateCount(voucherCounts, PaymentVoucherState.SUBMITTED),
+                        stateCount(voucherCounts, PaymentVoucherState.PRE_VERIFIED)));
         var refundCounts = tx.countByState(RefundOrder.class, null);
         result.put("pendingRefunds",
                 stateCount(refundCounts, RefundOrderState.REQUESTED)

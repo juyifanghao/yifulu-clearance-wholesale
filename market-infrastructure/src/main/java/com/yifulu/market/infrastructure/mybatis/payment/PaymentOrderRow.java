@@ -22,4 +22,7 @@ public record PaymentOrderRow(
         LocalDateTime verificationDeadlineAt,
         LocalDateTime prepayRequestedAt,
         String payerOpenId,
-        LocalDateTime createdAt) {}
+        LocalDateTime createdAt,
+        String claimMakerBy,
+        String claimMakerRef,
+        LocalDateTime claimMakerReceivedAt) {}

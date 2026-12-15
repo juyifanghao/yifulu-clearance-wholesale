@@ -15,24 +15,26 @@ function readOptionalQueueCount(value: number | null | undefined): number | null
 }
 
 /**
- * 统一平台「财务与对账」侧栏红标与「收款与退款处理」经营概览待办口径（Issue #337）：
- * 当服务端返回待核收款 / 退款 / 开票队列时，统一按 pendingPayments + pendingRefunds + pendingInvoices 汇总；
- * 仅存在 pendingBankVouchers 时回退银行水单计数，缺失时返回 null（概览展示 "—"，侧栏降级为 0）。
+ * 统一平台「财务与对账」侧栏红标与「收款与退款处理」经营概览待办口径：
+ * 优先按财务实际可执行的待核水单（pendingBankVouchers，含 SUBMITTED 与大额 PRE_VERIFIED）+ 退款 + 开票汇总，
+ * 排除买家尚未支付的微信 PENDING 订单噪音；仅当旧接口未返回 pendingBankVouchers 时回退 pendingPayments。
  */
 export function resolvePlatformFinanceQueueCount(
   summary: DashboardSummary | null | undefined,
 ): number | null {
   if (!summary) return null;
+  const vouchers = readOptionalQueueCount(summary.pendingBankVouchers);
   const payments = readOptionalQueueCount(summary.pendingPayments);
   const refunds = readOptionalQueueCount(summary.pendingRefunds);
   const invoices = readOptionalQueueCount(summary.pendingInvoices);
-  if (payments != null || refunds != null || invoices != null) {
-    return (payments ?? 0) + (refunds ?? 0) + (invoices ?? 0);
+  const actionablePayments = vouchers != null ? vouchers : payments;
+  if (actionablePayments != null || refunds != null || invoices != null) {
+    return (actionablePayments ?? 0) + (refunds ?? 0) + (invoices ?? 0);
   }
-  return readOptionalQueueCount(summary.pendingBankVouchers);
+  return null;
 }
 
-/** 生成平台经营概览「收款与退款处理」待办条目，副标题清晰拆解待核收款 / 水单、退款、开票明细 */
+/** 生成平台经营概览「收款与退款处理」待办条目，副标题清晰拆解待核水单、退款、开票明细 */
 export function buildPlatformFinanceTodoItem(
   summary: DashboardSummary | null | undefined,
 ): PlatformFinanceTodoItem {
@@ -43,11 +45,9 @@ export function buildPlatformFinanceTodoItem(
   const invoices = readOptionalQueueCount(summary?.pendingInvoices);
 
   let subtitle = "待核验银行转账";
-  if (summary && (payments != null || refunds != null || invoices != null)) {
+  if (summary && (vouchers != null || payments != null || refunds != null || invoices != null)) {
     const voucherPart = vouchers != null ? `水单 ${vouchers}` : `收款 ${payments ?? 0}`;
     subtitle = `${voucherPart} · 退款 ${refunds ?? 0} · 开票 ${invoices ?? 0}`;
-  } else if (vouchers != null) {
-    subtitle = vouchers > 0 ? `${vouchers} 笔银行转账水单待核验` : "暂无待核验银行水单";
   }
 
   return {

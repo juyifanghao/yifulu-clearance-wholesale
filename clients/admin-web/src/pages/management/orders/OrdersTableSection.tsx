@@ -199,7 +199,7 @@ export function OrdersTableSection({
             prefix={<SearchOutlined className="text-ink-placeholder" />}
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="搜索订单编号、店铺、收货人或商品名称"
+            placeholder="搜索订单编号、店铺、收货人、11位手机号或商品"
             className="w-72 sm:w-84"
           />
           <Select

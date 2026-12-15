@@ -1,1 +1,56 @@
-/* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+/* 页面复用 app.wxss 的表单、卡片与状态样式，并补充登录隐私勾选交互样式。 */
+
+.privacy-consent-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4rpx;
+  margin-top: 22rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+}
+
+.privacy-check-hit {
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 6rpx 0;
+}
+
+.privacy-checkbox {
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 8rpx;
+  border: 2rpx solid #CBD5E1;
+  background: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+}
+
+.privacy-checkbox.on {
+  background: var(--brand-orange);
+  border-color: var(--brand-orange);
+}
+
+.privacy-check-tick {
+  width: 14rpx;
+  height: 8rpx;
+  border-left: 3.5rpx solid #FFFFFF;
+  border-bottom: 3.5rpx solid #FFFFFF;
+  transform: rotate(-45deg);
+  margin-top: -3rpx;
+}
+
+.privacy-consent-text {
+  color: var(--ink-2);
+}
+
+.privacy-consent-link {
+  color: var(--brand-orange);
+  font-weight: 500;
+  padding: 6rpx 0;
+}

@@ -70,6 +70,7 @@ class DeployArtifactsSecurityTest {
             "PC_STOREFRONT_ENABLED",
             "ALLOWED_CATEGORIES",
             "BANK_TRANSFER_ENABLED",
+            "BANK_DUAL_CHECK_THRESHOLD_CENTS",
             "WECHAT_PAY_ENABLED",
             "WECHAT_SHIPPING_UPLOAD_ENABLED");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");

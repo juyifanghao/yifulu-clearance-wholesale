@@ -80,4 +80,20 @@ Page({
       });
     });
   },
+  onShareAppMessage() {
+    const q = String(this.data.q || "").trim();
+    return {
+      title: "易富路源头批发 · 阶梯透明价与同店混批",
+      path: q
+        ? "/pages/wholesale/index?q=" + encodeURIComponent(q)
+        : "/pages/wholesale/index",
+    };
+  },
+  onShareTimeline() {
+    const q = String(this.data.q || "").trim();
+    return {
+      title: "易富路源头批发 · 阶梯透明价与同店混批",
+      query: q ? "q=" + encodeURIComponent(q) : "",
+    };
+  },
 });

@@ -232,6 +232,13 @@ public class ResourceQueryService {
     ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
             String state, String orderId, String scene, boolean enrich,
             Function<SupplierDispatchView, ?> dispatchView) {
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, null, enrich,
+                dispatchView);
+    }
+
+    ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
+            String state, String orderId, String scene, String phone, boolean enrich,
+            Function<SupplierDispatchView, ?> dispatchView) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             ReadView readView = ReadView.of(view);
@@ -264,6 +271,7 @@ public class ResourceQueryService {
             }
             Class<? extends Aggregate> type = readView.aggregateType();
             String filterOrderId = blank(orderId);
+            String filterPhone = blank(phone);
             boolean newestFirst = NEWEST_FIRST_VIEWS.contains(view);
             if ("supplier".equals(scope)) {
                 var supplierPage = listSupplierView(tx, actor, view, supplierId, listScope.ownerId(), state, cursor,
@@ -273,9 +281,14 @@ public class ResourceQueryService {
                 }
             }
 
+            var rowMasker = maskingPolicy.listRowMasker(tx, actor, view, scope);
+            if (readView == ReadView.ORDERS && filterPhone != null) {
+                return listOrdersByPhoneOrKeyword(
+                        tx, listScope, filterOrderId, state, cursor, filterPhone, newestFirst, rowMasker);
+            }
+
             Predicate<Aggregate> predicate = row -> filterOrderId == null || orderIdMatches(row, filterOrderId);
 
-            var rowMasker = maskingPolicy.listRowMasker(tx, actor, view, scope);
             ReadPage page = queryListPage(tx, type, listScope, filterOrderId, state, cursor, newestFirst,
                     false, predicate, rowMasker);
             if (view.equals("dispatches")) {
@@ -286,6 +299,54 @@ public class ResourceQueryService {
             }
             return listEnricher.enrich(tx, actor, view, scope, page);
         });
+    }
+
+    private static ReadPage listOrdersByPhoneOrKeyword(
+            ReadRepository tx,
+            ReadAccessPolicy.ListScope listScope,
+            String filterOrderId,
+            String state,
+            String cursor,
+            String queryText,
+            boolean newestFirst,
+            Function<Aggregate, ?> rowMasker) {
+        String normalizedState = blank(state);
+        String trimmed = queryText.strip();
+        if (trimmed.matches("^1[3-9]\\d{9}$")) {
+            List<TradeOrder> matches = tx.findOrdersByReceiverPhone(trimmed, DEFAULT_PAGE_LIMIT);
+            var items = new ArrayList<Object>(matches.size());
+            for (TradeOrder order : matches) {
+                if (listScope.ownerId() != null && !listScope.ownerId().equals(order.ownerId())) {
+                    continue;
+                }
+                if (listScope.merchantId() != null && !listScope.merchantId().equals(order.merchantId())) {
+                    continue;
+                }
+                if (normalizedState != null && !normalizedState.equals(order.state())) {
+                    continue;
+                }
+                if (filterOrderId != null && !filterOrderId.equals(order.id())) {
+                    continue;
+                }
+                items.add(rowMasker.apply(order));
+            }
+            return new ReadPage(items, null);
+        }
+        String needle = trimmed.toLowerCase(java.util.Locale.ROOT);
+        Predicate<TradeOrder> keywordFilter = order -> {
+            if (filterOrderId != null && !filterOrderId.equals(order.id())) {
+                return false;
+            }
+            if (order.id().toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                return true;
+            }
+            var delivery = order.delivery();
+            return (delivery.phone() != null && delivery.phone().toLowerCase(java.util.Locale.ROOT).contains(needle))
+                    || (delivery.receiver() != null
+                            && delivery.receiver().toLowerCase(java.util.Locale.ROOT).contains(needle));
+        };
+        return scanFiltered(tx, TradeOrder.class, listScope.ownerId(), listScope.merchantId(), state, cursor,
+                DEFAULT_PAGE_LIMIT, newestFirst, keywordFilter, rowMasker);
     }
 
     private static Optional<Listing> findListingProjection(ReadRepository tx, String id) {

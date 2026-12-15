@@ -63,7 +63,7 @@ export function BuyerCenterNav({
     pendingAfterSalesCount ?? cachedAfterSalesCount;
 
   const navBtnClass = (active: boolean) =>
-    `flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-console font-semibold transition-colors ${
+    `flex w-auto shrink-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-console font-semibold transition-colors lg:w-full ${
       active
         ? "bg-brand-storefront-soft text-brand-storefront shadow-2xs"
         : "text-ink-secondary hover:bg-canvas-storefront hover:text-ink-storefront"

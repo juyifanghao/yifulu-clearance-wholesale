@@ -89,7 +89,10 @@ final class PaymentAndInvoiceResponseMapper {
                 value.refundedCents(),
                 value.voucherDeadlineAt(),
                 value.verificationDeadlineAt(),
-                value.prepayRequestedAt());
+                value.prepayRequestedAt(),
+                value.claimMakerBy(),
+                value.claimMakerRef(),
+                value.claimMakerReceivedAt());
     }
 
     static PaymentVoucherResponseDTO from(PaymentVoucher value) {
@@ -106,7 +109,10 @@ final class PaymentAndInvoiceResponseMapper {
                 value.state(),
                 value.reviewedBy(),
                 value.bankReference(),
-                value.submittedAt());
+                value.submittedAt(),
+                value.preVerifiedBy(),
+                value.preVerifiedAmountCents(),
+                value.preVerifiedReceivedAt());
     }
 
     static RefundOrderResponseDTO from(RefundOrder value) {

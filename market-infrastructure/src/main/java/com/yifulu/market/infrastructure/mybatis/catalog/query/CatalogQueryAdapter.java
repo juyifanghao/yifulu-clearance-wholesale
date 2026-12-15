@@ -4,6 +4,7 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository.CatalogQuery;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository.PriceCursor;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogSort;
+import com.yifulu.market.domain.catalog.service.CatalogKeywordSearch;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository.CompositeCursor;
@@ -65,7 +66,26 @@ public final class CatalogQueryAdapter {
             return List.of();
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
-        String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
+        CatalogKeywordSearch.SearchPlan plan = CatalogKeywordSearch.parse(catalogQuery.keyword());
+        List<List<List<String>>> keywordTerms = plan.isEmpty() ? null : plan.toLikeTerms();
+        List<String> keywordPatterns = flattenLikeTerms(keywordTerms);
+        List<String> strictResult = runCatalogIdSearch(
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, false);
+        if (!strictResult.isEmpty() || !plan.supportsFallbackOr()) {
+            return strictResult;
+        }
+        return runCatalogIdSearch(
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, true);
+    }
+
+    private List<String> runCatalogIdSearch(
+            CatalogQueryMapper mapper,
+            CatalogQuery catalogQuery,
+            boolean wantClearance,
+            boolean wantWholesale,
+            List<List<List<String>>> keywordTerms,
+            List<String> keywordPatterns,
+            boolean matchAnyTerm) {
         String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
         boolean inStockOnly = catalogQuery.inStockOnly();
         boolean singleUnitOnly = catalogQuery.singleUnitOnly();
@@ -78,7 +98,10 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.saleMode(),
-                        keywordLike,
+                        null,
+                        keywordTerms,
+                        keywordPatterns,
+                        matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
                         afterId,
@@ -89,7 +112,10 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.spuId(),
-                        keywordLike,
+                        null,
+                        keywordTerms,
+                        keywordPatterns,
+                        matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
                         sampleOnly,
@@ -129,7 +155,27 @@ public final class CatalogQueryAdapter {
             return List.of();
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
-        String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
+        CatalogKeywordSearch.SearchPlan plan = CatalogKeywordSearch.parse(catalogQuery.keyword());
+        List<List<List<String>>> keywordTerms = plan.isEmpty() ? null : plan.toLikeTerms();
+        List<String> keywordPatterns = flattenLikeTerms(keywordTerms);
+        List<CatalogCandidate> strictResult = runCatalogPriceSearch(
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, false);
+        if (!strictResult.isEmpty() || !plan.supportsFallbackOr()) {
+            return strictResult;
+        }
+        return runCatalogPriceSearch(
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, true);
+    }
+
+    private List<CatalogCandidate> runCatalogPriceSearch(
+            CatalogQueryMapper mapper,
+            CatalogQuery catalogQuery,
+            boolean wantClearance,
+            boolean wantWholesale,
+            List<List<List<String>>> keywordTerms,
+            List<String> keywordPatterns,
+            boolean matchAnyTerm) {
+        CatalogSort sortBy = catalogQuery.sortBy();
         boolean inStockOnly = catalogQuery.inStockOnly();
         boolean singleUnitOnly = catalogQuery.singleUnitOnly();
         boolean sampleOnly = catalogQuery.sampleOnly();
@@ -146,7 +192,10 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.saleMode(),
-                        keywordLike,
+                        null,
+                        keywordTerms,
+                        keywordPatterns,
+                        matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
                         ascending,
@@ -160,7 +209,10 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.spuId(),
-                        keywordLike,
+                        null,
+                        keywordTerms,
+                        keywordPatterns,
+                        matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
                         sampleOnly,
@@ -196,6 +248,19 @@ public final class CatalogQueryAdapter {
         }
         merged.sort(order);
         return merged.size() <= limit ? List.copyOf(merged) : List.copyOf(merged.subList(0, limit));
+    }
+
+    private static List<String> flattenLikeTerms(List<List<List<String>>> keywordTerms) {
+        if (keywordTerms == null || keywordTerms.isEmpty()) {
+            return null;
+        }
+        var flat = new ArrayList<String>();
+        for (List<List<String>> subGroups : keywordTerms) {
+            for (List<String> patterns : subGroups) {
+                flat.addAll(patterns);
+            }
+        }
+        return List.copyOf(flat);
     }
 
     @SuppressWarnings("unchecked")

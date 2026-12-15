@@ -10,8 +10,6 @@
       <text class="wholesale-point">满量立减透明价</text>
       <text class="wholesale-point-dot">·</text>
       <text class="wholesale-point">支持同店混批</text>
-      <text class="wholesale-point-dot">·</text>
-      <text class="wholesale-point">精选货源可拿样</text>
     </view>
   </view>
 
@@ -53,7 +51,6 @@
     </view>
     <view class="capability-bar wholesale-capability-bar">
       <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
-      <view class="filter-toggle {{sampleOnly ? 'active' : ''}}" bindtap="toggleSampleOnly">支持拿样</view>
       <view class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">可混批</view>
     </view>
   </view>

@@ -99,12 +99,17 @@ class PaymentAndFulfillmentEnumTest {
             assertSame(value, PaymentVoucherState.parse(value.name()));
             assertSame(value, PaymentVoucherState.parse(" " + value.name() + " "));
         }
-        assertEquals(4, PaymentVoucherState.values().length);
+        assertEquals(5, PaymentVoucherState.values().length);
 
         assertTrue(PaymentVoucherState.SUBMITTED.isSubmitted());
         assertFalse(PaymentVoucherState.SUBMITTED.isTerminal());
         assertTrue(PaymentVoucherState.SUBMITTED.canReview(true));
         assertTrue(PaymentVoucherState.SUBMITTED.canReview(false));
+
+        assertTrue(PaymentVoucherState.PRE_VERIFIED.isPreVerified());
+        assertFalse(PaymentVoucherState.PRE_VERIFIED.isTerminal());
+        assertTrue(PaymentVoucherState.PRE_VERIFIED.canReview(true));
+        assertTrue(PaymentVoucherState.PRE_VERIFIED.canReview(false));
 
         assertTrue(PaymentVoucherState.VERIFIED.isVerified());
         assertTrue(PaymentVoucherState.VERIFIED.isTerminal());

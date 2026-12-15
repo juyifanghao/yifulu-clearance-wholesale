@@ -40,4 +40,5 @@ public record TradeOrderRow(
         String taxSupportedInvoiceTypes,
         Boolean taxPriceInclusive,
         Boolean taxFreightInvoicable,
-        Integer taxIssueLeadDays) {}
+        Integer taxIssueLeadDays,
+        String previewId) {}

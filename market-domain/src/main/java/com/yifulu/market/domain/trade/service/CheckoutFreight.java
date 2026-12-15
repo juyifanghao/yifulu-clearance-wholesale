@@ -145,9 +145,12 @@ public final class CheckoutFreight {
             weightTotal = Checks.addAmount(weightTotal, scheduleFee);
         }
         long totalOnlineFreight = Checks.addAmount(Checks.addAmount(fixedTotal, perUnitFeeTotalCents), weightTotal);
-        String settlement = hasFreightCollect
-                ? FreightSettlement.COLLECT_ON_DELIVERY.name()
-                : FreightSettlement.PREPAID_ONLINE.name();
+        boolean mixedWithCollect = hasFreightCollect && totalOnlineFreight > 0L;
+        String settlement = mixedWithCollect
+                ? FreightSettlement.MIXED.name()
+                : (hasFreightCollect
+                        ? FreightSettlement.COLLECT_ON_DELIVERY.name()
+                        : FreightSettlement.PREPAID_ONLINE.name());
         String mode = resolveOnlineMode(totalOnlineFreight);
         String note = hasFreightCollect
                 ? resolveCollectNote(totalOnlineFreight)

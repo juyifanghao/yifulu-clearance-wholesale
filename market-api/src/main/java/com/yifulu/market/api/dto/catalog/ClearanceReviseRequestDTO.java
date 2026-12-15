@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 
 public record ClearanceReviseRequestDTO(
@@ -26,4 +27,15 @@ public record ClearanceReviseRequestDTO(
         String supplierSkuCode,
         Long supplierCostCents,
         String baseUnit,
-        Integer unitsPerPackage) {}
+        Integer unitsPerPackage,
+        List<String> allowedPickupPointIds) {
+    public ClearanceReviseRequestDTO(
+            String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
+            DisclosureRequestDTO disclosure, Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents,
+            Instant expiresAt, FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode,
+            Long supplierCostCents, String baseUnit, Integer unitsPerPackage) {
+        this(lotId, expectedVersion, title, priceCents, negotiable, disclosure, deliveryMethods, deliveryFeeCents,
+                expiresAt, fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, baseUnit, unitsPerPackage,
+                null);
+    }
+}

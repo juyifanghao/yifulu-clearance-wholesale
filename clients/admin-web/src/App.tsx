@@ -11,6 +11,7 @@ import {
   resolveWorkspaceSwitchDecision,
 } from "./app/AppWorkspaceHelpers";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
+import { withChunkReload } from "./app/chunkReload";
 import { backofficeWorkspacesForUser } from "./domain/accessControl";
 import { pickPreferredMerchant } from "./domain/merchantEntry";
 import { resolveSyncedHash, sectionFromHash, workspaceFromHash } from "./domain/navigation";
@@ -29,11 +30,22 @@ import { queryKeys } from "./queries/queryKeys";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
 import type { LiveUser, PlatformSection, Workspace } from "./types";
 
+const WORKSPACE_DOCUMENT_TITLES: Readonly<Record<Workspace, string>> = {
+  buyer: "易富路批采商城 · 源头批发与企业清仓",
+  merchant: "易富路商家工作台",
+  supplier: "易富路代发门户",
+  platform: "易富路平台管理台",
+};
+
 const StorefrontHost = lazy(() =>
-  import("./app/StorefrontHost").then((m) => ({ default: m.StorefrontHost })),
+  withChunkReload(() =>
+    import("./app/StorefrontHost").then((m) => ({ default: m.StorefrontHost })),
+  ),
 );
 const ConsoleHost = lazy(() =>
-  import("./app/ConsoleHost").then((m) => ({ default: m.ConsoleHost })),
+  withChunkReload(() =>
+    import("./app/ConsoleHost").then((m) => ({ default: m.ConsoleHost })),
+  ),
 );
 
 function TopLevelBootFallback() {
@@ -54,8 +66,15 @@ function DualHostRouterDispatcher() {
   const section: PlatformSection = sectionFromHash(routeHash) ?? "dashboard";
 
   const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(false);
-  const { healthChecking, allowedSellerTypes, enabledScenes } =
+  const [dismissedSiteNotice, setDismissedSiteNotice] = useState<string>("");
+  const { healthChecking, allowedSellerTypes, enabledScenes, siteNotice } =
     useRuntimeHealth(setPcStorefrontEnabled);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = WORKSPACE_DOCUMENT_TITLES[workspace] ?? "易富路 · B2B 批采与企业清仓平台";
+    }
+  }, [workspace]);
   const { toastMessages, notify } = useConsoleToasts();
   const {
     liveUser,
@@ -247,49 +266,74 @@ function DualHostRouterDispatcher() {
     return <Navigate to={redirectPath} replace />;
   }
 
+  const siteNoticeBanner =
+    siteNotice && dismissedSiteNotice !== siteNotice ? (
+      <div
+        data-testid="global-site-notice"
+        role="status"
+        className="flex items-center justify-between gap-3 border-b border-status-warning-border bg-status-warning-bg px-4 py-1.5 text-caption text-ink-storefront"
+      >
+        <span className="truncate font-medium">公告：{siteNotice}</span>
+        <button
+          type="button"
+          className="shrink-0 rounded px-1.5 py-0.5 text-caption text-ink-muted hover:bg-black/5 hover:text-ink-storefront"
+          aria-label="关闭全站公告"
+          onClick={() => setDismissedSiteNotice(siteNotice)}
+        >
+          关闭
+        </button>
+      </div>
+    ) : null;
+
   if (workspace === "buyer") {
     if (healthChecking || !pcStorefrontEnabled) {
       return <TopLevelBootFallback />;
     }
     return (
-      <Suspense fallback={<TopLevelBootFallback />}>
-        <StorefrontHost
-          user={liveUser}
-          sessionChecking={sessionChecking}
-          toastMessages={toastMessages}
-          onUserChange={setLiveUser}
-          onSwitchWorkspace={changeWorkspace}
-          onLogout={handleLogout}
-          onNotify={notify}
-        />
-      </Suspense>
+      <>
+        {siteNoticeBanner}
+        <Suspense fallback={<TopLevelBootFallback />}>
+          <StorefrontHost
+            user={liveUser}
+            sessionChecking={sessionChecking}
+            toastMessages={toastMessages}
+            onUserChange={setLiveUser}
+            onSwitchWorkspace={changeWorkspace}
+            onLogout={handleLogout}
+            onNotify={notify}
+          />
+        </Suspense>
+      </>
     );
   }
 
   return (
-    <Suspense fallback={<TopLevelBootFallback />}>
-      <ConsoleHost
-        workspace={workspace}
-        section={section}
-        liveUser={liveUser}
-        currentMerchant={currentMerchant}
-        sessionChecking={sessionChecking}
-        pcStorefrontEnabled={pcStorefrontEnabled}
-        allowedSellerTypes={allowedSellerTypes}
-        enabledScenes={enabledScenes}
-        availableWorkspaces={availableWorkspaces}
-        toastMessages={toastMessages}
-        onGoStorefront={() => changeWorkspace("buyer")}
-        onLoggedIn={handleLoggedIn}
-        onRefreshOnboardingUser={handleRefreshOnboardingUser}
-        onSelectMerchant={handleSelectMerchant}
-        onMerchantResubmitted={handleMerchantResubmitted}
-        onWorkspaceChange={changeWorkspace}
-        onSectionChange={handleSectionChange}
-        onLogout={handleLogout}
-        onNotify={notify}
-      />
-    </Suspense>
+    <>
+      {siteNoticeBanner}
+      <Suspense fallback={<TopLevelBootFallback />}>
+        <ConsoleHost
+          workspace={workspace}
+          section={section}
+          liveUser={liveUser}
+          currentMerchant={currentMerchant}
+          sessionChecking={sessionChecking}
+          pcStorefrontEnabled={pcStorefrontEnabled}
+          allowedSellerTypes={allowedSellerTypes}
+          enabledScenes={enabledScenes}
+          availableWorkspaces={availableWorkspaces}
+          toastMessages={toastMessages}
+          onGoStorefront={() => changeWorkspace("buyer")}
+          onLoggedIn={handleLoggedIn}
+          onRefreshOnboardingUser={handleRefreshOnboardingUser}
+          onSelectMerchant={handleSelectMerchant}
+          onMerchantResubmitted={handleMerchantResubmitted}
+          onWorkspaceChange={changeWorkspace}
+          onSectionChange={handleSectionChange}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
+      </Suspense>
+    </>
   );
 }
 

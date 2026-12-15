@@ -15,9 +15,11 @@ export function shouldPreferVoucher(
   current: VoucherPreferenceCandidate | undefined,
 ): boolean {
   if (!current) return true;
-  const candSub = candidate.state === "SUBMITTED";
-  const curSub = current.state === "SUBMITTED";
-  if (candSub !== curSub) return candSub;
+  const rank = (state: string) =>
+    state === "PRE_VERIFIED" ? 2 : state === "SUBMITTED" ? 1 : 0;
+  const candRank = rank(candidate.state);
+  const curRank = rank(current.state);
+  if (candRank !== curRank) return candRank > curRank;
 
   const candTime = String(candidate.submittedAt ?? "").trim();
   const curTime = String(current.submittedAt ?? "").trim();
@@ -33,11 +35,13 @@ export function shouldPreferVoucher(
   return Number(candidate.version ?? 0) > Number(current.version ?? 0);
 }
 
-/** 财务列表水单状态中文标签，区分待核验 / 已通过 / 已驳回 / 已关闭。 */
+/** 财务列表水单状态中文标签，区分待核验 / 初核待复核 / 已通过 / 已驳回 / 已关闭。 */
 export function voucherStatusLabel(state?: string | null): string {
   switch (String(state ?? "").trim().toUpperCase()) {
     case "SUBMITTED":
       return "待核验水单";
+    case "PRE_VERIFIED":
+      return "初核通过（待二次复核）";
     case "VERIFIED":
     case "APPROVED":
       return "已通过";

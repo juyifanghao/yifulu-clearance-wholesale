@@ -318,6 +318,34 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    public Optional<String> findOrderIdByOwnerAndPreviewId(String ownerId, String previewId) {
+        if (ownerId == null || ownerId.isBlank() || previewId == null || previewId.isBlank()) {
+            return Optional.empty();
+        }
+        String found = session.getMapper(TradeOrderMapper.class)
+                .selectIdByOwnerAndPreviewId(ownerId.strip(), previewId.strip());
+        return Optional.ofNullable(found);
+    }
+
+    @Override
+    public List<com.yifulu.market.domain.trade.model.aggregate.TradeOrder> findOrdersByReceiverPhone(
+            String normalizedPhone, int limit) {
+        if (normalizedPhone == null || normalizedPhone.isBlank()) {
+            return List.of();
+        }
+        return tradePayment.findOrdersByReceiverPhone(normalizedPhone.strip(), requirePositiveLimit(limit));
+    }
+
+    @Override
+    public boolean hasAnyOrderForListing(String listingId) {
+        if (listingId == null || listingId.isBlank()) {
+            return false;
+        }
+        return session.getMapper(TradeOrderMapper.class)
+                .selectAnyOrderIdByListingId(listingId.strip()) != null;
+    }
+
+    @Override
     public int deleteCommandReceiptsCreatedBefore(Instant cutoff, int limit) {
         requireWritable();
         Objects.requireNonNull(cutoff, "cutoff");

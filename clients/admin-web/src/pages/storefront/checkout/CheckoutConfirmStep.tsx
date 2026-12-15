@@ -567,7 +567,7 @@ export function CheckoutConfirmStep({
   }
 
   return (
-    <div className="flex-1 space-y-4 overflow-y-auto p-5">
+    <div className="flex-1 space-y-4 overflow-y-auto px-5 pt-5 pb-0">
       <CheckoutDeliverySection
         canShip={canShip}
         canPickup={canPickup}

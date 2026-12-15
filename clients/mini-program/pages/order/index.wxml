@@ -82,15 +82,16 @@
       <view wx:if="{{order.payExpired}}" class="note pay-expired-note">订单支付时效已截止，请重新下单</view>
       <button wx:if="{{wechat && (!payment || payment.channel === 'WECHAT')}}" class="primary pay-btn" bindtap="pay" disabled="{{busy || order.payExpired}}">微信支付 ¥{{order.totalText}}</button>
       <button wx:if="{{simulator && (!payment || payment.channel === 'WECHAT')}}" class="primary pay-btn" bindtap="simulatePay" disabled="{{busy || order.payExpired}}">模拟微信支付（演示，不扣款）</button>
-      <block wx:if="{{bank && (!payment || payment.channel === 'BANK')}}">
+      <block wx:if="{{bank && order.totalCents >= 200000 && (!payment || payment.channel === 'BANK')}}">
+        <view class="note">大额企业对公转账（满 ¥2,000）支持上传银行回单，亦可登录 PC 端对公核验与打印报价</view>
         <view class="label">付款户名与转账备注（选填）</view>
         <input value="{{payerNote}}" bindinput="onPayerNote" placeholder="填写付款方户名或转账备注（最多 500 字）" maxlength="500" disabled="{{busy || order.payExpired}}"/>
         <button class="secondary pay-btn" bindtap="voucher" disabled="{{busy || order.payExpired}}">{{latestVoucher && latestVoucher.state === 'REJECTED' ? '重新上传对公转账回单' : (latestVoucher && latestVoucher.state === 'SUBMITTED' ? '补充上传转账回单' : '上传对公转账回单')}}</button>
       </block>
       <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'SUBMITTED'}}" class="note">水单审核中：财务正在核对对公到账流水{{latestVoucher.submittedText ? '（提交于 ' + latestVoucher.submittedText + '）' : ''}}</view>
       <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'REJECTED'}}" class="error">水单已驳回：{{latestVoucher.rejectReason}}</view>
-      <view wx:if="{{bank && bankPayee}}" class="note">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
-      <view wx:if="{{!wechat && !simulator && !bank}}" class="note">暂未开通在线收款，请联系商家</view>
+      <view wx:if="{{bank && order.totalCents >= 200000 && bankPayee}}" class="note">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
+      <view wx:if="{{!wechat && !simulator && !(bank && order.totalCents >= 200000)}}" class="note">暂未开通在线收款，请联系商家</view>
     </view>
 
     <!-- 提货码面板 -->
@@ -267,13 +268,14 @@
           <text class="tabular-nums">¥{{order.goodsText}}</text>
         </view>
         <view class="summary-row">
-          <text class="muted">运费</text>
+          <text class="muted">{{order.isMixedFreight ? '线上预付运费' : '运费'}}</text>
           <text wx:if="{{order.awaitingFreightQuote}}" class="freight-accent">待商家核定</text>
+          <text wx:elif="{{order.isMixedFreight}}" class="tabular-nums">¥{{order.freightText}}（另含部分商品专线到付）</text>
           <text wx:elif="{{order.isMixedFreightCollect}}" class="tabular-nums">线上运费 ¥{{order.freightText}} + 部分商品专线到付（线下结算）</text>
           <text wx:elif="{{order.isFreightCollect}}" class="tabular-nums">¥0.00（专线运费到付，非包邮）</text>
           <text wx:else="" class="tabular-nums">{{order.isPickup && order.freightCents === 0 ? '免运费（门店自提）' : '¥' + order.freightText}}</text>
         </view>
-        <view wx:if="{{order.isFreightCollect && order.freightNote}}" class="kv kv-wide">
+        <view wx:if="{{(order.isFreightCollect || order.isMixedFreight) && order.freightNote}}" class="kv kv-wide">
           <text class="k">运费/装卸说明</text>
           <text class="v">{{order.freightNote}}</text>
         </view>

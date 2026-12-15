@@ -126,7 +126,8 @@ final class GovernanceResponseMapper {
                 value.contactPhone(),
                 value.businessHours(),
                 value.enabled(),
-                value.updatedAt());
+                value.updatedAt(),
+                value.supportsHeavyClearance());
     }
 
     static StorefrontResponseDTO from(Storefront value) {
@@ -159,7 +160,7 @@ final class GovernanceResponseMapper {
                 Collections.unmodifiableMap(listingMap));
     }
 
-    private static FreightPolicyResponseDTO from(FreightPolicy policy) {
+    static FreightPolicyResponseDTO from(FreightPolicy policy) {
         if (policy == null) {
             return null;
         }
@@ -227,7 +228,8 @@ final class GovernanceResponseMapper {
                 value.requestedAt(),
                 value.message(),
                 value.state(),
-                value.reply());
+                value.reply(),
+                value.contactPhone());
     }
 
     static ReconciliationResponseDTO from(Reconciliation value) {

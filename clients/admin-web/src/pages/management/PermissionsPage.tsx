@@ -181,8 +181,20 @@ export function PermissionsPage({
     ? "平台全局"
     : (currentMerchant?.name ?? "当前店铺");
 
-  const roles = useMemo(
-    () => [
+  const roles = useMemo(() => {
+    if (remoteRoles.length > 0) {
+      return remoteRoles.map((item) => ({
+        id: item.id || item.code,
+        name: ROLE_CODE_LABEL[item.code] ?? item.name,
+        scope: scopeLabel,
+        members: activeCountByRole.get(item.id) ?? 0,
+        permissions: item.permissions.length,
+        enabled: item.enabled,
+        bindableRoleId: item.id,
+        viewableRole: item,
+      }));
+    }
+    return [
       {
         id: "session-self",
         name: liveRoles.length
@@ -195,19 +207,8 @@ export function PermissionsPage({
         bindableRoleId: "",
         viewableRole: undefined as RemoteRoleItem | undefined,
       },
-      ...remoteRoles.map((item) => ({
-        id: item.id || item.code,
-        name: ROLE_CODE_LABEL[item.code] ?? item.name,
-        scope: scopeLabel,
-        members: activeCountByRole.get(item.id) ?? 0,
-        permissions: item.permissions.length,
-        enabled: item.enabled,
-        bindableRoleId: item.id,
-        viewableRole: item,
-      })),
-    ],
-    [liveRoles, scopeLabel, livePermissions.length, remoteRoles, activeCountByRole],
-  );
+    ];
+  }, [liveRoles, scopeLabel, livePermissions.length, remoteRoles, activeCountByRole]);
 
   const toggleBindingMutation = useRoleBindingMutation(
     liveUser?.id,
@@ -274,9 +275,6 @@ export function PermissionsPage({
           <h1 className="m-0 text-xl font-bold text-ink-primary">
             {isPlatform ? "角色与权限" : "员工与权限"}
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            管理岗位角色定义、细粒度操作权限矩阵与成员账号授权绑定
-          </p>
         </div>
 
         <Space size={8} wrap>

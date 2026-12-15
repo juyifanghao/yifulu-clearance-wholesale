@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  Camera,
   ChevronDown,
   Clock,
   FileCheck2,
@@ -34,7 +33,6 @@ import {
 } from "./app/storefrontCatalogRules";
 import type { StorefrontSellerFilter } from "./app/storefrontFilterReducer";
 import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
-import { ImageSearchHelperModal } from "./ImageSearchHelperModal";
 import { StorefrontCompactStickyBar } from "./StorefrontCompactStickyBar";
 import { SF_CONTAINER } from "./StorefrontPrimitives";
 import {
@@ -172,7 +170,6 @@ export function StorefrontHeader({
   );
   const [historyOpen, setHistoryOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<TopDropdownKey | null>(null);
-  const [imageSearchOpen, setImageSearchOpen] = useState(false);
   const [compactVisible, setCompactVisible] = useState(false);
 
   const isHeroSeamless = heroSeamless ?? pageView === "market";
@@ -297,13 +294,16 @@ export function StorefrontHeader({
   const externalEntryEnabled = capabilities.externalMerchantEntryEnabled;
   const canEnterMerchantCenter =
     hasMerchantCenter && (!ownerRejectedMerchant || !externalEntryEnabled);
+  const hasBackofficeAccess = hasSupplierCenter || hasPlatformCenter;
   const showOpenOrResubmitEntry =
     !canEnterMerchantCenter && externalEntryEnabled;
+  const showCooperationEntry =
+    !canEnterMerchantCenter && !externalEntryEnabled && !hasBackofficeAccess;
   const showMerchantDropdown =
     canEnterMerchantCenter ||
     showOpenOrResubmitEntry ||
-    hasSupplierCenter ||
-    hasPlatformCenter;
+    showCooperationEntry ||
+    hasBackofficeAccess;
 
   const merchantMenuLabel = canEnterMerchantCenter
     ? "商家工作台"
@@ -311,7 +311,11 @@ export function StorefrontHeader({
       ? ownerRejectedMerchant
         ? "重新申请开店"
         : "免费入驻"
-      : "工作台";
+      : hasBackofficeAccess
+        ? "工作台"
+        : showCooperationEntry
+          ? "供货/回收合作"
+          : "工作台";
 
   return (
     <>
@@ -539,6 +543,20 @@ export function StorefrontHeader({
                                 : "批发商免费入驻"}
                           </button>
                         )}
+                        {showCooperationEntry && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                            onClick={() => {
+                              setOpenDropdown(null);
+                              onOpenShopApply();
+                            }}
+                          >
+                            <Handshake size={14} aria-hidden="true" />
+                            设备回收 / 供货合作
+                          </button>
+                        )}
                         {hasSupplierCenter && (
                           <button
                             type="button"
@@ -572,9 +590,9 @@ export function StorefrontHeader({
               </nav>
             </div>
 
-            {/* 右侧：上 20px 线性图标 + 下 12px 文字纵向双层矩阵（gap 24px，零竖线） + 纯白圆角登录按钮 */}
-            <div className="flex items-center gap-6">
-              <div className="flex items-center gap-6">
+            {/* 右侧：上 20px 线性图标 + 下 12px 文字纵向双层矩阵（移动端自适应防溢出） + 纯白圆角登录按钮 */}
+            <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-6">
+              <div className="flex flex-wrap items-center gap-3.5 sm:gap-6">
                 <button
                   type="button"
                   className="group relative flex flex-col items-center gap-1 text-white/95 transition-opacity hover:text-white hover:opacity-100"
@@ -856,23 +874,6 @@ export function StorefrontHeader({
                     搜索
                   </button>
                 </form>
-
-                <button
-                  type="button"
-                  aria-label="以图找货"
-                  className="inline-flex h-[46px] shrink-0 items-center gap-1.5 rounded-[12px] bg-white px-4 text-[14px] font-semibold text-[#1F2937] shadow-[0_6px_20px_rgba(168,42,0,0.16)] transition-colors hover:bg-[#FFF8F4] hover:text-[#FF5500]"
-                  onClick={() => {
-                    setHistoryOpen(false);
-                    setImageSearchOpen(true);
-                  }}
-                >
-                  <Camera
-                    size={17}
-                    className="text-[#475569] transition-colors"
-                    aria-hidden="true"
-                  />
-                  <span className="hidden sm:inline">以图找货</span>
-                </button>
               </div>
 
               {/* 最近搜索历史弹层 */}
@@ -959,19 +960,9 @@ export function StorefrontHeader({
           clearSearchHistoryAll(historyScopeId);
           setSearchHistory([]);
         }}
-        onOpenImageSearch={() => {
-          setHistoryOpen(false);
-          setImageSearchOpen(true);
-        }}
         onGoHome={onGoHome}
         onOpenCart={onOpenCart}
         onOpenBuyerCenter={onOpenBuyerCenter}
-      />
-
-      <ImageSearchHelperModal
-        open={imageSearchOpen}
-        onClose={() => setImageSearchOpen(false)}
-        onSearchKeyword={handlePickKeyword}
       />
     </>
   );

@@ -25,6 +25,19 @@ const {
   reconcilePendingOrderPlace,
 } = require("./txRecovery");
 
+const DUPLICATE_PENDING_ORDER_MESSAGE =
+  "您已有一笔相同商品与金额的待付款订单，请勿重复提交，请前往「我的订单」继续支付";
+
+function fnv1aHex(input) {
+  let h = 0x811c9dc5;
+  const text = String(input == null ? "" : input);
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
 function collectCartTitleMap(previewItems, latestCart) {
   const titleById = Object.create(null);
   for (const pi of previewItems || []) {
@@ -148,11 +161,11 @@ function notifyPriceChangedModal(params) {
 
 /**
  * Decide recovery path after `order.place` fails with `REJECTED`.
- * Priority: listing unavailable -> CART_CHANGED_REPREVIEW(fromCart) -> PRICE_CHANGED -> CHECKOUT_CHANGED_REPREVIEW -> CHECKOUT_QUOTE_EXPIRED -> rethrow.
+ * Priority: listing unavailable -> DUPLICATE_PENDING_ORDER -> CART_CHANGED_REPREVIEW(fromCart) -> PRICE_CHANGED -> CHECKOUT_CHANGED_REPREVIEW -> CHECKOUT_QUOTE_EXPIRED -> rethrow.
  * @param {{ err: any, fromCart: boolean, hasSelections: boolean }} params
  * @returns {{
- *   outcome: "LISTING_UNAVAILABLE" | "CART_CHANGED" | "PRICE_CHANGED" | "CHECKOUT_CHANGED" | "STALE_QUOTE" | "REJECTED",
- *   recovery: "UNAVAILABLE" | "SYNC_CART" | "REPREVIEW_PRICE_CHANGED" | "REPREVIEW_CHECKOUT_CHANGED" | "REPREVIEW" | "NONE",
+ *   outcome: "LISTING_UNAVAILABLE" | "DUPLICATE_PENDING_ORDER" | "CART_CHANGED" | "PRICE_CHANGED" | "CHECKOUT_CHANGED" | "STALE_QUOTE" | "REJECTED",
+ *   recovery: "UNAVAILABLE" | "DUPLICATE_PENDING_ORDER" | "SYNC_CART" | "REPREVIEW_PRICE_CHANGED" | "REPREVIEW_CHECKOUT_CHANGED" | "REPREVIEW" | "NONE",
  *   rethrow: boolean,
  * }}
  */
@@ -162,6 +175,13 @@ function decideSubmitOrderFailure(params) {
     return {
       outcome: "LISTING_UNAVAILABLE",
       recovery: "UNAVAILABLE",
+      rethrow: false,
+    };
+  }
+  if (err && err.code === "DUPLICATE_PENDING_ORDER") {
+    return {
+      outcome: "DUPLICATE_PENDING_ORDER",
+      recovery: "DUPLICATE_PENDING_ORDER",
       rethrow: false,
     };
   }
@@ -589,6 +609,8 @@ async function runCheckoutSubmit(page, deps) {
   }
   let repreviewMode = "";
   let cartChanged = false;
+  let duplicatePending = false;
+  let duplicatePendingRef = "";
   page._submitting = true;
   try {
     await run(page, async () => {
@@ -635,8 +657,16 @@ async function runCheckoutSubmit(page, deps) {
         }
       }
       if (!idemKey) {
-        idemKey =
-          api && typeof api.uid === "function" ? api.uid() : generateTxKey();
+        const expectedPreviewId =
+          placePayload && typeof placePayload.expectedPreviewId === "string"
+            ? placePayload.expectedPreviewId.trim()
+            : "";
+        if (userId && expectedPreviewId) {
+          idemKey = "ord_" + fnv1aHex(userId + ":" + expectedPreviewId);
+        } else {
+          idemKey =
+            api && typeof api.uid === "function" ? api.uid() : generateTxKey();
+        }
       }
       if (userId) {
         saveOrderPlaceHandle({
@@ -685,7 +715,7 @@ async function runCheckoutSubmit(page, deps) {
           api && typeof api.classifyCommandOutcome === "function"
             ? api.classifyCommandOutcome(e)
             : classifyCommandOutcome(e);
-        if (txOutcome === "REJECTED") {
+        if (txOutcome === "REJECTED" || (e && e.code === "DUPLICATE_PENDING_ORDER")) {
           if (userId) {
             removeOrderPlaceHandle(userId, idemKey);
           }
@@ -704,6 +734,11 @@ async function runCheckoutSubmit(page, deps) {
         }
         if (decision.recovery === "UNAVAILABLE") {
           page.enterUnavailableState(e);
+          return;
+        }
+        if (decision.recovery === "DUPLICATE_PENDING_ORDER") {
+          duplicatePending = true;
+          duplicatePendingRef = (e && e.ref) || "";
           return;
         }
         if (decision.recovery === "SYNC_CART") {
@@ -725,6 +760,29 @@ async function runCheckoutSubmit(page, deps) {
     });
   } finally {
     page._submitting = false;
+  }
+  if (duplicatePending && !page._unloaded) {
+    page.setData({
+      error: DUPLICATE_PENDING_ORDER_MESSAGE,
+      errorRef: duplicatePendingRef,
+      authState: "",
+    });
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      wx.showModal({
+        title: "存在待付款订单",
+        content: DUPLICATE_PENDING_ORDER_MESSAGE,
+        confirmText: "去我的订单",
+        cancelText: "留在此页",
+        success: (res) => {
+          if (res && res.confirm && ui && typeof ui.go === "function") {
+            ui.go("/pages/orders/index");
+          }
+        },
+      });
+    } else {
+      showNoticeToast(DUPLICATE_PENDING_ORDER_MESSAGE);
+    }
+    return;
   }
   if (cartChanged && !page._unloaded) {
     await page.syncCartAndRePreview(shownBeforePlace, 0);

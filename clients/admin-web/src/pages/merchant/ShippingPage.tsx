@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Key } from "react";
 import {
   DownloadOutlined,
+  PrinterOutlined,
   ReloadOutlined,
   SearchOutlined,
+  UploadOutlined,
   WechatOutlined,
 } from "@ant-design/icons";
 import {
@@ -19,10 +21,14 @@ import {
   Tag,
   type TableProps,
 } from "antd";
+import { BatchWaybillImportModal } from "../../components/console/BatchWaybillImportModal";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId } from "../../components/primitives";
+import { resolveCarrierCode } from "../../constants/trackingSources";
+import { httpClient } from "../../services/httpClient";
+import { printMergedPickingSheet } from "../../utils/printSheets";
 import {
   isWechatShippingAbnormal,
   pickOrderPrimaryWechatSync,
@@ -195,11 +201,19 @@ export function ShippingPage({
     [],
   );
 
+  const [batchImportOpen, setBatchImportOpen] = useState(false);
+
+  const trimmedQuery = filters.query.trim();
+  const serverPhoneFilter = /^1[3-9]\d{9}$/.test(trimmedQuery)
+    ? trimmedQuery
+    : undefined;
+
   const ordersQuery = useMerchantOrdersQuery(
     liveUserId,
     effectiveMerchantId,
     {
       merchantName: merchantName || initialOrders[0]?.merchant,
+      phone: serverPhoneFilter,
       enabled: Boolean(effectiveMerchantId && canReadOrders),
     },
   );
@@ -436,8 +450,13 @@ export function ShippingPage({
   );
 
   const filtered = useMemo(
-    () => filterShippingOrders(mergedOrders, filters, readyPickupOrderIds),
-    [mergedOrders, filters, readyPickupOrderIds],
+    () =>
+      filterShippingOrders(
+        mergedOrders,
+        serverPhoneFilter ? { ...filters, query: "" } : filters,
+        readyPickupOrderIds,
+      ),
+    [mergedOrders, filters, readyPickupOrderIds, serverPhoneFilter],
   );
 
   const visibleFilteredIds = useMemo(
@@ -1094,16 +1113,57 @@ export function ShippingPage({
           <h1 className="m-0 text-xl font-semibold text-ink-primary">
             订单发货与自提核销
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            支持拆单分批发货、电子面单取号打印、运单号更正、到店自提核销及微信小程序发货信息同步核对（工作台「待发货」= 待发货订单 + 部分发货，已排除纯代发与售后冻结
-            {hasMoreCursor
-              ? `；当前展示已加载的前 ${mergedOrders.length}+ 笔订单统计`
-              : ""}
-            ）
-          </p>
         </div>
 
         <Space wrap>
+          <Button
+            icon={<PrinterOutlined />}
+            disabled={isInitialLoading || filtered.length === 0}
+            onClick={() => {
+              const targetList =
+                activeSelectedKeys.length > 0
+                  ? filtered.filter((o) =>
+                      new Set(activeSelectedKeys.map(String)).has(o.id),
+                    )
+                  : filtered.filter(
+                      (o) =>
+                        warehouseLines(o).reduce(
+                          (sum, line) => sum + availableToShip(line),
+                          0,
+                        ) > 0,
+                    );
+              if (targetList.length === 0) {
+                onNotify("当前筛选下暂无待发商品可打印拣货单", "info");
+                return;
+              }
+              printMergedPickingSheet(
+                `${merchantName || "店铺"} · 合并拣货单`,
+                targetList.map((o) => ({
+                  refId: o.id,
+                  orderId: o.id,
+                  receiver: o.deliveryInfo?.receiver || o.buyer,
+                  phone: o.deliveryInfo?.phone,
+                  address: o.deliveryInfo?.address,
+                  lines: warehouseLines(o).map((l) => ({
+                    title: l.title,
+                    skuCode: l.listingId,
+                    qty: quantityToShip(l),
+                  })),
+                })),
+              );
+            }}
+          >
+            打印合并拣货单
+          </Button>
+          {canShip && (
+            <Button
+              icon={<UploadOutlined />}
+              disabled={isInitialLoading}
+              onClick={() => setBatchImportOpen(true)}
+            >
+              批量导入运单
+            </Button>
+          )}
           <Button
             danger={Boolean(wechatShippingError || wechatFailedCount > 0)}
             icon={<WechatOutlined className="text-wechat" />}
@@ -1312,7 +1372,7 @@ export function ShippingPage({
               prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={filters.query}
               onChange={(e) => patchFilters({ query: e.target.value })}
-              placeholder="搜索订单号 / 收货联系人 / 商品名称"
+              placeholder="搜索订单号 / 收货人 / 11位手机号 / 商品名称"
               aria-label="搜索订单"
               className="w-72"
             />
@@ -1468,10 +1528,69 @@ export function ShippingPage({
               orderId: selectedOrder.id,
             })
           }
+          onOrderMutated={() => void reloadFulfillment()}
           onNotify={onNotify}
           onClose={clearDrawerSelection}
         />
       )}
+
+      <BatchWaybillImportModal
+        open={batchImportOpen}
+        mode="order"
+        title="商家批量导入快递运单（CSV）"
+        resolveMatch={(orderId) => {
+          const ord = mergedOrders.find((o) => o.id === orderId);
+          if (!ord) {
+            return { matched: false, hint: "未找到对应订单" };
+          }
+          if (ord.delivery === "自提") {
+            return { matched: false, hint: "该单为到店自提单，无需导入快递运单" };
+          }
+          const rem = warehouseLines(ord).reduce(
+            (sum, line) => sum + availableToShip(line),
+            0,
+          );
+          if (rem <= 0) {
+            return { matched: false, hint: "该单已发完或暂不可发货" };
+          }
+          return {
+            matched: true,
+            hint: `匹配订单 ${ord.id}（将发 ${rem} 件）`,
+          };
+        }}
+        onExecuteRow={async (row) => {
+          const ord = mergedOrders.find((o) => o.id === row.targetId);
+          if (!ord) throw new Error("未找到匹配订单");
+          const quantities: Record<string, number> = {};
+          for (const line of warehouseLines(ord)) {
+            const q = quantityToShip(line);
+            if (q > 0) quantities[line.id] = q;
+          }
+          if (Object.keys(quantities).length === 0) {
+            throw new Error("该订单暂无可发商品");
+          }
+          await httpClient.command(
+            "shipment.create",
+            {
+              orderId: ord.id,
+              carrier: row.carrier,
+              carrierCode: resolveCarrierCode(row.carrier) || null,
+              trackingNo: row.trackingNo,
+              quantities,
+              pickupExpiresAt: "",
+            },
+            { surface: "merchant" },
+          );
+        }}
+        onCompleted={({ succeeded, failed }) => {
+          void reloadFulfillment();
+          onNotify(
+            `批量录单发货完成：成功 ${succeeded} 单${failed > 0 ? `，失败 ${failed} 单` : ""}`,
+            failed > 0 ? "warning" : "success",
+          );
+        }}
+        onClose={() => setBatchImportOpen(false)}
+      />
 
       <WechatShippingSyncModal
         open={wechatModalOpen}

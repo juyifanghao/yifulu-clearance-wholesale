@@ -72,6 +72,7 @@ export function QuoteEditor({
   canEdit,
   readOnlyReason,
   canClone,
+  isSelfOperated,
   onCloneVariant,
   onClose,
   onResubmit,
@@ -89,12 +90,16 @@ export function QuoteEditor({
   canEdit: boolean;
   readOnlyReason?: string;
   canClone: boolean;
+  isSelfOperated?: boolean;
   onCloneVariant: () => void;
   onClose: () => void;
   onResubmit?: () => Promise<void> | void;
   onSaved: (product: Product, detail?: MerchantWholesaleDetail) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const selfOperated = Boolean(
+    isSelfOperated || product.sellerType === "SELF_OPERATED",
+  );
   const offerId = product.offerId || product.id;
   const [activeTab, setActiveTab] = useState<EditorTab>(initialTab);
   const [pricingForm] = Form.useForm<QuotePricingFormValues>();
@@ -251,6 +256,9 @@ export function QuoteEditor({
         threshold: t.threshold,
         unitPrice: centsToYuan(t.unitPriceCents),
       }));
+      const stayedPublished =
+        selfOperated ||
+        (outcome.data as { state?: string } | undefined)?.state === "PUBLISHED";
       const updatedProduct: Product = {
         ...product,
         offerVersion: Number(outcome.data?.version ?? offerVersion + 1),
@@ -260,13 +268,18 @@ export function QuoteEditor({
         tiers: displayTiers,
         price:
           displayTiers[displayTiers.length - 1]?.unitPrice ?? product.price,
-        status: "PENDING_REVIEW",
-        quoteStatus: "PENDING",
+        status: stayedPublished ? "PUBLISHED" : "PENDING_REVIEW",
+        quoteStatus: stayedPublished ? "NORMAL" : "PENDING",
         updatedAt: "刚刚",
-        reason: "价规变更重新审核",
+        reason: stayedPublished ? "" : "价规变更重新审核",
       };
       setPricingEdited(false);
-      onNotify("报价已更新并提交平台重新审核", "success");
+      onNotify(
+        stayedPublished
+          ? "自营商品报价已实时更新生效（无需停售复审）"
+          : "报价已更新并提交平台重新审核",
+        "success",
+      );
       onSaved(updatedProduct);
     } catch (cause) {
       if (mountedRef.current) {
@@ -373,10 +386,15 @@ export function QuoteEditor({
         getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
       });
       setProfileEdited(false);
+      const stayedPublished =
+        selfOperated ||
+        (outcome.data as { state?: string } | undefined)?.state === "PUBLISHED";
       onNotify(
-        product.status === "PUBLISHED"
-          ? "已自动下架并保存商品资料修改，进入重新审核"
-          : "商品资料与代发设置已保存并送审",
+        stayedPublished
+          ? "自营商品资料已实时更新生效"
+          : product.status === "PUBLISHED"
+            ? "已自动下架并保存商品资料修改，进入重新审核"
+            : "商品资料与代发设置已保存并送审",
         "success",
       );
       onSaved(nextProduct, outcome.data);

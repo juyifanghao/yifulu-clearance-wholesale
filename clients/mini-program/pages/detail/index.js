@@ -60,6 +60,7 @@ Page({
     taxPolicySummary: "",
     expiresText: "",
     message: "",
+    contactPhone: "",
     visitDate: tomorrowDate(),
     visitTime: "10:00",
     visitAt: "",
@@ -89,7 +90,7 @@ Page({
     this.setData({ swiperIndex: Number(e.detail && e.detail.current) || 0 });
   },
   input(e) {
-    this.setData(form(e));
+    this.setData(Object.assign(form(e), { error: "", errorRef: "" }));
   },
   pickQuickNote(e) {
     const note = e.currentTarget.dataset.note || "";
@@ -230,6 +231,8 @@ Page({
     this.setData({
       clearanceMode: mode,
       notePills: pillsForMode(mode, this.data.item),
+      error: "",
+      errorRef: "",
     });
   },
   closeClearanceSheet() {
@@ -451,6 +454,14 @@ Page({
       return Promise.resolve();
     }
     if (!this.ensureActionReady()) return Promise.resolve();
+    const contactPhone = String(this.data.contactPhone || "").trim();
+    if (!/^1[3-9]\d{9}$/.test(contactPhone)) {
+      this.setData({
+        error: "请填写有效的 11 位联系电话，便于仓库接待确认",
+        errorRef: "",
+      });
+      return Promise.resolve();
+    }
     return this.runAvailabilityGuarded(async () => {
       const requestedAt = resolveAppointmentIso(
         this.data.visitAt,
@@ -464,8 +475,13 @@ Page({
         lotId: this.data.id,
         requestedAt,
         message: this.data.message || "预约到仓看货",
+        contactPhone,
       });
-      this.setData({ clearanceSheetOpen: false });
+      this.setData({
+        clearanceSheetOpen: false,
+        contactPhone: "",
+        message: "",
+      });
       if (typeof wx.showToast === "function") {
         wx.showToast({ title: "已提交预约", icon: "success" });
       }
@@ -485,5 +501,25 @@ Page({
         imageUrl: firstImage,
       }),
     );
+  },
+  onShareTimeline() {
+    const item = this.data.item || {};
+    const firstImage =
+      Array.isArray(this.data.images) && this.data.images.length > 0
+        ? this.data.images[0]
+        : "";
+    const id = String(this.data.id || item.id || "").trim();
+    const payload = buildProductSharePayload(
+      Object.assign({}, item, {
+        id,
+        unitText: this.data.unitText || item.unitText || item.unit || "",
+        imageUrl: firstImage,
+      }),
+    );
+    return {
+      title: payload.title,
+      query: id ? "id=" + encodeURIComponent(id) : "",
+      imageUrl: payload.imageUrl || "",
+    };
   },
 });

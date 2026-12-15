@@ -267,6 +267,21 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
                 "", null, stockId, packagingRule, samplePolicy);
     }
 
+    /** 归档 0 成交且 0 预占的废品，并改写释放原 skuCode 以便重用。 */
+    public WholesaleOffer archive(String reason) {
+        require(reviewState().isArchivable(), CatalogErrorCode.INVALID_LISTING_STATE);
+        String normalizedReason = (reason == null || reason.isBlank()) ? "已归档释放货号" : Checks.text(reason, "REASON", 500);
+        String suffix = id.length() > 8 ? id.substring(id.length() - 8) : id;
+        String archivedSku = "ARCH-" + suffix + "-" + skuCode;
+        if (archivedSku.length() > 80) {
+            archivedSku = archivedSku.substring(0, 80);
+        }
+        return new WholesaleOffer(id, version + 1, merchantId, spuId, archivedSku, title, category, unit, minOrderQty,
+                purchaseStep, tiers, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs,
+                fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, ListingState.ARCHIVED.name(),
+                normalizedReason, null, stockId, packagingRule, samplePolicy);
+    }
+
     public WholesaleOffer withReviewProjection(
             String nextState, String nextReviewReason, Instant nextPublishedAt, String nextStockId) {
         return new WholesaleOffer(id, version, merchantId, spuId, skuCode, title, category, unit, minOrderQty,
@@ -282,27 +297,48 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
     }
 
     public WholesaleOffer reprice(int minimum, int step, List<Tier> prices) {
+        return reprice(minimum, step, prices, false, null);
+    }
+
+    public WholesaleOffer reprice(int minimum, int step, List<Tier> prices, boolean keepPublished, Instant now) {
+        boolean stayLive = keepPublished && isPublished();
+        String nextState = stayLive ? ListingState.PUBLISHED.name() : ListingState.PENDING_REVIEW.name();
+        String nextReason = stayLive ? "自营在售调价直通生效" : "价规变更重新审核";
+        Instant nextPublishedAt = stayLive ? (publishedAt != null ? publishedAt : now) : null;
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, title, category, unit, minimum, step,
                 prices, mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, specs, fulfillmentMode,
-                supplierId, supplierSkuCode, supplierCostCents, ListingState.PENDING_REVIEW.name(), "价规变更重新审核",
-                null, stockId, packagingRule, samplePolicy);
+                supplierId, supplierSkuCode, supplierCostCents, nextState, nextReason,
+                nextPublishedAt, stockId, packagingRule, samplePolicy);
     }
+
     public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
             Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs) {
         return revise(newTitle, newDescription, newImages, methods, feeCents, newSpecs, fulfillmentMode, supplierId,
-                supplierSkuCode, supplierCostCents, packagingRule, samplePolicy);
+                supplierSkuCode, supplierCostCents, packagingRule, samplePolicy, false, null);
     }
+
     public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
             Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs,
             FulfillmentMode nextFulfillmentMode, String nextSupplierId, String nextSupplierSkuCode,
             Long nextSupplierCostCents) {
         return revise(newTitle, newDescription, newImages, methods, feeCents, newSpecs, nextFulfillmentMode,
-                nextSupplierId, nextSupplierSkuCode, nextSupplierCostCents, packagingRule, samplePolicy);
+                nextSupplierId, nextSupplierSkuCode, nextSupplierCostCents, packagingRule, samplePolicy, false, null);
     }
+
     public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
             Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs,
             FulfillmentMode nextFulfillmentMode, String nextSupplierId, String nextSupplierSkuCode,
             Long nextSupplierCostCents, PackagingRule nextPackagingRule, SamplePolicy nextSamplePolicy) {
+        return revise(newTitle, newDescription, newImages, methods, feeCents, newSpecs, nextFulfillmentMode,
+                nextSupplierId, nextSupplierSkuCode, nextSupplierCostCents, nextPackagingRule, nextSamplePolicy,
+                false, null);
+    }
+
+    public WholesaleOffer revise(String newTitle, String newDescription, List<String> newImages,
+            Set<DeliveryMethod> methods, long feeCents, Map<String, String> newSpecs,
+            FulfillmentMode nextFulfillmentMode, String nextSupplierId, String nextSupplierSkuCode,
+            Long nextSupplierCostCents, PackagingRule nextPackagingRule, SamplePolicy nextSamplePolicy,
+            boolean keepPublished, Instant now) {
         FulfillmentMode resolvedMode = nextFulfillmentMode == null ? fulfillmentMode : nextFulfillmentMode;
         String resolvedSupplier = nextSupplierId == null
                 ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : supplierId)
@@ -313,10 +349,14 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         Long resolvedCost = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
                 ? nextSupplierCostCents
                 : (nextSupplierCostCents == null ? supplierCostCents : nextSupplierCostCents);
+        boolean stayLive = keepPublished && isPublished();
+        String nextState = stayLive ? ListingState.PUBLISHED.name() : ListingState.PENDING_REVIEW.name();
+        String nextReason = stayLive ? "自营在售修订直通生效" : "修订内容，须重新审核";
+        Instant nextPublishedAt = stayLive ? (publishedAt != null ? publishedAt : now) : null;
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, newTitle, category, unit, minOrderQty,
                 purchaseStep, tiers, mixedGroupId, methods, feeCents, newDescription, newImages,
                 newSpecs == null ? specs : newSpecs, resolvedMode, resolvedSupplier, resolvedSku, resolvedCost,
-                ListingState.PENDING_REVIEW.name(), "修订内容，须重新审核", null, stockId,
+                nextState, nextReason, nextPublishedAt, stockId,
                 nextPackagingRule == null ? packagingRule : nextPackagingRule, nextSamplePolicy);
     }
 }

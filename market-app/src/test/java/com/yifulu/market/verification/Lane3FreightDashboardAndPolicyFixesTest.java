@@ -88,13 +88,13 @@ class Lane3FreightDashboardAndPolicyFixesTest {
             assertEquals(1500L, mixedQuote.freightCents());
             assertEquals(3500L, mixedQuote.totalCents());
             assertEquals(CheckoutFreight.MIXED_MODE, mixedQuote.freightMode());
-            assertEquals(FreightSettlement.COLLECT_ON_DELIVERY.name(), mixedQuote.freightSettlement());
+            assertEquals(FreightSettlement.MIXED.name(), mixedQuote.freightSettlement());
             assertEquals(8000L, mixedQuote.estimatedFreightMinCents());
             assertEquals(15000L, mixedQuote.estimatedFreightMaxCents());
 
             TradeOrder mixedOrder = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(mixedQuote));
             assertEquals(CheckoutFreight.MIXED_MODE, mixedOrder.freightMode());
-            assertEquals(FreightSettlement.COLLECT_ON_DELIVERY.name(), mixedOrder.freightSettlement());
+            assertEquals(FreightSettlement.MIXED.name(), mixedOrder.freightSettlement());
             assertEquals(1500L, mixedOrder.freightCents());
             assertEquals(mixedOrder.goodsCents() + mixedOrder.freightCents(), mixedOrder.totalCents());
 

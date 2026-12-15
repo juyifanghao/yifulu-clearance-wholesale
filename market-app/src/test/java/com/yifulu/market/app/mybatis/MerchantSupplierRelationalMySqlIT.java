@@ -690,6 +690,7 @@ class MerchantSupplierRelationalMySqlIT {
         sampleParams.put(pickupPrefix + "updatePickupPointOptimistic", Map.of(
                 "id", "pp_m1_001", "merchantId", "mer_001", "name", "n", "address", "慈溪自提点",
                 "contactPhone", "13800001111", "businessHours", "", "enabled", true,
+                "supportsHeavyClearance", true,
                 "updatedAt", nowUtc, "expectedVersion", 1L));
 
         // SupplierMapper (10 non-INSERT statements)

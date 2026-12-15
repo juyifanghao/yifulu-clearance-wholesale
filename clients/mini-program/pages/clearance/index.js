@@ -105,4 +105,20 @@ Page({
   goWholesale() {
     ui.go("/pages/wholesale/index");
   },
+  onShareAppMessage() {
+    const q = String(this.data.q || "").trim();
+    return {
+      title: "易富路企业清仓 · 整批买断与实拍验货",
+      path: q
+        ? "/pages/clearance/index?q=" + encodeURIComponent(q)
+        : "/pages/clearance/index",
+    };
+  },
+  onShareTimeline() {
+    const q = String(this.data.q || "").trim();
+    return {
+      title: "易富路企业清仓 · 整批买断与实拍验货",
+      query: q ? "q=" + encodeURIComponent(q) : "",
+    };
+  },
 });

@@ -6,7 +6,6 @@ import {
   type FormEvent,
 } from "react";
 import {
-  Camera,
   ChevronDown,
   Clock,
   FileText,
@@ -39,7 +38,6 @@ export interface StorefrontCompactStickyBarProps {
   onPickKeyword: (kw: string) => void;
   onRemoveHistoryItem: (term: string) => void;
   onClearHistory: () => void;
-  onOpenImageSearch: () => void;
   onGoHome: () => void;
   onOpenCart: () => void;
   onOpenBuyerCenter: (tab: BuyerCenterTab) => void;
@@ -65,7 +63,6 @@ export const StorefrontCompactStickyBar = forwardRef<
     onPickKeyword,
     onRemoveHistoryItem,
     onClearHistory,
-    onOpenImageSearch,
     onGoHome,
     onOpenCart,
     onOpenBuyerCenter,
@@ -275,20 +272,6 @@ export const StorefrontCompactStickyBar = forwardRef<
             >
               <Search size={13} aria-hidden="true" />
               搜索
-            </button>
-
-            <button
-              type="button"
-              aria-label="以图找货"
-              className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-full border border-[#ffd2b8] bg-[#fff4ec] px-3 text-dense font-semibold text-[#ff5000] transition-colors hover:border-[#ff8c4d] hover:bg-[#ffe8d9]"
-              onClick={() => {
-                setSceneMenuOpen(false);
-                setHistoryOpen(false);
-                onOpenImageSearch();
-              }}
-            >
-              <Camera size={13} aria-hidden="true" />
-              <span className="hidden lg:inline">以图找货</span>
             </button>
           </form>
 

@@ -307,9 +307,12 @@ function decorateOrderDetail(o, orderShipments) {
     o.state !== "PAYMENT_EXCEPTION" &&
     heldRefundCents > 0;
   const netInvoiceableCents = Math.max(0, Number(o.totalCents || 0) - refundedCents);
+  const isMixedFreight =
+    o.freightSettlement === "MIXED" || o.freightMode === "MIXED";
   const isFreightCollect =
-    o.freightSettlement === "COLLECT_ON_DELIVERY" ||
-    o.freightMode === "FREIGHT_COLLECT";
+    !isMixedFreight &&
+    (o.freightSettlement === "COLLECT_ON_DELIVERY" ||
+      o.freightMode === "FREIGHT_COLLECT");
   const isNegotiatedFreight = o.freightMode === "NEGOTIATED_FREIGHT";
   const awaitingFreightQuote = o.state === "AWAITING_FREIGHT_QUOTE";
   const awaitingFreightConfirm = o.state === "AWAITING_FREIGHT_CONFIRM";
@@ -332,6 +335,7 @@ function decorateOrderDetail(o, orderShipments) {
     goodsText: money(goodsCents),
     freightText: money(freightCents),
     totalText: money(o.totalCents),
+    isMixedFreight,
     isFreightCollect,
     isNegotiatedFreight,
     awaitingFreightQuote,

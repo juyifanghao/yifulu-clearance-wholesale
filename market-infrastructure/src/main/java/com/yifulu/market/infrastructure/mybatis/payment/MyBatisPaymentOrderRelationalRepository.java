@@ -200,7 +200,10 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.voucherDeadlineAt()),
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
                         PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
-                        openId);
+                        openId,
+                        PaymentSqlErrors.normalizeNullable(payment.claimMakerBy()),
+                        PaymentSqlErrors.normalizeNullable(payment.claimMakerRef()),
+                        PaymentSqlErrors.toUtcDateTimeNullable(payment.claimMakerReceivedAt()));
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -236,6 +239,9 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                                 PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
                                 PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
                                 openId,
+                                PaymentSqlErrors.normalizeNullable(payment.claimMakerBy()),
+                                PaymentSqlErrors.normalizeNullable(payment.claimMakerRef()),
+                                PaymentSqlErrors.toUtcDateTimeNullable(payment.claimMakerReceivedAt()),
                                 expectedVersion)
                         : executeWxBoundOptimisticUpdate(
                                 mapper, payment, id, payeeRef, tradeNo, claimKey, openId,
@@ -358,6 +364,9 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                 PaymentSqlErrors.toUtcDateTimeNullable(payment.verificationDeadlineAt()),
                 PaymentSqlErrors.toUtcDateTimeNullable(payment.prepayRequestedAt()),
                 openId,
+                PaymentSqlErrors.normalizeNullable(payment.claimMakerBy()),
+                PaymentSqlErrors.normalizeNullable(payment.claimMakerRef()),
+                PaymentSqlErrors.toUtcDateTimeNullable(payment.claimMakerReceivedAt()),
                 expectedVersion);
     }
 
@@ -424,6 +433,9 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                 PaymentSqlErrors.fromUtcDateTimeNullable(row.voucherDeadlineAt()),
                 PaymentSqlErrors.fromUtcDateTimeNullable(row.verificationDeadlineAt()),
                 PaymentSqlErrors.fromUtcDateTimeNullable(row.prepayRequestedAt()),
-                row.payerOpenId() == null ? "" : row.payerOpenId());
+                row.payerOpenId() == null ? "" : row.payerOpenId(),
+                row.claimMakerBy(),
+                row.claimMakerRef(),
+                PaymentSqlErrors.fromUtcDateTimeNullable(row.claimMakerReceivedAt()));
     }
 }

@@ -45,7 +45,18 @@ public class CatalogQueryService {
             String name,
             String address,
             String contactPhone,
-            String businessHours) {}
+            String businessHours,
+            boolean supportsHeavyClearance) {
+        public PickupPointView(
+                String id,
+                String merchantId,
+                String name,
+                String address,
+                String contactPhone,
+                String businessHours) {
+            this(id, merchantId, name, address, contactPhone, businessHours, true);
+        }
+    }
 
     public record ShopView(
             String merchantId,

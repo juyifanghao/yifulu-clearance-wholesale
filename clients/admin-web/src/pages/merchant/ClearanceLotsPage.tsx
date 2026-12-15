@@ -32,6 +32,7 @@ import {
   flattenMerchantClearancePages,
   formatMerchantClientError,
   useAdjustMerchantInventoryMutation,
+  useArchiveMerchantListingMutation,
   useMerchantClearanceLotsQuery,
   useMerchantSceneCategoriesQuery,
   useMerchantStorefrontQuery,
@@ -83,6 +84,7 @@ export interface ClearanceLotsPageProps {
   liveUserId?: string;
   merchantId?: string;
   merchantState?: string;
+  isSelfOperated?: boolean;
   searchSeed?: SearchSeed | null;
   products?: Product[];
   access?: AccessContext;
@@ -98,6 +100,7 @@ export function ClearanceLotsPage({
   liveUserId,
   merchantId,
   merchantState,
+  isSelfOperated,
   searchSeed,
   products = [],
   access = ANONYMOUS_ACCESS,
@@ -170,9 +173,39 @@ export function ClearanceLotsPage({
     liveUserId,
     effectiveMerchantId,
   );
+  const archiveMutation = useArchiveMerchantListingMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
   const restockMutation = useAdjustMerchantInventoryMutation(
     liveUserId,
     effectiveMerchantId,
+  );
+  const effectiveSelfOperated = Boolean(
+    isSelfOperated || storefrontQuery.data?.sellerType === "SELF_OPERATED",
+  );
+
+  const handleArchive = useCallback(
+    async (lot: MerchantClearanceLotRecord) => {
+      try {
+        const outcome = await archiveMutation.submitAsync({
+          listingId: lot.listingId,
+          reason: "商家归档清理清仓批次",
+        });
+        if (!outcome.executed) return;
+        await onRefreshProducts?.();
+        onNotify("清仓批次已归档清理", "success");
+      } catch (cause) {
+        onNotify(
+          formatMerchantClientError(
+            cause,
+            "归档失败，仅允许未出单的下架/驳回清仓批次归档",
+          ),
+          "warning",
+        );
+      }
+    },
+    [archiveMutation, onNotify, onRefreshProducts],
   );
 
   const lots = useMemo(
@@ -558,17 +591,38 @@ export function ClearanceLotsPage({
                   重新提审
                 </Button>
               )}
+              {(state === "REJECTED" || state === "SUSPENDED") &&
+                (lot.sold ?? 0) === 0 && (
+                  <Popconfirm
+                    title="确认归档清理该清仓批次？"
+                    description="仅限未出单批次，归档后将从清仓管理列表中移出。"
+                    okText="确认归档"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    disabled={!canEditEffective || archiveMutation.isPending}
+                    onConfirm={() => void handleArchive(lot)}
+                  >
+                    <Button
+                      size="small"
+                      disabled={!canEditEffective || archiveMutation.isPending}
+                    >
+                      归档清理
+                    </Button>
+                  </Popconfirm>
+                )}
             </Space>
           );
         },
       },
     ],
     [
+      archiveMutation.isPending,
       canEdit,
       canEditEffective,
       canReadInventory,
       canSuspendEffective,
       categoryNameMap,
+      handleArchive,
       handleResubmit,
       handleSuspend,
       isMerchantActive,
@@ -590,9 +644,6 @@ export function ClearanceLotsPage({
           <h1 className="m-0 text-xl font-bold text-ink-primary">
             清仓批次管理
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            管理尾货按件销售与整批打包买断批次、资产明细披露与截止有效期
-          </p>
         </div>
         <Space size={8} wrap>
           <Button
@@ -869,11 +920,17 @@ export function ClearanceLotsPage({
           approvedCategories={approvedCategories}
           suppliers={suppliers}
           canCreate={canCreateEffective}
+          isSelfOperated={effectiveSelfOperated}
           onClose={() => setDrawer(CLOSED_CLEARANCE_DRAWER)}
           onCreated={async () => {
             setDrawer(CLOSED_CLEARANCE_DRAWER);
             await onRefreshProducts?.();
-            onNotify("清仓批次已发布并提交平台审核", "success");
+            onNotify(
+              effectiveSelfOperated
+                ? "自营清仓批次已直接上架生效"
+                : "清仓批次已发布并提交平台审核",
+              "success",
+            );
           }}
         />
       )}

@@ -142,6 +142,24 @@ export function resolveCommercialDisclosures(
       ? `大宗协商运费（下单锁库待商家核价）· ${input.handlingTerms.trim()}`
       : "大宗协商运费 · 提交锁单后由商家核定运费并经买家确认后开放支付";
   } else if (
+    input.freightSettlement === "MIXED" ||
+    input.freightMode === "MIXED"
+  ) {
+    const hasMin = typeof input.estimatedFreightMinCents === "number";
+    const hasMax = typeof input.estimatedFreightMaxCents === "number";
+    const estRange =
+      hasMin && hasMax
+        ? `到付预估 ¥${centsToYuanInput(input.estimatedFreightMinCents ?? 0)}~¥${centsToYuanInput(input.estimatedFreightMaxCents ?? 0)}`
+        : hasMin
+          ? `到付预估约 ¥${centsToYuanInput(input.estimatedFreightMinCents ?? 0)} 起`
+          : "";
+    const parts = [
+      `混合运费：线上预付 ¥${centsToYuanInput(input.displayFreightCents)} + 部分商品专线到付`,
+      estRange,
+      input.freightNote?.trim() ?? "",
+    ].filter(Boolean);
+    freightRuleText = parts.join(" · ");
+  } else if (
     input.freightSettlement === "COLLECT_ON_DELIVERY" ||
     input.freightMode === "FREIGHT_COLLECT"
   ) {

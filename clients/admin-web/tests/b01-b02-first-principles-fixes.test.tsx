@@ -576,7 +576,7 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
 });
 
 describe("Issue #583 & #616: Favorites badge 1:1 consistency, stale cleanup, and capability filter isolation", () => {
-  it("syncs header/workbench badges with active items, clears stale favorites, preserves favorites under sampleOnly filter, and collapses heroSeamless", async () => {
+  it("syncs header/workbench badges with active items, clears stale favorites, preserves favorites under mixedBatchOnly filter, and collapses heroSeamless", async () => {
     const qc = createRegisteredQueryClient();
     // 预置 1 件在售收藏（不支持拿样 lst_w_02）+ 1 件已下架失效收藏（lst_removed_999）+ 1 条足迹（lst_w_02）
     toggleFavoriteId("lst_w_02", buyerUser.id);
@@ -598,10 +598,12 @@ describe("Issue #583 & #616: Favorites badge 1:1 consistency, stale cleanup, and
         return Response.json(nineCategories);
       }
       if (url.includes("/api/catalog")) {
-        if (url.includes("sampleOnly=true")) {
-          // 模拟 #616 服务端筛选只返回支持拿样的 lst_w_01
+        if (url.includes("mixedBatchOnly=true")) {
+          // 模拟 #616 服务端筛选只返回支持混批的 lst_w_01
           return Response.json({
-            items: sampleCatalog.filter((it) => it.supportsSample),
+            items: sampleCatalog
+              .filter((it) => it.id === "lst_w_01")
+              .map((it) => ({ ...it, supportsMixedBatch: true })),
             nextCursor: null,
           });
         }
@@ -654,12 +656,12 @@ describe("Issue #583 & #616: Favorites badge 1:1 consistency, stale cleanup, and
       expect(loadFavoriteIds(buyerUser.id)).toEqual(["lst_w_02"]);
     });
 
-    // 关闭弹窗并开启 #616 的「支持拿样」筛选
+    // 关闭弹窗并开启 #616 的「可混批」筛选
     fireEvent.click(screen.getByRole("button", { name: "关闭弹窗" }));
-    const samplePill = screen.getByTestId("filter-pill-sample");
-    fireEvent.click(samplePill);
+    const mixedPill = screen.getByTestId("filter-pill-mixed");
+    fireEvent.click(mixedPill);
 
-    // 验证 #616 heroSeamless 同步折叠且合法收藏/足迹（lst_w_02 不支持拿样）绝不蒸发！
+    // 验证 #616 heroSeamless 同步折叠且合法收藏/足迹（lst_w_02 不在混批筛选结果内）绝不蒸发！
     await waitFor(() => {
       expect(
         screen

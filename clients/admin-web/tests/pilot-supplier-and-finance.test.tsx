@@ -268,12 +268,14 @@ describe("Pilot 1: SupplierPortalPage Antd v6 + TanStack Query", () => {
       </QueryClientProvider>,
     );
 
-    // 1. 派单列表正常渲染商品、货号、安全可发数量与状态标签
+    // 1. 派单列表正常渲染商品、货号、应发/已发/待发数量与状态标签
     await waitFor(() => {
       expect(screen.getByText("304不锈钢保温桶")).toBeTruthy();
     });
     expect(screen.getByText("货号 SKU-304-20L")).toBeTruthy();
-    expect(screen.getByText(/安全可发 10/)).toBeTruthy();
+    const qtySummary = screen.getByText(/应发 10/);
+    expect(qtySummary.textContent).toContain("应发 10 · 已发 0 · 待发 10");
+    expect(screen.queryByText(/可能占未发/)).toBeNull();
 
     // 2. 打开录单发货弹窗，验证表单必填与拆单数量超限校验
     fireEvent.click(screen.getByRole("button", { name: /录单发货/ }));
@@ -701,6 +703,21 @@ describe("Pilot 2: PlatformFinancePage Antd v6 + TanStack Query", () => {
 
     fireEvent.change(screen.getByLabelText("企业网银回单流水号"), {
       target: { value: "BANK_FLOW_20261209" },
+    });
+
+    // 未填写银行实收金额（盲输防呆校验）-> 拦截并提示错误
+    fireEvent.click(verifyConfirmBtn);
+    expect(
+      await screen.findByText("请填写大于 0 的银行实收金额（元）"),
+    ).toBeTruthy();
+    expect(
+      commandCalls.filter((c) =>
+        c.url.endsWith("/api/commands/payment.verifyBank"),
+      ),
+    ).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("银行实收金额（元）"), {
+      target: { value: "1280" },
     });
 
     const paymentsBeforeVerify = paymentsFetchCount;

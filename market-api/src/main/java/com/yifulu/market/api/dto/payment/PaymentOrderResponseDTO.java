@@ -18,4 +18,27 @@ public record PaymentOrderResponseDTO(
         long refundedCents,
         Instant voucherDeadlineAt,
         Instant verificationDeadlineAt,
-        Instant prepayRequestedAt) implements HttpData {}
+        Instant prepayRequestedAt,
+        String claimMakerBy,
+        String claimMakerRef,
+        Instant claimMakerReceivedAt) implements HttpData {
+    public PaymentOrderResponseDTO(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String orderId,
+            String channel,
+            String payeeRef,
+            long amountCents,
+            String state,
+            String providerTradeNo,
+            Instant paidAt,
+            long refundedCents,
+            Instant voucherDeadlineAt,
+            Instant verificationDeadlineAt,
+            Instant prepayRequestedAt) {
+        this(id, version, ownerId, merchantId, orderId, channel, payeeRef, amountCents, state, providerTradeNo, paidAt,
+                refundedCents, voucherDeadlineAt, verificationDeadlineAt, prepayRequestedAt, null, null, null);
+    }
+}

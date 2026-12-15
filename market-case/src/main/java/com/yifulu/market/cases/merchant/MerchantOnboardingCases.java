@@ -533,6 +533,9 @@ public class MerchantOnboardingCases {
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                    boolean supportsHeavy = command.supportsHeavyClearance() == null
+                            ? true
+                            : command.supportsHeavyClearance();
                     var point = new PickupPoint(
                             runtime.id("pp"),
                             0,
@@ -542,7 +545,8 @@ public class MerchantOnboardingCases {
                             command.contactPhone(),
                             command.businessHours(),
                             true,
-                            runtime.now());
+                            runtime.now(),
+                            supportsHeavy);
                     tx.save(point, -1);
                     eventJournal.emit(tx, actor, OutboxEventType.PICKUP_POINT_CREATED, point);
                     return point;
@@ -569,12 +573,16 @@ public class MerchantOnboardingCases {
                     var merchant = tx.get(Merchant.class, existing.merchantId());
                     require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     boolean nextEnabled = command.enabled() == null ? existing.enabled() : command.enabled();
+                    boolean nextSupportsHeavy = command.supportsHeavyClearance() == null
+                            ? existing.supportsHeavyClearance()
+                            : command.supportsHeavyClearance();
                     var next = existing.update(
                             command.name(),
                             command.address(),
                             command.contactPhone(),
                             command.businessHours(),
                             nextEnabled,
+                            nextSupportsHeavy,
                             runtime.now());
                     tx.save(next, existing.version());
                     eventJournal.emit(tx, actor,

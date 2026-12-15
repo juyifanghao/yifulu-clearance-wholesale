@@ -1,4 +1,4 @@
-import { centsToYuanInput, parseYuanToCents } from "../../../domain/money";
+import { parseYuanToCents } from "../../../domain/money";
 import type { BankVerifyRequestDTO } from "../../../generated/contracts";
 import type {
   HealthStatus,
@@ -66,13 +66,12 @@ export function createInitialBankVerificationDraft({
 
 export function isBankVerificationDraftDirty(
   draft: BankVerificationDraft,
-  expectedAmountCents: number,
 ): boolean {
   return Boolean(
     draft.bankReference.trim() ||
       draft.bankNote.trim() ||
       draft.bankReceivedAt !== draft.initialBankReceivedAt ||
-      draft.bankAmountYuan.trim() !== centsToYuanInput(expectedAmountCents),
+      draft.bankAmountYuan.trim() !== "",
   );
 }
 
@@ -89,17 +88,20 @@ export function resolveBankPaymentRowDecision({
   voucher,
   canVerify,
   isMakerCheckerBlocked,
+  currentUserId,
   bankTransferDisabledReason,
 }: {
   payment: PlatformPaymentItem;
   voucher: PlatformVoucherItem | undefined;
   canVerify: boolean;
   isMakerCheckerBlocked: boolean;
+  currentUserId?: string;
   bankTransferDisabledReason: string | undefined;
 }): BankPaymentRowDecision {
   const hasVerifiableVoucher = Boolean(
     voucher &&
       (voucher.state === "SUBMITTED" ||
+        voucher.state === "PRE_VERIFIED" ||
         (payment.state === "CLOSED" && voucher.state === "CLOSED")),
   );
   const showBankVerify =
@@ -110,13 +112,20 @@ export function resolveBankPaymentRowDecision({
     payment.channel === "BANK" &&
     (payment.state === "CLOSED" || payment.state === "PENDING") &&
     !hasVerifiableVoucher;
+  const samePreVerifier = Boolean(
+    currentUserId &&
+      voucher?.state === "PRE_VERIFIED" &&
+      voucher.preVerifiedBy === currentUserId,
+  );
   const bankDisabledReason = !canVerify
     ? "当前账号暂无财务核验权限"
     : isMakerCheckerBlocked
       ? "不能核验本人或所属商家的转账凭证"
-      : !hasVerifiableVoucher
-        ? "买家尚未提交转账水单"
-        : bankTransferDisabledReason;
+      : samePreVerifier
+        ? "本人已完成大额水单初核，需另一位独立财务复核放行"
+        : !hasVerifiableVoucher
+          ? "买家尚未提交转账水单"
+          : bankTransferDisabledReason;
   return {
     showBankVerify,
     showBankClaim,

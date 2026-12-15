@@ -191,9 +191,82 @@ function buildShopSharePayload(shop, options) {
   };
 }
 
+/**
+ * 构建进货车采购清单微信分享载荷（仅包含汇总摘要与安全公开落地页，不含隐私信息）。
+ *
+ * @param {any[]} groups 进货车店铺分组数组
+ * @returns {{ title: string, path: string, imageUrl: string }}
+ */
+function buildCartSharePayload(groups) {
+  const safeGroups = Array.isArray(groups) ? groups : [];
+  const selectedLines = [];
+  const openableLines = [];
+  let selectedTotalCents = 0;
+  let hasSelectedGoods = false;
+  for (const g of safeGroups) {
+    if (!g || !Array.isArray(g.lines)) continue;
+    let groupSelectedFound = false;
+    for (const line of g.lines) {
+      if (!line || line.openable === false) continue;
+      openableLines.push(line);
+      if (line.selected) {
+        selectedLines.push(line);
+        groupSelectedFound = true;
+      }
+    }
+    if (groupSelectedFound && Number.isFinite(Number(g.selectedGoodsCents))) {
+      selectedTotalCents += Number(g.selectedGoodsCents);
+      hasSelectedGoods = true;
+    } else if (groupSelectedFound && g.selectedGoodsText) {
+      const parsed = Math.round(Number(g.selectedGoodsText) * 100);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        selectedTotalCents += parsed;
+        hasSelectedGoods = true;
+      }
+    }
+  }
+  const sourceLines = selectedLines.length > 0 ? selectedLines : openableLines;
+  if (sourceLines.length === 0) {
+    return {
+      title: "易富路自营批采 · 邀请一起采购选品",
+      path: "/pages/home/index",
+      imageUrl: "",
+    };
+  }
+  const previewNames = sourceLines
+    .slice(0, 2)
+    .map((l) => {
+      const name = String(l.title || "采购商品").trim();
+      const qty = Number(l.quantity || 0);
+      const unit = String(l.unit || "件").trim();
+      return qty > 0 ? `${name}×${qty}${unit}` : name;
+    })
+    .join("、");
+  const suffix = sourceLines.length > 2 ? `等${sourceLines.length}款` : "";
+  const totalPart =
+    selectedLines.length > 0 && hasSelectedGoods && selectedTotalCents > 0
+      ? `（合计 ¥${formatYuan(selectedTotalCents)}）`
+      : `（共${sourceLines.length}款）`;
+  const firstImage = String(
+    (sourceLines[0] && (sourceLines[0].thumb || sourceLines[0].imageUrl)) || "",
+  ).trim();
+  const singleId =
+    sourceLines.length === 1
+      ? String(sourceLines[0].listingId || sourceLines[0].id || "").trim()
+      : "";
+  return {
+    title: `【采购清单】${previewNames}${suffix}${totalPart}`,
+    path: singleId
+      ? "/pages/detail/index?id=" + encodeURIComponent(singleId)
+      : "/pages/home/index",
+    imageUrl: firstImage,
+  };
+}
+
 module.exports = {
   CONDITION_LABELS,
   resolveConditionLabel,
   buildProductSharePayload,
   buildShopSharePayload,
+  buildCartSharePayload,
 };

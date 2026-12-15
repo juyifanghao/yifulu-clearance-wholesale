@@ -79,7 +79,16 @@ declare const wx: {
     bankName?: string;
     bankAccount?: string;
   }>): void;
-  getFileSystemManager(): { readFileSync(filePath: string): ArrayBuffer };
+  compressImage?(options: {
+    src: string;
+    quality?: number;
+    compressedWidth?: number;
+    compressHeight?: number;
+  } & WxCallbacks<{ tempFilePath: string }>): void;
+  getFileSystemManager(): {
+    readFileSync(filePath: string): ArrayBuffer;
+    getFileInfo?(options: { filePath: string } & WxCallbacks<{ size: number }>): void;
+  };
   arrayBufferToBase64(buffer: ArrayBuffer): string;
   navigateTo(options: WxNavigate): void;
   redirectTo(options: WxNavigate): void;

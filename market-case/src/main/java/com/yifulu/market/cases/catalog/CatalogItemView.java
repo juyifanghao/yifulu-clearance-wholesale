@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.catalog;
 
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.OmitIfNull;
@@ -73,6 +74,10 @@ public sealed interface CatalogItemView
     List<String> deliveryMethods();
 
     long deliveryFeeCents();
+
+    default FreightPolicy freightPolicy() {
+        return null;
+    }
 
     String fulfillmentMode();
 
@@ -198,6 +203,7 @@ public sealed interface CatalogItemView
             List<PublicAssetView> assets,
             List<String> deliveryMethods,
             long deliveryFeeCents,
+            @OmitIfNull FreightPolicy freightPolicy,
             String fulfillmentMode,
             long contentVersion,
             Instant expiresAt) implements ClearanceView {
@@ -208,7 +214,7 @@ public sealed interface CatalogItemView
                     title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
                     supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
-                    deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt);
+                    deliveryMethods, deliveryFeeCents, freightPolicy, fulfillmentMode, contentVersion, expiresAt);
         }
 
         @Override
@@ -218,7 +224,8 @@ public sealed interface CatalogItemView
                     title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
                     supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
-                    deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, points);
+                    deliveryMethods, deliveryFeeCents, freightPolicy, fulfillmentMode, contentVersion, expiresAt,
+                    points);
         }
     }
 
@@ -250,6 +257,7 @@ public sealed interface CatalogItemView
             List<PublicAssetView> assets,
             List<String> deliveryMethods,
             long deliveryFeeCents,
+            @OmitIfNull FreightPolicy freightPolicy,
             String fulfillmentMode,
             long contentVersion,
             Instant expiresAt,
@@ -261,7 +269,8 @@ public sealed interface CatalogItemView
                     title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
                     supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
-                    deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, pickupPoints);
+                    deliveryMethods, deliveryFeeCents, freightPolicy, fulfillmentMode, contentVersion, expiresAt,
+                    pickupPoints);
         }
 
         @Override
@@ -271,7 +280,8 @@ public sealed interface CatalogItemView
                     title, category, saleMode, unit, baseUnit, unitsPerPackage, packagingSpecText,
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, supportsMixedBatch,
                     supportsInspection, priceCents, minPurchaseTotalCents, negotiable, disclosure, assets,
-                    deliveryMethods, deliveryFeeCents, fulfillmentMode, contentVersion, expiresAt, points);
+                    deliveryMethods, deliveryFeeCents, freightPolicy, fulfillmentMode, contentVersion, expiresAt,
+                    points);
         }
     }
 
@@ -313,6 +323,7 @@ public sealed interface CatalogItemView
             List<String> images,
             List<String> deliveryMethods,
             long deliveryFeeCents,
+            @OmitIfNull FreightPolicy freightPolicy,
             String fulfillmentMode,
             long contentVersion) implements WholesaleView {
         @Override
@@ -323,8 +334,8 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
-                    contentVersion);
+                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
+                    fulfillmentMode, contentVersion);
         }
 
         WholesaleMixedSummaryView withMixedPolicy(MixedBatchPolicy mixedPolicy) {
@@ -334,7 +345,7 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
+                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
                     fulfillmentMode, contentVersion);
         }
 
@@ -347,8 +358,8 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
-                    contentVersion, points, siblings);
+                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
+                    fulfillmentMode, contentVersion, points, siblings);
         }
     }
 
@@ -391,6 +402,7 @@ public sealed interface CatalogItemView
             List<String> images,
             List<String> deliveryMethods,
             long deliveryFeeCents,
+            @OmitIfNull FreightPolicy freightPolicy,
             String fulfillmentMode,
             long contentVersion) implements WholesaleView {
         @Override
@@ -401,7 +413,7 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
+                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
                     fulfillmentMode, contentVersion);
         }
 
@@ -414,7 +426,7 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
+                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
                     fulfillmentMode, contentVersion, points, siblings);
         }
     }
@@ -457,6 +469,7 @@ public sealed interface CatalogItemView
             List<String> images,
             List<String> deliveryMethods,
             long deliveryFeeCents,
+            @OmitIfNull FreightPolicy freightPolicy,
             String fulfillmentMode,
             long contentVersion,
             List<CatalogQueryService.PickupPointView> pickupPoints,
@@ -469,8 +482,8 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
-                    contentVersion, pickupPoints, siblingSkus);
+                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
+                    fulfillmentMode, contentVersion, pickupPoints, siblingSkus);
         }
 
         @Override
@@ -482,8 +495,8 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, fulfillmentMode,
-                    contentVersion, points, siblings);
+                    mixedGroupId, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
+                    fulfillmentMode, contentVersion, points, siblings);
         }
     }
 
@@ -526,6 +539,7 @@ public sealed interface CatalogItemView
             List<String> images,
             List<String> deliveryMethods,
             long deliveryFeeCents,
+            @OmitIfNull FreightPolicy freightPolicy,
             String fulfillmentMode,
             long contentVersion,
             List<CatalogQueryService.PickupPointView> pickupPoints,
@@ -538,7 +552,7 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
+                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
                     fulfillmentMode, contentVersion, pickupPoints, siblingSkus);
         }
 
@@ -551,7 +565,7 @@ public sealed interface CatalogItemView
                     referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy, sampleUnitPriceCents,
                     maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep, tiers, priceCents,
                     moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents, mixedMoqWaivable,
-                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents,
+                    mixedGroupId, mixedPolicy, description, images, deliveryMethods, deliveryFeeCents, freightPolicy,
                     fulfillmentMode, contentVersion, points, siblings);
         }
     }

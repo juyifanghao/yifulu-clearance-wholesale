@@ -97,6 +97,7 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
                 TradeMyBatisSupport.nonNull(appointment.message()),
                 appointment.state(),
                 appointment.reply(),
+                TradeMyBatisSupport.nonNull(appointment.contactPhone()),
                 now);
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             session.getMapper(AppointmentMapper.class).insert(row);
@@ -116,6 +117,7 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
                     TradeMyBatisSupport.nonNull(appointment.message()),
                     appointment.state(),
                     appointment.reply(),
+                    TradeMyBatisSupport.nonNull(appointment.contactPhone()),
                     now,
                     expectedVersion);
             if (affected == 0) {
@@ -173,6 +175,7 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
                 TradeMyBatisSupport.toInstant(row.requestedAt()),
                 row.message(),
                 row.state(),
-                row.reply());
+                row.reply(),
+                row.contactPhone() == null ? "" : row.contactPhone());
     }
 }

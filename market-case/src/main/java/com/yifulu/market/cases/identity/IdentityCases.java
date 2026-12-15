@@ -158,7 +158,7 @@ public class IdentityCases {
         String normalized = normalize(login);
         if (runtime.settings().liveMode() && isReservedLogin(normalized))
             throw new BusinessException(IdentityErrorCode.RESERVED_LOGIN);
-        String hash = runtime.security().hashPassword(password);
+        String hash = runtime.security().hashBuyerPassword(password);
         UserAccount user;
         try {
             user = runtime.uow().transact(tx -> {

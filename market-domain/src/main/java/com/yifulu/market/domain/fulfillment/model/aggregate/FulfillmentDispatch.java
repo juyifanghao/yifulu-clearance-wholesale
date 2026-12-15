@@ -174,6 +174,18 @@ public record FulfillmentDispatch(
                 lines, receiver, phone, address, shipped, state, createdAt, lineRefunds);
     }
 
+    /** 未发货派单改址同步（仅 PENDING 且零已发时允许修改收货人/电话/地址）。 */
+    public FulfillmentDispatch updateShippingAddress(String nextReceiver, String nextPhone, String nextAddress) {
+        boolean anyShipped = shipped.values().stream().anyMatch(q -> q != null && q > 0);
+        require(stateEnum() == FulfillmentDispatchState.PENDING && !anyShipped,
+                FulfillmentErrorCode.DISPATCH_NOT_SHIPPABLE);
+        String normalizedReceiver = Checks.text(nextReceiver, "RECEIVER", 80);
+        String normalizedPhone = Checks.text(nextPhone, "PHONE", 40);
+        String normalizedAddress = Checks.text(nextAddress, "ADDRESS", 500);
+        return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
+                lines, normalizedReceiver, normalizedPhone, normalizedAddress, shipped, state, createdAt, refunded);
+    }
+
     /** 供应商视图脱敏：隐藏内部采购结算成本，保留商品明细与收货信息。 */
     public FulfillmentDispatch forSupplierView() {
         return new FulfillmentDispatch(id, version, merchantId, orderId, supplierId, scene,

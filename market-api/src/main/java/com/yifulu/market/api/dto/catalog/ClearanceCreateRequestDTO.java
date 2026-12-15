@@ -29,4 +29,27 @@ public record ClearanceCreateRequestDTO(
         String supplierSkuCode,
         Long supplierCostCents,
         String baseUnit,
-        Integer unitsPerPackage) {}
+        Integer unitsPerPackage,
+        Boolean publishImmediately,
+        List<String> allowedPickupPointIds) {
+    public ClearanceCreateRequestDTO(
+            String merchantId, String title, String category, String saleMode, List<AssetLineRequestDTO> assets,
+            long priceCents, boolean negotiable, DisclosureRequestDTO disclosure, Set<DeliveryMethod> deliveryMethods,
+            long deliveryFeeCents, Instant expiresAt, FulfillmentMode fulfillmentMode, String supplierId,
+            String supplierSkuCode, Long supplierCostCents, String baseUnit, Integer unitsPerPackage,
+            Boolean publishImmediately) {
+        this(merchantId, title, category, saleMode, assets, priceCents, negotiable, disclosure, deliveryMethods,
+                deliveryFeeCents, expiresAt, fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, baseUnit,
+                unitsPerPackage, publishImmediately, null);
+    }
+
+    public ClearanceCreateRequestDTO(
+            String merchantId, String title, String category, String saleMode, List<AssetLineRequestDTO> assets,
+            long priceCents, boolean negotiable, DisclosureRequestDTO disclosure, Set<DeliveryMethod> deliveryMethods,
+            long deliveryFeeCents, Instant expiresAt, FulfillmentMode fulfillmentMode, String supplierId,
+            String supplierSkuCode, Long supplierCostCents, String baseUnit, Integer unitsPerPackage) {
+        this(merchantId, title, category, saleMode, assets, priceCents, negotiable, disclosure, deliveryMethods,
+                deliveryFeeCents, expiresAt, fulfillmentMode, supplierId, supplierSkuCode, supplierCostCents, baseUnit,
+                unitsPerPackage, null, null);
+    }
+}

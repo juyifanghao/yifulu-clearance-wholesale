@@ -1,10 +1,10 @@
 <view class="page">
   <view class="card">
     <view class="card-head">
-      <text class="card-title">易富路批采隐私保护指引与用户服务协议</text>
+      <text class="card-title">易富路自营批采与企业清仓平台隐私保护指引与用户服务协议</text>
     </view>
     <view class="subtext privacy-lead">
-      本指引依据《中华人民共和国个人信息保护法》《中华人民共和国电子商务法》及微信小程序平台规范制定，仅在完成 B2B 批采、尾货清仓交易履约与税务开票所必需的最小范围内处理信息。
+      本指引适用于易富路自营批采与企业清仓平台（以下简称“本平台”），依据《中华人民共和国个人信息保护法》《中华人民共和国电子商务法》及微信小程序平台规范制定，仅在完成平台自营批采、企业清仓交易履约与税务开票所必需的最小范围内处理信息。
     </view>
     <view wx:if="{{notice}}" class="privacy-notice">{{notice}}</view>
     <button class="secondary" bindtap="openOfficialContract">查看微信官方隐私保护指引</button>
@@ -42,15 +42,15 @@
   </view>
 
   <view class="card">
-    <view class="card-title">二、B2B 交易服务条款要点</view>
+    <view class="card-title">二、平台自营 B2B 交易服务条款要点</view>
     <view class="privacy-item">
-      <text class="subtext">1. 一单一卖家：平台区分「平台自营」「源头工厂」「认证商家」，每笔交易订单仅对应唯一法定销售与收款主体，购物车跨店商品按店铺分别结算。</text>
+      <text class="subtext">1. 平台自营统一履约：易富路自营批采与企业清仓平台全部商品均由易富路自营主体统一销售、收款、安排发货或自提核销，并统一提供电子发票与售后服务。</text>
     </view>
     <view class="privacy-item">
       <text class="subtext">2. 服务端权威计价：起批量、加购步长、混批门槛及阶梯单价均以服务端实时核价为准；结算阶段如遇价格或库存更新，须经买方二次确认后方可生成订单。</text>
     </view>
     <view class="privacy-item">
-      <text class="subtext">3. 真实凭证与资金边界：提交银行转账截图仅代表核验申请，须经独立财务对账确认后订单方进入已支付履约状态。</text>
+      <text class="subtext">3. 真实凭证与资金边界：提交银行转账截图仅代表核验申请，须经平台财务对账确认后订单方进入已支付履约状态。</text>
     </view>
   </view>
 

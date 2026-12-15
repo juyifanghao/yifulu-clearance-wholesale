@@ -20,7 +20,7 @@ public interface ClearanceLotMapper {
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                    supplier_id, supplier_sku_code, supplier_cost_cents,
                    state, review_reason, published_at,
-                   base_unit, units_per_package
+                   base_unit, units_per_package, allowed_pickup_point_ids_json
             FROM clearance_lot
             WHERE id = #{id}
             """)
@@ -34,7 +34,7 @@ public interface ClearanceLotMapper {
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                    supplier_id, supplier_sku_code, supplier_cost_cents,
                    state, review_reason, published_at,
-                   base_unit, units_per_package
+                   base_unit, units_per_package, allowed_pickup_point_ids_json
             FROM clearance_lot
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -60,7 +60,7 @@ public interface ClearanceLotMapper {
                 supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                 supplier_id, supplier_sku_code, supplier_cost_cents,
                 state, review_reason, published_at,
-                base_unit, units_per_package,
+                base_unit, units_per_package, allowed_pickup_point_ids_json,
                 created_at, updated_at
             ) VALUES (
                 #{id}, #{version}, #{merchantId}, #{stockId}, #{title}, #{categoryCode}, #{saleMode}, #{unitOrLotPriceCents},
@@ -70,7 +70,7 @@ public interface ClearanceLotMapper {
                 #{supportsPickup}, #{deliveryFeeCents}, #{expiresAt}, #{fulfillmentMode},
                 #{supplierId}, #{supplierSkuCode}, #{supplierCostCents},
                 #{state}, #{reviewReason}, #{publishedAt},
-                #{baseUnit}, #{unitsPerPackage},
+                #{baseUnit}, #{unitsPerPackage}, #{allowedPickupPointIdsJson},
                 CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
             )
             """)
@@ -105,7 +105,8 @@ public interface ClearanceLotMapper {
             @Param("reviewReason") String reviewReason,
             @Param("publishedAt") LocalDateTime publishedAt,
             @Param("baseUnit") String baseUnit,
-            @Param("unitsPerPackage") int unitsPerPackage);
+            @Param("unitsPerPackage") int unitsPerPackage,
+            @Param("allowedPickupPointIdsJson") String allowedPickupPointIdsJson);
 
     @Update("""
             UPDATE clearance_lot
@@ -137,6 +138,7 @@ public interface ClearanceLotMapper {
                 published_at = #{publishedAt},
                 base_unit = #{baseUnit},
                 units_per_package = #{unitsPerPackage},
+                allowed_pickup_point_ids_json = #{allowedPickupPointIdsJson},
                 version = version + 1,
                 updated_at = CURRENT_TIMESTAMP(3)
             WHERE id = #{id}
@@ -172,6 +174,7 @@ public interface ClearanceLotMapper {
             @Param("publishedAt") LocalDateTime publishedAt,
             @Param("baseUnit") String baseUnit,
             @Param("unitsPerPackage") int unitsPerPackage,
+            @Param("allowedPickupPointIdsJson") String allowedPickupPointIdsJson,
             @Param("expectedVersion") long expectedVersion);
 
     /** 按复合主键增量更新单条物理资产行（命中 PRIMARY (lot_id, seq_no)）。 */

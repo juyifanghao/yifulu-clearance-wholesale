@@ -32,6 +32,7 @@ export interface WholesaleCommandPayloadInput {
   supplierCostCents?: number | null;
   tiers: ReadonlyArray<ParsedWholesaleTier>;
   shared: ValidatedSharedWholesaleFields;
+  publishImmediately?: boolean;
 }
 
 export function buildWholesaleCreateCommandPayload(
@@ -70,6 +71,7 @@ export function buildWholesaleCreateCommandPayload(
     unitsPerPackage: input.shared.unitsPerPackage,
     sampleUnitPriceCents: input.shared.sampleUnitPriceCents,
     maxSampleQty: input.shared.maxSampleQty,
+    publishImmediately: Boolean(input.publishImmediately),
   };
 }
 
@@ -193,6 +195,7 @@ export interface SingleWholesaleSubmitParams {
   merchantId: string;
   merchantName: string;
   shared: ValidatedSharedWholesaleFields;
+  publishImmediately?: boolean;
   createOffer: (payload: CommandPayloads["wholesale.create"]) => Promise<unknown>;
   formatError: (cause: unknown, fallback: string) => string;
   clearDraft: (merchantId: string) => void;
@@ -253,6 +256,7 @@ export async function submitSingleWholesaleOffer(
         supplierCostCents: shared.resolvedCostCents,
         tiers: shared.parsedTiers,
         shared,
+        publishImmediately: params.publishImmediately,
       }),
     );
     const createdId = extractCreatedOfferId(res, `off_${Date.now()}`);
@@ -301,6 +305,7 @@ export interface BatchWholesaleSubmitParams {
   merchantId: string;
   merchantName: string;
   shared: ValidatedSharedWholesaleFields;
+  publishImmediately?: boolean;
   createOfferWithKey: (
     payload: CommandPayloads["wholesale.create"],
     idempotencyKey: string,
@@ -378,6 +383,7 @@ export async function submitBatchWholesaleOffers(
             supplierCostCents: plan.effectiveSupplierCostCents,
             tiers: plan.rowTiers,
             shared,
+            publishImmediately: params.publishImmediately,
           }),
           plan.idempotencyKey,
         );

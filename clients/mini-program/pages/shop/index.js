@@ -199,4 +199,21 @@ Page({
       }),
     );
   },
+  onShareTimeline() {
+    const shop = this.data.shop || {};
+    const merchantId = String(
+      this.data.merchantId || shop.merchantId || "",
+    ).trim();
+    const payload = buildShopSharePayload(
+      Object.assign({}, shop, {
+        merchantId,
+        shopLogoSrc: this.data.logoFailed ? "" : this.data.shopLogoSrc || "",
+      }),
+    );
+    return {
+      title: payload.title,
+      query: merchantId ? "merchantId=" + encodeURIComponent(merchantId) : "",
+      imageUrl: payload.imageUrl || "",
+    };
+  },
 });

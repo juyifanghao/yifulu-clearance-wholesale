@@ -316,7 +316,11 @@ class MultiInstanceJobCoordinationTest {
                 new Commands.Preview(
                         List.of(new Commands.Selection(offerId, qty, "")),
                         new Delivery("SHIP", "测试买家", "13800000000", "杭州市测试路100号")));
-        return node.checkout().place(BUYER, "k_" + UUID.randomUUID(), Commands.PlaceOrder.fromQuote(quote));
+        return node.checkout()
+                .place(
+                        BUYER,
+                        "k_" + UUID.randomUUID(),
+                        Commands.PlaceOrder.fromQuote(quote).withConfirmDuplicate(true));
     }
 
     private static WechatShippingPort noopConfiguredShippingPort(AtomicInteger uploadCounter) {

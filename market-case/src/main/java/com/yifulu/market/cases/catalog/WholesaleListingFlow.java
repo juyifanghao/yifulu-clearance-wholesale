@@ -97,8 +97,9 @@ final class WholesaleListingFlow {
                 },
                 tx -> {
                     // 1. 校验批发板块、商家资质、类目、混批规则、库存与代发供应商
-                    validateWholesaleCreate(tx, actor, command);
-                    // 2. 构造批发 Offer、独占店内 SKU 编码并初始化库存与待审核挂牌
+                    Merchant merchant = validateWholesaleCreate(tx, actor, command);
+                    boolean autoPublish = Boolean.TRUE.equals(command.publishImmediately()) && merchant.selfOperated();
+                    // 2. 构造批发 Offer、独占店内 SKU 编码并初始化库存与挂牌（自营直通时直接 PUBLISHED）
                     PackagingRule packagingRule = PackagingRule.resolve(
                             command.unit(), command.baseUnit(), command.unitsPerPackage());
                     SamplePolicy samplePolicy = SamplePolicy.resolveCreate(
@@ -126,9 +127,9 @@ final class WholesaleListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents(),
-                            ListingState.PENDING_REVIEW.name(),
-                            "",
-                            null,
+                            autoPublish ? ListingState.PUBLISHED.name() : ListingState.PENDING_REVIEW.name(),
+                            autoPublish ? "自营上架直通生效" : "",
+                            autoPublish ? runtime.now() : null,
                             offerId,
                             packagingRule,
                             samplePolicy);
@@ -144,6 +145,9 @@ final class WholesaleListingFlow {
                             -1);
                     tx.save(offer, -1);
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, offer);
+                    if (autoPublish) {
+                        eventJournal.emit(tx, actor, OutboxEventType.LISTING_PUBLISHED, offer.toListing());
+                    }
                     return offer;
                 });
     }
@@ -177,7 +181,10 @@ final class WholesaleListingFlow {
                     runtime.validation().requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
                     ListingLifecycleCases.validateSupplier(
                             tx, old.merchantId(), old.fulfillmentMode(), old.supplierId());
-                    var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
+                    boolean keepPublished = old.isPublished() && merchant.selfOperated();
+                    var next = old.reprice(
+                            command.minOrderQty(), command.purchaseStep(), command.tiers(), keepPublished,
+                            runtime.now());
                     tx.save(next, old.version());
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
@@ -205,7 +212,7 @@ final class WholesaleListingFlow {
                     var offerPeek = tx.get(WholesaleOffer.class, command.offerId());
                     tx.getForUpdate(InventoryItem.class, offerPeek.stockId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
-                    validateWholesaleRevision(tx, actor, old, command);
+                    var merchant = validateWholesaleRevision(tx, actor, old, command);
                     ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
                             tx,
                             old.merchantId(),
@@ -221,6 +228,7 @@ final class WholesaleListingFlow {
                             old.packagingRule(), old.unit(), command.baseUnit(), command.unitsPerPackage());
                     SamplePolicy nextSample = SamplePolicy.resolveRevise(
                             old.samplePolicy(), command.sampleUnitPriceCents(), command.maxSampleQty());
+                    boolean keepPublished = old.isPublished() && merchant.selfOperated();
                     var next = old.revise(
                             command.title(),
                             command.description(),
@@ -233,9 +241,11 @@ final class WholesaleListingFlow {
                             command.supplierSkuCode(),
                             command.supplierCostCents(),
                             nextPackaging,
-                            nextSample);
-                    // 2. 全部校验通过后，在同事务内原子自动下架（若原为在售）并落盘新版待审核内容
-                    if (old.isPublished()) {
+                            nextSample,
+                            keepPublished,
+                            runtime.now());
+                    // 2. 全部校验通过后：非自营在售商品原子自动下架重审；自营在售商品保持 PUBLISHED 并推进版本号
+                    if (old.isPublished() && !keepPublished) {
                         var suspended = old.suspend("修订内容自动下架");
                         eventJournal.emit(tx, actor, OutboxEventType.LISTING_SUSPENDED, suspended.toListing());
                     }
@@ -245,7 +255,7 @@ final class WholesaleListingFlow {
                 });
     }
 
-    private void validateWholesaleCreate(Repository tx, Actor actor, Commands.WholesaleCreate command) {
+    private Merchant validateWholesaleCreate(Repository tx, Actor actor, Commands.WholesaleCreate command) {
         runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
         var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
         merchant.sell(command.category());
@@ -256,6 +266,7 @@ final class WholesaleListingFlow {
         runtime.validation().productImages(tx, actor, command.merchantId(), command.images());
         ListingLifecycleCases.validateSupplier(
                 tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+        return merchant;
     }
 
     private void validateMixedBatchBinding(ReadRepository tx, Commands.WholesaleCreate command) {
@@ -269,7 +280,7 @@ final class WholesaleListingFlow {
         }
     }
 
-    private void validateWholesaleRevision(
+    private Merchant validateWholesaleRevision(
             Repository tx, Actor actor, WholesaleOffer old, Commands.WholesaleRevise command) {
         require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
         var merchant = tx.get(Merchant.class, old.merchantId());
@@ -277,5 +288,6 @@ final class WholesaleListingFlow {
         runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         runtime.validation().requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
         runtime.validation().productImages(tx, actor, old.merchantId(), command.images(), old.images());
+        return merchant;
     }
 }

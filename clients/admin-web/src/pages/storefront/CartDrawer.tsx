@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { ShoppingCart, Trash2, X } from "lucide-react";
+import { Printer, ShoppingCart, Trash2, X } from "lucide-react";
+import { printProcurementBudgetSheet } from "../../utils/printSheets";
 import {
   SF_ALERT_ERROR,
   SF_BTN_GHOST_SM,
@@ -117,6 +118,57 @@ export function CartDrawer({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {groups.length > 0 && (
+            <button
+              type="button"
+              className={`${SF_BTN_GHOST_SM} whitespace-nowrap`}
+              disabled={writeBusy}
+              onClick={() => {
+                const selectedRows = groups.flatMap((group) =>
+                  group.lines
+                    .filter((l) => l.selected && l.purchasable !== false)
+                    .map((l) => {
+                      const unitCents = l.unitPriceCents ?? 0;
+                      return {
+                        merchantName: group.merchantName,
+                        title: l.title,
+                        specText: l.unit ? `单位：${l.unit}` : "标准规格",
+                        qty: l.quantity,
+                        unitCents,
+                        subtotalCents: l.lineSubtotalCents ?? unitCents * l.quantity,
+                      };
+                    }),
+                );
+                const fallbackRows =
+                  selectedRows.length > 0
+                    ? selectedRows
+                    : groups.flatMap((group) =>
+                        group.lines
+                          .filter((l) => l.purchasable !== false)
+                          .map((l) => {
+                            const unitCents = l.unitPriceCents ?? 0;
+                            return {
+                              merchantName: group.merchantName,
+                              title: l.title,
+                              specText: l.unit ? `单位：${l.unit}` : "标准规格",
+                              qty: l.quantity,
+                              unitCents,
+                              subtotalCents:
+                                l.lineSubtotalCents ?? unitCents * l.quantity,
+                            };
+                          }),
+                      );
+                if (fallbackRows.length === 0) {
+                  onNotify("暂无可打印的有效采购商品", "warning");
+                  return;
+                }
+                printProcurementBudgetSheet(fallbackRows, "采购经办人");
+              }}
+            >
+              <Printer size={13} />
+              打印预算报批单
+            </button>
+          )}
           {invalidLines.length > 0 && (
             <button
               type="button"

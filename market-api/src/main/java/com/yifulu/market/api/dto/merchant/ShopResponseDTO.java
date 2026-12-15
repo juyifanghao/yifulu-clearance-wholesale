@@ -56,5 +56,16 @@ public record ShopResponseDTO(
             String name,
             String address,
             String contactPhone,
-            String businessHours) implements HttpData {}
+            String businessHours,
+            boolean supportsHeavyClearance) implements HttpData {
+        public PickupPointDTO(
+                String id,
+                String merchantId,
+                String name,
+                String address,
+                String contactPhone,
+                String businessHours) {
+            this(id, merchantId, name, address, contactPhone, businessHours, true);
+        }
+    }
 }

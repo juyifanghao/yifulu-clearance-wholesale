@@ -146,8 +146,15 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         List<TradeOrderLineRow> lineRows = toLineRows(order);
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
+            Delivery delivery = order.delivery();
+            FieldCryptoSupport.EncryptedField encryptedPhone = cryptoSupport.encryptWithBlindIndex(
+                    TABLE_NAME, order.id(), "phone_enc", BlindIndexScope.PHONE, delivery.phone());
             int affected = mapper.updateOrderOptimistic(
                     order.id(),
+                    delivery.receiver(),
+                    encryptedPhone.ciphertext(),
+                    encryptedPhone.blindIndex(),
+                    delivery.address(),
                     order.freightCents(),
                     order.totalCents(),
                     TradeMyBatisSupport.nonNull(order.freightNote()),
@@ -388,7 +395,8 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 taxPolicy == null ? null : taxPolicy.toCsv(),
                 taxPolicy == null ? null : taxPolicy.priceTaxInclusive(),
                 taxPolicy == null ? null : taxPolicy.freightInvoicable(),
-                taxPolicy == null ? null : taxPolicy.issueLeadDays());
+                taxPolicy == null ? null : taxPolicy.issueLeadDays(),
+                order.previewId());
     }
 
     private static List<TradeOrderLineRow> toLineRows(TradeOrder order) {
@@ -472,7 +480,8 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
                 header.purchasePurpose(),
                 header.disclosureAckDigest(),
                 TradeMyBatisSupport.toInstant(header.disclosureAckAt()),
-                taxPolicySnapshot);
+                taxPolicySnapshot,
+                header.previewId());
     }
 
     private static MerchantTaxPolicy rehydrateTaxPolicySnapshot(TradeOrderRow header) {

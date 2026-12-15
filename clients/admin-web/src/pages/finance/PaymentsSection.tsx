@@ -11,7 +11,7 @@ import {
 } from "../../constants/domainLabels";
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
 import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
-import { centsToYuanInput, formatMoneyFromCents } from "../../domain/money";
+import { formatMoneyFromCents } from "../../domain/money";
 import { voucherStatusLabel } from "../../domain/voucherSelection";
 import {
   useClaimBankPaymentMutation,
@@ -147,6 +147,11 @@ export function PaymentsSection({
       setVerifyError("");
       if (!result.approve) {
         onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
+      } else if (result.preVerifiedOnly) {
+        onNotify(
+          "大额水单初核已登记，请由另一位独立财务完成二次复核放行",
+          "info",
+        );
       } else if (result.orderBecamePaymentException) {
         onNotify(
           "银行到账已登记，因超过锁库截止时间已转入异常收款（请由另一财务复核退款）",
@@ -165,7 +170,12 @@ export function PaymentsSection({
       onFinanceMutated?.();
       setClaimModalState({ open: false, preset: null });
       setClaimError("");
-      if (result.orderBecamePaymentException) {
+      if (result.preVerifiedOnly) {
+        onNotify(
+          "大额无水单到账初核已登记，请由另一位独立财务完成二次复核放行",
+          "info",
+        );
+      } else if (result.orderBecamePaymentException) {
         onNotify(
           "无水单银行到账已登记，因原订单已超期或关闭已转入异常收款（请由另一财务复核原路退款）",
           "warning",
@@ -287,11 +297,15 @@ export function PaymentsSection({
       key: "state",
       width: 135,
       render: (_, payment) => {
+        const voucher = latestVoucherByPayment.get(payment.id);
         const closingOrder = isClosingPayment(payment);
         const lateException = isLateExceptionPayment(payment);
         const lateRefund = lateException
           ? lateRefundByOrderId?.get(payment.orderId)
           : undefined;
+        const isPreVerified =
+          voucher?.state === "PRE_VERIFIED" ||
+          (payment.state === "PENDING" && Boolean(payment.claimMakerBy));
         const statusCode = closingOrder
           ? "CLOSING"
           : lateException
@@ -300,7 +314,9 @@ export function PaymentsSection({
               : lateRefund
                 ? "LATE_REFUND_PENDING"
                 : "PAYMENT_EXCEPTION"
-            : payment.state;
+            : isPreVerified
+              ? "PRE_VERIFIED"
+              : payment.state;
         return <ConsoleStatusTag domain="financePayment" code={statusCode} />;
       },
     },
@@ -308,6 +324,7 @@ export function PaymentsSection({
       title: "操作",
       key: "actions",
       width: 210,
+      fixed: "right",
       render: (_, payment) => {
         const voucher = latestVoucherByPayment.get(payment.id);
         const closingOrder = isClosingPayment(payment);
@@ -324,6 +341,10 @@ export function PaymentsSection({
           : blocked
             ? "不能操作本人或所属商家的账款单据"
             : undefined;
+        const claimDisabledReason =
+          userId && payment.claimMakerBy && payment.claimMakerBy === userId
+            ? "本人已提交大额初核，需另一位独立财务复核放行"
+            : undefined;
         const testDisabledReason =
           verifyPermOrMakerReason ??
           (!health?.testPayments || health?.liveMode
@@ -335,6 +356,7 @@ export function PaymentsSection({
             voucher,
             canVerify,
             isMakerCheckerBlocked: blocked,
+            currentUserId: userId,
             bankTransferDisabledReason,
           });
         return (
@@ -345,6 +367,7 @@ export function PaymentsSection({
             lateException={lateException}
             lateRefund={lateRefund}
             verifyPermOrMakerReason={verifyPermOrMakerReason}
+            claimDisabledReason={claimDisabledReason}
             testDisabledReason={testDisabledReason}
             showBankVerify={showBankVerify}
             showBankClaim={showBankClaim}
@@ -358,7 +381,7 @@ export function PaymentsSection({
                 payment: targetPayment,
                 voucher: targetVoucher,
                 initialDraft: createInitialBankVerificationDraft({
-                  bankAmountYuan: centsToYuanInput(targetPayment.amountCents),
+                  bankAmountYuan: "",
                   bankReceivedAt: toLocalDateTimeInputValue(new Date()),
                 }),
               });
@@ -437,6 +460,7 @@ export function PaymentsSection({
       <BankVerificationDrawer
         target={bankModal}
         merchantNames={merchantNames}
+        dualCheckThresholdCents={health?.bankDualCheckThresholdCents ?? 500000}
         busy={verifyBankMutation.isPending}
         submitError={verifyError}
         onClose={() => setBankModal(null)}
@@ -452,6 +476,7 @@ export function PaymentsSection({
       <BankClaimModal
         open={claimModalState.open}
         preset={claimModalState.preset}
+        dualCheckThresholdCents={health?.bankDualCheckThresholdCents ?? 500000}
         busy={claimBankMutation.isPending}
         submitError={claimError}
         onClose={() => setClaimModalState({ open: false, preset: null })}

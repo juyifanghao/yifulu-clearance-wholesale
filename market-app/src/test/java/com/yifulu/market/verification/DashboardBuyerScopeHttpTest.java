@@ -34,7 +34,10 @@ class DashboardBuyerScopeHttpTest {
 
             // Buyer A: 2 PENDING_PAYMENT + 1 ACTIVE order, 1 active aftersales, 1 ISSUED quote (2h TTL), 1 appointment
             f.checkout.place(buyerA, f.key(), Commands.PlaceOrder.fromQuote(f.preview(buyerA, offer.id(), 1)));
-            f.checkout.place(buyerA, f.key(), Commands.PlaceOrder.fromQuote(f.preview(buyerA, offer.id(), 1)));
+            f.checkout.place(
+                    buyerA,
+                    f.key(),
+                    Commands.PlaceOrder.fromQuote(f.preview(buyerA, offer.id(), 1)).withConfirmDuplicate(true));
             var paidOrderA = f.checkout.place(
                     buyerA, f.key(), Commands.PlaceOrder.fromQuote(f.preview(buyerA, offer.id(), 2)));
             f.paid(paidOrderA);

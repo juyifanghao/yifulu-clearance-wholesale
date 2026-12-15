@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
-import { DownloadOutlined, LogoutOutlined, ReloadOutlined } from "@ant-design/icons";
+import {
+  DownloadOutlined,
+  LogoutOutlined,
+  PrinterOutlined,
+  ReloadOutlined,
+  UploadOutlined,
+} from "@ant-design/icons";
 import { Alert, Button, Select, Space } from "antd";
 import type { FulfillmentDispatchItem, SupplierShipmentItem, Workspace } from "../../types";
 import type { QueryErrorInfo } from "../../utils/queryError";
@@ -88,7 +94,11 @@ export function SupplierPortalToolbar({
   partialCount,
   shippedDispatchCount,
   view,
+  costExportBusy = false,
   onExportCsv,
+  onDownloadCostCsv,
+  onOpenBatchImport,
+  onPrintPickingSheet,
   onRefresh,
   onPatchView,
 }: {
@@ -100,7 +110,11 @@ export function SupplierPortalToolbar({
   partialCount: number;
   shippedDispatchCount: number;
   view: PortalViewState;
+  costExportBusy?: boolean;
   onExportCsv: () => void;
+  onDownloadCostCsv?: () => void;
+  onOpenBatchImport?: () => void;
+  onPrintPickingSheet?: () => void;
   onRefresh: () => void;
   onPatchView: (patch: Partial<PortalViewState>) => void;
 }) {
@@ -155,17 +169,42 @@ export function SupplierPortalToolbar({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="m-0 text-xl font-bold text-ink-primary">待发派单</h1>
-          <p className="m-0 mt-0.5 text-dense text-ink-muted">
-            源头厂家脱敏协同履约 · 仅展示本厂派单明细与收件信息
-          </p>
         </div>
-        <Space wrap size={10}>
+        <Space wrap size={8}>
+          {onPrintPickingSheet && (
+            <Button
+              icon={<PrinterOutlined />}
+              disabled={loading || Boolean(loadError) || pendingCount + partialCount === 0}
+              onClick={onPrintPickingSheet}
+            >
+              打印合并拣货单
+            </Button>
+          )}
+          {onOpenBatchImport && (
+            <Button
+              icon={<UploadOutlined />}
+              disabled={loading || Boolean(loadError) || pendingCount + partialCount === 0}
+              onClick={onOpenBatchImport}
+            >
+              批量导入运单
+            </Button>
+          )}
+          {onDownloadCostCsv && (
+            <Button
+              icon={<DownloadOutlined />}
+              loading={costExportBusy}
+              disabled={loading || Boolean(loadError)}
+              onClick={onDownloadCostCsv}
+            >
+              下载成本对账单 CSV
+            </Button>
+          )}
           <Button
             icon={<DownloadOutlined />}
             disabled={loading || Boolean(loadError) || dispatches.length === 0}
             onClick={onExportCsv}
           >
-            导出发货对账单 CSV
+            导出派单明细
           </Button>
           <Button type="primary" icon={<ReloadOutlined />} loading={loading} onClick={onRefresh}>
             {loading ? "同步中…" : "刷新派单"}

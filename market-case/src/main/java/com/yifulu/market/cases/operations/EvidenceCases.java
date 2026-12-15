@@ -387,6 +387,14 @@ public class EvidenceCases {
                             || (evidence.ownerId().equals(actor.userId())
                                     && hasInvoicingEnabledMerchantAuthority(tx, actor))));
             if (!allowed && purpose.isProduct()) {
+                if (authorization.hasPlatformAny(tx, actor, Set.of(
+                        PermissionCatalog.PLATFORM_WHOLESALE_REVIEW,
+                        PermissionCatalog.PLATFORM_CLEARANCE_REVIEW,
+                        PermissionCatalog.PLATFORM_CATALOG_MANAGE))) {
+                    allowed = true;
+                }
+            }
+            if (!allowed && purpose.isProduct()) {
                 var ctx = authorization.accessContext(tx, actor);
                 for (var entry : ctx.merchants().entrySet()) {
                     String merchantId = entry.getKey();

@@ -115,6 +115,7 @@ public final class TradeExplainSampleFactory {
                 "message", "看货留言",
                 "state", AppointmentState.ACCEPTED.name(),
                 "reply", "确认接待",
+                "contactPhone", "13800138000",
                 "updatedAt", nowUtc,
                 "expectedVersion", 0L));
         params.put(p + "selectByMerchantAndState", Map.of(
@@ -140,6 +141,9 @@ public final class TradeExplainSampleFactory {
                 "id", anchor.orderId1(), "merchantId", anchor.merchantId()));
         params.put(p + "selectByIdAndOwnerId", Map.of(
                 "id", anchor.orderId1(), "ownerId", anchor.ownerId()));
+        params.put(p + "selectIdByOwnerAndPreviewId", Map.of(
+                "ownerId", anchor.ownerId(), "previewId", "preview_sample_0001"));
+        params.put(p + "selectAnyOrderIdByListingId", Map.of("listingId", anchor.lotId()));
         params.put(p + "selectByPhoneBidx", Map.of("phoneBidx", phoneBidx, "limit", 20));
         params.put(p + "selectLinesByOrderId", Map.of("orderId", anchor.orderId1()));
         params.put(p + "selectLinesByOrderIds", Map.of(
@@ -151,6 +155,10 @@ public final class TradeExplainSampleFactory {
                 Map.entry("freightNote", ""),
                 Map.entry("freightHeldCents", 0L),
                 Map.entry("freightPaidCents", 0L),
+                Map.entry("receiver", "收件人"),
+                Map.entry("phoneEnc", "enc-phone"),
+                Map.entry("phoneBidx", phoneBidx),
+                Map.entry("address", "浙江省杭州市滨江区测试地址"),
                 Map.entry("state", TradeOrderState.ACTIVE.name()),
                 Map.entry("paymentState", OrderPaymentState.PAID.name()),
                 Map.entry("paidAt", nowUtc),

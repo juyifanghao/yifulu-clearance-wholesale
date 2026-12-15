@@ -352,8 +352,9 @@ public final class MarketTestWorld implements AutoCloseable {
                         base.expectedTotalCents(),
                         base.expectedPreviewId(),
                         base.purchasePurpose(),
+                        true,
                         true)
-                : base;
+                : base.withConfirmDuplicate(true);
         return checkout.place(BUYER, key(), cmd);
     }
 

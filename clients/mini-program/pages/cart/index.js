@@ -4,6 +4,7 @@ const {
   maxValidPurchaseQuantity,
   alignPurchaseQuantity,
 } = require("../../utils/catalog");
+const { buildCartSharePayload } = require("../../utils/shareCard");
 const { api, run } = ui;
 
 const UNAVAILABLE_STATUSES = [
@@ -549,5 +550,8 @@ Page({
     wx.setStorageSync("market.checkout.fromCart", true);
     wx.setStorageSync("market.checkout.selections", selections);
     ui.go("/pages/checkout/index");
+  },
+  onShareAppMessage() {
+    return buildCartSharePayload(this.data.groups);
   },
 });

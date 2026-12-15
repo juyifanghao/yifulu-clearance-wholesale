@@ -36,7 +36,7 @@ export interface UseStorefrontCatalogAndBuyerDataParams {
   activeUserIdRef: MutableRefObject<string | null>;
   catalogParams?: Pick<
     CatalogQueryParams,
-    "singleUnitOnly" | "sampleOnly" | "mixedBatchOnly" | "inspectionOnly"
+    "q" | "singleUnitOnly" | "sampleOnly" | "mixedBatchOnly" | "inspectionOnly"
   >;
   requireLogin: (
     action: (loggedUser: LiveUser) => void,
@@ -60,7 +60,8 @@ export function useStorefrontCatalogAndBuyerData({
   const { capabilities, isLoading: capabilitiesLoading } =
     useStorefrontCapabilitiesQuery();
   const hasServerCapabilityFilter = Boolean(
-    catalogParams?.singleUnitOnly ||
+    catalogParams?.q?.trim() ||
+      catalogParams?.singleUnitOnly ||
       catalogParams?.sampleOnly ||
       catalogParams?.mixedBatchOnly ||
       catalogParams?.inspectionOnly,

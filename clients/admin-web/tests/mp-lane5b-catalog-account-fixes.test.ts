@@ -718,19 +718,14 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
       }
     }
 
-    // 2. 首页 WXML 对金刚区与能力筛选条均加 wx:if="{{wholesaleEnabled}}"
+    // 2. 首页 WXML 对保留的批发混批金刚区与能力筛选条均加 wx:if="{{wholesaleEnabled}}"，且已清理无实操链路的“支持拿样”入口
     const homeWxml = fs.readFileSync(
       path.join(mpRoot, "pages/home/index.wxml"),
       "utf8",
     );
-    expect(homeWxml).toContain(
-      'wx:if="{{wholesaleEnabled}}" class="kingkong-item {{sampleOnly',
-    );
+    expect(homeWxml).not.toContain("支持拿样");
     expect(homeWxml).toContain(
       'wx:if="{{wholesaleEnabled}}" class="kingkong-item {{mixedBatchOnly',
-    );
-    expect(homeWxml).toContain(
-      'wx:if="{{wholesaleEnabled}}" class="filter-toggle {{sampleOnly',
     );
     expect(homeWxml).toContain(
       'wx:if="{{wholesaleEnabled}}" class="filter-toggle {{mixedBatchOnly',

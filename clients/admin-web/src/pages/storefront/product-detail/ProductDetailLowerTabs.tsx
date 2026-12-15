@@ -41,7 +41,59 @@ export function ProductDetailLowerTabs({
   return (
     <div className="border-t border-line bg-surface">
       {isClearance ? (
-        <Tabs.Root
+        <div>
+          <section
+            data-testid="clearance-disclosure-direct"
+            className="border-b border-rose-200/70 bg-rose-50/45 px-5 py-4"
+          >
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="m-0 text-console font-bold text-status-crimson">
+                成色、瑕疵与交接售后核心披露（直显必读）
+              </h3>
+              {deadlineInfo && (
+                <span className="text-caption font-medium text-ink-secondary">
+                  清仓截止：{deadlineInfo.dateText}
+                  {deadlineInfo.remainText ? `（${deadlineInfo.remainText}）` : ""}
+                </span>
+              )}
+            </div>
+            <dl className="grid grid-cols-1 gap-2.5 text-dense sm:grid-cols-2">
+              <div className="rounded-lg border border-rose-200/70 bg-white/90 px-3 py-2">
+                <dt className="text-caption text-ink-muted">实物成色与存放仓</dt>
+                <dd className="mt-0.5 font-semibold text-ink-storefront">
+                  {conditionLabelOf(detail.disclosure?.condition)}
+                  {detail.disclosure?.manufactureYear
+                    ? ` · ${detail.disclosure.manufactureYear}年`
+                    : ""}
+                  {detail.disclosure?.publicLocation
+                    ? ` · ${detail.disclosure.publicLocation}`
+                    : ""}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-rose-200/70 bg-white/90 px-3 py-2">
+                <dt className="text-caption text-ink-muted">瑕疵与实况说明</dt>
+                <dd className="mt-0.5 text-ink-storefront">
+                  {detail.disclosure?.defects ||
+                    "现场实物完好，支持预约到仓实地通电查验。"}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-rose-200/70 bg-white/90 px-3 py-2">
+                <dt className="text-caption text-ink-muted">交接与装卸约定</dt>
+                <dd className="mt-0.5 text-ink-secondary">
+                  {detail.disclosure?.handoverTerms ||
+                    "支持快递或指定重货仓库当面验货交接。"}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-rose-200/70 bg-white/90 px-3 py-2">
+                <dt className="text-caption text-ink-muted">售后与局部货损折价</dt>
+                <dd className="mt-0.5 text-ink-secondary">
+                  {detail.disclosure?.afterSalesTerms ||
+                    "按披露清单与实拍成色交接，签收发现局部货损可凭实拍留痕发起部分折价赔偿或退货售后。"}
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <Tabs.Root
           value={clearanceTab}
           onValueChange={(val) => {
             if (
@@ -174,6 +226,7 @@ export function ProductDetailLowerTabs({
             </dl>
           </Tabs.Panel>
         </Tabs.Root>
+        </div>
       ) : (
         <Tabs.Root
           value={wholesaleTab}

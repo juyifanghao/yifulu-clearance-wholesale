@@ -451,6 +451,10 @@ export function MerchantWorkspaceContent({
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         merchantState={currentMerchant?.state}
+        isSelfOperated={
+          (effectiveShopInfo?.sellerType ?? currentMerchant?.sellerType) ===
+          "SELF_OPERATED"
+        }
         searchSeed={searchSeed}
         access={access}
         onNotify={onNotify}
@@ -466,6 +470,10 @@ export function MerchantWorkspaceContent({
         merchantId={currentMerchant?.id}
         merchantName={identity.merchantName}
         merchantState={currentMerchant?.state}
+        isSelfOperated={
+          (effectiveShopInfo?.sellerType ?? currentMerchant?.sellerType) ===
+          "SELF_OPERATED"
+        }
         searchSeed={searchSeed}
         access={access}
         onNotify={onNotify}

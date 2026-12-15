@@ -215,7 +215,7 @@ function mockStorefrontApis(cartCount = 2) {
 }
 
 describe("Storefront 1688-style Homepage Redesign", () => {
-  it("renders warm-orange header with image-search helper, 2-col count-free categories, 3-col Bento, single-line filter bar, 6-col product grid, and unified rail", async () => {
+  it("renders warm-orange header without fake image-search button, 2-col count-free categories, 3-col Bento, single-line filter bar, 6-col product grid, and unified rail", async () => {
     const qc = createAppQueryClient();
     unregisterClient = registerAppQueryClient(qc);
     mockStorefrontApis(3);
@@ -236,7 +236,7 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     const productGrid = await screen.findByTestId("storefront-product-grid");
     expect(productGrid.className).toContain("xl:grid-cols-6");
 
-    // ① 顶栏：Logo 与 14px 下拉菜单居左，右侧无竖线双层图标矩阵 + 独立白底「以图找货」块 + 实时角标
+    // ① 顶栏：Logo 与 14px 下拉菜单居左，右侧无竖线双层图标矩阵 + 实时角标（Top 3 已下线伪“以图找货”入口）
     const heroHeader = screen.getByTestId("storefront-hero-header");
     expect(within(heroHeader).queryByText("|")).toBeNull();
     expect(within(heroHeader).queryByText("商城首页")).toBeNull();
@@ -245,9 +245,7 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     expect(within(topChannelNav).getByRole("button", { name: "企业清仓" })).toBeTruthy();
     expect(within(topChannelNav).getByRole("button", { name: "免费入驻" })).toBeTruthy();
     expect(within(heroHeader).getByRole("button", { name: "同城自提" })).toBeTruthy();
-    const imageSearchBtn = screen.getByRole("button", { name: "以图找货" });
-    expect(imageSearchBtn.className).toContain("h-[46px]");
-    expect(imageSearchBtn.className).toContain("bg-white");
+    expect(screen.queryByRole("button", { name: "以图找货" })).toBeNull();
     expect(await screen.findByLabelText("进货单共 3 件")).toBeTruthy();
 
     // ② 左侧双列 8 行紧凑分类导航（无多余「全部分类」标题行、无个位数 SKU 统计、16 项、36px 行高、14px 字号）
@@ -296,15 +294,8 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     expect(within(rail).getByText("议价看货")).toBeTruthy();
     expect(within(rail).getByText("回顶部")).toBeTruthy();
 
-    // 交互验证：以图找货弹窗诚实说明并可按关键词匹配站内货源
-    fireEvent.click(imageSearchBtn);
-    expect(
-      await screen.findByText(/暂未接入云端图像识别算法/),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "封箱胶带" }));
-    await waitFor(() => {
-      expect(screen.getByText(/搜索：封箱胶带/)).toBeTruthy();
-    });
+    // Top 3：不渲染伪“以图找货”弹窗提示
+    expect(screen.queryByText(/暂未接入云端图像识别算法/)).toBeNull();
   });
 
   it("supports buyer favorites toggling and quick-list dialog from buyer workbench", async () => {
@@ -399,8 +390,9 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     expect(stickyBar.className).toContain("bg-white/95");
     expect(stickyBar.className).toContain("backdrop-blur-[12px]");
 
-    // 4. 紧凑吸顶栏专属内容：反相紧凑 Logo、2px #FF5500 搜索框、频道切换头、以图找货、三项 B2B 快捷动作
+    // 4. 紧凑吸顶栏专属内容：反相紧凑 Logo、2px #FF5500 搜索框、频道切换头、三项 B2B 快捷动作（无以图找货）
     expect(within(stickyBar).getByText("易富路")).toBeTruthy();
+    expect(within(stickyBar).queryByRole("button", { name: "以图找货" })).toBeNull();
     expect(within(stickyBar).getByText("议价看货")).toBeTruthy();
     expect(within(stickyBar).getByText("我的订单")).toBeTruthy();
     expect(within(stickyBar).getByTestId("compact-cart-count").textContent).toBe(

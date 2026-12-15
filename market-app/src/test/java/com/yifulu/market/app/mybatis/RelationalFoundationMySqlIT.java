@@ -575,6 +575,10 @@ class RelationalFoundationMySqlIT {
             // 乐观锁 CAS 更新：正确 version 命中 1 行并升版；陈旧 version 并发冲突返回 0 行
             int firstUpdated = orderMapper.updateOrderOptimistic(
                     anchor.orderId(),
+                    orderA.receiver(),
+                    orderA.phoneEnc(),
+                    orderA.phoneBidx(),
+                    orderA.address(),
                     orderA.freightCents(),
                     orderA.totalCents(),
                     orderA.freightNote(),
@@ -589,6 +593,10 @@ class RelationalFoundationMySqlIT {
             assertEquals(1, firstUpdated);
             int staleConflict = orderMapper.updateOrderOptimistic(
                     anchor.orderId(),
+                    orderA.receiver(),
+                    orderA.phoneEnc(),
+                    orderA.phoneBidx(),
+                    orderA.address(),
                     orderA.freightCents(),
                     orderA.totalCents(),
                     orderA.freightNote(),
@@ -626,6 +634,7 @@ class RelationalFoundationMySqlIT {
                 "contactPhoneEnc", "enc-phone",
                 "businessHours", "09:00-18:00",
                 "enabled", true,
+                "supportsHeavyClearance", true,
                 "updatedAt", anchor.now(),
                 "expectedVersion", 0L));
         params.put(sessPrefix + "selectById", Map.of("id", anchor.revokedSessionId()));

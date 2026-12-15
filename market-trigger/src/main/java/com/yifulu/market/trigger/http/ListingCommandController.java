@@ -3,6 +3,7 @@ package com.yifulu.market.trigger.http;
 import com.yifulu.market.api.dto.catalog.ClearanceCreateRequestDTO;
 import com.yifulu.market.api.dto.catalog.ClearanceLotResponseDTO;
 import com.yifulu.market.api.dto.catalog.ClearanceReviseRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingArchiveRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingResponseDTO;
 import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
@@ -126,6 +127,15 @@ public class ListingCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody ListingResubmitRequestDTO request) {
         return CommandResponseMapper.from(listings.resubmitListing(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("listing.archive")
+    @PostMapping("/listing.archive")
+    public ListingResponseDTO archiveListing(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody ListingArchiveRequestDTO request) {
+        return CommandResponseMapper.from(listings.archiveListing(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("inventory.adjust")

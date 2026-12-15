@@ -120,7 +120,9 @@ public class PublicCatalogController {
                 logistics != null && logistics.waybillConfigured(),
                 settings.enabledSceneNames(),
                 settings.allowedSellerTypeNames(),
-                settings.pcStorefrontEnabled());
+                settings.pcStorefrontEnabled(),
+                settings.siteNotice().isEmpty() ? null : settings.siteNotice(),
+                settings.bankDualCheckThresholdCents());
         return ResponseEntity.status(allUp ? 200 : 503).body(dto);
     }
 

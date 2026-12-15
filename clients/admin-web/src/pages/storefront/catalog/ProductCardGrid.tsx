@@ -23,7 +23,7 @@ function resolveCompactCornerBadge(item: CatalogItem): {
   if (item.scene === "CLEARANCE") {
     return {
       label: item.saleMode === "TAKE_ALL" ? "尾货特卖" : "企业清仓",
-      className: "bg-[#ea580c]/88 text-white",
+      className: "bg-[#E11D48]/92 text-white",
     };
   }
   if (item.sellerType === "SELF_OPERATED") {
@@ -89,13 +89,12 @@ export function ProductCardGrid({
           item.supportsMixedBatch ??
             (isWholesale && (item.mixedPolicy?.enabled || moqWaivable)),
         );
-        const hasSampleSupport = Boolean(
-          isWholesale &&
-            (item.supportsSampleBuy ??
-              ((item.sampleUnitPriceCents ?? 0) > 0 &&
-                (item.maxSampleQty ?? 0) > 0)) &&
-            (item.sampleUnitPriceCents ?? 0) > 0,
-        );
+        const freightModeTag =
+          item.freightPolicy?.mode === "FREIGHT_COLLECT"
+            ? "专线到付"
+            : item.freightPolicy?.mode === "NEGOTIATED_FREIGHT"
+              ? "协商运费"
+              : "";
         const hasMultiUnitPackaging =
           (item.unitsPerPackage ?? 1) > 1 &&
           Boolean(item.packagingSpecText || item.referenceBaseUnitPriceText);
@@ -136,7 +135,11 @@ export function ProductCardGrid({
         return (
           <article
             key={item.id}
-            className="group flex flex-col overflow-hidden rounded-xl border border-[#eceef2] bg-white shadow-[0_2px_8px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#ffc4a3] hover:shadow-[0_10px_24px_rgba(255,80,0,0.10)]"
+            className={`group flex flex-col overflow-hidden rounded-xl border border-[#eceef2] bg-white shadow-[0_2px_8px_rgba(15,23,42,0.04)] transition-all duration-200 ${
+              sellability.soldOut
+                ? "opacity-70 grayscale-[30%]"
+                : "hover:-translate-y-0.5 hover:border-[#ffc4a3] hover:shadow-[0_10px_24px_rgba(255,80,0,0.10)]"
+            }`}
           >
             {/* ⑥ 明亮干净主图区 + 克制小角标 + 收藏星标 */}
             <div className="relative aspect-square w-full overflow-hidden border-b border-[#f3f4f6] bg-[#f8f9fb]">
@@ -229,12 +232,9 @@ export function ProductCardGrid({
                 {/* 标题/价格下方克制轻属性行 */}
                 <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight text-ink-muted">
                   <span className="truncate">{subHighlight}</span>
-                  {hasSampleSupport && (
-                    <span
-                      data-testid="product-card-sample-badge"
-                      className="rounded bg-[#ecfdf5] px-1 py-0.5 text-[10px] font-medium text-[#047857]"
-                    >
-                      {`支持拿样 ¥${formatStorefrontYuan(item.sampleUnitPriceCents)}`}
+                  {freightModeTag && (
+                    <span className="rounded bg-amber-50 px-1 py-0.5 text-[10px] font-medium text-amber-800">
+                      {freightModeTag}
                     </span>
                   )}
                   {lowerTier && (
@@ -309,13 +309,17 @@ export function ProductCardGrid({
                   <button
                     type="button"
                     disabled={sellability.unpurchasable}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[#ffd2b8] bg-[#fff5ee] px-2 py-0.5 text-[11px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#E11D48] transition-colors hover:bg-[#E11D48] hover:text-white disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
                     onClick={() =>
                       onSelectProduct(item, item.negotiable ? "bid" : undefined)
                     }
                   >
                     <Handshake size={11} />
-                    {item.negotiable ? "议价" : "看货"}
+                    {sellability.soldOut
+                      ? "已售罄"
+                      : item.negotiable
+                        ? "议价"
+                        : "看货"}
                   </button>
                 ) : null}
               </div>

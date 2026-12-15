@@ -26,7 +26,24 @@ public record HealthResponseDTO(
         boolean waybillConfigured,
         List<String> enabledScenes,
         List<String> allowedSellerTypes,
-        boolean pcStorefrontEnabled) implements HttpData {
+        boolean pcStorefrontEnabled,
+        String siteNotice,
+        Long bankDualCheckThresholdCents) implements HttpData {
+    public HealthResponseDTO(
+            String status, String storageStatus, String diskStatus, String schedulerStatus,
+            boolean liveMode, boolean testPayments, boolean bankTransfer, BankPayeeDTO bankPayee,
+            boolean wechatLogin, boolean wechatPayments, boolean wechatPaySimulator, String wechatPayMode,
+            boolean wechatShippingUpload, boolean wechatShippingSimulator, String wechatShippingMode,
+            String logisticsTrackingProvider, boolean logisticsTrackingConfigured,
+            String waybillProvider, boolean waybillConfigured,
+            List<String> enabledScenes, List<String> allowedSellerTypes, boolean pcStorefrontEnabled) {
+        this(status, storageStatus, diskStatus, schedulerStatus, liveMode, testPayments, bankTransfer, bankPayee,
+                wechatLogin, wechatPayments, wechatPaySimulator, wechatPayMode, wechatShippingUpload,
+                wechatShippingSimulator, wechatShippingMode, logisticsTrackingProvider, logisticsTrackingConfigured,
+                waybillProvider, waybillConfigured, enabledScenes, allowedSellerTypes, pcStorefrontEnabled, null,
+                null);
+    }
+
     public record BankPayeeDTO(
             String accountName,
             String bankBranch,

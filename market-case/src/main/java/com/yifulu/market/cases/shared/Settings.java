@@ -15,7 +15,10 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
         String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
         Duration afterSalesReviewTtl, Duration bankReservationTtl, Duration bankVoucherUploadTtl,
         Set<MarketScene> enabledScenes, Set<SellerType> allowedSellerTypes, boolean pcStorefrontEnabled,
-        String bankAccountName, String bankOpenBranch, String bankAccountNo) {
+        String bankAccountName, String bankOpenBranch, String bankAccountNo,
+        long bankDualCheckThresholdCents, String siteNotice) {
+    public static final long DEFAULT_BANK_DUAL_CHECK_THRESHOLD_CENTS = 500_000L;
+
     public Settings {
         categories = Set.copyOf(categories);
         if (categories.isEmpty())
@@ -42,6 +45,20 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
         if (allowedSellerTypes == null || allowedSellerTypes.isEmpty())
             throw new IllegalArgumentException("allowedSellerTypes");
         allowedSellerTypes = Set.copyOf(allowedSellerTypes);
+        if (bankDualCheckThresholdCents < 0L)
+            throw new IllegalArgumentException("bankDualCheckThresholdCents");
+        siteNotice = siteNotice == null ? "" : siteNotice.strip();
+    }
+    public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
+            boolean testPaymentEnabled,
+            String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
+            Duration afterSalesReviewTtl, Duration bankReservationTtl, Duration bankVoucherUploadTtl,
+            Set<MarketScene> enabledScenes, Set<SellerType> allowedSellerTypes, boolean pcStorefrontEnabled,
+            String bankAccountName, String bankOpenBranch, String bankAccountNo) {
+        this(liveMode, categories, bankTransferEnabled, testPaymentEnabled, fundsApprovalRef, categoryApprovalRef,
+                reservationTtl, quoteTtl, afterSalesReviewTtl, bankReservationTtl, bankVoucherUploadTtl,
+                enabledScenes, allowedSellerTypes, pcStorefrontEnabled, bankAccountName, bankOpenBranch,
+                bankAccountNo, DEFAULT_BANK_DUAL_CHECK_THRESHOLD_CENTS, "");
     }
     public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
             boolean testPaymentEnabled,
@@ -50,7 +67,8 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
             Set<MarketScene> enabledScenes, Set<SellerType> allowedSellerTypes, boolean pcStorefrontEnabled) {
         this(liveMode, categories, bankTransferEnabled, testPaymentEnabled, fundsApprovalRef, categoryApprovalRef,
                 reservationTtl, quoteTtl, afterSalesReviewTtl, bankReservationTtl, bankVoucherUploadTtl,
-                enabledScenes, allowedSellerTypes, pcStorefrontEnabled, "", "", "");
+                enabledScenes, allowedSellerTypes, pcStorefrontEnabled, "", "", "",
+                DEFAULT_BANK_DUAL_CHECK_THRESHOLD_CENTS, "");
     }
     public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
             boolean testPaymentEnabled,

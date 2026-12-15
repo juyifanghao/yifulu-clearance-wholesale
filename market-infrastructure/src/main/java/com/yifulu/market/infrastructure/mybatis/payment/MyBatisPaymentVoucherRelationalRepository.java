@@ -188,7 +188,10 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
                         voucher.state(),
                         PaymentSqlErrors.normalizeNullable(voucher.reviewedBy()),
                         PaymentSqlErrors.normalizeNullable(voucher.bankReference()),
-                        PaymentSqlErrors.toUtcDateTime(voucher.submittedAt()));
+                        PaymentSqlErrors.toUtcDateTime(voucher.submittedAt()),
+                        PaymentSqlErrors.normalizeNullable(voucher.preVerifiedBy()),
+                        voucher.preVerifiedAmountCents(),
+                        PaymentSqlErrors.toUtcDateTimeNullable(voucher.preVerifiedReceivedAt()));
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -212,6 +215,9 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
                         voucher.state(),
                         PaymentSqlErrors.normalizeNullable(voucher.reviewedBy()),
                         PaymentSqlErrors.normalizeNullable(voucher.bankReference()),
+                        PaymentSqlErrors.normalizeNullable(voucher.preVerifiedBy()),
+                        voucher.preVerifiedAmountCents(),
+                        PaymentSqlErrors.toUtcDateTimeNullable(voucher.preVerifiedReceivedAt()),
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 return null;
@@ -262,6 +268,9 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
                 row.state(),
                 row.reviewedBy(),
                 row.bankReference(),
-                PaymentSqlErrors.fromUtcDateTime(row.submittedAt()));
+                PaymentSqlErrors.fromUtcDateTime(row.submittedAt()),
+                row.preVerifiedBy(),
+                row.preVerifiedAmountCents(),
+                PaymentSqlErrors.fromUtcDateTimeNullable(row.preVerifiedReceivedAt()));
     }
 }

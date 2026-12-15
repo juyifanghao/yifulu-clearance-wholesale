@@ -315,8 +315,38 @@ async function all(view, extra = {}) {
   }
   throw new Error("记录较多，仅展示近期记录");
 }
+const MAX_UPLOAD_IMAGE_BYTES = 2 * 1024 * 1024;
+
+function compressImageToTempFile(src, quality) {
+  return new Promise((resolve, reject) =>
+    wx.compressImage({
+      src,
+      quality,
+      success: (res) =>
+        res && res.tempFilePath
+          ? resolve(res.tempFilePath)
+          : reject(new Error("图片压缩失败")),
+      fail: reject,
+    }),
+  );
+}
+
+function resolveLocalFileSize(fs, filePath) {
+  if (fs && typeof fs.getFileInfo === "function") {
+    return new Promise((resolve) => {
+      fs.getFileInfo({
+        filePath,
+        success: (info) =>
+          resolve(info && typeof info.size === "number" ? info.size : -1),
+        fail: () => resolve(-1),
+      });
+    });
+  }
+  return Promise.resolve(-1);
+}
+
 /**
- * 选择单张本地图片并完成 2MB 与 JPG/PNG/WebP 文件头前置校验（不触发任何后端写入命令）。
+ * 选择单张本地图片并在超过 2MB 时自动压缩（75% / 50% 两档）及完成 JPG/PNG/WebP 文件头前置校验（不触发任何后端写入命令）。
  * 优先走 wx.uploadFile 直传 multipart，仅在无 wx.uploadFile 能力时按需编码 base64。
  * @returns {Promise<{mediaType: string, base64: string, tempFilePath: string}>}
  */
@@ -331,9 +361,49 @@ async function pickImage() {
     }),
   );
   const file = chosen.tempFiles[0];
-  if (file.size > 2 * 1024 * 1024)
+  const fs = wx.getFileSystemManager();
+  let targetPath = file.tempFilePath;
+  let targetSize = Number(file.size || 0);
+  if (
+    targetSize > MAX_UPLOAD_IMAGE_BYTES &&
+    typeof wx.compressImage === "function"
+  ) {
+    for (const quality of [75, 50]) {
+      try {
+        const compressedPath = await compressImageToTempFile(
+          file.tempFilePath,
+          quality,
+        );
+        let nextSize = await resolveLocalFileSize(fs, compressedPath);
+        if (nextSize < 0 && fs && typeof fs.readFileSync === "function") {
+          const probe = fs.readFileSync(compressedPath);
+          nextSize =
+            probe && typeof probe.byteLength === "number"
+              ? probe.byteLength
+              : -1;
+        }
+        targetPath = compressedPath;
+        if (nextSize >= 0) {
+          targetSize = nextSize;
+        }
+        if (nextSize > 0 && nextSize <= MAX_UPLOAD_IMAGE_BYTES) {
+          break;
+        }
+      } catch (ignored) {
+        // 压缩失败或仍超限时继续降档尝试，最终由大小校验拦截
+      }
+    }
+  }
+  if (targetSize > MAX_UPLOAD_IMAGE_BYTES)
     throw new Error("单张图片不能超过 2MB，请压缩后上传");
-  const bytes = wx.getFileSystemManager().readFileSync(file.tempFilePath);
+  const bytes = fs.readFileSync(targetPath);
+  if (
+    bytes &&
+    typeof bytes.byteLength === "number" &&
+    bytes.byteLength > MAX_UPLOAD_IMAGE_BYTES
+  ) {
+    throw new Error("单张图片不能超过 2MB，请压缩后上传");
+  }
   const data = new Uint8Array(bytes);
   let mediaType;
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
@@ -359,7 +429,7 @@ async function pickImage() {
   return {
     mediaType,
     base64: needsBase64 ? wx.arrayBufferToBase64(bytes) : "",
-    tempFilePath: file.tempFilePath || "",
+    tempFilePath: targetPath || "",
   };
 }
 /**

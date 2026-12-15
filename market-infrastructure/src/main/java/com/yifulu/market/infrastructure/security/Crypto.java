@@ -39,9 +39,38 @@ public final class Crypto {
         Checks.text(raw, "PASSWORD", 200);
         BusinessException.require(raw.length() >= 12, GatewayErrorCode.PASSWORD_TOO_SHORT);
         BusinessException.require(!isWeakPassword(raw), GatewayErrorCode.PASSWORD_TOO_WEAK);
+        return hashValidatedPassword(raw);
+    }
+    /** 买家端密码策略：至少 8 位且非弱口令；8~11 位需同时包含至少两类字符（字母/数字/符号）。 */
+    public static String buyerPassword(String raw) {
+        Checks.text(raw, "PASSWORD", 200);
+        BusinessException.require(raw.length() >= 8, GatewayErrorCode.PASSWORD_TOO_SHORT);
+        BusinessException.require(!isWeakPassword(raw), GatewayErrorCode.PASSWORD_TOO_WEAK);
+        if (raw.length() < 12) {
+            BusinessException.require(charClassCount(raw) >= 2, GatewayErrorCode.PASSWORD_TOO_WEAK);
+        }
+        return hashValidatedPassword(raw);
+    }
+    private static String hashValidatedPassword(String raw) {
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
         return "pbkdf2-sha256$210000$" + Base64.getEncoder().encodeToString(salt) + "$" + derive(raw, salt, 210000);
+    }
+    private static int charClassCount(String raw) {
+        boolean hasLetter = false;
+        boolean hasDigit = false;
+        boolean hasOther = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                hasLetter = true;
+            } else if (c >= '0' && c <= '9') {
+                hasDigit = true;
+            } else {
+                hasOther = true;
+            }
+        }
+        return (hasLetter ? 1 : 0) + (hasDigit ? 1 : 0) + (hasOther ? 1 : 0);
     }
     public static boolean isWeakPassword(String raw) {
         if (raw == null || raw.isEmpty() || raw.chars().distinct().count() <= 1) {

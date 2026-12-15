@@ -122,6 +122,7 @@ export function ProductInquiryDrawer({
   const [bidNote, setBidNote] = useState("");
   const [visitDate, setVisitDate] = useState(defaultVisitDate);
   const [visitTime, setVisitTime] = useState("10:00");
+  const [visitPhone, setVisitPhone] = useState("");
   const [visitNote, setVisitNote] = useState("");
   const [submittingAction, setSubmittingAction] = useState(false);
   const [drawerError, setDrawerError] = useState("");
@@ -140,6 +141,7 @@ export function ProductInquiryDrawer({
     setBidNote("");
     setVisitDate(defaultVisitDate());
     setVisitTime("10:00");
+    setVisitPhone("");
     setVisitNote("");
     setDrawerError("");
   }, []);
@@ -243,6 +245,11 @@ export function ProductInquiryDrawer({
       setDrawerError("预约看货时间需晚于当前时间");
       return;
     }
+    const trimmedPhone = visitPhone.trim();
+    if (!/^1[3-9]\d{9}$/.test(trimmedPhone)) {
+      setDrawerError("请填写有效的 11 位联系电话，便于仓库接待确认");
+      return;
+    }
     const finalVisitNote = visitNote.trim() || "预约到仓现场验货";
     if (finalVisitNote.length > MAX_INQUIRY_NOTE_LENGTH) {
       setDrawerError("留言备注不能为空且长度不能超过 1000 字");
@@ -258,6 +265,7 @@ export function ProductInquiryDrawer({
           detail.id,
           dt.toISOString(),
           finalVisitNote,
+          trimmedPhone,
         );
         if (!activeRef.current) return;
         onNotify("看货预约已提交，可在“议价与看货”查看接待回复", "success");
@@ -464,6 +472,26 @@ export function ProductInquiryDrawer({
               />
             </label>
           </div>
+
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              联系电话 *（方便仓库接待联系）
+            </span>
+            <input
+              type="tel"
+              inputMode="numeric"
+              maxLength={20}
+              value={visitPhone}
+              onChange={(e) => {
+                setDrawerError("");
+                setVisitPhone(e.target.value);
+              }}
+              className={SF_INPUT}
+              placeholder="请输入 11 位手机号"
+              aria-label="预约看货联系电话"
+              required
+            />
+          </label>
 
           <label className="block space-y-1">
             <span className="flex items-center justify-between text-dense font-medium text-ink-secondary">

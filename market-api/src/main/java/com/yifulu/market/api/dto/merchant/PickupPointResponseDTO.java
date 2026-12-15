@@ -12,4 +12,18 @@ public record PickupPointResponseDTO(
         String contactPhone,
         String businessHours,
         boolean enabled,
-        Instant updatedAt) implements HttpData {}
+        Instant updatedAt,
+        boolean supportsHeavyClearance) implements HttpData {
+    public PickupPointResponseDTO(
+            String id,
+            long version,
+            String merchantId,
+            String name,
+            String address,
+            String contactPhone,
+            String businessHours,
+            boolean enabled,
+            Instant updatedAt) {
+        this(id, version, merchantId, name, address, contactPhone, businessHours, enabled, updatedAt, true);
+    }
+}

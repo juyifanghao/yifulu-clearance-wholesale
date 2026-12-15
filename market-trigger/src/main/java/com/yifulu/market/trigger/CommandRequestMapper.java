@@ -62,7 +62,8 @@ public final class CommandRequestMapper {
                 mapList(r.assets(), CommandRequestMapper::from), r.priceCents(), r.negotiable(), from(r.disclosure()),
                 enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.expiresAt(),
                 enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(), r.supplierSkuCode(),
-                r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage());
+                r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage(), r.publishImmediately(),
+                r.allowedPickupPointIds());
     }
 
     public static Commands.ClearanceRevise from(ClearanceReviseRequestDTO r) {
@@ -71,7 +72,8 @@ public final class CommandRequestMapper {
         return new Commands.ClearanceRevise(r.lotId(), r.expectedVersion(), r.title(), r.priceCents(), r.negotiable(),
                 from(r.disclosure()), enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(),
                 r.expiresAt(), enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(),
-                r.supplierSkuCode(), r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage());
+                r.supplierSkuCode(), r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage(),
+                r.allowedPickupPointIds());
     }
 
     public static Commands.WholesaleCreate from(WholesaleCreateRequestDTO r) {
@@ -82,7 +84,7 @@ public final class CommandRequestMapper {
                 enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.description(),
                 r.images(), r.stock(), r.specs(), enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(),
                 r.supplierSkuCode(), r.supplierCostCents(), r.baseUnit(), r.unitsPerPackage(),
-                r.sampleUnitPriceCents(), r.maxSampleQty());
+                r.sampleUnitPriceCents(), r.maxSampleQty(), r.publishImmediately());
     }
 
     public static Commands.WholesaleRevise from(WholesaleReviseRequestDTO r) {
@@ -113,7 +115,7 @@ public final class CommandRequestMapper {
             return null;
         return new Commands.PlaceOrder(mapList(r.selections(), CommandRequestMapper::from), from(r.delivery()),
                 r.pickupPointId(), r.fromCart(), r.expectedTotalCents(), r.expectedPreviewId(),
-                r.purchasePurpose(), r.disclosureAcknowledged());
+                r.purchasePurpose(), r.disclosureAcknowledged(), r.confirmDuplicate());
     }
 
     private static ClearanceLot.AssetLine from(AssetLineRequestDTO r) {

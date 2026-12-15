@@ -185,11 +185,7 @@ describe("Wave F3: ConsoleLayout Dual-Surface Shell & Lightweight Badges", () =>
     expect(ordersQueryCalls).toBe(0);
 
     expect(
-      await screen.findByText(
-        "管理岗位角色定义、细粒度操作权限矩阵与成员账号授权绑定",
-        {},
-        { timeout: 6000 },
-      ),
+      await screen.findByRole("heading", { name: "角色与权限" }, { timeout: 6000 }),
     ).toBeTruthy();
 
     const merchantsMenuItem = screen.getByText("商家管理");

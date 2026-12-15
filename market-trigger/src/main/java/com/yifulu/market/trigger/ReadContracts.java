@@ -244,13 +244,19 @@ public final class ReadContracts {
             .add(STOREFRONT.nullable(), "_storefront").build();
     private static final ResponseShape ENRICHED_PAYMENT = fields()
             .add(TEXT, "id ownerId merchantId orderId channel payeeRef state _merchantName")
-            .add(TEXT.nullable(), "providerTradeNo _sellerType")
+            .add(TEXT.nullable(), "providerTradeNo _sellerType claimMakerBy claimMakerRef")
             .add(INTEGER, "version amountCents refundedCents")
-            .add(TIME.nullable(), "paidAt voucherDeadlineAt verificationDeadlineAt prepayRequestedAt").build();
+            .add(TIME.nullable(),
+                    "paidAt voucherDeadlineAt verificationDeadlineAt prepayRequestedAt claimMakerReceivedAt")
+            .build();
     private static final ResponseShape ENRICHED_VOUCHER = fields()
             .add(TEXT, "id ownerId merchantId paymentId state _merchantName")
-            .add(TEXT.nullable(), "payerNote reviewedBy bankReference _sellerType")
-            .add(INTEGER, "version").add(TEXTS, "evidenceIds").add(TIME, "submittedAt").build();
+            .add(TEXT.nullable(), "payerNote reviewedBy bankReference _sellerType preVerifiedBy")
+            .add(INTEGER, "version")
+            .add(INTEGER.nullable(), "preVerifiedAmountCents")
+            .add(TEXTS, "evidenceIds")
+            .add(TIME, "submittedAt")
+            .add(TIME.nullable(), "preVerifiedReceivedAt").build();
     private static final ResponseShape ENRICHED_REFUND = fields()
             .add(TEXT,
                     "id ownerId merchantId orderId paymentId state requestedBy settlementChannel providerStatus _merchantName")
@@ -275,7 +281,7 @@ public final class ReadContracts {
             .add(INTEGER, "version")
             .add(FLAG, "enabled").build();
     private static final ResponseShape ENRICHED_APPOINTMENT = fields()
-            .add(TEXT, "id ownerId merchantId lotId message state _lotTitle _effectiveState")
+            .add(TEXT, "id ownerId merchantId lotId message state contactPhone _lotTitle _effectiveState")
             .add(TEXT.nullable(), "reply _invalidReason")
             .add(INTEGER, "version")
             .add(TIME, "requestedAt")

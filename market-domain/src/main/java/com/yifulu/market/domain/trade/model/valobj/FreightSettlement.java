@@ -4,9 +4,9 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.types.ErrorCode;
 
-/** 运费结算口径快照：区分线上随单预付（PREPAID_ONLINE）与线下专线到付（COLLECT_ON_DELIVERY）。 */
+/** 运费结算口径快照：区分线上随单预付（PREPAID_ONLINE）、线下专线到付（COLLECT_ON_DELIVERY）与混合结算（MIXED）。 */
 public enum FreightSettlement implements CodedEnum {
-    PREPAID_ONLINE, COLLECT_ON_DELIVERY;
+    PREPAID_ONLINE, COLLECT_ON_DELIVERY, MIXED;
 
     @Override
     public ErrorCode invalidError() {

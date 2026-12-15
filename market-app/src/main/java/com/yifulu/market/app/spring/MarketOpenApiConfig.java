@@ -418,8 +418,10 @@ public class MarketOpenApiConfig {
                 Set.of("issuedAt", "redFlushedAt").contains(field);
             case "QuotationResponseDTO" -> Set.of("expiresAt", "orderId").contains(field);
             case "PaymentOrderResponseDTO" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
-                    "verificationDeadlineAt", "prepayRequestedAt").contains(field);
-            case "PaymentVoucherResponseDTO" -> Set.of("reviewedBy", "bankReference", "payerNote").contains(field);
+                    "verificationDeadlineAt", "prepayRequestedAt",
+                    "claimMakerBy", "claimMakerRef", "claimMakerReceivedAt").contains(field);
+            case "PaymentVoucherResponseDTO" -> Set.of("reviewedBy", "bankReference", "payerNote",
+                    "preVerifiedBy", "preVerifiedAmountCents", "preVerifiedReceivedAt").contains(field);
             case "RefundOrderResponseDTO" -> Set.of("providerRefundNo", "confirmedAt", "authorizedAt",
                     "providerRefundedAt", "afterSalesId", "authorizedBy").contains(field);
             case "ReconciliationResponseDTO" ->
@@ -452,16 +454,22 @@ public class MarketOpenApiConfig {
             case "AttributeHistoricalRefundRequestDTO" ->
                 Set.of("afterSalesId", "refundReceiptEvidenceId", "carrierEvidenceId").contains(field);
             case "MerchantReviewRequestDTO" -> "sellerType".equals(field);
-            case "PickupPointCreateRequestDTO" -> "businessHours".equals(field);
-            case "PickupPointUpdateRequestDTO" -> "businessHours".equals(field) || "enabled".equals(field);
+            case "PickupPointCreateRequestDTO" ->
+                "businessHours".equals(field) || "supportsHeavyClearance".equals(field);
+            case "PickupPointUpdateRequestDTO" ->
+                Set.of("businessHours", "enabled", "supportsHeavyClearance").contains(field);
             case "CartItemMutationRequestDTO" -> Set.of("quantity", "delta", "selected").contains(field);
             case "FinanceOrderLineResponseDTO" -> "supplierCostCents".equals(field);
-            case "HealthResponseDTO" -> "bankPayee".equals(field);
+            case "HealthResponseDTO" ->
+                Set.of("bankPayee", "siteNotice", "bankDualCheckThresholdCents").contains(field);
             case "CartBatchChangeRequestDTO" -> "expectedVersion".equals(field);
             case "PreviewRequestDTO" -> "pickupPointId".equals(field) || "fromCart".equals(field);
             case "PlaceOrderRequestDTO" ->
-                Set.of("pickupPointId", "fromCart", "expectedPreviewId", "purchasePurpose", "disclosureAcknowledged")
-                        .contains(field);
+                Set.of("pickupPointId", "fromCart", "expectedPreviewId", "purchasePurpose", "disclosureAcknowledged",
+                        "confirmDuplicate").contains(field);
+            case "AppointmentCreateRequestDTO" -> "contactPhone".equals(field);
+            case "ListingArchiveRequestDTO", "OrderExtendDeadlineRequestDTO", "OrderUpdateAddressRequestDTO" ->
+                "reason".equals(field);
             case "StorefrontFreightPolicySaveRequestDTO" ->
                 Set.of("defaultPolicy", "listingPolicies", "listingId", "policy", "removeListingPolicy")
                         .contains(field);
@@ -473,11 +481,12 @@ public class MarketOpenApiConfig {
             case "ClearanceCreateRequestDTO",
                     "ClearanceReviseRequestDTO" ->
                 Set.of("fulfillmentMode", "supplierId", "supplierSkuCode", "supplierCostCents",
-                        "baseUnit", "unitsPerPackage").contains(field);
+                        "baseUnit", "unitsPerPackage", "publishImmediately", "allowedPickupPointIds").contains(field);
             case "WholesaleCreateRequestDTO",
                     "WholesaleReviseRequestDTO" ->
                 Set.of("fulfillmentMode", "supplierId", "supplierSkuCode", "supplierCostCents",
-                        "baseUnit", "unitsPerPackage", "sampleUnitPriceCents", "maxSampleQty").contains(field);
+                        "baseUnit", "unitsPerPackage", "sampleUnitPriceCents", "maxSampleQty",
+                        "publishImmediately").contains(field);
             case "DispatchShipRequestDTO", "SupplierApiShipRequestDTO", "CorrectTrackingRequestDTO" ->
                 "carrierCode".equals(field);
             case "SupplierCreateRequestDTO", "SupplierUpdateRequestDTO" ->

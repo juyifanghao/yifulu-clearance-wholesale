@@ -80,7 +80,8 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                         pickupPoint.contactPhone(),
                         pickupPoint.businessHours(),
                         pickupPoint.enabled(),
-                        updatedAtUtc);
+                        updatedAtUtc,
+                        pickupPoint.supportsHeavyClearance());
                 return null;
             });
         } catch (RuntimeException ex) {
@@ -104,6 +105,7 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                         pickupPoint.businessHours(),
                         pickupPoint.enabled(),
                         updatedAtUtc,
+                        pickupPoint.supportsHeavyClearance(),
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 return null;
@@ -152,6 +154,7 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                 row.contactPhone(),
                 row.businessHours(),
                 row.enabled(),
-                MerchantSqlErrors.fromUtcDateTime(row.updatedAt()));
+                MerchantSqlErrors.fromUtcDateTime(row.updatedAt()),
+                row.supportsHeavyClearance());
     }
 }

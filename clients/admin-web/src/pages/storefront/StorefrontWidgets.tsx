@@ -3,7 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Plus, Upload, X } from "lucide-react";
 import { SF_BTN_GHOST_SM, SF_BTN_OUTLINE_SM } from "./StorefrontPrimitives";
 
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 const ALLOWED_IMAGE_EXT_RE = /\.(?:jpe?g|png|webp)$/i;
 const IMAGE_ACCEPT_ATTR = "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp";

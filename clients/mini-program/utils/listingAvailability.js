@@ -174,6 +174,14 @@ function buildDisclosureView(opts) {
     ) {
       freightRule = "大宗协商运费（下单锁库待商家核价）";
     } else if (
+      quote.freightSettlement === "MIXED" ||
+      quote.freightMode === "MIXED"
+    ) {
+      freightRule =
+        "组合运费：线上预付 ¥" +
+        money(quote.freightCents) +
+        " + 部分商品专线到付";
+    } else if (
       quote.freightSettlement === "COLLECT_ON_DELIVERY" ||
       quote.freightMode === "FREIGHT_COLLECT"
     ) {

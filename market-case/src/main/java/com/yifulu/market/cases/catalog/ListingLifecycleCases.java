@@ -10,6 +10,7 @@ import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.RetryOnDeadlock;
+import com.yifulu.market.api.dto.catalog.ListingArchiveRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
@@ -217,6 +218,49 @@ public class ListingLifecycleCases {
                 next = suspended.toListing();
             }
             eventJournal.emit(tx, actor, OutboxEventType.LISTING_SUSPENDED, next);
+            return next;
+        });
+    }
+
+    /** 0 成交废品/错录商品软归档（ARCHIVED），释放原批发 SKU 编码供重用，严禁归档已有预占/已售或历史订单商品。 */
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "ArchiveListing")
+    public Listing archiveListing(Actor actor, String key, ListingArchiveRequestDTO command) {
+        return commandKernel.write(actor, CommandId.LISTING_ARCHIVE, key, command, Listing.class, tx -> {
+            Checks.notNull(command, "COMMAND");
+            Aggregate target = resolveListingTarget(tx, command.listingId());
+            String merchantPermission = target instanceof ClearanceLot
+                    ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
+                    : PermissionCatalog.MERCHANT_WHOLESALE_EDIT;
+            if (!authorization.hasMerchantPermission(tx, actor, target.merchantId(), merchantPermission)) {
+                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
+                require(!authorization.isMerchantMember(tx, actor, target.merchantId()),
+                        CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
+            }
+        }, tx -> {
+            Checks.notNull(command, "COMMAND");
+            Aggregate peek = resolveListingTarget(tx, command.listingId());
+            boolean clearanceScene = peek instanceof ClearanceLot;
+            String stockId = clearanceScene ? ((ClearanceLot) peek).stockId() : ((WholesaleOffer) peek).stockId();
+            var stock = tx.getForUpdate(InventoryItem.class, stockId);
+            require(stock.reserved() == 0 && stock.sold() == 0, CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
+            require(!tx.hasAnyOrderForListing(command.listingId()), CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
+            String reason = command.reason() == null || command.reason().isBlank()
+                    ? "商家归档清理"
+                    : Checks.text(command.reason(), "REASON", 300);
+            Listing next;
+            if (clearanceScene) {
+                var lot = tx.getForUpdate(ClearanceLot.class, command.listingId());
+                var archived = lot.archive(reason);
+                tx.save(archived, lot.version());
+                next = archived.toListing();
+            } else {
+                var offer = tx.getForUpdate(WholesaleOffer.class, command.listingId());
+                var archived = offer.archive(reason);
+                tx.save(archived, offer.version());
+                next = archived.toListing();
+            }
+            eventJournal.emit(tx, actor, OutboxEventType.LISTING_ARCHIVED, next);
             return next;
         });
     }

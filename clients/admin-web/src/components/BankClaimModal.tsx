@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, DatePicker, Input, Modal, Space } from "antd";
 import dayjs from "dayjs";
 import { toLocalDateTimeInputValue } from "../domain/dateTime";
-import { centsToYuanInput, parseYuanToCents } from "../domain/money";
+import { formatMoneyFromCents, parseYuanToCents } from "../domain/money";
 import type { BankClaimRequestDTO } from "../generated/contracts";
 import { fetchFinanceResource } from "../queries/financeQueries";
 import type { PlatformPaymentItem } from "../types";
@@ -28,6 +28,7 @@ const EMPTY_FORM: BankClaimFormState = {
 export function BankClaimModal({
   open,
   preset,
+  dualCheckThresholdCents = 500000,
   busy = false,
   submitError = "",
   onClose,
@@ -35,6 +36,7 @@ export function BankClaimModal({
 }: {
   open: boolean;
   preset: PlatformPaymentItem | null;
+  dualCheckThresholdCents?: number;
   busy?: boolean;
   submitError?: string;
   onClose: () => void;
@@ -56,7 +58,7 @@ export function BankClaimModal({
     setForm({
       orderId: preset?.orderId ?? "",
       payeeRef: preset?.payeeRef ?? "",
-      amountYuan: preset ? centsToYuanInput(preset.amountCents) : "",
+      amountYuan: "",
       bankRef: "",
       receivedAt: toLocalDateTimeInputValue(new Date()),
       note: "",
@@ -79,10 +81,6 @@ export function BankClaimModal({
       setForm((prev) => ({
         ...prev,
         payeeRef: ord?.payeeRef ? String(ord.payeeRef) : prev.payeeRef,
-        amountYuan:
-          typeof ord?.totalCents === "number" && ord.totalCents > 0
-            ? centsToYuanInput(ord.totalCents)
-            : prev.amountYuan,
       }));
     } catch {
       if (lookupSeqRef.current !== seq) return;
@@ -181,11 +179,27 @@ export function BankClaimModal({
           onSubmit={handleSubmit}
           className="space-y-3.5 pt-1"
         >
-          <Alert
-            type="info"
-            showIcon
-            title="请核对企业网银实际入账回单：若订单仍在有效待付期内将正常放行履约；若订单已逾期取消释放库存，将自动转入异常收款（不重锁已释放库存），后续由双人财务执行逾期冲正原路退回。"
-          />
+          {preset?.claimMakerBy ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={`大额无水单到账二次复核：初核人 ${preset.claimMakerBy} 已登记流水 ${preset.claimMakerRef ?? "—"} / 订单应收 ${formatMoneyFromCents(preset.amountCents)}，请独立核对网银回单后手工盲输相同流水号与实收金额放行订单。`}
+            />
+          ) : preset &&
+            dualCheckThresholdCents > 0 &&
+            preset.amountCents >= dualCheckThresholdCents ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={`大额到账双人复核（单笔满 ${formatMoneyFromCents(dualCheckThresholdCents)}）：本次提交仅完成初核登记，需由另一位独立财务二次复核后方可入账。若订单已逾期取消，将自动转入异常收款不重锁库存。`}
+            />
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              title="请核对企业网银实际入账回单并手工盲输到账金额：若订单仍在有效待付期内将正常放行履约；若订单已逾期取消释放库存，将自动转入异常收款（不重锁已释放库存），后续由双人财务执行逾期冲正原路退回。"
+            />
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
@@ -247,7 +261,7 @@ export function BankClaimModal({
               <Input
                 value={form.amountYuan}
                 onChange={(e) => updateForm({ amountYuan: e.target.value })}
-                placeholder="0.00"
+                placeholder="请按企业网银回单盲输实收金额（元）"
                 aria-label="实际到账金额（元）"
               />
             </label>

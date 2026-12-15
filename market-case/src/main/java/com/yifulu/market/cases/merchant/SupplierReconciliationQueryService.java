@@ -197,16 +197,39 @@ public class SupplierReconciliationQueryService {
         authorization.user(tx, actor);
         String resolvedMerchant = blank(merchantId);
         String resolvedSupplier = blank(supplierId);
-        if (resolvedMerchant != null) {
-            resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
-            if (!authorization.hasMerchantAny(tx, actor, resolvedMerchant, MERCHANT_REPORT_PERMISSIONS)) {
-                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
-            }
-        } else {
-            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
-        }
         if (resolvedSupplier != null) {
             resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
+        }
+        if (resolvedMerchant != null) {
+            resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
+            boolean merchantOrPlatform = authorization.hasMerchantAny(
+                    tx, actor, resolvedMerchant, MERCHANT_REPORT_PERMISSIONS)
+                    || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
+            if (!merchantOrPlatform) {
+                Set<String> activeSuppliers = authorization.activeSupplierIds(tx, actor);
+                if (resolvedSupplier != null && activeSuppliers.contains(resolvedSupplier)) {
+                    var supplier = tx.find(Supplier.class, resolvedSupplier)
+                            .orElseThrow(() -> new BusinessException(CommonErrorCode.FORBIDDEN));
+                    BusinessException.require(supplier.merchantId().equals(resolvedMerchant),
+                            CommonErrorCode.FORBIDDEN);
+                } else {
+                    authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
+                }
+            }
+        } else if (!authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ)) {
+            Set<String> activeSuppliers = authorization.activeSupplierIds(tx, actor);
+            if (!activeSuppliers.isEmpty()) {
+                if (resolvedSupplier == null) {
+                    BusinessException.require(activeSuppliers.size() == 1, CommonErrorCode.FORBIDDEN);
+                    resolvedSupplier = activeSuppliers.iterator().next();
+                } else {
+                    BusinessException.require(activeSuppliers.contains(resolvedSupplier), CommonErrorCode.FORBIDDEN);
+                }
+                Supplier supplier = tx.get(Supplier.class, resolvedSupplier);
+                resolvedMerchant = supplier.merchantId();
+            } else {
+                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
+            }
         }
         if (from != null && to != null) {
             BusinessException.require(!to.isBefore(from), CommonErrorCode.INVALID_TIME_RANGE);

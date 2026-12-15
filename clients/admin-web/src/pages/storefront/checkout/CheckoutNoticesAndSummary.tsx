@@ -131,9 +131,15 @@ export function CheckoutNoticesAndSummary({
   onPlaceOrder,
   onClose,
 }: CheckoutNoticesAndSummaryProps) {
+  const isMixedFreight =
+    quote?.freightSettlement === "MIXED" ||
+    (quote?.freightMode === "MIXED" &&
+      quote?.freightSettlement !== "COLLECT_ON_DELIVERY" &&
+      quote?.freightSettlement !== "PREPAID_ONLINE");
   const isFreightCollect =
-    quote?.freightSettlement === "COLLECT_ON_DELIVERY" ||
-    quote?.freightMode === "FREIGHT_COLLECT";
+    !isMixedFreight &&
+    (quote?.freightSettlement === "COLLECT_ON_DELIVERY" ||
+      quote?.freightMode === "FREIGHT_COLLECT");
   const hasMixedOnlineAndCollect = isFreightCollect && displayFreightCents > 0;
   const isNegotiatedFreight =
     Boolean(quote?.freightPendingConfirmation) ||
@@ -150,14 +156,21 @@ export function CheckoutNoticesAndSummary({
   return (
     <div className="space-y-4">
       <div className="overflow-hidden rounded-xl border border-line bg-surface">
-        <div className="flex items-center gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5">
-          <SellerBadge
-            sellerType={shop?.sellerType ?? details[0]?.sellerType}
-            short
-          />
-          <b className="text-console font-bold text-ink-storefront">
-            {shop?.shopName ?? details[0]?.merchantName ?? "源头店铺"}
-          </b>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <SellerBadge
+              sellerType={shop?.sellerType ?? details[0]?.sellerType}
+              short
+            />
+            <b className="text-console font-bold text-ink-storefront">
+              {shop?.shopName ?? details[0]?.merchantName ?? "源头店铺"}
+            </b>
+          </div>
+          {shop?.servicePhone && (
+            <span className="text-caption text-ink-muted tabular-nums">
+              客服电话：{shop.servicePhone}
+            </span>
+          )}
         </div>
 
         <div className="divide-y divide-line">
@@ -312,6 +325,24 @@ export function CheckoutNoticesAndSummary({
           })}
         </div>
       </section>
+
+      {isMixedFreight && (
+        <div
+          className="space-y-1 rounded-xl border border-amber-300 bg-status-warning-soft p-3.5 text-dense text-status-warning-ink"
+          role="note"
+          data-testid="checkout-freight-mixed-banner"
+        >
+          <strong className="block font-bold">
+            混合运费提醒：线上预付运费 ¥{formatYuan(displayFreightCents)} + 部分商品专线运费到付（线下付给承运物流商）
+          </strong>
+          {freightCollectRange && (
+            <p>{freightCollectRange}（单列参考，不计入本次线上应付）</p>
+          )}
+          {quote?.freightNote && (
+            <p className="text-caption">专线说明：{quote.freightNote}</p>
+          )}
+        </div>
+      )}
 
       {isFreightCollect && (
         <div
@@ -543,7 +574,10 @@ export function CheckoutNoticesAndSummary({
         error && <div className={SF_ALERT_ERROR}>{error}</div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-brand-storefront-border bg-brand-storefront-soft/60 px-4 py-3.5">
+      <div
+        data-testid="checkout-sticky-summary-bar"
+        className="sticky bottom-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-4 border-t border-brand-storefront-border bg-surface/98 px-5 py-3.5 shadow-[0_-6px_18px_rgba(15,23,42,0.08)] backdrop-blur-sm"
+      >
         <div className="flex flex-col gap-1 text-dense text-ink-secondary tabular-nums">
           <span>
             {quote
@@ -556,17 +590,19 @@ export function CheckoutNoticesAndSummary({
             </b>
           </span>
           <span>
-            运费：
+            {isMixedFreight ? "线上预付运费：" : "运费："}
             <b className="text-ink-storefront">
               {isNegotiatedFreight
                 ? "待商家核定（下单先锁库存）"
-                : hasMixedOnlineAndCollect
-                  ? `线上运费 ¥${formatYuan(displayFreightCents)} + 部分商品专线到付（线下付给物流商）`
-                  : isFreightCollect
-                    ? "¥0.00（专线运费到付，线下付给物流商）"
-                    : displayFreightCents === 0
-                      ? "¥0.00（包邮/免运费）"
-                      : `¥${formatYuan(displayFreightCents)}`}
+                : isMixedFreight
+                  ? `¥${formatYuan(displayFreightCents)}（另含专线到付，线下结算）`
+                  : hasMixedOnlineAndCollect
+                    ? `线上运费 ¥${formatYuan(displayFreightCents)} + 部分商品专线到付（线下付给物流商）`
+                    : isFreightCollect
+                      ? "¥0.00（专线运费到付，线下付给物流商）"
+                      : displayFreightCents === 0
+                        ? "¥0.00（包邮/免运费）"
+                        : `¥${formatYuan(displayFreightCents)}`}
             </b>
           </span>
         </div>
@@ -576,11 +612,13 @@ export function CheckoutNoticesAndSummary({
             <span className="text-dense font-semibold text-ink-storefront">
               {isNegotiatedFreight
                 ? "锁定货款（待核运费）："
-                : quote
-                  ? "应付总额："
-                  : negotiatedQuoteFailure
-                    ? "挂牌参考总额："
-                    : "预计总额："}
+                : isMixedFreight
+                  ? "本次线上应付总额："
+                  : quote
+                    ? "应付总额："
+                    : negotiatedQuoteFailure
+                      ? "挂牌参考总额："
+                      : "预计总额："}
             </span>
             <PriceDisplay cents={displayTotalCents} size="xl" />
           </div>
