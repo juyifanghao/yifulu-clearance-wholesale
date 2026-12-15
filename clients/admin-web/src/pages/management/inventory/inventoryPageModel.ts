@@ -1,5 +1,7 @@
 import { formatCategory } from "../../../utils/format";
 import {
+  INVENTORY_ADJUST_REASON_MAX_LENGTH,
+  MAX_INVENTORY_ON_HAND,
   buildInventoryKpiSummary,
   canReduceInventoryStock,
   getInventoryAdjustDisableReason,
@@ -15,6 +17,8 @@ import {
 import type { Product } from "../../../types";
 
 export {
+  INVENTORY_ADJUST_REASON_MAX_LENGTH,
+  MAX_INVENTORY_ON_HAND,
   buildInventoryKpiSummary,
   canReduceInventoryStock,
   getInventoryAdjustDisableReason,
@@ -114,24 +118,39 @@ export function filterInventoryProducts(
 /** 生成库存表格顶部的板块页签配置 */
 export function buildInventoryTabItems(
   kpi: InventoryKpiSummary,
+  options?: {
+    wholesaleEnabled?: boolean;
+    clearanceEnabled?: boolean;
+  },
 ): InventoryTabItem[] {
-  return [
+  const wholesaleEnabled = options?.wholesaleEnabled ?? true;
+  const clearanceEnabled = options?.clearanceEnabled ?? true;
+  const items: InventoryTabItem[] = [
     {
       key: "all",
       label: "全部商品",
       count: kpi.allTabCountDisplay,
     },
-    {
+  ];
+  if (wholesaleEnabled) {
+    items.push({
       key: "wholesale",
       label: "批发商品",
-      count: String(kpi.wholesaleCount),
-    },
-    {
+      count: kpi.isPartial
+        ? `${kpi.wholesaleCount}+`
+        : String(kpi.wholesaleCount),
+    });
+  }
+  if (clearanceEnabled) {
+    items.push({
       key: "clearance",
       label: "清仓批次",
-      count: String(kpi.clearanceCount),
-    },
-  ];
+      count: kpi.isPartial
+        ? `${kpi.clearanceCount}+`
+        : String(kpi.clearanceCount),
+    });
+  }
+  return items;
 }
 
 
@@ -156,16 +175,39 @@ export function formatInventorySaleRule(
   };
 }
 
-/** 获取弹窗默认调整方向（仅返仓补货且额度为 0 时默认核减，Issue 330） */
+/** 判断商品是否禁用“入库增加”方向（仅返仓配额商品且无可用配额时禁用） */
+export function isInventoryAdjustAddDisabled(
+  product: Pick<Product, "mode" | "replenishable" | "refundRestockQuota">,
+): boolean {
+  return isQuotaOnlyRestock(product) && (product.refundRestockQuota ?? 0) <= 0;
+}
+
+/** 判断商品是否禁用“出库核减”方向（整批买断清仓或当前可售库存已为 0 时禁用） */
+export function isInventoryAdjustSubDisabled(
+  product: Pick<Product, "mode" | "saleMode"> &
+    Partial<Pick<Product, "stock">>,
+): boolean {
+  return (
+    !canReduceInventoryStock(product) ||
+    (typeof product.stock === "number" && product.stock <= 0)
+  );
+}
+
+/** 获取弹窗默认调整方向（不可入库且可核减时默认核减，否则默认入库） */
 export function defaultAdjustDirForProduct(
-  product: Pick<Product, "mode" | "saleMode" | "replenishable" | "refundRestockQuota"> | null,
+  product:
+    | (Pick<Product, "mode" | "saleMode" | "replenishable" | "refundRestockQuota"> &
+        Partial<Pick<Product, "stock">>)
+    | null,
 ): InventoryAdjustDirection {
   if (!product) return "add";
-  return isQuotaOnlyRestock(product) &&
-    (product.refundRestockQuota ?? 0) <= 0 &&
-    canReduceInventoryStock(product)
-    ? "sub"
-    : "add";
+  if (
+    isInventoryAdjustAddDisabled(product) &&
+    !isInventoryAdjustSubDisabled(product)
+  ) {
+    return "sub";
+  }
+  return "add";
 }
 
 /** 获取调整方向对应的默认盘点原因 */
@@ -182,13 +224,6 @@ export function defaultAdjustQtyForProduct(
   return product.mode === "clearance" ? "1" : "10";
 }
 
-/** 判断商品是否禁用“出库核减”方向（仅整批买断清仓禁用，代发批发允许核减，Issue 330） */
-export function isInventoryAdjustSubDisabled(
-  product: Pick<Product, "mode" | "saleMode">,
-): boolean {
-  return !canReduceInventoryStock(product);
-}
-
 /** 计算库存调整方向对应的预计可售库存预览 */
 export function computeInventoryAdjustPreview(
   currentStock: number,
@@ -201,12 +236,13 @@ export function computeInventoryAdjustPreview(
   return { parsedQty, signedDelta, previewStock };
 }
 
-/** 校验库存调整提交输入与业务约束（委托领域纯函数，Issue 330） */
+/** 校验库存调整提交输入与业务约束（委托领域纯函数，Issue 330 / #684 / #689） */
 export function validateInventoryAdjustInput(
   target: Pick<
     Product,
     "mode" | "saleMode" | "stock" | "replenishable" | "refundRestockQuota"
-  >,
+  > &
+    Partial<Pick<Product, "onHand" | "reserved">>,
   direction: InventoryAdjustDirection,
   rawQty: string,
   reason: string,
@@ -230,7 +266,10 @@ export function validateInventoryAdjustInput(
 
 /** 判断调库弹窗表单是否已有未保存改动 */
 export function isInventoryAdjustDirty(
-  target: Pick<Product, "mode" | "saleMode" | "replenishable" | "refundRestockQuota"> | null,
+  target:
+    | (Pick<Product, "mode" | "saleMode" | "replenishable" | "refundRestockQuota"> &
+        Partial<Pick<Product, "stock">>)
+    | null,
   adjustQty: string,
   adjustReason: string,
   adjustDir?: InventoryAdjustDirection,

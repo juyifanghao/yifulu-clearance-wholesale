@@ -105,11 +105,14 @@ const WECHAT_SHIPPING_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {
   DEAD: { label: WECHAT_SHIPPING_SYNC_STATE_LABEL.DEAD, color: "error" },
 };
 
-const PRODUCT_STATUS_MAP: Readonly<Record<Product["status"], ConsoleStatusMeta>> = {
+const PRODUCT_STATUS_MAP: Readonly<
+  Record<Product["status"] | "EXPIRED", ConsoleStatusMeta>
+> = {
   PUBLISHED: { label: productStatusLabel.PUBLISHED, color: "success" },
   PENDING_REVIEW: { label: productStatusLabel.PENDING_REVIEW, color: "warning" },
   REJECTED: { label: productStatusLabel.REJECTED, color: "error" },
   SUSPENDED: { label: productStatusLabel.SUSPENDED, color: "default" },
+  EXPIRED: { label: "已过期", color: "default" },
 };
 
 const MERCHANT_STATUS_MAP: Readonly<Record<Merchant["status"] | "APPLIED", ConsoleStatusMeta>> = {

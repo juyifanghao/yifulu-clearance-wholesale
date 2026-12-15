@@ -12,6 +12,7 @@ import {
   Statistic,
   Tag,
 } from "antd";
+import { MAX_INVENTORY_ON_HAND } from "../../../domain/managementConsole";
 import {
   formatMerchantClientError,
   useAdjustMerchantInventoryMutation,
@@ -61,12 +62,13 @@ export function StockAdjustDrawer({
     product.merchantId,
   );
 
+  const fallbackReserved = product.reserved ?? 0;
   const snapshot: MerchantInventorySnapshot = inventoryQuery.data ?? {
     id: stockId,
     version: product.inventoryVersion ?? 0,
     merchantId: product.merchantId,
-    onHand: product.stock,
-    reserved: 0,
+    onHand: product.onHand ?? product.stock + fallbackReserved,
+    reserved: fallbackReserved,
     sold: product.sold ?? 0,
     refundRestockQuota: product.refundRestockQuota ?? 0,
     replenishable: product.replenishable ?? product.mode !== "clearance",
@@ -96,6 +98,14 @@ export function StockAdjustDrawer({
     const delta = direction === "ADD" ? num : -num;
     if (direction === "ADD" && !snapshot.replenishable) {
       setError("该库存项不支持补货增加");
+      return;
+    }
+    if (
+      direction === "ADD" &&
+      (num > MAX_INVENTORY_ON_HAND ||
+        snapshot.onHand + num > MAX_INVENTORY_ON_HAND)
+    ) {
+      setError("调整后实物在库总量不能超过 1,000,000");
       return;
     }
     if (snapshot.onHand + delta < snapshot.reserved) {
@@ -264,6 +274,7 @@ export function StockAdjustDrawer({
             </div>
             <InputNumber
               min={1}
+              max={MAX_INVENTORY_ON_HAND}
               step={1}
               precision={0}
               disabled={!canAdjust}

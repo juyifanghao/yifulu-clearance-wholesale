@@ -36,7 +36,17 @@ public interface ReadRepository {
             long pendingWholesale,
             long publishedWholesale,
             long suspendedWholesale,
-            Long lowStockItems) {}
+            Long lowStockWholesale,
+            Long lowStockClearance) {
+        public Long lowStockItems() {
+            if (lowStockWholesale == null && lowStockClearance == null) {
+                return null;
+            }
+            return Math.addExact(
+                    lowStockWholesale == null ? 0L : lowStockWholesale,
+                    lowStockClearance == null ? 0L : lowStockClearance);
+        }
+    }
 
     record BuyerDashboardSummary(
             long ordersCreated,

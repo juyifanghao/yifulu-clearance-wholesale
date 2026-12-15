@@ -148,6 +148,8 @@ export const mapProduct = (
     category: detail?.category ?? "GENERAL",
     price: centsToYuan(priceCents),
     stock: stockRestricted ? 0 : Math.max(0, onHand - reserved),
+    onHand: stockRestricted ? undefined : onHand,
+    reserved: stockRestricted ? undefined : reserved,
     stockRestricted: stockRestricted || undefined,
     replenishable: stockRestricted
       ? undefined
@@ -359,11 +361,15 @@ export function applyAdjustedInventoryToProduct(
   signedDelta: number,
   raw: InventoryItemResponseDTO | null | undefined,
 ): Product {
-  const onHand = Number(raw?.onHand ?? product.stock + signedDelta);
-  const reserved = Number(raw?.reserved ?? 0);
+  const fallbackOnHand =
+    product.onHand ?? product.stock + (product.reserved ?? 0);
+  const onHand = Number(raw?.onHand ?? fallbackOnHand + signedDelta);
+  const reserved = Number(raw?.reserved ?? product.reserved ?? 0);
   return {
     ...product,
     stock: Math.max(0, onHand - reserved),
+    onHand,
+    reserved,
     sold: Number(raw?.sold ?? product.sold),
     replenishable:
       typeof raw?.replenishable === "boolean"

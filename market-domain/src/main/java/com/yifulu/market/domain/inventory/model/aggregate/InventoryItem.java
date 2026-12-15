@@ -63,21 +63,22 @@ public record InventoryItem(
 
     public InventoryItem adjust(int delta) {
         require(delta != 0, InventoryErrorCode.ZERO_ADJUSTMENT);
+        long updatedLong = (long) onHand + (long) delta;
         if (!replenishable) {
             if (delta > 0) {
                 require(delta <= refundRestockQuota, InventoryErrorCode.CLEARANCE_CANNOT_REPLENISH);
-                int updated = Math.addExact(onHand, delta);
-                require(updated <= 1_000_000, InventoryErrorCode.STOCK_LIMIT);
+                require(updatedLong <= 1_000_000L, InventoryErrorCode.STOCK_LIMIT);
+                int updated = (int) updatedLong;
                 return new InventoryItem(id, version + 1, merchantId, updated, reserved, sold - delta, false,
                         refundRestockQuota - delta);
             }
-            int updated = Math.addExact(onHand, delta);
-            require(updated >= reserved, InventoryErrorCode.CANNOT_REMOVE_RESERVED_STOCK);
+            require(updatedLong >= (long) reserved, InventoryErrorCode.CANNOT_REMOVE_RESERVED_STOCK);
+            int updated = (int) updatedLong;
             return new InventoryItem(id, version + 1, merchantId, updated, reserved, sold, false, refundRestockQuota);
         }
-        int updated = Math.addExact(onHand, delta);
-        require(updated >= reserved, InventoryErrorCode.CANNOT_REMOVE_RESERVED_STOCK);
-        require(updated <= 1_000_000, InventoryErrorCode.STOCK_LIMIT);
+        require(updatedLong >= (long) reserved, InventoryErrorCode.CANNOT_REMOVE_RESERVED_STOCK);
+        require(updatedLong <= 1_000_000L, InventoryErrorCode.STOCK_LIMIT);
+        int updated = (int) updatedLong;
         int consumedQuota = delta > 0 ? Math.min(delta, refundRestockQuota) : 0;
         return new InventoryItem(id, version + 1, merchantId, updated, reserved, sold - consumedQuota, true,
                 refundRestockQuota - consumedQuota);

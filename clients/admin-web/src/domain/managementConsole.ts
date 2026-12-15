@@ -66,21 +66,47 @@ export function canReduceInventoryStock(
   return !isTakeAllClearance(product);
 }
 
+export const MAX_INVENTORY_ON_HAND = 1_000_000;
+export const INVENTORY_ADJUST_REASON_MAX_LENGTH = 500;
+
 export function getInventoryAdjustDisableReason(
   product: Pick<
     Product,
     "mode" | "saleMode" | "stockRestricted" | "refundRestockQuota"
-  >,
+  > &
+    Partial<
+      Pick<
+        Product,
+        "stock" | "replenishable" | "expired" | "effectiveState" | "expiresAtIso"
+      >
+    >,
   canAdjust: boolean,
+  readOnlyReason?: string | null,
 ): string | undefined {
   if (product.stockRestricted) {
     return "当前账号无库存读取与盘点权限";
   }
+  if (readOnlyReason) {
+    return readOnlyReason;
+  }
   if (!canAdjust) {
     return "当前账号无库存盘点调整权限";
   }
-  if (isTakeAllClearance(product) && !product.refundRestockQuota) {
+  if (isClearanceProductExpired(product)) {
+    return "该清仓批次已过期，暂不可调整库存";
+  }
+  if (isTakeAllClearance(product) && !(product.refundRestockQuota ?? 0)) {
     return "整批买断清仓批次固定为 1 批，不支持增减件数";
+  }
+  if (
+    isQuotaOnlyRestock(product) &&
+    typeof product.stock === "number" &&
+    product.stock <= 0 &&
+    (product.refundRestockQuota ?? 0) <= 0
+  ) {
+    return product.mode === "clearance"
+      ? "当前清仓库存已清零且无退货返仓配额，不支持增减调整"
+      : "当前库存已清零且无退货返仓配额，不支持增减调整";
   }
   return undefined;
 }
@@ -94,7 +120,8 @@ export function validateInventoryAdjustment({
   product: Pick<
     Product,
     "mode" | "saleMode" | "stock" | "replenishable" | "refundRestockQuota"
-  >;
+  > &
+    Partial<Pick<Product, "onHand" | "reserved">>;
   direction: "add" | "sub";
   quantity: number;
   reason: string;
@@ -110,15 +137,28 @@ export function validateInventoryAdjustment({
       return `核减数量不能超过当前可售库存（${product.stock}）`;
     }
   }
-  if (
-    direction === "add" &&
-    isQuotaOnlyRestock(product) &&
-    quantity > (product.refundRestockQuota ?? 0)
-  ) {
-    return "回补数量超过本商品的退款返仓额度";
+  if (direction === "add") {
+    const currentOnHand =
+      product.onHand ?? product.stock + (product.reserved ?? 0);
+    if (
+      quantity > MAX_INVENTORY_ON_HAND ||
+      currentOnHand + quantity > MAX_INVENTORY_ON_HAND
+    ) {
+      return "调整后实物在库总量不能超过 1,000,000";
+    }
+    if (
+      isQuotaOnlyRestock(product) &&
+      quantity > (product.refundRestockQuota ?? 0)
+    ) {
+      return "回补数量超过本商品的退款返仓额度";
+    }
   }
-  if (!reason.trim()) {
+  const trimmedReason = reason.trim();
+  if (!trimmedReason) {
     return "请填写库存盘点或调整原因";
+  }
+  if (trimmedReason.length > INVENTORY_ADJUST_REASON_MAX_LENGTH) {
+    return `调整原因说明不能超过 ${INVENTORY_ADJUST_REASON_MAX_LENGTH} 个字符`;
   }
   return null;
 }
@@ -263,6 +303,8 @@ export function buildInventoryKpiSummary({
   warningLine,
   hasMoreProducts,
   nowMs = Date.now(),
+  wholesaleEnabled = true,
+  clearanceEnabled = true,
 }: {
   products: readonly (Pick<
     Product,
@@ -275,6 +317,8 @@ export function buildInventoryKpiSummary({
   warningLine: number;
   hasMoreProducts: boolean;
   nowMs?: number;
+  wholesaleEnabled?: boolean;
+  clearanceEnabled?: boolean;
 }): InventoryKpiSummary {
   const wholesaleCount = products.filter((p) => p.mode === "wholesale").length;
   const clearanceCount = products.filter((p) => p.mode === "clearance").length;
@@ -299,7 +343,22 @@ export function buildInventoryKpiSummary({
   const loadedTotalCount = products.length;
   const scopedCount = scopedProducts.length;
   const readableCount = readableProducts.length;
-  const lowStockRuleNote = `仅统计在售 · ≤ ${warningLine} / 起批量 · 不含整批/过期清仓`;
+
+  const lowStockRuleNote =
+    wholesaleEnabled && clearanceEnabled
+      ? `仅统计在售 · ≤ ${warningLine} / 起批量 · 不含整批/过期清仓`
+      : wholesaleEnabled
+        ? `仅统计在售 · ≤ ${warningLine} / 起批量`
+        : `仅统计在售 · ≤ ${warningLine} · 不含整批/过期清仓`;
+
+  const breakdownParts: string[] = [];
+  if (wholesaleEnabled) {
+    breakdownParts.push(`批发 ${wholesaleCount}`);
+  }
+  if (clearanceEnabled) {
+    breakdownParts.push(`清仓 ${clearanceCount}`);
+  }
+  const breakdownSummary = breakdownParts.join(" · ");
 
   return {
     loadedTotalCount,
@@ -314,13 +373,12 @@ export function buildInventoryKpiSummary({
     warningLine,
     isPartial,
     managedCountTitle: isPartial ? "已加载商品数" : "在管商品数",
-    managedCountDisplay:
-      isPartial && modeTab === "all"
-        ? `${scopedCount}+`
-        : String(scopedCount),
+    managedCountDisplay: isPartial ? `${scopedCount}+` : String(scopedCount),
     managedCountNote: isPartial
-      ? `已加载 ${loadedTotalCount} 款（批发 ${wholesaleCount} · 清仓 ${clearanceCount} · 还有更多）`
-      : `批发 ${wholesaleCount} · 清仓 ${clearanceCount}`,
+      ? breakdownSummary
+        ? `已加载 ${loadedTotalCount} 款（${breakdownSummary} · 还有更多）`
+        : `已加载 ${loadedTotalCount} 款（还有更多）`
+      : breakdownSummary,
     availableStockNote: allRestricted
       ? "无库存查看权限"
       : isPartial

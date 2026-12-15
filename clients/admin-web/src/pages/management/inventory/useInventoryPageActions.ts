@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMerchantInventoryItemQuery } from "../../../queries/merchantQueries";
 import { useAdjustInventoryMutation } from "../../../queries/platform/platformCatalogQueries";
 import type { Product, ToastMessage } from "../../../types";
 import {
@@ -8,7 +9,9 @@ import {
   defaultAdjustQtyForProduct,
   defaultAdjustReasonForDir,
   formatInventoryAdjustSuccessMessage,
+  isInventoryAdjustAddDisabled,
   isInventoryAdjustDirty,
+  isInventoryAdjustSubDisabled,
   resolveInventoryAdjustDirectionReason,
   validateInventoryAdjustInput,
   type InventoryAdjustDirection,
@@ -36,6 +39,7 @@ export interface InventoryPageActionsState {
   adjustReason: string;
   adjustBusy: boolean;
   adjustError: string;
+  liveInventoryLoading: boolean;
   previewStock: number;
   isDirty: boolean;
   openAdjustModal: (product: Product) => void;
@@ -46,7 +50,7 @@ export interface InventoryPageActionsState {
   submitAdjustInventory: (event: FormEvent) => void;
 }
 
-/** 封装库存调整弹窗草稿状态、useCommandMutation 同步防双点锁与缓存失效 */
+/** 封装库存调整弹窗草稿状态、实时库存快照同步、useCommandMutation 同步防双点锁与缓存失效 */
 export function useInventoryPageActions({
   liveUserId,
   scope = "platform",
@@ -57,10 +61,70 @@ export function useInventoryPageActions({
   const [draft, setDraft] = useState<InventoryAdjustDraft | null>(null);
   const [adjustError, setAdjustError] = useState("");
 
-  const adjustTarget = draft?.target ?? null;
+  const rawTarget = draft?.target ?? null;
+  const targetStockId = rawTarget ? (rawTarget.stockId ?? rawTarget.id) : "";
+  const targetMerchantId = merchantId ?? rawTarget?.merchantId;
+
+  const liveInventoryQuery = useMerchantInventoryItemQuery(
+    liveUserId,
+    targetMerchantId,
+    targetStockId,
+    Boolean(rawTarget && targetStockId),
+  );
+
+  const liveSnapshot = liveInventoryQuery.data ?? null;
+  const adjustTarget = useMemo<Product | null>(() => {
+    if (!rawTarget) return null;
+    if (liveSnapshot) {
+      return {
+        ...rawTarget,
+        onHand: liveSnapshot.onHand,
+        reserved: liveSnapshot.reserved,
+        stock: Math.max(0, liveSnapshot.onHand - liveSnapshot.reserved),
+        sold: liveSnapshot.sold,
+        refundRestockQuota: liveSnapshot.refundRestockQuota,
+        replenishable: liveSnapshot.replenishable,
+        inventoryVersion: liveSnapshot.version,
+      };
+    }
+    const reserved = rawTarget.reserved ?? 0;
+    return {
+      ...rawTarget,
+      onHand: rawTarget.onHand ?? rawTarget.stock + reserved,
+      reserved,
+    };
+  }, [rawTarget, liveSnapshot]);
+
   const adjustDir = draft?.direction ?? "add";
   const adjustQty = draft?.qty ?? "10";
   const adjustReason = draft?.reason ?? STOCK_REASON_PRESETS[0];
+
+  useEffect(() => {
+    if (!adjustTarget || !draft) return;
+    const addDisabled = isInventoryAdjustAddDisabled(adjustTarget);
+    const subDisabled = isInventoryAdjustSubDisabled(adjustTarget);
+    if (draft.direction === "add" && addDisabled && !subDisabled) {
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              direction: "sub",
+              reason: resolveInventoryAdjustDirectionReason("sub", prev.reason),
+            }
+          : prev,
+      );
+    } else if (draft.direction === "sub" && subDisabled && !addDisabled) {
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              direction: "add",
+              reason: resolveInventoryAdjustDirectionReason("add", prev.reason),
+            }
+          : prev,
+      );
+    }
+  }, [adjustTarget, draft]);
 
   const adjustMutation = useAdjustInventoryMutation(liveUserId, {
     onSuccess: (updated, vars) => {
@@ -73,6 +137,7 @@ export function useInventoryPageActions({
         ),
         "success",
       );
+      setAdjustError("");
       setDraft(null);
     },
     onError: (cause) => {
@@ -83,6 +148,10 @@ export function useInventoryPageActions({
   });
 
   const adjustBusy = adjustMutation.isPending;
+  const liveInventoryLoading =
+    Boolean(rawTarget && targetStockId) &&
+    liveInventoryQuery.isLoading &&
+    !liveSnapshot;
 
   const previewStock = adjustTarget
     ? computeInventoryAdjustPreview(adjustTarget.stock, adjustDir, adjustQty)
@@ -108,11 +177,13 @@ export function useInventoryPageActions({
 
   const closeAdjustModal = () => {
     if (!adjustBusy) {
+      setAdjustError("");
       setDraft(null);
     }
   };
 
   const changeAdjustDir = (nextDir: InventoryAdjustDirection) => {
+    setAdjustError("");
     setDraft((prev) =>
       prev
         ? {
@@ -125,18 +196,20 @@ export function useInventoryPageActions({
   };
 
   const setAdjustQty = (qty: string) => {
+    setAdjustError("");
     setDraft((prev) => (prev ? { ...prev, qty } : prev));
   };
 
   const setAdjustReason = (reason: string) => {
+    setAdjustError("");
     setDraft((prev) => (prev ? { ...prev, reason } : prev));
   };
 
   const submitAdjustInventory = (event: FormEvent) => {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || !adjustTarget) return;
     const validation = validateInventoryAdjustInput(
-      draft.target,
+      adjustTarget,
       draft.direction,
       draft.qty,
       draft.reason,
@@ -147,7 +220,7 @@ export function useInventoryPageActions({
     }
     setAdjustError("");
     adjustMutation.submit({
-      product: draft.target,
+      product: adjustTarget,
       signedDelta: validation.signedDelta,
       reason: validation.reason,
       scope,
@@ -162,6 +235,7 @@ export function useInventoryPageActions({
     adjustReason,
     adjustBusy,
     adjustError,
+    liveInventoryLoading,
     previewStock,
     isDirty,
     openAdjustModal,

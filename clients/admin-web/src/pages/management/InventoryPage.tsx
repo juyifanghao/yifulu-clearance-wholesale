@@ -7,6 +7,11 @@ import {
   resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
+import {
+  isClearanceSceneEnabled,
+  isWholesaleSceneEnabled,
+} from "../../domain/navigation";
+import type { MarketScene } from "../../generated/contracts";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformInventoryQuery } from "../../queries/platform/platformCatalogQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
@@ -28,6 +33,7 @@ export function InventoryPage({
   merchantState,
   liveUserId,
   access = ANONYMOUS_ACCESS,
+  enabledScenes,
   hasMoreProducts: propHasMore,
   loadingMoreProducts: propLoadingMore,
   onLoadMoreProducts,
@@ -39,6 +45,7 @@ export function InventoryPage({
   merchantState?: string;
   liveUserId?: string;
   access?: AccessContext;
+  enabledScenes?: readonly MarketScene[];
   hasMoreProducts?: boolean;
   loadingMoreProducts?: boolean;
   onLoadMoreProducts?: () => void;
@@ -48,6 +55,15 @@ export function InventoryPage({
   const [modeTab, setModeTab] = useState<InventoryModeTab>("all");
   const [query, setQuery] = useState("");
   const [stockFilter, setStockFilter] = useState("全部库存");
+
+  const wholesaleEnabled = isWholesaleSceneEnabled(enabledScenes);
+  const clearanceEnabled = isClearanceSceneEnabled(enabledScenes);
+  const effectiveModeTab: InventoryModeTab =
+    !clearanceEnabled && modeTab === "clearance"
+      ? "all"
+      : !wholesaleEnabled && modeTab === "wholesale"
+        ? "all"
+        : modeTab;
 
   const isAutonomous = propProducts === undefined;
   const scope: "platform" | "merchant" = merchantId ? "merchant" : "platform";
@@ -61,9 +77,21 @@ export function InventoryPage({
     canReadInventory,
   });
 
-  const products = useMemo(
+  const rawProducts = useMemo(
     () => propProducts ?? flattenInfinitePages(inventoryQuery.data?.pages),
     [propProducts, inventoryQuery.data?.pages],
+  );
+
+  const products = useMemo(
+    () =>
+      wholesaleEnabled && clearanceEnabled
+        ? rawProducts
+        : rawProducts.filter(
+            (item) =>
+              (item.mode === "wholesale" && wholesaleEnabled) ||
+              (item.mode === "clearance" && clearanceEnabled),
+          ),
+    [rawProducts, wholesaleEnabled, clearanceEnabled],
   );
 
   const actions = useInventoryPageActions({
@@ -77,10 +105,14 @@ export function InventoryPage({
   const merchantPolicy = resolveMerchantActionPolicy(access, merchantState);
   const isMerchantActive =
     scope === "merchant" ? merchantPolicy.isMerchantActive : true;
-  const canAdjust =
-    scope === "merchant"
-      ? merchantPolicy.canAdjustInventory
-      : hasPermission(access, "merchant.inventory.adjust");
+  const canAdjustPermission = hasPermission(
+    access,
+    "merchant.inventory.adjust",
+  );
+  const merchantReadOnlyReason =
+    scope === "merchant" && !isMerchantActive
+      ? "当前店铺未处于营业状态，暂不可调整库存"
+      : undefined;
   const warningLine = resolveInventoryWarningLine();
 
   const hasMoreProducts = isAutonomous
@@ -96,23 +128,32 @@ export function InventoryPage({
   const visible = useMemo(
     () =>
       filterInventoryProducts(products, {
-        modeTab,
+        modeTab: effectiveModeTab,
         query,
         stockFilter,
         warningLine,
       }),
-    [products, modeTab, query, stockFilter, warningLine],
+    [products, effectiveModeTab, query, stockFilter, warningLine],
   );
 
   const kpi = useMemo(
     () =>
       buildInventoryKpiSummary({
         products,
-        modeTab,
+        modeTab: effectiveModeTab,
         warningLine,
         hasMoreProducts,
+        wholesaleEnabled,
+        clearanceEnabled,
       }),
-    [products, modeTab, warningLine, hasMoreProducts],
+    [
+      products,
+      effectiveModeTab,
+      warningLine,
+      hasMoreProducts,
+      wholesaleEnabled,
+      clearanceEnabled,
+    ],
   );
 
   const loadError =
@@ -121,6 +162,14 @@ export function InventoryPage({
     !isForbiddenQueryError(inventoryQuery.error)
       ? inventoryQuery.error
       : null;
+  const isColdLoadError = Boolean(loadError) && rawProducts.length === 0;
+
+  const subtitle =
+    wholesaleEnabled && clearanceEnabled
+      ? "实时监控双板块商品可售库存水位、低库存预警阈值与盘点调整记录"
+      : wholesaleEnabled
+        ? "实时监控批发商品可售库存水位、低库存预警阈值与盘点调整记录"
+        : "实时监控清仓批次可售库存水位、低库存预警阈值与盘点调整记录";
 
   return (
     <div className="space-y-4">
@@ -128,9 +177,7 @@ export function InventoryPage({
         <h1 className="m-0 text-xl font-bold text-ink-primary">
           库存与预警管理
         </h1>
-        <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-          实时监控双板块商品可售库存水位、低库存预警阈值与盘点调整记录
-        </p>
+        <p className="mt-0.5 mb-0 text-dense text-ink-muted">{subtitle}</p>
       </div>
 
       {scope === "merchant" && !isMerchantActive && (
@@ -157,93 +204,102 @@ export function InventoryPage({
         />
       )}
 
-      {kpi.partialNotice && (
-        <Alert
-          type="warning"
-          showIcon
-          title={kpi.partialNotice}
-          action={
-            handleLoadMore ? (
-              <Button
-                size="small"
-                loading={loadingMoreProducts}
-                onClick={handleLoadMore}
-              >
-                立即加载更多商品
-              </Button>
-            ) : undefined
-          }
-        />
+      {!isColdLoadError && (
+        <>
+          {kpi.partialNotice && (
+            <Alert
+              type="warning"
+              showIcon
+              title={kpi.partialNotice}
+              action={
+                handleLoadMore ? (
+                  <Button
+                    size="small"
+                    loading={loadingMoreProducts}
+                    onClick={handleLoadMore}
+                  >
+                    立即加载更多商品
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+            <Card size="small" className="border-line shadow-card">
+              <Statistic
+                title="可售库存总量"
+                value={
+                  kpi.allRestricted ? "—" : kpi.availableStock.toLocaleString()
+                }
+              />
+              {kpi.availableStockNote && (
+                <div className="mt-1 text-caption text-ink-muted">
+                  {kpi.availableStockNote}
+                </div>
+              )}
+            </Card>
+            <Card size="small" className="border-line shadow-card">
+              <Statistic
+                title="低库存预警"
+                value={kpi.allRestricted ? "—" : kpi.lowStockWarnings}
+                styles={{
+                  content:
+                    !kpi.allRestricted && kpi.lowStockWarnings > 0
+                      ? { color: "#d97706" }
+                      : undefined,
+                }}
+              />
+              <div className="mt-1 text-caption text-ink-muted">
+                {kpi.lowStockNote}
+              </div>
+            </Card>
+            <Card size="small" className="border-line shadow-card">
+              <Statistic
+                title={kpi.managedCountTitle}
+                value={kpi.managedCountDisplay}
+              />
+              {kpi.managedCountNote && (
+                <div className="mt-1 text-caption text-ink-muted">
+                  {kpi.managedCountNote}
+                </div>
+              )}
+            </Card>
+            <Card size="small" className="border-line shadow-card">
+              <Statistic
+                title="累计已售"
+                value={kpi.allRestricted ? "—" : kpi.totalSold.toLocaleString()}
+              />
+              {kpi.totalSoldNote && (
+                <div className="mt-1 text-caption text-ink-muted">
+                  {kpi.totalSoldNote}
+                </div>
+              )}
+            </Card>
+          </div>
+
+          <InventoryTableSection
+            visible={visible}
+            kpi={kpi}
+            modeTab={effectiveModeTab}
+            query={query}
+            stockFilter={stockFilter}
+            warningLine={warningLine}
+            canAdjust={canAdjustPermission}
+            readOnlyReason={merchantReadOnlyReason}
+            wholesaleEnabled={wholesaleEnabled}
+            clearanceEnabled={clearanceEnabled}
+            loading={isAutonomous && inventoryQuery.isPending}
+            hasMoreProducts={hasMoreProducts}
+            loadingMoreProducts={loadingMoreProducts}
+            onModeTabChange={setModeTab}
+            onQueryChange={setQuery}
+            onStockFilterChange={setStockFilter}
+            onLoadMoreProducts={handleLoadMore}
+            onOpenAdjustModal={actions.openAdjustModal}
+          />
+        </>
       )}
-
-      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <Card size="small" className="border-line shadow-card">
-          <Statistic
-            title="可售库存总量"
-            value={
-              kpi.allRestricted ? "—" : kpi.availableStock.toLocaleString()
-            }
-          />
-          {kpi.availableStockNote && (
-            <div className="mt-1 text-caption text-ink-muted">
-              {kpi.availableStockNote}
-            </div>
-          )}
-        </Card>
-        <Card size="small" className="border-line shadow-card">
-          <Statistic
-            title="低库存预警"
-            value={kpi.allRestricted ? "—" : kpi.lowStockWarnings}
-            styles={{
-              content:
-                !kpi.allRestricted && kpi.lowStockWarnings > 0
-                  ? { color: "#d97706" }
-                  : undefined,
-            }}
-          />
-          <div className="mt-1 text-caption text-ink-muted">
-            {kpi.lowStockNote}
-          </div>
-        </Card>
-        <Card size="small" className="border-line shadow-card">
-          <Statistic
-            title={kpi.managedCountTitle}
-            value={kpi.managedCountDisplay}
-          />
-          <div className="mt-1 text-caption text-ink-muted">
-            {kpi.managedCountNote}
-          </div>
-        </Card>
-        <Card size="small" className="border-line shadow-card">
-          <Statistic
-            title="累计已售"
-            value={kpi.allRestricted ? "—" : kpi.totalSold.toLocaleString()}
-          />
-          {kpi.totalSoldNote && (
-            <div className="mt-1 text-caption text-ink-muted">
-              {kpi.totalSoldNote}
-            </div>
-          )}
-        </Card>
-      </div>
-
-      <InventoryTableSection
-        visible={visible}
-        kpi={kpi}
-        modeTab={modeTab}
-        query={query}
-        stockFilter={stockFilter}
-        warningLine={warningLine}
-        canAdjust={canAdjust}
-        loading={isAutonomous && inventoryQuery.isPending}
-        hasMoreProducts={hasMoreProducts}
-        loadingMoreProducts={loadingMoreProducts}
-        onModeTabChange={setModeTab}
-        onQueryChange={setQuery}
-        onStockFilterChange={setStockFilter}
-        onLoadMoreProducts={handleLoadMore}
-        onOpenAdjustModal={actions.openAdjustModal}
-      />
 
       <InventoryAdjustModal
         adjustTarget={actions.adjustTarget}
@@ -252,6 +308,7 @@ export function InventoryPage({
         adjustReason={actions.adjustReason}
         adjustBusy={actions.adjustBusy}
         adjustError={actions.adjustError}
+        inventoryLoading={actions.liveInventoryLoading}
         previewStock={actions.previewStock}
         isDirty={actions.isDirty}
         onClose={actions.closeAdjustModal}

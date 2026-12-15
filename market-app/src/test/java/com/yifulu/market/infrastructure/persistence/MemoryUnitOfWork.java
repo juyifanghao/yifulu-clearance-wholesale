@@ -1427,9 +1427,12 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     suspendedWholesale++;
                 }
             }
-            Long lowStockItems = merchantId == null
+            Long lowStockWholesale = merchantId == null
                     ? null
-                    : countMerchantLowStockItems(merchantId, activeAt);
+                    : countMerchantWholesaleLowStockItems(merchantId);
+            Long lowStockClearance = merchantId == null
+                    ? null
+                    : countMerchantClearanceLowStockItems(merchantId, activeAt);
             return Optional.of(new CatalogDashboardSummary(
                     pendingClearance,
                     publishedClearance,
@@ -1437,11 +1440,12 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     pendingWholesale,
                     publishedWholesale,
                     suspendedWholesale,
-                    lowStockItems));
+                    lowStockWholesale,
+                    lowStockClearance));
         }
 
-        private long countMerchantLowStockItems(String merchantId, Instant activeAt) {
-            long lowWholesale = allOf(WholesaleOffer.class).stream()
+        private long countMerchantWholesaleLowStockItems(String merchantId) {
+            return allOf(WholesaleOffer.class).stream()
                     .filter(offer -> merchantId.equals(offer.merchantId()) && offer.isPublished())
                     .filter(offer -> {
                         InventoryItem stock = find(InventoryItem.class, offer.stockId()).orElse(null);
@@ -1452,7 +1456,10 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         return available <= 5 || available <= offer.minOrderQty();
                     })
                     .count();
-            long lowClearance = allOf(ClearanceLot.class).stream()
+        }
+
+        private long countMerchantClearanceLowStockItems(String merchantId, Instant activeAt) {
+            return allOf(ClearanceLot.class).stream()
                     .filter(lot -> merchantId.equals(lot.merchantId())
                             && lot.isPublished()
                             && !lot.isTakeAll()
@@ -1462,7 +1469,6 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         return stock != null && stock.available() <= 5;
                     })
                     .count();
-            return Math.addExact(lowWholesale, lowClearance);
         }
 
         @Override

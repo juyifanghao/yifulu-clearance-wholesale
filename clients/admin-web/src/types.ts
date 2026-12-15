@@ -61,6 +61,10 @@ export interface Product {
   price: number;
   originalPrice?: number;
   stock: number;
+  /** Physical on-hand inventory quantity from inventory aggregate. */
+  onHand?: number;
+  /** Reserved inventory quantity locked by unpaid or active orders. */
+  reserved?: number;
   /** True when current actor lacks inventory read permission for this listing. */
   stockRestricted?: boolean;
   replenishable?: boolean;

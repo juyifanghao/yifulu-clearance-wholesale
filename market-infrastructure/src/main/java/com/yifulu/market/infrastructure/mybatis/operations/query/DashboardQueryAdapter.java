@@ -134,9 +134,11 @@ public final class DashboardQueryAdapter {
                         row.totalCount());
             }
         }
-        Long lowStockItems = merchantId == null
+        MerchantLowStockRow lowStockRow = merchantId == null
                 ? null
                 : mapper.countMerchantLowStockItems(merchantId, activeAtUtc);
+        Long lowStockWholesale = lowStockRow == null ? null : lowStockRow.wholesaleLowStock();
+        Long lowStockClearance = lowStockRow == null ? null : lowStockRow.clearanceLowStock();
         return Optional.of(new CatalogDashboardSummary(
                 pendingClearance,
                 publishedClearance,
@@ -144,7 +146,8 @@ public final class DashboardQueryAdapter {
                 pendingWholesale,
                 publishedWholesale,
                 suspendedWholesale,
-                lowStockItems));
+                lowStockWholesale,
+                lowStockClearance));
     }
 
     public Optional<Long> countActionablePendingQuotes(SqlSession session, String merchantId, Instant activeAt) {

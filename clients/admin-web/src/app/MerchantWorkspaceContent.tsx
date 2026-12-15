@@ -509,6 +509,7 @@ export function MerchantWorkspaceContent({
         merchantId={currentMerchant?.id}
         merchantState={currentMerchant?.state}
         access={access}
+        enabledScenes={enabledScenes}
         onNotify={onNotify}
       />
     );
