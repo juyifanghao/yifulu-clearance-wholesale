@@ -497,7 +497,15 @@ public final class TradeMysqlTestSupport {
                 RefundBudget.empty(),
                 createdAt,
                 expiresAt,
-                "MERCHANT");
+                "MERCHANT",
+                com.yifulu.market.domain.trade.model.valobj.FreightMode.FIXED.name(),
+                com.yifulu.market.domain.trade.model.valobj.FreightSettlement.PREPAID_ONLINE.name(),
+                "",
+                com.yifulu.market.domain.trade.model.valobj.PurchasePurpose.ENTERPRISE_PROCUREMENT.name(),
+                "",
+                null,
+                null,
+                "ord_seed_001".equals(orderId) ? "preview_sample_0001" : "preview_seed_" + orderId);
     }
 
     public static String userId(int index) {

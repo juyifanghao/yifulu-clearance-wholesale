@@ -221,7 +221,7 @@ class RelationalEngineCutoverMySqlIT {
             MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(repeatMigrate);
             assertEquals(0, repeatMigrate.migrationsExecuted);
-            assertEquals("6", repeatMigrate.initialSchemaVersion);
+            assertEquals("7", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
