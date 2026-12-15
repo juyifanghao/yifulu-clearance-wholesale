@@ -24,6 +24,9 @@ export interface InventoryTableSectionProps {
   stockFilter: string;
   warningLine: number;
   canAdjust: boolean;
+  readOnlyReason?: string;
+  wholesaleEnabled?: boolean;
+  clearanceEnabled?: boolean;
   loading?: boolean;
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
@@ -43,6 +46,9 @@ export function InventoryTableSection({
   stockFilter,
   warningLine,
   canAdjust,
+  readOnlyReason,
+  wholesaleEnabled = true,
+  clearanceEnabled = true,
   loading = false,
   hasMoreProducts,
   loadingMoreProducts,
@@ -52,7 +58,11 @@ export function InventoryTableSection({
   onLoadMoreProducts,
   onOpenAdjustModal,
 }: InventoryTableSectionProps) {
-  const tabItems = buildInventoryTabItems(kpi);
+  const tabItems = buildInventoryTabItems(kpi, {
+    wholesaleEnabled,
+    clearanceEnabled,
+  });
+  const dualSceneEnabled = wholesaleEnabled && clearanceEnabled;
 
   const columns: TableProps<Product>["columns"] = [
     {
@@ -117,6 +127,8 @@ export function InventoryTableSection({
           );
         }
         const isLowStock = isProductLowStock(product, warningLine);
+        const reservedCount = product.reserved ?? 0;
+        const onHandCount = product.onHand ?? product.stock + reservedCount;
         return (
           <div>
             <div className="flex items-center gap-1.5">
@@ -135,6 +147,12 @@ export function InventoryTableSection({
                 </Tag>
               )}
             </div>
+            {reservedCount > 0 && (
+              <div className="text-caption text-status-warning">
+                实物在库 {onHandCount.toLocaleString()} · 锁定待发{" "}
+                {reservedCount.toLocaleString()}
+              </div>
+            )}
             <div className="text-caption text-ink-muted">
               已售 {product.sold.toLocaleString()} · 可返仓{" "}
               {product.refundRestockQuota ?? 0}
@@ -189,7 +207,14 @@ export function InventoryTableSection({
       title: "状态",
       key: "status",
       render: (_, product) => (
-        <ConsoleStatusTag domain="product" code={product.status} />
+        <ConsoleStatusTag
+          domain="product"
+          code={
+            isClearanceProductExpired(product)
+              ? "EXPIRED"
+              : (product.effectiveState || product.status)
+          }
+        />
       ),
     },
     {
@@ -200,6 +225,7 @@ export function InventoryTableSection({
         const disableReason = getInventoryAdjustDisableReason(
           product,
           canAdjust,
+          readOnlyReason,
         );
         return (
           <Button
@@ -265,7 +291,9 @@ export function InventoryTableSection({
       emptyDescription={
         kpi.isPartial
           ? `当前已加载的 ${kpi.loadedTotalCount} 款商品中暂无匹配项，可点击「加载更多商品」继续排查后续分页`
-          : "调整板块标签、关键词或库存筛选条件试试"
+          : dualSceneEnabled
+            ? "调整板块标签、关键词或库存筛选条件试试"
+            : "调整关键词或库存筛选条件试试"
       }
     />
   );

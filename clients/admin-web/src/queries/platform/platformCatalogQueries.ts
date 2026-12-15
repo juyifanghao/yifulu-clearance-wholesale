@@ -383,6 +383,10 @@ export function useAdjustInventoryMutation(
           queryKeys.merchant.resourcePrefix(userId, targetMerchantId, "clearanceLots"),
           queryKeys.merchant.resourcePrefix(userId, targetMerchantId, "inventoryItem"),
         );
+      } else {
+        keys.push(
+          queryKeys.merchant.resourcePrefix(userId, targetMerchantId ?? "", "inventoryItem"),
+        );
       }
       return keys;
     },

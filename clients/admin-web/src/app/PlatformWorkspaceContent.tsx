@@ -346,6 +346,7 @@ export function PlatformWorkspaceContent({
       <InventoryPage
         liveUserId={liveUser?.id}
         access={access}
+        enabledScenes={enabledScenes}
         onNotify={onNotify}
       />
     );
