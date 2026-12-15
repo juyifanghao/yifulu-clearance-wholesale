@@ -21,28 +21,39 @@ import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
 import com.yifulu.market.api.dto.aftersales.ReturnInspectRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceIssueRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesResolutionMode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
+import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.types.BusinessException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -173,6 +184,7 @@ class AfterSalesPartialCompensationTest {
             assertEquals(AfterSalesState.APPROVED, accepted.stateEnum());
             assertEquals(60_000L, accepted.allocation().total());
             assertEquals(Map.of(lineId, 60_000L), accepted.allocation().cents());
+            assertTrue(accepted.counterLineAmountsCents().isEmpty());
             assertEquals(
                     AfterSalesTimelineAction.BUYER_ACCEPTED_COUNTER.name(),
                     accepted.timeline().get(accepted.timeline().size() - 1).action());
@@ -328,6 +340,7 @@ class AfterSalesPartialCompensationTest {
 
             assertEquals(AfterSalesState.REJECTED, rejectedCounter.stateEnum());
             assertEquals(80_000L, rejectedCounter.allocation().total());
+            assertTrue(rejectedCounter.counterLineAmountsCents().isEmpty());
             assertEquals(80_000L, f.get(TradeOrder.class, order.id()).refundBudget().held());
             assertEquals(
                     AfterSalesTimelineAction.BUYER_REJECTED_COUNTER.name(),
@@ -359,6 +372,7 @@ class AfterSalesPartialCompensationTest {
                             Map.of(lineId, 50_000L)));
             assertEquals(AfterSalesState.APPROVED, arbitrated.stateEnum());
             assertEquals(50_000L, arbitrated.allocation().total());
+            assertTrue(arbitrated.counterLineAmountsCents().isEmpty());
             assertEquals(50_000L, f.get(TradeOrder.class, order.id()).refundBudget().held());
             assertEquals(
                     AfterSalesTimelineAction.PLATFORM_ARBITRATED_APPROVE.name(),
@@ -569,9 +583,448 @@ class AfterSalesPartialCompensationTest {
                             opened.id(), true, "还价300元", null, true, Map.of(lineId, 30_000L)));
             var withdrawn = f.after.withdraw(BUYER, f.key(), new AfterSalesIdRequestDTO(opened.id()));
             assertEquals(AfterSalesState.CLOSED, withdrawn.stateEnum());
+            assertTrue(withdrawn.counterLineAmountsCents().isEmpty());
             assertEquals(0L, f.get(TradeOrder.class, order.id()).refundBudget().held());
             assertTrue(AfterSalesCase.TIMELINE_ACTIONS.containsAll(
                     withdrawn.timeline().stream().map(AfterSalesCase.TimelineEntry::action).toList()));
+        }
+    }
+
+    @Test
+    void counterOfferExpiresAtReviewDeadlineReleasesBudgetUnblocksFulfillmentAndBlocksLateConfirm() {
+        try (var f = new MarketTestWorld()) {
+            // 1. 快递单：在途发货期间发起定额协商赔偿 -> 商家还价 COUNTER_OFFERED -> 超期未确认
+            ClearanceLot lot = createTakeAllChairLot(f);
+            TradeOrder expressOrder = f.order(lot.id(), 1);
+            String expressLineId = expressOrder.lines().get(0).lineId();
+            f.paid(expressOrder);
+            Instant expressShippedAt = f.time.instant();
+            Shipment expressShipment = f.ship(expressOrder, 1);
+
+            var expressCase = f.after.open(
+                    BUYER,
+                    f.key(),
+                    new AfterSalesOpenRequestDTO(
+                            expressOrder.id(),
+                            "REFUND_ONLY",
+                            null,
+                            false,
+                            "在途协商折价1000元",
+                            List.of(f.proof(BUYER, "AFTERSALES").id()),
+                            null,
+                            null,
+                            AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                            Map.of(expressLineId, 100_000L),
+                            null));
+            var countered = f.after.review(
+                    SELLER,
+                    f.key(),
+                    new AfterSalesReviewRequestDTO(
+                            expressCase.id(), true, "还价600元", null, true, Map.of(expressLineId, 60_000L)));
+            assertEquals(AfterSalesState.COUNTER_OFFERED, countered.stateEnum());
+            assertEquals(100_000L, f.get(TradeOrder.class, expressOrder.id()).refundBudget().held());
+
+            // 截止时间前 1ns：不触发超期关闭
+            f.time.value = countered.reviewDeadline().minusNanos(1);
+            assertFalse(countered.windowExpired(f.time.instant()));
+            f.jobs.expire();
+            assertEquals(AfterSalesState.COUNTER_OFFERED, f.get(AfterSalesCase.class, countered.id()).stateEnum());
+            assertEquals(100_000L, f.get(TradeOrder.class, expressOrder.id()).refundBudget().held());
+
+            // 到达截止时间：confirmCounter 接受/拒绝均必须被 DISPUTE_WINDOW_EXPIRED 拦截
+            f.time.value = countered.reviewDeadline();
+            assertTrue(countered.windowExpired(f.time.instant()));
+            assertBizError(
+                    "DISPUTE_WINDOW_EXPIRED",
+                    () -> f.after.confirmCounter(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesCounterConfirmRequestDTO(countered.id(), true, "超期尝试接受")));
+            assertBizError(
+                    "DISPUTE_WINDOW_EXPIRED",
+                    () -> f.after.confirmCounter(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesCounterConfirmRequestDTO(countered.id(), false, "超期尝试拒绝")));
+
+            // 推进至快递 15 天自动签收窗口之后运行 expire()：COUNTER_OFFERED 关闭释放预算，并解阻快递自动签收完成订单
+            f.time.value = expressShippedAt.plus(Duration.ofDays(16));
+            f.jobs.expire();
+
+            var closedCase = f.get(AfterSalesCase.class, countered.id());
+            assertEquals(AfterSalesState.CLOSED, closedCase.stateEnum());
+            assertTrue(closedCase.counterLineAmountsCents().isEmpty());
+            var lastEntry = closedCase.timeline().get(closedCase.timeline().size() - 1);
+            assertEquals(AfterSalesActorRole.SYSTEM.name(), lastEntry.actorRole());
+            assertEquals(AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED.name(), lastEntry.action());
+            assertEquals(AfterSalesState.CLOSED.name(), lastEntry.targetState());
+            assertTrue(AfterSalesCase.TIMELINE_ACTIONS.contains(lastEntry.action()));
+
+            var updatedExpressOrder = f.get(TradeOrder.class, expressOrder.id());
+            assertEquals(0L, updatedExpressOrder.refundBudget().held());
+            assertEquals(TradeOrderState.COMPLETED, updatedExpressOrder.stateEnum());
+            assertEquals(ShipmentState.RECEIVED, f.get(Shipment.class, expressShipment.id()).stateEnum());
+
+            long closedEventCount = ((MemoryUnitOfWork) f.db).allInboxEntries().stream()
+                    .filter(evt -> SELLER.userId().equals(evt.ownerId())
+                            && OutboxEventType.AFTER_SALES_CLOSED.eventCode().equals(evt.eventType())
+                            && countered.id().equals(evt.targetId()))
+                    .count();
+            assertEquals(1L, closedEventCount);
+
+            // 重复运行 expire() 严格幂等
+            f.time.add(3600);
+            f.jobs.expire();
+            assertEquals(closedCase, f.get(AfterSalesCase.class, countered.id()));
+
+            // 2. 自提单：READY 待自提超期且存在已超期 COUNTER_OFFERED -> expire() 关闭售后并解阻自提超期取消
+            var pkOffer = f.listings.wholesale(
+                    SELLER,
+                    f.key(),
+                    new Commands.WholesaleCreate(
+                            f.merchant.id(),
+                            "spu-pk-659",
+                            "sku-pk-659",
+                            "自提测试料箱",
+                            "GENERAL",
+                            "件",
+                            1,
+                            1,
+                            List.of(new WholesaleOffer.Tier(1, 50_000L)),
+                            "",
+                            Set.of(DeliveryMethod.PICKUP, DeliveryMethod.SHIP),
+                            0,
+                            "自提测试",
+                            List.of(f.proof(SELLER, "PRODUCT").id()),
+                            20));
+            f.listings.reviewListing(
+                    REVIEWER, f.key(), new ListingReviewRequestDTO(pkOffer.id(), pkOffer.version(), true, "通过"));
+            var pkOrder = f.checkout.place(
+                    BUYER, f.key(), Commands.PlaceOrder.fromQuote(f.previewPickup(pkOffer.id(), 2)));
+            String pkLineId = pkOrder.lines().get(0).lineId();
+            f.paid(pkOrder);
+            var pkShip = f.fulfill.ship(
+                    SELLER,
+                    f.key(),
+                    new ShipRequestDTO(
+                            pkOrder.id(),
+                            Map.of(pkLineId, 2),
+                            "",
+                            "",
+                            "一号仓",
+                            f.time.instant().plus(Duration.ofDays(3))));
+            var pkCase = f.after.open(
+                    BUYER,
+                    f.key(),
+                    new AfterSalesOpenRequestDTO(
+                            pkOrder.id(),
+                            "REFUND_ONLY",
+                            null,
+                            false,
+                            "自提备货协商折价500元",
+                            List.of(f.proof(BUYER, "AFTERSALES").id()),
+                            null,
+                            null,
+                            AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                            Map.of(pkLineId, 50_000L),
+                            null));
+            var pkCountered = f.after.review(
+                    SELLER,
+                    f.key(),
+                    new AfterSalesReviewRequestDTO(
+                            pkCase.id(), true, "还价300元", null, true, Map.of(pkLineId, 30_000L)));
+            f.time.value = pkCountered.reviewDeadline().plus(Duration.ofDays(1));
+            f.jobs.expire();
+
+            assertEquals(AfterSalesState.CLOSED, f.get(AfterSalesCase.class, pkCountered.id()).stateEnum());
+            assertEquals(0L, f.get(TradeOrder.class, pkOrder.id()).refundBudget().held());
+            assertEquals(ShipmentState.CANCELLED, f.get(Shipment.class, pkShip.id()).stateEnum());
+        }
+    }
+
+    @Test
+    void fullyCompensatedLineClampsAfterSalesPoolsToZeroWhileSiblingLineRemainsAvailable() {
+        try (var f = new MarketTestWorld()) {
+            var offerA = f.offer(1, 1, 20);
+            var offerB = f.listings.wholesale(
+                    SELLER,
+                    f.key(),
+                    new Commands.WholesaleCreate(
+                            f.merchant.id(),
+                            "spu-664-b",
+                            "sku-664-b",
+                            "对照商品B",
+                            "GENERAL",
+                            "件",
+                            1,
+                            1,
+                            List.of(new WholesaleOffer.Tier(1, 30_000L)),
+                            "",
+                            Set.of(DeliveryMethod.SHIP),
+                            0,
+                            "说明B",
+                            List.of(f.proof(SELLER, "PRODUCT").id()),
+                            20));
+            f.listings.reviewListing(
+                    REVIEWER, f.key(), new ListingReviewRequestDTO(offerB.id(), offerB.version(), true, "通过"));
+
+            var quote = f.checkout.preview(
+                    BUYER,
+                    f.key(),
+                    new Commands.Preview(
+                            List.of(
+                                    new Commands.Selection(offerA.id(), 4, ""),
+                                    new Commands.Selection(offerB.id(), 6, "")),
+                            MarketTestWorld.delivery("SHIP")));
+            var order = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote));
+            f.paid(order);
+            OrderLine lineA = order.lines().stream()
+                    .filter(l -> l.listingId().equals(offerA.id()))
+                    .findFirst()
+                    .orElseThrow();
+            OrderLine lineB = order.lines().stream()
+                    .filter(l -> l.listingId().equals(offerB.id()))
+                    .findFirst()
+                    .orElseThrow();
+
+            // 发货并签收两行（SKU-A 4件, SKU-B 6件）
+            var ship = f.fulfill.ship(
+                    SELLER,
+                    f.key(),
+                    new ShipRequestDTO(
+                            order.id(),
+                            Map.of(lineA.lineId(), 4, lineB.lineId(), 6),
+                            "顺丰速运",
+                            "SF-664-01",
+                            "",
+                            null));
+            f.fulfill.receive(
+                    BUYER,
+                    f.key(),
+                    new ReceiveRequestDTO(ship.id(), Map.of(lineA.lineId(), 4, lineB.lineId(), 6)));
+
+            // 对 SKU-A 发起 100% 定额折价赔偿并完成退款（paidCents == goodsCents, paidQty == 0）
+            var compCase = f.after.open(
+                    BUYER,
+                    f.key(),
+                    new AfterSalesOpenRequestDTO(
+                            order.id(),
+                            "REFUND_ONLY",
+                            null,
+                            false,
+                            "SKU-A 100% 定额赔偿",
+                            List.of(f.proof(BUYER, "AFTERSALES").id()),
+                            null,
+                            null,
+                            AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                            Map.of(lineA.lineId(), lineA.goodsCents()),
+                            null));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(compCase.id(), true, "同意全额赔付"));
+            RefundOrder compRefund = f.after.requestRefund(
+                    SELLER, f.key(), new AfterSalesIdRequestDTO(compCase.id()));
+            f.after.confirmRefund(
+                    FINANCE_CHECKER,
+                    f.key(),
+                    new RefundConfirmRequestDTO(compRefund.id(), "REF-664-A", lineA.goodsCents()));
+
+            TradeOrder afterComp = f.get(TradeOrder.class, order.id());
+            assertEquals(lineA.goodsCents(), afterComp.refundBudget().paidCents().getOrDefault(lineA.lineId(), 0L));
+            assertEquals(0, afterComp.refundBudget().paidQty().getOrDefault(lineA.lineId(), 0));
+
+            // 校验 RefundTargetPolicy.availability：SKU-A 全部可退池归 0，SKU-B 仍可退 6 件
+            var pools = RefundTargetPolicy.availability(afterComp, List.of(), Map.of());
+            var poolA = pools.lines().get(lineA.lineId());
+            assertEquals(0, poolA.wholeRemaining());
+            assertEquals(0, poolA.postReceiptAvailable());
+            assertEquals(0, poolA.unshippedAvailable());
+            assertEquals(0, poolA.preReceiptAutoAvailable());
+            assertTrue(poolA.inTransitByShipment().isEmpty());
+            assertFalse(poolA.requiresPoolSelection());
+            assertFalse(poolA.requiresShipmentSelection());
+
+            var poolB = pools.lines().get(lineB.lineId());
+            assertEquals(6, poolB.wholeRemaining());
+            assertEquals(6, poolB.postReceiptAvailable());
+
+            // 后端兜底：直调按数量退款 SKU-A 仍报 REFUND_AMOUNT_EXCEEDED，仅退 SKU-B 可成功
+            assertBizError(
+                    "REFUND_AMOUNT_EXCEEDED",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    order.id(),
+                                    "RETURN_REFUND",
+                                    Map.of(lineA.lineId(), 1),
+                                    false,
+                                    "重复按量退已全额赔付行",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()))));
+            var validB = f.after.open(
+                    BUYER,
+                    f.key(),
+                    new AfterSalesOpenRequestDTO(
+                            order.id(),
+                            "RETURN_REFUND",
+                            Map.of(lineB.lineId(), 2),
+                            false,
+                            "正常退货SKU-B",
+                            List.of(f.proof(BUYER, "AFTERSALES").id())));
+            assertEquals(Map.of(lineB.lineId(), 2), validB.allocation().quantities());
+        }
+    }
+
+    @Test
+    void damagedAssetClaimsValidatedAgainstClearanceSceneInventoryAndRequestedTotal() {
+        try (var f = new MarketTestWorld()) {
+            // 1. 普通批发订单：拒绝 PARTIAL_ASSET_RETURN 和携带 assetClaims 的协商赔偿
+            var wsOffer = f.offer(1, 1, 20);
+            var wsOrder = f.order(wsOffer.id(), 4);
+            String wsLineId = wsOrder.lines().get(0).lineId();
+            f.paid(wsOrder);
+            var wsShip = f.ship(wsOrder, 4);
+            f.fulfill.receive(BUYER, f.key(), new ReceiveRequestDTO(wsShip.id(), Map.of(wsLineId, 4)));
+
+            assertBizError(
+                    "INVALID_RESOLUTION_MODE",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    wsOrder.id(),
+                                    "RETURN_REFUND",
+                                    null,
+                                    false,
+                                    "批发单伪造部分子资产退回",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()),
+                                    null,
+                                    null,
+                                    AfterSalesResolutionMode.PARTIAL_ASSET_RETURN.name(),
+                                    Map.of(wsLineId, 1_000L),
+                                    List.of(new DamagedAssetClaimDTO("FAKE-1", 1, 1_000L)))));
+            assertBizError(
+                    "INVALID_ASSET_CLAIMS",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    wsOrder.id(),
+                                    "REFUND_ONLY",
+                                    null,
+                                    false,
+                                    "批发单伪造子资产索赔明细",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()),
+                                    null,
+                                    null,
+                                    AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                                    Map.of(wsLineId, 1_000L),
+                                    List.of(new DamagedAssetClaimDTO("FAKE-1", 1, 1_000L)))));
+
+            // 2. 清仓订单（CHAIR-A × 100）：交叉校验资产编号、数量上限、重复汇总与金额合计
+            ClearanceLot lot = createTakeAllChairLot(f);
+            TradeOrder clOrder = f.order(lot.id(), 1);
+            String clLineId = clOrder.lines().get(0).lineId();
+            f.paid(clOrder);
+            var clShip = f.ship(clOrder, 1);
+            f.fulfill.receive(BUYER, f.key(), new ReceiveRequestDTO(clShip.id(), Map.of(clLineId, 1)));
+
+            // 2a. 不存在的 assetRef
+            assertBizError(
+                    "INVALID_ASSET_CLAIMS",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    clOrder.id(),
+                                    "REFUND_ONLY",
+                                    null,
+                                    false,
+                                    "不存在资产编号",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()),
+                                    null,
+                                    null,
+                                    AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                                    Map.of(clLineId, 10_000L),
+                                    List.of(new DamagedAssetClaimDTO("NON-EXISTENT-ASSET-999", 1, 10_000L)))));
+
+            // 2b. 单条受损数量超出批次总量 (101 > 100)
+            assertBizError(
+                    "INVALID_ASSET_CLAIMS",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    clOrder.id(),
+                                    "REFUND_ONLY",
+                                    null,
+                                    false,
+                                    "受损数量超限",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()),
+                                    null,
+                                    null,
+                                    AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                                    Map.of(clLineId, 10_000L),
+                                    List.of(new DamagedAssetClaimDTO("CHAIR-A", 101, 10_000L)))));
+
+            // 2c. 重复 assetRef 累计数量超出总量 (60 + 50 > 100)
+            assertBizError(
+                    "INVALID_ASSET_CLAIMS",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    clOrder.id(),
+                                    "REFUND_ONLY",
+                                    null,
+                                    false,
+                                    "重复资产累计超限",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()),
+                                    null,
+                                    null,
+                                    AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                                    Map.of(clLineId, 10_000L),
+                                    List.of(
+                                            new DamagedAssetClaimDTO("CHAIR-A", 60, 5_000L),
+                                            new DamagedAssetClaimDTO("CHAIR-A", 50, 5_000L)))));
+
+            // 2d. 金额合计与行申请赔偿额不一致 (1 != 10_000)
+            assertBizError(
+                    "INVALID_ASSET_CLAIMS",
+                    () -> f.after.open(
+                            BUYER,
+                            f.key(),
+                            new AfterSalesOpenRequestDTO(
+                                    clOrder.id(),
+                                    "REFUND_ONLY",
+                                    null,
+                                    false,
+                                    "金额合计不一致",
+                                    List.of(f.proof(BUYER, "AFTERSALES").id()),
+                                    null,
+                                    null,
+                                    AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                                    Map.of(clLineId, 10_000L),
+                                    List.of(new DamagedAssetClaimDTO("CHAIR-A", 5, 1L)))));
+
+            // 2e. 合法明细（资产存在、汇总数量 <= 100、金额合计 == 行申请额）放行
+            var validClaimCase = f.after.open(
+                    BUYER,
+                    f.key(),
+                    new AfterSalesOpenRequestDTO(
+                            clOrder.id(),
+                            "REFUND_ONLY",
+                            null,
+                            false,
+                            "合法清仓子资产索赔",
+                            List.of(f.proof(BUYER, "AFTERSALES").id()),
+                            null,
+                            null,
+                            AfterSalesResolutionMode.NEGOTIATED_COMPENSATION.name(),
+                            Map.of(clLineId, 10_000L),
+                            List.of(
+                                    new DamagedAssetClaimDTO("CHAIR-A", 3, 6_000L),
+                                    new DamagedAssetClaimDTO("CHAIR-A", 2, 4_000L))));
+            assertEquals(2, validClaimCase.assetClaims().size());
+            assertEquals(10_000L, validClaimCase.allocation().total());
         }
     }
 }

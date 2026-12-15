@@ -285,12 +285,11 @@ public record AfterSalesCase(
         Instant nextDeadline;
         if (target == AfterSalesState.RETURN_REQUIRED) {
             nextDeadline = actual != null ? actual.occurredAt().plus(Duration.ofDays(7)) : reviewDeadline;
-            return copyWith(effectiveAllocation, target, note, null, null, nextDeadline, actual,
-                    counterLineAmountsCents);
+            return copyWith(effectiveAllocation, target, note, null, null, nextDeadline, actual, Map.of());
         }
         nextDeadline = approved || target == AfterSalesState.CLOSED ? reviewDeadline : appealDeadline;
         return copyWith(effectiveAllocation, target, note, returnCarrier, returnTracking, nextDeadline, actual,
-                counterLineAmountsCents);
+                Map.of());
     }
 
     /** 商家对定额赔偿售后单发起协商还价（总额严格低于原申请，暂不释放原预算冻结）。 */
@@ -339,18 +338,17 @@ public record AfterSalesCase(
                 Instant returnDeadline = actual != null
                         ? actual.occurredAt().plus(Duration.ofDays(7))
                         : nextDeadline;
-                return copyWith(updatedAllocation, target, note, null, null, returnDeadline, actual,
-                        counterLineAmountsCents);
+                return copyWith(updatedAllocation, target, note, null, null, returnDeadline, actual, Map.of());
             }
             return copyWith(updatedAllocation, target, note, returnCarrier, returnTracking, reviewDeadline, actual,
-                    counterLineAmountsCents);
+                    Map.of());
         }
         TimelineEntry actual = entry == null
                 ? null
                 : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), entry.action(),
                         AfterSalesState.REJECTED.name(), note);
         return copyWith(allocation, AfterSalesState.REJECTED, note, returnCarrier, returnTracking,
-                Checks.notNull(nextDeadline, "APPEAL_DEADLINE"), actual, counterLineAmountsCents);
+                Checks.notNull(nextDeadline, "APPEAL_DEADLINE"), actual, Map.of());
     }
 
     public AfterSalesCase dispute(String note) {
@@ -440,7 +438,8 @@ public record AfterSalesCase(
 
     public AfterSalesCase withdraw(TimelineEntry entry) {
         require(stateEnum().isWithdrawable(), AfterSalesErrorCode.AFTERSALES_CANNOT_WITHDRAW);
-        return copy(AfterSalesState.CLOSED, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
+        return copyWith(allocation, AfterSalesState.CLOSED, decisionReason, returnCarrier, returnTracking,
+                reviewDeadline, entry, Map.of());
     }
 
     public boolean returnShipmentOverdue(Instant now) {
@@ -458,9 +457,18 @@ public record AfterSalesCase(
                 && !now.isBefore(reviewDeadline);
     }
 
+    public boolean counterOfferTimeoutExpired(Instant now) {
+        return stateEnum() == AfterSalesState.COUNTER_OFFERED
+                && reviewDeadline != null
+                && !now.isBefore(reviewDeadline);
+    }
+
     public boolean windowExpired(Instant now) {
         return reviewTimeoutExpired(now)
-                || (stateEnum() == AfterSalesState.REJECTED && !now.isBefore(reviewDeadline))
+                || counterOfferTimeoutExpired(now)
+                || (stateEnum() == AfterSalesState.REJECTED
+                        && reviewDeadline != null
+                        && !now.isBefore(reviewDeadline))
                 || returnShipmentOverdue(now);
     }
 }

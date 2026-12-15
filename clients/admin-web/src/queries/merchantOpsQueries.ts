@@ -138,6 +138,7 @@ export interface MerchantAfterSalesDetail {
   resolutionMode?: string;
   quantities: Record<string, number>;
   lineCents: Record<string, number>;
+  lineTitles?: Record<string, string>;
   counterLineAmountsCents?: Record<string, number>;
   assetClaims?: Array<{
     assetRef: string;
@@ -572,8 +573,10 @@ function mapEnrichedAfterSales(
       goodsSum += num;
     }
   }
+  const state = String(raw?.state ?? "APPLIED");
   const counterLineAmountsCents: Record<string, number> = {};
   if (
+    state === "COUNTER_OFFERED" &&
     raw?.counterLineAmountsCents &&
     typeof raw.counterLineAmountsCents === "object"
   ) {
@@ -592,6 +595,16 @@ function mapEnrichedAfterSales(
   const freightCents = Number(raw?.allocation?.freightCents ?? 0);
   const totalRefundCents = goodsSum + freightCents;
   const orderLines = Array.isArray(order?.lines) ? order.lines : [];
+  const lineTitles: Record<string, string> = {};
+  for (const line of orderLines) {
+    const key = String(
+      line?.lineId ?? (isRecord(line) ? line.id : undefined) ?? "",
+    );
+    const title = typeof line?.title === "string" ? line.title.trim() : "";
+    if (key && title) {
+      lineTitles[key] = title;
+    }
+  }
   const orderLinesSummary = summarizeAfterSalesLines(
     orderLines.map((line) => ({
       lineId: String(
@@ -602,6 +615,7 @@ function mapEnrichedAfterSales(
     })),
     raw?.allocation?.quantities,
     "订单商品",
+    raw?.allocation?.cents,
   );
   const ownerIdStr = String(raw?.ownerId ?? "");
   const fallbackBuyer = ownerIdStr
@@ -625,6 +639,7 @@ function mapEnrichedAfterSales(
     resolutionMode: String(raw?.resolutionMode ?? "QUANTITY_REFUND"),
     quantities,
     lineCents,
+    lineTitles: Object.keys(lineTitles).length > 0 ? lineTitles : undefined,
     counterLineAmountsCents,
     assetClaims,
     freightCents,

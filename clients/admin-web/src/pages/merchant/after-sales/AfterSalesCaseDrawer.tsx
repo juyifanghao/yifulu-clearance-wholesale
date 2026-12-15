@@ -127,7 +127,7 @@ export function AfterSalesCaseDrawer({
       dirtyConfirmTitle={
         detail.state === "RETURN_IN_TRANSIT"
           ? "当前修改的退货验收记录尚未提交，确认放弃并关闭吗？"
-          : "当前填写的审核说明尚未提交，确认放弃并关闭吗？"
+          : "当前填写的审核说明或协商还价金额尚未提交，确认放弃并关闭吗？"
       }
       dirtyConfirmDescription="关闭后尚未提交的售后处理内容将被丢弃。"
       onClose={onClose}
@@ -185,7 +185,7 @@ export function AfterSalesCaseDrawer({
                 </Space>
               ),
             },
-            ...(counterTotalCents > 0
+            ...(detail.state === "COUNTER_OFFERED" && counterTotalCents > 0
               ? [
                   {
                     key: "counterAmount",
@@ -219,7 +219,15 @@ export function AfterSalesCaseDrawer({
             },
             {
               key: "refundAmount",
-              label: "申请退款金额",
+              label:
+                detail.state === "REFUNDED"
+                  ? "已退金额"
+                  : detail.state === "APPROVED" ||
+                      detail.state === "REFUNDING" ||
+                      detail.state === "RETURN_REQUIRED" ||
+                      detail.state === "RETURN_IN_TRANSIT"
+                    ? "核定退款金额"
+                    : "申请退款金额",
               children: (
                 <strong className="text-brand-merchant">
                   {formatMoneyFromCents(detail.totalRefundCents)}

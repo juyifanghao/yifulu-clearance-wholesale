@@ -220,11 +220,12 @@ export function AfterSalesOpenModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting) return;
-    if (poolsLoading) {
+    const isCompensation = draft.resolutionMode === "NEGOTIATED_COMPENSATION";
+    if (!isCompensation && poolsLoading) {
       setModalError("正在核对各来源池可退上限，请稍候");
       return;
     }
-    if (poolsError || !pools) {
+    if (!isCompensation && (poolsError || !pools)) {
       setModalError(poolsError || "尚未获取到最新可退上限，请先重新核对");
       return;
     }
@@ -242,7 +243,6 @@ export function AfterSalesOpenModal({
       return;
     }
 
-    const isCompensation = draft.resolutionMode === "NEGOTIATED_COMPENSATION";
     const validatedCompensation = isCompensation
       ? validateCompensationLineAmounts(order, draft.afAmountsYuan)
       : null;
@@ -311,7 +311,9 @@ export function AfterSalesOpenModal({
       await onSubmitted();
     } catch (cause) {
       setModalError(translateStorefrontError(cause, "提交售后申请失败"));
-      void refreshPoolsAfterError(draft.afType, draft.refundTarget);
+      if (!isCompensation) {
+        void refreshPoolsAfterError(draft.afType, draft.refundTarget);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -419,7 +421,9 @@ export function AfterSalesOpenModal({
             type="submit"
             className={SF_BTN_PRIMARY}
             disabled={
-              submitting || poolsLoading || Boolean(poolsError) || !pools
+              submitting ||
+              (draft.resolutionMode !== "NEGOTIATED_COMPENSATION" &&
+                (poolsLoading || Boolean(poolsError) || !pools))
             }
           >
             {submitting ? "正在上传并提交…" : "提交售后申请"}

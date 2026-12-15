@@ -330,6 +330,7 @@ export interface AfterSalesItem {
   type?: string;
   resolutionMode?: string;
   lineCents?: Record<string, number>;
+  lineTitles?: Record<string, string>;
   counterLineAmountsCents?: Record<string, number>;
   assetClaims?: Array<{
     assetRef: string;

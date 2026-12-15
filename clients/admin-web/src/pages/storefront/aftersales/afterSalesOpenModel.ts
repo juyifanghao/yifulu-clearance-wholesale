@@ -93,14 +93,33 @@ export function validateCompensationLineAmounts(
   return { ok: true, requestedLineAmountsCents };
 }
 
+function buildMoneyExhaustedCap(received: number): ResolvedLineCap {
+  return {
+    maxQty: 0,
+    received,
+    postReceiptAvailable: 0,
+    postReceiptOccupied: received,
+    shipmentPhysicalInTransit: null,
+    shipmentOccupied: 0,
+    needsPoolSelection: false,
+    needsShipmentSelection: false,
+    blockedCode: "",
+    caption: "已全额赔付（剩余可退 ¥0.00）· 最多可退 0",
+  };
+}
+
 function buildFallbackCap(
   order: BuyerOrder,
   lineId: string,
   lineQty: number,
+  lineGoodsCents: number,
   afType: AfterSalesType,
 ): ResolvedLineCap {
-  const rem = lineBudgetRemainingQty(order, lineId, lineQty);
   const rec = Number(order.received?.[lineId] ?? 0);
+  if (lineBudgetRemainingCents(order, lineId, lineGoodsCents) <= 0) {
+    return buildMoneyExhaustedCap(rec);
+  }
+  const rem = lineBudgetRemainingQty(order, lineId, lineQty);
   const maxQty = afType === "RETURN_REFUND" ? Math.min(rem, rec) : rem;
   return {
     maxQty,
@@ -137,6 +156,14 @@ export function computeOrderLineCaps(
       : undefined;
   const result: Record<string, ResolvedLineCap> = {};
   for (const line of targetOrder.lines) {
+    if (
+      lineBudgetRemainingCents(targetOrder, line.lineId, line.goodsCents) <= 0
+    ) {
+      result[line.lineId] = buildMoneyExhaustedCap(
+        Number(targetOrder.received?.[line.lineId] ?? 0),
+      );
+      continue;
+    }
     const linePool = snapshot?.lines?.[line.lineId];
     if (linePool) {
       const physical = selectedShipment
@@ -153,6 +180,7 @@ export function computeOrderLineCaps(
         targetOrder,
         line.lineId,
         line.quantity,
+        line.goodsCents,
         targetType,
       );
     }
@@ -317,8 +345,15 @@ export function afterSalesDraftReducer(
       const defaults: Record<string, string> = {};
       const amountDefaults: Record<string, string> = {};
       for (const line of action.order.lines) {
+        const remCents = lineBudgetRemainingCents(
+          action.order,
+          line.lineId,
+          line.goodsCents,
+        );
         defaults[line.lineId] = String(
-          lineBudgetRemainingQty(action.order, line.lineId, line.quantity),
+          remCents <= 0
+            ? 0
+            : lineBudgetRemainingQty(action.order, line.lineId, line.quantity),
         );
         amountDefaults[line.lineId] = "";
       }
@@ -346,6 +381,15 @@ export function afterSalesDraftReducer(
     case "APPLY_INITIAL_POOLS": {
       const nextQtys: Record<string, string> = {};
       for (const line of action.order.lines) {
+        const remCents = lineBudgetRemainingCents(
+          action.order,
+          line.lineId,
+          line.goodsCents,
+        );
+        if (remCents <= 0) {
+          nextQtys[line.lineId] = "0";
+          continue;
+        }
         const linePool = action.snapshot.lines?.[line.lineId];
         const maxQty = linePool
           ? resolveAfterSalesLineCap(linePool, "REFUND_ONLY", "").maxQty

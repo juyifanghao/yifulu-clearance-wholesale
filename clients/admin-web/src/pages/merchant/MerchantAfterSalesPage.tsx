@@ -324,6 +324,10 @@ export function MerchantAfterSalesPage({
             items={[
               { key: "ALL", label: `全部 (${counts.ALL})` },
               { key: "PENDING", label: `待初审 (${counts.PENDING})` },
+              {
+                key: "WAITING_BUYER",
+                label: `待买家确认 (${counts.WAITING_BUYER})`,
+              },
               { key: "RETURN", label: `退货验货 (${counts.RETURN})` },
               { key: "APPROVED", label: `待发起退款 (${counts.APPROVED})` },
               { key: "DISPUTE", label: `申诉 / 仲裁 (${counts.DISPUTE})` },

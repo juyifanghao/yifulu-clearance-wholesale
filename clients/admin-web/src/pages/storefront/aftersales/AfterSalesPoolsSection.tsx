@@ -185,12 +185,12 @@ export function AfterSalesPoolsSection({
         </div>
       )}
 
-      {poolsLoading && (
+      {!isCompensation && poolsLoading && (
         <div className={SF_ALERT_NOTICE}>
           正在核对各来源池剩余可退数量…
         </div>
       )}
-      {poolsError && (
+      {!isCompensation && poolsError && (
         <div
           className={`${SF_ALERT_ERROR} flex flex-wrap items-center justify-between gap-2`}
         >
@@ -314,7 +314,9 @@ export function AfterSalesPoolsSection({
               return (
                 <div
                   key={line.lineId}
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 ${
+                    maxLineQty <= 0 ? "opacity-60" : ""
+                  }`}
                 >
                   <div className="min-w-0 flex-1">
                     <b className="block truncate text-console font-semibold text-ink-storefront">

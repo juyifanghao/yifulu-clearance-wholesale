@@ -8,7 +8,7 @@ import type {
 import type { AfterSalesItem } from "../types";
 import { formatBuyerContact, shortCode, shortId } from "../utils/format";
 import { formatShanghaiDateTime } from "./dateTime";
-import { centsToYuan } from "./money";
+import { centsToYuan, formatMoneyFromCents } from "./money";
 
 export type TimelineSurface = "buyer" | "merchant" | "platform";
 
@@ -204,9 +204,10 @@ export interface AfterSalesOrderLineLike {
 }
 
 /**
- * 单一真源：依据售后分配件数 `allocation.quantities` 汇总「涉及商品」文本。
- * - 当 `allocationQuantities` 存在且含至少一个条目时，仅展示申请件数 > 0 的商品及实际申请件数；
- * - 仅当历史数据缺失 `allocationQuantities`（为空或无条目）时，才回退展示原订单明细。
+ * 单一真源：依据售后分配件数 `allocation.quantities` 或定额赔付金额 `allocation.cents` 汇总「涉及商品」文本。
+ * - 当 `allocationQuantities` 存在且含正数件数时，仅展示申请件数 > 0 的商品及实际申请件数；
+ * - 否则当 `allocationCents` 存在且含正数金额（定额折价赔偿/部分子资产退回模式）时，仅展示涉及赔付的商品及定额金额；
+ * - 仅当历史数据同时缺失正数件数与正数金额时，才回退展示原订单明细。
  */
 export function summarizeAfterSalesLines(
   orderLines: ReadonlyArray<AfterSalesOrderLineLike> | null | undefined,
@@ -215,6 +216,10 @@ export function summarizeAfterSalesLines(
     | null
     | undefined,
   fallbackLabel = "订单商品",
+  allocationCents?:
+    | Readonly<Record<string, number | null | undefined>>
+    | null
+    | undefined,
 ): string {
   const lines = Array.isArray(orderLines) ? orderLines : [];
   if (lines.length === 0) return fallbackLabel;
@@ -245,6 +250,37 @@ export function summarizeAfterSalesLines(
     );
     if (totalPositive > 0) {
       return `${fallbackLabel} × ${totalPositive}`;
+    }
+  }
+
+  const hasCents =
+    allocationCents != null &&
+    typeof allocationCents === "object" &&
+    Object.keys(allocationCents).length > 0;
+
+  if (hasCents) {
+    const selectedByAmount: string[] = [];
+    for (const line of lines) {
+      const key = String(line?.lineId ?? line?.id ?? "");
+      const requestedCents = key ? Number(allocationCents[key] ?? 0) : 0;
+      if (Number.isFinite(requestedCents) && requestedCents > 0) {
+        selectedByAmount.push(
+          `${String(line?.title ?? fallbackLabel)}（定额赔付 ${formatMoneyFromCents(requestedCents)}）`,
+        );
+      }
+    }
+    if (selectedByAmount.length > 0) {
+      return selectedByAmount.join("、");
+    }
+    const totalPositiveCents = Object.values(allocationCents).reduce<number>(
+      (sum, val) => {
+        const cents = Number(val ?? 0);
+        return Number.isFinite(cents) && cents > 0 ? sum + cents : sum;
+      },
+      0,
+    );
+    if (totalPositiveCents > 0) {
+      return `${fallbackLabel}（定额赔付 ${formatMoneyFromCents(totalPositiveCents)}）`;
     }
   }
 
@@ -343,11 +379,24 @@ export function formatAfterSalesSummary(
         fallbackBuyer,
       )
     : fallbackBuyer;
+  const lineTitles: Record<string, string> = {};
+  for (const line of lines) {
+    const key = String(line?.lineId ?? "");
+    const title = typeof line?.title === "string" ? line.title.trim() : "";
+    if (key && title) {
+      lineTitles[key] = title;
+    }
+  }
   return {
     id: raw.id ?? "",
     order: raw.orderId ?? "",
     buyer: buyerLabel,
-    item: summarizeAfterSalesLines(lines, raw.allocation?.quantities, "订单商品"),
+    item: summarizeAfterSalesLines(
+      lines,
+      raw.allocation?.quantities,
+      "订单商品",
+      raw.allocation?.cents,
+    ),
     reason: raw.reason ?? "售后申请",
     status,
     time: raw.createdAt ? formatShanghaiDateTime(raw.createdAt) : "—",
@@ -358,7 +407,9 @@ export function formatAfterSalesSummary(
       raw.allocation?.cents && typeof raw.allocation.cents === "object"
         ? { ...raw.allocation.cents }
         : undefined,
+    lineTitles: Object.keys(lineTitles).length > 0 ? lineTitles : undefined,
     counterLineAmountsCents:
+      state === "COUNTER_OFFERED" &&
       raw.counterLineAmountsCents &&
       typeof raw.counterLineAmountsCents === "object" &&
       Object.keys(raw.counterLineAmountsCents).length > 0
