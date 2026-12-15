@@ -44,7 +44,8 @@ function normalizeInvalidReason(raw) {
     value === "EXPIRED" ||
     value === "LOT_EXPIRED" ||
     value === "LOT_REVISED" ||
-    value === "LOT_UNAVAILABLE"
+    value === "LOT_UNAVAILABLE" ||
+    value === "OUT_OF_STOCK"
   ) {
     return value;
   }
@@ -89,12 +90,18 @@ function buildQuoteValidity(effectiveState, expired, invalidReason, actionable) 
         : "该议价单已超过报价有效期，如需采购请重新发起议价";
   } else if (effectiveState === "INVALIDATED") {
     stateText =
-      invalidReason === "LOT_REVISED" ? "批次已修订失效" : "批次已下架失效";
+      invalidReason === "LOT_REVISED"
+        ? "批次已修订失效"
+        : invalidReason === "OUT_OF_STOCK"
+          ? "批次已售罄失效"
+          : "批次已下架失效";
     stateTone = "muted";
     invalidHint =
       invalidReason === "LOT_REVISED"
         ? "清仓批次已修订改价，原议价单已失效，如需采购请重新发起议价"
-        : "清仓批次当前已下架或暂不可售，原议价单暂不可使用";
+        : invalidReason === "OUT_OF_STOCK"
+          ? "清仓批次当前已售罄，原议价单已失效"
+          : "清仓批次当前已下架或暂不可售，原议价单暂不可使用";
   } else if (effectiveState === "ISSUED") {
     stateText = "商家已报价";
     stateTone = "active";
@@ -147,7 +154,8 @@ function resolveQuoteValidity(input, nowMs) {
   if (
     serverEffective === "INVALIDATED" ||
     serverReason === "LOT_REVISED" ||
-    serverReason === "LOT_UNAVAILABLE"
+    serverReason === "LOT_UNAVAILABLE" ||
+    serverReason === "OUT_OF_STOCK"
   ) {
     return buildQuoteValidity(
       "INVALIDATED",

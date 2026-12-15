@@ -118,6 +118,7 @@ function decorateCase(x) {
     amountText: totalCents !== null ? money(totalCents) : "",
     counterTotalCents,
     counterAmountText: counterTotalCents > 0 ? money(counterTotalCents) : "",
+    showCounterCompare: x.state === "COUNTER_OFFERED" && counterTotalCents > 0,
     assetClaimsView,
     freightText: freightCents > 0 ? money(freightCents) : "",
     totalPieces,
@@ -151,6 +152,21 @@ function decorateRowsForTarget(rawRows, type, targetValue, pools, shipmentsById)
   const prevQtys = {};
   for (const r of rows) {
     prevQtys[r.id] = r.quantity;
+    if (
+      r.budgetExhausted ||
+      (Number(r.goodsCents || 0) > 0 &&
+        r.remainingCents !== undefined &&
+        Number(r.remainingCents) <= 0)
+    ) {
+      resolvedByLine[r.id] = {
+        maxQty: 0,
+        caption: "已全额赔付，无剩余可退额度",
+        needsPoolSelection: false,
+        blockedCode: "",
+      };
+      capsByLine[r.id] = 0;
+      continue;
+    }
     const linePool = pools && pools.lines && pools.lines[r.id];
     if (linePool) {
       const physical = selectedShipment
@@ -288,16 +304,20 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
   const paidCents = budget.paidCents || {};
   const hasShippedAny = Object.keys(shippedMap).some((k) => Number(shippedMap[k] || 0) > 0);
   const baseRows = (o.lines || []).map((line) => {
-    const remaining = Math.max(
-      0,
-      Number(line.quantity || 0) - Number(heldQty[line.lineId] || 0) - Number(paidQty[line.lineId] || 0),
-    );
     const shippedQty = Number(shippedMap[line.lineId] || 0);
     const receivedQty = Number(receivedMap[line.lineId] || 0);
+    const goodsCents = Number(line.goodsCents || 0);
     const remainingCents = Math.max(
       0,
-      Number(line.goodsCents || 0) - Number(heldCents[line.lineId] || 0) - Number(paidCents[line.lineId] || 0),
+      goodsCents - Number(heldCents[line.lineId] || 0) - Number(paidCents[line.lineId] || 0),
     );
+    const budgetExhausted = goodsCents > 0 && remainingCents <= 0;
+    const remaining = budgetExhausted
+      ? 0
+      : Math.max(
+          0,
+          Number(line.quantity || 0) - Number(heldQty[line.lineId] || 0) - Number(paidQty[line.lineId] || 0),
+        );
     return {
       id: line.lineId,
       title: line.title,
@@ -306,7 +326,9 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
       maximum: remaining,
       shippedQty,
       receivedQty,
+      goodsCents,
       remainingCents,
+      budgetExhausted,
       remainingMoneyText: money(remainingCents),
       canCompensate: shippedQty > 0 && remaining > 0 && remainingCents > 0,
       claimYuan: "",
@@ -317,7 +339,13 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
     };
   });
   const canReturnRefund = pools
-    ? poolSummary.totalPostReceiptAvailable > 0
+    ? baseRows.length > 0
+      ? baseRows.some((r) => {
+          const lp = pools.lines && pools.lines[r.id];
+          const postAvail = lp ? Number(lp.postReceiptAvailable || 0) : 0;
+          return !r.budgetExhausted && postAvail > 0;
+        })
+      : poolSummary.totalPostReceiptAvailable > 0
     : baseRows.some((r) => r.receivedQty > 0 && r.maximum > 0);
   const canNegotiatedCompensation = baseRows.some((r) => r.canCompensate);
   /** @type {"REFUND_ONLY" | "RETURN_REFUND"} */

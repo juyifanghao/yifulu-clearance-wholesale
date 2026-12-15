@@ -83,7 +83,10 @@ function mapBuyerDashboardToHubPatch(dashboard) {
     src.ordersByState && typeof src.ordersByState === "object"
       ? src.ordersByState
       : {};
-  const pendingPayment = toNonNegativeCount(byState.PENDING_PAYMENT);
+  const pendingPayment =
+    toNonNegativeCount(byState.PENDING_PAYMENT) +
+    toNonNegativeCount(byState.AWAITING_FREIGHT_QUOTE) +
+    toNonNegativeCount(byState.AWAITING_FREIGHT_CONFIRM);
   const activeOrders = toNonNegativeCount(byState.ACTIVE);
   const pendingQuotes = toNonNegativeCount(src.pendingQuotes);
   const pendingAppointments = toNonNegativeCount(src.pendingAppointments);

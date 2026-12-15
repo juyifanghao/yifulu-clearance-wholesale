@@ -1,5 +1,6 @@
 const ui = require("../../utils/ui");
 const ordersHub = require("../../utils/ordersHub");
+const capabilities = require("../../utils/capabilities");
 const { api, money, state } = ui;
 
 /** @type {WeakMap<object, ReturnType<typeof ordersHub.createOrdersLoadGuard>>} */
@@ -136,6 +137,9 @@ Page({
     quoteTargetUrl: "/pages/quotes/index",
     aftersalesBadge: 0,
     stateFilter: "",
+    wholesaleEnabled: true,
+    clearanceEnabled: true,
+    healthChecked: false,
     items: [],
     cursor: "",
     loaded: false,
@@ -147,10 +151,49 @@ Page({
     errorRef: "",
     authState: "",
   },
+  applyCapabilities(caps, markChecked) {
+    if (!caps) return;
+    /** @type {Record<string, unknown>} */
+    const patch = {
+      wholesaleEnabled: caps.wholesaleEnabled,
+      clearanceEnabled: caps.clearanceEnabled,
+    };
+    if (markChecked) patch.healthChecked = true;
+    this.setData(patch);
+  },
+  syncCapabilities(force) {
+    if (!force && this.data.healthChecked) return Promise.resolve();
+    if (!api || typeof api.request !== "function") return Promise.resolve();
+    let req;
+    try {
+      req = api.request("/api/health");
+    } catch (ignored) {
+      return Promise.resolve();
+    }
+    return Promise.resolve(req)
+      .then((h) => {
+        if (!h || typeof h !== "object") return;
+        capabilities.persistHealthCapabilities(h);
+        this.applyCapabilities(
+          capabilities.resolveDeploymentCapabilities(h),
+          true,
+        );
+      })
+      .catch(() => {});
+  },
   onLoad() {
     pageGuards.set(this, ordersHub.createOrdersLoadGuard());
+    const cachedCaps = capabilities.readCachedCapabilities();
+    if (cachedCaps) {
+      this.applyCapabilities(cachedCaps, false);
+    }
+    this.syncCapabilities(false);
   },
   onShow() {
+    const cachedCaps = capabilities.readCachedCapabilities();
+    if (cachedCaps) {
+      this.applyCapabilities(cachedCaps, false);
+    }
     const guard = ensureGuard(this);
     const s = api.session();
     if (!s || !s.userId) {
@@ -162,6 +205,7 @@ Page({
             userId: "",
             accountText: "",
             accountInitial: "买",
+            stateFilter: "",
             items: [],
             cursor: "",
             loaded: false,
@@ -188,6 +232,7 @@ Page({
       Object.assign(
         patch,
         {
+          stateFilter: "",
           items: [],
           cursor: "",
           loaded: false,
@@ -278,15 +323,70 @@ Page({
     if (!token) return;
     this.setData({ busy: true, error: "", errorRef: "", authState: "" });
     try {
-      const p = await api.request(
-        "/api/query?" +
-          ui.query({
-            view: "orders",
-            scope: "buyer",
-            state: token.stateFilter,
-            cursor: token.cursor,
-          }),
-      );
+      let p;
+      let rawList = [];
+      if (token.stateFilter === "PENDING_PAYMENT" && !token.more) {
+        const [pendingRes, freightConfirmRes, freightQuoteRes] = await Promise.all([
+          api.request(
+            "/api/query?" +
+              ui.query({
+                view: "orders",
+                scope: "buyer",
+                state: "PENDING_PAYMENT",
+                cursor: "",
+              }),
+          ),
+          Promise.resolve()
+            .then(() =>
+              api.request(
+                "/api/query?" +
+                  ui.query({
+                    view: "orders",
+                    scope: "buyer",
+                    state: "AWAITING_FREIGHT_CONFIRM",
+                  }),
+              ),
+            )
+            .catch(() => ({ items: [] })),
+          Promise.resolve()
+            .then(() =>
+              api.request(
+                "/api/query?" +
+                  ui.query({
+                    view: "orders",
+                    scope: "buyer",
+                    state: "AWAITING_FREIGHT_QUOTE",
+                  }),
+              ),
+            )
+            .catch(() => ({ items: [] })),
+        ]);
+        p = pendingRes;
+        rawList = ordersHub.appendUniqueOrders(
+          (pendingRes && pendingRes.items) || [],
+          (freightConfirmRes && freightConfirmRes.items) || [],
+        );
+        rawList = ordersHub.appendUniqueOrders(
+          rawList,
+          (freightQuoteRes && freightQuoteRes.items) || [],
+        );
+        rawList.sort((a, b) => {
+          const ta = Date.parse(String((a && a.createdAt) || "")) || 0;
+          const tb = Date.parse(String((b && b.createdAt) || "")) || 0;
+          return tb - ta;
+        });
+      } else {
+        p = await api.request(
+          "/api/query?" +
+            ui.query({
+              view: "orders",
+              scope: "buyer",
+              state: token.stateFilter,
+              cursor: token.cursor,
+            }),
+        );
+        rawList = (p && p.items) || [];
+      }
       const live = api.session();
       if (
         !guard.isCurrentList(token) ||
@@ -296,7 +396,6 @@ Page({
         return;
       }
       guard.finishListLoad(token);
-      const rawList = (p && p.items) || [];
       const decorated = rawList.map(decorateOrder);
       const nextItems = token.more
         ? ordersHub.appendUniqueOrders(this.data.items, decorated)

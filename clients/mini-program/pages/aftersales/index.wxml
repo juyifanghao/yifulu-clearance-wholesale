@@ -21,7 +21,7 @@
     </view>
 
     <!-- 定额折价协商金额并排对比卡 -->
-    <view wx:if="{{item.counterAmountText}}" class="card counter-card">
+    <view wx:if="{{item.state === 'COUNTER_OFFERED' && item.counterAmountText}}" class="card counter-card">
       <view class="card-head">
         <text class="card-title">协商赔偿方案对比</text>
         <text class="tag tag-orange">{{item.state === 'COUNTER_OFFERED' ? '待您确认' : item.stateText}}</text>
@@ -76,7 +76,7 @@
         <text class="text-link af-order-link" data-order-id="{{item.orderId}}" bindtap="openOrder">查看关联订单 {{item.orderShortNo}} ›</text>
       </view>
 
-      <view wx:if="{{item.amountText && !item.counterAmountText}}" class="kv">
+      <view wx:if="{{item.amountText && !(item.state === 'COUNTER_OFFERED' && item.counterAmountText)}}" class="kv">
         <text class="k">退款金额</text>
         <view class="v">
           <text class="price af-amount tabular-nums">¥{{item.amountText}}</text>

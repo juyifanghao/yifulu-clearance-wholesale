@@ -435,6 +435,14 @@ button.order-action-btn:not([size="mini"]) {
   margin-bottom: 14rpx;
 }
 
+.sheet-policy-note {
+  margin-bottom: 14rpx;
+}
+
+.pickup-card.disabled {
+  opacity: 0.45;
+}
+
 .sheet-actions {
   margin-top: 18rpx;
 }

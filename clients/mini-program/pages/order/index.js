@@ -1,7 +1,11 @@
 const ui = require("../../utils/ui");
 const { api, run } = ui;
 const { receiptQuantities } = require("../../utils/receipt");
-const { emptyInvoiceForm } = require("../../utils/invoice");
+const {
+  emptyInvoiceForm,
+  supportsOnlineInvoicing,
+  summarizeTaxPolicy,
+} = require("../../utils/invoice");
 const {
   attachShipmentLineItems,
   decoratePayment,
@@ -14,6 +18,26 @@ const orderModel = require("../../utils/orderDetailModel");
 
 function settleCall(fn) {
   return Promise.allSettled([Promise.resolve().then(fn)]).then((list) => list[0]);
+}
+
+function resolveSupportedInvoiceTypes(order, shopTaxPolicy, sellerType) {
+  const policy = (order && order.taxPolicySnapshot) || shopTaxPolicy || null;
+  if (policy && Array.isArray(policy.supportedInvoiceTypes)) {
+    return policy.supportedInvoiceTypes.filter(
+      (t) => t === "NORMAL" || t === "SPECIAL",
+    );
+  }
+  return sellerType === "SELF_OPERATED" ? ["NORMAL", "SPECIAL"] : [];
+}
+
+function buildSupportedInvoiceTypesHint(types) {
+  if (!Array.isArray(types) || !types.length) return "";
+  const hasNormal = types.includes("NORMAL");
+  const hasSpecial = types.includes("SPECIAL");
+  if (hasNormal && hasSpecial) return "当前卖家支持增值税普通发票与专用发票";
+  if (hasNormal) return "当前卖家仅支持开具增值税普通发票";
+  if (hasSpecial) return "当前卖家仅支持开具增值税专用发票";
+  return "";
 }
 
 Page({
@@ -37,6 +61,12 @@ Page({
     shopServicePhone: "",
     shopTaxPolicy: null,
     canRequestOnlineInvoice: false,
+    canRequestInvoice: false,
+    canApplyAfterSales: false,
+    supportedInvoiceTypes: ["NORMAL", "SPECIAL"],
+    supportsNormalInvoice: true,
+    supportsSpecialInvoice: true,
+    supportedInvoiceTypesHint: "",
     taxPolicySummary: "",
     invoiceFormOpen: false,
     canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
@@ -212,6 +242,94 @@ Page({
         canRequestOnlineInvoice, taxPolicySummary,
       });
       detailState.shipments = attachShipmentLineItems(o, detailState.shipments);
+      const effectiveTaxPolicy = (o && o.taxPolicySnapshot) || shopTaxPolicy || null;
+      const effectiveCanRequestOnlineInvoice = Boolean(
+        effectiveTaxPolicy
+          ? supportsOnlineInvoicing(effectiveTaxPolicy, merchantSellerType)
+          : canRequestOnlineInvoice,
+      );
+      const effectiveTaxPolicySummary = effectiveTaxPolicy
+        ? summarizeTaxPolicy(effectiveTaxPolicy, merchantSellerType)
+        : detailState.taxPolicySummary;
+      const supportedInvoiceTypes = resolveSupportedInvoiceTypes(
+        o,
+        shopTaxPolicy,
+        merchantSellerType,
+      );
+      const freightInvoicable = !(
+        effectiveTaxPolicy && effectiveTaxPolicy.freightInvoicable === false
+      );
+      const freightCents = Math.max(0, Number((o && o.freightCents) || 0));
+      const freightPaid = Math.max(
+        0,
+        Number((o && o.refundBudget && o.refundBudget.freightPaid) || 0),
+      );
+      const unrefundedFreightCents = Math.max(0, freightCents - freightPaid);
+      const refundedCents = Math.max(
+        0,
+        Number((detailState.order && detailState.order.refundedCents) || 0),
+      );
+      const totalCents = Math.max(0, Number((o && o.totalCents) || 0));
+      const remainingRefundableCents = Math.max(0, totalCents - refundedCents);
+      const netInvoiceableCents = freightInvoicable
+        ? remainingRefundableCents
+        : Math.max(0, remainingRefundableCents - unrefundedFreightCents);
+      const excludedFreightCents = freightInvoicable ? 0 : unrefundedFreightCents;
+      const isMixedFreightCollect = Boolean(
+        detailState.order && detailState.order.isFreightCollect && freightCents > 0,
+      );
+      detailState.order = Object.assign({}, detailState.order, {
+        netInvoiceableCents,
+        netInvoiceableText: ui.money(netInvoiceableCents),
+        freightInvoicable,
+        excludedFreightCents,
+        excludedFreightText:
+          excludedFreightCents > 0 ? ui.money(excludedFreightCents) : "",
+        isMixedFreightCollect,
+      });
+      if (detailState.invoice) {
+        const heldRefundCents = Math.max(
+          0,
+          Number((detailState.order && detailState.order.heldRefundCents) || 0),
+        );
+        const canResubmitRedFlushed =
+          detailState.invoice.state === "RED_FLUSHED" &&
+          !detailState.invoice.redAmountVerificationRequired &&
+          netInvoiceableCents > 0 &&
+          heldRefundCents === 0;
+        detailState.invoice = Object.assign({}, detailState.invoice, {
+          netPaidText: ui.money(netInvoiceableCents),
+          isRedFlushedResubmit: canResubmitRedFlushed,
+          canResubmit:
+            netInvoiceableCents > 0 &&
+            (detailState.invoice.state === "REJECTED" || canResubmitRedFlushed),
+        });
+      }
+      const canRequestInvoice =
+        effectiveCanRequestOnlineInvoice &&
+        netInvoiceableCents > 0 &&
+        o.state !== "CANCELLED" &&
+        o.state !== "PAYMENT_EXCEPTION";
+      const canApplyAfterSales =
+        o.paymentState === "PAID" &&
+        !(o.state === "CLOSED" && remainingRefundableCents <= 0);
+      detailState.invoiceProfiles = (detailState.invoiceProfiles || []).map((p) =>
+        Object.assign({}, p, {
+          supported:
+            !supportedInvoiceTypes.length ||
+            supportedInvoiceTypes.includes(p.invoiceType),
+        }),
+      );
+      Object.assign(detailState, {
+        canRequestOnlineInvoice: effectiveCanRequestOnlineInvoice,
+        taxPolicySummary: effectiveTaxPolicySummary,
+        canRequestInvoice,
+        canApplyAfterSales,
+        supportedInvoiceTypes,
+        supportsNormalInvoice: supportedInvoiceTypes.includes("NORMAL"),
+        supportsSpecialInvoice: supportedInvoiceTypes.includes("SPECIAL"),
+        supportedInvoiceTypesHint: buildSupportedInvoiceTypesHint(supportedInvoiceTypes),
+      });
       this.setData(detailState);
       this.prefetchOrderThumbs(detailState.order);
       this.scheduleExpiryRefresh();
@@ -240,12 +358,29 @@ Page({
       .catch((err) => this.setTracking(shipmentId, orderModel.buildTrackingError(err)));
   },
   openInvoiceForm() {
-    const profiles = this.data.invoiceProfiles || [];
+    if (
+      !this.data.canRequestInvoice &&
+      !(this.data.invoice && this.data.invoice.canResubmit)
+    ) {
+      return;
+    }
+    const supportedTypes =
+      Array.isArray(this.data.supportedInvoiceTypes) &&
+      this.data.supportedInvoiceTypes.length
+        ? this.data.supportedInvoiceTypes
+        : ["NORMAL", "SPECIAL"];
+    const profiles = (this.data.invoiceProfiles || []).filter(
+      (p) => p && supportedTypes.includes(p.invoiceType),
+    );
+    const defaultType = supportedTypes[0] || "NORMAL";
     this.setData({
       invoiceFormOpen: true,
       canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
       selectedProfileId: profiles.length ? profiles[0].id : "__INLINE__",
-      invoiceForm: emptyInvoiceForm(),
+      invoiceForm: Object.assign(emptyInvoiceForm(), {
+        invoiceType: defaultType,
+        buyerKind: "ENTERPRISE",
+      }),
       error: "",
       errorRef: "",
     });
@@ -257,9 +392,23 @@ Page({
     if (typeof wx.chooseInvoiceTitle !== "function") return;
     wx.chooseInvoiceTitle({
       success: (res) => {
+        const supportedTypes =
+          Array.isArray(this.data.supportedInvoiceTypes) &&
+          this.data.supportedInvoiceTypes.length
+            ? this.data.supportedInvoiceTypes
+            : ["NORMAL", "SPECIAL"];
+        let merged = orderModel.mergeWechatInvoiceTitle(this.data.invoiceForm, res);
+        if (!supportedTypes.includes(merged.invoiceType)) {
+          const fallbackType = supportedTypes[0] || "NORMAL";
+          merged = Object.assign({}, merged, {
+            invoiceType: fallbackType,
+            buyerKind:
+              fallbackType === "SPECIAL" ? "ENTERPRISE" : merged.buyerKind,
+          });
+        }
         this.setData({
           selectedProfileId: "__INLINE__",
-          invoiceForm: orderModel.mergeWechatInvoiceTitle(this.data.invoiceForm, res),
+          invoiceForm: merged,
           error: "",
           errorRef: "",
         });
@@ -268,14 +417,37 @@ Page({
   },
   pickInvoiceProfile(e) {
     const id = e.currentTarget.dataset.id || "__INLINE__";
+    if (id !== "__INLINE__") {
+      const target = (this.data.invoiceProfiles || []).find(
+        (p) => p && p.id === id,
+      );
+      const supportedTypes = Array.isArray(this.data.supportedInvoiceTypes)
+        ? this.data.supportedInvoiceTypes
+        : [];
+      if (
+        target &&
+        (target.supported === false ||
+          (supportedTypes.length &&
+            !supportedTypes.includes(target.invoiceType)))
+      ) {
+        this.toastNone("当前卖家不支持该抬头的发票类型");
+        return;
+      }
+    }
     this.setData({ selectedProfileId: id, error: "", errorRef: "" });
   },
   pickInvoiceType(e) {
+    const nextType = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.value) || "NORMAL";
+    const supportedTypes = Array.isArray(this.data.supportedInvoiceTypes)
+      ? this.data.supportedInvoiceTypes
+      : [];
+    if (supportedTypes.length && !supportedTypes.includes(nextType)) {
+      return;
+    }
     this.setData({
-      invoiceForm: orderModel.applyInvoiceType(
-        this.data.invoiceForm,
-        e.currentTarget.dataset.value,
-      ),
+      invoiceForm: orderModel.applyInvoiceType(this.data.invoiceForm, nextType),
+      error: "",
+      errorRef: "",
     });
   },
   pickBuyerKind(e) {
@@ -330,9 +502,36 @@ Page({
     );
   },
   submitInvoiceRequest() {
+    const supportedTypes = Array.isArray(this.data.supportedInvoiceTypes)
+      ? this.data.supportedInvoiceTypes
+      : [];
+    const selectedId = this.data.selectedProfileId || "__INLINE__";
+    if (supportedTypes.length) {
+      if (selectedId !== "__INLINE__") {
+        const picked = (this.data.invoiceProfiles || []).find(
+          (p) => p && p.id === selectedId,
+        );
+        if (picked && !supportedTypes.includes(picked.invoiceType)) {
+          this.setData({
+            error: "当前卖家不支持所选抬头的发票类型",
+            errorRef: "",
+          });
+          return Promise.resolve();
+        }
+      } else if (
+        this.data.invoiceForm &&
+        !supportedTypes.includes(this.data.invoiceForm.invoiceType)
+      ) {
+        this.setData({
+          error: "当前卖家不支持所选发票类型",
+          errorRef: "",
+        });
+        return Promise.resolve();
+      }
+    }
     const built = orderModel.buildInvoiceRequestPayload(
       this.data.id,
-      this.data.selectedProfileId,
+      selectedId,
       this.data.invoiceForm,
     );
     if (!built.ok) {
@@ -342,7 +541,11 @@ Page({
     return this.runAndReload(async () => {
       await api.command("invoice.request", built.payload, "inv.req." + this.data.id);
       this.setData({ invoiceFormOpen: false });
-      this.toastNone("开票申请已提交，待财务开具");
+      this.toastNone(
+        this.data.merchantSellerType === "SELF_OPERATED"
+          ? "开票申请已提交，待财务开具"
+          : "开票申请已提交，待商家开具",
+      );
     });
   },
   openEvidence(evidenceId) {
@@ -458,9 +661,18 @@ Page({
         "BANK",
         "当前订单已使用其他付款方式，无法上传转账凭证",
       );
-      const e = prepared
-        ? await api.upload("PAYMENT", prepared)
-        : await api.upload("PAYMENT");
+      let e;
+      try {
+        e = prepared
+          ? await api.upload("PAYMENT", prepared)
+          : await api.upload("PAYMENT");
+      } catch (err) {
+        if (orderModel.isWechatPayCancelError(err)) {
+          cancelled = true;
+          return;
+        }
+        throw err;
+      }
       await api.command("payment.voucher", {
         paymentId: p.id,
         evidenceIds: [e.id],
@@ -584,17 +796,13 @@ Page({
   historyImage(e) {
     return run(this, async () => {
       const imageId = e.currentTarget.dataset.id;
-      const session = api.session();
-      if (!session || !session.token) throw api.loginRequired();
-      const result = await new Promise((resolve, reject) =>
-        wx.downloadFile({
-          url: api.url("/api/order-media/" + this.data.id + "/" + imageId),
-          header: { Authorization: "Bearer " + session.token },
-          success: resolve,
-          fail: reject,
-        }),
+      const result = await api.downloadAuthenticatedFile(
+        "/api/order-media/" +
+          encodeURIComponent(this.data.id) +
+          "/" +
+          encodeURIComponent(imageId),
+        { failureMessage: "图片加载失败，请重试" },
       );
-      if (result.statusCode !== 200) throw new Error("图片加载失败，请重试");
       if (typeof wx.previewImage === "function") {
         wx.previewImage({ urls: [result.tempFilePath], current: result.tempFilePath });
       }

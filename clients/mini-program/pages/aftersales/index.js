@@ -357,7 +357,15 @@ Page({
       return Promise.resolve();
     }
     return run(this, async () => {
-      const x = await api.upload("AFTERSALES");
+      let x;
+      try {
+        x = await api.upload("AFTERSALES");
+      } catch (err) {
+        if (/cancel/i.test(String((err && (err.errMsg || err.message)) || ""))) {
+          return;
+        }
+        throw err;
+      }
       this.setData({
         evidenceIds: this.data.evidenceIds.concat(x.id),
         evidenceItems: (this.data.evidenceItems || []).concat({
@@ -391,33 +399,39 @@ Page({
       typeof wx === "undefined" ||
       typeof wx.downloadFile !== "function"
     ) {
-      return;
+      return Promise.resolve();
     }
     const s = api.session && api.session();
-    if (!s || !s.token) return;
+    if (!s || !s.token) return Promise.resolve();
     const seq = (this._evSeq || 0) + 1;
     this._evSeq = seq;
     const targets = evidenceList.slice(0, 8);
-    Promise.allSettled(
-      targets.map(
-        (evId) =>
-          new Promise((resolve) => {
-            wx.downloadFile({
-              url: api.url("/api/evidence/" + encodeURIComponent(evId)),
-              header: { Authorization: "Bearer " + s.token },
-              success: (res) => {
-                if (res && res.statusCode === 200 && res.tempFilePath) {
-                  resolve({ evId, path: res.tempFilePath });
-                } else {
-                  resolve({ evId, path: "" });
-                }
-              },
-              fail: () => resolve({ evId, path: "" }),
-            });
+    /** @type {any} */
+    let authExpiredError = null;
+    return Promise.allSettled(
+      targets.map((evId) =>
+        api
+          .downloadAuthenticatedFile("/api/evidence/" + encodeURIComponent(evId), {
+            failureMessage: "图片加载失败，请重试",
+          })
+          .then((res) => ({ evId, path: (res && res.tempFilePath) || "" }))
+          .catch((err) => {
+            if (err && err.loginRequired && !authExpiredError) {
+              authExpiredError = err;
+            }
+            return { evId, path: "" };
           }),
       ),
     ).then((results) => {
       if (this._evSeq !== seq) return;
+      if (authExpiredError) {
+        this.setData({
+          authState: "LOGIN_REQUIRED",
+          error: authExpiredError.message || "登录已失效，请重新登录",
+          errorRef: authExpiredError.ref || "",
+        });
+        return;
+      }
       /** @type {Record<string, string>} */
       const nextMap = Object.assign({}, this.data.remoteEvidenceThumbs);
       let changed = false;
@@ -451,19 +465,10 @@ Page({
       return Promise.resolve();
     }
     return run(this, async () => {
-      const s = api.session();
-      if (!s) return;
-      const downloaded = await new Promise((resolve, reject) =>
-        wx.downloadFile({
-          url: api.url("/api/evidence/" + encodeURIComponent(evidenceId)),
-          header: { Authorization: "Bearer " + s.token },
-          success: resolve,
-          fail: reject,
-        }),
+      const downloaded = await api.downloadAuthenticatedFile(
+        "/api/evidence/" + encodeURIComponent(evidenceId),
+        { failureMessage: "图片加载失败，请重试" },
       );
-      if (downloaded.statusCode !== 200) {
-        throw new Error("图片加载失败，请重试");
-      }
       const nextMap = Object.assign({}, this.data.remoteEvidenceThumbs, {
         [evidenceId]: downloaded.tempFilePath,
       });
@@ -521,7 +526,22 @@ Page({
     });
   },
   acceptCounter() {
+    const amountText = (this.data.item && this.data.item.counterAmountText) || "";
     return this.runAndReload(async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "确认接受协商赔偿金额？",
+            content: amountText
+              ? "确认接受商家协商赔偿 ¥" +
+                amountText +
+                "？确认后不可撤销，系统将按该金额原路退款。"
+              : "确认接受商家协商赔偿方案？确认后不可撤销，系统将按协商金额原路退款。",
+            success: resolve,
+          }),
+        );
+        if (!confirm || !confirm.confirm) return;
+      }
       await api.command("aftersales.confirmCounter", {
         caseId: this.data.id,
         accept: true,
@@ -530,7 +550,22 @@ Page({
     });
   },
   rejectCounter() {
+    const amountText = (this.data.item && this.data.item.counterAmountText) || "";
     return this.runAndReload(async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "确认拒绝商家协商金额？",
+            content: amountText
+              ? "确认拒绝商家协商赔偿 ¥" +
+                amountText +
+                "？拒绝后不可撤销，工单将进入驳回状态，您可继续申请平台客服介入。"
+              : "确认拒绝商家协商赔偿方案？拒绝后不可撤销，工单将进入驳回状态，您可继续申请平台客服介入。",
+            success: resolve,
+          }),
+        );
+        if (!confirm || !confirm.confirm) return;
+      }
       await api.command("aftersales.confirmCounter", {
         caseId: this.data.id,
         accept: false,

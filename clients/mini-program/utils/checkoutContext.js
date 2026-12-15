@@ -37,6 +37,7 @@ function createInitialCheckoutData(canChooseAddress) {
     sellerType: "",
     fulfillmentModes: [],
     disclosureView: null,
+    clearanceDisclosures: [],
     listingUnavailable: false,
     blockedReason: "",
     contextLoading: false,
@@ -294,8 +295,14 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
       unitPriceText: "",
       explain: "",
       negotiated: !!s.quotationId,
+      disclosure: d.disclosure || null,
     });
   }
+  const clearanceDisclosures = extractClearanceDisclosures(
+    previewItems,
+    null,
+    uiHelper,
+  );
   let allowShip = true;
   let allowPickup = true;
   let hasDeliveryConstraint = false;
@@ -323,6 +330,7 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     contextLoadFailed,
     detailLoadError,
     previewItems,
+    clearanceDisclosures,
     hasNegotiated,
     fulfillmentModes,
     deliveryMethods,
@@ -335,6 +343,86 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
         ? valid[0].pickupPoints
         : [],
   };
+}
+
+function parseDisclosureObject(raw) {
+  if (!raw) return null;
+  if (raw.disclosure && typeof raw.disclosure === "object" && !Array.isArray(raw.disclosure)) {
+    return raw.disclosure;
+  }
+  if (typeof raw.disclosureSnapshot === "string" && raw.disclosureSnapshot.trim()) {
+    try {
+      const parsed = JSON.parse(raw.disclosureSnapshot);
+      if (
+        parsed &&
+        parsed.disclosure &&
+        typeof parsed.disclosure === "object" &&
+        !Array.isArray(parsed.disclosure)
+      ) {
+        return parsed.disclosure;
+      }
+    } catch (ignored) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function normalizeClearanceDisclosureEntry(disc, title, uiHelper) {
+  if (!disc || typeof disc !== "object" || Array.isArray(disc)) return null;
+  const conditionText =
+    disc.condition && uiHelper && typeof uiHelper.label === "function"
+      ? uiHelper.label("condition", disc.condition)
+      : "";
+  const defects = String(disc.defects || "").trim();
+  const handoverTerms = String(disc.handoverTerms || "").trim();
+  const afterSalesTerms = String(disc.afterSalesTerms || "").trim();
+  if (!conditionText && !defects && !handoverTerms && !afterSalesTerms) {
+    return null;
+  }
+  return {
+    title: String(title || "").trim(),
+    conditionText,
+    defects,
+    handoverTerms,
+    afterSalesTerms,
+  };
+}
+
+function extractClearanceDisclosures(items, quote, uiHelper) {
+  /** @type {Array<{title: string, conditionText: string, defects: string, handoverTerms: string, afterSalesTerms: string}>} */
+  const out = [];
+  const seen = new Set();
+  const pushEntry = (disc, title) => {
+    const entry = normalizeClearanceDisclosureEntry(disc, title, uiHelper);
+    if (!entry) return;
+    const key = [
+      entry.title,
+      entry.conditionText,
+      entry.defects,
+      entry.handoverTerms,
+      entry.afterSalesTerms,
+    ].join("|");
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(entry);
+  };
+  if (quote && Array.isArray(quote.lines)) {
+    for (const line of quote.lines) {
+      if (!line) continue;
+      pushEntry(parseDisclosureObject(line), line.title || "");
+    }
+  }
+  if (Array.isArray(items)) {
+    for (const it of items) {
+      if (!it) continue;
+      pushEntry(parseDisclosureObject(it), it.title || "");
+    }
+  }
+  if (!out.length && quote && quote.disclosure) {
+    pushEntry(quote.disclosure, "");
+  }
+  return out;
 }
 
 function mergeShopDetails(base, shop) {
@@ -550,6 +638,9 @@ function projectServerPreviewPatch({
   const isFreightCollect =
     q.freightSettlement === "COLLECT_ON_DELIVERY" ||
     q.freightMode === "FREIGHT_COLLECT";
+  const isMixedFreightCollect = Boolean(
+    isFreightCollect && Number(q.freightCents || 0) > 0,
+  );
   const isNegotiatedFreight =
     Boolean(q.freightPendingConfirmation) ||
     q.freightMode === "NEGOTIATED_FREIGHT";
@@ -579,6 +670,7 @@ function projectServerPreviewPatch({
         ? "门店自提"
         : uiHelper.label("delivery", qDelivery.method || data.method),
     isFreightCollect,
+    isMixedFreightCollect,
     isNegotiatedFreight,
     requiresDisclosureAck: Boolean(q.requiresDisclosureAck),
     estimatedFreightRangeText,
@@ -628,7 +720,19 @@ function projectServerPreviewPatch({
         unitPriceText: ql.unitPriceText || "",
         explain: ql.explain || "",
         negotiated: Boolean(ql.quotationId),
+        disclosure: parseDisclosureObject(ql),
       }));
+  const extractedDisclosures = extractClearanceDisclosures(
+    syncedPreviewItems,
+    q,
+    uiHelper,
+  );
+  const clearanceDisclosures = extractedDisclosures.length
+    ? extractedDisclosures
+    : Array.isArray(data.clearanceDisclosures)
+      ? data.clearanceDisclosures
+      : [];
+  decoratedQuote.clearanceDisclosures = clearanceDisclosures;
   const prevDigest =
     data.quote && typeof data.quote.disclosureSummaryDigest === "string"
       ? data.quote.disclosureSummaryDigest
@@ -640,6 +744,7 @@ function projectServerPreviewPatch({
   const patch = {
     quote: decoratedQuote,
     previewItems: syncedPreviewItems,
+    clearanceDisclosures,
     lastShownQuote: {
       id: q.id || "",
       goodsCents: Number(q.goodsCents || 0),
@@ -675,6 +780,7 @@ module.exports = {
   buildWechatAddressDraft,
   buildFallbackToListingPatch,
   resolveCatalogSettlementContext,
+  extractClearanceDisclosures,
   mergeShopDetails,
   buildCheckoutPreviewPayload,
   buildPlaceOrderPayload,

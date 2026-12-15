@@ -269,6 +269,7 @@
         <view class="summary-row">
           <text class="muted">运费</text>
           <text wx:if="{{order.awaitingFreightQuote}}" class="freight-accent">待商家核定</text>
+          <text wx:elif="{{order.isMixedFreightCollect}}" class="tabular-nums">线上运费 ¥{{order.freightText}} + 部分商品专线到付（线下结算）</text>
           <text wx:elif="{{order.isFreightCollect}}" class="tabular-nums">¥0.00（专线运费到付，非包邮）</text>
           <text wx:else="" class="tabular-nums">{{order.isPickup && order.freightCents === 0 ? '免运费（门店自提）' : '¥' + order.freightText}}</text>
         </view>
@@ -390,8 +391,14 @@
         <view wx:if="{{!canRequestOnlineInvoice && merchantSellerType && merchantSellerType !== 'SELF_OPERATED'}}" class="muted">
           入驻商家订单请联系卖家开票
         </view>
+        <view wx:elif="{{!canRequestInvoice}}" class="muted">
+          {{order.netInvoiceableCents <= 0 ? (order.refundedCents > 0 ? '订单已全额退款，无可开票金额' : '当前无可开票金额') : '当前订单状态暂不支持在线开票'}}
+        </view>
         <view wx:else="" class="row-between">
-          <text class="muted">在线申请电子发票</text>
+          <view>
+            <text class="muted">在线申请电子发票</text>
+            <view wx:if="{{order.excludedFreightText}}" class="muted tabular-nums">已按税票政策扣除运费 ¥{{order.excludedFreightText}}，可开 ¥{{order.netInvoiceableText}}</view>
+          </view>
           <view class="btn btn-sm btn-ghost" bindtap="openInvoiceForm">申请开票 ›</view>
         </view>
       </block>
@@ -439,9 +446,9 @@
     </view>
 
     <!-- 底部操作区 -->
-    <view wx:if="{{order.state === 'PENDING_PAYMENT' || order.state === 'AWAITING_FREIGHT_QUOTE' || order.paymentState === 'PAID' || shopServicePhone}}" class="order-bottom-actions">
+    <view wx:if="{{order.state === 'PENDING_PAYMENT' || order.state === 'AWAITING_FREIGHT_QUOTE' || canApplyAfterSales || (shopServicePhone && !order.paymentState)}}" class="order-bottom-actions">
       <button wx:if="{{order.state === 'PENDING_PAYMENT' || order.state === 'AWAITING_FREIGHT_QUOTE'}}" class="subtle order-action-btn" bindtap="cancel" disabled="{{busy}}">取消订单</button>
-      <button wx:if="{{order.paymentState === 'PAID'}}" class="secondary order-action-btn" bindtap="aftersales">申请售后/退款</button>
+      <button wx:if="{{canApplyAfterSales}}" class="secondary order-action-btn" bindtap="aftersales">申请售后/退款</button>
       <button wx:if="{{shopServicePhone && !order.paymentState}}" class="subtle order-action-btn" data-phone="{{shopServicePhone}}" bindtap="callPhone">联系商家</button>
     </view>
 
@@ -455,17 +462,21 @@
           <view wx:if="{{selectedProfileId === '__INLINE__' && canChooseInvoiceTitle}}" class="wx-import-btn" bindtap="importWechatInvoice">微信导入抬头</view>
         </view>
         <view class="muted sheet-sub tabular-nums">
-          可开票金额：¥{{order.netInvoiceableText}}{{order.refundedText ? '（原实付 ¥' + order.totalText + '，已退 ¥' + order.refundedText + '）' : ''}}
+          可开票金额：¥{{order.netInvoiceableText}}{{order.refundedText ? '（原实付 ¥' + order.totalText + '，已退 ¥' + order.refundedText + '）' : ''}}{{order.excludedFreightText ? '（运费 ¥' + order.excludedFreightText + ' 不计入开票）' : ''}}
         </view>
+        <view wx:if="{{supportedInvoiceTypesHint}}" class="note sheet-policy-note">{{supportedInvoiceTypesHint}}</view>
 
         <view wx:if="{{error}}" class="error">{{error}}</view>
 
         <view wx:if="{{invoiceProfiles.length}}" class="pickup-list">
           <view class="label" style="margin-top:0">选择常用抬头</view>
-          <view wx:for="{{invoiceProfiles}}" wx:key="id" class="pickup-card {{selectedProfileId === item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="pickInvoiceProfile">
+          <view wx:for="{{invoiceProfiles}}" wx:key="id" class="pickup-card {{selectedProfileId === item.id ? 'active' : ''}} {{item.supported === false ? 'disabled' : ''}}" data-id="{{item.id}}" bindtap="pickInvoiceProfile">
             <view class="row-between">
               <text class="addr-strong">{{item.title}}</text>
-              <text class="tag {{item.invoiceType === 'SPECIAL' ? 'tag-blue' : 'tag-orange'}}">{{item.invoiceTypeText}}</text>
+              <view class="row-inline">
+                <text class="tag {{item.invoiceType === 'SPECIAL' ? 'tag-blue' : 'tag-orange'}}">{{item.invoiceTypeText}}</text>
+                <text wx:if="{{item.supported === false}}" class="tag tag-gray">卖家不支持</text>
+              </view>
             </view>
             <view class="pickup-meta">{{item.buyerKindText}}{{item.taxId ? ' · 税号 ' + item.taxId : ''}}</view>
           </view>
@@ -477,11 +488,11 @@
         <block wx:if="{{selectedProfileId === '__INLINE__'}}">
           <view class="label">发票类型</view>
           <view class="seg-row">
-            <view class="seg-btn {{invoiceForm.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickInvoiceType">
-              普通发票
+            <view class="seg-btn {{invoiceForm.invoiceType === 'NORMAL' ? 'active' : ''}} {{!supportsNormalInvoice ? 'disabled' : ''}}" data-value="NORMAL" bindtap="pickInvoiceType">
+              普通发票{{!supportsNormalInvoice ? '（不支持）' : ''}}
             </view>
-            <view class="seg-btn {{invoiceForm.invoiceType === 'SPECIAL' ? 'active' : ''}}" data-value="SPECIAL" bindtap="pickInvoiceType">
-              专用发票
+            <view class="seg-btn {{invoiceForm.invoiceType === 'SPECIAL' ? 'active' : ''}} {{!supportsSpecialInvoice ? 'disabled' : ''}}" data-value="SPECIAL" bindtap="pickInvoiceType">
+              专用发票{{!supportsSpecialInvoice ? '（不支持）' : ''}}
             </view>
           </view>
 
