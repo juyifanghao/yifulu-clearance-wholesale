@@ -11,13 +11,16 @@ import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.RetryOnDeadlock;
 import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -66,6 +69,7 @@ public class InventoryCases {
                     require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     CommandValidation validation = runtime.validation();
                     validation.requireSellerTypeAllowed(merchant.sellerType());
+                    validation.requireSceneEnabled(resolveScene(tx, item).name());
                 },
                 tx -> {
                     Checks.text(command.reason(), "ADJUSTMENT_REASON", 500);
@@ -74,10 +78,18 @@ public class InventoryCases {
                     require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     CommandValidation validation = runtime.validation();
                     validation.requireSellerTypeAllowed(merchant.sellerType());
+                    var lotOpt = tx.find(ClearanceLot.class, item.id());
+                    MarketScene scene = (lotOpt.isPresent() || !item.replenishable())
+                            ? MarketScene.CLEARANCE
+                            : MarketScene.WHOLESALE;
+                    validation.requireSceneEnabled(scene.name());
                     require(item.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
-                    if (command.delta() < 0 && !item.replenishable()) {
-                        var lotOpt = tx.find(ClearanceLot.class, item.id());
-                        if (lotOpt.isPresent() && lotOpt.get().isTakeAll()) {
+                    if (lotOpt.isPresent()) {
+                        ClearanceLot lot = lotOpt.get();
+                        if (lot.isExpired(runtime.now())) {
+                            throw new BusinessException(CatalogErrorCode.LISTING_EXPIRED);
+                        }
+                        if (command.delta() < 0 && !item.replenishable() && lot.isTakeAll()) {
                             throw new BusinessException(InventoryErrorCode.TAKE_ALL_CANNOT_REDUCE_STOCK);
                         }
                     }
@@ -86,5 +98,12 @@ public class InventoryCases {
                     eventJournal.emit(tx, actor, OutboxEventType.STOCK_ADJUSTED, adjustedItem);
                     return adjustedItem;
                 });
+    }
+
+    private static MarketScene resolveScene(ReadRepository tx, InventoryItem item) {
+        if (!item.replenishable() || tx.find(ClearanceLot.class, item.id()).isPresent()) {
+            return MarketScene.CLEARANCE;
+        }
+        return MarketScene.WHOLESALE;
     }
 }

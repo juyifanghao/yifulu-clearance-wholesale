@@ -313,7 +313,7 @@ public interface DashboardQueryMapper {
             @Param("merchantId") String merchantId,
             @Param("activeAt") LocalDateTime activeAt);
 
-    /** 目录看板商家维度：按 #330/#483 统一口径统计在售低库存项数量（仅 PUBLISHED、排除 TAKE_ALL 与已过期清仓，批发按 max(5, min_order_qty)）。 */
+    /** 目录看板商家维度：按 #330/#483/#686 统一口径分场景统计在售低库存项数量（仅 PUBLISHED、排除 TAKE_ALL 与已过期清仓，批发按 max(5, min_order_qty)）。 */
     @Select("""
             SELECT (
                 SELECT COUNT(*)
@@ -323,7 +323,8 @@ public interface DashboardQueryMapper {
                 WHERE wo.merchant_id = #{merchantId}
                   AND wo.state = 'PUBLISHED'
                   AND ((inv.on_hand - inv.reserved) <= 5 OR (inv.on_hand - inv.reserved) <= wo.min_order_qty)
-            ) + (
+            ) AS wholesale_low_stock,
+            (
                 SELECT COUNT(*)
                 FROM clearance_lot cl FORCE INDEX (ix_clearance_lot_merchant_state)
                 INNER JOIN inventory_item inv
@@ -333,9 +334,9 @@ public interface DashboardQueryMapper {
                   AND cl.sale_mode <> 'TAKE_ALL'
                   AND cl.expires_at > #{activeAt}
                   AND (inv.on_hand - inv.reserved) <= 5
-            )
+            ) AS clearance_low_stock
             """)
-    long countMerchantLowStockItems(
+    MerchantLowStockRow countMerchantLowStockItems(
             @Param("merchantId") String merchantId,
             @Param("activeAt") LocalDateTime activeAt);
 

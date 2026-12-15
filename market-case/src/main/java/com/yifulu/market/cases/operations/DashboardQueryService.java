@@ -26,6 +26,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
@@ -161,7 +162,11 @@ public class DashboardQueryService {
         result.put("generatedAt", now);
         var definitions = new LinkedHashMap<String, String>();
         result.put("metricDefinitions", definitions);
-        return new DashboardContext(tx, platform, merchant, windowStart, now, permissions, result, definitions);
+        boolean wholesaleEnabled = runtime.settings().isSceneEnabled(MarketScene.WHOLESALE);
+        boolean clearanceEnabled = runtime.settings().isSceneEnabled(MarketScene.CLEARANCE);
+        return new DashboardContext(
+                tx, platform, merchant, windowStart, now, permissions, result, definitions,
+                wholesaleEnabled, clearanceEnabled);
     }
 
     private static Instant resolveWindowStart(String selectedWindow, Instant now) {
@@ -401,19 +406,26 @@ public class DashboardQueryService {
         var result = context.result();
         result.put(
                 "publishedListings",
-                Math.addExact(summary.publishedClearance(), summary.publishedWholesale()));
+                Math.addExact(
+                        context.clearanceEnabled() ? summary.publishedClearance() : 0L,
+                        context.wholesaleEnabled() ? summary.publishedWholesale() : 0L));
         result.put(
                 "pendingListings",
-                Math.addExact(summary.pendingClearance(), summary.pendingWholesale()));
+                Math.addExact(
+                        context.clearanceEnabled() ? summary.pendingClearance() : 0L,
+                        context.wholesaleEnabled() ? summary.pendingWholesale() : 0L));
     }
 
     private static void populateMerchantInventoryMetrics(
             DashboardContext context,
             ReadRepository.CatalogDashboardSummary summary) {
-        if (summary.lowStockItems() == null) {
+        if (summary.lowStockWholesale() == null || summary.lowStockClearance() == null) {
             throw new IllegalStateException("CatalogDashboardSummary.lowStockItems projection is unavailable");
         }
-        context.result().put("lowStockItems", summary.lowStockItems());
+        long lowStockItems = Math.addExact(
+                context.wholesaleEnabled() ? summary.lowStockWholesale() : 0L,
+                context.clearanceEnabled() ? summary.lowStockClearance() : 0L);
+        context.result().put("lowStockItems", lowStockItems);
     }
 
     private static void populateMerchantQuoteAndAppointmentMetrics(DashboardContext context) {
@@ -457,7 +469,9 @@ public class DashboardQueryService {
             Instant now,
             Set<String> permissions,
             Map<String, Object> result,
-            Map<String, String> definitions) {
+            Map<String, String> definitions,
+            boolean wholesaleEnabled,
+            boolean clearanceEnabled) {
         boolean hasPermission(String permission) {
             return permissions.contains(permission);
         }
