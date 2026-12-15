@@ -150,8 +150,8 @@ public final class TradeMysqlTestSupport {
                 .locations("classpath:db/migration-v2")
                 .load()
                 .migrate();
-        assertEquals(6, result.migrationsExecuted, "应完整执行 V1-V6 迁移脚本");
-        assertEquals("6", result.targetSchemaVersion);
+        assertEquals(7, result.migrationsExecuted, "应完整执行 V1-V7 迁移脚本");
+        assertEquals("7", result.targetSchemaVersion);
     }
 
     /** 灌入外键依赖主数据（用户、商家、清仓批次），全程使用 JDBC 4.2 setObject 写 UTC 时间。 */
