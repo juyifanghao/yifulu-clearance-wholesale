@@ -136,15 +136,45 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
       unit: "台",
     });
     expect(clearanceRes.rows[0].disclosure.images).toEqual(["ev_lot_cover"]);
+    expect(clearanceRes.rows[0].disclosure.condition).toBe("USED_EQUIPMENT");
     expect(clearanceRes.rows[1].saleMode).toBe("TAKE_ALL");
+    expect(clearanceRes.rows[1].disclosure.condition).toBe("DISPLAY_SAMPLE");
 
-    // 坏行错误定位
+    // #676 缺省成色应默认合法枚举 USED_EQUIPMENT，非法成色 USED_GOOD/NEAR_NEW 必须报错且不推入有效行
+    const defaultCondCsv = [
+      "title,category,saleMode,assetRef,assetName,assetQty,assetUnit,priceYuan,negotiable,condition,publicLocation,defects,handoverTerms,afterSalesTerms,deliveryMethods,deliveryFeeYuan,expiresAt,images",
+      "缺省成色冷柜,GENERAL,PIECE,ASSET-DEF-01,冷柜,2,台,1800.00,false,,苏州仓库,轻微划痕,现场自提,现状交付,PICKUP,0,2027-06-30T16:00:00Z,ev_1",
+    ].join("\n");
+    const defaultCondRes = parseClearanceImportText(defaultCondCsv);
+    expect(defaultCondRes.parseErrors).toHaveLength(0);
+    expect(defaultCondRes.rows).toHaveLength(1);
+    expect(defaultCondRes.rows[0].disclosure.condition).toBe("USED_EQUIPMENT");
+
+    const invalidCondCsv = [
+      "title,category,saleMode,assetRef,assetName,assetQty,assetUnit,priceYuan,negotiable,condition,publicLocation,defects,handoverTerms,afterSalesTerms,deliveryMethods,deliveryFeeYuan,expiresAt,images",
+      "旧枚举冷柜,GENERAL,PIECE,ASSET-BAD-01,冷柜,2,台,1800.00,false,USED_GOOD,苏州仓库,轻微划痕,现场自提,现状交付,PICKUP,0,2027-06-30T16:00:00Z,ev_1",
+    ].join("\n");
+    const invalidCondRes = parseClearanceImportText(invalidCondCsv);
+    expect(invalidCondRes.parseErrors.length).toBeGreaterThanOrEqual(1);
+    expect(invalidCondRes.rows).toHaveLength(0);
+
+    // #677 坏行错误定位且绝不静默伪造 ¥1.00 / 默认起批量 / 默认库存
     const badCsv = [
       'skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,deliveryMethods,deliveryFeeYuan,stock,images,description',
       ',缺少SKU的标题,GENERAL,件,1,1,bad_tier,SHIP,0,10,ev_1,说明',
+      'SKU-CORRUPT-1YUAN,错格阶梯价误变1元测试纸箱,GENERAL,箱,abc,xyz,1:abc;10:def,SHIP,0,-5,ev_1,测试错格阶梯价',
     ].join("\n");
     const badRes = parseWholesaleImportText(badCsv);
-    expect(badRes.parseErrors.length).toBeGreaterThanOrEqual(2);
+    expect(badRes.parseErrors.length).toBeGreaterThanOrEqual(4);
+    expect(badRes.rows).toHaveLength(0);
+
+    const badClearanceCsv = [
+      "title,category,saleMode,assetRef,assetName,assetQty,assetUnit,priceYuan,negotiable,condition,publicLocation,defects,handoverTerms,afterSalesTerms,deliveryMethods,deliveryFeeYuan,expiresAt,images",
+      "错格清仓行,GENERAL,PIECE,ASSET-CORRUPT-01,错格设备,abc,台,xyz,true,USED_EQUIPMENT,苏州仓库,划痕,自提,无质保,PICKUP,-10,2027-06-30T16:00:00Z,ev_1",
+    ].join("\n");
+    const badClearanceRes = parseClearanceImportText(badClearanceCsv);
+    expect(badClearanceRes.parseErrors.length).toBeGreaterThanOrEqual(2);
+    expect(badClearanceRes.rows).toHaveLength(0);
 
     // 超过 50 行上限提示
     const over50Lines = [

@@ -11,11 +11,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.cart.CartBatchChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartItemMutationRequestDTO;
 import com.yifulu.market.api.dto.catalog.AssetLineRequestDTO;
 import com.yifulu.market.api.dto.catalog.BulkListingImportRequestDTO;
 import com.yifulu.market.api.dto.catalog.ClearanceImportRowDTO;
 import com.yifulu.market.api.dto.catalog.DisclosureRequestDTO;
 import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
 import com.yifulu.market.api.dto.catalog.TierRequestDTO;
 import com.yifulu.market.api.dto.catalog.WholesaleImportRowDTO;
 import com.yifulu.market.api.dto.common.DeliveryMethod;
@@ -147,6 +150,217 @@ class GrowthFrequentBuyBulkImportAndNotifyTest {
             var afterSuspend = f.frequentPurchases.query(BUYER, "WHOLESALE", 20);
             assertEquals(offerA.id(), afterSuspend.items().get(0).listingId());
             assertFalse(afterSuspend.items().get(0).purchasable());
+        }
+    }
+
+    @Test
+    void issue678_frequentItemsExposesEffectiveMinQtyAndMixedWaivableForLowStockMixedOffer() {
+        try (var f = new MarketTestWorld()) {
+            var api = MockMvcApiDriver.of(f);
+            String buyerToken = issueToken(f, BUYER);
+
+            var waivePolicy = f.listings.mixed(
+                    SELLER,
+                    f.key(),
+                    new MixedCreateRequestDTO(f.merchant.id(), "QUANTITY", 5, true, "卷"));
+            // 免单款起批商品：起批量 10 卷、步长 1 卷、初始库存 15 卷 -> 购 10 卷后剩余 5 卷 (< minOrderQty)
+            WholesaleOffer mixedOffer = f.offer(10, 1, 15, waivePolicy.id(), "卷");
+            WholesaleOffer plainOffer = f.offer(10, 2, 30, "", "箱");
+            ClearanceLot lot = f.lot("PIECE", 5);
+
+            placePaidOrder(f, mixedOffer.id(), 10);
+            f.time.add(60);
+            placePaidOrder(f, plainOffer.id(), 10);
+            f.time.add(60);
+            placePaidOrder(f, lot.id(), 1);
+
+            var res = api.get("/api/frequent-items", Map.of("limit", "20"), buyerToken);
+            assertEquals(200, res.status(), res::bodyText);
+            var data = asMap(asMap(f.json.parse(res.bodyText())).get("data"));
+            var items = asList(data.get("items"));
+            assertEquals(3, items.size());
+
+            Map<String, Object> mixedItem = items.stream()
+                    .map(GrowthFrequentBuyBulkImportAndNotifyTest::asMap)
+                    .filter(m -> mixedOffer.id().equals(m.get("listingId")))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(true, mixedItem.get("purchasable"));
+            assertEquals(5, ((Number) mixedItem.get("available")).intValue());
+            assertEquals(10, ((Number) mixedItem.get("minOrderQty")).intValue());
+            assertEquals(1, ((Number) mixedItem.get("purchaseStep")).intValue());
+            assertEquals(1, ((Number) mixedItem.get("effectiveMinQty")).intValue());
+            assertEquals(true, mixedItem.get("mixedWaivable"));
+
+            Map<String, Object> plainItem = items.stream()
+                    .map(GrowthFrequentBuyBulkImportAndNotifyTest::asMap)
+                    .filter(m -> plainOffer.id().equals(m.get("listingId")))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(10, ((Number) plainItem.get("effectiveMinQty")).intValue());
+            assertEquals(false, plainItem.get("mixedWaivable"));
+
+            Map<String, Object> clearanceItem = items.stream()
+                    .map(GrowthFrequentBuyBulkImportAndNotifyTest::asMap)
+                    .filter(m -> lot.id().equals(m.get("listingId")))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(1, ((Number) clearanceItem.get("effectiveMinQty")).intValue());
+            assertEquals(false, clearanceItem.get("mixedWaivable"));
+
+            // 使用 effectiveMinQty (1) 批量加车成功，不会触发 409 OUT_OF_STOCK
+            var cartRes = api.command(
+                    "cart.batchChange",
+                    buyerToken,
+                    f.key(),
+                    new CartBatchChangeRequestDTO(
+                            List.of(
+                                    new CartItemMutationRequestDTO(mixedOffer.id(), null, 1, true),
+                                    new CartItemMutationRequestDTO(plainOffer.id(), null, 10, true)),
+                            null));
+            assertEquals(200, cartRes.status(), cartRes::bodyText);
+        }
+    }
+
+    @Test
+    void issue683_bulkImportDryRunProducesCleanChineseMessagesWithoutRawCodesOrJargon() {
+        try (var f = new MarketTestWorld()) {
+            var api = MockMvcApiDriver.of(f);
+            String sellerToken = issueToken(f, SELLER);
+            String sellerImage = f.proof(SELLER, "PRODUCT").id();
+            String qualificationImage = f.proof(SELLER, "QUALIFICATION").id();
+            String otherImage = f.proof(OTHER, "PRODUCT").id();
+            WholesaleOffer existing = f.offer(1, 1, 20);
+
+            var wholesaleDryReq = new BulkListingImportRequestDTO(
+                    f.merchant.id(),
+                    "WHOLESALE",
+                    true,
+                    List.of(
+                            new WholesaleImportRowDTO(
+                                    "SPU-NEG-STOCK",
+                                    "NEG-STOCK-01",
+                                    "负库存商品",
+                                    "GENERAL",
+                                    "箱",
+                                    1,
+                                    1,
+                                    List.of(new TierRequestDTO(1, 1000)),
+                                    "",
+                                    Set.of(DeliveryMethod.SHIP),
+                                    0,
+                                    "说明",
+                                    List.of(sellerImage),
+                                    -5,
+                                    Map.of()),
+                            wholesaleRow("UNAPPROVED-01", "非法类目", "UNAPPROVED_CAT", sellerImage),
+                            wholesaleRow("OTHER-IMG-01", "他人凭证", "GENERAL", otherImage),
+                            wholesaleRow("WRONG-PURPOSE-01", "错用途凭证", "GENERAL", qualificationImage),
+                            wholesaleRow(existing.skuCode(), "重复SKU", "GENERAL", sellerImage),
+                            new WholesaleImportRowDTO(
+                                    "SPU-BAD-TITLE",
+                                    "BAD-TITLE-01",
+                                    "   ",
+                                    "GENERAL",
+                                    "箱",
+                                    1,
+                                    1,
+                                    List.of(new TierRequestDTO(1, 1000)),
+                                    "",
+                                    Set.of(DeliveryMethod.SHIP),
+                                    0,
+                                    "说明",
+                                    List.of(sellerImage),
+                                    10,
+                                    Map.of())),
+                    List.of());
+
+            var wholesaleRes = api.command("listing.batchImport", sellerToken, f.key(), wholesaleDryReq);
+            assertEquals(200, wholesaleRes.status(), wholesaleRes::bodyText);
+            var wResults = asList(asMap(asMap(f.json.parse(wholesaleRes.bodyText())).get("data")).get("results"));
+            assertEquals(6, wResults.size());
+            for (Object rawRow : wResults) {
+                var row = asMap(rawRow);
+                assertEquals(false, row.get("valid"));
+                String msg = String.valueOf(row.get("errorMessage"));
+                assertTrue(msg.matches(".*[\\u4e00-\\u9fff]+.*"), "必须为中文文案: " + msg);
+                assertFalse(msg.matches(".*[A-Z0-9]+_[A-Z0-9_]+.*"), "不得暴露原始大写错误码: " + msg);
+                assertFalse(msg.contains("PRODUCT"), "不得暴露 PRODUCT 内部枚举: " + msg);
+                assertFalse(msg.contains("dryRun"), "不得暴露 dryRun 术语: " + msg);
+            }
+
+            Instant futureExpiry = f.time.instant().plusSeconds(86400 * 10);
+            var clearanceDryReq = new BulkListingImportRequestDTO(
+                    f.merchant.id(),
+                    "CLEARANCE",
+                    true,
+                    List.of(),
+                    List.of(
+                            new ClearanceImportRowDTO(
+                                    "非法成色冷柜",
+                                    "EQUIPMENT",
+                                    "PIECE",
+                                    List.of(new AssetLineRequestDTO("BAD-COND-01", "冷柜", 1, "台")),
+                                    100000,
+                                    true,
+                                    new DisclosureRequestDTO(
+                                            "USED_GOOD",
+                                            "轻微划痕",
+                                            2024,
+                                            "苏州仓库",
+                                            List.of(sellerImage),
+                                            "自提",
+                                            "无质保",
+                                            "v1",
+                                            "自有处置权"),
+                                    Set.of(DeliveryMethod.PICKUP),
+                                    0,
+                                    futureExpiry),
+                            clearanceRow(
+                                    "合法成色二手设备",
+                                    "EQUIPMENT",
+                                    "PIECE",
+                                    "VALID-COND-01",
+                                    2,
+                                    "台",
+                                    120000,
+                                    sellerImage,
+                                    futureExpiry),
+                            new ClearanceImportRowDTO(
+                                    "合法成色展示样机",
+                                    "EQUIPMENT",
+                                    "TAKE_ALL",
+                                    List.of(new AssetLineRequestDTO("VALID-COND-02", "样机椅", 10, "把")),
+                                    300000,
+                                    true,
+                                    new DisclosureRequestDTO(
+                                            "DISPLAY_SAMPLE",
+                                            "展厅样机轻微磨损",
+                                            2025,
+                                            "杭州仓库",
+                                            List.of(sellerImage),
+                                            "整批自提",
+                                            "现状交接",
+                                            "v1",
+                                            "自有处置权"),
+                                    Set.of(DeliveryMethod.PICKUP),
+                                    0,
+                                    futureExpiry)));
+
+            var clearanceRes = api.command("listing.batchImport", sellerToken, f.key(), clearanceDryReq);
+            assertEquals(200, clearanceRes.status(), clearanceRes::bodyText);
+            var cData = asMap(asMap(f.json.parse(clearanceRes.bodyText())).get("data"));
+            assertEquals(3, ((Number) cData.get("totalRows")).intValue());
+            assertEquals(2, ((Number) cData.get("validRows")).intValue());
+            var cResults = asList(cData.get("results"));
+            var badCondRow = asMap(cResults.get(0));
+            assertEquals(false, badCondRow.get("valid"));
+            assertEquals("INVALID_CONDITION", badCondRow.get("errorCode"));
+            String badCondMsg = String.valueOf(badCondRow.get("errorMessage"));
+            assertTrue(badCondMsg.contains("成色"), "应返回清晰中文成色提示: " + badCondMsg);
+            assertFalse(badCondMsg.contains("INVALID_CONDITION"), "不得拼接原始错误码: " + badCondMsg);
+            assertEquals(true, asMap(cResults.get(1)).get("valid"));
+            assertEquals(true, asMap(cResults.get(2)).get("valid"));
         }
     }
 

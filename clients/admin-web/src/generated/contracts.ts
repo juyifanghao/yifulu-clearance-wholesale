@@ -1184,6 +1184,7 @@ export interface FreightPolicyResponseDTO {
 export interface FrequentPurchaseItemResponseDTO {
   available: number;
   currentPriceCents: number;
+  effectiveMinQty: number;
   image: string;
   lastPurchasedAt: string;
   lastUnitPriceCents: number;
@@ -1191,6 +1192,7 @@ export interface FrequentPurchaseItemResponseDTO {
   merchantId: string;
   merchantName: string;
   minOrderQty: number;
+  mixedWaivable: boolean;
   orderCount: number;
   purchasable: boolean;
   purchaseStep: number;

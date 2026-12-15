@@ -25,10 +25,24 @@ export const WHOLESALE_CSV_TEMPLATE = [
   "SKU-2026-002,透明高粘封箱胶带 60mmx100m,GENERAL,卷,20,10,1:4.20;20:3.60;100:3.10,SHIP,15,1200,,高粘耐磨封箱胶带整箱发货,SPU-TAPE-60",
 ].join("\n");
 
+export const VALID_DISCLOSURE_CONDITIONS = [
+  "NEW_OVERSTOCK",
+  "DISPLAY_SAMPLE",
+  "USED_EQUIPMENT",
+  "MIXED_ASSETS",
+  "OTHER",
+] as const;
+
+export const DEFAULT_CLEARANCE_CONDITION = "USED_EQUIPMENT";
+
+const VALID_DISCLOSURE_CONDITION_SET = new Set<string>(
+  VALID_DISCLOSURE_CONDITIONS,
+);
+
 export const CLEARANCE_CSV_TEMPLATE = [
   "title,category,saleMode,assetRef,assetName,assetQty,assetUnit,priceYuan,negotiable,condition,publicLocation,defects,handoverTerms,afterSalesTerms,deliveryMethods,deliveryFeeYuan,expiresAt,images",
-  "某食品厂搬迁清仓商用立式冷柜,GENERAL,PIECE,ASSET-FRIDGE-01,双门商用不锈钢冷柜,5,台,2800.00,true,USED_GOOD,江苏苏州工业园区仓库,机身侧面轻微使用划痕制冷正常,支持预约看货现场通电验收自提,二手清仓设备验货交接后无商业质保,PICKUP|SHIP,0,2027-06-30T16:00:00Z,",
-  "办公园区退租整批人体工学办公椅,GENERAL,TAKE_ALL,ASSET-CHAIR-LOT01,网布人体工学办公椅,60,把,9600.00,true,NEAR_NEW,浙江杭州滨江园区B栋,九成新少量扶手磨损已集中码放,需整批提走可协助联系货车装车,整批明示现状处置交接签收为准,PICKUP,0,2027-06-30T16:00:00Z,",
+  "某食品厂搬迁清仓商用立式冷柜,GENERAL,PIECE,ASSET-FRIDGE-01,双门商用不锈钢冷柜,5,台,2800.00,true,USED_EQUIPMENT,江苏苏州工业园区仓库,机身侧面轻微使用划痕制冷正常,支持预约看货现场通电验收自提,二手清仓设备验货交接后无商业质保,PICKUP|SHIP,0,2027-06-30T16:00:00Z,",
+  "办公园区退租整批人体工学办公椅,GENERAL,TAKE_ALL,ASSET-CHAIR-LOT01,网布人体工学办公椅,60,把,9600.00,true,DISPLAY_SAMPLE,浙江杭州滨江园区B栋,九成新少量扶手磨损已集中码放,需整批提走可协助联系货车装车,整批明示现状处置交接签收为准,PICKUP,0,2027-06-30T16:00:00Z,",
 ].join("\n");
 
 /**
@@ -126,18 +140,26 @@ function parseNonNegativeInt(raw: string, fallback?: number): number | null {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
-function parseDeliveryMethods(raw: string): DeliveryMethod[] {
-  const parts = String(raw || "")
+function parseDeliveryMethods(
+  raw: string,
+  fallback: DeliveryMethod[],
+): DeliveryMethod[] | null {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return [...fallback];
+  const parts = trimmed
     .split(/[|,;/\s]+/)
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean);
   const valid: DeliveryMethod[] = [];
   for (const p of parts) {
-    if ((p === "SHIP" || p === "PICKUP") && !valid.includes(p)) {
+    if (p !== "SHIP" && p !== "PICKUP") {
+      return null;
+    }
+    if (!valid.includes(p)) {
       valid.push(p);
     }
   }
-  return valid.length > 0 ? valid : ["SHIP"];
+  return valid.length > 0 ? valid : null;
 }
 
 function parseImageIds(raw: string, fallbackIds?: string[]): string[] {
@@ -224,20 +246,23 @@ export function parseWholesaleImportText(
     const minOrderQty = parsePositiveInt(cells[4], 1);
     const purchaseStep = parsePositiveInt(cells[5], 1);
     const tiers = parseTiers(cells[6] || "");
-    const deliveryMethods = parseDeliveryMethods(cells[7] || "SHIP");
+    const deliveryMethods = parseDeliveryMethods(cells[7] || "", ["SHIP"]);
     const deliveryFeeCents = parseNonNegativeYuanField(cells[8] || "0");
     const stock = parseNonNegativeInt(cells[9], 0);
     const images = parseImageIds(cells[10] || "", options?.defaultImageIds);
     const description = (cells[11] || title || "源头批发直供").trim();
     const spuId = (cells[12] || skuCode).trim();
 
+    let rowHasError = false;
     if (!skuCode || !title) {
+      rowHasError = true;
       parseErrors.push({
         rowIndex,
         message: "第 " + rowIndex + " 行缺少必填字段：SKU 编码或商品标题",
       });
     }
     if (!tiers) {
+      rowHasError = true;
       parseErrors.push({
         rowIndex,
         message:
@@ -246,30 +271,53 @@ export function parseWholesaleImportText(
           " 行阶梯价格格式无效（示例：1:12.50;10:10.00）",
       });
     }
-    if (minOrderQty === null || purchaseStep === null || stock === null || deliveryFeeCents === null) {
+    if (
+      minOrderQty === null ||
+      purchaseStep === null ||
+      stock === null ||
+      deliveryFeeCents === null
+    ) {
+      rowHasError = true;
       parseErrors.push({
         rowIndex,
         message: "第 " + rowIndex + " 行起批量、步进、库存或运费数字格式错误",
       });
     }
+    if (deliveryMethods === null) {
+      rowHasError = true;
+      parseErrors.push({
+        rowIndex,
+        message: "第 " + rowIndex + " 行交付方式格式错误（仅支持快递或自提）",
+      });
+    }
 
-    rows.push({
-      spuId: spuId || skuCode,
-      skuCode,
-      title,
-      category,
-      unit,
-      minOrderQty: minOrderQty ?? 1,
-      purchaseStep: purchaseStep ?? 1,
-      tiers: tiers ?? [{ threshold: 1, unitPriceCents: 100 }],
-      mixedGroupId: "",
-      deliveryMethods,
-      deliveryFeeCents: deliveryFeeCents ?? 0,
-      description,
-      images,
-      stock: stock ?? 0,
-      specs: {},
-    });
+    if (
+      !rowHasError &&
+      minOrderQty !== null &&
+      purchaseStep !== null &&
+      tiers !== null &&
+      deliveryMethods !== null &&
+      deliveryFeeCents !== null &&
+      stock !== null
+    ) {
+      rows.push({
+        spuId: spuId || skuCode,
+        skuCode,
+        title,
+        category,
+        unit,
+        minOrderQty,
+        purchaseStep,
+        tiers,
+        mixedGroupId: "",
+        deliveryMethods,
+        deliveryFeeCents,
+        description,
+        images,
+        stock,
+        specs: {},
+      });
+    }
   }
 
   return { rows, parseErrors, totalDataRows: dataRows.length };
@@ -319,64 +367,105 @@ export function parseClearanceImportText(
       negotiableRaw === "1" ||
       negotiableRaw === "是" ||
       negotiableRaw === "yes";
-    const condition = (cells[9] || "USED_GOOD").trim().toUpperCase();
+    const condition = (cells[9] || DEFAULT_CLEARANCE_CONDITION)
+      .trim()
+      .toUpperCase();
     const publicLocation = (cells[10] || "卖家仓库").trim();
     const defects = (cells[11] || "明示清仓货源，以现场核验与图文披露为准").trim();
     const handoverTerms = (cells[12] || "支持预约看货与现场交接验收").trim();
     const afterSalesTerms = (cells[13] || "企业清仓商品按交接验收结果履约").trim();
-    const deliveryMethods = parseDeliveryMethods(cells[14] || "PICKUP|SHIP");
+    const deliveryMethods = parseDeliveryMethods(cells[14] || "", [
+      "PICKUP",
+      "SHIP",
+    ]);
     const deliveryFeeCents = parseNonNegativeYuanField(cells[15] || "0");
     const expiresAt = (cells[16] || fallbackExpiry).trim();
     const images = parseImageIds(cells[17] || "", options?.defaultImageIds);
 
+    let rowHasError = false;
     if (!title || !assetRef) {
+      rowHasError = true;
       parseErrors.push({
         rowIndex,
         message: "第 " + rowIndex + " 行缺少必填字段：标题或资产编号",
       });
     }
+    if (saleMode !== "PIECE" && saleMode !== "TAKE_ALL") {
+      rowHasError = true;
+      parseErrors.push({
+        rowIndex,
+        message: "第 " + rowIndex + " 行销售模式无效（仅支持按件零售或整批打包）",
+      });
+    }
+    if (!VALID_DISCLOSURE_CONDITION_SET.has(condition)) {
+      rowHasError = true;
+      parseErrors.push({
+        rowIndex,
+        message:
+          "第 " +
+          rowIndex +
+          " 行商品成色无效（仅支持全新尾货、展示样机、二手设备、混合资产或其他对应枚举值）",
+      });
+    }
     if (priceCents === null || priceCents <= 0) {
+      rowHasError = true;
       parseErrors.push({
         rowIndex,
         message: "第 " + rowIndex + " 行清仓价格无效（单位：元，须大于 0）",
       });
     }
     if (assetQty === null || deliveryFeeCents === null) {
+      rowHasError = true;
       parseErrors.push({
         rowIndex,
         message: "第 " + rowIndex + " 行资产数量或运费格式错误",
       });
     }
+    if (deliveryMethods === null) {
+      rowHasError = true;
+      parseErrors.push({
+        rowIndex,
+        message: "第 " + rowIndex + " 行交付方式格式错误（仅支持快递或自提）",
+      });
+    }
 
-    rows.push({
-      title,
-      category,
-      saleMode,
-      assets: [
-        {
-          assetRef,
-          name: assetName,
-          quantity: assetQty ?? 1,
-          unit: assetUnit,
+    if (
+      !rowHasError &&
+      assetQty !== null &&
+      priceCents !== null &&
+      deliveryMethods !== null &&
+      deliveryFeeCents !== null
+    ) {
+      rows.push({
+        title,
+        category,
+        saleMode,
+        assets: [
+          {
+            assetRef,
+            name: assetName,
+            quantity: assetQty,
+            unit: assetUnit,
+          },
+        ],
+        priceCents,
+        negotiable,
+        disclosure: {
+          condition,
+          defects,
+          manufactureYear: null,
+          publicLocation,
+          images,
+          handoverTerms,
+          afterSalesTerms,
+          policyVersion: "v1",
+          ownershipDeclaration: "卖家承诺合法拥有处置权",
         },
-      ],
-      priceCents: priceCents ?? 0,
-      negotiable,
-      disclosure: {
-        condition,
-        defects,
-        manufactureYear: null,
-        publicLocation,
-        images,
-        handoverTerms,
-        afterSalesTerms,
-        policyVersion: "v1",
-        ownershipDeclaration: "卖家承诺合法拥有处置权",
-      },
-      deliveryMethods,
-      deliveryFeeCents: deliveryFeeCents ?? 0,
-      expiresAt,
-    });
+        deliveryMethods,
+        deliveryFeeCents,
+        expiresAt,
+      });
+    }
   }
 
   return { rows, parseErrors, totalDataRows: dataRows.length };

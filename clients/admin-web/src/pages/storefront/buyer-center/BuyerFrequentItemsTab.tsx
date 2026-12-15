@@ -24,6 +24,49 @@ import {
 import { formatDateTime, formatYuan } from "../storefrontFormat";
 import { isFactorySellerEnabled, isSelfOperatedOnly } from "../storefrontTypes";
 
+export function resolveFrequentReorderQty(
+  item: Pick<
+    FrequentPurchaseItemResponseDTO,
+    | "minOrderQty"
+    | "purchaseStep"
+    | "effectiveMinQty"
+    | "mixedWaivable"
+    | "available"
+  >,
+): number {
+  const minOrderQty = Math.max(1, item.minOrderQty || 1);
+  const purchaseStep = Math.max(1, item.purchaseStep || 1);
+  const baseQty =
+    typeof item.effectiveMinQty === "number" && item.effectiveMinQty > 0
+      ? Math.floor(item.effectiveMinQty)
+      : item.mixedWaivable
+        ? purchaseStep
+        : minOrderQty;
+  if (item.available > 0 && baseQty > item.available) {
+    return item.available;
+  }
+  return baseQty;
+}
+
+export function formatFrequentReorderButtonLabel(
+  item: Pick<
+    FrequentPurchaseItemResponseDTO,
+    | "minOrderQty"
+    | "purchaseStep"
+    | "effectiveMinQty"
+    | "mixedWaivable"
+    | "available"
+    | "unit"
+  >,
+): string {
+  const qty = resolveFrequentReorderQty(item);
+  const minOrderQty = Math.max(1, item.minOrderQty || 1);
+  if (item.mixedWaivable && qty < minOrderQty) {
+    return `按${qty}${item.unit}加车（混批凑单）`;
+  }
+  return `按${qty}${item.unit}起批加车`;
+}
+
 interface BuyerFrequentItemsTabProps {
   userId?: string;
   capabilities?: StorefrontCapabilities;
@@ -88,8 +131,13 @@ export function BuyerFrequentItemsTab({
     if (busyId) return;
     setBusyId(item.listingId);
     try {
-      const qty = Math.max(1, item.minOrderQty || 1);
+      const qty = resolveFrequentReorderQty(item);
       await onReorder([{ listingId: item.listingId, quantity: qty }]);
+    } catch (cause) {
+      onNotify(
+        translateStorefrontError(cause, "加入进货车失败，请稍后重试"),
+        "warning",
+      );
     } finally {
       setBusyId(null);
     }
@@ -102,12 +150,13 @@ export function BuyerFrequentItemsTab({
       await onReorder(
         purchasableWholesale.map((item) => ({
           listingId: item.listingId,
-          quantity: Math.max(1, item.minOrderQty || 1),
+          quantity: resolveFrequentReorderQty(item),
         })),
       );
+    } catch (cause) {
       onNotify(
-        `已按起批量将 ${purchasableWholesale.length} 款常购货源加入进货车`,
-        "success",
+        translateStorefrontError(cause, "一键加购失败，请稍后重试"),
+        "warning",
       );
     } finally {
       setBusyId(null);
@@ -192,10 +241,22 @@ export function BuyerFrequentItemsTab({
 
       {frequentQuery.error && (
         <div className={SF_ALERT_ERROR} role="alert">
-          {translateStorefrontError(
-            frequentQuery.error,
-            "常购清单加载失败，请稍后重试",
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {translateStorefrontError(
+                frequentQuery.error,
+                "常购清单加载失败，请稍后重试",
+              )}
+            </span>
+            <button
+              type="button"
+              className={SF_BTN_GHOST_SM}
+              disabled={frequentQuery.isFetching}
+              onClick={() => void frequentQuery.refetch()}
+            >
+              重新加载
+            </button>
+          </div>
         </div>
       )}
 
@@ -204,7 +265,8 @@ export function BuyerFrequentItemsTab({
           <div className={SF_SPINNER} />
           <p className="text-console text-ink-muted">正在加载常购清单…</p>
         </div>
-      ) : items.length === 0 ? (
+      ) : frequentQuery.error && items.length === 0 ? null : items.length ===
+        0 ? (
         <div className={SF_STATE_BOX}>
           <p className="text-console font-semibold text-ink-primary">
             暂无常购记录
@@ -257,7 +319,9 @@ export function BuyerFrequentItemsTab({
                             : "bg-orange-50 text-brand-storefront"
                         }`}
                       >
-                        {item.scene === "CLEARANCE" ? "企业清仓" : "源头批发"}
+                        {item.scene === "CLEARANCE"
+                          ? "企业清仓"
+                          : wholesaleLabel}
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-2xs font-semibold ${
@@ -322,7 +386,7 @@ export function BuyerFrequentItemsTab({
                       <span>
                         {busyId === item.listingId
                           ? "加入中…"
-                          : `按${item.minOrderQty}${item.unit}起批加车`}
+                          : formatFrequentReorderButtonLabel(item)}
                       </span>
                     </button>
                   )}
