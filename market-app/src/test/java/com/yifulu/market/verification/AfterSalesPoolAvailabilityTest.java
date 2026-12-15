@@ -198,7 +198,10 @@ class AfterSalesPoolAvailabilityTest {
             var qAcc = f.quotations.acceptQuote(BUYER, f.key(), new QuoteIdRequestDTO(qIss.id()));
             var ndPrev = f.checkout.preview(BUYER, f.key(),
                     new Preview(List.of(new Selection(lot.id(), 3, qAcc.id())), MarketTestWorld.delivery("PICKUP")));
-            var ndOrd = f.checkout.place(BUYER, f.key(), PlaceOrder.fromQuote(ndPrev));
+            var ndBase = PlaceOrder.fromQuote(ndPrev);
+            var ndOrd = f.checkout.place(BUYER, f.key(), new PlaceOrder(
+                    ndBase.selections(), ndBase.delivery(), ndBase.pickupPointId(), ndBase.fromCart(),
+                    ndBase.expectedTotalCents(), ndBase.expectedPreviewId(), ndBase.purchasePurpose(), true));
             f.paid(ndOrd);
             String ndLine = ndOrd.lines().get(0).lineId();
             f.after.open(BUYER, f.key(),

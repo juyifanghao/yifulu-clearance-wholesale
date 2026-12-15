@@ -224,9 +224,13 @@ function uid() {
     Math.random().toString(36).slice(2)
   );
 }
-function loginRequired() {
+/**
+ * @param {string} [customMessage]
+ * @returns {MiniApiError}
+ */
+function loginRequired(customMessage) {
   /** @type {MiniApiError} */
-  const e = new Error(errors.message("LOGIN_REQUIRED", 401));
+  const e = new Error(customMessage || errors.message("LOGIN_REQUIRED", 401));
   e.code = "LOGIN_REQUIRED";
   e.status = 401;
   e.ref = "";
@@ -460,6 +464,47 @@ function cachedOrderMedia(orderId, evidenceId) {
   if (!orderId || !evidenceId) return "";
   return orderMediaTempCache.get(orderId + ":" + evidenceId) || "";
 }
+/**
+ * Authenticated `wx.downloadFile` wrapper that consistently clears stale local sessions on HTTP 401.
+ * @param {string} path
+ * @param {{failureMessage?: string}} [options]
+ * @returns {Promise<{statusCode: number, tempFilePath: string}>}
+ */
+async function downloadAuthenticatedFile(path, options = {}) {
+  const s = session();
+  if (!s || !s.token) {
+    throw loginRequired();
+  }
+  if (typeof wx === "undefined" || typeof wx.downloadFile !== "function") {
+    throw new Error(options.failureMessage || "文件下载失败，请稍后重试");
+  }
+  const capturedToken = s.token;
+  const capturedEpoch = sessionEpoch;
+  let downloaded;
+  try {
+    downloaded = await new Promise((resolve, reject) =>
+      wx.downloadFile({
+        url: url(path),
+        header: { Authorization: "Bearer " + capturedToken },
+        success: resolve,
+        fail: reject,
+      }),
+    );
+  } catch (err) {
+    throw buildNetworkError(err);
+  }
+  if (downloaded && downloaded.statusCode === 401) {
+    maybeClearSessionOn401(capturedToken, capturedEpoch);
+    throw loginRequired("登录已失效，请重新登录");
+  }
+  if (!downloaded || downloaded.statusCode !== 200 || !downloaded.tempFilePath) {
+    throw new Error(options.failureMessage || "文件下载失败，请稍后重试");
+  }
+  return {
+    statusCode: downloaded.statusCode,
+    tempFilePath: downloaded.tempFilePath,
+  };
+}
 async function downloadOrderMedia(orderId, evidenceId) {
   if (!orderId || !evidenceId) return "";
   const cacheKey = orderId + ":" + evidenceId;
@@ -472,27 +517,14 @@ async function downloadOrderMedia(orderId, evidenceId) {
     return "";
   }
   const reqEpoch = sessionEpoch;
-  const task = new Promise((resolve, reject) =>
-    wx.downloadFile({
-      url: url(
-        "/api/order-media/" +
-          encodeURIComponent(orderId) +
-          "/" +
-          encodeURIComponent(evidenceId),
-      ),
-      header: { Authorization: "Bearer " + s.token },
-      success: resolve,
-      fail: reject,
-    }),
+  const task = downloadAuthenticatedFile(
+    "/api/order-media/" +
+      encodeURIComponent(orderId) +
+      "/" +
+      encodeURIComponent(evidenceId),
+    { failureMessage: "图片加载失败，请重试" },
   )
     .then((downloaded) => {
-      if (
-        !downloaded ||
-        downloaded.statusCode !== 200 ||
-        !downloaded.tempFilePath
-      ) {
-        return "";
-      }
       if (reqEpoch !== sessionEpoch) {
         return "";
       }
@@ -516,19 +548,10 @@ function shipmentTracking(shipmentId) {
   return request("/api/shipments/" + encodeURIComponent(shipmentId) + "/tracking");
 }
 async function openEvidencePdf(evidenceId) {
-  const s = session();
-  if (!s) throw loginRequired();
-  const downloaded = await new Promise((resolve, reject) =>
-    wx.downloadFile({
-      url: url("/api/evidence/" + encodeURIComponent(evidenceId)),
-      header: { Authorization: "Bearer " + s.token },
-      success: resolve,
-      fail: reject,
-    }),
+  const downloaded = await downloadAuthenticatedFile(
+    "/api/evidence/" + encodeURIComponent(evidenceId),
+    { failureMessage: "电子发票文件下载失败，请稍后重试" },
   );
-  if (downloaded.statusCode !== 200) {
-    throw new Error("电子发票文件下载失败，请稍后重试");
-  }
   await new Promise((resolve, reject) =>
     wx.openDocument({
       filePath: downloaded.tempFilePath,
@@ -559,6 +582,7 @@ module.exports = {
   upload,
   url,
   cachedOrderMedia,
+  downloadAuthenticatedFile,
   downloadOrderMedia,
   shipmentTracking,
   openEvidencePdf,

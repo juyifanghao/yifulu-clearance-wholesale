@@ -77,6 +77,21 @@ public class InvoiceCases {
         return "inv_" + orderId;
     }
 
+    /**
+     * 计算订单当前净可开票金额（分）：
+     * 当生效税票策略 {@code freightInvoicable=true} 时按实付减已退净额计；
+     * 当 {@code freightInvoicable=false} 时额外扣减未退运费，保障开票金额与已退运费/货款严格守恒。
+     */
+    public static long computeInvoiceableCents(TradeOrder order, MerchantTaxPolicy policy) {
+        long totalNet = Math.max(0L, Math.subtractExact(order.totalCents(), order.refundBudget().refunded()));
+        if (policy == null || policy.freightInvoicable()) {
+            return totalNet;
+        }
+        long unrefundedFreight = Math.max(
+                0L, Math.subtractExact(order.freightCents(), order.refundBudget().freightPaid()));
+        return Math.max(0L, Math.subtractExact(totalNet, unrefundedFreight));
+    }
+
     @RetryOnDeadlock
     @IdempotentCommand(command = "SaveInvoiceProfile")
     public InvoiceProfile saveProfile(Actor profileOwner, String key, InvoiceProfileSaveRequestDTO command) {
@@ -137,12 +152,13 @@ public class InvoiceCases {
             boolean isSelfOperatedOrder = !order.sellerType().isBlank()
                     ? SellerType.SELF_OPERATED.name().equals(order.sellerType())
                     : merchant.selfOperated();
+            MerchantTaxPolicy effectiveTaxPolicy = order.effectiveTaxPolicy(merchant);
             InvoiceIssuerMode resolvedIssuerMode;
             if (isSelfOperatedOrder) {
                 resolvedIssuerMode = InvoiceIssuerMode.PLATFORM_SELF_OPERATED;
             } else {
                 if (merchant.selfOperated()
-                        || !merchant.taxPolicy().supportsOnlineInvoicing()
+                        || !effectiveTaxPolicy.supportsOnlineInvoicing()
                         || order.payeeRef() == null
                         || order.payeeRef().isBlank()) {
                     throw new BusinessException(InvoiceErrorCode.INVOICE_SELF_OPERATED_ONLY);
@@ -154,15 +170,12 @@ public class InvoiceCases {
                     && order.stateEnum() != TradeOrderState.PAYMENT_EXCEPTION,
                     TradeErrorCode.ORDER_NOT_INVOICABLE);
             require(order.refundBudget().held() == 0, PaymentErrorCode.REFUND_IN_PROGRESS_BLOCKS_INVOICE);
-            long invoicableCents = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
+            long invoicableCents = computeInvoiceableCents(order, effectiveTaxPolicy);
             require(invoicableCents > 0, InvoiceErrorCode.INVOICE_AMOUNT_INVALID);
 
-            // 2. 固化抬头快照（引用本人有效抬头档案或本次直填字段），并校验卖家税票政策支持所申请票种
+            // 2. 固化抬头快照（引用本人有效抬头档案或本次直填字段），并校验卖家下单时生效税票政策支持所申请票种
             InvoiceHeaderSnapshot header = resolveHeaderSnapshot(tx, buyer, command);
             InvoiceType requestedType = InvoiceType.parse(header.invoiceType());
-            MerchantTaxPolicy effectiveTaxPolicy = isSelfOperatedOrder && !merchant.selfOperated()
-                    ? MerchantTaxPolicy.defaultFor(SellerType.SELF_OPERATED)
-                    : merchant.taxPolicy();
             require(effectiveTaxPolicy.supportsInvoiceType(requestedType.name()),
                     InvoiceErrorCode.INVOICE_TYPE_NOT_SUPPORTED_BY_SELLER);
 
@@ -238,7 +251,8 @@ public class InvoiceCases {
                     require(current.stateEnum().isRequested(), InvoiceErrorCode.INVOICE_NOT_REQUESTED);
                     require(order.paymentStateEnum() == OrderPaymentState.PAID, TradeErrorCode.ORDER_NOT_PAID);
                     require(order.refundBudget().held() == 0, PaymentErrorCode.REFUND_IN_PROGRESS_BLOCKS_INVOICE);
-                    long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
+                    var merchant = tx.get(Merchant.class, order.merchantId());
+                    long currentNet = computeInvoiceableCents(order, order.effectiveTaxPolicy(merchant));
                     require(currentNet == current.amountCents(), InvoiceErrorCode.INVOICE_AMOUNT_STALE);
 
                     // 2. 校验电子发票 PDF 凭证归属与票号唯一性，落库由 invoice_document 原生 UNIQUE KEY 兜底

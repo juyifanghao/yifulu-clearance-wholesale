@@ -22,6 +22,8 @@ function sellerTypeText(sellerType?: string): string {
   if (sellerType === "SELF_OPERATED") return "平台自营";
   if (sellerType === "FACTORY") return "认证源头工厂";
   if (sellerType === "MERCHANT") return "认证入驻商家";
+  if (sellerType === "DISTRIBUTOR") return "认证经销商";
+  if (sellerType === "INDIVIDUAL") return "认证个体商户";
   return sellerType || "认证卖家";
 }
 
@@ -30,17 +32,60 @@ function deliveryMethodText(method?: string): string {
 }
 
 function fulfillmentSummaryText(summary?: string): string {
-  if (!summary) return "商家自发";
+  if (!summary) return "商家自有仓直发";
   return summary
     .split(",")
     .map((part) => {
       const token = part.trim();
-      if (token === "SUPPLIER_DROPSHIP") return "供应商代发";
-      if (token === "MERCHANT_STOCK") return "商家仓直发";
+      if (token === "COMPANY_WAREHOUSE" || token === "MERCHANT_STOCK") {
+        return "商家自有仓直发";
+      }
+      if (token === "SUPPLIER_DROPSHIP") return "合作工厂直发";
+      if (token === "MIXED") return "混合履约";
       return token;
     })
     .filter(Boolean)
     .join(" / ");
+}
+
+function orderStateText(state?: string): string {
+  switch (state) {
+    case "AWAITING_FREIGHT_QUOTE":
+      return "待商家核定运费";
+    case "AWAITING_FREIGHT_CONFIRM":
+      return "待确认核定运费";
+    case "PENDING_PAYMENT":
+      return "待支付";
+    case "CLOSING":
+      return "关单处理中";
+    case "ACTIVE":
+      return "履约进行中";
+    case "COMPLETED":
+      return "已完成";
+    case "CANCELLED":
+      return "已取消";
+    case "CLOSED":
+      return "已关闭";
+    case "PAYMENT_EXCEPTION":
+      return "支付异常待处理";
+    default:
+      return state || "处理中";
+  }
+}
+
+function paymentStateText(paymentState?: string): string {
+  switch (paymentState) {
+    case "UNPAID":
+      return "待支付";
+    case "PAID":
+      return "已付款";
+    case "CAPTURED_EXCEPTION":
+      return "异常入账待退";
+    case "REFUNDED_EXCEPTION":
+      return "异常款已退回";
+    default:
+      return paymentState || "—";
+  }
 }
 
 /**
@@ -116,10 +161,15 @@ export function OrderProcurementDocumentModal({
         title: "商品与规格 / 清仓披露",
         key: "title",
         render: (_, line) => (
-          <div>
-            <div className="font-medium text-ink-primary">{line.title}</div>
+          <div className="min-w-0 whitespace-normal break-words">
+            <div className="font-medium text-ink-primary break-words">
+              {line.title}
+            </div>
             {line.specAndDisclosureSummary && (
-              <div className="mt-0.5 text-caption text-ink-muted">
+              <div
+                className="mt-0.5 text-caption text-ink-muted whitespace-normal break-words"
+                style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}
+              >
                 {line.specAndDisclosureSummary}
               </div>
             )}
@@ -132,23 +182,32 @@ export function OrderProcurementDocumentModal({
         key: "quantity",
         align: "right",
         width: 72,
+        render: (qty: number) => (
+          <span className="whitespace-nowrap tabular-nums">{qty}</span>
+        ),
       },
       {
         title: "单价",
         dataIndex: "unitPriceCents",
         key: "unitPriceCents",
         align: "right",
-        width: 100,
-        render: (cents: number) => money(centsToYuan(cents)),
+        width: 108,
+        render: (cents: number) => (
+          <span className="whitespace-nowrap tabular-nums">
+            {money(centsToYuan(cents))}
+          </span>
+        ),
       },
       {
         title: "行小计",
         dataIndex: "lineSubtotalCents",
         key: "lineSubtotalCents",
         align: "right",
-        width: 110,
+        width: 118,
         render: (cents: number) => (
-          <strong>{money(centsToYuan(cents))}</strong>
+          <strong className="whitespace-nowrap tabular-nums">
+            {money(centsToYuan(cents))}
+          </strong>
         ),
       },
     ];
@@ -220,7 +279,8 @@ export function OrderProcurementDocumentModal({
               {fulfillmentSummaryText(doc.fulfillmentModesSummary)}
             </Descriptions.Item>
             <Descriptions.Item label="订单 / 资金状态">
-              {doc.orderState} / {doc.paymentState}
+              {orderStateText(doc.orderState)} /{" "}
+              {paymentStateText(doc.paymentState)}
             </Descriptions.Item>
             <Descriptions.Item label="卖家税票承诺" span={2}>
               {doc.taxPromiseSummary}
@@ -235,10 +295,10 @@ export function OrderProcurementDocumentModal({
           <Table<OrderProcurementDocumentResponseDTOProcurementLineDTO>
             size="small"
             rowKey="lineId"
+            tableLayout="fixed"
             pagination={false}
             columns={columns}
             dataSource={doc.lines}
-            scroll={{ x: "max-content" }}
           />
 
           <div className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-canvas-subtle px-4 py-3 text-dense sm:grid-cols-5">

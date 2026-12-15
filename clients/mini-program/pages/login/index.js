@@ -1,6 +1,17 @@
 const ui = require("../../utils/ui");
+const capabilities = require("../../utils/capabilities");
 const { api, run, form } = ui;
 const config = require("../../config");
+
+function resolveLoginSubtitle(wholesaleEnabled, clearanceEnabled) {
+  if (wholesaleEnabled && !clearanceEnabled) {
+    return "源头批发 · 直营批采";
+  }
+  if (!wholesaleEnabled && clearanceEnabled) {
+    return "企业清仓 · 工业尾货";
+  }
+  return "源头批发 · 企业清仓";
+}
 
 Page({
   data: {
@@ -15,23 +26,47 @@ Page({
     dev: config.allowDevelopmentPassword,
     wechatLogin: true,
     healthLoaded: false,
+    wholesaleEnabled: true,
+    clearanceEnabled: true,
+    loginSubtitle: "源头批发 · 企业清仓",
   },
   onShow() {
     const s = api.session();
-    this.setData({
+    const cachedCaps = capabilities.readCachedCapabilities();
+    /** @type {Record<string, unknown>} */
+    const initPatch = {
       current: s,
       accountText: s && s.userId ? ui.accountLabel(s.userId) : "",
-    });
+    };
+    if (cachedCaps) {
+      Object.assign(initPatch, {
+        wholesaleEnabled: cachedCaps.wholesaleEnabled,
+        clearanceEnabled: cachedCaps.clearanceEnabled,
+        loginSubtitle: resolveLoginSubtitle(
+          cachedCaps.wholesaleEnabled,
+          cachedCaps.clearanceEnabled,
+        ),
+      });
+    }
+    this.setData(initPatch);
     if (api && typeof api.request === "function") {
       Promise.resolve()
         .then(() => api.request("/api/health"))
         .then((h) => {
+          capabilities.persistHealthCapabilities(h);
+          const caps = capabilities.resolveDeploymentCapabilities(h);
           this.setData({
             wechatLogin:
               h && typeof h.wechatLogin === "boolean"
                 ? h.wechatLogin
                 : !this.data.dev,
             healthLoaded: true,
+            wholesaleEnabled: caps.wholesaleEnabled,
+            clearanceEnabled: caps.clearanceEnabled,
+            loginSubtitle: resolveLoginSubtitle(
+              caps.wholesaleEnabled,
+              caps.clearanceEnabled,
+            ),
           });
         })
         .catch(() => {

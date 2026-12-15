@@ -195,7 +195,9 @@ public class FrequentPurchaseQueryService {
                     0,
                     stats.lastUnitPriceCents,
                     1,
-                    1));
+                    1,
+                    1,
+                    false));
         }
         return result;
     }
@@ -247,7 +249,9 @@ public class FrequentPurchaseQueryService {
                 available,
                 currentPriceCents,
                 offer.minOrderQty(),
-                offer.purchaseStep());
+                offer.purchaseStep(),
+                effectiveMinQty,
+                mixedWaivable);
     }
 
     private FrequentPurchaseItemResponseDTO hydrateClearance(
@@ -294,7 +298,9 @@ public class FrequentPurchaseQueryService {
                 available,
                 lot.unitOrLotPriceCents(),
                 1,
-                1);
+                1,
+                1,
+                false);
     }
 
     private static String resolveMerchantName(

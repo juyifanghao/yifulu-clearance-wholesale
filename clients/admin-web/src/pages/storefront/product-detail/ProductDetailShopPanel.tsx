@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Check, MapPin, ShieldCheck, Store } from "lucide-react";
+import { Check, FileText, MapPin, ShieldCheck, Store } from "lucide-react";
+import type { MerchantTaxPolicyDTO } from "../../../generated/contracts";
 import { SF_BTN_OUTLINE, SellerBadge } from "../StorefrontPrimitives";
 import * as storefrontApiMod from "../storefrontApi";
+import { formatTaxPolicyDisclosure } from "../storefrontFormat";
 import type { CatalogDetail, PickupPointItem } from "../storefrontTypes";
 
 interface ProductDetailShopPanelProps {
@@ -10,6 +12,7 @@ interface ProductDetailShopPanelProps {
     "merchantId" | "merchantName" | "sellerType" | "scene"
   > & { logoRef?: string };
   shopLogoRef?: string;
+  taxPolicy?: MerchantTaxPolicyDTO | null;
   isClearance?: boolean;
   pickupStores: PickupPointItem[];
   onOpenShop: (merchantId: string) => void;
@@ -18,12 +21,14 @@ interface ProductDetailShopPanelProps {
 export function ProductDetailShopPanel({
   detail,
   shopLogoRef,
+  taxPolicy,
   isClearance,
   pickupStores,
   onOpenShop,
 }: ProductDetailShopPanelProps) {
   const [failedLogoKey, setFailedLogoKey] = useState("");
   const clearanceMode = isClearance ?? detail.scene === "CLEARANCE";
+  const taxDisclosure = formatTaxPolicyDisclosure(taxPolicy, detail.sellerType);
   const resolvedLogoRef = (shopLogoRef || detail.logoRef || "").trim();
   const currentLogoKey = resolvedLogoRef
     ? `${detail.merchantId}::${resolvedLogoRef}`
@@ -68,6 +73,39 @@ export function ProductDetailShopPanel({
           <Store size={15} />
           进入店铺主页
         </button>
+
+        {taxDisclosure && (
+          <div
+            className="space-y-1.5 rounded-lg border border-line bg-surface p-3"
+            data-testid="product-detail-tax-policy-disclosure"
+          >
+            <div className="flex items-center gap-1.5 text-dense font-bold text-ink-storefront">
+              <FileText
+                size={14}
+                className={
+                  taxDisclosure.supportsOnlineInvoicing
+                    ? "shrink-0 text-status-success-emerald"
+                    : "shrink-0 text-ink-muted"
+                }
+              />
+              <b>税票与开票政策</b>
+            </div>
+            <div>
+              <span
+                className={`inline-block rounded px-2 py-0.5 text-caption font-semibold ${
+                  taxDisclosure.supportsOnlineInvoicing
+                    ? "bg-status-success-soft text-status-success-ink"
+                    : "bg-canvas-muted text-ink-secondary"
+                }`}
+              >
+                {taxDisclosure.badgeText}
+              </span>
+            </div>
+            <p className="text-caption leading-relaxed text-ink-secondary">
+              {taxDisclosure.summaryText}
+            </p>
+          </div>
+        )}
 
         {pickupStores.length > 0 && (
           <div className="space-y-2 rounded-lg border border-line bg-surface p-3">

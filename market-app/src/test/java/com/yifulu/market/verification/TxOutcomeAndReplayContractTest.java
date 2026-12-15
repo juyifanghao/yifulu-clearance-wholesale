@@ -58,7 +58,7 @@ class TxOutcomeAndReplayContractTest {
             @SuppressWarnings("unchecked")
             long total1 = ((Number) ((Map<String, Object>) previewEnv.get("data")).get("totalCents")).longValue();
             var place1 = new Commands.PlaceOrder(preview1.selections(), preview1.delivery(),
-                    preview1.pickupPointId(), preview1.fromCart(), total1);
+                    preview1.pickupPointId(), preview1.fromCart(), total1, null, null, true);
 
             String placeKey = f.key();
             var placeEnv = postCommand(f, router, buyer.token(), "order.place", placeKey, place1, 200);
@@ -74,7 +74,7 @@ class TxOutcomeAndReplayContractTest {
             @SuppressWarnings("unchecked")
             long total2 = ((Number) ((Map<String, Object>) previewEnv2.get("data")).get("totalCents")).longValue();
             var place2 = new Commands.PlaceOrder(preview2.selections(), preview2.delivery(),
-                    preview2.pickupPointId(), preview2.fromCart(), total2);
+                    preview2.pickupPointId(), preview2.fromCart(), total2, null, null, true);
 
             // Admin disables CLEARANCE and restricts allowedSellerTypes to SELF_OPERATED only
             var restrictedSettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,

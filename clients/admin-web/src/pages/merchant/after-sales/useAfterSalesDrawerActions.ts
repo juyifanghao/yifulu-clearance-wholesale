@@ -42,15 +42,16 @@ export function useAfterSalesDrawerActions({
   const effectiveMerchantId = merchantId || detail.merchantId || "";
   const [reviewNote, setReviewNote] = useState("");
   const [inspectNote, setInspectNote] = useState(DEFAULT_INSPECT_NOTE);
-  const [counterAmountsYuan, setCounterAmountsYuan] = useState<
-    Record<string, string>
-  >(() => {
+  const [initialCounterAmounts] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     for (const [lineId, cents] of Object.entries(detail.lineCents ?? {})) {
       initial[lineId] = cents > 0 ? centsToYuanInput(cents) : "";
     }
     return initial;
   });
+  const [counterAmountsYuan, setCounterAmountsYuan] = useState<
+    Record<string, string>
+  >(() => ({ ...initialCounterAmounts }));
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -183,8 +184,18 @@ export function useAfterSalesDrawerActions({
     }
   };
 
+  const counterAmountsDirty = Object.keys({
+    ...initialCounterAmounts,
+    ...counterAmountsYuan,
+  }).some(
+    (lineId) =>
+      (counterAmountsYuan[lineId] ?? "").trim() !==
+      (initialCounterAmounts[lineId] ?? "").trim(),
+  );
+
   const dirty = Boolean(
-    (detail.state === "APPLIED" && reviewNote.trim()) ||
+    (detail.state === "APPLIED" &&
+      (Boolean(reviewNote.trim()) || counterAmountsDirty)) ||
       (detail.state === "RETURN_IN_TRANSIT" &&
         inspectNote !== DEFAULT_INSPECT_NOTE),
   );

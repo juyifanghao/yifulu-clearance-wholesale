@@ -134,6 +134,7 @@ export function CheckoutNoticesAndSummary({
   const isFreightCollect =
     quote?.freightSettlement === "COLLECT_ON_DELIVERY" ||
     quote?.freightMode === "FREIGHT_COLLECT";
+  const hasMixedOnlineAndCollect = isFreightCollect && displayFreightCents > 0;
   const isNegotiatedFreight =
     Boolean(quote?.freightPendingConfirmation) ||
     quote?.freightMode === "NEGOTIATED_FREIGHT";
@@ -319,7 +320,9 @@ export function CheckoutNoticesAndSummary({
           data-testid="checkout-freight-collect-banner"
         >
           <strong className="block font-bold">
-            专线运费到付提醒（非包邮 · 线上运费 ¥0.00，运费到货后线下付给承运物流商）
+            {hasMixedOnlineAndCollect
+              ? `部分商品专线运费到付提醒（线上运费 ¥${formatYuan(displayFreightCents)} + 部分商品专线到付，到付运费线下付给承运物流商）`
+              : "专线运费到付提醒（非包邮 · 线上运费 ¥0.00，运费到货后线下付给承运物流商）"}
           </strong>
           {freightCollectRange && <p>{freightCollectRange}</p>}
           {quote?.freightNote && (
@@ -557,11 +560,13 @@ export function CheckoutNoticesAndSummary({
             <b className="text-ink-storefront">
               {isNegotiatedFreight
                 ? "待商家核定（下单先锁库存）"
-                : isFreightCollect
-                  ? "¥0.00（专线运费到付，线下付给物流商）"
-                  : displayFreightCents === 0
-                    ? "¥0.00（包邮/免运费）"
-                    : `¥${formatYuan(displayFreightCents)}`}
+                : hasMixedOnlineAndCollect
+                  ? `线上运费 ¥${formatYuan(displayFreightCents)} + 部分商品专线到付（线下付给物流商）`
+                  : isFreightCollect
+                    ? "¥0.00（专线运费到付，线下付给物流商）"
+                    : displayFreightCents === 0
+                      ? "¥0.00（包邮/免运费）"
+                      : `¥${formatYuan(displayFreightCents)}`}
             </b>
           </span>
         </div>

@@ -382,7 +382,16 @@ export function useStorefrontCatalogAndBuyerData({
       if (activeUserIdRef.current !== actorId) return;
       commitCartCache(actorId, updated);
       onOpenCartDrawer();
-      onNotify("订单商品已重新加入进货单", "success");
+      if (plan.cappedCount > 0) {
+        onNotify(
+          `已将 ${plan.mutations.length} 款商品加入进货单，另有 ${plan.cappedCount} 款已达现货上限`,
+          "success",
+        );
+      } else if (plan.mutations.length > 1) {
+        onNotify(`已将 ${plan.mutations.length} 款商品加入进货单`, "success");
+      } else {
+        onNotify("订单商品已重新加入进货单", "success");
+      }
     },
     [
       activeUserIdRef,

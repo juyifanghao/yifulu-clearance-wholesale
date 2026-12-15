@@ -1493,7 +1493,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         private static final Set<String> BUYER_INACTIVE_AFTERSALES_STATES = Set.of(
-                "REFUNDED", "CLOSED", "WITHDRAWN", "REJECTED");
+                "REFUNDED", "CLOSED", "WITHDRAWN");
 
         @Override
         public Optional<BuyerDashboardSummary> summarizeBuyerDashboard(
@@ -1534,7 +1534,17 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             long pendingAppointments = allOf(Appointment.class).stream()
                     .filter(a -> buyerId.equals(a.ownerId())
                             && (AppointmentState.REQUESTED.name().equals(a.state())
-                                    || AppointmentState.ACCEPTED.name().equals(a.state())))
+                                    || AppointmentState.ACCEPTED.name().equals(a.state()))
+                            && a.requestedAt() != null
+                            && a.requestedAt().isAfter(activeAt))
+                    .filter(a -> {
+                        ClearanceLot lot = find(ClearanceLot.class, a.lotId()).orElse(null);
+                        if (lot == null || !lot.isPublished() || lot.isExpired(activeAt)) {
+                            return false;
+                        }
+                        InventoryItem stock = find(InventoryItem.class, lot.stockId()).orElse(null);
+                        return stock != null && stock.available() > 0;
+                    })
                     .count();
             long pendingAfterSales = allOf(AfterSalesCase.class).stream()
                     .filter(c -> buyerId.equals(c.ownerId())

@@ -246,17 +246,25 @@ public class ReliabilityJobs {
             return true;
         }
         tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())), order.version());
+        AfterSalesTimelineAction timeoutAction;
+        String timeoutNote;
+        if (targetState == AfterSalesState.REJECTED) {
+            timeoutAction = AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED;
+            timeoutNote = "申诉期届满自动关闭并释放退款预算";
+        } else if (targetState == AfterSalesState.COUNTER_OFFERED) {
+            timeoutAction = AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED;
+            timeoutNote = "买家超期未确认商家协商还价方案，系统自动关闭售后并释放退款预算";
+        } else {
+            timeoutAction = AfterSalesTimelineAction.RETURN_TIMEOUT_CLOSED;
+            timeoutNote = "同意退货后七天未寄回，关闭售后并释放退款预算";
+        }
         var entry = AfterSalesCase.TimelineEntry.of(
                 now,
                 SYSTEM.userId(),
                 AfterSalesActorRole.SYSTEM,
-                targetState == AfterSalesState.REJECTED
-                        ? AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED
-                        : AfterSalesTimelineAction.RETURN_TIMEOUT_CLOSED,
+                timeoutAction,
                 AfterSalesState.CLOSED,
-                targetState == AfterSalesState.REJECTED
-                        ? "申诉期届满自动关闭并释放退款预算"
-                        : "同意退货后七天未寄回，关闭售后并释放退款预算");
+                timeoutNote);
         var closed = afterSalesCase.withdraw(entry);
         tx.save(closed, afterSalesCase.version());
         eventJournal.emit(tx, SYSTEM, OutboxEventType.AFTER_SALES_CLOSED, closed);
@@ -407,7 +415,10 @@ public class ReliabilityJobs {
     private void expireOperationalTimeouts(int ordersExpired) {
         int afterSalesChanged = 0;
         for (AfterSalesState targetState : List.of(
-                AfterSalesState.APPLIED, AfterSalesState.REJECTED, AfterSalesState.RETURN_REQUIRED)) {
+                AfterSalesState.APPLIED,
+                AfterSalesState.COUNTER_OFFERED,
+                AfterSalesState.REJECTED,
+                AfterSalesState.RETURN_REQUIRED)) {
             afterSalesChanged += expireAfterSales(targetState);
         }
         int shipmentsAutoConfirmed = 0;

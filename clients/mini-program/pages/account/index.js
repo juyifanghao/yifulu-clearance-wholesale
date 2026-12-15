@@ -1,10 +1,20 @@
 const ui = require("../../utils/ui");
 const capabilities = require("../../utils/capabilities");
+const {
+  resolveFrequentEffectiveMin,
+  computeFrequentCartAddPlan,
+  planFrequentBatchCartAdd,
+  resolveEmptyBrowseTarget,
+} = require("./frequentCart");
 const { api, run, form } = ui;
 
 function decorateFrequentItem(raw) {
   const item = raw && typeof raw === "object" ? raw : {};
-  const minOrderQty = Math.max(1, Number(item.minOrderQty || 1));
+  const meta = resolveFrequentEffectiveMin(item);
+  const minOrderQty = meta.minOrderQty;
+  const effectiveMinQty = meta.effectiveMinQty;
+  const purchaseStep = meta.purchaseStep;
+  const mixedWaivable = meta.mixedWaivable;
   const unit = String(item.unit || "件").trim() || "件";
   const imageSrc =
     item.purchasable === false
@@ -12,8 +22,34 @@ function decorateFrequentItem(raw) {
       : item.listingId && item.image
         ? ui.mediaUrl(item.listingId, item.image)
         : "";
+  const isMixedWaivedAdd =
+    item.scene === "WHOLESALE" && mixedWaivable && effectiveMinQty < minOrderQty;
+  const canQuickCart =
+    Boolean(item.purchasable) &&
+    item.scene === "WHOLESALE" &&
+    (meta.available === null || meta.available >= effectiveMinQty);
+  const statusSummaryText = !item.purchasable
+    ? "暂不可售或库存不足"
+    : isMixedWaivedAdd
+      ? "现货 " +
+        item.available +
+        unit +
+        " · 混批" +
+        effectiveMinQty +
+        unit +
+        "起加（原" +
+        minOrderQty +
+        unit +
+        "起批）"
+      : "现货 " + item.available + unit + " · " + effectiveMinQty + unit + "起批";
+  const quickAddLabel = isMixedWaivedAdd
+    ? "混批按" + effectiveMinQty + unit + "加车"
+    : "按" + effectiveMinQty + unit + "加车";
   return Object.assign({}, item, {
     minOrderQty,
+    effectiveMinQty,
+    purchaseStep,
+    mixedWaivable,
     unit,
     imageSrc,
     sceneLabel: item.scene === "CLEARANCE" ? "企业清仓" : "源头批发",
@@ -22,7 +58,9 @@ function decorateFrequentItem(raw) {
     lastPurchasedText: item.lastPurchasedAt
       ? ui.timeText(item.lastPurchasedAt)
       : "",
-    canQuickCart: Boolean(item.purchasable) && item.scene === "WHOLESALE",
+    statusSummaryText,
+    quickAddLabel,
+    canQuickCart,
   });
 }
 
@@ -39,6 +77,8 @@ Page({
     clearanceEnabled: true,
     factorySellerEnabled: true,
     accountGuestDesc: "同步常购清单、阶梯议价与电子发票",
+    emptyBrowseUrl: "/pages/wholesale/index",
+    emptyBrowseText: "去逛源头批发",
     healthChecked: false,
     frequentScene: "",
     frequentItems: [],
@@ -52,12 +92,18 @@ Page({
   },
   applyCapabilities(caps, markChecked) {
     if (!caps) return false;
+    const emptyBrowse = resolveEmptyBrowseTarget(
+      caps.wholesaleEnabled,
+      caps.clearanceEnabled,
+    );
     /** @type {Record<string, unknown>} */
     const patch = {
       wholesaleEnabled: caps.wholesaleEnabled,
       clearanceEnabled: caps.clearanceEnabled,
       factorySellerEnabled: caps.factorySellerEnabled,
       accountGuestDesc: caps.accountGuestDesc,
+      emptyBrowseUrl: emptyBrowse.emptyBrowseUrl,
+      emptyBrowseText: emptyBrowse.emptyBrowseText,
     };
     if (markChecked) patch.healthChecked = true;
     let sceneChanged = false;
@@ -174,18 +220,69 @@ Page({
   quickAddFrequent(e) {
     const listingId =
       (e && e.currentTarget && e.currentTarget.dataset.listingId) || "";
-    const qty = Math.max(
+    const fallbackQty = Math.max(
       1,
       Number((e && e.currentTarget && e.currentTarget.dataset.qty) || 1),
     );
     if (!listingId) return Promise.resolve();
+    const matched = (this.data.frequentItems || []).find(
+      (i) => i && i.listingId === listingId,
+    );
+    const targetItem = matched || {
+      listingId,
+      scene: "WHOLESALE",
+      purchasable: true,
+      minOrderQty: fallbackQty,
+      effectiveMinQty: fallbackQty,
+      purchaseStep: 1,
+      unit: "件",
+    };
+    const unit = String(targetItem.unit || "件").trim() || "件";
     return run(this, async () => {
-      await api.command("cart.batchChange", {
+      let cart = null;
+      if (api && typeof api.request === "function") {
+        try {
+          cart = await api.request("/api/cart");
+        } catch (ignored) {
+          cart = null;
+        }
+      }
+      const plan = computeFrequentCartAddPlan(targetItem, cart);
+      if (plan.status === "MAX_STOCK") {
+        if (typeof wx.showToast === "function") {
+          wx.showToast({
+            title: "该商品在进货车中已达最大可售库存",
+            icon: "none",
+          });
+        }
+        return;
+      }
+      if (plan.status === "INSUFFICIENT_STOCK" || plan.delta <= 0) {
+        if (typeof wx.showToast === "function") {
+          wx.showToast({
+            title: "当前可售库存不足起批量",
+            icon: "none",
+          });
+        }
+        return;
+      }
+      const qty = plan.delta;
+      const nextCart = await api.command("cart.batchChange", {
         items: [{ listingId, delta: qty }],
       });
-      await ui.refreshCartBadge();
+      if (nextCart) {
+        ui.syncCartBadge(nextCart);
+      } else {
+        await ui.refreshCartBadge();
+      }
       if (typeof wx.showToast === "function") {
-        wx.showToast({ title: "已按起批量加入进货车", icon: "success" });
+        const title =
+          plan.inCart > 0
+            ? "已按步长加购至 " + plan.targetQty + unit
+            : plan.mixedWaivable && plan.effectiveMinQty < plan.minOrderQty
+              ? "已按混批起购量加车（+" + plan.delta + unit + "）"
+              : "已加入进货车（+" + plan.delta + unit + "）";
+        wx.showToast({ title, icon: "success" });
       }
     });
   },
@@ -195,17 +292,43 @@ Page({
     );
     if (!candidates.length) return Promise.resolve();
     return run(this, async () => {
-      await api.command("cart.batchChange", {
-        items: candidates.map((item) => ({
-          listingId: item.listingId,
-          delta: item.minOrderQty,
-        })),
+      let cart = null;
+      if (api && typeof api.request === "function") {
+        try {
+          cart = await api.request("/api/cart");
+        } catch (ignored) {
+          cart = null;
+        }
+      }
+      const batch = planFrequentBatchCartAdd(candidates, cart);
+      if (!batch.mutations.length) {
+        if (typeof wx.showToast === "function") {
+          wx.showToast({
+            title:
+              batch.skippedMaxStockCount > 0
+                ? "常购商品均已达当前最大可售库存"
+                : "当前暂无可加购的常购商品",
+            icon: "none",
+          });
+        }
+        return;
+      }
+      const nextCart = await api.command("cart.batchChange", {
+        items: batch.mutations,
       });
-      await ui.refreshCartBadge();
+      if (nextCart) {
+        ui.syncCartBadge(nextCart);
+      } else {
+        await ui.refreshCartBadge();
+      }
       if (typeof wx.showToast === "function") {
+        const title =
+          batch.skippedCount > 0
+            ? `已加入 ${batch.mutations.length} 款，${batch.skippedCount} 款已达库存上限`
+            : `已将 ${batch.mutations.length} 款常购货源加入进货车`;
         wx.showToast({
-          title: `已将 ${candidates.length} 款常购货源加入进货车`,
-          icon: "success",
+          title,
+          icon: batch.skippedCount > 0 ? "none" : "success",
         });
       }
     });

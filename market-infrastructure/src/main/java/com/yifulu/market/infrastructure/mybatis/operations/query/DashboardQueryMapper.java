@@ -32,6 +32,7 @@ public interface DashboardQueryMapper {
             SELECT COUNT(*)
             FROM trade_order FORCE INDEX (ix_trade_order_state_created)
             WHERE state IN (
+                'AWAITING_FREIGHT_QUOTE', 'AWAITING_FREIGHT_CONFIRM',
                 'PENDING_PAYMENT', 'CLOSING', 'ACTIVE', 'COMPLETED', 'CLOSED', 'CANCELLED', 'PAYMENT_EXCEPTION'
             )
               AND created_at BETWEEN #{windowStart} AND #{windowEnd}
@@ -46,6 +47,7 @@ public interface DashboardQueryMapper {
             FROM trade_order FORCE INDEX (ix_trade_order_merchant_state_created)
             WHERE merchant_id = #{merchantId}
               AND state IN (
+                  'AWAITING_FREIGHT_QUOTE', 'AWAITING_FREIGHT_CONFIRM',
                   'PENDING_PAYMENT', 'CLOSING', 'ACTIVE', 'COMPLETED', 'CLOSED', 'CANCELLED', 'PAYMENT_EXCEPTION'
               )
               AND created_at BETWEEN #{windowStart} AND #{windowEnd}
@@ -57,6 +59,14 @@ public interface DashboardQueryMapper {
 
     /** 看板平台维度：按订单状态汇总全量订单数（按状态常量走 ix_trade_order_state_created 覆盖索引 ref 计数）。 */
     @Select("""
+            SELECT 'AWAITING_FREIGHT_QUOTE' AS state_key, COUNT(*) AS row_count
+            FROM trade_order FORCE INDEX (ix_trade_order_state_created)
+            WHERE state = 'AWAITING_FREIGHT_QUOTE'
+            UNION ALL
+            SELECT 'AWAITING_FREIGHT_CONFIRM' AS state_key, COUNT(*) AS row_count
+            FROM trade_order FORCE INDEX (ix_trade_order_state_created)
+            WHERE state = 'AWAITING_FREIGHT_CONFIRM'
+            UNION ALL
             SELECT 'PENDING_PAYMENT' AS state_key, COUNT(*) AS row_count
             FROM trade_order FORCE INDEX (ix_trade_order_state_created)
             WHERE state = 'PENDING_PAYMENT'
@@ -374,6 +384,7 @@ public interface DashboardQueryMapper {
             FROM trade_order FORCE INDEX (ix_trade_order_owner_state_created)
             WHERE owner_id = #{buyerId}
               AND state IN (
+                  'AWAITING_FREIGHT_QUOTE', 'AWAITING_FREIGHT_CONFIRM',
                   'PENDING_PAYMENT', 'CLOSING', 'ACTIVE', 'COMPLETED', 'CLOSED', 'CANCELLED', 'PAYMENT_EXCEPTION'
               )
               AND created_at BETWEEN #{windowStart} AND #{windowEnd}
@@ -404,21 +415,31 @@ public interface DashboardQueryMapper {
             @Param("buyerId") String buyerId,
             @Param("activeAt") LocalDateTime activeAt);
 
-    /** 买家个人中心看板：统计买家状态为 REQUESTED 或 ACCEPTED 的看货预约数（覆盖索引 ix_appointment_owner_state）。 */
+    /** 买家个人中心看板：统计买家当前仍有效的看货预约数（命中 ix_appointment_owner_state 与主键，排除已过期/批次不可售/无库存预约）。 */
     @Select("""
             SELECT COUNT(*)
-            FROM appointment FORCE INDEX (ix_appointment_owner_state)
-            WHERE owner_id = #{buyerId}
-              AND state IN ('REQUESTED', 'ACCEPTED')
+            FROM appointment a FORCE INDEX (ix_appointment_owner_state)
+            STRAIGHT_JOIN clearance_lot cl
+                    ON cl.id = a.lot_id
+                   AND cl.state = 'PUBLISHED'
+                   AND cl.expires_at > #{activeAt}
+            STRAIGHT_JOIN inventory_item inv
+                    ON inv.id = cl.stock_id
+                   AND (inv.on_hand - inv.reserved) > 0
+            WHERE a.owner_id = #{buyerId}
+              AND a.state IN ('REQUESTED', 'ACCEPTED')
+              AND a.requested_at > #{activeAt}
             """)
-    long countBuyerPendingAppointments(@Param("buyerId") String buyerId);
+    long countBuyerPendingAppointments(
+            @Param("buyerId") String buyerId,
+            @Param("activeAt") LocalDateTime activeAt);
 
-    /** 买家个人中心看板：统计买家进行中售后工单数（覆盖索引 ix_after_sales_owner_state_created，排除 REFUNDED/CLOSED/WITHDRAWN/REJECTED）。 */
+    /** 买家个人中心看板：统计买家进行中售后工单数（覆盖索引 ix_after_sales_owner_state_created，含待买家申诉的 REJECTED，排除 REFUNDED/CLOSED/WITHDRAWN）。 */
     @Select("""
             SELECT COUNT(*)
             FROM after_sales_case FORCE INDEX (ix_after_sales_owner_state_created)
             WHERE owner_id = #{buyerId}
-              AND state NOT IN ('REFUNDED', 'CLOSED', 'WITHDRAWN', 'REJECTED')
+              AND state NOT IN ('REFUNDED', 'CLOSED', 'WITHDRAWN')
             """)
     long countBuyerPendingAfterSales(@Param("buyerId") String buyerId);
 }

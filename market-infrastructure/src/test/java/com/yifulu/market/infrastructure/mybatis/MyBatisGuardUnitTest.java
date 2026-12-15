@@ -10,9 +10,18 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
+import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow;
+import com.yifulu.market.infrastructure.mybatis.tx.RelationalBatchMapper;
+import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.RecordComponent;
+import java.lang.reflect.Type;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.plugin.Invocation;
 import org.apache.ibatis.session.Configuration;
@@ -214,6 +223,63 @@ class MyBatisGuardUnitTest {
         assertEquals("m2", plans.get(3).tableName());
         assertEquals("ALL", plans.get(3).accessType());
         assertEquals(20L, plans.get(3).rowsExaminedPerScan());
+    }
+
+    @Test
+    void tradeOrderRowSelectStatementsProjectEveryRecordComponent() {
+        List<String> expectedColumns = java.util.Arrays.stream(TradeOrderRow.class.getRecordComponents())
+                .map(RecordComponent::getName)
+                .map(MyBatisGuardUnitTest::camelToSnake)
+                .toList();
+        int checkedStatements = 0;
+        for (Class<?> mapper : List.of(TradeOrderMapper.class, RelationalBatchMapper.class)) {
+            for (Method method : mapper.getDeclaredMethods()) {
+                Select select = method.getAnnotation(Select.class);
+                if (select == null || !returnsTradeOrderRow(method)) {
+                    continue;
+                }
+                checkedStatements++;
+                String sql = String.join("\n", select.value()).toLowerCase(Locale.ROOT);
+                for (String column : expectedColumns) {
+                    assertTrue(
+                            sql.contains(column),
+                            () -> mapper.getSimpleName() + "." + method.getName()
+                                    + " 缺少 TradeOrderRow 列投影: " + column);
+                }
+            }
+        }
+        assertTrue(checkedStatements >= 17, "必须覆盖全部 TradeOrderRow 查询语句，实际=" + checkedStatements);
+    }
+
+    private static boolean returnsTradeOrderRow(Method method) {
+        if (method.getReturnType() == TradeOrderRow.class) {
+            return true;
+        }
+        Type generic = method.getGenericReturnType();
+        if (generic instanceof ParameterizedType pt) {
+            for (Type arg : pt.getActualTypeArguments()) {
+                if (arg == TradeOrderRow.class) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String camelToSnake(String name) {
+        var sb = new StringBuilder(name.length() + 8);
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isUpperCase(c)) {
+                if (i > 0) {
+                    sb.append('_');
+                }
+                sb.append(Character.toLowerCase(c));
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private static final class FakeTenantLineInterceptor implements Interceptor {

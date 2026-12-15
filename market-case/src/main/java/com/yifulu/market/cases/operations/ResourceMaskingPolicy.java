@@ -180,7 +180,14 @@ public final class ResourceMaskingPolicy {
                 order.refundBudget(),
                 order.createdAt(),
                 order.expiresAt(),
-                order.sellerType());
+                order.sellerType(),
+                order.freightMode(),
+                order.freightSettlement(),
+                order.freightNote(),
+                order.purchasePurpose(),
+                order.disclosureAckDigest(),
+                order.disclosureAckAt(),
+                order.taxPolicySnapshot());
     }
 
     public static String maskPhone(String phone) {

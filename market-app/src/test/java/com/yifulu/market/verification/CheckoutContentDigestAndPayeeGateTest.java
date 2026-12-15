@@ -93,13 +93,29 @@ class CheckoutContentDigestAndPayeeGateTest {
 
             // 3a. Java 直接携原 expectedPreviewId 下单 -> 必须抛 CHECKOUT_CHANGED_REPREVIEW，零库存预占、零建单
             BusinessException directEx = assertThrows(BusinessException.class,
-                    () -> f.checkout.place(buyerActor, f.key(), Commands.PlaceOrder.fromQuote(originalQuote)));
+                    () -> f.checkout.place(buyerActor, f.key(), new Commands.PlaceOrder(
+                            previewCmd.selections(),
+                            previewCmd.delivery(),
+                            previewCmd.pickupPointId(),
+                            previewCmd.fromCart(),
+                            originalQuote.totalCents(),
+                            originalQuote.id(),
+                            null,
+                            true)));
             assertSame(TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW, directEx.errorCode().orElseThrow());
             assertEquals("CHECKOUT_CHANGED_REPREVIEW", directEx.code());
 
             // 3b. HTTP POST /api/commands/order.place 携原 expectedPreviewId -> 409 CHECKOUT_CHANGED_REPREVIEW + REJECTED
             var httpResp = api.command("order.place", buyerSession.token(), f.key(),
-                    Commands.PlaceOrder.fromPreview(previewCmd, originalQuote));
+                    new Commands.PlaceOrder(
+                            previewCmd.selections(),
+                            previewCmd.delivery(),
+                            previewCmd.pickupPointId(),
+                            previewCmd.fromCart(),
+                            originalQuote.totalCents(),
+                            originalQuote.id(),
+                            null,
+                            true));
             assertEquals(409, httpResp.status(), httpResp::bodyText);
             var httpBody = httpResp.jsonMap(f.json);
             assertEquals("CHECKOUT_CHANGED_REPREVIEW", httpBody.get("code"));
@@ -119,7 +135,15 @@ class CheckoutContentDigestAndPayeeGateTest {
             assertNotEquals(originalQuote.id(), refreshedQuote.id());
 
             var placedResp = api.command("order.place", buyerSession.token(), f.key(),
-                    Commands.PlaceOrder.fromPreview(previewCmd, refreshedQuote));
+                    new Commands.PlaceOrder(
+                            previewCmd.selections(),
+                            previewCmd.delivery(),
+                            previewCmd.pickupPointId(),
+                            previewCmd.fromCart(),
+                            refreshedQuote.totalCents(),
+                            refreshedQuote.id(),
+                            null,
+                            true));
             assertEquals(200, placedResp.status(), placedResp::bodyText);
             String placedOrderId = String.valueOf(placedResp.dataMap(f.json).get("id"));
             TradeOrder placedOrder = f.get(TradeOrder.class, placedOrderId);
@@ -317,7 +341,15 @@ class CheckoutContentDigestAndPayeeGateTest {
             CheckoutQuote validQuote = f.checkout.preview(buyerActor, previewCmd);
             assertEquals(10500L, validQuote.totalCents());
             TradeOrder validOrder = f.checkout.place(
-                    buyerActor, f.key(), Commands.PlaceOrder.fromPreview(previewCmd, validQuote));
+                    buyerActor, f.key(), new Commands.PlaceOrder(
+                            previewCmd.selections(),
+                            previewCmd.delivery(),
+                            previewCmd.pickupPointId(),
+                            previewCmd.fromCart(),
+                            validQuote.totalCents(),
+                            validQuote.id(),
+                            null,
+                            true));
             assertEquals("PENDING_PAYMENT", validOrder.state());
             assertEquals(1, f.get(InventoryItem.class, uniqueLot.stockId()).reserved());
         }

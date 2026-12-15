@@ -376,7 +376,7 @@ public final class RelationalEngineExplainFixtures {
         params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingQuotes", Map.of(
                 "buyerId", userId, "activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingAppointments", Map.of(
-                "buyerId", userId));
+                "buyerId", userId, "activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingAfterSales", Map.of(
                 "buyerId", userId));
 

@@ -42,7 +42,10 @@ class ClearanceQuoteExpiryProjectionTest {
             var preview = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, qConsumed.id())),
                             new Delivery(DeliveryMethod.SHIP, "Buyer", "13800000000", "Warehouse"), null, false));
-            f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preview));
+            var basePlace = Commands.PlaceOrder.fromQuote(preview);
+            f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(
+                    basePlace.selections(), basePlace.delivery(), basePlace.pickupPointId(), basePlace.fromCart(),
+                    basePlace.expectedTotalCents(), basePlace.expectedPreviewId(), basePlace.purchasePurpose(), true));
 
             var api = MockMvcApiDriver.of(f);
 

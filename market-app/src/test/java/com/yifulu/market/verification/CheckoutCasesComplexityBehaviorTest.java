@@ -237,11 +237,17 @@ class CheckoutCasesComplexityBehaviorTest {
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, issued.id())),
                             MarketTestWorld.delivery("SHIP"), null, false));
 
-            TradeOrder placed = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote1));
+            Commands.PlaceOrder base1 = Commands.PlaceOrder.fromQuote(quote1);
+            TradeOrder placed = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(
+                    base1.selections(), base1.delivery(), base1.pickupPointId(), base1.fromCart(),
+                    base1.expectedTotalCents(), base1.expectedPreviewId(), base1.purchasePurpose(), true));
             assertEquals(78000L, placed.goodsCents());
             // 同一报价单已被消费，再次使用该报价单下单必须拒绝
+            Commands.PlaceOrder base2 = Commands.PlaceOrder.fromQuote(quote2);
             BusinessException reuseRejected = assertThrows(BusinessException.class,
-                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(quote2)));
+                    () -> f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(
+                            base2.selections(), base2.delivery(), base2.pickupPointId(), base2.fromCart(),
+                            base2.expectedTotalCents(), base2.expectedPreviewId(), base2.purchasePurpose(), true)));
             assertEquals("QUOTE_EXPIRED_OR_UNAVAILABLE", reuseRejected.code());
         }
     }

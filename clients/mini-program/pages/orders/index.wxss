@@ -65,6 +65,10 @@
   padding-top: 18rpx;
 }
 
+.service-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .service-cell {
   position: relative;
   background: rgba(255, 255, 255, 0.16);

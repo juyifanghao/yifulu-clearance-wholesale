@@ -604,22 +604,49 @@ public class BulkCatalogImportCases {
         return raw == null ? "" : raw.strip();
     }
 
-    private static String describeError(String code) {
+    static String describeError(String code) {
         if (code == null || code.isBlank()) {
-            return "字段校验失败";
+            return "商品字段校验未通过，请检查价格、库存、类目、成色及必填项格式";
         }
-        return switch (code) {
+        return switch (code.strip()) {
             case "DUPLICATE_SKU" -> "店内 SKU 编码已存在或批次内重复";
             case "DUPLICATE_ASSET" -> "店内清仓资产编号已存在或批次内重复";
-            case "CATEGORY_NOT_APPROVED", "CATEGORY_NOT_ENABLED", "INVALID_CATEGORY_CODE" -> "类目未开通或不在商家经营白名单内";
-            case "IMAGES_REQUIRED", "EVIDENCE_NOT_FOUND", "INVALID_EVIDENCE_PURPOSE", "EVIDENCE_NOT_OWNED" ->
-                "商品图片凭证缺失、无权使用或非 PRODUCT 类型";
+            case "BULK_IMPORT_LIMIT_EXCEEDED" -> "单次批量导入最多支持 50 行，请分批导入";
+            case "INVALID_BULK_IMPORT" -> "批量导入行数据不完整或格式不正确";
+            case "CATEGORY_NOT_ALLOWED", "CATEGORY_NOT_APPROVED", "CATEGORY_NOT_ENABLED", "INVALID_CATEGORY",
+                    "INVALID_CATEGORY_CODE" ->
+                "类目未开通或不在商家经营白名单内";
+            case "IMAGES_REQUIRED", "EVIDENCE_REQUIRED", "EVIDENCE_NOT_FOUND", "WRONG_EVIDENCE_PURPOSE",
+                    "INVALID_EVIDENCE_PURPOSE", "EVIDENCE_NOT_OWNED", "INVALID_IMAGE_ID", "INVALID_IMAGE" ->
+                "商品图片凭证缺失、无权使用或图片用途类型不匹配";
+            case "NOT_FOUND" -> "关联的图片凭证或规则记录不存在或无权使用";
+            case "FORBIDDEN" -> "当前账号无权使用所选凭证或执行该导入操作";
             case "FIRST_TIER_MUST_START_AT_ONE", "TIERS_NOT_STRICTLY_INCREASING", "TIER_PRICE_INCREASE",
                     "INVALID_TIERS" ->
                 "阶梯价格配置不合法（首档须从 1 开始，数量递增且单价不升）";
-            case "LISTING_EXPIRED" -> "清仓截止有效期必须晚于当前时间";
+            case "INVALID_CONDITION", "INVALID_DISCLOSURE", "MISSING_DISCLOSURE" ->
+                "清仓成色枚举无效或披露信息不完整（仅支持全新尾货、展示样机、二手设备、混合资产或其他）";
+            case "INVALID_STOCK" -> "初始库存须为 0 至 1000000 之间的整数";
+            case "INVALID_AMOUNT", "PRICE_MUST_BE_POSITIVE", "INVALID_DELIVERY_FEE" -> "商品单价或运费金额无效，请填写合法金额";
+            case "INVALID_QUANTITY", "INVALID_PURCHASE_STEP", "BELOW_MINIMUM" -> "起批量、加购步长或资产数量须为合法正整数";
+            case "INVALID_TITLE" -> "商品标题不能为空且长度不能超过 160 个字符";
+            case "INVALID_SKU" -> "SKU 编码不能为空且长度不能超过 80 个字符";
+            case "INVALID_SPU" -> "SPU 编码长度不能超过 80 个字符";
+            case "INVALID_UNIT" -> "计量单位不能为空且长度不能超过 30 个字符";
+            case "INVALID_DESCRIPTION" -> "商品描述不能为空且长度不能超过 3000 个字符";
+            case "INVALID_DELIVERY" -> "请至少配置一种有效的交付方式（快递发货或到店自提）";
+            case "INVALID_SALE_MODE" -> "清仓销售模式无效（仅支持按件零售或整批打包）";
+            case "INVALID_ASSET_LINES", "INVALID_ASSETS", "INVALID_ASSET_REF", "INVALID_ASSET_NAME" ->
+                "清仓资产明细、资产编号或名称不完整";
             case "PIECE_REQUIRES_HOMOGENEOUS_ASSET" -> "按件清仓模式仅允许包含 1 条同质资产明细";
-            default -> "校验未通过（" + code + "）";
+            case "INVALID_DEFECTS", "INVALID_LOCATION", "INVALID_HANDOVER_TERMS", "INVALID_AFTERSALES_TERMS",
+                    "INVALID_POLICY_VERSION", "INVALID_OWNERSHIP_DECLARATION", "INVALID_YEAR" ->
+                "清仓瑕疵、所在地、交接或售后披露信息不完整或格式无效";
+            case "LISTING_EXPIRED", "INVALID_INSTANT", "MISSING_EXPIRY" -> "清仓截止有效期格式无效或必须晚于当前时间";
+            case "TOO_MANY_SPECS", "INVALID_SPEC_NAME", "INVALID_SPEC_VALUE" -> "商品规格属性最多 10 项，且属性名和属性值不能为空";
+            case "MIXED_GROUP_MISMATCH", "MIXED_UNIT_MISMATCH" -> "所选混批规则不属于当前店铺或计量单位不匹配";
+            case "MERCHANT_NOT_ACTIVE" -> "当前店铺未处于正常营业状态，暂不可导入商品";
+            default -> "商品字段校验未通过，请检查价格、库存、类目、成色及必填项格式";
         };
     }
 }

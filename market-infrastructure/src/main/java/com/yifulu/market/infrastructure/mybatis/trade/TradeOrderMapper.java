@@ -18,7 +18,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE id = #{id}
             """)
@@ -32,7 +34,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE id = #{id}
             FOR UPDATE
@@ -47,7 +51,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -64,7 +70,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -81,7 +89,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE phone_bidx = #{phoneBidx}
             ORDER BY created_at DESC, id DESC
@@ -131,7 +141,9 @@ public interface TradeOrderMapper {
                 pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                 payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                 freight_mode, freight_settlement, freight_note, purchase_purpose,
-                disclosure_ack_digest, disclosure_ack_at
+                disclosure_ack_digest, disclosure_ack_at,
+                tax_supported_invoice_types, tax_price_inclusive,
+                tax_freight_invoicable, tax_issue_lead_days
             ) VALUES (
                 #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.scene},
                 #{row.sellerType}, #{row.goodsCents}, #{row.freightCents},
@@ -142,7 +154,9 @@ public interface TradeOrderMapper {
                 #{row.state}, #{row.paymentState}, #{row.paidAt}, #{row.createdAt},
                 #{row.expiresAt}, #{row.updatedAt}, #{row.freightMode},
                 #{row.freightSettlement}, #{row.freightNote}, #{row.purchasePurpose},
-                #{row.disclosureAckDigest}, #{row.disclosureAckAt}
+                #{row.disclosureAckDigest}, #{row.disclosureAckAt},
+                #{row.taxSupportedInvoiceTypes}, #{row.taxPriceInclusive},
+                #{row.taxFreightInvoicable}, #{row.taxIssueLeadDays}
             )
             """)
     int insertOrder(@Param("row") TradeOrderRow row);
@@ -225,7 +239,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -245,7 +261,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -269,7 +287,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -287,7 +307,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{beforeCreatedAt}
@@ -309,7 +331,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -329,7 +353,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -353,7 +379,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -371,7 +399,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND (created_at < #{beforeCreatedAt}
@@ -393,7 +423,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE state = #{state}
             ORDER BY created_at DESC, id DESC
@@ -411,7 +443,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE state = #{state}
               AND (created_at < #{beforeCreatedAt}
@@ -433,7 +467,9 @@ public interface TradeOrderMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE state = #{state}
               AND expires_at < #{now}

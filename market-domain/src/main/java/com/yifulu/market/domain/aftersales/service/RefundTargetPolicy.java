@@ -30,7 +30,8 @@ public final class RefundTargetPolicy {
             int availablePost,
             int availableUnshipped,
             TreeMap<String, Integer> remainingByShipment,
-            boolean nonDivisibleInProgress) {}
+            boolean nonDivisibleInProgress,
+            boolean moneyExhausted) {}
 
     private static ComputedLine computeLine(
             TradeOrder order,
@@ -42,6 +43,10 @@ public final class RefundTargetPolicy {
         int heldQty = budget.heldQty().getOrDefault(lineId, 0);
         int paidQty = budget.paidQty().getOrDefault(lineId, 0);
         int wholeRemaining = Math.max(0, line.quantity() - heldQty - paidQty);
+        long lineHeldCents = budget.heldCents().getOrDefault(lineId, 0L);
+        long linePaidCents = budget.paidCents().getOrDefault(lineId, 0L);
+        long lineRemainingCents = Math.max(0L, line.goodsCents() - lineHeldCents - linePaidCents);
+        boolean moneyExhausted = lineRemainingCents <= 0L;
         boolean nonDivisibleInProgress = line.goodsCents() % line.quantity() != 0 && heldQty > 0;
         int received = order.received().getOrDefault(lineId, 0);
         int availablePost = received - budget.confirmedReceived(lineId)
@@ -75,7 +80,7 @@ public final class RefundTargetPolicy {
         }
         remainingByShipment.values().removeIf(value -> value <= 0);
         return new ComputedLine(wholeRemaining, received, availablePost, availableUnshipped,
-                remainingByShipment, nonDivisibleInProgress);
+                remainingByShipment, nonDivisibleInProgress, moneyExhausted);
     }
 
     public static RefundPoolAvailability availability(
@@ -86,16 +91,18 @@ public final class RefundTargetPolicy {
         for (var line : order.lines()) {
             String lineId = line.lineId();
             var computed = computeLine(order, active, inTransitByLine.getOrDefault(lineId, Map.of()), lineId);
-            int wholeRemaining = computed.wholeRemaining();
+            boolean moneyExhausted = computed.moneyExhausted();
+            int wholeRemaining = moneyExhausted ? 0 : computed.wholeRemaining();
             String blockedCode = computed.nonDivisibleInProgress()
                     ? "NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS"
                     : "";
             boolean hardBlocked = !blockedCode.isEmpty();
-            int rawPostAvailable = Math.min(wholeRemaining, Math.max(0, computed.availablePost()));
-            int postAvailable = hardBlocked ? 0 : rawPostAvailable;
+            boolean clamped = hardBlocked || moneyExhausted;
+            int rawPostAvailable = clamped ? 0 : Math.min(wholeRemaining, Math.max(0, computed.availablePost()));
+            int postAvailable = clamped ? 0 : rawPostAvailable;
             int postOccupied = Math.max(0, computed.received() - rawPostAvailable);
             var inTransit = new TreeMap<String, Integer>();
-            if (!hardBlocked) {
+            if (!clamped) {
                 computed.remainingByShipment().forEach((shipmentId, remaining) -> {
                     int capped = Math.min(wholeRemaining, remaining);
                     if (capped > 0) {
@@ -103,12 +110,12 @@ public final class RefundTargetPolicy {
                     }
                 });
             }
-            int unshippedAvailable = hardBlocked
+            int unshippedAvailable = clamped
                     ? 0
                     : Math.min(wholeRemaining, Math.max(0, computed.availableUnshipped()));
-            boolean requiresShipmentSelection = !hardBlocked && computed.remainingByShipment().size() > 1;
+            boolean requiresShipmentSelection = !clamped && computed.remainingByShipment().size() > 1;
             int preReceiptAutoAvailable;
-            if (hardBlocked) {
+            if (clamped) {
                 preReceiptAutoAvailable = 0;
             } else if (computed.remainingByShipment().size() == 1) {
                 int sole = computed.remainingByShipment().values().iterator().next();
@@ -117,7 +124,7 @@ public final class RefundTargetPolicy {
                 preReceiptAutoAvailable = unshippedAvailable;
             }
             boolean hasPre = computed.availableUnshipped() > 0 || !computed.remainingByShipment().isEmpty();
-            boolean requiresPoolSelection = !hardBlocked && hasPre && postAvailable > 0;
+            boolean requiresPoolSelection = !clamped && hasPre && postAvailable > 0;
             lines.put(lineId, new RefundPoolAvailability.LinePool(
                     wholeRemaining,
                     computed.received(),

@@ -11,6 +11,57 @@ import {
 } from "../../../queries/merchantQueries";
 import type { Order, ToastMessage } from "../../../types";
 
+const FREIGHT_NOTE_MAX_LEN = 500;
+
+export function splitFreightQuoteNote(raw?: string | null): {
+  handlingTerms: string;
+  note: string;
+} {
+  const text = (raw ?? "").trim();
+  if (!text) return { handlingTerms: "", note: "" };
+  const sepIndex = text.indexOf("｜");
+  if (sepIndex < 0) {
+    return { handlingTerms: text, note: "" };
+  }
+  return {
+    handlingTerms: text.slice(0, sepIndex).trim(),
+    note: text.slice(sepIndex + 1).trim(),
+  };
+}
+
+export function combinedFreightNoteLength(
+  handlingTerms: string,
+  note: string,
+): number {
+  const terms = handlingTerms.trim();
+  const extra = note.trim();
+  if (!terms && !extra) return 0;
+  return terms && extra ? terms.length + 1 + extra.length : terms.length + extra.length;
+}
+
+function buildBaselineFromFields(
+  freightCents?: number | null,
+  freightNote?: string | null,
+  state?: string,
+): {
+  freightYuan: string;
+  handlingTerms: string;
+  note: string;
+} {
+  const freightYuan =
+    typeof freightCents === "number" && freightCents > 0
+      ? centsToYuanInput(freightCents)
+      : state === "AWAITING_FREIGHT_CONFIRM" && freightCents === 0
+        ? "0.00"
+        : "";
+  const parsed = splitFreightQuoteNote(freightNote);
+  return {
+    freightYuan,
+    handlingTerms: parsed.handlingTerms,
+    note: parsed.note,
+  };
+}
+
 export function OrderFreightQuoteCard({
   liveUserId,
   merchantId,
@@ -28,20 +79,30 @@ export function OrderFreightQuoteCard({
   onFreightQuoted?: (updated: Order) => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const initialFreightYuan =
-    typeof order.freightCents === "number" && order.freightCents > 0
-      ? centsToYuanInput(order.freightCents)
-      : "";
-  const initialHandlingTerms = order.freightNote ?? "";
-
+  const [baseline, setBaseline] = useState(() =>
+    buildBaselineFromFields(order.freightCents, order.freightNote, order.state),
+  );
   const [freightYuan, setFreightYuan] = useState<string>(
-    () => initialFreightYuan,
+    () => baseline.freightYuan,
   );
   const [handlingTerms, setHandlingTerms] = useState<string>(
-    () => initialHandlingTerms,
+    () => baseline.handlingTerms,
   );
-  const [note, setNote] = useState<string>("");
+  const [note, setNote] = useState<string>(() => baseline.note);
   const [error, setError] = useState<string>("");
+
+  useEffect(() => {
+    const next = buildBaselineFromFields(
+      order.freightCents,
+      order.freightNote,
+      order.state,
+    );
+    setBaseline(next);
+    setFreightYuan(next.freightYuan);
+    setHandlingTerms(next.handlingTerms);
+    setNote(next.note);
+    setError("");
+  }, [order.id, order.freightCents, order.freightNote, order.state]);
 
   const quoteFreightMutation = useQuoteOrderFreightMutation(
     liveUserId,
@@ -49,9 +110,13 @@ export function OrderFreightQuoteCard({
   );
 
   const dirty =
-    freightYuan.trim() !== initialFreightYuan.trim() ||
-    handlingTerms.trim() !== initialHandlingTerms.trim() ||
-    note.trim().length > 0;
+    freightYuan.trim() !== baseline.freightYuan.trim() ||
+    handlingTerms.trim() !== baseline.handlingTerms.trim() ||
+    note.trim() !== baseline.note.trim();
+
+  const combinedLen = combinedFreightNoteLength(handlingTerms, note);
+  const remainingChars = FREIGHT_NOTE_MAX_LEN - combinedLen;
+  const isNoteOverLimit = combinedLen > FREIGHT_NOTE_MAX_LEN;
 
   useEffect(() => {
     onStateChange?.({ busy: quoteFreightMutation.isPending, dirty });
@@ -78,15 +143,41 @@ export function OrderFreightQuoteCard({
       setError("请输入有效的非负核定运费金额（元）");
       return;
     }
+    const trimmedTerms = handlingTerms.trim();
+    const trimmedNote = note.trim();
+    const nextCombinedLen = combinedFreightNoteLength(trimmedTerms, trimmedNote);
+    if (nextCombinedLen > FREIGHT_NOTE_MAX_LEN) {
+      setError(
+        `装卸条款与补充说明合并后不能超过 ${FREIGHT_NOTE_MAX_LEN} 字（当前 ${nextCombinedLen} 字）`,
+      );
+      return;
+    }
     setError("");
     try {
       const outcome = await quoteFreightMutation.submitAsync({
         order,
         freightCents,
-        handlingTerms: handlingTerms.trim(),
-        note: note.trim(),
+        handlingTerms: trimmedTerms,
+        note: trimmedNote,
       });
       if (!outcome.executed) return;
+      const savedBaseline =
+        outcome.data && outcome.data.freightNote !== undefined
+          ? buildBaselineFromFields(
+              outcome.data.freightCents,
+              outcome.data.freightNote,
+              outcome.data.state,
+            )
+          : {
+              freightYuan: centsToYuanInput(freightCents),
+              handlingTerms: trimmedTerms,
+              note: trimmedNote,
+            };
+      setBaseline(savedBaseline);
+      setFreightYuan(savedBaseline.freightYuan);
+      setHandlingTerms(savedBaseline.handlingTerms);
+      setNote(savedBaseline.note);
+      onStateChange?.({ busy: false, dirty: false });
       await onFreightQuoted?.(outcome.data);
       onNotify(
         `已提交核定运费 ${formatMoneyFromCents(freightCents)}，已通知买家确认`,
@@ -188,6 +279,16 @@ export function OrderFreightQuoteCard({
               setNote(e.target.value);
             }}
           />
+          <div
+            data-testid="order-quote-note-counter"
+            className={`mt-1 text-caption ${
+              isNoteOverLimit ? "font-medium text-status-danger" : "text-ink-muted"
+            }`}
+          >
+            {isNoteOverLimit
+              ? `条款与补充说明合并已超出上限（${combinedLen} / ${FREIGHT_NOTE_MAX_LEN} 字，超出 ${Math.abs(remainingChars)} 字）`
+              : `条款与补充说明合并计字：${combinedLen} / ${FREIGHT_NOTE_MAX_LEN} 字（剩余 ${remainingChars} 字）`}
+          </div>
         </div>
 
         {error && <Alert type="error" showIcon title={error} />}
@@ -195,7 +296,7 @@ export function OrderFreightQuoteCard({
         <Space>
           <Button
             type="primary"
-            disabled={!canQuoteFreight}
+            disabled={!canQuoteFreight || isNoteOverLimit}
             loading={quoteFreightMutation.isPending}
             onClick={() => void handleSubmit()}
           >

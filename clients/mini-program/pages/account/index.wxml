@@ -86,7 +86,7 @@
     <view wx:if="{{purchasableWholesaleCount > 1}}" class="frequent-batch-bar">
       <view class="frequent-batch-copy">
         <view class="frequent-batch-title tabular-nums">可一键补货 {{purchasableWholesaleCount}} 款源头批发</view>
-        <view class="muted">按各款最低起批量快速加入进货车</view>
+        <view class="muted">按各款有效起购量步长对齐加入进货车</view>
       </view>
       <view class="btn btn-sm btn-primary frequent-batch-btn" bindtap="quickAddAllFrequent">一键全加进货车</view>
     </view>
@@ -98,7 +98,7 @@
       <view class="empty-panel-title">暂无常购补货记录</view>
       <view class="empty-panel-desc">完成首笔采购订单后，常购货源将自动汇集于此，支持一键复购</view>
       <view class="empty-panel-action">
-        <navigator url="/pages/wholesale/index" open-type="switchTab" class="btn btn-primary">去逛源头批发</navigator>
+        <navigator url="{{emptyBrowseUrl}}" open-type="switchTab" class="btn btn-primary">{{emptyBrowseText}}</navigator>
       </view>
     </view>
     <view wx:else="" class="frequent-list">
@@ -129,11 +129,11 @@
         </view>
         <view class="frequent-item-actions">
           <text class="{{item.purchasable ? 'frequent-status-ok' : 'frequent-status-off'}} tabular-nums">
-            {{item.purchasable ? ('现货 ' + item.available + item.unit + ' · ' + item.minOrderQty + item.unit + '起批') : '暂不可售或库存不足'}}
+            {{item.statusSummaryText}}
           </text>
           <view class="frequent-btns">
             <view class="btn btn-sm btn-outline" data-listing-id="{{item.listingId}}" bindtap="openFrequentDetail">详情</view>
-            <view wx:if="{{item.canQuickCart}}" class="btn btn-sm btn-ghost frequent-add-pill" data-listing-id="{{item.listingId}}" data-qty="{{item.minOrderQty}}" bindtap="quickAddFrequent">按{{item.minOrderQty}}{{item.unit}}加车</view>
+            <view wx:if="{{item.canQuickCart}}" class="btn btn-sm btn-ghost frequent-add-pill" data-listing-id="{{item.listingId}}" data-qty="{{item.effectiveMinQty}}" bindtap="quickAddFrequent">{{item.quickAddLabel}}</view>
           </view>
         </view>
       </view>

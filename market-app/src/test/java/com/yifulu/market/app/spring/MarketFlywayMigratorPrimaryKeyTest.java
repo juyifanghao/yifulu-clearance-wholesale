@@ -24,7 +24,8 @@ class MarketFlywayMigratorPrimaryKeyTest {
                 "V2__aftersales_partial_compensation.sql",
                 "V3__freight_policy_and_order_lock.sql",
                 "V4__merchant_tax_and_invoice_routing.sql",
-                "V5__packaging_and_sample_filters.sql")) {
+                "V5__packaging_and_sample_filters.sql",
+                "V6__trade_order_tax_policy_snapshot.sql")) {
             URL resource = loader.getResource("db/migration-v2/" + script);
             assertNotNull(resource, "生产主类路径缺少 V2 迁移脚本: " + script);
             assertFalse(

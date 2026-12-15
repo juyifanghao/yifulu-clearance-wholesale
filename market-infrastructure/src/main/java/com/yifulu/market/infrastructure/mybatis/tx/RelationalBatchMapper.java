@@ -44,7 +44,9 @@ public interface RelationalBatchMapper {
                    pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
                    payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
-                   disclosure_ack_digest, disclosure_ack_at
+                   disclosure_ack_digest, disclosure_ack_at,
+                   tax_supported_invoice_types, tax_price_inclusive,
+                   tax_freight_invoicable, tax_issue_lead_days
             FROM trade_order
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">

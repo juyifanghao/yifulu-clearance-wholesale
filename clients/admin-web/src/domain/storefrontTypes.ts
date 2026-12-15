@@ -469,6 +469,7 @@ export interface BuyerOrder {
   purchasePurpose?: string;
   disclosureAckDigest?: string;
   disclosureAckAt?: string | null;
+  taxPolicySnapshot?: MerchantTaxPolicyDTO | null;
 }
 
 export interface BuyerShipment {

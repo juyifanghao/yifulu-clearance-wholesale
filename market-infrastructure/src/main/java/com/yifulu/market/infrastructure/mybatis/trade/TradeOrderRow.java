@@ -36,4 +36,8 @@ public record TradeOrderRow(
         String freightNote,
         String purchasePurpose,
         String disclosureAckDigest,
-        LocalDateTime disclosureAckAt) {}
+        LocalDateTime disclosureAckAt,
+        String taxSupportedInvoiceTypes,
+        Boolean taxPriceInclusive,
+        Boolean taxFreightInvoicable,
+        Integer taxIssueLeadDays) {}

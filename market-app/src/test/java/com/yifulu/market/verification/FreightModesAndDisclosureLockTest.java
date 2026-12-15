@@ -450,8 +450,8 @@ class FreightModesAndDisclosureLockTest {
             assertEquals(defectivePreview.disclosureSummaryDigest(), frozenOrder.disclosureAckDigest());
             assertEquals(f.clock.instant(), frozenOrder.disclosureAckAt());
 
-            // 6. Legacy backward-compatible caller omitting both purchasePurpose & disclosureAcknowledged still succeeds
-            var legacyResp = api.command("order.place", buyerSession.token(), f.key(),
+            // 6. Omitting both purchasePurpose & disclosureAcknowledged on defective lot MUST still be rejected (#651)
+            var omittedBothDefectiveResp = api.command("order.place", buyerSession.token(), f.key(),
                     new Commands.PlaceOrder(
                             previewCmd.selections(),
                             previewCmd.delivery(),
@@ -459,18 +459,25 @@ class FreightModesAndDisclosureLockTest {
                             false,
                             defectivePreview.totalCents(),
                             defectivePreview.id()));
-            assertEquals(200, legacyResp.status(), legacyResp::bodyText);
-            TradeOrder legacyOrder = f.get(TradeOrder.class, String.valueOf(legacyResp.dataMap(f.json).get("id")));
-            assertEquals(PurchasePurpose.ENTERPRISE_PROCUREMENT.name(), legacyOrder.purchasePurpose());
-            assertEquals("", legacyOrder.disclosureAckDigest());
-            assertNull(legacyOrder.disclosureAckAt());
+            assertEquals(422, omittedBothDefectiveResp.status(), omittedBothDefectiveResp::bodyText);
+            assertEquals("CLEARANCE_DISCLOSURE_ACK_REQUIRED",
+                    omittedBothDefectiveResp.jsonMap(f.json).get("code"));
+
+            // Brand-new lot (requiresDisclosureAck=false) still allows omitting purchasePurpose & disclosureAcknowledged
+            var brandNewResp = api.command("order.place", buyerSession.token(), f.key(),
+                    Commands.PlaceOrder.fromQuote(brandNewPreview));
+            assertEquals(200, brandNewResp.status(), brandNewResp::bodyText);
+            TradeOrder brandNewOrder = f.get(TradeOrder.class, String.valueOf(brandNewResp.dataMap(f.json).get("id")));
+            assertEquals(PurchasePurpose.ENTERPRISE_PROCUREMENT.name(), brandNewOrder.purchasePurpose());
+            assertEquals("", brandNewOrder.disclosureAckDigest());
+            assertNull(brandNewOrder.disclosureAckAt());
 
             // Verify non-owner cannot confirm another buyer's freight (anti-IDOR NOT_FOUND)
             BusinessException otherConfirm = assertThrows(BusinessException.class,
                     () -> f.checkout.confirmFreight(OTHER, f.key(),
                             new OrderConfirmFreightRequestDTO(frozenOrder.id(), true, frozenOrder.totalCents())));
             assertSame(CommonErrorCode.NOT_FOUND, otherConfirm.errorCode().orElseThrow());
-            assertNotEquals(legacyOrder.id(), frozenOrder.id());
+            assertNotEquals(brandNewOrder.id(), frozenOrder.id());
         }
     }
 }

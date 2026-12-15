@@ -13,6 +13,7 @@ import { shortCode } from "../../../utils/format";
 export type AfterSalesTab =
   | "ALL"
   | "PENDING"
+  | "WAITING_BUYER"
   | "RETURN"
   | "APPROVED"
   | "REFUND"
@@ -38,7 +39,11 @@ export type AfterSalesTabCounts = Record<AfterSalesTab, number>;
 /** 售后状态到中文文案、徽标色调与归属页签的映射 */
 export const STATE_META: Record<string, AfterSalesStateMeta> = {
   APPLIED: { label: "待商家初审", tone: "orange", tab: "PENDING" },
-  COUNTER_OFFERED: { label: "待买家确认还价", tone: "blue", tab: "PENDING" },
+  COUNTER_OFFERED: {
+    label: "待买家确认还价",
+    tone: "blue",
+    tab: "WAITING_BUYER",
+  },
   RETURN_REQUIRED: { label: "待买家退货", tone: "blue", tab: "RETURN" },
   RETURN_IN_TRANSIT: { label: "退货待验货", tone: "orange", tab: "RETURN" },
   APPROVED: { label: "待发起退款", tone: "blue", tab: "APPROVED" },
@@ -194,6 +199,7 @@ export function computeAfterSalesCounts(
   const result: AfterSalesTabCounts = {
     ALL: cases.length,
     PENDING: 0,
+    WAITING_BUYER: 0,
     RETURN: 0,
     APPROVED: 0,
     REFUND: 0,

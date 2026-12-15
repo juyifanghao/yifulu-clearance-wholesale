@@ -1143,6 +1143,7 @@ export interface FinanceOrderResponseDTO {
   sellerType: string;
   shipped: Record<string, number>;
   state: string;
+  taxPolicySnapshot: MerchantTaxPolicyDTO;
   totalCents: number;
   version: number;
 }
@@ -1184,6 +1185,7 @@ export interface FreightPolicyResponseDTO {
 export interface FrequentPurchaseItemResponseDTO {
   available: number;
   currentPriceCents: number;
+  effectiveMinQty: number;
   image: string;
   lastPurchasedAt: string;
   lastUnitPriceCents: number;
@@ -1191,6 +1193,7 @@ export interface FrequentPurchaseItemResponseDTO {
   merchantId: string;
   merchantName: string;
   minOrderQty: number;
+  mixedWaivable: boolean;
   orderCount: number;
   purchasable: boolean;
   purchaseStep: number;
@@ -2258,6 +2261,7 @@ export interface TradeOrderResponseDTO {
   sellerType: string;
   shipped: Record<string, number>;
   state: string;
+  taxPolicySnapshot: MerchantTaxPolicyDTO;
   totalCents: number;
   version: number;
 }

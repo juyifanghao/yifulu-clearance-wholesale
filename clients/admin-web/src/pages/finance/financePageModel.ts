@@ -29,6 +29,16 @@ export interface FinanceTotalsSummary {
   netPaidCents?: number;
 }
 
+/**
+ * 判定发票是否归属平台自营开票主体（兼容历史未下发 issuerMode 字段的存量记录）。
+ * 第三方入驻商家直开（MERCHANT_DIRECT）严禁混入自营开票队列与待办 KPI。
+ */
+export function isSelfOperatedPlatformInvoice(
+  invoice: Pick<PlatformInvoiceItem, "issuerMode">,
+): boolean {
+  return !invoice.issuerMode || invoice.issuerMode === "PLATFORM_SELF_OPERATED";
+}
+
 export function buildOrderStateById(
   orders: Order[],
   remoteOrderStates?: Readonly<Record<string, string>>,
@@ -139,7 +149,7 @@ export function filterFinanceViews({
           .includes(qLower),
       );
 
-  const visibleInvoices = !qLower
+  const matchedInvoices = !qLower
     ? invoices
     : invoices.filter((item) =>
         [
@@ -156,6 +166,11 @@ export function filterFinanceViews({
           .toLowerCase()
           .includes(qLower),
       );
+
+  const visibleInvoices = matchedInvoices.filter(isSelfOperatedPlatformInvoice);
+  const visibleMerchantDirectInvoices = matchedInvoices.filter(
+    (item) => !isSelfOperatedPlatformInvoice(item),
+  );
 
   const visibleWechatShippings = !qLower
     ? wechatShippings
@@ -179,6 +194,7 @@ export function filterFinanceViews({
     visibleRefunds,
     visibleReconciliations,
     visibleInvoices,
+    visibleMerchantDirectInvoices,
     visibleWechatShippings,
   };
 }

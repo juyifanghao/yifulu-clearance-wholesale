@@ -4,16 +4,11 @@
  */
 
 const CONDITION_LABELS = {
-  NEW: "全新未拆封",
-  OPEN_BOX: "开箱未使用",
-  NEAR_NEW: "准新成色",
-  LIKE_NEW: "准新成色",
-  USED_GOOD: "二手良品",
-  USED: "二手设备",
-  REFURBISHED: "翻新整备",
-  DEFECTIVE: "明示瑕疵",
-  FOR_PARTS: "拆件处置",
-  OTHER: "精选资产",
+  NEW_OVERSTOCK: "全新尾货",
+  DISPLAY_SAMPLE: "展示样品",
+  USED_EQUIPMENT: "二手设备",
+  MIXED_ASSETS: "组合尾货",
+  OTHER: "其他成色",
 };
 
 function formatYuan(cents) {
@@ -85,9 +80,10 @@ function resolveConditionLabel(detail) {
     (detail.disclosure && detail.disclosure.condition) || detail.condition || "";
   const key = String(raw).trim().toUpperCase();
   if (!key) return "精选资产";
-  return Object.prototype.hasOwnProperty.call(CONDITION_LABELS, key)
-    ? CONDITION_LABELS[key]
-    : String(raw).trim();
+  if (Object.prototype.hasOwnProperty.call(CONDITION_LABELS, key)) {
+    return CONDITION_LABELS[key];
+  }
+  return /^[A-Z0-9_-]+$/.test(key) ? "其他成色" : String(raw).trim();
 }
 
 function resolveWholesaleMoqPriceCents(detail, minOrderQty) {
@@ -196,6 +192,8 @@ function buildShopSharePayload(shop, options) {
 }
 
 module.exports = {
+  CONDITION_LABELS,
+  resolveConditionLabel,
   buildProductSharePayload,
   buildShopSharePayload,
 };

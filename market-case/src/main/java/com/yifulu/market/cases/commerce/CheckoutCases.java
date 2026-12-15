@@ -60,6 +60,8 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.RecordComponent;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -338,9 +340,7 @@ public class CheckoutCases {
                     PurchasePurpose purchasePurpose = explicitPurpose
                             ? PurchasePurpose.parse(command.purchasePurpose())
                             : PurchasePurpose.ENTERPRISE_PROCUREMENT;
-                    boolean enforceDisclosureAck = explicitPurpose || command.disclosureAcknowledged() != null;
-                    if (enforceDisclosureAck
-                            && disclosureAck.requiresDisclosureAck()
+                    if (disclosureAck.requiresDisclosureAck()
                             && !Boolean.TRUE.equals(command.disclosureAcknowledged())) {
                         throw new BusinessException(TradeErrorCode.CLEARANCE_DISCLOSURE_ACK_REQUIRED);
                     }
@@ -422,7 +422,8 @@ public class CheckoutCases {
                             freightSummary.freightNote(),
                             purchasePurpose.name(),
                             ackDigest,
-                            ackAt);
+                            ackAt,
+                            scope.merchant().taxPolicy());
                     tx.save(new StockReservation(
                             orderId,
                             0,
@@ -473,9 +474,15 @@ public class CheckoutCases {
                     authorization.merchantAny(tx, actor, order.merchantId(), FREIGHT_QUOTE_PERMISSIONS);
                     require(order.stateEnum().isAwaitingFreight(), TradeErrorCode.ORDER_FREIGHT_NOT_QUOTABLE);
                     require(!runtime.now().isAfter(order.expiresAt()), TradeErrorCode.ORDER_EXPIRED);
-                    String combinedNote = composeFreightQuoteNote(command.handlingTerms(), command.note());
+                    boolean explicitNoteProvided = command.handlingTerms() != null || command.note() != null;
+                    String combinedNote = explicitNoteProvided
+                            ? composeFreightQuoteNote(command.handlingTerms(), command.note())
+                            : null;
                     Instant extendedDeadline = runtime.now().plus(runtime.settings().reservationTtl());
                     TradeOrder quoted = order.quoteFreight(command.freightCents(), combinedNote, extendedDeadline);
+                    if (explicitNoteProvided && combinedNote.isEmpty() && !quoted.freightNote().isEmpty()) {
+                        quoted = withClearedFreightNote(quoted);
+                    }
                     StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
                     StockReservation extendedHold = hold.extendDeadline(quoted.expiresAt());
                     if (extendedHold != hold) {
@@ -554,6 +561,24 @@ public class CheckoutCases {
                 ? terms + "｜" + extra
                 : (!terms.isEmpty() ? terms : extra);
         return Checks.text(joined, "FREIGHT_NOTE", 500);
+    }
+
+    private static TradeOrder withClearedFreightNote(TradeOrder order) {
+        try {
+            RecordComponent[] components = TradeOrder.class.getRecordComponents();
+            Class<?>[] paramTypes = new Class<?>[components.length];
+            Object[] values = new Object[components.length];
+            for (int i = 0; i < components.length; i++) {
+                paramTypes[i] = components[i].getType();
+                values[i] = "freightNote".equals(components[i].getName())
+                        ? ""
+                        : components[i].getAccessor().invoke(order);
+            }
+            Constructor<TradeOrder> canonical = TradeOrder.class.getDeclaredConstructor(paramTypes);
+            return canonical.newInstance(values);
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException("Failed to clear TradeOrder freightNote", ex);
+        }
     }
 
     private String deterministicPreviewId(

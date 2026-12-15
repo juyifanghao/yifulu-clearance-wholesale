@@ -87,6 +87,8 @@ export interface MerchantDashboardTodoAndKpiProps {
   pendingQuoteCount: number | null;
   pendingAppointmentCount?: number | null;
   pendingShipmentCount: number | null;
+  pendingFreightQuoteCount?: number | null;
+  pendingFreightConfirmCount?: number | null;
   pendingAfterSalesCount: number | null;
   clearanceEnabled?: boolean;
   canQuotes: boolean;
@@ -112,6 +114,8 @@ export function MerchantDashboardTodoAndKpi({
   pendingQuoteCount,
   pendingAppointmentCount = null,
   pendingShipmentCount,
+  pendingFreightQuoteCount = null,
+  pendingFreightConfirmCount = null,
   pendingAfterSalesCount,
   clearanceEnabled = true,
   canQuotes,
@@ -127,6 +131,10 @@ export function MerchantDashboardTodoAndKpi({
 }: MerchantDashboardTodoAndKpiProps) {
   const cardCount = (clearanceEnabled ? 3 : 2) + (showMoney ? 1 : 0);
   const colSpanXl = Math.floor(24 / cardCount);
+  const showFreightQuoteReminder =
+    canOrders &&
+    pendingFreightQuoteCount !== null &&
+    pendingFreightQuoteCount > 0;
   const showAppointmentReminder =
     clearanceEnabled &&
     canAppointments &&
@@ -201,6 +209,35 @@ export function MerchantDashboardTodoAndKpi({
           </Col>
         )}
       </Row>
+
+      {showFreightQuoteReminder && (
+        <div
+          data-testid="merchant-freight-quote-reminder"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-status-warning-soft px-3.5 py-2.5 text-dense"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-ink-primary">
+            <Tag color="warning" variant="filled" className="m-0 font-medium">
+              待核定运费
+            </Tag>
+            <span>
+              当前有 <strong>{pendingFreightQuoteCount}</strong>{" "}
+              笔协商运费订单等待核定运费，请及时录入运费以免超时释放锁库库存
+              {pendingFreightConfirmCount != null &&
+              pendingFreightConfirmCount > 0
+                ? `（另有 ${pendingFreightConfirmCount} 笔待买家确认运费）`
+                : ""}
+            </span>
+          </div>
+          <Button
+            type="link"
+            size="small"
+            className="h-auto p-0 font-medium"
+            onClick={() => onNavigate("orders")}
+          >
+            前往核定运费 <ArrowRightOutlined className="text-2xs" />
+          </Button>
+        </div>
+      )}
 
       {showAppointmentReminder && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-merchant-border bg-brand-merchant-soft px-3.5 py-2.5 text-dense">

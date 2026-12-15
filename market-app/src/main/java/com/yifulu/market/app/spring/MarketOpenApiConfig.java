@@ -430,7 +430,8 @@ public class MarketOpenApiConfig {
                 "supplierCostCents".equals(field) || "publishedAt".equals(field);
             case "BuyerOrderLineResponseDTO", "FinanceOrderLineResponseDTO" ->
                 "quotationId".equals(field) || "supplierCostCents".equals(field);
-            case "TradeOrderResponseDTO", "FinanceOrderResponseDTO" -> "disclosureAckAt".equals(field);
+            case "TradeOrderResponseDTO", "FinanceOrderResponseDTO" ->
+                "disclosureAckAt".equals(field) || "taxPolicySnapshot".equals(field);
             case "EvidenceResponseDTO" -> "publicUrl".equals(field);
             case "PageResponseDTO" -> "nextCursor".equals(field);
             default -> false;

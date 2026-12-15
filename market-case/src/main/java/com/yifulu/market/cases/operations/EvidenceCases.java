@@ -19,6 +19,7 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -297,12 +298,32 @@ public class EvidenceCases {
                 continue;
             }
             var merchant = tx.find(Merchant.class, merchantId).orElse(null);
-            if (merchant != null
-                    && merchant.isActive()
-                    && !merchant.selfOperated()
-                    && merchant.taxPolicy().supportsOnlineInvoicing()) {
+            if (merchant == null || !merchant.isActive() || merchant.selfOperated()) {
+                continue;
+            }
+            if (merchant.taxPolicy().supportsOnlineInvoicing()
+                    || hasExistingMerchantDirectInvoice(tx, merchantId)) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    private static boolean hasExistingMerchantDirectInvoice(
+            com.yifulu.market.domain.shared.ReadRepository tx, String merchantId) {
+        String cursor = null;
+        for (int page = 0; page < 10; page++) {
+            List<InvoiceRequest> invoices = tx.query(
+                    InvoiceRequest.class, new Repository.Query(null, merchantId, null, cursor, 50));
+            for (InvoiceRequest invoice : invoices) {
+                if (invoice.isMerchantDirect()) {
+                    return true;
+                }
+            }
+            if (invoices.size() < 50) {
+                return false;
+            }
+            cursor = invoices.get(invoices.size() - 1).id();
         }
         return false;
     }

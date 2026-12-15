@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicyDTO;
 import com.yifulu.market.api.dto.trade.BuyerOrderLineResponseDTO;
 import com.yifulu.market.api.dto.trade.CheckoutPreviewResponseDTO;
 import com.yifulu.market.api.dto.trade.ClosedOrderResponseDTO;
@@ -12,6 +13,7 @@ import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.trade.ClosedOrderDisclosure;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -154,7 +156,8 @@ public final class TradeResponseMapper {
                 order.freightNote(),
                 order.purchasePurpose(),
                 order.disclosureAckDigest(),
-                order.disclosureAckAt());
+                order.disclosureAckAt(),
+                toTaxPolicyDto(order.taxPolicySnapshot()));
     }
     public FinanceOrderResponseDTO forFinance(TradeOrder order) {
         return forFinance(order, from(order.delivery()));
@@ -204,7 +207,19 @@ public final class TradeResponseMapper {
                 order.freightNote(),
                 order.purchasePurpose(),
                 order.disclosureAckDigest(),
-                order.disclosureAckAt());
+                order.disclosureAckAt(),
+                toTaxPolicyDto(order.taxPolicySnapshot()));
+    }
+
+    private static MerchantTaxPolicyDTO toTaxPolicyDto(MerchantTaxPolicy policy) {
+        if (policy == null) {
+            return null;
+        }
+        return new MerchantTaxPolicyDTO(
+                policy.supportedInvoiceTypes(),
+                policy.priceTaxInclusive(),
+                policy.freightInvoicable(),
+                policy.issueLeadDays());
     }
 
     private FinanceOrderLineResponseDTO financeLine(String scene, OrderLine line) {

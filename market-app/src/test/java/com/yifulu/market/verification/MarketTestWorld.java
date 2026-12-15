@@ -341,7 +341,20 @@ public final class MarketTestWorld implements AutoCloseable {
     }
 
     public TradeOrder order(String id, int qty) {
-        return checkout.place(BUYER, key(), Commands.PlaceOrder.fromQuote(preview(BUYER, id, qty)));
+        CheckoutQuote quote = preview(BUYER, id, qty);
+        Commands.PlaceOrder base = Commands.PlaceOrder.fromQuote(quote);
+        Commands.PlaceOrder cmd = quote.requiresDisclosureAck()
+                ? new Commands.PlaceOrder(
+                        base.selections(),
+                        base.delivery(),
+                        base.pickupPointId(),
+                        base.fromCart(),
+                        base.expectedTotalCents(),
+                        base.expectedPreviewId(),
+                        base.purchasePurpose(),
+                        true)
+                : base;
+        return checkout.place(BUYER, key(), cmd);
     }
 
     public PaymentOrder paid(TradeOrder order) {

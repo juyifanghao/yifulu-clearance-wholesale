@@ -18,7 +18,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一单一商家一场景，付款/履约/售后用独立事实表达。交易状态不承载所有枚举组合。 */
@@ -29,7 +32,8 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         String state, String paymentState, Map<String, Integer> shipped, Map<String, Integer> received,
         RefundBudget refundBudget, Instant createdAt, Instant expiresAt, String sellerType,
         String freightMode, String freightSettlement, String freightNote,
-        String purchasePurpose, String disclosureAckDigest, Instant disclosureAckAt) implements Aggregate {
+        String purchasePurpose, String disclosureAckDigest, Instant disclosureAckAt,
+        MerchantTaxPolicy taxPolicySnapshot) implements Aggregate {
     private static final Set<String> VALID_ORDER_FREIGHT_MODES = Set.of(
             FreightMode.FIXED.name(),
             FreightMode.FREE.name(),
@@ -89,11 +93,23 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             List<OrderLine> lines,
             long goodsCents, long freightCents, long totalCents, Delivery delivery, String payeeRef,
             String state, String paymentState, Map<String, Integer> shipped, Map<String, Integer> received,
+            RefundBudget refundBudget, Instant createdAt, Instant expiresAt, String sellerType,
+            String freightMode, String freightSettlement, String freightNote,
+            String purchasePurpose, String disclosureAckDigest, Instant disclosureAckAt) {
+        this(id, version, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents, delivery, payeeRef,
+                state, paymentState, shipped, received, refundBudget, createdAt, expiresAt, sellerType,
+                freightMode, freightSettlement, freightNote, purchasePurpose, disclosureAckDigest, disclosureAckAt,
+                null);
+    }
+    public TradeOrder(String id, long version, String ownerId, String merchantId, String scene,
+            List<OrderLine> lines,
+            long goodsCents, long freightCents, long totalCents, Delivery delivery, String payeeRef,
+            String state, String paymentState, Map<String, Integer> shipped, Map<String, Integer> received,
             RefundBudget refundBudget, Instant createdAt, Instant expiresAt, String sellerType) {
         this(id, version, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents, delivery, payeeRef,
                 state, paymentState, shipped, received, refundBudget, createdAt, expiresAt, sellerType,
                 FreightMode.FIXED.name(), FreightSettlement.PREPAID_ONLINE.name(), "",
-                PurchasePurpose.ENTERPRISE_PROCUREMENT.name(), "", null);
+                PurchasePurpose.ENTERPRISE_PROCUREMENT.name(), "", null, null);
     }
     public TradeOrder(String id, long version, String ownerId, String merchantId, String scene,
             List<OrderLine> lines,
@@ -118,6 +134,18 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
     public void requirePaid() {
         require(isPaid(), TradeErrorCode.ORDER_NOT_PAID);
     }
+    /** 解析订单生效的不可变卖家税票政策：优先使用下单时快照，历史 V6 前存量单按销售主体回退商家当前政策。 */
+    public MerchantTaxPolicy effectiveTaxPolicy(Merchant merchant) {
+        if (taxPolicySnapshot != null) {
+            return taxPolicySnapshot;
+        }
+        boolean isSelfOperatedOrder = !sellerType.isBlank()
+                ? SellerType.SELF_OPERATED.name().equals(sellerType)
+                : merchant.selfOperated();
+        return isSelfOperatedOrder && !merchant.selfOperated()
+                ? MerchantTaxPolicy.defaultFor(SellerType.SELF_OPERATED)
+                : merchant.taxPolicy();
+    }
     /** 仅整单未发货且申请全量剩余未发件数退款时，才允许一并退还运费。 */
     public void requireEligibleForFreightRefund(Map<String, Integer> requestedQuantities) {
         boolean allLinesUnshipped = shipped.values().stream().allMatch(shippedQty -> shippedQty == 0);
@@ -138,7 +166,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
                 delivery, payeeRef, nextState.name(), nextPaymentState.name(), nextShipped, nextReceived, budget,
                 createdAt, expiresAt, sellerType, freightMode, freightSettlement, freightNote,
-                purchasePurpose, disclosureAckDigest, disclosureAckAt);
+                purchasePurpose, disclosureAckDigest, disclosureAckAt, taxPolicySnapshot);
     }
     public boolean acceptsPaymentAt(Instant paidAt) {
         return stateEnum().isPayableWindow() && !paidAt.isAfter(expiresAt);
@@ -156,7 +184,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
                 delivery, payeeRef, state, paymentState, shipped, received, refundBudget, createdAt,
                 candidateExpiresAt, sellerType, freightMode, freightSettlement, freightNote,
-                purchasePurpose, disclosureAckDigest, disclosureAckAt);
+                purchasePurpose, disclosureAckDigest, disclosureAckAt, taxPolicySnapshot);
     }
     public TradeOrder quoteFreight(long quotedFreightCents, String nextFreightNote, Instant candidateExpiresAt) {
         TradeOrderState current = stateEnum();
@@ -174,7 +202,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 nextTotalCents, delivery, payeeRef, TradeOrderState.AWAITING_FREIGHT_CONFIRM.name(), paymentState,
                 shipped, received, refundBudget, createdAt, resolvedExpiresAt, sellerType,
                 freightMode, freightSettlement, resolvedNote,
-                purchasePurpose, disclosureAckDigest, disclosureAckAt);
+                purchasePurpose, disclosureAckDigest, disclosureAckAt, taxPolicySnapshot);
     }
     public TradeOrder confirmFreight(Instant candidateExpiresAt) {
         require(stateEnum() == TradeOrderState.AWAITING_FREIGHT_CONFIRM && paymentStateEnum().isUnpaid(),
@@ -185,7 +213,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 delivery, payeeRef, TradeOrderState.PENDING_PAYMENT.name(), paymentState,
                 shipped, received, refundBudget, createdAt, resolvedExpiresAt, sellerType,
                 freightMode, freightSettlement, freightNote,
-                purchasePurpose, disclosureAckDigest, disclosureAckAt);
+                purchasePurpose, disclosureAckDigest, disclosureAckAt, taxPolicySnapshot);
     }
     public TradeOrder paymentException() {
         require(!isPaid(), TradeErrorCode.ORDER_ALREADY_PAID);

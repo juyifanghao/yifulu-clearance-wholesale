@@ -186,7 +186,7 @@ public final class DashboardQueryAdapter {
             }
         }
         long pendingQuotes = mapper.countBuyerPendingQuotes(buyerId, activeAtUtc);
-        long pendingAppointments = mapper.countBuyerPendingAppointments(buyerId);
+        long pendingAppointments = mapper.countBuyerPendingAppointments(buyerId, activeAtUtc);
         long pendingAfterSales = mapper.countBuyerPendingAfterSales(buyerId);
         return Optional.of(new BuyerDashboardSummary(
                 ordersCreated,

@@ -323,7 +323,7 @@ export function resolveWorkspaceIdentity({
   };
 }
 
-/** 计算待发货订单角标数（商家端优先采用服务端摘要字段，回退时同步排除纯代发与售后冻结单） */
+/** 计算待发货及待核定运费订单角标数（商家端优先采用服务端摘要字段，回退时同步排除纯代发与售后冻结单） */
 export function resolvePendingOrderCount({
   isPlatform,
   orderList,
@@ -336,6 +336,11 @@ export function resolvePendingOrderCount({
   return isPlatform
     ? orderList.filter(isOrderAwaitingShipment).length
     : dashboardSummary?.pendingShipments != null
-      ? Number(dashboardSummary.pendingShipments)
-      : orderList.filter(isOrderMerchantPendingShipment).length;
+      ? Number(dashboardSummary.pendingShipments) +
+        Number(dashboardSummary.ordersByState?.AWAITING_FREIGHT_QUOTE ?? 0)
+      : orderList.filter(
+          (order) =>
+            isOrderMerchantPendingShipment(order) ||
+            order.state === "AWAITING_FREIGHT_QUOTE",
+        ).length;
 }

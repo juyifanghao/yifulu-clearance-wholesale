@@ -95,8 +95,8 @@
           <input placeholder="姓名" value="{{receiver}}" data-field="receiver" maxlength="80" bindinput="input" bindblur="autoPreview"/>
         </view>
         <view class="contact-field">
-          <view class="label">手机号</view>
-          <input type="number" placeholder="11 位手机号" value="{{phone}}" data-field="phone" maxlength="40" bindinput="input" bindblur="autoPreview"/>
+          <view class="label">联系电话</view>
+          <input type="text" placeholder="手机号或固话（如 0571-88880011）" value="{{phone}}" data-field="phone" maxlength="40" bindinput="input" bindblur="autoPreview"/>
         </view>
       </view>
 
@@ -162,6 +162,7 @@
         <view class="summary-row">
           <text class="muted">运费</text>
           <text wx:if="{{quote.isNegotiatedFreight}}" class="freight-pending-text">待商家核定（下单先锁库存）</text>
+          <text wx:elif="{{quote.isMixedFreightCollect}}" class="tabular-nums">线上运费 ¥{{quote.freightText}} + 部分商品专线到付（线下结算）</text>
           <text wx:elif="{{quote.isFreightCollect}}" class="tabular-nums">¥0.00（专线到付，线下结算）</text>
           <text wx:else="" class="tabular-nums">{{method === 'PICKUP' && quote.freightCents === 0 ? '免运费' : '¥' + quote.freightText}}</text>
         </view>
@@ -171,8 +172,8 @@
         </view>
 
         <view wx:if="{{quote.isFreightCollect}}" class="price-diff-box">
-          <view class="price-diff-title">专线运费到付提醒（非包邮）</view>
-          <view class="price-diff-desc">本订单线上运费为 ¥0.00，实际物流运费由买家到货后线下支付给承运物流商。</view>
+          <view class="price-diff-title">{{quote.isMixedFreightCollect ? '混装运费提醒（含线上运费与部分商品专线到付）' : '专线运费到付提醒（非包邮）'}}</view>
+          <view class="price-diff-desc tabular-nums">{{quote.isMixedFreightCollect ? ('本订单含线上运费 ¥' + quote.freightText + '（已计入应付合计），另有部分商品走专线运费到付，到货后线下支付给承运物流商。') : '本订单线上运费为 ¥0.00，实际物流运费由买家到货后线下支付给承运物流商。'}}</view>
           <view wx:if="{{quote.estimatedFreightRangeText}}" class="price-diff-meta">{{quote.estimatedFreightRangeText}}</view>
           <view wx:if="{{quote.freightNote}}" class="price-diff-meta">专线说明：{{quote.freightNote}}</view>
         </view>
@@ -190,6 +191,15 @@
               <text class="disclosure-ack-title">清仓商品成色与瑕疵知情确认</text>
             </view>
             <text class="disclosure-ack-badge">{{disclosureAcknowledged ? '已确认' : '必选'}}</text>
+          </view>
+          <view wx:if="{{clearanceDisclosures.length}}" class="disclosure-ack-body">
+            <view wx:for="{{clearanceDisclosures}}" wx:key="index" class="disclosure-ack-item">
+              <view wx:if="{{clearanceDisclosures.length > 1 && item.title}}" class="disclosure-ack-item-title">{{item.title}}</view>
+              <view wx:if="{{item.conditionText}}" class="disclosure-ack-line">成色情况：{{item.conditionText}}</view>
+              <view wx:if="{{item.defects}}" class="disclosure-ack-line">瑕疵说明：{{item.defects}}</view>
+              <view wx:if="{{item.handoverTerms}}" class="disclosure-ack-line">交接说明：{{item.handoverTerms}}</view>
+              <view wx:if="{{item.afterSalesTerms}}" class="disclosure-ack-line">售后/质保条款：{{item.afterSalesTerms}}</view>
+            </view>
           </view>
           <view class="disclosure-ack-row">
             <view class="ack-checkbox {{disclosureAcknowledged ? 'on' : ''}}">
@@ -274,6 +284,7 @@
             <text class="price-int tabular-nums">{{quote.totalText}}</text>
           </view>
           <view wx:if="{{quote.isNegotiatedFreight}}" class="muted">大宗协商运费 · 待商家核定</view>
+          <view wx:elif="{{quote.isMixedFreightCollect}}" class="muted tabular-nums">含线上运费 ¥{{quote.freightText}} + 部分专线到付</view>
           <view wx:elif="{{quote.isFreightCollect}}" class="muted">专线运费到付 · 线下付给物流商</view>
           <view wx:else="" class="muted tabular-nums">{{method === 'PICKUP' ? '到店自提 · 免运费' : '含运费 ¥' + quote.freightText}}</view>
         </block>

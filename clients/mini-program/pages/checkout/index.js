@@ -229,6 +229,7 @@ Page({
         contextLoadFailed,
         detailLoadError,
         previewItems,
+        clearanceDisclosures,
         hasNegotiated,
         fulfillmentModes,
         deliveryMethods,
@@ -283,6 +284,7 @@ Page({
       });
       this.setData({
         previewItems,
+        clearanceDisclosures: clearanceDisclosures || [],
         contextLoading: false,
         contextLoadFailed,
         listingUnavailable: false,
@@ -328,6 +330,7 @@ Page({
         contextLoading: false,
         contextLoadFailed: true,
         previewItems: [],
+        clearanceDisclosures: [],
         disclosureView: null,
         quote: null,
         detailLoadError: (err && err.message) || "页面加载失败，请点击重试",

@@ -12,8 +12,8 @@
       <navigator class="buyer-hub-link" url="/pages/account/index">常购补货 ›</navigator>
     </view>
 
-    <view class="service-grid">
-      <navigator class="service-cell" url="{{quoteTargetUrl}}">
+    <view class="service-grid {{clearanceEnabled ? '' : 'service-grid-3'}}">
+      <navigator wx:if="{{clearanceEnabled}}" class="service-cell" url="{{quoteTargetUrl}}">
         <view class="service-icon-wrap">
           <image class="service-cell-img orders-service-img" src="/assets/icons/srv-quote.png" mode="aspectFit"/>
         </view>
@@ -57,9 +57,11 @@
   <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty-panel">
     <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
     <view class="empty-panel-title">暂无相关订单记录</view>
-    <view class="empty-panel-desc">浏览源头批发与清仓专场下单后，可在此实时追踪发货、核销与开票进度</view>
+    <view class="empty-panel-desc">{{wholesaleEnabled && clearanceEnabled ? '浏览源头批发与清仓专场下单后，可在此实时追踪发货、核销与开票进度' : (wholesaleEnabled ? '浏览源头批发专场下单后，可在此实时追踪发货、核销与开票进度' : '浏览企业清仓专场下单后，可在此实时追踪发货、核销与开票进度')}}</view>
     <view class="empty-panel-action">
-      <navigator url="/pages/wholesale/index" open-type="switchTab" class="btn btn-primary">去逛源头批发</navigator>
+      <navigator wx:if="{{wholesaleEnabled}}" url="/pages/wholesale/index" open-type="switchTab" class="btn btn-primary">去逛源头批发</navigator>
+      <navigator wx:elif="{{clearanceEnabled}}" url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">去逛企业清仓</navigator>
+      <navigator wx:else="" url="/pages/home/index" open-type="switchTab" class="btn btn-primary">返回商城首页</navigator>
     </view>
   </view>
 

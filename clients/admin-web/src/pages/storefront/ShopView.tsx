@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
-import { ChevronLeft, MapPin, Phone, Search, X } from "lucide-react";
+import { ChevronLeft, FileText, MapPin, Phone, Search, X } from "lucide-react";
 import {
   useStorefrontCatalogQuery,
   useStorefrontShopQuery,
@@ -25,7 +25,11 @@ import {
 } from "./StorefrontPrimitives";
 import { ProductGridSkeleton } from "./StorefrontWidgets";
 import { shopLogoUrl, translateStorefrontError } from "./storefrontApi";
-import { categoryNameOf, sortPickupPoints } from "./storefrontFormat";
+import {
+  categoryNameOf,
+  formatTaxPolicyDisclosure,
+  sortPickupPoints,
+} from "./storefrontFormat";
 import type {
   CatalogItem,
   StorefrontScene,
@@ -156,6 +160,13 @@ export function ShopView({
     () => sortPickupPoints(shop?.pickupPoints),
     [shop?.pickupPoints],
   );
+  const taxPolicyDisclosure = useMemo(
+    () =>
+      shop
+        ? formatTaxPolicyDisclosure(shop.taxPolicy, shop.sellerType)
+        : null,
+    [shop],
+  );
   const logoCandidate = shop?.logoUrl ?? shop?.publicUrl ?? shop?.logoRef ?? "";
   const currentLogoKey = logoCandidate
     ? `${shop?.merchantId ?? merchantId}::${logoCandidate}`
@@ -269,6 +280,33 @@ export function ShopView({
                     </span>
                   )}
                 </div>
+                {taxPolicyDisclosure && (
+                  <div
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-dense"
+                    data-testid="shop-tax-policy-disclosure"
+                  >
+                    <FileText
+                      size={14}
+                      className={
+                        taxPolicyDisclosure.supportsOnlineInvoicing
+                          ? "shrink-0 text-status-success-emerald"
+                          : "shrink-0 text-ink-muted"
+                      }
+                    />
+                    <span
+                      className={`rounded px-2 py-0.5 text-caption font-semibold ${
+                        taxPolicyDisclosure.supportsOnlineInvoicing
+                          ? "bg-status-success-soft text-status-success-ink"
+                          : "bg-canvas-muted text-ink-secondary"
+                      }`}
+                    >
+                      {taxPolicyDisclosure.badgeText}
+                    </span>
+                    <span className="text-ink-secondary">
+                      {taxPolicyDisclosure.summaryText}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircleOutlined,
   CloudUploadOutlined,
@@ -85,6 +85,20 @@ export function BulkListingImportDrawer({
   const [committedResult, setCommittedResult] =
     useState<BulkListingImportResponseDTO | null>(null);
 
+  useEffect(() => {
+    if (!open) {
+      setRawText("");
+      setDefaultImageId("");
+      setPreviewResult(null);
+      setCommittedResult(null);
+      setErrorText("");
+      setSubmitting(null);
+      setUploadingImage(false);
+      return;
+    }
+    setScene(initialScene);
+  }, [open, initialScene]);
+
   const defaultImageIds = useMemo(
     () =>
       defaultImageId
@@ -120,6 +134,10 @@ export function BulkListingImportDrawer({
     scene === "WHOLESALE"
       ? (parsedWholesale?.totalDataRows ?? 0)
       : (parsedClearance?.totalDataRows ?? 0);
+  const validParsedRows =
+    scene === "WHOLESALE"
+      ? (parsedWholesale?.rows.length ?? 0)
+      : (parsedClearance?.rows.length ?? 0);
   const localParseErrors =
     scene === "WHOLESALE"
       ? (parsedWholesale?.parseErrors ?? [])
@@ -130,6 +148,8 @@ export function BulkListingImportDrawer({
     Boolean(merchantId) &&
     totalRows > 0 &&
     totalRows <= MAX_BULK_IMPORT_ROWS &&
+    localParseErrors.length === 0 &&
+    validParsedRows === totalRows &&
     submitting === null;
 
   const canCommit =
@@ -185,9 +205,13 @@ export function BulkListingImportDrawer({
   }
 
   async function handleCsvFileSelected(file: File) {
-    const text = await file.text();
-    setRawText(text);
-    resetPreview();
+    try {
+      const text = await file.text();
+      setRawText(text);
+      resetPreview();
+    } catch {
+      setErrorText("读取本地 CSV / TSV 文件失败，请检查文件编码后重试");
+    }
     return false;
   }
 
@@ -271,6 +295,28 @@ export function BulkListingImportDrawer({
           </Button>
         </Space>
       }
+      footer={(controls) => (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button disabled={isBusy} onClick={controls.requestClose}>
+            关闭
+          </Button>
+          <Button
+            disabled={!canRunDryRun}
+            loading={submitting === "dryRun"}
+            onClick={() => void runBatchImport(true)}
+          >
+            行级预检
+          </Button>
+          <Button
+            type="primary"
+            disabled={!canCommit}
+            loading={submitting === "commit"}
+            onClick={() => void runBatchImport(false)}
+          >
+            一键正式导入提交审核
+          </Button>
+        </div>
+      )}
     >
       <div className="space-y-4">
         <Alert
@@ -299,7 +345,10 @@ export function BulkListingImportDrawer({
             <Upload
               accept="image/jpeg,image/png,image/webp"
               showUploadList={false}
-              beforeUpload={(file) => void handleUploadDefaultImage(file)}
+              beforeUpload={(file) => {
+                void handleUploadDefaultImage(file);
+                return false;
+              }}
             >
               <Button
                 size="small"
@@ -317,7 +366,7 @@ export function BulkListingImportDrawer({
               setDefaultImageId(e.target.value);
               resetPreview();
             }}
-            placeholder="可上传本人 PRODUCT 凭证图，或手动填写已上传凭证 ID（多个用 | 分隔）"
+            placeholder="可上传本人商品图片凭证，或手动填写已上传凭证 ID（多个用 | 分隔）"
           />
         </div>
 
@@ -329,7 +378,10 @@ export function BulkListingImportDrawer({
             <Upload
               accept=".csv,.tsv,.txt,text/csv,text/plain"
               showUploadList={false}
-              beforeUpload={(file) => void handleCsvFileSelected(file)}
+              beforeUpload={(file) => {
+                void handleCsvFileSelected(file);
+                return false;
+              }}
             >
               <Button size="small" icon={<CloudUploadOutlined />}>
                 从本地 CSV / TSV 文件读取
@@ -353,9 +405,9 @@ export function BulkListingImportDrawer({
 
         {localParseErrors.length > 0 && (
           <Alert
-            type="warning"
+            type="error"
             showIcon
-            title={`本地解析发现 ${localParseErrors.length} 处格式提示`}
+            title={`本地解析发现 ${localParseErrors.length} 处格式错误，请修正后再执行预检与导入`}
             description={
               <ul className="m-0 pl-4 text-caption">
                 {localParseErrors.slice(0, 6).map((e, idx) => (
@@ -379,25 +431,6 @@ export function BulkListingImportDrawer({
             description={`批次编号：${committedResult.batchId}；创建商品 ID：${committedResult.createdListingIds.join(", ")}`}
           />
         )}
-
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button onClick={onClose}>关闭</Button>
-          <Button
-            disabled={!canRunDryRun}
-            loading={submitting === "dryRun"}
-            onClick={() => void runBatchImport(true)}
-          >
-            行级预检（dryRun）
-          </Button>
-          <Button
-            type="primary"
-            disabled={!canCommit}
-            loading={submitting === "commit"}
-            onClick={() => void runBatchImport(false)}
-          >
-            一键正式导入提交审核
-          </Button>
-        </div>
 
         {resultRows.length > 0 && (
           <div className="space-y-2">
@@ -449,7 +482,7 @@ export function BulkListingImportDrawer({
                       </Text>
                     ) : (
                       <Text type="danger">
-                        {row.errorMessage || row.errorCode}
+                        {row.errorMessage || "商品字段校验未通过，请核对本行数据"}
                       </Text>
                     ),
                 },

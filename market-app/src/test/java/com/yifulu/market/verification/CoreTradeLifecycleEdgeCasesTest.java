@@ -113,10 +113,14 @@ class CoreTradeLifecycleEdgeCasesTest {
 
             var preview = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(quoteLot.id(), 2, qId)), delivery("SHIP")));
-            f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preview));
+            var basePlace = Commands.PlaceOrder.fromQuote(preview);
+            var ackedPlace = new Commands.PlaceOrder(
+                    basePlace.selections(), basePlace.delivery(), basePlace.pickupPointId(), basePlace.fromCart(),
+                    basePlace.expectedTotalCents(), basePlace.expectedPreviewId(), basePlace.purchasePurpose(), true);
+            f.checkout.place(BUYER, f.key(), ackedPlace);
             assertEquals("CONSUMED", f.get(Quotation.class, qId).state());
             assertBizError("QUOTE_EXPIRED_OR_UNAVAILABLE",
-                    () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(preview)));
+                    () -> f.checkout.place(BUYER, f.key(), ackedPlace));
 
             // Viewing appointment never locks stock; expired clearance lot not purchasable
             var takeAll = f.lot("TAKE_ALL", 5);

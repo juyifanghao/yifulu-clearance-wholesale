@@ -101,12 +101,15 @@ export function CheckoutModal({
     [onOrderCreated],
   );
 
+  const isAwaitingFreightQuote =
+    step === "done" && placedOrder?.state === "AWAITING_FREIGHT_QUOTE";
+
   const dialogLabel =
     step === "confirm"
       ? "确认订单"
       : step === "pay"
         ? "订单收银台"
-        : placedOrder?.state === "AWAITING_FREIGHT_QUOTE"
+        : isAwaitingFreightQuote
           ? "锁单成功（待核运费）"
           : "付款完成";
 
@@ -128,28 +131,50 @@ export function CheckoutModal({
         <div className="flex items-center justify-between gap-3 border-b border-line bg-canvas-subtle px-5 py-3.5">
           <Dialog.Title className="sr-only">{dialogLabel}</Dialog.Title>
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={stepBadgeClass(step === "confirm" ? "active" : "done")}
-            >
-              1. 确认订单
-            </span>
-            <ArrowRight size={14} className="text-ink-placeholder" />
-            <span
-              className={stepBadgeClass(
-                step === "pay" ? "active" : step === "done" ? "done" : "idle",
-              )}
-            >
-              2. 在线收银台
-            </span>
-            <ArrowRight size={14} className="text-ink-placeholder" />
-            <span
-              className={stepBadgeClass(step === "done" ? "active" : "idle")}
-            >
-              3.{" "}
-              {(placedOrder?.delivery?.method ?? confirmMethod) === "PICKUP"
-                ? "到店提货"
-                : "等待发货"}
-            </span>
+            {isAwaitingFreightQuote ? (
+              <>
+                <span className={stepBadgeClass("done")}>1. 确认锁单</span>
+                <ArrowRight size={14} className="text-ink-placeholder" />
+                <span className={stepBadgeClass("active")}>
+                  2. 商家核定运费
+                </span>
+                <ArrowRight size={14} className="text-ink-placeholder" />
+                <span className={stepBadgeClass("idle")}>
+                  3. 确认运费并支付
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  className={stepBadgeClass(
+                    step === "confirm" ? "active" : "done",
+                  )}
+                >
+                  1. 确认订单
+                </span>
+                <ArrowRight size={14} className="text-ink-placeholder" />
+                <span
+                  className={stepBadgeClass(
+                    step === "pay"
+                      ? "active"
+                      : step === "done"
+                        ? "done"
+                        : "idle",
+                  )}
+                >
+                  2. 在线收银台
+                </span>
+                <ArrowRight size={14} className="text-ink-placeholder" />
+                <span
+                  className={stepBadgeClass(step === "done" ? "active" : "idle")}
+                >
+                  3.{" "}
+                  {(placedOrder?.delivery?.method ?? confirmMethod) === "PICKUP"
+                    ? "到店提货"
+                    : "等待发货"}
+                </span>
+              </>
+            )}
           </div>
           <button
             type="button"

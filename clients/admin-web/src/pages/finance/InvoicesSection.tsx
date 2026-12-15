@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Button, Empty, Space, Tag, type TableColumnsType } from "antd";
+import { Alert, Button, Empty, Space, Tag, type TableColumnsType } from "antd";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { CopyId } from "../../components/ui";
@@ -9,6 +9,7 @@ import { describeInvoiceSummary } from "../../domain/invoicePresentation";
 import { formatMoneyFromCents } from "../../domain/money";
 import { api } from "../../services/api";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
+import { isSelfOperatedPlatformInvoice } from "./financePageModel";
 import {
   InvoiceActionDrawer,
   requiresAmountCheck,
@@ -22,6 +23,7 @@ const isSpecialInvoice = (invoiceType?: string | null): boolean =>
 export function InvoicesSection({
   userId,
   visibleInvoices,
+  merchantDirectInvoices = [],
   canReadPayments,
   canVerify,
   loading = false,
@@ -34,6 +36,7 @@ export function InvoicesSection({
 }: {
   userId?: string;
   visibleInvoices: PlatformInvoiceItem[];
+  merchantDirectInvoices?: PlatformInvoiceItem[];
   canReadPayments: boolean;
   canVerify: boolean;
   loading?: boolean;
@@ -51,6 +54,7 @@ export function InvoicesSection({
     | "ISSUED"
     | "RED_FLUSHED"
     | "REJECTED"
+    | "MERCHANT_DIRECT_AUDIT"
   >("ALL");
   const [invoiceModal, setInvoiceModal] = useState<InvoiceModalState | null>(
     null,
@@ -60,10 +64,33 @@ export function InvoicesSection({
   >({});
   const openingEvidenceRef = useRef<Set<string>>(new Set());
 
+  const selfOperatedList = useMemo(
+    () => visibleInvoices.filter(isSelfOperatedPlatformInvoice),
+    [visibleInvoices],
+  );
+
+  const merchantDirectAuditList = useMemo(() => {
+    const merged = new Map<string, PlatformInvoiceItem>();
+    for (const inv of merchantDirectInvoices) {
+      if (!isSelfOperatedPlatformInvoice(inv)) {
+        merged.set(inv.id, inv);
+      }
+    }
+    for (const inv of visibleInvoices) {
+      if (!isSelfOperatedPlatformInvoice(inv)) {
+        merged.set(inv.id, inv);
+      }
+    }
+    return Array.from(merged.values());
+  }, [merchantDirectInvoices, visibleInvoices]);
+
   const openInvoiceAction = (
     mode: InvoiceActionMode,
     item: PlatformInvoiceItem,
   ) => {
+    if (mode !== "detail" && !isSelfOperatedPlatformInvoice(item)) {
+      return;
+    }
     const shanghaiDay = formatShanghaiDate().replace(/-/g, "");
     const defaultNo =
       mode === "issue"
@@ -77,35 +104,39 @@ export function InvoicesSection({
   };
 
   const filteredInvoices = useMemo(() => {
-    if (stateFilter === "ALL") return visibleInvoices;
+    if (stateFilter === "MERCHANT_DIRECT_AUDIT") {
+      return merchantDirectAuditList;
+    }
+    if (stateFilter === "ALL") return selfOperatedList;
     if (stateFilter === "RED_FLUSH_REQUIRED") {
-      return visibleInvoices.filter(
+      return selfOperatedList.filter(
         (inv) =>
           isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv),
       );
     }
-    return visibleInvoices.filter(
+    return selfOperatedList.filter(
       (inv) =>
         inv.state === stateFilter &&
         (stateFilter !== "RED_FLUSHED" || !requiresAmountCheck(inv)),
     );
-  }, [visibleInvoices, stateFilter]);
+  }, [selfOperatedList, merchantDirectAuditList, stateFilter]);
 
   const countByState = useMemo(
     () => ({
-      requested: visibleInvoices.filter((inv) => inv.state === "REQUESTED")
+      requested: selfOperatedList.filter((inv) => inv.state === "REQUESTED")
         .length,
-      redFlushRequired: visibleInvoices.filter(
+      redFlushRequired: selfOperatedList.filter(
         (inv) =>
           isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv),
       ).length,
-      issued: visibleInvoices.filter((inv) => inv.state === "ISSUED").length,
-      redFlushed: visibleInvoices.filter(
+      issued: selfOperatedList.filter((inv) => inv.state === "ISSUED").length,
+      redFlushed: selfOperatedList.filter(
         (inv) => inv.state === "RED_FLUSHED" && !requiresAmountCheck(inv),
       ).length,
-      rejected: visibleInvoices.filter((inv) => inv.state === "REJECTED").length,
+      rejected: selfOperatedList.filter((inv) => inv.state === "REJECTED")
+        .length,
     }),
-    [visibleInvoices],
+    [selfOperatedList],
   );
 
   const openEvidencePdf = async (evidenceId: string, label: string) => {
@@ -187,15 +218,23 @@ export function InvoicesSection({
       width: 170,
       render: (_, inv) => {
         const special = isSpecialInvoice(inv.invoiceType);
+        const selfOperated = isSelfOperatedPlatformInvoice(inv);
         return (
           <div className="space-y-0.5">
-            <Tag
-              color={special ? "purple" : "blue"}
-              variant="filled"
-              className="m-0"
-            >
-              {special ? "增值税专票" : "增值税普票"}
-            </Tag>
+            <Space size={4} wrap>
+              <Tag
+                color={special ? "purple" : "blue"}
+                variant="filled"
+                className="m-0"
+              >
+                {special ? "增值税专票" : "增值税普票"}
+              </Tag>
+              {!selfOperated && (
+                <Tag color="default" variant="filled" className="m-0">
+                  商家直开（仅审计查看）
+                </Tag>
+              )}
+            </Space>
             <div className="text-dense text-ink-muted">
               {inv.email || "未留接收邮箱"}
             </div>
@@ -271,6 +310,7 @@ export function InvoicesSection({
       key: "actions",
       width: 260,
       render: (_, inv) => {
+        const selfOperated = isSelfOperatedPlatformInvoice(inv);
         const needsRedFlush =
           isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv);
         const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
@@ -287,7 +327,7 @@ export function InvoicesSection({
             >
               抬头详情
             </Button>
-            {inv.state === "REQUESTED" && (
+            {selfOperated && inv.state === "REQUESTED" && (
               <>
                 <Button
                   size="small"
@@ -309,7 +349,7 @@ export function InvoicesSection({
                 </Button>
               </>
             )}
-            {needsRedFlush && (
+            {selfOperated && needsRedFlush && (
               <Button
                 size="small"
                 disabled={Boolean(disabledReason)}
@@ -355,32 +395,57 @@ export function InvoicesSection({
     },
   ];
 
+  const isMerchantAuditView = stateFilter === "MERCHANT_DIRECT_AUDIT";
+
   const subFilterPills = (
-    [
-      { key: "ALL", label: "全部申请", count: visibleInvoices.length },
-      { key: "REQUESTED", label: "待开票", count: countByState.requested },
-      {
-        key: "RED_FLUSH_REQUIRED",
-        label: "待红冲",
-        count: countByState.redFlushRequired,
-      },
-      { key: "ISSUED", label: "已开票", count: countByState.issued },
-      { key: "RED_FLUSHED", label: "已红冲", count: countByState.redFlushed },
-      { key: "REJECTED", label: "已驳回", count: countByState.rejected },
-    ] as const
-  ).map((pill) => (
-    <Button
-      key={pill.key}
-      size="small"
-      type={stateFilter === pill.key ? "primary" : "default"}
-      onClick={() => setStateFilter(pill.key)}
-    >
-      {pill.label}（{pill.count}）
-    </Button>
-  ));
+    <>
+      {(
+        [
+          { key: "ALL", label: "全部自营", count: selfOperatedList.length },
+          { key: "REQUESTED", label: "待开票", count: countByState.requested },
+          {
+            key: "RED_FLUSH_REQUIRED",
+            label: "待红冲",
+            count: countByState.redFlushRequired,
+          },
+          { key: "ISSUED", label: "已开票", count: countByState.issued },
+          { key: "RED_FLUSHED", label: "已红冲", count: countByState.redFlushed },
+          { key: "REJECTED", label: "已驳回", count: countByState.rejected },
+        ] as const
+      ).map((pill) => (
+        <Button
+          key={pill.key}
+          size="small"
+          type={stateFilter === pill.key ? "primary" : "default"}
+          onClick={() => setStateFilter(pill.key)}
+        >
+          {pill.label}（{pill.count}）
+        </Button>
+      ))}
+      {merchantDirectAuditList.length > 0 && (
+        <Button
+          key="MERCHANT_DIRECT_AUDIT"
+          size="small"
+          type={isMerchantAuditView ? "primary" : "default"}
+          onClick={() => setStateFilter("MERCHANT_DIRECT_AUDIT")}
+        >
+          商家直开（仅审计查看）（{merchantDirectAuditList.length}）
+        </Button>
+      )}
+    </>
+  );
 
   return (
     <>
+      {isMerchantAuditView && (
+        <Alert
+          type="info"
+          showIcon
+          className="mb-3"
+          title="商家直开发票（仅审计查看）"
+          description="以下发票的开票义务主体为第三方入驻商家，平台财务仅可查阅抬头与电子票据归档，不可代为开具、驳回或登记红冲。"
+        />
+      )}
       <ConsoleTableCard<PlatformInvoiceItem>
         toolbar={subFilterPills}
         columns={columns}
@@ -390,8 +455,16 @@ export function InvoicesSection({
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
-        emptyTitle="暂无匹配的自营开票申请"
-        emptyDescription="买家对已付自营订单发起开票申请或退款触发红冲后将在此处展示"
+        emptyTitle={
+          isMerchantAuditView
+            ? "暂无商家直开发票审计记录"
+            : "暂无匹配的自营开票申请"
+        }
+        emptyDescription={
+          isMerchantAuditView
+            ? "第三方入驻商家开通线上开票后，其买家申请与开具记录将在此供只读审计"
+            : "买家对已付自营订单发起开票申请或退款触发红冲后将在此处展示"
+        }
       />
 
       {invoiceModal && (

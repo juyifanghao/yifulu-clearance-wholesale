@@ -39,6 +39,7 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.aftersales.model.valobj.DamagedAssetClaim;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -46,8 +47,10 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
@@ -56,6 +59,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -211,6 +215,9 @@ public class AfterSalesCases {
                 ? afterSalesType.isRefundOnly()
                 : afterSalesType.isReturnRefund(),
                 AfterSalesErrorCode.COMPENSATION_TYPE_MISMATCH);
+        if (resolutionMode.isPartialAssetReturn()) {
+            require(order.sceneEnum() == MarketScene.CLEARANCE, AfterSalesErrorCode.INVALID_RESOLUTION_MODE);
+        }
         require(!command.includeFreight(), AfterSalesErrorCode.COMPENSATION_FREIGHT_NOT_SUPPORTED);
         require(command.refundPool() == null || command.refundPool().isBlank(),
                 AfterSalesErrorCode.INVALID_REFUND_POOL);
@@ -234,6 +241,7 @@ public class AfterSalesCases {
                     AfterSalesErrorCode.COMPENSATION_REQUIRES_FULFILLED_ORDER);
         }
         List<DamagedAssetClaim> assetClaims = parseAssetClaims(command.assetClaims());
+        validateAssetClaimsAgainstClearanceOrder(tx, order, normalizedAmounts, assetClaims);
         RefundBudget.Reserved reserved = order.refundBudget()
                 .reserveCompensation(order.lines(), normalizedAmounts);
         TradeOrder updatedOrder = order.budget(reserved.budget());
@@ -283,6 +291,99 @@ public class AfterSalesCases {
             claims.add(new DamagedAssetClaim(item.assetRef(), item.damagedQty(), item.agreedAmountCents()));
         }
         return List.copyOf(claims);
+    }
+
+    private void validateAssetClaimsAgainstClearanceOrder(
+            Repository tx,
+            TradeOrder order,
+            Map<String, Long> normalizedAmounts,
+            List<DamagedAssetClaim> assetClaims) {
+        if (assetClaims.isEmpty()) {
+            return;
+        }
+        require(order.sceneEnum() == MarketScene.CLEARANCE, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+        Map<String, Long> allowedAssetQtyByRef = resolveClearanceAssetInventory(tx, order, normalizedAmounts.keySet());
+        require(!allowedAssetQtyByRef.isEmpty(), AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+
+        var claimedQtyByRef = new LinkedHashMap<String, Long>();
+        long claimedTotalCents = 0L;
+        for (DamagedAssetClaim claim : assetClaims) {
+            String assetRef = claim.assetRef().strip();
+            Long allowedQty = allowedAssetQtyByRef.get(assetRef);
+            require(allowedQty != null && allowedQty > 0L, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+            long nextQty = Checks.addAmount(claimedQtyByRef.getOrDefault(assetRef, 0L), claim.damagedQty());
+            require(nextQty > 0L && nextQty <= allowedQty, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+            claimedQtyByRef.put(assetRef, nextQty);
+            claimedTotalCents = Checks.addAmount(claimedTotalCents, claim.agreedAmountCents());
+        }
+
+        long requestedTotalCents = 0L;
+        for (long lineAmount : normalizedAmounts.values()) {
+            requestedTotalCents = Checks.addAmount(requestedTotalCents, lineAmount);
+        }
+        require(claimedTotalCents == requestedTotalCents, AfterSalesErrorCode.INVALID_ASSET_CLAIMS);
+    }
+
+    private Map<String, Long> resolveClearanceAssetInventory(
+            Repository tx,
+            TradeOrder order,
+            Set<String> requestedLineIds) {
+        var inventory = new LinkedHashMap<String, Long>();
+        for (String lineId : requestedLineIds) {
+            OrderLine line = order.line(lineId);
+            Map<String, Long> fromSnapshot = extractAssetsFromSnapshot(line);
+            if (!fromSnapshot.isEmpty()) {
+                fromSnapshot.forEach((ref, qty) -> inventory.merge(ref, qty, Checks::addAmount));
+                continue;
+            }
+            ClearanceLot lot = tx.find(ClearanceLot.class, line.listingId()).orElse(null);
+            if (lot != null) {
+                for (ClearanceLot.AssetLine asset : lot.assets()) {
+                    long cap = lot.isTakeAll() ? asset.quantity() : Math.min(asset.quantity(), line.quantity());
+                    if (cap > 0L) {
+                        inventory.merge(asset.assetRef().strip(), cap, Checks::addAmount);
+                    }
+                }
+            }
+        }
+        return inventory;
+    }
+
+    private Map<String, Long> extractAssetsFromSnapshot(OrderLine line) {
+        String raw = line.disclosureSnapshot();
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        Object parsed;
+        try {
+            parsed = runtime.codec().parse(raw);
+        } catch (RuntimeException ignored) {
+            return Map.of();
+        }
+        if (!(parsed instanceof Map<?, ?> snapshot) || !(snapshot.get("assets") instanceof List<?> rawAssets)) {
+            return Map.of();
+        }
+        boolean isPiece = "PIECE".equals(snapshot.get("saleMode"));
+        var result = new LinkedHashMap<String, Long>();
+        for (Object item : rawAssets) {
+            if (!(item instanceof Map<?, ?> assetMap)) {
+                continue;
+            }
+            Object rawRef = assetMap.get("assetRef");
+            Object rawQty = assetMap.get("quantity");
+            if (!(rawRef instanceof String refText) || refText.isBlank() || !(rawQty instanceof Number qtyNum)) {
+                continue;
+            }
+            long qty = qtyNum.longValue();
+            if (qty <= 0L) {
+                continue;
+            }
+            long cap = isPiece ? Math.min(qty, line.quantity()) : qty;
+            if (cap > 0L) {
+                result.merge(refText.strip(), cap, Checks::addAmount);
+            }
+        }
+        return result;
     }
 
     @RetryOnDeadlock
@@ -400,6 +501,8 @@ public class AfterSalesCases {
                             ? (command.accept() ? "买家确认接受商家协商赔偿方案" : "买家拒绝商家协商赔偿方案")
                             : Checks.text(command.note(), "REASON", 1000);
                     Instant now = runtime.now();
+                    require(current.reviewDeadline() == null || now.isBefore(current.reviewDeadline()),
+                            AfterSalesErrorCode.DISPUTE_WINDOW_EXPIRED);
                     if (command.accept()) {
                         RefundBudget.Reserved reduced = order.refundBudget()
                                 .reduceHeldAllocation(current.allocation(), current.counterLineAmountsCents());

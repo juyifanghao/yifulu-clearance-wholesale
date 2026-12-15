@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +38,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly = true)
 public class OrderProcurementDocumentQueryService {
+    private static final Set<String> MERCHANT_ORDER_READ_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_READ,
+            PermissionCatalog.MERCHANT_ORDER_SHIP,
+            PermissionCatalog.MERCHANT_PICKUP_VERIFY);
+
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
 
@@ -56,7 +62,8 @@ public class OrderProcurementDocumentQueryService {
             authorization.user(tx, actor);
             TradeOrder order = tx.get(TradeOrder.class, orderId);
             boolean allowed = order.ownerId().equals(actor.userId())
-                    || authorization.isMerchantMember(tx, actor, order.merchantId())
+                    || authorization.hasMerchantAny(
+                            tx, actor, order.merchantId(), MERCHANT_ORDER_READ_PERMISSIONS)
                     || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_ORDER_READ);
             if (!allowed) {
                 throw new BusinessException(CommonErrorCode.FORBIDDEN);
@@ -73,7 +80,7 @@ public class OrderProcurementDocumentQueryService {
                     : merchant.sellerType().name();
             String payeeRefSummary = summarizePayeeRef(order.payeeRef());
 
-            MerchantTaxPolicy policy = merchant.taxPolicy();
+            MerchantTaxPolicy policy = order.effectiveTaxPolicy(merchant);
             MerchantTaxPolicyDTO taxPromise = new MerchantTaxPolicyDTO(
                     policy.supportedInvoiceTypes(),
                     policy.priceTaxInclusive(),
@@ -215,7 +222,7 @@ public class OrderProcurementDocumentQueryService {
             }
             if (map.get("disclosure") instanceof Map<?, ?> disc) {
                 if (disc.get("condition") instanceof String cond && !cond.isBlank()) {
-                    parts.add("成色:" + cond);
+                    parts.add("成色:" + formatDisclosureCondition(cond));
                 }
                 if (disc.get("defects") instanceof String defects && !defects.isBlank()) {
                     parts.add("瑕疵披露:" + defects);
@@ -247,5 +254,17 @@ public class OrderProcurementDocumentQueryService {
             parts.add("单位:" + unit);
         }
         return String.join("；", parts);
+    }
+
+    private static String formatDisclosureCondition(String rawCondition) {
+        String normalized = rawCondition.strip();
+        return switch (normalized) {
+            case "NEW_OVERSTOCK" -> "全新尾货/滞销库存";
+            case "DISPLAY_SAMPLE" -> "展厅样机/试用品";
+            case "USED_EQUIPMENT" -> "二手设备";
+            case "MIXED_ASSETS" -> "混合资产包";
+            case "OTHER" -> "其他成色";
+            default -> normalized;
+        };
     }
 }

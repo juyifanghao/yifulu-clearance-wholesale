@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 import { Alert, Button, Card, Input, Segmented, Select, Space, Tag } from "antd";
 import { formatMoneyFromCents } from "../../../domain/money";
+import { shortCode } from "../../../utils/format";
 
 const ARBITRATE_APPROVE_PRESETS = [
   "经核查双方举证凭证，买家反映的商品问题属实，支持买家售后诉求",
@@ -21,6 +22,7 @@ export function AfterSalesArbitrationForm({
   decidingReturnedGoods,
   isAmountBased = false,
   requestedLineCents,
+  lineTitles,
   arbitratedAmountsYuan,
   decisionApprove,
   returnDisposition,
@@ -37,6 +39,7 @@ export function AfterSalesArbitrationForm({
   decidingReturnedGoods: boolean;
   isAmountBased?: boolean;
   requestedLineCents?: Record<string, number>;
+  lineTitles?: Record<string, string>;
   arbitratedAmountsYuan?: Record<string, string>;
   decisionApprove: boolean;
   returnDisposition: "ACCEPT_RETURN" | "REQUIRE_RESHIP";
@@ -109,26 +112,39 @@ export function AfterSalesArbitrationForm({
               <div className="text-console font-medium text-ink-primary">
                 平台核定最终赔付金额（每行须大于 0 且不超过原申请冻结金额）
               </div>
-              {Object.entries(requestedLineCents).map(([lineId, maxCents]) => (
-                <div
-                  key={lineId}
-                  className="flex items-center justify-between gap-2 text-dense"
-                >
-                  <span className="text-ink-secondary">
-                    上限 {formatMoneyFromCents(maxCents)}
-                  </span>
-                  <Input
-                    value={arbitratedAmountsYuan?.[lineId] ?? ""}
-                    onChange={(e) =>
-                      onArbitratedLineAmountYuanChange?.(lineId, e.target.value)
-                    }
-                    prefix="¥"
-                    placeholder="核定金额（元）"
-                    className="w-40"
-                    aria-label={`仲裁核定金额 ${lineId}`}
-                  />
-                </div>
-              ))}
+              {Object.entries(requestedLineCents).map(([lineId, maxCents]) => {
+                const lineTitle =
+                  lineTitles?.[lineId]?.trim() ||
+                  `商品行 #${shortCode(lineId, 6)}`;
+                return (
+                  <div
+                    key={lineId}
+                    className="flex items-center justify-between gap-2 text-dense"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="truncate font-medium text-ink-primary"
+                        title={lineTitle}
+                      >
+                        {lineTitle}
+                      </div>
+                      <div className="text-caption text-ink-secondary">
+                        上限 {formatMoneyFromCents(maxCents)}
+                      </div>
+                    </div>
+                    <Input
+                      value={arbitratedAmountsYuan?.[lineId] ?? ""}
+                      onChange={(e) =>
+                        onArbitratedLineAmountYuanChange?.(lineId, e.target.value)
+                      }
+                      prefix="¥"
+                      placeholder="核定金额（元）"
+                      className="w-40 shrink-0"
+                      aria-label={`仲裁核定金额 ${lineTitle}`}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
 

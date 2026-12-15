@@ -124,27 +124,40 @@ export function AfterSalesActionForms({
               <div className="text-dense font-semibold text-ink-primary">
                 定额协商还价（可选，须低于原申请总额 {formatMoneyFromCents(detail.totalRefundCents)}）
               </div>
-              {Object.entries(detail.lineCents ?? {}).map(([lineId, origCents]) => (
-                <div
-                  key={lineId}
-                  className="flex items-center justify-between gap-2 text-dense"
-                >
-                  <span className="text-ink-secondary">
-                    原申请 {formatMoneyFromCents(origCents)}
-                  </span>
-                  <Input
-                    value={counterAmountsYuan[lineId] ?? ""}
-                    onChange={(e) => {
-                      onClearError();
-                      onCounterLineAmountYuanChange?.(lineId, e.target.value);
-                    }}
-                    prefix="¥"
-                    placeholder="还价金额（元）"
-                    className="w-40"
-                    aria-label={`协商还价金额 ${lineId}`}
-                  />
-                </div>
-              ))}
+              {Object.entries(detail.lineCents ?? {}).map(([lineId, origCents]) => {
+                const lineTitle =
+                  detail.lineTitles?.[lineId]?.trim() ||
+                  `商品行 #${shortCode(lineId, 6)}`;
+                return (
+                  <div
+                    key={lineId}
+                    className="flex items-center justify-between gap-2 text-dense"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="truncate font-medium text-ink-primary"
+                        title={lineTitle}
+                      >
+                        {lineTitle}
+                      </div>
+                      <div className="text-caption text-ink-secondary">
+                        原申请 {formatMoneyFromCents(origCents)}
+                      </div>
+                    </div>
+                    <Input
+                      value={counterAmountsYuan[lineId] ?? ""}
+                      onChange={(e) => {
+                        onClearError();
+                        onCounterLineAmountYuanChange?.(lineId, e.target.value);
+                      }}
+                      prefix="¥"
+                      placeholder="还价金额（元）"
+                      className="w-40 shrink-0"
+                      aria-label={`协商还价金额 ${lineTitle}`}
+                    />
+                  </div>
+                );
+              })}
               <Button
                 loading={busyAction === "counter-offer"}
                 disabled={!canReview || busyAction !== null}

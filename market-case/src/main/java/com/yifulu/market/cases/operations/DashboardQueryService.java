@@ -211,7 +211,13 @@ public class DashboardQueryService {
         var result = context.result();
         if (access.needsOrderMetrics()) {
             result.put("ordersCreated", summary.ordersCreated());
-            result.put("pendingPaymentOrders", stateCount(summary.ordersByState(), TradeOrderState.PENDING_PAYMENT));
+            result.put(
+                    "pendingPaymentOrders",
+                    Math.addExact(
+                            Math.addExact(
+                                    stateCount(summary.ordersByState(), TradeOrderState.PENDING_PAYMENT),
+                                    stateCount(summary.ordersByState(), TradeOrderState.AWAITING_FREIGHT_QUOTE)),
+                            stateCount(summary.ordersByState(), TradeOrderState.AWAITING_FREIGHT_CONFIRM)));
             if (!context.platform()) {
                 result.put("ordersByState", new TreeMap<>(summary.ordersByState()));
             }
@@ -259,23 +265,36 @@ public class DashboardQueryService {
     private static void populatePlatformInvoiceQueues(DashboardContext context) {
         var tx = context.tx();
         var invoiceCounts = tx.countByState(InvoiceRequest.class, null);
-        long pendingVerification = stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION);
-        long pendingInvoices = Math.addExact(
-                Math.addExact(
-                        stateCount(invoiceCounts, InvoiceRequestState.REQUESTED),
-                        stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSH_REQUIRED)),
-                pendingVerification);
+        long requested = countPlatformSelfOperatedInvoices(tx, invoiceCounts, InvoiceRequestState.REQUESTED);
+        long redFlushRequired = countPlatformSelfOperatedInvoices(
+                tx, invoiceCounts, InvoiceRequestState.RED_FLUSH_REQUIRED);
+        long pendingVerification = countPlatformSelfOperatedInvoices(
+                tx, invoiceCounts, InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION);
+        long pendingInvoices = Math.addExact(Math.addExact(requested, redFlushRequired), pendingVerification);
         if (stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSHED) > 0L) {
             long unverifiedLegacyRedFlushes = scanAll(
                     tx, InvoiceRequest.class, null, InvoiceRequestState.RED_FLUSHED.name())
                     .stream()
-                    .filter(InvoiceRequest::requiresRedAmountVerification)
+                    .filter(invoice -> !invoice.isMerchantDirect() && invoice.requiresRedAmountVerification())
                     .count();
             pendingVerification = Math.addExact(pendingVerification, unverifiedLegacyRedFlushes);
             pendingInvoices = Math.addExact(pendingInvoices, unverifiedLegacyRedFlushes);
         }
         context.result().put("pendingInvoices", pendingInvoices);
         context.result().put("pendingRedFlushVerifications", pendingVerification);
+    }
+
+    private static long countPlatformSelfOperatedInvoices(
+            ReadRepository tx,
+            Map<String, Long> invoiceCounts,
+            InvoiceRequestState state) {
+        if (stateCount(invoiceCounts, state) == 0L) {
+            return 0L;
+        }
+        return scanAll(tx, InvoiceRequest.class, null, state.name())
+                .stream()
+                .filter(invoice -> !invoice.isMerchantDirect())
+                .count();
     }
 
     private static void populatePlatformReconciliationMetrics(DashboardContext context) {

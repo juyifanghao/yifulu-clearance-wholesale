@@ -159,6 +159,12 @@ export function BuyerAfterSalesTab({
     url: string;
     label: string;
   } | null>(null);
+  const [pendingCounterConfirm, setPendingCounterConfirm] = useState<{
+    afId: string;
+    accept: boolean;
+    requestedYuan: string;
+    counterYuan: string;
+  } | null>(null);
   const [actionBusyId, setActionBusyId] = useState("");
   const tabMountedRef = useRef(true);
 
@@ -447,6 +453,18 @@ export function BuyerAfterSalesTab({
               af.resolutionMode === "NEGOTIATED_COMPENSATION" ||
               af.resolutionMode === "PARTIAL_ASSET_RETURN";
 
+            const showActiveCounter =
+              af.state === "COUNTER_OFFERED" && counterTotalCents > 0;
+            const amountLabel =
+              af.state === "REFUNDED"
+                ? "已退金额："
+                : af.state === "APPROVED" ||
+                    af.state === "REFUNDING" ||
+                    af.state === "RETURN_REQUIRED" ||
+                    af.state === "RETURN_IN_TRANSIT"
+                  ? "核定退款金额："
+                  : "申请退款金额：";
+
             return (
               <article
                 key={af.id}
@@ -483,12 +501,12 @@ export function BuyerAfterSalesTab({
                           {afterSalesResolutionModeLabelOf(af.resolutionMode)}
                         </span>
                       )}{" "}
-                      · <b className="text-ink-storefront">申请退款金额：</b>
+                      · <b className="text-ink-storefront">{amountLabel}</b>
                       <span className="font-bold text-brand-storefront tabular-nums">
                         ¥{allocationYuan(af)}
                       </span>
                     </p>
-                    {counterTotalCents > 0 && (
+                    {showActiveCounter && (
                       <p className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-dense text-ink-storefront">
                         <b>商家协商还价金额：</b>
                         <span className="font-bold text-brand-storefront tabular-nums">
@@ -555,7 +573,14 @@ export function BuyerAfterSalesTab({
                           type="button"
                           className={SF_BTN_PRIMARY_SM}
                           disabled={actionBusyId === af.id}
-                          onClick={() => void handleConfirmCounter(af.id, true)}
+                          onClick={() =>
+                            setPendingCounterConfirm({
+                              afId: af.id,
+                              accept: true,
+                              requestedYuan: allocationYuan(af),
+                              counterYuan: formatYuan(counterTotalCents),
+                            })
+                          }
                         >
                           {actionBusyId === af.id
                             ? "提交中…"
@@ -565,7 +590,14 @@ export function BuyerAfterSalesTab({
                           type="button"
                           className={SF_BTN_OUTLINE_SM}
                           disabled={actionBusyId === af.id}
-                          onClick={() => void handleConfirmCounter(af.id, false)}
+                          onClick={() =>
+                            setPendingCounterConfirm({
+                              afId: af.id,
+                              accept: false,
+                              requestedYuan: allocationYuan(af),
+                              counterYuan: formatYuan(counterTotalCents),
+                            })
+                          }
                         >
                           拒绝并可申诉
                         </button>
@@ -787,6 +819,76 @@ export function BuyerAfterSalesTab({
           })}
         </div>
       )}
+
+      <StorefrontDialog
+        open={Boolean(pendingCounterConfirm)}
+        onClose={() => setPendingCounterConfirm(null)}
+        ariaLabel={
+          pendingCounterConfirm?.accept
+            ? "确认接受商家协商赔偿方案"
+            : "确认拒绝商家协商赔偿方案"
+        }
+        title={
+          pendingCounterConfirm?.accept
+            ? "确认接受商家协商赔偿方案"
+            : "确认拒绝商家协商赔偿方案"
+        }
+        maxWidthClass="max-w-md"
+      >
+        {pendingCounterConfirm && (
+          <div className="space-y-4 p-5">
+            {pendingCounterConfirm.accept ? (
+              <div className="space-y-2 text-console text-ink-secondary">
+                <p>
+                  您即将接受商家提出的协商赔偿金额{" "}
+                  <strong className="text-brand-storefront tabular-nums">
+                    ¥{pendingCounterConfirm.counterYuan}
+                  </strong>
+                  （原申请金额 ¥{pendingCounterConfirm.requestedYuan}）。
+                </p>
+                <p className="rounded-lg border border-brand-storefront-border bg-brand-storefront-soft px-3 py-2 text-dense text-ink-storefront">
+                  确认后将立即按 ¥{pendingCounterConfirm.counterYuan}{" "}
+                  进入退款流程，原申请差额冻结额度将自动释放，该操作不可撤销。
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 text-console text-ink-secondary">
+                <p>
+                  您即将拒绝商家提出的协商赔偿金额{" "}
+                  <strong className="text-brand-storefront tabular-nums">
+                    ¥{pendingCounterConfirm.counterYuan}
+                  </strong>
+                  。
+                </p>
+                <p className="rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-dense text-ink-storefront">
+                  确认拒绝后本单将转为「商家已驳回」状态，您可在 7
+                  天内申请平台客服介入仲裁，该操作不可撤销。
+                </p>
+              </div>
+            )}
+            <div className="flex justify-end gap-2.5 border-t border-line pt-3.5">
+              <button
+                type="button"
+                className={SF_BTN_GHOST_SM}
+                onClick={() => setPendingCounterConfirm(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={SF_BTN_PRIMARY_SM}
+                onClick={() => {
+                  const target = pendingCounterConfirm;
+                  setPendingCounterConfirm(null);
+                  void handleConfirmCounter(target.afId, target.accept);
+                }}
+              >
+                {pendingCounterConfirm.accept ? "确认接受并退款" : "确认拒绝协商"}
+              </button>
+            </div>
+          </div>
+        )}
+      </StorefrontDialog>
 
       <StorefrontDialog
         open={Boolean(previewEvidence)}

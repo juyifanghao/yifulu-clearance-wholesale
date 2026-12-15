@@ -519,6 +519,7 @@ export function BuyerCenterView({
                 profiles={profiles}
                 invoices={invoices}
                 ordersById={ordersById}
+                shopsById={shopsById}
                 invoicesError={queryErrors.invoices}
                 profilesError={queryErrors.profiles}
                 onOpenInvoiceModal={setInvoiceModalTarget}
@@ -542,6 +543,12 @@ export function BuyerCenterView({
       <InvoiceRequestModal
         order={modalTargets.invoice?.order ?? null}
         existingInvoice={modalTargets.invoice?.existingInvoice ?? null}
+        shopTaxPolicy={
+          modalTargets.invoice?.order
+            ? (shopsById[modalTargets.invoice.order.merchantId]?.taxPolicy ??
+              null)
+            : null
+        }
         profiles={profiles}
         onClose={() => setInvoiceModalTarget(null)}
         onSubmitted={loadAll}

@@ -18,6 +18,7 @@ const {
 } = require("../../utils/detailModel");
 const { addDetailListingToCart } = require("../../utils/cartBadge");
 const { buildProductSharePayload } = require("../../utils/shareCard");
+const { summarizeTaxPolicy } = require("../../utils/invoice");
 const { api, run, form } = ui;
 
 Page({
@@ -56,6 +57,7 @@ Page({
     mixedText: "",
     packagingText: "",
     sampleText: "",
+    taxPolicySummary: "",
     expiresText: "",
     message: "",
     visitDate: tomorrowDate(),
@@ -105,7 +107,9 @@ Page({
     this.setData(computeQuantityState(rawQty, x));
   },
   enterUnavailableState(cause) {
-    this.setData(buildUnavailableState(cause));
+    this.setData(
+      Object.assign(buildUnavailableState(cause), { taxPolicySummary: "" }),
+    );
   },
   applyNextTier() {
     const target = Number(this.data.nextTierThreshold || 0);
@@ -163,9 +167,30 @@ Page({
         this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
         return;
       }
+      const prevMerchantId = this.data.item && this.data.item.merchantId;
+      const initialTaxSummary = raw.taxPolicy
+        ? summarizeTaxPolicy(raw.taxPolicy, raw.sellerType)
+        : prevMerchantId && prevMerchantId === raw.merchantId
+          ? this.data.taxPolicySummary || ""
+          : "";
       const view = buildDetailViewState(raw, names, ui.getCartBadgeCount());
-      this.setData(view.patch);
+      this.setData(
+        Object.assign({}, view.patch, { taxPolicySummary: initialTaxSummary }),
+      );
       this.syncQuantity(view.defaultQty, view.decorated);
+      if (raw.merchantId && !raw.taxPolicy) {
+        const shop = await api
+          .request("/api/shops/" + encodeURIComponent(raw.merchantId))
+          .catch(() => null);
+        if (shop && this.data.id === raw.id) {
+          this.setData({
+            taxPolicySummary: summarizeTaxPolicy(
+              shop.taxPolicy,
+              shop.sellerType || raw.sellerType,
+            ),
+          });
+        }
+      }
     });
   },
   openSheet() {

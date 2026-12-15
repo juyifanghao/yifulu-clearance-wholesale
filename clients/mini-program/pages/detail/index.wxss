@@ -503,6 +503,41 @@
   flex: none;
 }
 
+.detail-policy-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10rpx;
+  margin-top: 16rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 12rpx;
+  background: #FFF9F5;
+  border: 1rpx solid #F1E4DA;
+}
+
+.detail-policy-icon {
+  width: 28rpx;
+  height: 28rpx;
+  margin-top: 2rpx;
+  flex: none;
+}
+
+.detail-policy-body {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  line-height: 1.48;
+}
+
+.detail-policy-label {
+  color: var(--ink-2);
+  font-weight: 700;
+  margin-right: 10rpx;
+}
+
+.detail-policy-val {
+  color: var(--ink-1);
+}
+
 .detail-asset-qty {
   font-weight: 700;
   color: var(--ink-1);

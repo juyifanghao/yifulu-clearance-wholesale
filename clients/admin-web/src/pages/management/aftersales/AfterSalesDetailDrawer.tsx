@@ -242,18 +242,30 @@ export function AfterSalesDetailDrawer({
             <Descriptions.Item label="涉及商品">
               {activeCase.item}
             </Descriptions.Item>
-            <Descriptions.Item label="申请退款金额">
+            <Descriptions.Item
+              label={
+                activeCase.rawState === "REFUNDED"
+                  ? "已退金额"
+                  : activeCase.rawState === "APPROVED" ||
+                      activeCase.rawState === "REFUNDING" ||
+                      activeCase.rawState === "RETURN_REQUIRED" ||
+                      activeCase.rawState === "RETURN_IN_TRANSIT"
+                    ? "核定退款金额"
+                    : "申请退款金额"
+              }
+            >
               <strong className="text-status-danger">
                 {activeCase.amount != null ? money(activeCase.amount) : "—"}
               </strong>
             </Descriptions.Item>
-            {counterTotalCents > 0 && (
-              <Descriptions.Item label="商家协商还价" span={2}>
-                <strong className="text-brand-merchant">
-                  {formatMoneyFromCents(counterTotalCents)}
-                </strong>
-              </Descriptions.Item>
-            )}
+            {activeCase.rawState === "COUNTER_OFFERED" &&
+              counterTotalCents > 0 && (
+                <Descriptions.Item label="商家协商还价" span={2}>
+                  <strong className="text-brand-merchant">
+                    {formatMoneyFromCents(counterTotalCents)}
+                  </strong>
+                </Descriptions.Item>
+              )}
             {activeCase.assetClaims && activeCase.assetClaims.length > 0 && (
               <Descriptions.Item label="受损子资产明细" span={2}>
                 {activeCase.assetClaims
@@ -305,6 +317,7 @@ export function AfterSalesDetailDrawer({
               decidingReturnedGoods={decidingReturnedGoods}
               isAmountBased={isAmountBased}
               requestedLineCents={activeCase.lineCents}
+              lineTitles={activeCase.lineTitles}
               arbitratedAmountsYuan={arbitratedAmountsYuan}
               decisionApprove={decisionApprove}
               returnDisposition={returnDisposition}

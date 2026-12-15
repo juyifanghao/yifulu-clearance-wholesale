@@ -227,8 +227,8 @@ class DashboardQueryServiceScalabilityTest {
             assertEquals(3L, buyerAll.get("pendingQuotes"));
             // 2 active appointments (REQUESTED + ACCEPTED); excludes DECLINED, CANCELLED & buyer-b
             assertEquals(2L, buyerAll.get("pendingAppointments"));
-            // 4 active aftersales (APPLIED + DISPUTED + RETURN_IN_TRANSIT + REFUNDING); excludes REFUNDED, CLOSED, REJECTED & buyer-b
-            assertEquals(4L, buyerAll.get("pendingAfterSales"));
+            // 5 active aftersales (APPLIED + DISPUTED + RETURN_IN_TRANSIT + REFUNDING + REJECTED); excludes REFUNDED, CLOSED & buyer-b
+            assertEquals(5L, buyerAll.get("pendingAfterSales"));
             assertTrue(queryLog.isEmpty(), "Buyer dashboard must not scan aggregate payloads in DashboardQueryService");
             assertTrue(countLog.isEmpty(), "Buyer dashboard must use single summarizeBuyerDashboard projection");
             assertEquals(List.of("summarizeBuyerDashboard:buyer-scale-a"), projectionLog);

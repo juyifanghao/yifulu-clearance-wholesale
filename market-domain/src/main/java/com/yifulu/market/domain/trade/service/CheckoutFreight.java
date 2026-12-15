@@ -5,7 +5,9 @@ import com.yifulu.market.domain.trade.model.valobj.FreightMode;
 import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
 import com.yifulu.market.domain.trade.model.valobj.FreightSettlement;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -72,13 +74,13 @@ public final class CheckoutFreight {
             case PER_UNIT -> perUnitFeeTotalCents = Checks.addAmount(
                     perUnitFeeTotalCents, policy.calculatePerUnitCents(quantity));
             case BY_WEIGHT -> {
-                long lineGrams = Math.multiplyExact((long) quantity, (long) policy.unitGrossWeightGrams());
+                long lineGrams = multiplyGrams(quantity, policy.unitGrossWeightGrams());
                 WeightSchedule schedule = new WeightSchedule(
                         policy.firstWeightGrams(),
                         policy.firstFeeCents(),
                         policy.stepWeightGrams(),
                         policy.stepFeeCents());
-                totalGramsByWeightSchedule.merge(schedule, lineGrams, Math::addExact);
+                totalGramsByWeightSchedule.merge(schedule, lineGrams, CheckoutFreight::addGrams);
             }
             case FREIGHT_COLLECT -> {
                 hasFreightCollect = true;
@@ -138,18 +140,17 @@ public final class CheckoutFreight {
         for (var entry : totalGramsByWeightSchedule.entrySet()) {
             WeightSchedule s = entry.getKey();
             long totalGrams = entry.getValue();
-            long extraGrams = Math.max(0L, totalGrams - s.firstWeightGrams());
-            long steps = extraGrams == 0L ? 0L : (extraGrams + s.stepWeightGrams() - 1L) / s.stepWeightGrams();
-            long scheduleFee = Checks.addAmount(s.firstFeeCents(), Math.multiplyExact(steps, s.stepFeeCents()));
+            long scheduleFee = FreightPolicy.validateWeightScheduleFee(
+                    totalGrams, s.firstWeightGrams(), s.firstFeeCents(), s.stepWeightGrams(), s.stepFeeCents());
             weightTotal = Checks.addAmount(weightTotal, scheduleFee);
         }
         long totalOnlineFreight = Checks.addAmount(Checks.addAmount(fixedTotal, perUnitFeeTotalCents), weightTotal);
         String settlement = hasFreightCollect
                 ? FreightSettlement.COLLECT_ON_DELIVERY.name()
                 : FreightSettlement.PREPAID_ONLINE.name();
-        String mode = resolveOnlineMode();
+        String mode = resolveOnlineMode(totalOnlineFreight);
         String note = hasFreightCollect
-                ? (collectNotes.isEmpty() ? "物流专线运费到付（货到后与物流线下结算）" : joinCapped(collectNotes, 500))
+                ? resolveCollectNote(totalOnlineFreight)
                 : "";
         return new Summary(
                 totalOnlineFreight,
@@ -166,9 +167,9 @@ public final class CheckoutFreight {
         return evaluate(method).freightCents();
     }
 
-    private String resolveOnlineMode() {
+    private String resolveOnlineMode(long totalOnlineFreight) {
         if (hasFreightCollect) {
-            return FreightMode.FREIGHT_COLLECT.name();
+            return totalOnlineFreight > 0L ? MIXED_MODE : FreightMode.FREIGHT_COLLECT.name();
         }
         if (observedModes.isEmpty()) {
             return FreightMode.FIXED.name();
@@ -182,6 +183,31 @@ public final class CheckoutFreight {
             return nonFree.iterator().next().name();
         }
         return MIXED_MODE;
+    }
+
+    private String resolveCollectNote(long totalOnlineFreight) {
+        if (!collectNotes.isEmpty()) {
+            return joinCapped(collectNotes, 500);
+        }
+        return totalOnlineFreight > 0L
+                ? "部分商品物流专线运费到付（货到后与物流线下结算），其余商品运费随单在线支付"
+                : "物流专线运费到付（货到后与物流线下结算）";
+    }
+
+    private static long multiplyGrams(long quantity, long unitGrams) {
+        try {
+            return Math.multiplyExact(quantity, unitGrams);
+        } catch (ArithmeticException ex) {
+            throw new BusinessException(CommonErrorCode.INVALID_AMOUNT);
+        }
+    }
+
+    private static long addGrams(long left, long right) {
+        try {
+            return Math.addExact(left, right);
+        } catch (ArithmeticException ex) {
+            throw new BusinessException(CommonErrorCode.INVALID_AMOUNT);
+        }
     }
 
     private static String joinCapped(Set<String> items, int maxLength) {

@@ -460,5 +460,24 @@ test("#561: HTTP 5xx never gets overwritten by caller auth fallback while HTTP 4
   }
 });
 
+test("#683: bulk import error codes map to friendly Chinese across all surfaces without leaking raw codes", () => {
+  const bulkCodes = [
+    ["BULK_IMPORT_LIMIT_EXCEEDED", "VALIDATION"],
+    ["INVALID_BULK_IMPORT", "VALIDATION"],
+    ["DUPLICATE_SKU", "CONFLICT"],
+  ];
+  for (const [code, expectedCategory] of bulkCodes) {
+    assert.ok(Object.hasOwn(base, code), `Missing base error code: ${code}`);
+    assert.equal(classifyErrorCode(code, 422), expectedCategory, code);
+    for (const surface of ["platform", "merchant", "buyer"]) {
+      const msg = resolveErrorMessage(code, surface);
+      assert.ok(msg && /[\u4e00-\u9fff]/.test(msg), `${surface}/${code} must be Chinese`);
+      assert.doesNotMatch(msg, /[A-Z0-9]+_[A-Z0-9_]+/, `${surface}/${code} must not leak raw enum code`);
+      assert.equal(resolveHttpErrorMessage({ surface, status: 422, code, rawMessage: code }), msg);
+    }
+  }
+});
+
+
 
 

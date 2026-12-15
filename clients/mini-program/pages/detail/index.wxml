@@ -164,6 +164,13 @@
           </view>
           <view class="btn btn-sm btn-ghost">进店逛逛 ›</view>
         </view>
+        <view wx:if="{{taxPolicySummary}}" class="detail-policy-strip">
+          <image class="detail-policy-icon" src="/assets/icons/invoice-badge.png" mode="aspectFit"/>
+          <view class="detail-policy-body">
+            <text class="detail-policy-label">税票政策</text>
+            <text class="detail-policy-val">{{taxPolicySummary}}</text>
+          </view>
+        </view>
       </view>
 
       <view wx:if="{{item.scene === 'CLEARANCE'}}" class="card">
