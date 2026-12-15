@@ -104,7 +104,9 @@ export function resolveConsoleSectionBadges(
   }
   return {
     orders:
-      pendingCounts?.orders ?? Number(dashboardSummary?.pendingShipments ?? 0),
+      pendingCounts?.orders ??
+      Number(dashboardSummary?.pendingShipments ?? 0) +
+        Number(dashboardSummary?.ordersByState?.AWAITING_FREIGHT_QUOTE ?? 0),
     quotes: Number(dashboardSummary?.pendingQuotes ?? 0),
     aftersales:
       pendingCounts?.aftersales ??

@@ -498,6 +498,8 @@ export function MerchantDashboardPage({
             pendingQuoteCount={viewModel.pendingQuoteCount}
             pendingAppointmentCount={viewModel.pendingAppointmentCount}
             pendingShipmentCount={viewModel.pendingShipmentCount}
+            pendingFreightQuoteCount={viewModel.pendingFreightQuoteCount}
+            pendingFreightConfirmCount={viewModel.pendingFreightConfirmCount}
             pendingAfterSalesCount={viewModel.pendingAfterSalesCount}
             clearanceEnabled={viewModel.clearanceEnabled}
             canQuotes={viewModel.canQuotes}

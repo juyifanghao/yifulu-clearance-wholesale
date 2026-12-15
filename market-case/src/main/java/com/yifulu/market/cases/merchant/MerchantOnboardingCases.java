@@ -437,9 +437,14 @@ public class MerchantOnboardingCases {
             StorefrontFreightPolicySaveRequestDTO command) {
         if (command.listingId() != null && !command.listingId().isBlank()) {
             String normalizedListingId = Checks.text(command.listingId(), "LISTING_ID", 80);
-            verifyListingBelongsToMerchantIfPresent(tx, merchantId, normalizedListingId);
+            boolean removing = Boolean.TRUE.equals(command.removeListingPolicy()) || command.policy() == null;
+            if (removing) {
+                verifyListingBelongsToMerchantIfPresent(tx, merchantId, normalizedListingId);
+            } else {
+                requireListingExistsAndBelongsToMerchant(tx, merchantId, normalizedListingId);
+            }
             var nextPolicies = new TreeMap<>(currentConfig.listingPolicies());
-            if (Boolean.TRUE.equals(command.removeListingPolicy()) || command.policy() == null) {
+            if (removing) {
                 nextPolicies.remove(normalizedListingId);
             } else {
                 nextPolicies.put(normalizedListingId, toFreightPolicy(command.policy()));
@@ -449,15 +454,15 @@ public class MerchantOnboardingCases {
                     : currentConfig.defaultPolicy();
             return new StorefrontFreightConfig(nextDefault, nextPolicies);
         }
-        FreightPolicy nextDefault = command.defaultPolicy() == null
-                ? null
-                : toFreightPolicy(command.defaultPolicy());
+        FreightPolicy nextDefault = command.defaultPolicy() != null
+                ? toFreightPolicy(command.defaultPolicy())
+                : currentConfig.defaultPolicy();
         Map<String, FreightPolicy> nextPolicies;
         if (command.listingPolicies() != null) {
             var converted = new TreeMap<String, FreightPolicy>();
             for (var entry : command.listingPolicies().entrySet()) {
                 String normalizedListingId = Checks.text(entry.getKey(), "LISTING_ID", 80);
-                verifyListingBelongsToMerchantIfPresent(tx, merchantId, normalizedListingId);
+                requireListingExistsAndBelongsToMerchant(tx, merchantId, normalizedListingId);
                 converted.put(normalizedListingId, toFreightPolicy(entry.getValue()));
             }
             nextPolicies = converted;
@@ -465,6 +470,21 @@ public class MerchantOnboardingCases {
             nextPolicies = currentConfig.listingPolicies();
         }
         return new StorefrontFreightConfig(nextDefault, nextPolicies);
+    }
+
+    private static void requireListingExistsAndBelongsToMerchant(
+            ReadRepository tx, String merchantId, String listingId) {
+        var lot = tx.find(ClearanceLot.class, listingId);
+        if (lot.isPresent()) {
+            require(lot.get().merchantId().equals(merchantId), CommonErrorCode.FORBIDDEN);
+            return;
+        }
+        var offer = tx.find(WholesaleOffer.class, listingId);
+        if (offer.isPresent()) {
+            require(offer.get().merchantId().equals(merchantId), CommonErrorCode.FORBIDDEN);
+            return;
+        }
+        throw new BusinessException(CommonErrorCode.NOT_FOUND);
     }
 
     private static void verifyListingBelongsToMerchantIfPresent(

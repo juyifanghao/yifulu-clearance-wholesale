@@ -1,6 +1,8 @@
 package com.yifulu.market.domain.trade.model.valobj;
 
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 不可变六模式运费策略值对象（全链路整数分与整数克，零浮点）。 */
@@ -89,6 +91,8 @@ public record FreightPolicy(
                         && stepWeightGrams <= MAX_WEIGHT_GRAMS, TradeErrorCode.INVALID_FREIGHT_POLICY);
                 require(stepFeeCents != null && stepFeeCents >= 0, TradeErrorCode.INVALID_FREIGHT_POLICY);
                 Checks.amount(stepFeeCents);
+                validateWeightScheduleFee(unitGrossWeightGrams, firstWeightGrams, firstFeeCents,
+                        stepWeightGrams, stepFeeCents);
                 fixedFeeCents = null;
                 firstUnits = null;
                 nextUnits = null;
@@ -175,15 +179,37 @@ public record FreightPolicy(
         require(mode == FreightMode.PER_UNIT, TradeErrorCode.INVALID_FREIGHT_POLICY);
         Checks.qty(quantity);
         long extraUnits = Math.max(0L, (long) quantity - firstUnits);
-        long steps = extraUnits == 0L ? 0L : (extraUnits + nextUnits - 1L) / nextUnits;
-        return Checks.addAmount(firstFeeCents, Math.multiplyExact(steps, nextFeeCents));
+        long steps = extraUnits == 0L ? 0L : ((extraUnits - 1L) / nextUnits) + 1L;
+        return Checks.addAmount(firstFeeCents, multiplyCheckedAmount(steps, nextFeeCents));
     }
 
     public long calculateWeightFeeForTotalGrams(long totalWeightGrams) {
         require(mode == FreightMode.BY_WEIGHT, TradeErrorCode.INVALID_FREIGHT_POLICY);
+        require(totalWeightGrams >= 0L, CommonErrorCode.INVALID_AMOUNT);
+        return validateWeightScheduleFee(
+                totalWeightGrams, firstWeightGrams, firstFeeCents, stepWeightGrams, stepFeeCents);
+    }
+
+    public static long validateWeightScheduleFee(
+            long totalWeightGrams,
+            int firstWeightGrams,
+            long firstFeeCents,
+            int stepWeightGrams,
+            long stepFeeCents) {
         long extraWeight = Math.max(0L, totalWeightGrams - firstWeightGrams);
-        long steps = extraWeight == 0L ? 0L : (extraWeight + stepWeightGrams - 1L) / stepWeightGrams;
-        return Checks.addAmount(firstFeeCents, Math.multiplyExact(steps, stepFeeCents));
+        long steps = extraWeight == 0L ? 0L : ((extraWeight - 1L) / stepWeightGrams) + 1L;
+        return Checks.addAmount(firstFeeCents, multiplyCheckedAmount(steps, stepFeeCents));
+    }
+
+    public static long multiplyCheckedAmount(long factor, long unitCents) {
+        if (factor == 0L || unitCents == 0L) {
+            return 0L;
+        }
+        try {
+            return Checks.amount(Math.multiplyExact(factor, unitCents));
+        } catch (ArithmeticException ex) {
+            throw new BusinessException(CommonErrorCode.INVALID_AMOUNT);
+        }
     }
 
     private static String optionalText(String value, String field, int max) {

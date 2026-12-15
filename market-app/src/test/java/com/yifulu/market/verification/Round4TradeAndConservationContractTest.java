@@ -237,7 +237,10 @@ class Round4TradeAndConservationContractTest {
             var qAcc = f.quotations.acceptQuote(BUYER, f.key(), new QuoteIdRequestDTO(qIss.id()));
             var prev = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 3, qAcc.id())), delivery("PICKUP")));
-            var ord = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(prev));
+            var basePrev = Commands.PlaceOrder.fromQuote(prev);
+            var ord = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(
+                    basePrev.selections(), basePrev.delivery(), basePrev.pickupPointId(), basePrev.fromCart(),
+                    basePrev.expectedTotalCents(), basePrev.expectedPreviewId(), basePrev.purchasePurpose(), true));
             f.paid(ord);
             var ev = f.proof(BUYER, "AFTERSALES");
             String lineId = ord.lines().get(0).lineId();
@@ -307,8 +310,10 @@ class Round4TradeAndConservationContractTest {
                     takeAll.deliveryMethods(), takeAll.deliveryFeeCents(), f.time.instant().plus(Duration.ofDays(5))));
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ListingReviewRequestDTO(takeAll.id(), revised.version(), true, "重审上架"));
-            var rebuyOrd = f.checkout.place(OTHER, f.key(),
-                    Commands.PlaceOrder.fromQuote(f.preview(OTHER, takeAll.id(), 1)));
+            var baseRebuy = Commands.PlaceOrder.fromQuote(f.preview(OTHER, takeAll.id(), 1));
+            var rebuyOrd = f.checkout.place(OTHER, f.key(), new Commands.PlaceOrder(
+                    baseRebuy.selections(), baseRebuy.delivery(), baseRebuy.pickupPointId(), baseRebuy.fromCart(),
+                    baseRebuy.expectedTotalCents(), baseRebuy.expectedPreviewId(), baseRebuy.purchasePurpose(), true));
             f.paid(rebuyOrd);
             assertEquals(1, f.get(InventoryItem.class, takeAll.id()).sold());
         }

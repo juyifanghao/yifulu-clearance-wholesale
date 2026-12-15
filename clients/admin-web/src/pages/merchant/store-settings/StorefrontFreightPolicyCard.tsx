@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Button,
@@ -21,18 +21,21 @@ import type {
   StorefrontFreightConfigResponseDTO,
 } from "../../../generated/contracts";
 import {
+  flattenInfinitePages,
   formatMerchantClientError,
+  useMerchantClearanceLotsQuery,
+  useMerchantWholesaleCatalogQuery,
   useSaveStorefrontFreightPolicyMutation,
 } from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
 
 const FREIGHT_MODE_OPTIONS = [
-  { value: "FIXED", label: "固定运费（FIXED）" },
-  { value: "FREE", label: "卖家包邮（FREE）" },
-  { value: "PER_UNIT", label: "按件阶梯运费（PER_UNIT）" },
-  { value: "BY_WEIGHT", label: "按毛重阶梯运费（BY_WEIGHT）" },
-  { value: "FREIGHT_COLLECT", label: "专线运费到付（FREIGHT_COLLECT）" },
-  { value: "NEGOTIATED_FREIGHT", label: "大宗协商运费（NEGOTIATED_FREIGHT）" },
+  { value: "FIXED", label: "固定运费" },
+  { value: "FREE", label: "卖家包邮" },
+  { value: "PER_UNIT", label: "按件阶梯运费" },
+  { value: "BY_WEIGHT", label: "按毛重阶梯运费" },
+  { value: "FREIGHT_COLLECT", label: "专线运费到付" },
+  { value: "NEGOTIATED_FREIGHT", label: "大宗协商运费" },
 ];
 
 interface FreightFormState {
@@ -322,6 +325,16 @@ export function StorefrontFreightPolicyCard({
     liveUserId,
     merchantId,
   );
+  const wholesaleCatalogQuery = useMerchantWholesaleCatalogQuery(
+    liveUserId,
+    merchantId,
+    { enabled: Boolean(merchantId), canReadInventory: false },
+  );
+  const clearanceLotsQuery = useMerchantClearanceLotsQuery(
+    liveUserId,
+    merchantId,
+    { enabled: Boolean(merchantId), canReadInventory: false },
+  );
 
   useEffect(() => {
     if (!targetListingId.trim()) {
@@ -330,6 +343,47 @@ export function StorefrontFreightPolicyCard({
   }, [freightConfig?.defaultPolicy, targetListingId]);
 
   const listingEntries = Object.entries(freightConfig?.listingPolicies ?? {});
+  const { listingOptions, listingTitleById } = useMemo(() => {
+    const titleMap = new Map<string, string>();
+    const options: Array<{ value: string; label: string }> = [
+      { value: "", label: "全店默认运费策略（未单独覆盖的商品均生效）" },
+    ];
+    const seen = new Set<string>([""]);
+    const wholesaleItems = flattenInfinitePages(
+      wholesaleCatalogQuery.data?.pages,
+    );
+    for (const item of wholesaleItems) {
+      const id = item.listingId || item.id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const skuSuffix = item.skuCode ? ` · ${item.skuCode}` : "";
+      const displayTitle = `[批发] ${item.title}${skuSuffix}`;
+      titleMap.set(id, displayTitle);
+      options.push({ value: id, label: `${displayTitle} (${id})` });
+    }
+    const clearanceItems = (clearanceLotsQuery.data?.pages ?? []).flatMap(
+      (page) => page.items,
+    );
+    for (const item of clearanceItems) {
+      const id = item.listingId || item.lotId;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const displayTitle = `[清仓] ${item.title}`;
+      titleMap.set(id, displayTitle);
+      options.push({ value: id, label: `${displayTitle} (${id})` });
+    }
+    for (const [lid] of listingEntries) {
+      if (!seen.has(lid)) {
+        seen.add(lid);
+        options.push({ value: lid, label: `已配置商品 (${lid})` });
+      }
+    }
+    return { listingOptions: options, listingTitleById: titleMap };
+  }, [
+    wholesaleCatalogQuery.data?.pages,
+    clearanceLotsQuery.data?.pages,
+    listingEntries,
+  ]);
   const disabled = !canEdit || loading || hasLoadError;
 
   const patchForm = (patch: Partial<FreightFormState>) => {
@@ -421,7 +475,14 @@ export function StorefrontFreightPolicyCard({
                   className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-canvas-subtle px-2.5 py-1.5"
                 >
                   <div className="text-dense">
-                    <strong className="font-mono text-ink-primary">{lid}</strong>
+                    <strong className="text-ink-primary">
+                      {listingTitleById.get(lid) ?? lid}
+                    </strong>
+                    {listingTitleById.has(lid) && (
+                      <span className="ml-1.5 font-mono text-caption text-ink-muted">
+                        ({lid})
+                      </span>
+                    )}
                     <span className="ml-2 text-ink-secondary">
                       {summarizePolicy(pol)}
                     </span>
@@ -480,17 +541,35 @@ export function StorefrontFreightPolicyCard({
               htmlFor="freight-policy-listing-id"
               className="mb-1 block text-dense font-medium text-ink-primary"
             >
-              生效范围（留空为全店默认，填写商品编码则仅覆盖该单品）
+              生效范围（默认全店生效，也可选择指定商品单独覆盖）
             </label>
-            <Input
+            <Select
               id="freight-policy-listing-id"
-              aria-label="单品运费覆盖商品编号"
+              aria-label="单品运费覆盖商品选择"
+              className="w-full"
+              showSearch
+              allowClear
+              optionFilterProp="label"
+              loading={
+                wholesaleCatalogQuery.isPending || clearanceLotsQuery.isPending
+              }
               disabled={disabled}
               value={targetListingId}
-              placeholder="留空保存为全店默认策略，或输入 listingId 如 lst_xxx"
-              onChange={(e) => {
+              placeholder="选择全店默认策略，或搜索选择本店商品单独覆盖"
+              options={listingOptions}
+              onChange={(val) => {
                 setError("");
-                setTargetListingId(e.target.value);
+                const nextId = typeof val === "string" ? val : "";
+                setTargetListingId(nextId);
+                if (!nextId) {
+                  setFormState(policyToFormState(freightConfig?.defaultPolicy));
+                } else {
+                  const existingOverride =
+                    freightConfig?.listingPolicies?.[nextId];
+                  if (existingOverride) {
+                    setFormState(policyToFormState(existingOverride));
+                  }
+                }
               }}
             />
           </div>

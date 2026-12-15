@@ -76,6 +76,8 @@ export interface MerchantDashboardViewModel {
   pendingQuoteCount: number | null;
   pendingAppointmentCount: number | null;
   pendingShipmentCount: number | null;
+  pendingFreightQuoteCount: number | null;
+  pendingFreightConfirmCount: number | null;
   pendingAfterSalesCount: number | null;
   series: SalesSeriesPoint[];
   xAxisLabels: string[];
@@ -115,6 +117,8 @@ export const MERCHANT_CHART_COLORS = {
   donutTrack: "#edf0f5",
   donutCompleted: "#31b779",
   donutActive: "#3f83f8",
+  donutFreightQuote: "#f26a18",
+  donutFreightConfirm: "#8b5cf6",
   donutPending: "#f4bc32",
   donutCancelled: "#a8aeb8",
   donutOther: "#d9dee7",
@@ -260,10 +264,21 @@ export function buildOrderDistribution(
   const distribution = summary?.ordersByState;
   const completed = distribution?.COMPLETED ?? 0;
   const active = distribution?.ACTIVE ?? 0;
+  const awaitingFreightQuote = distribution?.AWAITING_FREIGHT_QUOTE ?? 0;
+  const awaitingFreightConfirm = distribution?.AWAITING_FREIGHT_CONFIRM ?? 0;
   const pending = distribution?.PENDING_PAYMENT ?? 0;
   const cancelled = distribution?.CANCELLED ?? 0;
   const total = Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0);
-  const other = total - completed - active - pending - cancelled;
+  const other = Math.max(
+    0,
+    total -
+      completed -
+      active -
+      awaitingFreightQuote -
+      awaitingFreightConfirm -
+      pending -
+      cancelled,
+  );
 
   const segments: OrderDistributionSegment[] = [
     {
@@ -279,6 +294,20 @@ export function buildOrderDistribution(
       color: MERCHANT_CHART_COLORS.donutActive,
       tone: "blue",
       count: active,
+    },
+    {
+      label: "待核定运费",
+      value: awaitingFreightQuote,
+      color: MERCHANT_CHART_COLORS.donutFreightQuote,
+      tone: "yellow",
+      count: awaitingFreightQuote,
+    },
+    {
+      label: "待确认运费",
+      value: awaitingFreightConfirm,
+      color: MERCHANT_CHART_COLORS.donutFreightConfirm,
+      tone: "blue",
+      count: awaitingFreightConfirm,
     },
     {
       label: "待买家付款",
@@ -391,6 +420,16 @@ export function buildMerchantDashboardViewModel({
     : summary?.pendingShipments != null
       ? Number(summary.pendingShipments)
       : pendingShipments.length;
+  const pendingFreightQuoteCount: number | null = !canOrders
+    ? null
+    : summary?.ordersByState != null
+      ? Number(summary.ordersByState.AWAITING_FREIGHT_QUOTE ?? 0)
+      : orders.filter((ord) => ord.state === "AWAITING_FREIGHT_QUOTE").length;
+  const pendingFreightConfirmCount: number | null = !canOrders
+    ? null
+    : summary?.ordersByState != null
+      ? Number(summary.ordersByState.AWAITING_FREIGHT_CONFIRM ?? 0)
+      : orders.filter((ord) => ord.state === "AWAITING_FREIGHT_CONFIRM").length;
   const pendingAfterSalesCount: number | null = !canAfterSales
     ? null
     : summary?.pendingAfterSales != null
@@ -431,6 +470,8 @@ export function buildMerchantDashboardViewModel({
     pendingQuoteCount,
     pendingAppointmentCount,
     pendingShipmentCount,
+    pendingFreightQuoteCount,
+    pendingFreightConfirmCount,
     pendingAfterSalesCount,
     series,
     xAxisLabels: selectTrendXAxisLabels(series, seriesRange),
