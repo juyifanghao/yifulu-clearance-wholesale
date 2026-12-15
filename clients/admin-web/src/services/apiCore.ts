@@ -19,6 +19,7 @@ import {
 } from "./webTransport";
 import type { EvidenceResponseDTO } from "../generated/contracts";
 import type { LiveSession, LiveUser } from "../types";
+import { compressImageIfOversized } from "../utils/imageCompress";
 
 const MAX_BLOB_CACHE_ENTRIES = 160;
 const MAX_PENDING_COMMAND_KEYS = 200;
@@ -349,16 +350,17 @@ export const apiCoreMethods = {
     file: File,
     purpose = "PRODUCT",
   ): Promise<EvidenceResponseDTO> {
-    if (file.size > 2 * 1024 * 1024) {
+    const uploadFile = await compressImageIfOversized(file);
+    if (uploadFile.size > 2 * 1024 * 1024) {
       throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
     }
     const reqEpoch = sessionEpoch;
     const reqToken = token;
-    const fingerprint = `evidence.upload:${purpose}:${file.name}:${file.size}:${file.lastModified}`;
+    const fingerprint = `evidence.upload:${purpose}:${uploadFile.name}:${uploadFile.size}:${uploadFile.lastModified}`;
     const { key: idempotencyKey, managed } =
       pendingCommandKeys.resolve(fingerprint);
     const formData = new FormData();
-    formData.append("file", file, file.name);
+    formData.append("file", uploadFile, uploadFile.name);
     formData.append("purpose", purpose);
     let uploaded: EvidenceResponseDTO;
     try {
@@ -381,14 +383,14 @@ export const apiCoreMethods = {
       throw err;
     }
     const mediaType =
-      file.type ||
+      uploadFile.type ||
       (["INVOICE", "WAREHOUSE_RECEIPT"].includes(purpose) &&
-      file.name.toLowerCase().endsWith(".pdf")
+      uploadFile.name.toLowerCase().endsWith(".pdf")
         ? "application/pdf"
-        : file.type);
+        : uploadFile.type);
     const isProductImage =
       mediaType.startsWith("image/") ||
-      (!mediaType && IMAGE_FILENAME_RE.test(file.name));
+      (!mediaType && IMAGE_FILENAME_RE.test(uploadFile.name));
     if (
       purpose === "PRODUCT" &&
       isProductImage &&
@@ -399,7 +401,7 @@ export const apiCoreMethods = {
       putBoundedBlobCache(
         evidenceUrlCache,
         uploaded.id,
-        uploaded.publicUrl || URL.createObjectURL(file),
+        uploaded.publicUrl || URL.createObjectURL(uploadFile),
       );
     }
     return uploaded;

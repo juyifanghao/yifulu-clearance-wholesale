@@ -3,6 +3,7 @@ import {
   Button,
   Checkbox,
   Input,
+  Popconfirm,
   Select,
   Space,
   Tabs,
@@ -232,21 +233,48 @@ export function ProductTable({
             </Button>
             {isPlatform && product.status === "PENDING_REVIEW" && (
               <>
-                <Button
-                  type="link"
-                  size="small"
-                  disabled={!reviewAllowed || statusBusy}
-                  title={
-                    selfOwned
-                      ? "不能审核所属商家的商品"
-                      : !reviewAllowed
-                        ? "当前账号无对应板块商品审核权限"
-                        : undefined
-                  }
-                  onClick={() => onStatus(product, "PUBLISHED")}
-                >
-                  通过
-                </Button>
+                {(() => {
+                  const hasImage = Boolean(
+                    (product.images && product.images.length > 0) ||
+                      product.imageUrl,
+                  );
+                  return (
+                    <Popconfirm
+                      title={
+                        hasImage
+                          ? "确认审核通过并上架销售？"
+                          : "该商品暂无实拍图，请先查看详情核验"
+                      }
+                      description={
+                        hasImage
+                          ? "通过后该商品将立即对商城买家公开展示。"
+                          : "缺少实拍图易引发误购或纠纷，建议先点「查看详情」核对或驳回补图。"
+                      }
+                      okText={hasImage ? "确认通过" : "已核验，仍通过"}
+                      cancelText="取消"
+                      okButtonProps={hasImage ? undefined : { danger: true }}
+                      disabled={!reviewAllowed || statusBusy}
+                      onConfirm={() => onStatus(product, "PUBLISHED")}
+                    >
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled={!reviewAllowed || statusBusy}
+                        title={
+                          selfOwned
+                            ? "不能审核所属商家的商品"
+                            : !reviewAllowed
+                              ? "当前账号无对应板块商品审核权限"
+                              : !hasImage
+                                ? "该商品暂无实拍图，请先核验"
+                                : undefined
+                        }
+                      >
+                        通过
+                      </Button>
+                    </Popconfirm>
+                  );
+                })()}
                 <Button
                   type="link"
                   size="small"

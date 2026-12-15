@@ -1,12 +1,23 @@
 import { useState } from "react";
-import { FileTextOutlined, ReloadOutlined } from "@ant-design/icons";
+import {
+  ClockCircleOutlined,
+  EditOutlined,
+  FileTextOutlined,
+  ReloadOutlined,
+} from "@ant-design/icons";
 import { Button, Descriptions, Drawer, Space, Table, type TableProps } from "antd";
 import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import {
+  OrderExtendDeadlineModal,
+  OrderUpdateAddressModal,
+  canExtendOrderPaymentDeadline,
+  canUpdateOrderShippingAddress,
+} from "../../../components/console/OrderFirefightingModals";
 import { OrderProcurementDocumentModal } from "../../../components/OrderProcurementDocumentModal";
 import { CopyId } from "../../../components/primitives";
 import { ProductThumb } from "../../../components/ProductThumb";
 import { resolveOrderStatusCode } from "../../../domain/orderModel";
-import type { Order, OrderLineItem, Product } from "../../../types";
+import type { Order, OrderLineItem, Product, ToastMessage } from "../../../types";
 import { modeLabel, money } from "../../../utils/format";
 import {
   resolveOrderPaymentStateLabel,
@@ -18,6 +29,7 @@ export interface OrderDetailDrawerProps {
   refreshingDetail: boolean;
   resolveThumbProduct: (order: Order, line?: OrderLineItem) => Product;
   onRefresh: () => Promise<void>;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
 
@@ -27,9 +39,14 @@ export function OrderDetailDrawer({
   refreshingDetail,
   resolveThumbProduct,
   onRefresh,
+  onNotify,
   onClose,
 }: OrderDetailDrawerProps) {
   const [docOrderId, setDocOrderId] = useState<string | null>(null);
+  const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [extendModalOpen, setExtendModalOpen] = useState(false);
+  const canEditAddress = canUpdateOrderShippingAddress(detailOrder);
+  const canExtendDeadline = canExtendOrderPaymentDeadline(detailOrder);
   const lineColumns: TableProps<OrderLineItem>["columns"] = detailOrder
     ? [
         {
@@ -114,6 +131,22 @@ export function OrderDetailDrawer({
               >
                 采购确认单
               </Button>
+              {canEditAddress && (
+                <Button
+                  icon={<EditOutlined />}
+                  onClick={() => setAddressModalOpen(true)}
+                >
+                  修改收货地址
+                </Button>
+              )}
+              {canExtendDeadline && (
+                <Button
+                  icon={<ClockCircleOutlined />}
+                  onClick={() => setExtendModalOpen(true)}
+                >
+                  延长付款时限
+                </Button>
+              )}
             </Space>
           ) : (
             <span />
@@ -217,6 +250,22 @@ export function OrderDetailDrawer({
         orderId={docOrderId}
         surface="platform"
         onClose={() => setDocOrderId(null)}
+      />
+      <OrderUpdateAddressModal
+        open={addressModalOpen}
+        order={detailOrder}
+        surface="platform"
+        onClose={() => setAddressModalOpen(false)}
+        onUpdated={onRefresh}
+        onNotify={onNotify}
+      />
+      <OrderExtendDeadlineModal
+        open={extendModalOpen}
+        order={detailOrder}
+        surface="platform"
+        onClose={() => setExtendModalOpen(false)}
+        onUpdated={onRefresh}
+        onNotify={onNotify}
       />
     </Drawer>
   );

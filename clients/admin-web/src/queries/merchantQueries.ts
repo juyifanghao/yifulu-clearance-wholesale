@@ -188,6 +188,7 @@ export interface MerchantPickupPointItem {
   contactPhone: string;
   businessHours: string;
   enabled: boolean;
+  supportsHeavyClearance?: boolean;
   updatedAt: string;
 }
 
@@ -545,6 +546,7 @@ export function normalizeMerchantPickupPoint(
     contactPhone: String(raw?.contactPhone ?? ""),
     businessHours: String(raw?.businessHours ?? ""),
     enabled: Boolean(raw?.enabled),
+    supportsHeavyClearance: Boolean(raw?.supportsHeavyClearance),
     updatedAt: String(raw?.updatedAt ?? ""),
   };
 }
@@ -574,15 +576,18 @@ export async function fetchMerchantDashboardSummary(options: {
 export async function fetchMerchantOrdersPage(options: {
   merchantId: string;
   merchantName?: string;
+  phone?: string;
   cursor?: string | null;
   signal?: AbortSignal;
 }): Promise<PagedResponse<Order>> {
   if (!options.merchantId) return { items: [], nextCursor: null };
+  const trimmedPhone = options.phone?.trim();
   const page = await httpClient.queryPage<FinanceOrderResponseDTO>({
     view: "orders",
     scope: "merchant",
     surface: "merchant",
     merchantId: options.merchantId,
+    extraParams: trimmedPhone ? { phone: trimmedPhone } : undefined,
     cursor: options.cursor ?? null,
     signal: options.signal,
   });
@@ -1327,17 +1332,21 @@ export function merchantDashboardSummaryQueryOptions(
 export function merchantOrdersInfiniteQueryOptions(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
-  options: { enabled?: boolean; merchantName?: string } = {},
+  options: { enabled?: boolean; merchantName?: string; phone?: string } = {},
 ) {
   const mid = merchantId ?? "";
+  const trimmedPhone = options.phone?.trim() || "";
   return infiniteQueryOptions<PagedResponse<Order>>({
-    queryKey: merchantQueryKeys.orders(userId, mid),
+    queryKey: trimmedPhone
+      ? [...merchantQueryKeys.orders(userId, mid), { phone: trimmedPhone }]
+      : merchantQueryKeys.orders(userId, mid),
     enabled: (options.enabled ?? true) && Boolean(mid),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       fetchMerchantOrdersPage({
         merchantId: mid,
         merchantName: options.merchantName,
+        phone: trimmedPhone || undefined,
         cursor: typeof pageParam === "string" ? pageParam : null,
         signal,
       }),
@@ -1594,7 +1603,7 @@ export function useMerchantDashboardSummaryQuery(
 export function useMerchantOrdersQuery(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
-  options: { enabled?: boolean; merchantName?: string } = {},
+  options: { enabled?: boolean; merchantName?: string; phone?: string } = {},
 ) {
   return useInfiniteQuery(
     merchantOrdersInfiniteQueryOptions(userId, merchantId, options),
@@ -1937,6 +1946,22 @@ export function useResubmitMerchantListingMutation(
 ) {
   return useCommandMutation({
     command: "listing.resubmit",
+    surface: "merchant",
+    invalidateKeys: [
+      merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),
+      merchantQueryKeys.clearanceLotsPrefix(userId, merchantId),
+      merchantQueryKeys.inventoryCatalogPrefix(userId, merchantId),
+      merchantQueryKeys.dashboardPrefix(userId, merchantId),
+    ],
+  });
+}
+
+export function useArchiveMerchantListingMutation(
+  userId: string | null | undefined,
+  merchantId: string | null | undefined,
+) {
+  return useCommandMutation({
+    command: "listing.archive",
     surface: "merchant",
     invalidateKeys: [
       merchantQueryKeys.wholesaleCatalogPrefix(userId, merchantId),

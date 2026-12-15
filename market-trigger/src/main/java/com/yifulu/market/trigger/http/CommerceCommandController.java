@@ -8,7 +8,9 @@ import com.yifulu.market.api.dto.trade.AppointmentIdRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
 import com.yifulu.market.api.dto.trade.OrderConfirmFreightRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderExtendDeadlineRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderQuoteFreightRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderUpdateAddressRequestDTO;
 import com.yifulu.market.api.dto.trade.PlaceOrderRequestDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
@@ -174,5 +176,23 @@ public class CommerceCommandController {
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody OrderConfirmFreightRequestDTO request) {
         return trade.from(checkout.confirmFreight(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("order.updateShippingAddress")
+    @PostMapping("/order.updateShippingAddress")
+    public TradeOrderResponseDTO updateShippingAddress(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody OrderUpdateAddressRequestDTO request) {
+        return trade.from(checkout.updateShippingAddress(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("order.extendPaymentDeadline")
+    @PostMapping("/order.extendPaymentDeadline")
+    public TradeOrderResponseDTO extendPaymentDeadline(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody OrderExtendDeadlineRequestDTO request) {
+        return trade.from(checkout.extendPaymentDeadline(actor, idempotencyKey, request));
     }
 }

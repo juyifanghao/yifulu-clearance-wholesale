@@ -32,7 +32,7 @@ class CommandRequestContractTest {
     @Test
     void everyRegisteredRequestPreservesItsPublishedWireShapeAndHasNoDomainInputs() {
         var allCommands = CommandEndpointMetadata.allCommands();
-        assertEquals(81, allCommands.size(), "Native command controllers must expose all 81 commands");
+        assertEquals(84, allCommands.size(), "Native command controllers must expose all 84 commands");
         var mapped = new TreeSet<String>();
         for (var spec : allCommands) {
             if (spec.type() != spec.publishedType()) {
@@ -249,7 +249,8 @@ class CommandRequestContractTest {
                 for (String addedField : List.of(
                         "state", "reviewReason", "publishedAt", "stockId",
                         "taxPolicy", "readinessState", "readinessMissingItems",
-                        "baseUnit", "unitsPerPackage", "sampleUnitPriceCents", "maxSampleQty")) {
+                        "baseUnit", "unitsPerPackage", "sampleUnitPriceCents", "maxSampleQty",
+                        "allowedPickupPointIds")) {
                     if (!expectedData.containsKey(addedField)) {
                         actualData.remove(addedField);
                     }
@@ -289,7 +290,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(71, routes.size());
+            assertEquals(74, routes.size());
             assertEquals(allCommands.stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(CommandEndpointMetadata.CommandEntry::name).collect(java.util.stream.Collectors.toSet()),
                     routes);

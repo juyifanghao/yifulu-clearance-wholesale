@@ -26,7 +26,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE id = #{id}
             """)
@@ -45,7 +48,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE id = #{id}
             FOR UPDATE
@@ -64,7 +70,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -84,7 +93,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -104,7 +116,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE payment_id = #{paymentId}
             ORDER BY submitted_at DESC, id DESC
@@ -123,7 +138,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -147,7 +165,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -175,7 +196,10 @@ public interface PaymentVoucherMapper {
                    state,
                    reviewed_by,
                    bank_reference,
-                   submitted_at
+                   submitted_at,
+                   pre_verified_by,
+                   pre_verified_amount_cents,
+                   pre_verified_received_at
             FROM payment_voucher
             WHERE bank_reference = #{bankReference}
             ORDER BY submitted_at DESC, id DESC
@@ -196,6 +220,9 @@ public interface PaymentVoucherMapper {
                 reviewed_by,
                 bank_reference,
                 submitted_at,
+                pre_verified_by,
+                pre_verified_amount_cents,
+                pre_verified_received_at,
                 updated_at
             ) VALUES (
                 #{id},
@@ -209,6 +236,9 @@ public interface PaymentVoucherMapper {
                 #{reviewedBy},
                 #{bankReference},
                 #{submittedAt},
+                #{preVerifiedBy},
+                #{preVerifiedAmountCents},
+                #{preVerifiedReceivedAt},
                 UTC_TIMESTAMP(3)
             )
             """)
@@ -223,7 +253,10 @@ public interface PaymentVoucherMapper {
             @Param("state") String state,
             @Param("reviewedBy") String reviewedBy,
             @Param("bankReference") String bankReference,
-            @Param("submittedAt") LocalDateTime submittedAt);
+            @Param("submittedAt") LocalDateTime submittedAt,
+            @Param("preVerifiedBy") String preVerifiedBy,
+            @Param("preVerifiedAmountCents") Long preVerifiedAmountCents,
+            @Param("preVerifiedReceivedAt") LocalDateTime preVerifiedReceivedAt);
 
     /** 基于显式预期版本执行水单乐观锁更新（命中 PRIMARY）。 */
     @Update("""
@@ -234,6 +267,9 @@ public interface PaymentVoucherMapper {
                 state = #{state},
                 reviewed_by = #{reviewedBy},
                 bank_reference = #{bankReference},
+                pre_verified_by = #{preVerifiedBy},
+                pre_verified_amount_cents = #{preVerifiedAmountCents},
+                pre_verified_received_at = #{preVerifiedReceivedAt},
                 updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
               AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
@@ -246,5 +282,8 @@ public interface PaymentVoucherMapper {
             @Param("state") String state,
             @Param("reviewedBy") String reviewedBy,
             @Param("bankReference") String bankReference,
+            @Param("preVerifiedBy") String preVerifiedBy,
+            @Param("preVerifiedAmountCents") Long preVerifiedAmountCents,
+            @Param("preVerifiedReceivedAt") LocalDateTime preVerifiedReceivedAt,
             @Param("expectedVersion") long expectedVersion);
 }

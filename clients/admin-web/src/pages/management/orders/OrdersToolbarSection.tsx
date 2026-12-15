@@ -24,9 +24,6 @@ export function OrdersToolbarSection({
           <h1 className="m-0 text-xl font-bold text-ink-primary">
             {isPlatform ? "订单监管" : "交易订单"}
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            全链路跟踪清仓与批发订单支付状态、商家发货进度与交付异常
-          </p>
         </div>
         <Button
           icon={<DownloadOutlined />}

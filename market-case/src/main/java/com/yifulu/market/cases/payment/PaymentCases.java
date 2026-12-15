@@ -33,6 +33,7 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -198,7 +199,23 @@ public class PaymentCases {
         return payment.verificationDeadlineAt() != null || hasVoucher(tx, payment, null);
     }
     public boolean hasSubmittedVoucher(ReadRepository tx, PaymentOrder payment) {
-        return hasVoucher(tx, payment, PaymentVoucherState.SUBMITTED);
+        return hasVoucher(tx, payment, PaymentVoucherState.SUBMITTED)
+                || hasVoucher(tx, payment, PaymentVoucherState.PRE_VERIFIED);
+    }
+    private boolean isDualCheckRequired(long amountCents) {
+        long threshold = runtime.settings().bankDualCheckThresholdCents();
+        return threshold > 0L && amountCents >= threshold;
+    }
+    private void verifyBankReferenceUnclaimed(
+            ReadRepository tx, PaymentOrder payment, String payeeRef, String bankRef) {
+        String normalizedRef = Checks.text(bankRef, "EXTERNAL_TRANSACTION", 160);
+        String claimExternal = payment.channelEnum().isCaseSensitiveTradeNo()
+                ? normalizedRef
+                : normalizedRef.toUpperCase(Locale.ROOT);
+        String providerClaimKey = runtime.security().hash(payment.channel() + ":" + payeeRef + ":" + claimExternal);
+        var existingOwner = tx.findPaymentOrderIdByProviderClaimKey(providerClaimKey);
+        require(existingOwner.isEmpty() || existingOwner.get().equals(payment.id()),
+                CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
     }
     /** Scans the owner's vouchers for one matching payment; a null state means any state. */
     private boolean hasVoucher(ReadRepository tx, PaymentOrder payment, PaymentVoucherState state) {
@@ -224,20 +241,22 @@ public class PaymentCases {
     private void closeSiblingSubmittedVouchers(Repository tx, PaymentOrder payment, String operatorId, String reasonRef,
             String excludeVoucherId) {
         var ids = new ArrayList<String>();
-        String cursor = null;
-        do {
-            var page = tx.query(PaymentVoucher.class,
-                    new Repository.Query(payment.ownerId(), null, PaymentVoucherState.SUBMITTED.name(), cursor, 200));
-            for (var voucher : page) {
-                if (voucher.paymentId().equals(payment.id()) && !voucher.id().equals(excludeVoucherId)) {
-                    ids.add(voucher.id());
+        for (PaymentVoucherState openState : List.of(PaymentVoucherState.SUBMITTED, PaymentVoucherState.PRE_VERIFIED)) {
+            String cursor = null;
+            do {
+                var page = tx.query(PaymentVoucher.class,
+                        new Repository.Query(payment.ownerId(), null, openState.name(), cursor, 200));
+                for (var voucher : page) {
+                    if (voucher.paymentId().equals(payment.id()) && !voucher.id().equals(excludeVoucherId)) {
+                        ids.add(voucher.id());
+                    }
                 }
-            }
-            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+                cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+        }
         for (String id : ids) {
             var sibling = tx.getForUpdate(PaymentVoucher.class, id);
-            if (sibling.isSubmitted()) {
+            if (sibling.isSubmitted() || sibling.isPreVerified()) {
                 var closed = sibling.close(operatorId, reasonRef);
                 tx.save(closed, sibling.version());
             }
@@ -267,32 +286,68 @@ public class PaymentCases {
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     if (!command.approve()) {
                         require(!payment.isPaid(), PaymentErrorCode.PAYMENT_ALREADY_CONFIRMED);
-                    } else {
-                        requireSelfOperatedForBank(tx, order);
+                        PaymentVoucher rejectedVoucher = voucher.review(voucherReviewer.userId(), bankRef, false);
+                        tx.save(rejectedVoucher, voucher.version());
+                        if (normalizedNote != null) {
+                            eventJournal.recordReview(tx, voucherReviewer, payment.merchantId(),
+                                    Aggregate.typeCode(PaymentVoucher.class),
+                                    rejectedVoucher.id(), voucher.version(),
+                                    "VOUCHER_REJECTED",
+                                    normalizedNote, voucher);
+                        }
+                        eventJournal.emit(tx, voucherReviewer, OutboxEventType.VOUCHER_REJECTED, rejectedVoucher);
+                        return rejectedVoucher;
                     }
-                    // 2. 更新水单审核结论；通过时同步确认实收事实并关闭同支付单其余待审水单
-                    PaymentVoucher reviewedVoucher = voucher.review(
-                            voucherReviewer.userId(), bankRef, command.approve());
-                    if (command.approve()) {
-                        require(command.receivedAt() != null
-                                && !command.receivedAt().isAfter(runtime.now().plusSeconds(300))
-                                && !command.receivedAt().isBefore(order.createdAt().minusSeconds(300)),
-                                PaymentErrorCode.INVALID_BANK_RECEIVED_TIME);
+                    requireSelfOperatedForBank(tx, order);
+                    require(command.receivedAt() != null
+                            && !command.receivedAt().isAfter(runtime.now().plusSeconds(300))
+                            && !command.receivedAt().isBefore(order.createdAt().minusSeconds(300)),
+                            PaymentErrorCode.INVALID_BANK_RECEIVED_TIME);
+                    // 2. 大额水单（>= 阈值）强制执行双人盲输复核：初核入 PRE_VERIFIED，须由另一财务员二次复核确认
+                    if (isDualCheckRequired(payment.amountCents())) {
+                        if (!voucher.isPreVerified()) {
+                            require(command.amountCents() == payment.amountCents()
+                                    && payment.payeeRef().equals(command.payeeRef()),
+                                    PaymentErrorCode.PAYMENT_FACT_MISMATCH);
+                            verifyBankReferenceUnclaimed(tx, payment, command.payeeRef(), bankRef);
+                            PaymentVoucher preVerified = voucher.preVerify(
+                                    voucherReviewer.userId(), bankRef, command.amountCents(), command.receivedAt());
+                            tx.save(preVerified, voucher.version());
+                            eventJournal.recordReview(tx, voucherReviewer, payment.merchantId(),
+                                    Aggregate.typeCode(PaymentVoucher.class),
+                                    preVerified.id(), voucher.version(),
+                                    "VOUCHER_PRE_VERIFIED",
+                                    normalizedNote != null ? normalizedNote : bankRef, voucher);
+                            return preVerified;
+                        }
+                        PaymentVoucher confirmedVoucher = voucher.confirmPreVerified(
+                                voucherReviewer.userId(), bankRef, command.amountCents());
                         applyFact(tx, voucherReviewer, payment, command.amountCents(), command.payeeRef(), bankRef,
                                 command.receivedAt());
                         closeSiblingSubmittedVouchers(tx, payment, voucherReviewer.userId(), bankRef, voucher.id());
+                        tx.save(confirmedVoucher, voucher.version());
+                        eventJournal.recordReview(tx, voucherReviewer, payment.merchantId(),
+                                Aggregate.typeCode(PaymentVoucher.class),
+                                confirmedVoucher.id(), voucher.version(),
+                                "VOUCHER_VERIFIED",
+                                normalizedNote != null ? normalizedNote : bankRef, voucher);
+                        eventJournal.emit(tx, voucherReviewer, OutboxEventType.VOUCHER_VERIFIED, confirmedVoucher);
+                        return confirmedVoucher;
                     }
+                    // 3. 常规金额单人财务核验通过
+                    PaymentVoucher reviewedVoucher = voucher.review(voucherReviewer.userId(), bankRef, true);
+                    applyFact(tx, voucherReviewer, payment, command.amountCents(), command.payeeRef(), bankRef,
+                            command.receivedAt());
+                    closeSiblingSubmittedVouchers(tx, payment, voucherReviewer.userId(), bankRef, voucher.id());
                     tx.save(reviewedVoucher, voucher.version());
                     if (normalizedNote != null) {
                         eventJournal.recordReview(tx, voucherReviewer, payment.merchantId(),
                                 Aggregate.typeCode(PaymentVoucher.class),
                                 reviewedVoucher.id(), voucher.version(),
-                                command.approve() ? "VOUCHER_VERIFIED" : "VOUCHER_REJECTED",
+                                "VOUCHER_VERIFIED",
                                 normalizedNote, voucher);
                     }
-                    eventJournal.emit(tx, voucherReviewer,
-                            command.approve() ? OutboxEventType.VOUCHER_VERIFIED : OutboxEventType.VOUCHER_REJECTED,
-                            reviewedVoucher);
+                    eventJournal.emit(tx, voucherReviewer, OutboxEventType.VOUCHER_VERIFIED, reviewedVoucher);
                     return reviewedVoucher;
                 }, (tx, committed) -> {
                     authorization.platform(tx, voucherReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
@@ -329,6 +384,38 @@ public class PaymentCases {
                     // 1. 锁定已有支付单或按未付订单补建 BANK 支付单
                     var existing = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     boolean wasSucceeded = existing.isPresent() && existing.get().isPaid();
+                    if (!wasSucceeded && isDualCheckRequired(order.totalCents())) {
+                        PaymentOrder target = existing.isPresent()
+                                ? prepareExistingBankOrderForClaim(tx, existing.get(), false)
+                                : createBankOrderForClaim(tx, order);
+                        if (target.claimMakerBy() == null) {
+                            require(command.amountCents() == target.amountCents()
+                                    && target.payeeRef().equals(command.payeeRef()),
+                                    PaymentErrorCode.PAYMENT_FACT_MISMATCH);
+                            verifyBankReferenceUnclaimed(tx, target, command.payeeRef(), bankReference);
+                            PaymentOrder preClaimed = target.recordClaimMaker(
+                                    bankClaimOperator.userId(), bankReference, command.receivedAt());
+                            tx.save(preClaimed, target.version());
+                            eventJournal.recordReview(tx, bankClaimOperator, preClaimed.merchantId(),
+                                    Aggregate.typeCode(PaymentOrder.class),
+                                    preClaimed.id(), preClaimed.version(), "BANK_CLAIM_PRE_VERIFIED",
+                                    normalizedNote != null ? normalizedNote : bankReference, preClaimed);
+                            return preClaimed;
+                        }
+                        require(!target.claimMakerBy().equals(bankClaimOperator.userId()),
+                                CommonErrorCode.MAKER_CHECKER_REQUIRED);
+                        require(target.claimMakerRef() != null
+                                && target.claimMakerRef().equalsIgnoreCase(bankReference),
+                                PaymentErrorCode.PAYMENT_FACT_MISMATCH);
+                        PaymentOrder confirmed = applyFact(tx, bankClaimOperator, target, command.amountCents(),
+                                command.payeeRef(), bankReference, command.receivedAt());
+                        closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
+                        eventJournal.recordReview(tx, bankClaimOperator, confirmed.merchantId(),
+                                Aggregate.typeCode(PaymentOrder.class),
+                                confirmed.id(), confirmed.version(), "BANK_CLAIMED",
+                                normalizedNote != null ? normalizedNote : bankReference, confirmed);
+                        return confirmed;
+                    }
                     PaymentOrder confirmed = existing.isPresent()
                             ? confirmExistingBankClaim(tx, bankClaimOperator, existing.get(), wasSucceeded,
                                     bankReference, command)
@@ -348,8 +435,8 @@ public class PaymentCases {
                 });
     }
 
-    private PaymentOrder confirmExistingBankClaim(Repository tx, Actor bankClaimOperator, PaymentOrder existing,
-            boolean wasSucceeded, String bankReference, BankClaimRequestDTO command) {
+    private PaymentOrder prepareExistingBankOrderForClaim(
+            Repository tx, PaymentOrder existing, boolean wasSucceeded) {
         var targetPayment = existing;
         if (!targetPayment.isBank()) {
             require(targetPayment.isClosed(), PaymentErrorCode.NOT_BANK_PAYMENT);
@@ -358,14 +445,10 @@ public class PaymentCases {
         } else if (!wasSucceeded) {
             require(!hasSubmittedVoucher(tx, targetPayment), PaymentErrorCode.VOUCHER_REVIEW_REQUIRED);
         }
-        PaymentOrder confirmed = applyFact(tx, bankClaimOperator, targetPayment, command.amountCents(),
-                command.payeeRef(), bankReference, command.receivedAt());
-        closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
-        return confirmed;
+        return targetPayment;
     }
 
-    private PaymentOrder createAndConfirmBankClaim(Repository tx, Actor bankClaimOperator, TradeOrder order,
-            String bankReference, BankClaimRequestDTO command) {
+    private PaymentOrder createBankOrderForClaim(Repository tx, TradeOrder order) {
         require((order.stateEnum().isPayableWindow() || order.stateEnum().isCancelled())
                 && order.paymentStateEnum() == OrderPaymentState.UNPAID,
                 TradeErrorCode.ORDER_NOT_PAYABLE);
@@ -376,6 +459,21 @@ public class PaymentCases {
                 order.id(), PaymentChannel.BANK.name(), order.payeeRef(), order.totalCents(),
                 initialState.name(), null, null, 0, null, null, null);
         tx.save(paymentOrder, -1);
+        return paymentOrder;
+    }
+
+    private PaymentOrder confirmExistingBankClaim(Repository tx, Actor bankClaimOperator, PaymentOrder existing,
+            boolean wasSucceeded, String bankReference, BankClaimRequestDTO command) {
+        var targetPayment = prepareExistingBankOrderForClaim(tx, existing, wasSucceeded);
+        PaymentOrder confirmed = applyFact(tx, bankClaimOperator, targetPayment, command.amountCents(),
+                command.payeeRef(), bankReference, command.receivedAt());
+        closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
+        return confirmed;
+    }
+
+    private PaymentOrder createAndConfirmBankClaim(Repository tx, Actor bankClaimOperator, TradeOrder order,
+            String bankReference, BankClaimRequestDTO command) {
+        var paymentOrder = createBankOrderForClaim(tx, order);
         return applyFact(tx, bankClaimOperator, paymentOrder, command.amountCents(),
                 command.payeeRef(), bankReference, command.receivedAt());
     }

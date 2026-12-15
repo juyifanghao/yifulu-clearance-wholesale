@@ -13,4 +13,5 @@ public record AppointmentRow(
         String message,
         String state,
         String reply,
+        String contactPhone,
         LocalDateTime updatedAt) {}

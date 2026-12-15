@@ -58,8 +58,9 @@ final class ClearanceListingFlow {
                 },
                 tx -> {
                     // 1. 校验清仓板块、商家经营资质、类目、有效期、实拍图与代发供应商
-                    validateClearanceCreate(tx, actor, command);
-                    // 2. 构造清仓批次、独占物理资产并初始化库存与待审核挂牌
+                    Merchant merchant = validateClearanceCreate(tx, actor, command);
+                    boolean autoPublish = Boolean.TRUE.equals(command.publishImmediately()) && merchant.selfOperated();
+                    // 2. 构造清仓批次、独占物理资产并初始化库存与挂牌（自营直通时直接 PUBLISHED）
                     PackagingRule packagingRule = null;
                     if (command.baseUnit() != null || command.unitsPerPackage() != null) {
                         ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(command.saleMode());
@@ -89,16 +90,20 @@ final class ClearanceListingFlow {
                             command.supplierId(),
                             command.supplierSkuCode(),
                             command.supplierCostCents(),
-                            ListingState.PENDING_REVIEW.name(),
-                            "",
-                            null,
+                            autoPublish ? ListingState.PUBLISHED.name() : ListingState.PENDING_REVIEW.name(),
+                            autoPublish ? "自营上架直通生效" : "",
+                            autoPublish ? runtime.now() : null,
                             lotId,
-                            packagingRule);
+                            packagingRule,
+                            command.allowedPickupPointIds());
                     tx.save(
                             new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
                             -1);
                     tx.save(lot, -1);
                     eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, lot);
+                    if (autoPublish) {
+                        eventJournal.emit(tx, actor, OutboxEventType.LISTING_PUBLISHED, lot.toListing());
+                    }
                     return lot;
                 });
     }
@@ -124,7 +129,7 @@ final class ClearanceListingFlow {
                     var lotPeek = tx.get(ClearanceLot.class, command.lotId());
                     var stock = tx.getForUpdate(InventoryItem.class, lotPeek.stockId());
                     var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
-                    validateClearanceRevision(tx, actor, stock, old, command);
+                    Merchant merchant = validateClearanceRevision(tx, actor, stock, old, command);
                     var fulfillment = ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
                             tx,
                             old.merchantId(),
@@ -139,6 +144,7 @@ final class ClearanceListingFlow {
                     String saleUnit = ClearanceLot.resolveSaleUnit(old.saleModeEnum(), old.assets());
                     PackagingRule nextPackaging = PackagingRule.resolveRevise(
                             old.packagingRule(), saleUnit, command.baseUnit(), command.unitsPerPackage());
+                    boolean keepPublished = old.isPublished() && merchant.selfOperated();
                     var next = old.revise(
                             command.title(),
                             command.priceCents(),
@@ -151,9 +157,12 @@ final class ClearanceListingFlow {
                             fulfillment.supplierId(),
                             fulfillment.supplierSkuCode(),
                             fulfillment.supplierCostCents(),
-                            nextPackaging);
-                    // 2. 全部校验通过后，在同事务内原子自动下架（若原为在售）并落盘新版待审核批次
-                    if (old.isPublished()) {
+                            nextPackaging,
+                            command.allowedPickupPointIds(),
+                            keepPublished,
+                            runtime.now());
+                    // 2. 全部校验通过后：非自营在售批次自动下架重审；自营在售批次保持 PUBLISHED 并推进版本号
+                    if (old.isPublished() && !keepPublished) {
                         var suspended = old.suspend("修订披露自动下架");
                         eventJournal.emit(tx, actor, OutboxEventType.LISTING_SUSPENDED, suspended.toListing());
                     }
@@ -163,7 +172,7 @@ final class ClearanceListingFlow {
                 });
     }
 
-    private void validateClearanceCreate(Repository tx, Actor actor, Commands.ClearanceCreate command) {
+    private Merchant validateClearanceCreate(Repository tx, Actor actor, Commands.ClearanceCreate command) {
         CommandValidation validation = runtime.validation();
         validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
         Merchant merchant = tx.getForUpdate(Merchant.class, command.merchantId());
@@ -176,9 +185,10 @@ final class ClearanceListingFlow {
         validation.productImages(tx, actor, command.merchantId(), command.disclosure().images());
         ListingLifecycleCases.validateSupplier(
                 tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+        return merchant;
     }
 
-    private void validateClearanceRevision(
+    private Merchant validateClearanceRevision(
             Repository tx,
             Actor actor,
             InventoryItem stock,
@@ -196,5 +206,6 @@ final class ClearanceListingFlow {
         require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
         runtime.validation().productImages(
                 tx, actor, old.merchantId(), command.disclosure().images(), old.disclosure().images());
+        return merchant;
     }
 }

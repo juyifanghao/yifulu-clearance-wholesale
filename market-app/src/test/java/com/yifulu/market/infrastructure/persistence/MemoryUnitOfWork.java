@@ -895,7 +895,18 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
 
         @Override
         public List<CatalogCandidate> searchCatalogCandidates(CatalogQuery catalogQuery) {
-            String kw = catalogQuery.keyword() == null ? null : catalogQuery.keyword().toLowerCase(Locale.ROOT);
+            var plan = com.yifulu.market.domain.catalog.service.CatalogKeywordSearch.parse(catalogQuery.keyword());
+            List<CatalogCandidate> strict = searchCatalogCandidatesWithMatchMode(catalogQuery, plan, false);
+            if (!strict.isEmpty() || !plan.supportsFallbackOr()) {
+                return strict;
+            }
+            return searchCatalogCandidatesWithMatchMode(catalogQuery, plan, true);
+        }
+
+        private List<CatalogCandidate> searchCatalogCandidatesWithMatchMode(
+                CatalogQuery catalogQuery,
+                com.yifulu.market.domain.catalog.service.CatalogKeywordSearch.SearchPlan plan,
+                boolean matchAnyTerm) {
             CatalogSort sortBy = catalogQuery.sortBy();
             PriceCursor priceCursor = catalogQuery.afterPriceCursor();
             Comparator<CatalogCandidate> order = switch (sortBy) {
@@ -918,16 +929,11 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         if (m == null || !m.state().equals("ACTIVE")) {
                             return null;
                         }
-                        boolean merchantKeywordMatched = false;
-                        if (kw != null) {
-                            String shopName = find(Storefront.class, listing.merchantId())
-                                    .map(Storefront::shopName)
-                                    .filter(Objects::nonNull)
-                                    .orElse("");
-                            String legalName = m.legalName() == null ? "" : m.legalName();
-                            merchantKeywordMatched = shopName.toLowerCase(Locale.ROOT).contains(kw)
-                                    || legalName.toLowerCase(Locale.ROOT).contains(kw);
-                        }
+                        String shopName = find(Storefront.class, listing.merchantId())
+                                .map(Storefront::shopName)
+                                .filter(Objects::nonNull)
+                                .orElse("");
+                        String legalName = m.legalName() == null ? "" : m.legalName();
                         if (listing.scene().equals("CLEARANCE")) {
                             if (catalogQuery.spuId() != null
                                     || catalogQuery.sampleOnly()
@@ -947,10 +953,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             if (catalogQuery.singleUnitOnly() && !"PIECE".equals(lot.saleMode())) {
                                 return null;
                             }
-                            if (kw != null
-                                    && !lot.title().toLowerCase(Locale.ROOT).contains(kw)
-                                    && !merchantKeywordMatched) {
-                                return null;
+                            if (!plan.isEmpty()) {
+                                String text = lot.title() + " "
+                                        + (lot.disclosure() == null
+                                                ? ""
+                                                : lot.disclosure().defects() + " " + lot.disclosure().publicLocation())
+                                        + " " + shopName + " " + legalName;
+                                if (!plan.matchesText(text, matchAnyTerm)) {
+                                    return null;
+                                }
                             }
                             if (catalogQuery.inStockOnly()) {
                                 var stock = find(InventoryItem.class, lot.stockId()).orElse(null);
@@ -982,11 +993,13 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         if (catalogQuery.mixedBatchOnly() && off.mixedGroupId().isBlank()) {
                             return null;
                         }
-                        if (kw != null
-                                && !off.title().toLowerCase(Locale.ROOT).contains(kw)
-                                && !off.skuCode().toLowerCase(Locale.ROOT).contains(kw)
-                                && !merchantKeywordMatched) {
-                            return null;
+                        if (!plan.isEmpty()) {
+                            String text = off.title() + " " + off.skuCode() + " "
+                                    + (off.description() == null ? "" : off.description())
+                                    + " " + shopName + " " + legalName;
+                            if (!plan.matchesText(text, matchAnyTerm)) {
+                                return null;
+                            }
                         }
                         if (catalogQuery.inStockOnly()) {
                             var stock = find(InventoryItem.class, off.stockId()).orElse(null);
@@ -1604,6 +1617,40 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     .limit(limit)
                     .map(TradeOrder::id)
                     .toList();
+        }
+
+        @Override
+        public Optional<String> findOrderIdByOwnerAndPreviewId(String ownerId, String previewId) {
+            if (ownerId == null || ownerId.isBlank() || previewId == null || previewId.isBlank()) {
+                return Optional.empty();
+            }
+            return allOf(TradeOrder.class).stream()
+                    .filter(o -> ownerId.equals(o.ownerId()) && previewId.equals(o.previewId()))
+                    .map(TradeOrder::id)
+                    .findFirst();
+        }
+
+        @Override
+        public List<TradeOrder> findOrdersByReceiverPhone(String normalizedPhone, int limit) {
+            if (normalizedPhone == null || normalizedPhone.isBlank()) {
+                return List.of();
+            }
+            String target = normalizedPhone.strip();
+            return allOf(TradeOrder.class).stream()
+                    .filter(o -> o.delivery() != null && target.equals(o.delivery().phone()))
+                    .sorted(Comparator.comparing(TradeOrder::createdAt).reversed().thenComparing(TradeOrder::id)
+                            .reversed())
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public boolean hasAnyOrderForListing(String listingId) {
+            if (listingId == null || listingId.isBlank()) {
+                return false;
+            }
+            return allOf(TradeOrder.class).stream()
+                    .anyMatch(o -> o.lines().stream().anyMatch(l -> listingId.equals(l.listingId())));
         }
 
         @Override

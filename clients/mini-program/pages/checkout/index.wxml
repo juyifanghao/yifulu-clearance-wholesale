@@ -160,15 +160,26 @@
           <text class="tabular-nums">¥{{quote.goodsText}}</text>
         </view>
         <view class="summary-row">
-          <text class="muted">运费</text>
+          <text class="muted">{{quote.isMixedFreight ? '线上预付运费' : '运费'}}</text>
           <text wx:if="{{quote.isNegotiatedFreight}}" class="freight-pending-text">待商家核定（下单先锁库存）</text>
+          <text wx:elif="{{quote.isMixedFreight}}" class="tabular-nums">¥{{quote.freightText}}（另含部分商品到付）</text>
           <text wx:elif="{{quote.isMixedFreightCollect}}" class="tabular-nums">线上运费 ¥{{quote.freightText}} + 部分商品专线到付（线下结算）</text>
           <text wx:elif="{{quote.isFreightCollect}}" class="tabular-nums">¥0.00（专线到付，线下结算）</text>
           <text wx:else="" class="tabular-nums">{{method === 'PICKUP' && quote.freightCents === 0 ? '免运费' : '¥' + quote.freightText}}</text>
         </view>
         <view class="summary-row summary-total-row">
-          <text class="summary-total-label">{{quote.isNegotiatedFreight ? '锁定货款（不含待核运费）' : '应付合计'}}</text>
+          <text class="summary-total-label">{{quote.isNegotiatedFreight ? '锁定货款（不含待核运费）' : (quote.isMixedFreight ? '本次线上应付合计' : '应付合计')}}</text>
           <text class="price tabular-nums">¥{{quote.totalText}}</text>
+        </view>
+        <view wx:if="{{quote.isMixedFreight}}" class="muted tabular-nums" style="text-align:right;margin-top:4rpx">
+          货款 ¥{{quote.goodsText}} + 线上预付运费 ¥{{quote.freightText}} = 应付合计 ¥{{quote.totalText}}
+        </view>
+
+        <view wx:if="{{quote.isMixedFreight}}" class="price-diff-box">
+          <view class="price-diff-title">到付预估 / 专车运费（不计入线上合计）</view>
+          <view class="price-diff-desc">本订单含线上预付运费 ¥{{quote.freightText}} 及部分商品专线到付/专车运费，到付部分不计入本次线上应付合计，由买家到货后线下支付给承运物流商。</view>
+          <view wx:if="{{quote.estimatedFreightRangeText}}" class="price-diff-meta">到付预估 / 专车运费：{{quote.estimatedFreightRangeText}}</view>
+          <view wx:if="{{quote.freightNote}}" class="price-diff-meta">专线说明：{{quote.freightNote}}</view>
         </view>
 
         <view wx:if="{{quote.isFreightCollect}}" class="price-diff-box">
@@ -279,11 +290,12 @@
       <view class="checkout-bar-left">
         <block wx:if="{{quote}}">
           <view class="price-row">
-            <text class="subtext checkout-bar-label">{{quote.isNegotiatedFreight ? '锁单货款' : '应付'}}</text>
+            <text class="subtext checkout-bar-label">{{quote.isNegotiatedFreight ? '锁单货款' : (quote.isMixedFreight ? '线上应付' : '应付')}}</text>
             <text class="price-symbol">¥</text>
             <text class="price-int tabular-nums">{{quote.totalText}}</text>
           </view>
           <view wx:if="{{quote.isNegotiatedFreight}}" class="muted">大宗协商运费 · 待商家核定</view>
+          <view wx:elif="{{quote.isMixedFreight}}" class="muted tabular-nums">含线上预付运费 ¥{{quote.freightText}} · 另含到付/专车运费</view>
           <view wx:elif="{{quote.isMixedFreightCollect}}" class="muted tabular-nums">含线上运费 ¥{{quote.freightText}} + 部分专线到付</view>
           <view wx:elif="{{quote.isFreightCollect}}" class="muted">专线运费到付 · 线下付给物流商</view>
           <view wx:else="" class="muted tabular-nums">{{method === 'PICKUP' ? '到店自提 · 免运费' : '含运费 ¥' + quote.freightText}}</view>

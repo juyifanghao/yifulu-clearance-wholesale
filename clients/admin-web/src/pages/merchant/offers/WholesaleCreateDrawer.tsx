@@ -125,6 +125,7 @@ export interface WholesaleCreateDrawerProps {
   initialMode?: PublishMode;
   defaultMixedGroupId?: string;
   canCreate: boolean;
+  isSelfOperated?: boolean;
   onOpenMixedSettings: () => void;
   onClose: () => void;
   onBatchItemCreated: (
@@ -149,6 +150,7 @@ export function WholesaleCreateDrawer({
   initialMode = "SINGLE",
   defaultMixedGroupId = "",
   canCreate,
+  isSelfOperated = false,
   onOpenMixedSettings,
   onClose,
   onBatchItemCreated,
@@ -530,6 +532,7 @@ export function WholesaleCreateDrawer({
         merchantId,
         merchantName,
         shared,
+        publishImmediately: isSelfOperated,
         isMounted: () => mountedRef.current,
         formatError: formatMerchantClientError,
         clearDraft: (mid) => clearSavedWholesaleDraft(mid, liveUserId),
@@ -554,6 +557,7 @@ export function WholesaleCreateDrawer({
         merchantId,
         merchantName,
         shared,
+        publishImmediately: isSelfOperated,
         isMounted: () => mountedRef.current,
         formatError: formatMerchantClientError,
         clearDraft: (mid) => clearSavedWholesaleDraft(mid, liveUserId),

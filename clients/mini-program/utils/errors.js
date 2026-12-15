@@ -10,6 +10,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   RESERVATION_NOT_ACTIVE: "订单状态已更新或已失效，请刷新后查看",
   TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
   DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
+  DUPLICATE_PENDING_ORDER: "您已有一笔相同商品与金额的待付款订单，请勿重复提交，请前往「我的订单」继续支付",
   UNAUTHORIZED: "登录已失效，请重新登录",
   LOGIN_REQUIRED: "请先登录后再操作",
   INVALID_CREDENTIALS: "账号或密码错误",

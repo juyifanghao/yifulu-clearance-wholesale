@@ -134,7 +134,7 @@ export function useFinanceVouchersQuery(userId: string | null | undefined, enabl
       queryKey: financeQueryKeys.dataset(userId, "vouchers"),
       enabled,
       queryFn: async ({ signal }) => {
-        const [allPage, submittedPage] = await Promise.all([
+        const [allPage, submittedPage, preVerifiedPage] = await Promise.all([
           httpClient.queryPage<PlatformVoucherItem>({
             view: "vouchers",
             scope: "platform",
@@ -150,8 +150,18 @@ export function useFinanceVouchersQuery(userId: string | null | undefined, enabl
             enrich: true,
             signal,
           }),
+          httpClient
+            .queryPage<PlatformVoucherItem>({
+              view: "vouchers",
+              scope: "platform",
+              surface: "platform",
+              state: "PRE_VERIFIED",
+              enrich: true,
+              signal,
+            })
+            .catch(() => ({ items: [] as PlatformVoucherItem[], nextCursor: null })),
         ]);
-        return mergeById(allPage.items, submittedPage.items);
+        return mergeById(allPage.items, [...submittedPage.items, ...preVerifiedPage.items]);
       },
     },
     useAppQueryClient(),
@@ -287,6 +297,7 @@ export interface VerifyBankVoucherVariables {
 
 export interface VerifyBankVoucherResult {
   approve: boolean;
+  preVerifiedOnly: boolean;
   orderBecamePaymentException: boolean;
 }
 
@@ -296,12 +307,17 @@ export function useVerifyBankVoucherMutation(
 ) {
   return useCommandMutation<VerifyBankVoucherVariables, VerifyBankVoucherResult>({
     mutationFn: async ({ orderId, payload }) => {
-      await httpClient.command("payment.verifyBank", payload, { surface: "platform" });
+      const res = await httpClient.command("payment.verifyBank", payload, {
+        surface: "platform",
+      });
+      const preVerifiedOnly = payload.approve && res?.state === "PRE_VERIFIED";
       return {
         approve: payload.approve,
-        orderBecamePaymentException: payload.approve
-          ? await checkOrderBecameException(orderId)
-          : false,
+        preVerifiedOnly,
+        orderBecamePaymentException:
+          payload.approve && !preVerifiedOnly
+            ? await checkOrderBecameException(orderId)
+            : false,
       };
     },
     invalidateKeys: [financeQueryKeys.prefix(userId)],
@@ -312,12 +328,27 @@ export function useVerifyBankVoucherMutation(
 
 export function useClaimBankPaymentMutation(
   userId: string | null | undefined,
-  options?: MutationCallbacks<{ orderBecamePaymentException: boolean }>,
+  options?: MutationCallbacks<{
+    preVerifiedOnly: boolean;
+    orderBecamePaymentException: boolean;
+  }>,
 ) {
-  return useCommandMutation<BankClaimRequestDTO, { orderBecamePaymentException: boolean }>({
+  return useCommandMutation<
+    BankClaimRequestDTO,
+    { preVerifiedOnly: boolean; orderBecamePaymentException: boolean }
+  >({
     mutationFn: async (payload) => {
-      await httpClient.command("payment.claimBank", payload, { surface: "platform" });
-      return { orderBecamePaymentException: await checkOrderBecameException(payload.orderId) };
+      const res = await httpClient.command("payment.claimBank", payload, {
+        surface: "platform",
+      });
+      const preVerifiedOnly =
+        res?.state === "PENDING" && Boolean(res?.claimMakerBy);
+      return {
+        preVerifiedOnly,
+        orderBecamePaymentException: preVerifiedOnly
+          ? false
+          : await checkOrderBecameException(payload.orderId),
+      };
     },
     invalidateKeys: [financeQueryKeys.prefix(userId)],
     onSuccess: (res) => options?.onSuccess?.(res),

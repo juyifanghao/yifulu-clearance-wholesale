@@ -19,6 +19,7 @@ import {
   Card,
   Col,
   Input,
+  Modal,
   Popconfirm,
   Row,
   Select,
@@ -38,12 +39,14 @@ import {
   resolveMerchantActionPolicy,
   type AccessContext,
 } from "../../domain/accessControl";
-import { formatMoneyYuan } from "../../domain/money";
+import { parseYuanToCents, formatMoneyYuan } from "../../domain/money";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
+import { httpClient } from "../../services/httpClient";
 import {
   flattenMerchantWholesalePages,
   formatMerchantClientError,
   merchantQueryKeys,
+  useArchiveMerchantListingMutation,
   useBatchMerchantListingMutation,
   useMerchantMixedPoliciesQuery,
   useMerchantSceneCategoriesQuery,
@@ -115,6 +118,7 @@ export interface OffersPageProps {
   merchantId?: string;
   merchantName?: string;
   merchantState?: string;
+  isSelfOperated?: boolean;
   searchSeed?: SearchSeed | null;
   access?: AccessContext;
   onProductsChange?: (products: Product[]) => void;
@@ -137,6 +141,7 @@ export function OffersPage({
   merchantId,
   merchantName,
   merchantState,
+  isSelfOperated,
   searchSeed,
   access = ANONYMOUS_ACCESS,
   onRefreshProducts,
@@ -151,6 +156,10 @@ export function OffersPage({
     CLOSED_OFFERS_OVERLAY,
   );
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [batchRepriceOpen, setBatchRepriceOpen] = useState(false);
+  const [batchRepriceYuan, setBatchRepriceYuan] = useState("");
+  const [batchRepriceBusy, setBatchRepriceBusy] = useState(false);
+  const [batchRepriceError, setBatchRepriceError] = useState("");
   const lastSearchSeedSeqRef = useRef<number | null>(null);
 
   const effectiveMerchantId =
@@ -237,9 +246,36 @@ export function OffersPage({
     liveUserId,
     effectiveMerchantId,
   );
+  const archiveMutation = useArchiveMerchantListingMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
   const batchMutation = useBatchMerchantListingMutation(
     liveUserId,
     effectiveMerchantId,
+  );
+  const effectiveSelfOperated = Boolean(
+    isSelfOperated || storefrontQuery.data?.sellerType === "SELF_OPERATED",
+  );
+
+  const handleArchiveOne = useCallback(
+    async (product: Product) => {
+      try {
+        const outcome = await archiveMutation.submitAsync({
+          listingId: product.listingId || product.id,
+          reason: "商家归档清理",
+        });
+        if (!outcome.executed) return;
+        await onRefreshProducts?.();
+        onNotify("商品已归档清理，原货号（SKU）已释放可复用", "success");
+      } catch (cause) {
+        onNotify(
+          formatMerchantClientError(cause, "归档失败，仅允许未出单的下架/驳回商品归档"),
+          "warning",
+        );
+      }
+    },
+    [archiveMutation, onNotify, onRefreshProducts],
   );
 
   const {
@@ -818,26 +854,47 @@ export function OffersPage({
             )}
             {(product.status === "REJECTED" ||
               product.status === "SUSPENDED") && (
-              <Button
-                size="small"
-                disabled={!canEditEffective || resubmitMutation.isPending}
-                title={
-                  !canEdit
-                    ? "当前岗位无商品提审权限"
-                    : !isMerchantActive
-                      ? inactiveShopReason
-                      : undefined
-                }
-                onClick={() => void handleResubmitOne(product)}
-              >
-                重新提审
-              </Button>
+              <>
+                <Button
+                  size="small"
+                  disabled={!canEditEffective || resubmitMutation.isPending}
+                  title={
+                    !canEdit
+                      ? "当前岗位无商品提审权限"
+                      : !isMerchantActive
+                        ? inactiveShopReason
+                        : undefined
+                  }
+                  onClick={() => void handleResubmitOne(product)}
+                >
+                  重新提审
+                </Button>
+                {(product.sold ?? 0) === 0 && (
+                  <Popconfirm
+                    title="确认归档清理该商品？"
+                    description="归档后将从在售/草稿列表隐藏，并立即释放原货号（SKU）可供复用。"
+                    okText="确认归档"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    disabled={!canEditEffective || archiveMutation.isPending}
+                    onConfirm={() => void handleArchiveOne(product)}
+                  >
+                    <Button
+                      size="small"
+                      disabled={!canEditEffective || archiveMutation.isPending}
+                    >
+                      归档清理
+                    </Button>
+                  </Popconfirm>
+                )}
+              </>
             )}
           </Space>
         ),
       },
     ],
     [
+      archiveMutation.isPending,
       canAdjustStock,
       canAdjustStockEffective,
       canCreateEffective,
@@ -846,6 +903,7 @@ export function OffersPage({
       canReadInventory,
       canSuspendEffective,
       categoryLabelMap,
+      handleArchiveOne,
       handleResubmitOne,
       handleSuspendOne,
       inactiveShopReason,
@@ -1111,6 +1169,17 @@ export function OffersPage({
               <Space size={8}>
                 <Button
                   size="small"
+                  disabled={!canEditEffective || batchRepriceBusy}
+                  onClick={() => {
+                    setBatchRepriceError("");
+                    setBatchRepriceYuan("");
+                    setBatchRepriceOpen(true);
+                  }}
+                >
+                  批量调价
+                </Button>
+                <Button
+                  size="small"
                   type="primary"
                   disabled={!canEditEffective}
                   title={
@@ -1223,6 +1292,7 @@ export function OffersPage({
           initialMode={overlay.initialMode}
           defaultMixedGroupId={overlay.defaultMixedGroupId}
           canCreate={canCreateEffective}
+          isSelfOperated={effectiveSelfOperated}
           onOpenMixedSettings={() => setOverlay({ kind: "mixed" })}
           onClose={() => setOverlay(CLOSED_OFFERS_OVERLAY)}
           onBatchItemCreated={() => undefined}
@@ -1233,11 +1303,15 @@ export function OffersPage({
             setFilters((prev) => ({ ...prev, tab: "all", page: 1 }));
             await onRefreshProducts?.();
             onNotify(
-              usedBatchMode
-                ? `已批量发布 ${count} 个同款多规格商品并提交平台审核`
-                : hadSeed
-                  ? "同款新规格已发布并提交审核"
-                  : "批发商品已创建并提交平台审核",
+              effectiveSelfOperated
+                ? usedBatchMode
+                  ? `已批量发布 ${count} 个自营规格并直接上架生效`
+                  : "自营批发商品已直接上架生效"
+                : usedBatchMode
+                  ? `已批量发布 ${count} 个同款多规格商品并提交平台审核`
+                  : hadSeed
+                    ? "同款新规格已发布并提交审核"
+                    : "批发商品已创建并提交平台审核",
               "success",
             );
           }}
@@ -1319,6 +1393,7 @@ export function OffersPage({
                 : undefined
           }
           canClone={canCreateEffective}
+          isSelfOperated={effectiveSelfOperated}
           onCloneVariant={() => openCloneVariant(overlay.product)}
           onClose={() => setOverlay(CLOSED_OFFERS_OVERLAY)}
           onResubmit={
@@ -1337,6 +1412,120 @@ export function OffersPage({
           onNotify={onNotify}
         />
       )}
+
+      <Modal
+        open={batchRepriceOpen}
+        destroyOnHidden
+        title={`批量统一调价（已选 ${selectedRowKeys.length} 款）`}
+        mask={{ closable: !batchRepriceBusy }}
+        closable={!batchRepriceBusy}
+        onCancel={() => !batchRepriceBusy && setBatchRepriceOpen(false)}
+        footer={
+          <Space>
+            <Button
+              disabled={batchRepriceBusy}
+              onClick={() => setBatchRepriceOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="primary"
+              loading={batchRepriceBusy}
+              onClick={async () => {
+                const cents = parseYuanToCents(batchRepriceYuan);
+                if (cents === null || cents <= 0) {
+                  setBatchRepriceError("请输入大于 0 的统一批发单价（元）");
+                  return;
+                }
+                const selectedSet = new Set(selectedRowKeys.map(String));
+                const targets = wholesale.filter((item) =>
+                  selectedSet.has(item.id),
+                );
+                if (targets.length === 0) {
+                  setBatchRepriceError("请先勾选要调价的商品");
+                  return;
+                }
+                setBatchRepriceBusy(true);
+                setBatchRepriceError("");
+                let okCount = 0;
+                let failCount = 0;
+                try {
+                  for (const item of targets) {
+                    const detail = resolveDetail(item);
+                    const minOrderQty = Math.max(1, item.minOrderQty ?? 1);
+                    const purchaseStep = Math.max(1, item.purchaseStep ?? 1);
+                    try {
+                      await httpClient.command(
+                        "wholesale.reprice",
+                        {
+                          offerId: item.offerId || item.id,
+                          expectedVersion:
+                            detail?.version ?? item.offerVersion ?? 1,
+                          minOrderQty,
+                          purchaseStep,
+                          tiers: [
+                            { threshold: minOrderQty, unitPriceCents: cents },
+                          ],
+                        },
+                        { surface: "merchant" },
+                      );
+                      okCount += 1;
+                    } catch {
+                      failCount += 1;
+                    }
+                  }
+                  await queryClient.invalidateQueries({
+                    queryKey: merchantQueryKeys.wholesaleCatalogPrefix(
+                      liveUserId,
+                      effectiveMerchantId,
+                    ),
+                  });
+                  await onRefreshProducts?.();
+                  setBatchRepriceOpen(false);
+                  setSelectedRowKeys([]);
+                  onNotify(
+                    `批量调价完成：成功 ${okCount} 款${failCount > 0 ? `，失败 ${failCount} 款` : ""}${effectiveSelfOperated ? "（自营商品已实时生效）" : ""}`,
+                    failCount > 0 ? "warning" : "success",
+                  );
+                } finally {
+                  setBatchRepriceBusy(false);
+                }
+              }}
+            >
+              确认批量调价
+            </Button>
+          </Space>
+        }
+      >
+        <div className="space-y-3 pt-1">
+          <Alert
+            type="info"
+            showIcon
+            title={
+              effectiveSelfOperated
+                ? "自营店铺调价将直接在线生效，不触发停售复审；买家刷新或提交订单时将自动按新价校验。"
+                : "将把已选商品统一设为单档批发价（保留各商品原起批量与采购步长），调价后按规则提交复核。"
+            }
+          />
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              统一批发单价（元）{" "}
+              <em className="not-italic text-status-danger">*</em>
+            </span>
+            <Input
+              prefix="¥"
+              inputMode="decimal"
+              value={batchRepriceYuan}
+              onChange={(e) => setBatchRepriceYuan(e.target.value)}
+              placeholder="例如：18.50"
+              aria-label="批量统一批发单价"
+            />
+          </label>
+          {batchRepriceError && (
+            <Alert type="error" showIcon title={batchRepriceError} />
+          )}
+        </div>
+      </Modal>
 
       <BulkListingImportDrawer
         open={bulkImportOpen}

@@ -56,13 +56,6 @@ export function ProductDetailPriceBanner({
           .filter(Boolean)
           .join(" · ")
       : "";
-  const hasSampleBuy = Boolean(
-    !isClearance &&
-      (detail.supportsSampleBuy ??
-        ((detail.sampleUnitPriceCents ?? 0) > 0 &&
-          (detail.maxSampleQty ?? 0) > 0)) &&
-      (detail.sampleUnitPriceCents ?? 0) > 0,
-  );
 
   return (
     <div className="space-y-3">
@@ -175,25 +168,14 @@ export function ProductDetailPriceBanner({
               );
             })}
           </div>
-          {(packagingHint || hasSampleBuy) && (
+          {packagingHint && (
             <div className="flex flex-wrap items-center gap-2 border-t border-brand-storefront-border/60 pt-2 text-caption">
-              {packagingHint && (
-                <span
-                  data-testid="detail-packaging-hint"
-                  className="rounded bg-white/90 px-2 py-0.5 font-medium text-ink-secondary"
-                >
-                  包装规格：{packagingHint}（按{unit}结算）
-                </span>
-              )}
-              {hasSampleBuy && (
-                <span
-                  data-testid="detail-sample-badge"
-                  className="rounded bg-[#ecfdf5] px-2 py-0.5 font-semibold text-[#047857]"
-                >
-                  支持拿样 ¥{formatYuan(detail.sampleUnitPriceCents)}/{unit}
-                  {detail.maxSampleQty ? ` · 限购 ${detail.maxSampleQty}${unit}` : ""}
-                </span>
-              )}
+              <span
+                data-testid="detail-packaging-hint"
+                className="rounded bg-white/90 px-2 py-0.5 font-medium text-ink-secondary"
+              >
+                包装规格：{packagingHint}（按{unit}结算）
+              </span>
             </div>
           )}
           {mixedBanner && (
@@ -215,6 +197,32 @@ export function ProductDetailDeliveryRow({
   detail: CatalogDetail;
   pickupStores: PickupPointItem[];
 }) {
+  const fp = detail.freightPolicy;
+  const resolveShippingFreightLabel = (): string => {
+    if (fp?.mode === "FREIGHT_COLLECT") {
+      const range =
+        typeof fp.estimatedMinCents === "number" &&
+        typeof fp.estimatedMaxCents === "number"
+          ? `，预估 ¥${formatYuan(fp.estimatedMinCents)}~¥${formatYuan(fp.estimatedMaxCents)}`
+          : typeof fp.estimatedMinCents === "number"
+            ? `，预估 ¥${formatYuan(fp.estimatedMinCents)} 起`
+            : "";
+      return `专线运费到付（非包邮${range}）`;
+    }
+    if (fp?.mode === "NEGOTIATED_FREIGHT") {
+      return "大宗协商运费（下单锁库待商家核定）";
+    }
+    if (fp?.mode === "FREE") {
+      return "快递物流（包邮）";
+    }
+    if (fp?.mode === "PER_UNIT" || fp?.mode === "BY_WEIGHT") {
+      const baseFee = fp.firstFeeCents ?? detail.deliveryFeeCents ?? 0;
+      return `快递物流（按量/按重计费，首费 ¥${formatYuan(baseFee)} 起）`;
+    }
+    const fee = fp?.fixedFeeCents ?? detail.deliveryFeeCents ?? 0;
+    return `快递物流（${fee > 0 ? `运费 ¥${formatYuan(fee)}` : "包邮"}）`;
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-3 text-dense">
       <span className="w-16 shrink-0 font-medium text-ink-muted">配送方式</span>
@@ -231,12 +239,8 @@ export function ProductDetailDeliveryRow({
           </span>
         )}
         {supportsShipping(detail) && (
-          <span>
-            快递物流（
-            {(detail.deliveryFeeCents ?? 0) > 0
-              ? `运费 ¥${formatYuan(detail.deliveryFeeCents)}`
-              : "包邮"}
-            ）
+          <span data-testid="detail-freight-label">
+            {resolveShippingFreightLabel()}
           </span>
         )}
         {supportsPickup(detail) && (

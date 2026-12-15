@@ -15,9 +15,15 @@
       <view class="note">当前为本地演示环境，请使用下方演示账号密码登录</view>
     </block>
     <button wx:else="" class="primary" bindtap="wechat" loading="{{busy}}">微信一键登录</button>
-    <navigator class="muted" style="display:block;text-align:center;margin-top:16rpx" url="/pages/privacy/index">
-      登录即代表阅读并知悉《隐私保护指引与用户服务协议》
-    </navigator>
+    <view class="privacy-consent-row">
+      <view class="privacy-check-hit" bindtap="togglePrivacy">
+        <view class="privacy-checkbox {{agreedPrivacy ? 'on' : ''}}">
+          <view wx:if="{{agreedPrivacy}}" class="privacy-check-tick"></view>
+        </view>
+        <text class="privacy-consent-text">我已阅读并同意</text>
+      </view>
+      <navigator class="privacy-consent-link" url="/pages/privacy/index">《隐私保护指引与用户服务协议》</navigator>
+    </view>
   </view>
 
   <view wx:else="" class="card">

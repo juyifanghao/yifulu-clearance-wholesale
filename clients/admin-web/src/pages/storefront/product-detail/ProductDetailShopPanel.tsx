@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Check, FileText, MapPin, ShieldCheck, Store } from "lucide-react";
+import { Check, FileText, MapPin, Phone, ShieldCheck, Store } from "lucide-react";
 import type { MerchantTaxPolicyDTO } from "../../../generated/contracts";
+import { useStorefrontShopQuery } from "../../../queries/storefrontQueries";
 import { SF_BTN_OUTLINE, SellerBadge } from "../StorefrontPrimitives";
 import * as storefrontApiMod from "../storefrontApi";
 import { formatTaxPolicyDisclosure } from "../storefrontFormat";
@@ -27,6 +28,11 @@ export function ProductDetailShopPanel({
   onOpenShop,
 }: ProductDetailShopPanelProps) {
   const [failedLogoKey, setFailedLogoKey] = useState("");
+  const shopQuery = useStorefrontShopQuery(
+    detail.merchantId,
+    Boolean(detail.merchantId),
+  );
+  const servicePhone = (shopQuery.data?.servicePhone ?? "").trim();
   const clearanceMode = isClearance ?? detail.scene === "CLEARANCE";
   const taxDisclosure = formatTaxPolicyDisclosure(taxPolicy, detail.sellerType);
   const resolvedLogoRef = (shopLogoRef || detail.logoRef || "").trim();
@@ -73,6 +79,18 @@ export function ProductDetailShopPanel({
           <Store size={15} />
           进入店铺主页
         </button>
+
+        {servicePhone && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-caption">
+            <span className="inline-flex items-center gap-1.5 text-ink-muted">
+              <Phone size={13} className="shrink-0 text-brand-storefront" />
+              <span>客服热线</span>
+            </span>
+            <strong className="font-semibold text-ink-storefront">
+              {servicePhone}
+            </strong>
+          </div>
+        )}
 
         {taxDisclosure && (
           <div

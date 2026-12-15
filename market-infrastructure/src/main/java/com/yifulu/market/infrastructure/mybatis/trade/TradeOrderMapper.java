@@ -20,7 +20,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE id = #{id}
             """)
@@ -36,7 +36,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE id = #{id}
             FOR UPDATE
@@ -53,7 +53,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE id = #{id}
               AND merchant_id = #{merchantId}
@@ -72,7 +72,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE id = #{id}
               AND owner_id = #{ownerId}
@@ -91,7 +91,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE phone_bidx = #{phoneBidx}
             ORDER BY created_at DESC, id DESC
@@ -143,7 +143,7 @@ public interface TradeOrderMapper {
                 freight_mode, freight_settlement, freight_note, purchase_purpose,
                 disclosure_ack_digest, disclosure_ack_at,
                 tax_supported_invoice_types, tax_price_inclusive,
-                tax_freight_invoicable, tax_issue_lead_days
+                tax_freight_invoicable, tax_issue_lead_days, preview_id
             ) VALUES (
                 #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.scene},
                 #{row.sellerType}, #{row.goodsCents}, #{row.freightCents},
@@ -156,7 +156,7 @@ public interface TradeOrderMapper {
                 #{row.freightSettlement}, #{row.freightNote}, #{row.purchasePurpose},
                 #{row.disclosureAckDigest}, #{row.disclosureAckAt},
                 #{row.taxSupportedInvoiceTypes}, #{row.taxPriceInclusive},
-                #{row.taxFreightInvoicable}, #{row.taxIssueLeadDays}
+                #{row.taxFreightInvoicable}, #{row.taxIssueLeadDays}, #{row.previewId}
             )
             """)
     int insertOrder(@Param("row") TradeOrderRow row);
@@ -184,10 +184,14 @@ public interface TradeOrderMapper {
             """)
     int insertOrderLines(@Param("lines") List<TradeOrderLineRow> lines);
 
-    /** 显式乐观锁更新订单主表状态、运费核价、运费退款池与付款确认时间（命中 PRIMARY）。 */
+    /** 显式乐观锁更新订单主表状态、收货地址、运费核价、运费退款池与付款确认时间（命中 PRIMARY）。 */
     @Update("""
             UPDATE trade_order
             SET version = version + 1,
+                receiver = #{receiver},
+                phone_enc = #{phoneEnc},
+                phone_bidx = #{phoneBidx},
+                address = #{address},
                 freight_cents = #{freightCents},
                 total_cents = #{totalCents},
                 freight_note = #{freightNote},
@@ -203,6 +207,10 @@ public interface TradeOrderMapper {
             """)
     int updateOrderOptimistic(
             @Param("id") String id,
+            @Param("receiver") String receiver,
+            @Param("phoneEnc") String phoneEnc,
+            @Param("phoneBidx") String phoneBidx,
+            @Param("address") String address,
             @Param("freightCents") long freightCents,
             @Param("totalCents") long totalCents,
             @Param("freightNote") String freightNote,
@@ -214,6 +222,27 @@ public interface TradeOrderMapper {
             @Param("expiresAt") LocalDateTime expiresAt,
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);
+
+    /** 按买家与结算试算 ID 唯一键查重（命中 uk_trade_order_owner_preview）。 */
+    @Select("""
+            SELECT id
+            FROM trade_order
+            WHERE owner_id = #{ownerId}
+              AND preview_id = #{previewId}
+            LIMIT 1
+            """)
+    String selectIdByOwnerAndPreviewId(
+            @Param("ownerId") String ownerId,
+            @Param("previewId") String previewId);
+
+    /** 检查商品是否存在任意历史交易订单行（命中 ix_order_line_listing）。 */
+    @Select("""
+            SELECT order_id
+            FROM trade_order_line
+            WHERE listing_id = #{listingId}
+            LIMIT 1
+            """)
+    String selectAnyOrderIdByListingId(@Param("listingId") String listingId);
 
     /** 同步更新单条订单行履约与多池退款预算账本 8 个可变字段（命中 PRIMARY）。 */
     @Update("""
@@ -241,7 +270,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -263,7 +292,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND state = #{state}
@@ -289,7 +318,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE merchant_id = #{merchantId}
             ORDER BY created_at DESC, id DESC
@@ -309,7 +338,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE merchant_id = #{merchantId}
               AND (created_at < #{beforeCreatedAt}
@@ -333,7 +362,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -355,7 +384,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND state = #{state}
@@ -381,7 +410,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE owner_id = #{ownerId}
             ORDER BY created_at DESC, id DESC
@@ -401,7 +430,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE owner_id = #{ownerId}
               AND (created_at < #{beforeCreatedAt}
@@ -425,7 +454,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE state = #{state}
             ORDER BY created_at DESC, id DESC
@@ -445,7 +474,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE state = #{state}
               AND (created_at < #{beforeCreatedAt}
@@ -469,7 +498,7 @@ public interface TradeOrderMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE state = #{state}
               AND expires_at < #{now}

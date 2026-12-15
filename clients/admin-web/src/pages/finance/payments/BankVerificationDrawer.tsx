@@ -27,6 +27,7 @@ import {
 export function BankVerificationDrawer({
   target,
   merchantNames,
+  dualCheckThresholdCents = 500000,
   busy,
   submitError,
   onClose,
@@ -34,6 +35,7 @@ export function BankVerificationDrawer({
 }: {
   target: BankVerificationTarget | null;
   merchantNames: Map<string, string>;
+  dualCheckThresholdCents?: number;
   busy: boolean;
   submitError: string;
   onClose: () => void;
@@ -106,6 +108,13 @@ export function BankVerificationDrawer({
         draft.bankNote.trim() !== initialDraft.bankNote.trim()),
   );
 
+  const isPreVerified = target?.voucher.state === "PRE_VERIFIED";
+  const needsDualCheck = Boolean(
+    target &&
+      dualCheckThresholdCents > 0 &&
+      target.payment.amountCents >= dualCheckThresholdCents,
+  );
+
   return (
     <ConsoleDrawer
       open={Boolean(target)}
@@ -118,7 +127,9 @@ export function BankVerificationDrawer({
         target ? (
           <div>
             <div className="text-base font-semibold text-ink-primary">
-              核验银行对公转账水单
+              {isPreVerified
+                ? "大额水单二次独立复核"
+                : "核验银行对公转账水单"}
             </div>
             <div className="text-dense font-normal text-ink-muted">
               收款商家：{resolveFinanceMerchantName(target.payment, merchantNames)}{" "}
@@ -145,7 +156,11 @@ export function BankVerificationDrawer({
               {busy
                 ? "提交核验中…"
                 : draft.bankApprove
-                  ? "确认到账并放行订单"
+                  ? isPreVerified
+                    ? "独立复核并放行订单"
+                    : needsDualCheck
+                      ? "提交初核登记"
+                      : "确认到账并放行订单"
                   : "确认驳回转账水单"}
             </Button>
           </div>
@@ -158,7 +173,23 @@ export function BankVerificationDrawer({
           onSubmit={handleSubmit}
           className="space-y-4"
         >
-          <Alert type="info" showIcon title="核对网银实收后确认" />
+          {needsDualCheck ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={
+                isPreVerified
+                  ? `大额水单二次复核：初核人 ${target.voucher.preVerifiedBy ?? "财务初核员"} 已登记流水 ${target.voucher.bankReference ?? "—"} / 实收 ${target.voucher.preVerifiedAmountCents != null ? formatMoneyFromCents(target.voucher.preVerifiedAmountCents) : "—"}，请独立核对网银回单后盲输金额与流水号完成放行。`
+                  : `大额水单双人复核（单笔满 ${formatMoneyFromCents(dualCheckThresholdCents)}）：本次提交仅完成初核登记，需由另一位独立财务二次复核后方可入账放行。`
+              }
+            />
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              title="请独立核对企业网银回单，手工盲输实际到账金额与流水号后再确认放行"
+            />
+          )}
 
           {target.voucher.evidenceIds.length > 0 && (
             <ConsoleEvidencePreviewGroup
@@ -265,7 +296,7 @@ export function BankVerificationDrawer({
                       bankAmountYuan: e.target.value,
                     }))
                   }
-                  placeholder="0.00"
+                  placeholder="请按企业网银回单盲输实收金额（元）"
                   aria-label="银行实收金额（元）"
                 />
               </label>

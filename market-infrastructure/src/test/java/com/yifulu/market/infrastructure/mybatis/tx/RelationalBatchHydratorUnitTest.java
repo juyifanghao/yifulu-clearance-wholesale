@@ -251,7 +251,10 @@ class RelationalBatchHydratorUnitTest {
                 null,
                 null,
                 null,
-                FIXED_TIME);
+                FIXED_TIME,
+                null,
+                null,
+                null);
         RefundOrderRow refundRow = new RefundOrderRow(
                 refId,
                 1L,
@@ -284,7 +287,10 @@ class RelationalBatchHydratorUnitTest {
                 "SUBMITTED",
                 null,
                 null,
-                FIXED_TIME);
+                FIXED_TIME,
+                null,
+                null,
+                null);
         ReconciliationRow reconciliationRow = new ReconciliationRow(
                 recId,
                 1L,
@@ -350,10 +356,10 @@ class RelationalBatchHydratorUnitTest {
                 null, null, qCreated, qCreated);
         AppointmentRow aptRow1 = new AppointmentRow(
                 "apt_batch_1", 0L, "usr_buyer", "mer_1", "lot_1",
-                aptTime, "预约1", "REQUESTED", "", FIXED_TIME);
+                aptTime, "预约1", "REQUESTED", "", "13800138000", FIXED_TIME);
         AppointmentRow aptRow2 = new AppointmentRow(
                 "apt_batch_2", 1L, "usr_buyer", "mer_1", "lot_1",
-                aptTime.plusHours(2), "预约2", "ACCEPTED", "欢迎验货", FIXED_TIME.plusMinutes(5));
+                aptTime.plusHours(2), "预约2", "ACCEPTED", "欢迎验货", "13900139000", FIXED_TIME.plusMinutes(5));
 
         AtomicInteger mapperCalls = new AtomicInteger();
         RelationalBatchMapper batchMapper = proxyMapper(RelationalBatchMapper.class,

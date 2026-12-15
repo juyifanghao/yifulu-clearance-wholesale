@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import {
+  Alert,
   Button,
   Card,
   Checkbox,
@@ -21,6 +22,7 @@ import type { DeliveryMethod, FulfillmentMode } from "../../../generated/contrac
 import {
   formatMerchantClientError,
   useCreateClearanceLotMutation,
+  useMerchantPickupPointsQuery,
 } from "../../../queries/merchantQueries";
 import type { CategoryOption, SupplierItem } from "../../../types";
 import { formatCategory } from "../../../utils/format";
@@ -76,8 +78,53 @@ interface ClearanceCreateAntdValues {
   manufactureYear: string;
   ownershipAgreed: boolean;
   deliveryMethods: DeliveryMethod[];
+  allowedPickupPointIds: string[];
   deliveryFeeYuan: string;
   expiresAt: string;
+}
+
+const CLEARANCE_DRAFT_STORAGE_PREFIX = "yifulu.clearance.draft.v1.";
+
+function readSavedClearanceDraft(
+  merchantId: string,
+): Partial<ClearanceCreateAntdValues> | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(
+      `${CLEARANCE_DRAFT_STORAGE_PREFIX}${merchantId}`,
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Partial<ClearanceCreateAntdValues>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveClearanceDraft(
+  merchantId: string,
+  values: Partial<ClearanceCreateAntdValues>,
+): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(
+      `${CLEARANCE_DRAFT_STORAGE_PREFIX}${merchantId}`,
+      JSON.stringify(values),
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function clearSavedClearanceDraft(merchantId: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.removeItem(`${CLEARANCE_DRAFT_STORAGE_PREFIX}${merchantId}`);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function ClearanceCreateDrawer({
@@ -87,6 +134,7 @@ export function ClearanceCreateDrawer({
   approvedCategories,
   suppliers,
   canCreate,
+  isSelfOperated = false,
   onClose,
   onCreated,
 }: {
@@ -96,6 +144,7 @@ export function ClearanceCreateDrawer({
   approvedCategories: string[];
   suppliers: SupplierItem[];
   canCreate: boolean;
+  isSelfOperated?: boolean;
   onClose: () => void;
   onCreated: () => Promise<void> | void;
 }) {
@@ -129,6 +178,9 @@ export function ClearanceCreateDrawer({
   const [isDirty, setIsDirty] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const [pendingDraft, setPendingDraft] = useState<Partial<ClearanceCreateAntdValues> | null>(
+    () => readSavedClearanceDraft(merchantId),
+  );
 
   const mountedRef = useRef(true);
   const uploadingRef = useRef(false);
@@ -138,6 +190,15 @@ export function ClearanceCreateDrawer({
   const createLotMutation = useCreateClearanceLotMutation(
     liveUserId,
     merchantId,
+  );
+  const pickupPointsQuery = useMerchantPickupPointsQuery(
+    liveUserId,
+    merchantId,
+    true,
+  );
+  const enabledPickupPoints = useMemo(
+    () => (pickupPointsQuery.data ?? []).filter((pt) => pt.enabled),
+    [pickupPointsQuery.data],
   );
 
   const getBlobRegistry = (): ClearanceBlobRegistry => {
@@ -174,6 +235,9 @@ export function ClearanceCreateDrawer({
   const watchedSupplierCostYuan =
     Form.useWatch("supplierCostYuan", formInstance) ??
     initialState.supplierCostYuan;
+  const watchedDeliveryMethods =
+    Form.useWatch("deliveryMethods", formInstance) ??
+    Array.from(initialState.deliveryMethods);
 
   useEffect(() => {
     if (
@@ -240,6 +304,9 @@ export function ClearanceCreateDrawer({
                 (m): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
               ),
             ),
+      allowedPickupPointIds: Array.isArray(vals.allowedPickupPointIds)
+        ? vals.allowedPickupPointIds.filter((id): id is string => Boolean(id))
+        : [],
       deliveryFeeYuan:
         vals.deliveryFeeYuan == null ? "" : String(vals.deliveryFeeYuan),
       selectedExpiryDays,
@@ -260,6 +327,19 @@ export function ClearanceCreateDrawer({
     syncDirtyState();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watchedAllValues, images, selectedExpiryDays]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const timer = window.setTimeout(() => {
+      const vals = formInstance.getFieldsValue(
+        true,
+      ) as Partial<ClearanceCreateAntdValues>;
+      if (vals.title?.trim() || vals.defects?.trim()) {
+        saveClearanceDraft(merchantId, vals);
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [formInstance, isDirty, merchantId, watchedAllValues]);
 
   const addFiles = async (files: File[]) => {
     if (uploadingRef.current || isBusy) return;
@@ -305,6 +385,7 @@ export function ClearanceCreateDrawer({
       merchantId,
       seedSuffix,
       canCreate,
+      publishImmediately: isSelfOperated,
     });
     if (!validated.ok) {
       if (
@@ -322,6 +403,7 @@ export function ClearanceCreateDrawer({
     try {
       const outcome = await createLotMutation.submitAsync(validated.payload);
       if (!outcome.executed || !mountedRef.current) return;
+      clearSavedClearanceDraft(merchantId);
       getBlobRegistry().handoffToCache(images);
       await onCreated();
     } catch (cause) {
@@ -359,6 +441,38 @@ export function ClearanceCreateDrawer({
       )}
     >
       <div className="space-y-4">
+        {pendingDraft && (
+          <Alert
+            type="info"
+            showIcon
+            title="检测到上次未提交的清仓草稿"
+            description="已自动保存标题、瑕疵披露及清单草稿，点击可一键恢复（实拍图片需确认重新上传）。"
+            action={
+              <Space size={6}>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={() => {
+                    formInstance.setFieldsValue(pendingDraft);
+                    setPendingDraft(null);
+                    syncDirtyState();
+                  }}
+                >
+                  恢复草稿
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    clearSavedClearanceDraft(merchantId);
+                    setPendingDraft(null);
+                  }}
+                >
+                  忽略
+                </Button>
+              </Space>
+            }
+          />
+        )}
         <Form<ClearanceCreateAntdValues>
           form={formInstance}
           layout="vertical"
@@ -385,6 +499,7 @@ export function ClearanceCreateDrawer({
             manufactureYear: initialState.manufactureYear,
             ownershipAgreed: initialState.ownershipAgreed,
             deliveryMethods: Array.from(initialState.deliveryMethods),
+            allowedPickupPointIds: initialState.allowedPickupPointIds,
             deliveryFeeYuan: initialState.deliveryFeeYuan,
             expiresAt: initialState.expiresAt,
           }}
@@ -717,6 +832,37 @@ export function ClearanceCreateDrawer({
                 />
               </Form.Item>
             </div>
+
+            {watchedSaleMode === "TAKE_ALL" && (
+              <Alert
+                type="warning"
+                showIcon
+                className="mb-3"
+                title="整批打包重货提示：系统将自动过滤普通办公网点，建议在下方指定具备装卸条件的清仓仓自提点，或在交接条款写明专车运费与装卸约定。"
+              />
+            )}
+
+            {watchedFulfillmentMode !== "SUPPLIER_DROPSHIP" &&
+              watchedDeliveryMethods.includes("PICKUP") &&
+              enabledPickupPoints.length > 0 && (
+                <Form.Item
+                  name="allowedPickupPointIds"
+                  label="限定可用自提仓库/网点（留空表示按重货规则自动匹配）"
+                >
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    placeholder="请选择本清仓批次允许买家预约自提的仓库或网点"
+                    options={enabledPickupPoints.map((pt) => ({
+                      value: pt.id,
+                      label: `${pt.name}${pt.supportsHeavyClearance ? "（支持重货清仓）" : "（普通小件网点）"}`,
+                      disabled:
+                        watchedSaleMode === "TAKE_ALL" &&
+                        !pt.supportsHeavyClearance,
+                    }))}
+                  />
+                </Form.Item>
+              )}
 
             <div className="mb-3">
               <ProductGalleryUploader

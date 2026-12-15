@@ -105,12 +105,13 @@ public class QueryResourceController {
             @RequestParam(required = false) String state,
             @RequestParam(required = false) String orderId,
             @RequestParam(required = false) String scene,
+            @RequestParam(required = false) String phone,
             @RequestParam(required = false) String enrich) {
         String resolvedScope = scope == null ? "buyer" : scope;
         var readView = ReadView.of(view == null ? "orders" : view);
         boolean enrichEnabled = "true".equalsIgnoreCase(enrich);
         var page = queries.listForResponse(
-                actor, readView.view(), resolvedScope, merchantId, supplierId, cursor, state, orderId, scene,
+                actor, readView.view(), resolvedScope, merchantId, supplierId, cursor, state, orderId, scene, phone,
                 enrichEnabled);
         List<Object> projected = reads.projectPageItems(
                 readView, !NON_BUYER_SCOPES.contains(resolvedScope), enrichEnabled, page.items());

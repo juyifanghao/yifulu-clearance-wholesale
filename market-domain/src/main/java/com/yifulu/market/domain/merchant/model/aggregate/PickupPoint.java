@@ -21,7 +21,21 @@ public record PickupPoint(
         String contactPhone,
         String businessHours,
         boolean enabled,
-        Instant updatedAt) implements Aggregate {
+        Instant updatedAt,
+        boolean supportsHeavyClearance) implements Aggregate {
+    public PickupPoint(
+            String id,
+            long version,
+            String merchantId,
+            String name,
+            String address,
+            String contactPhone,
+            String businessHours,
+            boolean enabled,
+            Instant updatedAt) {
+        this(id, version, merchantId, name, address, contactPhone, businessHours, enabled, updatedAt, true);
+    }
+
     public PickupPoint {
         Checks.text(id, "PICKUP_POINT_ID", 80);
         Checks.text(merchantId, "MERCHANT_ID", 80);
@@ -47,6 +61,17 @@ public record PickupPoint(
             String nextHours,
             boolean nextEnabled,
             Instant now) {
+        return update(nextName, nextAddress, nextPhone, nextHours, nextEnabled, supportsHeavyClearance, now);
+    }
+
+    public PickupPoint update(
+            String nextName,
+            String nextAddress,
+            String nextPhone,
+            String nextHours,
+            boolean nextEnabled,
+            boolean nextSupportsHeavyClearance,
+            Instant now) {
         return new PickupPoint(
                 id,
                 version + 1,
@@ -56,6 +81,7 @@ public record PickupPoint(
                 nextPhone,
                 nextHours,
                 nextEnabled,
-                now);
+                now,
+                nextSupportsHeavyClearance);
     }
 }

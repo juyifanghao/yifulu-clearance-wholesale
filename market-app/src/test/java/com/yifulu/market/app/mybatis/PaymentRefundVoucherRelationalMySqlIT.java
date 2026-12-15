@@ -108,8 +108,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(6, migrateResult.migrationsExecuted);
-                assertEquals("6", migrateResult.targetSchemaVersion);
+                assertEquals(7, migrateResult.migrationsExecuted);
+                assertEquals("7", migrateResult.targetSchemaVersion);
 
                 FieldCryptoSupport cryptoSupport = PaymentMysqlTestFixtures.createCryptoSupport();
                 var countingDataSource = new PaymentSqlCountingDataSource(rawPool);
@@ -1099,6 +1099,9 @@ class PaymentRefundVoucherRelationalMySqlIT {
         payUpdateParams.put("verificationDeadlineAt", null);
         payUpdateParams.put("prepayRequestedAt", null);
         payUpdateParams.put("payerOpenId", null);
+        payUpdateParams.put("claimMakerBy", null);
+        payUpdateParams.put("claimMakerRef", null);
+        payUpdateParams.put("claimMakerReceivedAt", null);
         payUpdateParams.put("expectedVersion", 0L);
         sampleParams.put(payPrefix + "updatePaymentOrderOptimistic", payUpdateParams);
         sampleParams.put(payPrefix + "updatePaymentOrderOptimisticWithWxOutTradeNo", payUpdateParams);
@@ -1129,6 +1132,9 @@ class PaymentRefundVoucherRelationalMySqlIT {
         vchUpdateParams.put("state", "VERIFIED");
         vchUpdateParams.put("reviewedBy", "fin_01");
         vchUpdateParams.put("bankReference", "HC_BANK_REF_2");
+        vchUpdateParams.put("preVerifiedBy", null);
+        vchUpdateParams.put("preVerifiedAmountCents", null);
+        vchUpdateParams.put("preVerifiedReceivedAt", null);
         vchUpdateParams.put("expectedVersion", 0L);
         sampleParams.put(vchPrefix + "updateVoucherOptimistic", vchUpdateParams);
 

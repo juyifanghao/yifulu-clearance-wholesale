@@ -12,4 +12,5 @@ public record PickupPointEntityRow(
         String contactPhone,
         String businessHours,
         boolean enabled,
-        LocalDateTime updatedAt) {}
+        LocalDateTime updatedAt,
+        boolean supportsHeavyClearance) {}

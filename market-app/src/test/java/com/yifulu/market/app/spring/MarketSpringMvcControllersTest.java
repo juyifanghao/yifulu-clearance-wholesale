@@ -247,20 +247,20 @@ class MarketSpringMvcControllersTest {
                         "Command endpoint must be registered in CommandId: " + spec.name()))
                 .map(spec -> "/api/commands/" + spec.name())
                 .collect(Collectors.toSet());
-        assertEquals(81, expectedCommandPatterns.size(),
-                "Native command controllers must contain exactly 81 commands");
+        assertEquals(84, expectedCommandPatterns.size(),
+                "Native command controllers must contain exactly 84 commands");
         assertEquals(40, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 40");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
-        Set<String> expectedAll121 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
-        expectedAll121.addAll(expectedCommandPatterns);
-        assertEquals(121, expectedAll121.size(), "Total expected explicit /api/* endpoints must be 121");
-        assertEquals(expectedAll121, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 121 explicit endpoints");
+        Set<String> expectedAll124 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
+        expectedAll124.addAll(expectedCommandPatterns);
+        assertEquals(124, expectedAll124.size(), "Total expected explicit /api/* endpoints must be 124");
+        assertEquals(expectedAll124, allApiPatterns,
+                "Registered Spring MVC /api/* patterns must exactly match the 124 explicit endpoints");
 
-        // 3. 验证 17 个领域控制器全部注册且全部 84 条写命令端点标注 @CommandEndpoint
+        // 3. 验证 17 个领域控制器全部注册且全部 87 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()
                 .filter(e -> e.getKey().getPatternValues().stream()
                         .anyMatch(p -> p.equals("/api") || p.startsWith("/api/")))
@@ -283,8 +283,8 @@ class MarketSpringMvcControllersTest {
                 }
             }
         }
-        assertEquals(84, commandAnnotatedPatterns.size(),
-                "All 84 command write endpoints (81 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
+        assertEquals(87, commandAnnotatedPatterns.size(),
+                "All 87 command write endpoints (84 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
     }
 
     @Test

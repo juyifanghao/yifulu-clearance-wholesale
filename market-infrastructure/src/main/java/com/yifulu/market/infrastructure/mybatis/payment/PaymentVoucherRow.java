@@ -14,4 +14,7 @@ public record PaymentVoucherRow(
         String state,
         String reviewedBy,
         String bankReference,
-        LocalDateTime submittedAt) {}
+        LocalDateTime submittedAt,
+        String preVerifiedBy,
+        Long preVerifiedAmountCents,
+        LocalDateTime preVerifiedReceivedAt) {}

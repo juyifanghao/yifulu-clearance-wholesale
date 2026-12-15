@@ -15,4 +15,23 @@ public record PaymentVoucherResponseDTO(
         String state,
         String reviewedBy,
         String bankReference,
-        Instant submittedAt) implements HttpData {}
+        Instant submittedAt,
+        String preVerifiedBy,
+        Long preVerifiedAmountCents,
+        Instant preVerifiedReceivedAt) implements HttpData {
+    public PaymentVoucherResponseDTO(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String paymentId,
+            List<String> evidenceIds,
+            String payerNote,
+            String state,
+            String reviewedBy,
+            String bankReference,
+            Instant submittedAt) {
+        this(id, version, ownerId, merchantId, paymentId, evidenceIds, payerNote, state, reviewedBy, bankReference,
+                submittedAt, null, null, null);
+    }
+}

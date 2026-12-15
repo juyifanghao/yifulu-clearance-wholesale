@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert } from "antd";
+import { ClockCircleOutlined, EditOutlined } from "@ant-design/icons";
+import { Alert, Button, Space } from "antd";
 import { OrderProcurementDocumentModal } from "../../../components/OrderProcurementDocumentModal";
 import { ConsoleDrawer } from "../../../components/console/ConsoleDrawer";
+import {
+  OrderExtendDeadlineModal,
+  OrderUpdateAddressModal,
+  canExtendOrderPaymentDeadline,
+  canUpdateOrderShippingAddress,
+} from "../../../components/console/OrderFirefightingModals";
 import {
   fetchMerchantShipmentTracking,
   formatMerchantClientError,
@@ -71,6 +78,7 @@ export function OrderDrawer({
   onShipmentCreated,
   onShipmentUpdated,
   onPickupLookup,
+  onOrderMutated,
   onNotify,
   onClose,
 }: {
@@ -90,6 +98,7 @@ export function OrderDrawer({
   onShipmentCreated: (order: Order) => Promise<void> | void;
   onShipmentUpdated: (shipment: MerchantShipment) => Promise<void> | void;
   onPickupLookup: (shipment: MerchantShipment, code: string) => Promise<void>;
+  onOrderMutated?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }) {
@@ -116,6 +125,10 @@ export function OrderDrawer({
   const [trackingMap, setTrackingMap] = useState<
     Record<string, ShipmentTrackingState>
   >({});
+  const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [extendModalOpen, setExtendModalOpen] = useState(false);
+  const canEditAddress = canShip && canUpdateOrderShippingAddress(order);
+  const canExtendDeadline = canShip && canExtendOrderPaymentDeadline(order);
 
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<number | null>(null);
@@ -560,6 +573,29 @@ export function OrderDrawer({
           onCopyReceiver={() => void handleCopyReceiver()}
         />
 
+        {mode === "detail" && (canEditAddress || canExtendDeadline) && (
+          <Space wrap size={8}>
+            {canEditAddress && (
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => setAddressModalOpen(true)}
+              >
+                修改收货地址
+              </Button>
+            )}
+            {canExtendDeadline && (
+              <Button
+                size="small"
+                icon={<ClockCircleOutlined />}
+                onClick={() => setExtendModalOpen(true)}
+              >
+                延长付款时限
+              </Button>
+            )}
+          </Space>
+        )}
+
         {mode === "detail" ? (
           isOrderAwaitingFreight(order) ? (
             <OrderFreightQuoteCard
@@ -650,6 +686,26 @@ export function OrderDrawer({
         orderId={docOrderId}
         surface="merchant"
         onClose={() => setDocOrderId(null)}
+        onNotify={onNotify}
+      />
+      <OrderUpdateAddressModal
+        open={addressModalOpen}
+        order={order}
+        surface="merchant"
+        onClose={() => setAddressModalOpen(false)}
+        onUpdated={async () => {
+          await onOrderMutated?.();
+        }}
+        onNotify={onNotify}
+      />
+      <OrderExtendDeadlineModal
+        open={extendModalOpen}
+        order={order}
+        surface="merchant"
+        onClose={() => setExtendModalOpen(false)}
+        onUpdated={async () => {
+          await onOrderMutated?.();
+        }}
         onNotify={onNotify}
       />
     </ConsoleDrawer>

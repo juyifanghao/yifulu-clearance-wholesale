@@ -16,6 +16,15 @@ function resolveHomeBrandSub(caps) {
   return (caps && caps.homeBrandSub) || "源头批发 · 企业清仓";
 }
 
+function resolveHomeShareTitle(wholesaleEnabled, clearanceEnabled) {
+  if (!wholesaleEnabled && clearanceEnabled) {
+    return "易富路自营批采 · 企业清仓与工业尾货";
+  }
+  return clearanceEnabled
+    ? "易富路自营批采 · 批发直采与企业清仓"
+    : "易富路自营批采 · 源头阶梯批发";
+}
+
 Page({
   ...baseListHandlers,
   ...searchHandlers,
@@ -42,6 +51,8 @@ Page({
     factorySellerEnabled: true,
     homeWholesalePill: "工厂直供·阶梯价",
     homeBrandSub: "源头批发 · 企业清仓",
+    siteNotice: "",
+    dismissedSiteNotice: "",
     healthChecked: false,
     loggedIn: false,
     userId: "",
@@ -133,6 +144,10 @@ Page({
           homeWholesalePill: caps.homeWholesalePill,
           homeBrandSub: resolveHomeBrandSub(caps),
         };
+        if (h && typeof h === "object") {
+          patch.siteNotice =
+            typeof h.siteNotice === "string" ? h.siteNotice.trim() : "";
+        }
         if (
           (!caps.clearanceEnabled && this.data.scene === "CLEARANCE") ||
           (!caps.wholesaleEnabled && this.data.scene === "WHOLESALE")
@@ -203,5 +218,28 @@ Page({
       });
     }
     ui.go("/pages/wholesale/index");
+  },
+  dismissSiteNotice() {
+    if (this.data.siteNotice) {
+      this.setData({ dismissedSiteNotice: this.data.siteNotice });
+    }
+  },
+  onShareAppMessage() {
+    return {
+      title: resolveHomeShareTitle(
+        this.data.wholesaleEnabled,
+        this.data.clearanceEnabled,
+      ),
+      path: "/pages/home/index",
+    };
+  },
+  onShareTimeline() {
+    return {
+      title: resolveHomeShareTitle(
+        this.data.wholesaleEnabled,
+        this.data.clearanceEnabled,
+      ),
+      query: "",
+    };
   },
 });

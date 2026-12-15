@@ -635,9 +635,12 @@ function projectServerPreviewPatch({
       nextTotalText: money(q.totalCents),
     };
   }
+  const isMixedFreight =
+    q.freightSettlement === "MIXED" || q.freightMode === "MIXED";
   const isFreightCollect =
-    q.freightSettlement === "COLLECT_ON_DELIVERY" ||
-    q.freightMode === "FREIGHT_COLLECT";
+    !isMixedFreight &&
+    (q.freightSettlement === "COLLECT_ON_DELIVERY" ||
+      q.freightMode === "FREIGHT_COLLECT");
   const isMixedFreightCollect = Boolean(
     isFreightCollect && Number(q.freightCents || 0) > 0,
   );
@@ -669,6 +672,7 @@ function projectServerPreviewPatch({
       qDelivery.method === "PICKUP"
         ? "门店自提"
         : uiHelper.label("delivery", qDelivery.method || data.method),
+    isMixedFreight,
     isFreightCollect,
     isMixedFreightCollect,
     isNegotiatedFreight,

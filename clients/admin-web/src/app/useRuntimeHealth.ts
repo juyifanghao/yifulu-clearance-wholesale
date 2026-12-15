@@ -60,10 +60,15 @@ export function useRuntimeHealth(
   const enabledScenes = Array.isArray(healthQuery.data?.enabledScenes)
     ? healthQuery.data.enabledScenes
     : undefined;
+  const siteNotice =
+    typeof healthQuery.data?.siteNotice === "string"
+      ? healthQuery.data.siteNotice.trim()
+      : "";
 
   return {
     healthChecking: healthQuery.isPending,
     allowedSellerTypes,
     enabledScenes,
+    siteNotice,
   };
 }

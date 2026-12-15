@@ -29,6 +29,7 @@ Page({
     wholesaleEnabled: true,
     clearanceEnabled: true,
     loginSubtitle: "源头批发 · 企业清仓",
+    agreedPrivacy: false,
   },
   onShow() {
     const s = api.session();
@@ -80,7 +81,14 @@ Page({
   input(e) {
     this.setData(form(e));
   },
-  wechat() {
+  togglePrivacy() {
+    this.setData({
+      agreedPrivacy: !this.data.agreedPrivacy,
+      error: "",
+      errorRef: "",
+    });
+  },
+  performWechatLogin() {
     return run(this, async () => {
       const code = await new Promise((resolve, reject) =>
         wx.login({
@@ -100,6 +108,39 @@ Page({
         fail: () => ui.go("/pages/home/index"),
       });
     });
+  },
+  wechat() {
+    if (this.data.busy) return Promise.resolve();
+    if (!this.data.agreedPrivacy) {
+      if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+        return new Promise((/** @type {(value?: void) => void} */ resolve) => {
+          wx.showModal({
+            title: "隐私保护与用户服务协议",
+            content: "登录前请确认已阅读并同意《隐私保护指引与用户服务协议》",
+            confirmText: "同意并登录",
+            cancelText: "暂不同意",
+            success: (res) => {
+              if (res && res.confirm) {
+                this.setData({ agreedPrivacy: true, error: "", errorRef: "" });
+                Promise.resolve(this.performWechatLogin()).then(
+                  () => resolve(),
+                  () => resolve(),
+                );
+              } else {
+                resolve();
+              }
+            },
+            fail: () => resolve(),
+          });
+        });
+      }
+      this.setData({
+        error: "请先阅读并勾选同意《隐私保护指引与用户服务协议》",
+        errorRef: "",
+      });
+      return Promise.resolve();
+    }
+    return this.performWechatLogin();
   },
   passwordLogin() {
     if (!this.data.dev) return Promise.resolve();

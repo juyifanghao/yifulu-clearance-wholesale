@@ -12,4 +12,18 @@ public record AppointmentResponseDTO(
         Instant requestedAt,
         String message,
         String state,
-        String reply) implements HttpData {}
+        String reply,
+        String contactPhone) implements HttpData {
+    public AppointmentResponseDTO(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String lotId,
+            Instant requestedAt,
+            String message,
+            String state,
+            String reply) {
+        this(id, version, ownerId, merchantId, lotId, requestedAt, message, state, reply, "");
+    }
+}

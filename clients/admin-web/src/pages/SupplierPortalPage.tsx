@@ -10,7 +10,10 @@ import {
   useSupplierShipmentTrackingQuery,
   useSupplierShipmentsQuery,
 } from "../queries/supplierQueries";
-import { formatClientError } from "../services/httpClient";
+import { BatchWaybillImportModal } from "../components/console/BatchWaybillImportModal";
+import { formatShanghaiDate } from "../domain/dateTime";
+import { configuredBase, getAuthToken } from "../services/apiCore";
+import { formatClientError, httpClient } from "../services/httpClient";
 import type {
   FulfillmentDispatchItem,
   LiveUser,
@@ -21,6 +24,7 @@ import type {
 import { classifyQueryError } from "../utils/queryError";
 import { resolveCarrierCode } from "../constants/trackingSources";
 import { copyTextToClipboard } from "../utils/clipboard";
+import { printMergedPickingSheet } from "../utils/printSheets";
 import { SupplierCorrectTrackingModal } from "./supplier/SupplierCorrectTrackingModal";
 import { SupplierPortalContentCard } from "./supplier/SupplierPortalTables";
 import { SupplierPortalHeader, SupplierPortalToolbar } from "./supplier/SupplierPortalToolbar";
@@ -60,6 +64,8 @@ export function SupplierPortalPage({
   const [shipState, setShipState] = useState<ShipModalState>(INITIAL_SHIP_MODAL_STATE);
   const [correctState, setCorrectState] = useState<CorrectModalState>(INITIAL_CORRECT_MODAL_STATE);
   const [trackingTarget, setTrackingTarget] = useState<SupplierShipmentItem | null>(null);
+  const [batchImportOpen, setBatchImportOpen] = useState(false);
+  const [costExportBusy, setCostExportBusy] = useState(false);
   const [modalError, setModalError] = useState("");
   const copyTimerRef = useRef<number | null>(null);
 
@@ -264,6 +270,74 @@ export function SupplierPortalPage({
   ).length;
   const shippedDispatchCount = dispatches.filter((d) => d.state === "SHIPPED").length;
 
+  const actionableDispatches = useMemo(
+    () =>
+      dispatches.filter(
+        (d) =>
+          d.state === "PENDING" ||
+          d.state === "PARTIALLY_SHIPPED" ||
+          d.state === "PARTIAL",
+      ),
+    [dispatches],
+  );
+
+  const handleDownloadCostCsv = async () => {
+    if (!selectedSupplierId || costExportBusy) return;
+    setCostExportBusy(true);
+    try {
+      const token = getAuthToken();
+      const headers = token
+        ? new Headers({ Authorization: `Bearer ${token}` })
+        : undefined;
+      const response = await fetch(
+        `${configuredBase}/api/reports/supplier-reconciliation?supplierId=${encodeURIComponent(selectedSupplierId)}&format=csv`,
+        { headers, credentials: "include" },
+      );
+      if (!response.ok) {
+        throw new Error(`导出失败（HTTP ${response.status}）`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${currentSupplier?.name ?? "供应商"}-成本结算对账单-${formatShanghaiDate()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      onNotify("供应商成本结算对账单 CSV 已下载", "success");
+    } catch (err) {
+      onNotify(
+        formatClientError(err, "supplier", "下载成本对账单失败，请稍后重试"),
+        "warning",
+      );
+    } finally {
+      setCostExportBusy(false);
+    }
+  };
+
+  const handlePrintPickingSheet = () => {
+    if (actionableDispatches.length === 0) {
+      onNotify("当前暂无待发货派单", "info");
+      return;
+    }
+    printMergedPickingSheet(
+      `${currentSupplier?.name ?? "源头工厂"} · 合并拣货单`,
+      actionableDispatches.map((d) => ({
+        refId: d.id,
+        orderId: d.orderId,
+        receiver: d.receiver || "收件客户",
+        phone: d.phone ?? undefined,
+        address: d.address ?? undefined,
+        lines: d.lines.map((l) => ({
+          title: l.title,
+          skuCode: l.supplierSkuCode ?? undefined,
+          qty: d.shippableQty?.[l.lineId] ?? 0,
+        })),
+      })),
+    );
+  };
+
   return (
     <div className="supplier-portal-shell min-h-screen bg-canvas-console">
       <SupplierPortalHeader
@@ -295,10 +369,14 @@ export function SupplierPortalPage({
           partialCount={partialCount}
           shippedDispatchCount={shippedDispatchCount}
           view={view}
+          costExportBusy={costExportBusy}
           onExportCsv={() => {
             exportPortalStatementCsv(currentSupplier?.name ?? "供应商", dispatches, shipments);
-            onNotify("发货对账单 CSV 已导出", "success");
+            onNotify("派单明细 CSV 已导出", "success");
           }}
+          onDownloadCostCsv={() => void handleDownloadCostCsv()}
+          onOpenBatchImport={() => setBatchImportOpen(true)}
+          onPrintPickingSheet={handlePrintPickingSheet}
           onRefresh={handleRefresh}
           onPatchView={patchView}
         />
@@ -385,6 +463,66 @@ export function SupplierPortalPage({
           setModalError("");
         }}
         onSubmit={submitCorrectTracking}
+      />
+
+      <BatchWaybillImportModal
+        open={batchImportOpen}
+        mode="dispatch"
+        title="批量导入代发运单（CSV）"
+        resolveMatch={(targetId) => {
+          const found = actionableDispatches.find(
+            (d) => d.id === targetId || d.orderId === targetId,
+          );
+          if (!found) {
+            return { matched: false, hint: "未找到待发派单（或已发完）" };
+          }
+          const totalShippable = Object.values(found.shippableQty ?? {}).reduce(
+            (sum, q) => sum + q,
+            0,
+          );
+          if (totalShippable <= 0) {
+            return { matched: false, hint: "可发数量为 0" };
+          }
+          return {
+            matched: true,
+            hint: `匹配派单 ${found.id}（将发 ${totalShippable} 件）`,
+          };
+        }}
+        onExecuteRow={async (row) => {
+          const found = actionableDispatches.find(
+            (d) => d.id === row.targetId || d.orderId === row.targetId,
+          );
+          if (!found) {
+            throw new Error("未找到匹配待发派单");
+          }
+          const quantities: Record<string, number> = {};
+          for (const line of found.lines) {
+            const qty = found.shippableQty?.[line.lineId] ?? 0;
+            if (qty > 0) quantities[line.lineId] = qty;
+          }
+          if (Object.keys(quantities).length === 0) {
+            throw new Error("该派单当前可发数量为 0");
+          }
+          await httpClient.command(
+            "dispatch.ship",
+            {
+              dispatchId: found.id,
+              carrier: row.carrier,
+              carrierCode: resolveCarrierCode(row.carrier) || null,
+              trackingNo: row.trackingNo,
+              quantities,
+            },
+            { surface: "supplier" },
+          );
+        }}
+        onCompleted={({ succeeded, failed }) => {
+          handleRefresh();
+          onNotify(
+            `批量回传完成：成功 ${succeeded} 单${failed > 0 ? `，失败 ${failed} 单` : ""}`,
+            failed > 0 ? "warning" : "success",
+          );
+        }}
+        onClose={() => setBatchImportOpen(false)}
       />
     </div>
   );

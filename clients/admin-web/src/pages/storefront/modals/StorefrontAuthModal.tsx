@@ -184,13 +184,25 @@ export function StorefrontAuthModal({
         setError("密码不能全为空白字符");
         return;
       }
-      if (password.length < 12) {
-        setError("密码请至少设置 12 位字符");
+      if (password.length < 8) {
+        setError("密码请至少设置 8 位字符（含字母与数字组合）");
         return;
       }
       if (password.length > 200) {
         setError("密码不能为空且长度不能超过 200 位");
         return;
+      }
+      if (password.length < 12) {
+        const classes = [
+          /[a-z]/.test(password),
+          /[A-Z]/.test(password),
+          /[0-9]/.test(password),
+          /[^a-zA-Z0-9]/.test(password),
+        ].filter(Boolean).length;
+        if (classes < 2) {
+          setError("8~11 位密码请至少包含字母、数字、符号中的两种组合");
+          return;
+        }
       }
       if (isWeakPassword(password)) {
         setError(
@@ -357,7 +369,7 @@ export function StorefrontAuthModal({
           <label className="block space-y-1">
             <span className="text-dense font-medium text-ink-secondary">
               {effectiveMode === "register"
-                ? "设置登录密码（12位以上） *"
+                ? "设置登录密码（8位以上，字母+数字组合） *"
                 : "登录密码 *"}
             </span>
             <div className="relative">
@@ -378,7 +390,7 @@ export function StorefrontAuthModal({
                 className={`${SF_INPUT} pr-9`}
                 placeholder={
                   effectiveMode === "register"
-                    ? "请输入至少 12 位密码"
+                    ? "请输入至少 8 位密码（字母与数字组合）"
                     : "请输入登录密码"
                 }
               />

@@ -120,11 +120,19 @@ export function SupplierPortalContentCard({
                   <Tag variant="filled" className="m-0 text-dense">货号 {line.supplierSkuCode}</Tag>
                 )}
               </div>
-              <div className="text-dense text-ink-muted">
-                已发 {d.shipped?.[line.lineId] ?? 0} / 应发 {dispatchQuantity(d, line)} · 已付待核实{" "}
-                {d.pendingAttributionQty?.[line.lineId] ?? 0} （可能占未发{" "}
-                {d.pendingUnshippedQty?.[line.lineId] ?? 0}） · 安全可发{" "}
-                {d.shippableQty?.[line.lineId] ?? 0}
+              <div className="flex flex-wrap items-center gap-1.5 text-dense text-ink-muted">
+                <span>
+                  应发 {dispatchQuantity(d, line)} · 已发{" "}
+                  {d.shipped?.[line.lineId] ?? 0} · 待发{" "}
+                  <strong className="font-semibold text-ink-primary">
+                    {d.shippableQty?.[line.lineId] ?? 0}
+                  </strong>
+                </span>
+                {(d.pendingAttributionQty?.[line.lineId] ?? 0) > 0 && (
+                  <Tag color="warning" variant="filled" className="m-0 text-dense">
+                    另有 {d.pendingAttributionQty?.[line.lineId] ?? 0} 件退款核实中
+                  </Tag>
+                )}
               </div>
             </div>
           ))}
@@ -141,6 +149,7 @@ export function SupplierPortalContentCard({
       title: "操作",
       key: "actions",
       width: 210,
+      fixed: "right",
       render: (_, d) => {
         const isPartial = d.state === "PARTIALLY_SHIPPED" || d.state === "PARTIAL";
         const isCancelled = d.state === "CANCELLED";
@@ -212,6 +221,7 @@ export function SupplierPortalContentCard({
       title: "操作",
       key: "actions",
       width: 220,
+      fixed: "right",
       render: (_, sh) => {
         const totalReceived = sumValues(sh.received);
         const canCorrect = totalReceived === 0 && (sh.trackingCorrectionCount ?? 0) < 1;

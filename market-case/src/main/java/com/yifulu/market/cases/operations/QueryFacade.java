@@ -228,7 +228,12 @@ public class QueryFacade {
 
     public ReadPage listForResponse(Actor actor, String view, String scope, String merchantId, String supplierId,
             String cursor, String state, String orderId, String scene, boolean enrich) {
-        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, enrich,
+        return listForResponse(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, null, enrich);
+    }
+
+    public ReadPage listForResponse(Actor actor, String view, String scope, String merchantId, String supplierId,
+            String cursor, String state, String orderId, String scene, String phone, boolean enrich) {
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, scene, phone, enrich,
                 v -> v);
     }
 

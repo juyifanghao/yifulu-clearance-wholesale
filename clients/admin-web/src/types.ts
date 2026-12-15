@@ -398,6 +398,8 @@ export interface HealthStatus {
   enabledScenes?: MarketScene[];
   allowedSellerTypes?: SellerType[];
   pcStorefrontEnabled?: boolean;
+  siteNotice?: string | null;
+  bankDualCheckThresholdCents?: number | null;
 }
 
 export type WaybillIssueResult = WaybillResultResponseDTO;
@@ -458,6 +460,9 @@ export interface PlatformPaymentItem {
   providerTradeNo?: string | null;
   paidAt?: string | null;
   refundedCents: number;
+  claimMakerBy?: string | null;
+  claimMakerRef?: string | null;
+  claimMakerReceivedAt?: string | null;
 }
 
 export interface PlatformVoucherItem {
@@ -474,6 +479,9 @@ export interface PlatformVoucherItem {
   reviewedBy?: string | null;
   bankReference?: string | null;
   submittedAt: string;
+  preVerifiedBy?: string | null;
+  preVerifiedAmountCents?: number | null;
+  preVerifiedReceivedAt?: string | null;
 }
 
 export interface PlatformRefundItem {

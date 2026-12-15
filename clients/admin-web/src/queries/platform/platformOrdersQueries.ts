@@ -44,14 +44,17 @@ function buildMerchantNameMap(
 
 export async function fetchPlatformOrdersPage(options: {
   merchants?: readonly Merchant[];
+  phone?: string;
   cursor?: string | null;
   signal?: AbortSignal;
 }): Promise<PagedResponse<Order>> {
-  const { merchants = [], cursor, signal } = options;
+  const { merchants = [], phone, cursor, signal } = options;
+  const trimmedPhone = phone?.trim();
   const page = await httpClient.queryPage<FinanceOrderResponseDTO>({
     view: "orders",
     scope: "platform",
     surface: "platform",
+    extraParams: trimmedPhone ? { phone: trimmedPhone } : undefined,
     cursor: cursor ?? null,
     signal,
   });
@@ -157,17 +160,22 @@ export function usePlatformOrdersQuery(
   options: {
     enabled?: boolean;
     merchants?: readonly Merchant[];
+    phone?: string;
   } = {},
 ) {
-  const { enabled = true, merchants = [] } = options;
+  const { enabled = true, merchants = [], phone } = options;
+  const trimmedPhone = phone?.trim() || "";
   return useInfiniteQuery<PagedResponse<Order>>(
     {
-      queryKey: platformQueryKeys.orders(userId),
+      queryKey: trimmedPhone
+        ? [...platformQueryKeys.orders(userId), { phone: trimmedPhone }]
+        : platformQueryKeys.orders(userId),
       enabled,
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) =>
         fetchPlatformOrdersPage({
           merchants,
+          phone: trimmedPhone || undefined,
           cursor: typeof pageParam === "string" ? pageParam : null,
           signal,
         }),

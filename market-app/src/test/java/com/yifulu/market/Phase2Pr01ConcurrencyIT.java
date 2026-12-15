@@ -207,12 +207,25 @@ class Phase2Pr01ConcurrencyIT {
                         });
                         HttpOutcome reprOut = reprFuture.get(20, TimeUnit.SECONDS);
                         HttpOutcome suspOut = suspFuture.get(20, TimeUnit.SECONDS);
-                        boolean repriceWon = reprOut.status() == 200
+                        boolean repriceWonReview = reprOut.status() == 200
                                 && "INVALID_LISTING_STATE".equals(suspOut.code());
+                        boolean selfOpRepriceThenSuspend = reprOut.status() == 200
+                                && suspOut.status() == 200;
                         boolean suspendWon = suspOut.status() == 200
                                 && "VERSION_CONFLICT".equals(reprOut.code());
-                        assertTrue(repriceWon || suspendWon,
+                        assertTrue(repriceWonReview || selfOpRepriceThenSuspend || suspendWon,
                                 "Unexpected reprice vs suspend outcome: reprice=" + reprOut + ", suspend=" + suspOut);
+                        WholesaleOffer finalReprOffer = rt.support.uow
+                                .readOnly(tx -> tx.get(WholesaleOffer.class, reprOffer.id()));
+                        if (selfOpRepriceThenSuspend) {
+                            assertEquals("SUSPENDED", finalReprOffer.state());
+                            assertEquals(reviewedOffer.version() + 2, finalReprOffer.version());
+                            assertEquals(2, finalReprOffer.minOrderQty());
+                            assertEquals(950L, finalReprOffer.tiers().get(0).unitPriceCents());
+                        } else if (suspendWon) {
+                            assertEquals("SUSPENDED", finalReprOffer.state());
+                            assertEquals(reviewedOffer.version() + 1, finalReprOffer.version());
+                        }
                     }
 
                     // 2. Heterogeneous SPU/state multi-SKU order.place vs suspendMerchant across 6 rounds

@@ -50,6 +50,7 @@ export interface ClearanceCreateFormState {
   manufactureYear: string;
   ownershipAgreed: boolean;
   deliveryMethods: Set<DeliveryMethod>;
+  allowedPickupPointIds: string[];
   deliveryFeeYuan: string;
   selectedExpiryDays: number | null;
   expiresAt: string;
@@ -95,6 +96,7 @@ export function createInitialClearanceCreateState(
     manufactureYear: "2024",
     ownershipAgreed: true,
     deliveryMethods: new Set<DeliveryMethod>(["SHIP", "PICKUP"]),
+    allowedPickupPointIds: [],
     deliveryFeeYuan: "0",
     selectedExpiryDays: 30,
     expiresAt: formatDateTimeInput(new Date(Date.now() + 30 * 86400_000)),
@@ -169,6 +171,7 @@ export function isClearanceCreateDirty(
     current.manufactureYear !== initial.manufactureYear ||
     current.ownershipAgreed !== initial.ownershipAgreed ||
     !areDeliveryMethodsEqual(current.deliveryMethods, initial.deliveryMethods) ||
+    current.allowedPickupPointIds.join(",") !== initial.allowedPickupPointIds.join(",") ||
     current.deliveryFeeYuan !== initial.deliveryFeeYuan ||
     current.selectedExpiryDays !== initial.selectedExpiryDays ||
     current.expiresAt !== initial.expiresAt ||
@@ -181,6 +184,7 @@ export function validateClearanceCreateForm(args: {
   merchantId: string;
   seedSuffix: string;
   canCreate: boolean;
+  publishImmediately?: boolean;
 }):
   | { ok: true; payload: CommandPayloads["clearance.create"] }
   | { ok: false; error: string } {
@@ -407,6 +411,10 @@ export function validateClearanceCreateForm(args: {
         ownershipDeclaration: STANDARD_OWNERSHIP_DECLARATION,
       },
       deliveryMethods: activeMethods,
+      allowedPickupPointIds:
+        form.allowedPickupPointIds.length > 0
+          ? form.allowedPickupPointIds
+          : null,
       deliveryFeeCents: feeCents,
       expiresAt: expiryDate.toISOString(),
       fulfillmentMode: form.fulfillmentMode,
@@ -421,6 +429,7 @@ export function validateClearanceCreateForm(args: {
       supplierCostCents: resolvedCostCents,
       baseUnit: resolvedBaseUnit,
       unitsPerPackage: resolvedUnitsPerPackage,
+      publishImmediately: Boolean(args.publishImmediately),
     },
   };
 }

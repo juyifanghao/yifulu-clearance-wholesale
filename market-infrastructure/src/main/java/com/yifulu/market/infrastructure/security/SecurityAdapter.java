@@ -33,6 +33,11 @@ public final class SecurityAdapter implements SecurityPort {
     }
 
     @Override
+    public String hashBuyerPassword(String s) {
+        return Crypto.buyerPassword(s);
+    }
+
+    @Override
     public boolean matches(String s, String h) {
         return Crypto.matches(s, h);
     }

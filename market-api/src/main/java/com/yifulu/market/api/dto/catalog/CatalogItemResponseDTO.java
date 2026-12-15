@@ -1,6 +1,7 @@
 package com.yifulu.market.api.dto.catalog;
 
 import com.yifulu.market.api.dto.common.HttpData;
+import com.yifulu.market.api.dto.merchant.FreightPolicyResponseDTO;
 import com.yifulu.market.api.dto.merchant.ShopResponseDTO;
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +30,7 @@ public record CatalogItemResponseDTO(
         List<PublicAssetDTO> assets,
         List<String> deliveryMethods,
         long deliveryFeeCents,
+        FreightPolicyResponseDTO freightPolicy,
         String fulfillmentMode,
         long contentVersion,
         Instant expiresAt,
@@ -55,6 +57,64 @@ public record CatalogItemResponseDTO(
         List<String> images,
         List<ShopResponseDTO.PickupPointDTO> pickupPoints,
         List<SiblingSkuDTO> siblingSkus) implements HttpData {
+    public CatalogItemResponseDTO(
+            String id,
+            String scene,
+            String merchantId,
+            String merchantName,
+            String sellerType,
+            long listingVersion,
+            int available,
+            String availability,
+            String title,
+            String category,
+            String saleMode,
+            long priceCents,
+            Long moqUnitPriceCents,
+            long minPurchaseTotalCents,
+            Long lowestUnitPriceCents,
+            Boolean mixedMoqWaivable,
+            Boolean negotiable,
+            DisclosureResponseDTO disclosure,
+            List<PublicAssetDTO> assets,
+            List<String> deliveryMethods,
+            long deliveryFeeCents,
+            String fulfillmentMode,
+            long contentVersion,
+            Instant expiresAt,
+            String spuId,
+            String skuCode,
+            Map<String, String> specs,
+            String unit,
+            String baseUnit,
+            Integer unitsPerPackage,
+            String packagingSpecText,
+            String referenceBaseUnitPriceText,
+            Boolean supportsSingleUnit,
+            Boolean supportsSampleBuy,
+            Long sampleUnitPriceCents,
+            Integer maxSampleQty,
+            Boolean supportsMixedBatch,
+            Boolean supportsInspection,
+            Integer minOrderQty,
+            Integer purchaseStep,
+            List<TierResponseDTO> tiers,
+            String mixedGroupId,
+            MixedBatchPolicyResponseDTO mixedPolicy,
+            String description,
+            List<String> images,
+            List<ShopResponseDTO.PickupPointDTO> pickupPoints,
+            List<SiblingSkuDTO> siblingSkus) {
+        this(
+                id, scene, merchantId, merchantName, sellerType, listingVersion, available, availability,
+                title, category, saleMode, priceCents, moqUnitPriceCents, minPurchaseTotalCents, lowestUnitPriceCents,
+                mixedMoqWaivable, negotiable, disclosure, assets, deliveryMethods, deliveryFeeCents, null,
+                fulfillmentMode, contentVersion, expiresAt, spuId, skuCode, specs, unit, baseUnit, unitsPerPackage,
+                packagingSpecText, referenceBaseUnitPriceText, supportsSingleUnit, supportsSampleBuy,
+                sampleUnitPriceCents, maxSampleQty, supportsMixedBatch, supportsInspection, minOrderQty, purchaseStep,
+                tiers, mixedGroupId, mixedPolicy, description, images, pickupPoints, siblingSkus);
+    }
+
     public record PublicAssetDTO(String name, int quantity, String unit) implements HttpData {}
 
     public record SiblingSkuDTO(

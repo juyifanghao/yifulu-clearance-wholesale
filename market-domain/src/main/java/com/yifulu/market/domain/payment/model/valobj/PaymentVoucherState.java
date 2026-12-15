@@ -4,9 +4,9 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.types.ErrorCode;
 
-/** 对公银行转账水单凭证状态：待核验、已核验实收、已驳回、随单关闭。 */
+/** 对公银行转账水单凭证状态：待核验、待双人复核（大额初核）、已核验实收、已驳回、随单关闭。 */
 public enum PaymentVoucherState implements CodedEnum {
-    SUBMITTED, VERIFIED, REJECTED, CLOSED;
+    SUBMITTED, PRE_VERIFIED, VERIFIED, REJECTED, CLOSED;
 
     @Override
     public ErrorCode invalidError() {
@@ -30,6 +30,10 @@ public enum PaymentVoucherState implements CodedEnum {
         return this == SUBMITTED;
     }
 
+    public boolean isPreVerified() {
+        return this == PRE_VERIFIED;
+    }
+
     public boolean isVerified() {
         return this == VERIFIED;
     }
@@ -44,10 +48,10 @@ public enum PaymentVoucherState implements CodedEnum {
 
     /** 是否已离开待财务核验队列（注：CLOSED 水单在迟到入账核验通过场景下仍可审核通过）。 */
     public boolean isTerminal() {
-        return this != SUBMITTED;
+        return this != SUBMITTED && this != PRE_VERIFIED;
     }
 
     public boolean canReview(boolean approved) {
-        return this == SUBMITTED || (approved && this == CLOSED);
+        return this == SUBMITTED || this == PRE_VERIFIED || (approved && this == CLOSED);
     }
 }

@@ -91,7 +91,11 @@ public final class MarketRuntimeConfig {
                 pcStorefrontEnabled,
                 env.get("BANK_ACCOUNT_NAME"),
                 env.get("BANK_OPEN_BRANCH"),
-                env.get("BANK_ACCOUNT_NO"));
+                env.get("BANK_ACCOUNT_NO"),
+                Long.parseLong(env.getOrDefault(
+                        "BANK_DUAL_CHECK_THRESHOLD_CENTS",
+                        String.valueOf(Settings.DEFAULT_BANK_DUAL_CHECK_THRESHOLD_CENTS))),
+                env.getOrDefault("SITE_NOTICE", ""));
     }
 
     public static ObjectStorageAccessPort resolveObjectStorage(

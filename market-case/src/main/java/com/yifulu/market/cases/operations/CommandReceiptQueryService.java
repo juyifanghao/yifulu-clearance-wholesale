@@ -90,7 +90,7 @@ public class CommandReceiptQueryService {
     }
 
     private enum AuthMode {
-        SELF, PLATFORM_ADMIN, PLATFORM_ANY, MERCHANT_ANY, SUPPLIER_MEMBER, OWNER_OR_MERCHANT_ANY, MERCHANT_OR_PLATFORM, MERCHANT_OR_SUPPLIER, ROLE_SCOPE, LISTING_REVIEW, LISTING_SUSPEND, LISTING_RESUBMIT, EVIDENCE
+        SELF, PLATFORM_ADMIN, PLATFORM_ANY, MERCHANT_ANY, SUPPLIER_MEMBER, OWNER_OR_MERCHANT_ANY, OWNER_MERCHANT_OR_PLATFORM, MERCHANT_OR_PLATFORM, MERCHANT_OR_SUPPLIER, ROLE_SCOPE, LISTING_REVIEW, LISTING_SUSPEND, LISTING_RESUBMIT, EVIDENCE
     }
 
     private record Entry(
@@ -180,7 +180,7 @@ public class CommandReceiptQueryService {
 
     private void preCheckAuthority(ReadRepository tx, Actor actor, Entry entry) {
         switch (entry.authMode()) {
-            case SELF, OWNER_OR_MERCHANT_ANY, EVIDENCE -> {
+            case SELF, OWNER_OR_MERCHANT_ANY, OWNER_MERCHANT_OR_PLATFORM, EVIDENCE -> {
                 // Active authenticated account may query own receipts; committed record re-checks exact scope.
             }
             case PLATFORM_ADMIN -> authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
@@ -257,6 +257,7 @@ public class CommandReceiptQueryService {
             case MERCHANT_ANY -> verifyMerchantAnyAuthority(tx, actor, entry, aggregate);
             case SUPPLIER_MEMBER -> verifySupplierMemberAuthority(tx, actor, aggregate);
             case OWNER_OR_MERCHANT_ANY -> verifyOwnerOrMerchantAuthority(tx, actor, entry, aggregate);
+            case OWNER_MERCHANT_OR_PLATFORM -> verifyOwnerMerchantOrPlatformAuthority(tx, actor, entry, aggregate);
             case MERCHANT_OR_PLATFORM -> verifyMerchantOrPlatformAuthority(tx, actor, entry, aggregate);
             case MERCHANT_OR_SUPPLIER -> verifyMerchantOrSupplierAuthority(tx, actor, entry, aggregate);
             case ROLE_SCOPE -> verifyRoleScopeAuthority(tx, actor, aggregate);
@@ -315,6 +316,14 @@ public class CommandReceiptQueryService {
                 !merchantId.isBlank()
                         && authorization.hasMerchantAny(tx, actor, merchantId, entry.merchantPermissions()),
                 CommonErrorCode.FORBIDDEN);
+    }
+
+    private void verifyOwnerMerchantOrPlatformAuthority(ReadRepository tx, Actor actor, Entry entry,
+            Aggregate committed) {
+        if (committed.ownerId().equals(actor.userId())) {
+            return;
+        }
+        verifyMerchantOrPlatformAuthority(tx, actor, entry, committed);
     }
 
     private void verifyMerchantOrPlatformAuthority(ReadRepository tx, Actor actor, Entry entry, Aggregate committed) {
@@ -552,6 +561,24 @@ public class CommandReceiptQueryService {
                 PermissionCatalog.MERCHANT_ORDER_SHIP,
                 PermissionCatalog.MERCHANT_QUOTE_REPLY);
         registerSelf(map, CommandId.ORDER_CONFIRM_FREIGHT, TradeOrder.class);
+        register(
+                map,
+                CommandId.ORDER_UPDATE_SHIPPING_ADDRESS,
+                new Entry(
+                        CommandId.ORDER_UPDATE_SHIPPING_ADDRESS.receiptAction(),
+                        TradeOrder.class,
+                        AuthMode.OWNER_MERCHANT_OR_PLATFORM,
+                        Set.of(
+                                PermissionCatalog.PLATFORM_ORDER_READ,
+                                PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+                                PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                        Set.of(PermissionCatalog.MERCHANT_ORDER_SHIP, PermissionCatalog.MERCHANT_ORDER_READ)));
+        registerMerchantOrPlatform(
+                map,
+                CommandId.ORDER_EXTEND_PAYMENT_DEADLINE,
+                TradeOrder.class,
+                Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                Set.of(PermissionCatalog.MERCHANT_ORDER_SHIP, PermissionCatalog.MERCHANT_QUOTE_REPLY));
     }
 
     private static void registerPaymentEntries(Map<String, Entry> map) {
@@ -675,6 +702,7 @@ public class CommandReceiptQueryService {
                 PermissionCatalog.MERCHANT_CLEARANCE_CREATE);
         registerMode(map, CommandId.LISTING_REVIEW, Listing.class, AuthMode.LISTING_REVIEW, Set.of());
         registerMode(map, CommandId.LISTING_SUSPEND, Listing.class, AuthMode.LISTING_SUSPEND, Set.of());
+        registerMode(map, CommandId.LISTING_ARCHIVE, Listing.class, AuthMode.LISTING_SUSPEND, Set.of());
         registerMode(map, CommandId.LISTING_RESUBMIT, Listing.class, AuthMode.LISTING_RESUBMIT, Set.of());
         registerMerchant(
                 map, CommandId.INVENTORY_ADJUST, InventoryItem.class, PermissionCatalog.MERCHANT_INVENTORY_ADJUST);

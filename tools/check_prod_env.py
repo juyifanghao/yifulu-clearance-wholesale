@@ -11,6 +11,7 @@ import re
 import stat
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -86,6 +87,55 @@ def check_file_outside_repo_and_mode(path: Path, errors: list[str], warnings: li
         mode = stat.S_IMODE(resolved.stat().st_mode)
         if mode & 0o077:
             errors.append(f"{path.name}: insecure file permissions {oct(mode)} (must be chmod 600)")
+
+
+def check_mini_program_config(warnings: list[str], repo_root: Path = REPO_ROOT) -> None:
+    mp_config_path = repo_root / "clients" / "mini-program" / "config.js"
+    if not mp_config_path.is_file():
+        return
+    try:
+        raw = mp_config_path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        warnings.append(f"clients/mini-program/config.js could not be read: {exc}")
+        return
+
+    # Strip JS comments while keeping quoted string literals (such as "https://...") intact.
+    stripped = re.sub(
+        r"""("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')|/\*[\s\S]*?\*/|//[^\r\n]*""",
+        lambda m: m.group(1) if m.group(1) is not None else "",
+        raw,
+    )
+    match = re.search(
+        r"""(?:^|[{,\s])(?:apiBase|["']apiBase["'])\s*:\s*(["'])(.*?)\1""",
+        stripped,
+    )
+    if not match:
+        return
+
+    api_base = match.group(2).strip()
+    if not api_base:
+        warnings.append("clients/mini-program/config.js apiBase is empty; configure a production HTTPS domain")
+        return
+
+    parsed = urlsplit(api_base if "://" in api_base else f"https://{api_base}")
+    host = (parsed.hostname or "").lower()
+    lowered = api_base.lower()
+
+    matched_reason: str | None = None
+    if "replace_with_your_api_domain" in lowered:
+        matched_reason = "REPLACE_WITH_YOUR_API_DOMAIN"
+    elif host == "example.com" or host.endswith(".example.com"):
+        matched_reason = "example.com"
+    elif host == "localhost" or host.endswith(".localhost"):
+        matched_reason = "localhost"
+    elif host == "127.0.0.1":
+        matched_reason = "127.0.0.1"
+
+    if matched_reason is not None:
+        warnings.append(
+            f"clients/mini-program/config.js apiBase uses placeholder/local domain ({matched_reason}); "
+            "set a valid production HTTPS domain before releasing the mini-program"
+        )
 
 
 def validate(
@@ -261,6 +311,8 @@ def validate(
                 warnings.append("backup env missing DATA_DIR (set to match compose.prod.yaml RUNTIME_DATA_DIR)")
             if benv.get("PII_ALLOW_PLAINTEXT_READ", "false").lower() != "false":
                 warnings.append("backup env PII_ALLOW_PLAINTEXT_READ is not 'false'")
+
+    check_mini_program_config(warnings)
 
     return errors, warnings
 

@@ -17,7 +17,7 @@ interface ProductSkuMatrixPanelProps {
   activeId: string;
   detail: Pick<
     CatalogDetail,
-    "fulfillmentMode" | "deliveryFeeCents" | "mixedPolicy"
+    "fulfillmentMode" | "deliveryFeeCents" | "freightPolicy" | "mixedPolicy"
   >;
   siblings: SiblingSkuItem[];
   skuDrafts: Record<string, string>;
@@ -128,11 +128,15 @@ export function ProductSkuMatrixPanel({
                         }
                       </span>
                       <small className="text-2xs text-ink-muted">
-                        {(sku.deliveryFeeCents ??
-                          detail.deliveryFeeCents ??
-                          0) > 0
-                          ? `运费 ¥${formatYuan(sku.deliveryFeeCents ?? detail.deliveryFeeCents)}`
-                          : "包邮"}
+                        {detail.freightPolicy?.mode === "FREIGHT_COLLECT"
+                          ? "专线到付"
+                          : detail.freightPolicy?.mode === "NEGOTIATED_FREIGHT"
+                            ? "协商运费"
+                            : (sku.deliveryFeeCents ??
+                                  detail.deliveryFeeCents ??
+                                  0) > 0
+                              ? `运费 ¥${formatYuan(sku.deliveryFeeCents ?? detail.deliveryFeeCents)}`
+                              : "包邮"}
                       </small>
                     </div>
                   </td>
@@ -153,12 +157,6 @@ export function ProductSkuMatrixPanel({
                               .filter(Boolean)
                               .join(" · ")}
                           </small>
-                        )}
-                      {sku.supportsSampleBuy &&
-                        (sku.sampleUnitPriceCents ?? 0) > 0 && (
-                          <span className="inline-block rounded bg-[#ecfdf5] px-1.5 py-0.5 text-2xs font-medium text-[#047857]">
-                            支持拿样 ¥{formatYuan(sku.sampleUnitPriceCents)}
-                          </span>
                         )}
                       {skuTiers.length >= 2 && (
                         <div className="flex flex-wrap gap-1">

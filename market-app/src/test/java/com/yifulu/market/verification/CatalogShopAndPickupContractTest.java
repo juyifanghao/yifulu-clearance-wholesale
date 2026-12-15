@@ -16,6 +16,7 @@ import com.yifulu.market.cases.catalog.CatalogItemView;
 import com.yifulu.market.cases.catalog.CatalogQueryService;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.shared.Settings;
+import com.yifulu.market.domain.catalog.service.CatalogKeywordSearch;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
@@ -23,11 +24,18 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQuerySqlProvider;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.apache.ibatis.builder.SqlSourceBuilder;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.ParameterMapping;
+import org.apache.ibatis.mapping.SqlSource;
+import org.apache.ibatis.reflection.MetaObject;
+import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -180,6 +188,56 @@ class CatalogShopAndPickupContractTest {
         String woPriceSql = CatalogQuerySqlProvider.searchWholesaleCatalogByPrice(withKw);
         assertTrue(woPriceSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id"));
         assertTrue(woPriceSql.contains("sf.shop_name LIKE #{keywordLike} ESCAPE '!'"));
+    }
+
+    @Test
+    void catalogQuerySqlProviderBindsMultiTermKeywordPatternsThroughMyBatisMetaObject() {
+        var config = new Configuration();
+        var builder = new SqlSourceBuilder(config);
+        for (String query : List.of("注塑杯", "塑料杯", "封箱胶带 纸杯")) {
+            var plan = CatalogKeywordSearch.parse(query);
+            List<List<List<String>>> keywordTerms = plan.toLikeTerms();
+            var flatPatterns = new ArrayList<String>();
+            for (List<List<String>> groups : keywordTerms) {
+                for (List<String> patterns : groups) {
+                    flatPatterns.addAll(patterns);
+                }
+            }
+            for (boolean matchAny : new boolean[]{false, true}) {
+                var params = new HashMap<String, Object>();
+                params.put("activeAt", java.time.LocalDateTime.now());
+                params.put("afterId", "");
+                params.put("limit", 20);
+                params.put("inStockOnly", false);
+                params.put("ascending", true);
+                params.put("hasCursor", false);
+                params.put("keywordTerms", keywordTerms);
+                params.put("keywordPatterns", List.copyOf(flatPatterns));
+                params.put("matchAnyTerm", matchAny);
+
+                for (String sql : List.of(
+                        CatalogQuerySqlProvider.searchClearanceCatalogIds(params),
+                        CatalogQuerySqlProvider.searchWholesaleCatalogIds(params),
+                        CatalogQuerySqlProvider.searchClearanceCatalogByPrice(params),
+                        CatalogQuerySqlProvider.searchWholesaleCatalogByPrice(params))) {
+                    assertFalse(sql.contains("]["), "Must not emit multi-dimensional MyBatis bracket syntax: " + sql);
+                    SqlSource source = builder.parse(sql, Map.class, params);
+                    BoundSql bound = source.getBoundSql(params);
+                    MetaObject meta = config.newMetaObject(params);
+                    int keywordBindings = 0;
+                    for (ParameterMapping pm : bound.getParameterMappings()) {
+                        Object value = meta.getValue(pm.getProperty());
+                        if (pm.getProperty().startsWith("keywordPatterns[")) {
+                            assertTrue(
+                                    value instanceof String s && s.startsWith("%") && s.endsWith("%"),
+                                    "Unexpected bound keyword pattern for " + pm.getProperty() + ": " + value);
+                            keywordBindings++;
+                        }
+                    }
+                    assertTrue(keywordBindings >= flatPatterns.size());
+                }
+            }
+        }
     }
 
     @Test

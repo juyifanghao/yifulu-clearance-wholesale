@@ -73,7 +73,8 @@ final class CatalogResponseMapper {
                 value.publishedAt(),
                 value.stockId(),
                 value.packagingRule().baseUnit(),
-                value.packagingRule().unitsPerPackage());
+                value.packagingRule().unitsPerPackage(),
+                value.allowedPickupPointIds());
     }
 
     static AssetLineResponseDTO from(AssetLine value) {

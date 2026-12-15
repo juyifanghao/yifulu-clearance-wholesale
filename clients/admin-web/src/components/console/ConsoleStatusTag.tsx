@@ -52,6 +52,7 @@ const FINANCE_PAYMENT_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {
   SUCCEEDED: { label: financePaymentStateDisplay("SUCCEEDED"), color: "success" },
   PAID: { label: PAYMENT_STATE_LABEL.PAID, color: "success" },
   PENDING: { label: financePaymentStateDisplay("PENDING"), color: "warning" },
+  PRE_VERIFIED: { label: "待二次复核", color: "processing" },
   UNPAID: { label: PAYMENT_STATE_LABEL.UNPAID, color: "warning" },
   CLOSING: { label: "待核实关单", color: "warning" },
   LATE_REFUND_PENDING: { label: "冲正待打款", color: "warning" },

@@ -130,6 +130,7 @@ export interface ApiErrorResponseDTO {
 }
 
 export interface AppointmentCreateRequestDTO {
+  contactPhone?: string | null;
   lotId: string;
   message: string;
   requestedAt: string;
@@ -146,6 +147,7 @@ export interface AppointmentReplyRequestDTO {
 }
 
 export interface AppointmentResponseDTO {
+  contactPhone: string;
   id: string;
   lotId: string;
   merchantId: string;
@@ -369,6 +371,7 @@ export interface CatalogItemResponseDTO {
   description: string;
   disclosure: DisclosureResponseDTO;
   expiresAt: string;
+  freightPolicy: FreightPolicyResponseDTO;
   fulfillmentMode: string;
   id: string;
   images: Array<string>;
@@ -493,6 +496,7 @@ export interface CheckoutPreviewResponseDTO {
 }
 
 export interface ClearanceCreateRequestDTO {
+  allowedPickupPointIds?: Array<string> | null;
   assets: Array<AssetLineRequestDTO>;
   baseUnit?: string | null;
   category: string;
@@ -504,6 +508,7 @@ export interface ClearanceCreateRequestDTO {
   merchantId: string;
   negotiable: boolean;
   priceCents: number;
+  publishImmediately?: boolean | null;
   saleMode: string;
   supplierCostCents?: number | null;
   supplierId?: string | null;
@@ -526,6 +531,7 @@ export interface ClearanceImportRowDTO {
 }
 
 export interface ClearanceLotResponseDTO {
+  allowedPickupPointIds: Array<string>;
   assets: Array<AssetLineResponseDTO>;
   baseUnit: string;
   category: string;
@@ -552,6 +558,7 @@ export interface ClearanceLotResponseDTO {
 }
 
 export interface ClearanceReviseRequestDTO {
+  allowedPickupPointIds?: Array<string> | null;
   baseUnit?: string | null;
   deliveryFeeCents: number;
   deliveryMethods: Array<"SHIP" | "PICKUP">;
@@ -784,6 +791,7 @@ export interface EnrichedAPPOINTMENTSBuyer {
   _expired?: boolean;
   _invalidReason?: string | null;
   _lotTitle?: string;
+  contactPhone?: string;
   id?: string;
   lotId?: string;
   merchantId?: string;
@@ -801,6 +809,7 @@ export interface EnrichedAPPOINTMENTSStaff {
   _expired?: boolean;
   _invalidReason?: string | null;
   _lotTitle?: string;
+  contactPhone?: string;
   id?: string;
   lotId?: string;
   merchantId?: string;
@@ -945,6 +954,9 @@ export interface EnrichedPAYMENTSStaff {
   _sellerType?: string | null;
   amountCents?: number;
   channel?: string;
+  claimMakerBy?: string | null;
+  claimMakerReceivedAt?: string | null;
+  claimMakerRef?: string | null;
   id?: string;
   merchantId?: string;
   orderId?: string;
@@ -1072,6 +1084,9 @@ export interface EnrichedVOUCHERSStaff {
   ownerId?: string;
   payerNote?: string | null;
   paymentId?: string;
+  preVerifiedAmountCents?: number | null;
+  preVerifiedBy?: string | null;
+  preVerifiedReceivedAt?: string | null;
   reviewedBy?: string | null;
   state?: string;
   submittedAt?: string;
@@ -1233,6 +1248,7 @@ export type FulfillmentMode = "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP";
 
 export interface HealthResponseDTO {
   allowedSellerTypes: Array<string>;
+  bankDualCheckThresholdCents?: number | null;
   bankPayee?: HealthResponseDTOBankPayeeDTO;
   bankTransfer: boolean;
   diskStatus: string;
@@ -1242,6 +1258,7 @@ export interface HealthResponseDTO {
   logisticsTrackingProvider: string;
   pcStorefrontEnabled: boolean;
   schedulerStatus: string;
+  siteNotice?: string | null;
   status: string;
   storageStatus: string;
   testPayments: boolean;
@@ -1477,6 +1494,11 @@ export interface LinePricingResponseDTO {
   waiveSkuMinimum: boolean;
 }
 
+export interface ListingArchiveRequestDTO {
+  listingId: string;
+  reason?: string | null;
+}
+
 export interface ListingResponseDTO {
   contentVersion: number;
   id: string;
@@ -1613,6 +1635,12 @@ export interface OrderConfirmFreightRequestDTO {
   orderId: string;
 }
 
+export interface OrderExtendDeadlineRequestDTO {
+  extendHours: number;
+  orderId: string;
+  reason?: string | null;
+}
+
 export interface OrderIdRequestDTO {
   orderId: string;
 }
@@ -1663,6 +1691,14 @@ export interface OrderQuoteFreightRequestDTO {
   orderId: string;
 }
 
+export interface OrderUpdateAddressRequestDTO {
+  address: string;
+  orderId: string;
+  phone: string;
+  reason?: string | null;
+  receiver: string;
+}
+
 export interface PageResponseDTOCatalogItemResponseDTO {
   items?: Array<CatalogItemResponseDTO>;
   nextCursor?: string;
@@ -1681,6 +1717,9 @@ export interface PaymentCreateRequestDTO {
 export interface PaymentOrderResponseDTO {
   amountCents: number;
   channel: string;
+  claimMakerBy: string | null;
+  claimMakerReceivedAt: string | null;
+  claimMakerRef: string | null;
   id: string;
   merchantId: string;
   orderId: string;
@@ -1708,6 +1747,9 @@ export interface PaymentVoucherResponseDTO {
   ownerId: string;
   payerNote: string | null;
   paymentId: string;
+  preVerifiedAmountCents: number | null;
+  preVerifiedBy: string | null;
+  preVerifiedReceivedAt: string | null;
   reviewedBy: string | null;
   state: string;
   submittedAt: string;
@@ -1729,6 +1771,7 @@ export interface PickupPointCreateRequestDTO {
   contactPhone: string;
   merchantId: string;
   name: string;
+  supportsHeavyClearance?: boolean | null;
 }
 
 export interface PickupPointResponseDTO {
@@ -1739,6 +1782,7 @@ export interface PickupPointResponseDTO {
   id: string;
   merchantId: string;
   name: string;
+  supportsHeavyClearance: boolean;
   updatedAt: string;
   version: number;
 }
@@ -1750,6 +1794,7 @@ export interface PickupPointUpdateRequestDTO {
   enabled?: boolean | null;
   name: string;
   pickupPointId: string;
+  supportsHeavyClearance?: boolean | null;
 }
 
 export interface PickupPreviewResponseDTO {
@@ -1787,6 +1832,7 @@ export interface PiiEncryptionStatusResponseDTO {
 }
 
 export interface PlaceOrderRequestDTO {
+  confirmDuplicate?: boolean | null;
   delivery: DeliveryRequestDTO;
   disclosureAcknowledged?: boolean | null;
   expectedPreviewId?: string | null;
@@ -2074,6 +2120,7 @@ export interface ShopResponseDTOPickupPointDTO {
   id: string;
   merchantId: string;
   name: string;
+  supportsHeavyClearance: boolean;
 }
 
 export interface SimulatedPaymentRequestDTO {
@@ -2343,6 +2390,7 @@ export interface WholesaleCreateRequestDTO {
   merchantId: string;
   minOrderQty: number;
   mixedGroupId: string;
+  publishImmediately?: boolean | null;
   purchaseStep: number;
   sampleUnitPriceCents?: number | null;
   skuCode: string;
@@ -2456,6 +2504,7 @@ export const COMMAND_NAMES = [
   "invoice.profileSave",
   "invoice.reject",
   "invoice.request",
+  "listing.archive",
   "listing.batchImport",
   "listing.resubmit",
   "listing.review",
@@ -2474,8 +2523,10 @@ export const COMMAND_NAMES = [
   "merchant.taxPolicy",
   "order.cancel",
   "order.confirmFreight",
+  "order.extendPaymentDeadline",
   "order.place",
   "order.quoteFreight",
+  "order.updateShippingAddress",
   "payment.claimBank",
   "payment.closeUnpaid",
   "payment.create",
@@ -2542,6 +2593,7 @@ export interface CommandPayloads {
   "invoice.profileSave": InvoiceProfileSaveRequestDTO;
   "invoice.reject": InvoiceRejectRequestDTO;
   "invoice.request": InvoiceRequestCreateRequestDTO;
+  "listing.archive": ListingArchiveRequestDTO;
   "listing.batchImport": BulkListingImportRequestDTO;
   "listing.resubmit": ListingResubmitRequestDTO;
   "listing.review": ListingReviewRequestDTO;
@@ -2560,8 +2612,10 @@ export interface CommandPayloads {
   "merchant.taxPolicy": MerchantTaxPolicySaveRequestDTO;
   "order.cancel": OrderIdRequestDTO;
   "order.confirmFreight": OrderConfirmFreightRequestDTO;
+  "order.extendPaymentDeadline": OrderExtendDeadlineRequestDTO;
   "order.place": PlaceOrderRequestDTO;
   "order.quoteFreight": OrderQuoteFreightRequestDTO;
+  "order.updateShippingAddress": OrderUpdateAddressRequestDTO;
   "payment.claimBank": BankClaimRequestDTO;
   "payment.closeUnpaid": CloseUnpaidRequestDTO;
   "payment.create": PaymentCreateRequestDTO;
@@ -2626,6 +2680,7 @@ export interface CommandResultMap {
   "invoice.profileSave": InvoiceProfileResponseDTO;
   "invoice.reject": InvoiceRequestResponseDTO;
   "invoice.request": InvoiceRequestResponseDTO;
+  "listing.archive": ListingResponseDTO;
   "listing.batchImport": BulkListingImportResponseDTO;
   "listing.resubmit": ListingResponseDTO;
   "listing.review": ListingResponseDTO;
@@ -2644,8 +2699,10 @@ export interface CommandResultMap {
   "merchant.taxPolicy": MerchantResponseDTO;
   "order.cancel": TradeOrderResponseDTO;
   "order.confirmFreight": TradeOrderResponseDTO;
+  "order.extendPaymentDeadline": TradeOrderResponseDTO;
   "order.place": TradeOrderResponseDTO;
   "order.quoteFreight": TradeOrderResponseDTO;
+  "order.updateShippingAddress": TradeOrderResponseDTO;
   "payment.claimBank": PaymentOrderResponseDTO;
   "payment.closeUnpaid": FinanceOrderResponseDTO | TradeOrderResponseDTO;
   "payment.create": PaymentOrderResponseDTO;
@@ -2724,6 +2781,7 @@ export interface ApiPathResponses {
   "/api/commands/invoice.profileSave": InvoiceProfileResponseDTO;
   "/api/commands/invoice.reject": InvoiceRequestResponseDTO;
   "/api/commands/invoice.request": InvoiceRequestResponseDTO;
+  "/api/commands/listing.archive": ListingResponseDTO;
   "/api/commands/listing.batchImport": BulkListingImportResponseDTO;
   "/api/commands/listing.resubmit": ListingResponseDTO;
   "/api/commands/listing.review": ListingResponseDTO;
@@ -2742,8 +2800,10 @@ export interface ApiPathResponses {
   "/api/commands/merchant.taxPolicy": MerchantResponseDTO;
   "/api/commands/order.cancel": TradeOrderResponseDTO;
   "/api/commands/order.confirmFreight": TradeOrderResponseDTO;
+  "/api/commands/order.extendPaymentDeadline": TradeOrderResponseDTO;
   "/api/commands/order.place": TradeOrderResponseDTO;
   "/api/commands/order.quoteFreight": TradeOrderResponseDTO;
+  "/api/commands/order.updateShippingAddress": TradeOrderResponseDTO;
   "/api/commands/payment.claimBank": PaymentOrderResponseDTO;
   "/api/commands/payment.closeUnpaid": FinanceOrderResponseDTO | TradeOrderResponseDTO;
   "/api/commands/payment.create": PaymentOrderResponseDTO;

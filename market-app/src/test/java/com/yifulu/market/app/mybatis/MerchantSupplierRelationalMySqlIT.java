@@ -114,8 +114,8 @@ class MerchantSupplierRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(6, migrateResult.migrationsExecuted);
-                assertEquals("6", migrateResult.targetSchemaVersion);
+                assertEquals(7, migrateResult.migrationsExecuted);
+                assertEquals("7", migrateResult.targetSchemaVersion);
 
                 // 2) 初始化字段级加密器、独立盲索引器与受控 MyBatis SqlSessionFactory
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
@@ -690,6 +690,7 @@ class MerchantSupplierRelationalMySqlIT {
         sampleParams.put(pickupPrefix + "updatePickupPointOptimistic", Map.of(
                 "id", "pp_m1_001", "merchantId", "mer_001", "name", "n", "address", "慈溪自提点",
                 "contactPhone", "13800001111", "businessHours", "", "enabled", true,
+                "supportsHeavyClearance", true,
                 "updatedAt", nowUtc, "expectedVersion", 1L));
 
         // SupplierMapper (10 non-INSERT statements)

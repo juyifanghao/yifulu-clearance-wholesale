@@ -1,7 +1,9 @@
 package com.yifulu.market.cases.commerce;
 
 import com.yifulu.market.api.dto.trade.OrderConfirmFreightRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderExtendDeadlineRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderQuoteFreightRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderUpdateAddressRequestDTO;
 import com.yifulu.market.cases.catalog.ListingLifecycleCases;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseRuntime;
@@ -18,6 +20,8 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.adapter.repository.CheckoutStockRepository;
@@ -48,6 +52,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.trade.model.valobj.PurchasePurpose;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.model.valobj.StorefrontFreightConfig;
@@ -62,6 +67,7 @@ import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.RecordComponent;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -201,8 +207,12 @@ public class CheckoutCases {
                     buildWholesaleLines(tx, scope, command.delivery(), sortedSelections, draft);
                 }
                 verifyAvailableStockByStockId(tx, draft.lines());
+                ClearanceLot clearanceLot = scope.scene() == MarketScene.CLEARANCE
+                        ? (ClearanceLot) scope.products().get(0)
+                        : null;
                 Delivery resolvedDelivery = resolveDelivery(
-                        tx, command.delivery(), command.pickupPointId(), scope.merchant().id(), draft.versions());
+                        tx, command.delivery(), command.pickupPointId(), scope.merchant().id(),
+                        clearanceLot, draft.versions());
                 long goodsTotalCents = draft.lines().stream()
                         .mapToLong(OrderLine::goodsCents)
                         .reduce(0L, Checks::addAmount);
@@ -325,8 +335,12 @@ public class CheckoutCases {
                     } else {
                         buildWholesaleLines(tx, scope, command.delivery(), sortedSelections, draft);
                     }
+                    ClearanceLot clearanceLot = scope.scene() == MarketScene.CLEARANCE
+                            ? (ClearanceLot) scope.products().get(0)
+                            : null;
                     Delivery resolvedDelivery = resolveDelivery(
-                            tx, command.delivery(), command.pickupPointId(), scope.merchant().id(), draft.versions());
+                            tx, command.delivery(), command.pickupPointId(), scope.merchant().id(),
+                            clearanceLot, draft.versions());
                     long goodsTotalCents = draft.lines().stream()
                             .mapToLong(OrderLine::goodsCents)
                             .reduce(0L, Checks::addAmount);
@@ -351,7 +365,7 @@ public class CheckoutCases {
                     Instant ackAt = ackDigest.isEmpty() ? null : runtime.now();
 
                     require(actualTotalCents == command.expectedTotalCents(), TradeErrorCode.PRICE_CHANGED);
-                    String actualPreviewId = deterministicPreviewId(
+                    String actualPreviewBase = deterministicPreviewId(
                             buyer.userId(),
                             scope.merchant().id(),
                             scope.scene().name(),
@@ -362,9 +376,25 @@ public class CheckoutCases {
                             freightSummary,
                             disclosureAck,
                             draft.versions());
+                    String consumedPreviewId = null;
                     if (command.expectedPreviewId() != null && !command.expectedPreviewId().isBlank()) {
-                        require(actualPreviewId.equals(command.expectedPreviewId().strip()),
+                        String submittedPreviewId = command.expectedPreviewId().strip();
+                        String submittedBase = extractPreviewBase(submittedPreviewId);
+                        require(actualPreviewBase.equals(submittedBase),
                                 TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
+                        var existingOrder = tx.findOrderIdByOwnerAndPreviewId(buyer.userId(), submittedPreviewId);
+                        if (existingOrder.isPresent()) {
+                            var prevOrder = tx.find(TradeOrder.class, existingOrder.get());
+                            boolean stillPending = prevOrder.isPresent() && switch (prevOrder.get().stateEnum()) {
+                                case PENDING_PAYMENT, AWAITING_FREIGHT_QUOTE, AWAITING_FREIGHT_CONFIRM -> true;
+                                default -> false;
+                            };
+                            if (stillPending && !Boolean.TRUE.equals(command.confirmDuplicate())) {
+                                throw new BusinessException(TradeErrorCode.DUPLICATE_PENDING_ORDER);
+                            }
+                        } else {
+                            consumedPreviewId = submittedPreviewId;
+                        }
                     }
 
                     // 5. 按 stockId 升序汇总数量并原子预占库存（支持共享 stockId 多商品同单）
@@ -423,7 +453,8 @@ public class CheckoutCases {
                             purchasePurpose.name(),
                             ackDigest,
                             ackAt,
-                            scope.merchant().taxPolicy());
+                            scope.merchant().taxPolicy(),
+                            consumedPreviewId);
                     tx.save(new StockReservation(
                             orderId,
                             0,
@@ -551,6 +582,167 @@ public class CheckoutCases {
                 (tx, committed) -> authorization.owner(buyer, committed));
     }
 
+    private static final Set<String> ORDER_ADDRESS_MERCHANT_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_SHIP,
+            PermissionCatalog.MERCHANT_ORDER_READ);
+    private static final Set<String> ORDER_ADDRESS_PLATFORM_PERMISSIONS = Set.of(
+            PermissionCatalog.PLATFORM_ORDER_READ,
+            PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+            PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+    private static final Set<String> ORDER_EXTEND_PLATFORM_PERMISSIONS = Set.of(
+            PermissionCatalog.PLATFORM_ORDER_READ,
+            PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+
+    /** 未发货订单改收货地址（买家未付款前自助修改，或商家/平台运营在未发货前应急改址并同步未发代发派单）。 */
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "UpdateOrderShippingAddress")
+    public TradeOrder updateShippingAddress(
+            Actor actor, String idempotencyKey, OrderUpdateAddressRequestDTO command) {
+        return commandKernel.write(
+                actor,
+                CommandId.ORDER_UPDATE_SHIPPING_ADDRESS,
+                idempotencyKey,
+                command,
+                TradeOrder.class,
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    TradeOrder order = tx.get(TradeOrder.class, Checks.text(command.orderId(), "ORDER_ID", 80));
+                    authorizeOrderAddressUpdate(tx, actor, order);
+                },
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    String orderId = Checks.text(command.orderId(), "ORDER_ID", 80);
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
+                    authorizeOrderAddressUpdate(tx, actor, order);
+                    String reason = command.reason() == null ? "" : command.reason().strip();
+                    if (!reason.isEmpty()) {
+                        Checks.text(reason, "REASON", 300);
+                    }
+                    TradeOrder updated = order.updateShippingAddress(
+                            command.receiver(), command.phone(), command.address());
+                    tx.save(updated, order.version());
+                    if (updated.paymentStateEnum() == OrderPaymentState.PAID) {
+                        syncPendingDispatchShippingAddress(tx, updated);
+                    }
+                    eventJournal.recordReview(
+                            tx,
+                            actor,
+                            updated.merchantId(),
+                            Aggregate.typeCode(TradeOrder.class),
+                            updated.id(),
+                            order.version(),
+                            "ORDER_ADDRESS_UPDATED",
+                            reason.isEmpty() ? updated.delivery().address() : reason,
+                            order);
+                    eventJournal.emit(tx, actor, OutboxEventType.ORDER_SHIPPING_ADDRESS_UPDATED, updated);
+                    return updated;
+                },
+                (tx, committed) -> authorizeOrderAddressUpdate(tx, actor, committed));
+    }
+
+    private void authorizeOrderAddressUpdate(ReadRepository tx, Actor actor, TradeOrder order) {
+        boolean isStaff = authorization.hasMerchantAny(tx, actor, order.merchantId(),
+                ORDER_ADDRESS_MERCHANT_PERMISSIONS)
+                || authorization.hasPlatformAny(tx, actor, ORDER_ADDRESS_PLATFORM_PERMISSIONS);
+        if (isStaff) {
+            return;
+        }
+        if (order.ownerId().equals(actor.userId())) {
+            require(order.paymentStateEnum() == OrderPaymentState.UNPAID
+                    && order.stateEnum().isCancellableUnpaidWindow(),
+                    TradeErrorCode.ORDER_ALREADY_PAID);
+            return;
+        }
+        throw new BusinessException(CommonErrorCode.FORBIDDEN);
+    }
+
+    private static void syncPendingDispatchShippingAddress(Repository tx, TradeOrder updated) {
+        String cursor = null;
+        var dispatchIds = new ArrayList<String>();
+        do {
+            List<FulfillmentDispatch> page = tx.query(
+                    FulfillmentDispatch.class,
+                    new Repository.Query(null, updated.merchantId(), null, cursor, 200));
+            for (FulfillmentDispatch dispatch : page) {
+                if (dispatch.orderId().equals(updated.id())
+                        && dispatch.stateEnum() == FulfillmentDispatchState.PENDING) {
+                    dispatchIds.add(dispatch.id());
+                }
+            }
+            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        for (String dispatchId : dispatchIds) {
+            FulfillmentDispatch locked = tx.getForUpdate(FulfillmentDispatch.class, dispatchId);
+            if (locked.stateEnum() == FulfillmentDispatchState.PENDING
+                    && locked.shipped().values().stream().allMatch(q -> q == null || q == 0)) {
+                FulfillmentDispatch next = locked.updateShippingAddress(
+                        updated.delivery().receiver(),
+                        updated.delivery().phone(),
+                        updated.delivery().address());
+                tx.save(next, locked.version());
+            }
+        }
+    }
+
+    /** 运营/商家为未付款订单延长锁库与付款截止时间（1~168 小时），同步延期库存预占单。 */
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "ExtendOrderPaymentDeadline")
+    public TradeOrder extendPaymentDeadline(
+            Actor actor, String idempotencyKey, OrderExtendDeadlineRequestDTO command) {
+        return commandKernel.write(
+                actor,
+                CommandId.ORDER_EXTEND_PAYMENT_DEADLINE,
+                idempotencyKey,
+                command,
+                TradeOrder.class,
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    TradeOrder order = tx.get(TradeOrder.class, Checks.text(command.orderId(), "ORDER_ID", 80));
+                    authorizeOrderDeadlineExtend(tx, actor, order);
+                },
+                tx -> {
+                    Checks.notNull(command, "COMMAND");
+                    String orderId = Checks.text(command.orderId(), "ORDER_ID", 80);
+                    require(command.extendHours() >= 1 && command.extendHours() <= 168,
+                            CommonErrorCode.INVALID_TIME_RANGE);
+                    String reason = Checks.text(command.reason(), "REASON", 300);
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
+                    authorizeOrderDeadlineExtend(tx, actor, order);
+                    require(order.stateEnum().isCancellableUnpaidWindow()
+                            && order.paymentStateEnum() == OrderPaymentState.UNPAID,
+                            TradeErrorCode.ORDER_NOT_PAYABLE);
+                    StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
+                    require(hold.isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
+                    Instant base = order.expiresAt().isAfter(runtime.now()) ? order.expiresAt() : runtime.now();
+                    Instant nextDeadline = base.plus(Duration.ofHours(command.extendHours()));
+                    TradeOrder extendedOrder = order.extendDeadline(nextDeadline);
+                    StockReservation extendedHold = hold.extendDeadline(nextDeadline);
+                    if (extendedHold != hold) {
+                        tx.save(extendedHold, hold.version());
+                    }
+                    tx.save(extendedOrder, order.version());
+                    eventJournal.recordReview(
+                            tx,
+                            actor,
+                            extendedOrder.merchantId(),
+                            Aggregate.typeCode(TradeOrder.class),
+                            extendedOrder.id(),
+                            order.version(),
+                            "ORDER_DEADLINE_EXTENDED",
+                            reason + " (+" + command.extendHours() + "h)",
+                            order);
+                    eventJournal.emit(tx, actor, OutboxEventType.ORDER_DEADLINE_EXTENDED, extendedOrder);
+                    return extendedOrder;
+                },
+                (tx, committed) -> authorizeOrderDeadlineExtend(tx, actor, committed));
+    }
+
+    private void authorizeOrderDeadlineExtend(ReadRepository tx, Actor actor, TradeOrder order) {
+        boolean allowed = authorization.hasMerchantAny(tx, actor, order.merchantId(), FREIGHT_QUOTE_PERMISSIONS)
+                || authorization.hasPlatformAny(tx, actor, ORDER_EXTEND_PLATFORM_PERMISSIONS);
+        require(allowed, CommonErrorCode.FORBIDDEN);
+    }
+
     private static String composeFreightQuoteNote(String handlingTerms, String note) {
         String terms = handlingTerms == null ? "" : handlingTerms.strip();
         String extra = note == null ? "" : note.strip();
@@ -613,6 +805,13 @@ public class CheckoutCases {
         }
         String digest = runtime.security().hash(basis.toString());
         return "preview_" + digest.substring(0, Math.min(16, digest.length()));
+    }
+
+    private static String extractPreviewBase(String previewId) {
+        if (previewId.startsWith("preview_") && previewId.length() > 25 && previewId.charAt(24) == '_') {
+            return previewId.substring(0, 24);
+        }
+        return previewId;
     }
 
     private static List<Commands.Selection> validateAndSortSelections(
@@ -892,6 +1091,7 @@ public class CheckoutCases {
             Delivery requestedDelivery,
             String topPickupPointId,
             String merchantId,
+            ClearanceLot clearanceLotOrNull,
             Map<String, Long> versions) {
         String deliveryPointId = requestedDelivery.pickupPointId();
         String topPointId = topPickupPointId == null ? "" : topPickupPointId.strip();
@@ -904,6 +1104,14 @@ public class CheckoutCases {
         }
         if (!pointId.isEmpty()) {
             PickupPoint point = requireEnabledPickupPoint(tx, merchantId, pointId);
+            if (clearanceLotOrNull != null) {
+                if (!clearanceLotOrNull.allowedPickupPointIds().isEmpty()) {
+                    require(clearanceLotOrNull.allowedPickupPointIds().contains(point.id()),
+                            FulfillmentErrorCode.PICKUP_POINT_DISABLED);
+                } else if (clearanceLotOrNull.isTakeAll()) {
+                    require(point.supportsHeavyClearance(), FulfillmentErrorCode.PICKUP_POINT_DISABLED);
+                }
+            }
             versions.put("pickupPoint:" + point.id(), point.version());
             return new Delivery(DeliveryMethod.PICKUP, requestedDelivery.receiver(),
                     requestedDelivery.phone(),

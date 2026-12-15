@@ -234,6 +234,10 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
         return row == null ? Optional.empty() : Optional.of(row.id());
     }
 
+    java.util.List<TradeOrder> findOrdersByReceiverPhone(String normalizedPhone, int limit) {
+        return tradeOrders.findByReceiverPhone(normalizedPhone, limit);
+    }
+
     private static String channelOutNo(String localId) {
         return Crypto.sha256(localId).substring(0, 32);
     }

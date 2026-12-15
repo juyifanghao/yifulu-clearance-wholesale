@@ -22,6 +22,8 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.trade.model.valobj.FreightMode;
+import com.yifulu.market.domain.trade.model.valobj.FreightPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.wholesale.model.valobj.SamplePolicy;
@@ -335,7 +337,24 @@ public final class CatalogDetailHydrator {
             return wholesale.withDetailAttachments(
                     pickupPoints, hydrateSiblingSkus(tx, (WholesaleOffer) target, merchant));
         }
-        return ((CatalogItemView.ClearanceView) hydrated).withPickupPoints(pickupPoints);
+        ClearanceLot lot = (ClearanceLot) target;
+        List<CatalogQueryService.PickupPointView> lotPickupPoints = filterPickupPointsForClearance(lot, pickupPoints);
+        return ((CatalogItemView.ClearanceView) hydrated).withPickupPoints(lotPickupPoints);
+    }
+
+    private static List<CatalogQueryService.PickupPointView> filterPickupPointsForClearance(
+            ClearanceLot lot, List<CatalogQueryService.PickupPointView> allPoints) {
+        if (allPoints.isEmpty()) {
+            return allPoints;
+        }
+        if (lot.allowedPickupPointIds() != null && !lot.allowedPickupPointIds().isEmpty()) {
+            var allowedSet = new HashSet<>(lot.allowedPickupPointIds());
+            return allPoints.stream().filter(p -> allowedSet.contains(p.id())).toList();
+        }
+        if (lot.isTakeAll()) {
+            return allPoints.stream().filter(CatalogQueryService.PickupPointView::supportsHeavyClearance).toList();
+        }
+        return allPoints;
     }
 
     public CatalogItemView publicView(ReadRepository tx, String id) {
@@ -360,9 +379,8 @@ public final class CatalogDetailHydrator {
         if (!isMerchantPubliclyVisible(merchant)) {
             return null;
         }
-        String displayName = tx.find(Storefront.class, lot.merchantId())
-                .map(Storefront::shopName)
-                .orElse(merchant.legalName());
+        Storefront storefront = tx.find(Storefront.class, lot.merchantId()).orElse(null);
+        String displayName = storefront != null ? storefront.shopName() : merchant.legalName();
         var base = new BaseCatalogFields(
                 lot.id(),
                 MarketScene.CLEARANCE.name(),
@@ -372,7 +390,7 @@ public final class CatalogDetailHydrator {
                 lot.version(),
                 stock.available(),
                 availabilityState(stock));
-        return hydrateClearanceView(tx, lot, merchant, base);
+        return hydrateClearanceView(tx, lot, merchant, storefront, base);
     }
 
     public CatalogItemView publicView(ReadRepository tx, WholesaleOffer offer) {
@@ -385,9 +403,8 @@ public final class CatalogDetailHydrator {
         if (!isMerchantPubliclyVisible(merchant)) {
             return null;
         }
-        String displayName = tx.find(Storefront.class, offer.merchantId())
-                .map(Storefront::shopName)
-                .orElse(merchant.legalName());
+        Storefront storefront = tx.find(Storefront.class, offer.merchantId()).orElse(null);
+        String displayName = storefront != null ? storefront.shopName() : merchant.legalName();
         var base = new BaseCatalogFields(
                 offer.id(),
                 MarketScene.WHOLESALE.name(),
@@ -397,7 +414,7 @@ public final class CatalogDetailHydrator {
                 offer.version(),
                 stock.available(),
                 availabilityState(stock));
-        return hydrateWholesaleView(tx, offer, merchant, stock, base);
+        return hydrateWholesaleView(tx, offer, merchant, storefront, stock, base);
     }
 
     public List<CatalogQueryService.PickupPointView> enabledPickupPoints(ReadRepository tx, String merchantId) {
@@ -415,7 +432,8 @@ public final class CatalogDetailHydrator {
                         point.name(),
                         point.address(),
                         point.contactPhone(),
-                        point.businessHours()));
+                        point.businessHours(),
+                        point.supportsHeavyClearance()));
             }
             cursor = page.size() == 500 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
@@ -530,10 +548,34 @@ public final class CatalogDetailHydrator {
                 .orElse(false);
     }
 
+    private static FreightPolicy resolvePublicFreightPolicy(
+            Storefront storefront, String listingId, long fallbackFixedFeeCents) {
+        if (storefront == null || storefront.freightConfig() == null || storefront.freightConfig().isEmpty()) {
+            return null;
+        }
+        return storefront.freightConfig().resolveForListing(listingId, fallbackFixedFeeCents);
+    }
+
+    private static long resolveDisplayDeliveryFeeCents(long fallbackFixedFeeCents, FreightPolicy resolvedPolicy) {
+        if (resolvedPolicy == null) {
+            return fallbackFixedFeeCents;
+        }
+        return switch (resolvedPolicy.mode()) {
+            case FIXED -> resolvedPolicy.fixedFeeCents() == null
+                    ? fallbackFixedFeeCents
+                    : resolvedPolicy.fixedFeeCents();
+            case FREE, FREIGHT_COLLECT, NEGOTIATED_FREIGHT -> 0L;
+            case PER_UNIT, BY_WEIGHT -> resolvedPolicy.firstFeeCents() == null
+                    ? fallbackFixedFeeCents
+                    : resolvedPolicy.firstFeeCents();
+        };
+    }
+
     private CatalogItemView.ClearanceSummaryView hydrateClearanceView(
             ReadRepository tx,
             ClearanceLot lot,
             Merchant merchant,
+            Storefront storefront,
             BaseCatalogFields base) {
         if (!runtime.now().isBefore(lot.expiresAt())
                 || !merchant.categories().contains(lot.category())
@@ -548,6 +590,8 @@ public final class CatalogDetailHydrator {
         long priceCents = lot.unitOrLotPriceCents();
         PackagingRule packaging = lot.packagingRule();
         boolean supportsSingleUnit = ClearanceSaleMode.PIECE.name().equals(lot.saleMode());
+        FreightPolicy freightPolicy = resolvePublicFreightPolicy(storefront, lot.id(), lot.deliveryFeeCents());
+        long displayDeliveryFeeCents = resolveDisplayDeliveryFeeCents(lot.deliveryFeeCents(), freightPolicy);
         return new CatalogItemView.ClearanceSummaryView(
                 base.id(),
                 base.scene(),
@@ -575,14 +619,20 @@ public final class CatalogDetailHydrator {
                 lot.disclosure(),
                 publicAssets,
                 lot.deliveryMethods().stream().map(Enum::name).sorted().toList(),
-                lot.deliveryFeeCents(),
+                displayDeliveryFeeCents,
+                freightPolicy,
                 lot.fulfillmentMode().name(),
                 lot.version(),
                 lot.expiresAt());
     }
 
     private CatalogItemView.WholesaleView hydrateWholesaleView(
-            ReadRepository tx, WholesaleOffer offer, Merchant merchant, InventoryItem stock, BaseCatalogFields base) {
+            ReadRepository tx,
+            WholesaleOffer offer,
+            Merchant merchant,
+            Storefront storefront,
+            InventoryItem stock,
+            BaseCatalogFields base) {
         if (!merchant.categories().contains(offer.category())
                 || !runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name())
                 || !dropshipSupplierActive(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
@@ -600,6 +650,8 @@ public final class CatalogDetailHydrator {
         long lowestUnitPriceCents = offer.tiers().get(offer.tiers().size() - 1).unitPriceCents();
         PackagingRule packaging = offer.packagingRule();
         SamplePolicy sample = offer.samplePolicy();
+        FreightPolicy freightPolicy = resolvePublicFreightPolicy(storefront, offer.id(), offer.deliveryFeeCents());
+        long displayDeliveryFeeCents = resolveDisplayDeliveryFeeCents(offer.deliveryFeeCents(), freightPolicy);
         var summary = new CatalogItemView.WholesaleSummaryView(
                 base.id(),
                 base.scene(),
@@ -637,7 +689,8 @@ public final class CatalogDetailHydrator {
                 offer.description(),
                 offer.images(),
                 deliveryMethods,
-                offer.deliveryFeeCents(),
+                displayDeliveryFeeCents,
+                freightPolicy,
                 offer.fulfillmentMode().name(),
                 offer.version());
         if (mixedPolicy == null) {

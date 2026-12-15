@@ -187,7 +187,8 @@ public final class ResourceMaskingPolicy {
                 order.purchasePurpose(),
                 order.disclosureAckDigest(),
                 order.disclosureAckAt(),
-                order.taxPolicySnapshot());
+                order.taxPolicySnapshot(),
+                order.previewId());
     }
 
     public static String maskPhone(String phone) {

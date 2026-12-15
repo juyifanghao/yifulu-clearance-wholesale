@@ -1,4 +1,32 @@
-/* 首页商业级精修：暖橙消融首屏、信任保障条、双频道卡、4 格金刚区与精简吸顶筛选 */
+/* 首页商业级精修：暖橙消融首屏、信任保障条、双频道卡、金刚区与精简吸顶筛选 */
+
+.site-notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 12rpx 24rpx;
+  background: #FFFBEB;
+  border-bottom: 1rpx solid #FDE68A;
+  color: #92400E;
+  font-size: 23rpx;
+  line-height: 1.4;
+}
+
+.site-notice-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.site-notice-close {
+  flex: none;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  color: #B45309;
+  font-size: 22rpx;
+  font-weight: 600;
+}
 
 .home-hero-canvas {
   background: linear-gradient(

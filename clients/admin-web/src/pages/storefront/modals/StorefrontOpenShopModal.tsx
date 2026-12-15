@@ -162,6 +162,55 @@ export function StorefrontOpenShopModal({
     }
   };
 
+  const isCooperationOnly = !capabilities.externalMerchantEntryEnabled;
+
+  if (isCooperationOnly) {
+    return (
+      <StorefrontDialog
+        open={open}
+        onClose={onClose}
+        ariaLabel="设备回收与供货合作"
+        title="设备回收 / 源头供货合作"
+        closeLabel="关闭合作咨询窗口"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4 overflow-y-auto p-5 text-console text-ink-secondary">
+          <div className={SF_ALERT_NOTICE}>
+            <strong className="block font-semibold text-ink-storefront">
+              当前为平台自营直采专场，暂不开放第三方自主开店
+            </strong>
+            <p className="mt-1 text-dense">
+              若您有企业撤场设备整批处置、仓库尾货清仓或源头工厂直供货源，欢迎直接对接易富路自营采销团队快速评估收购或代发合作。
+            </p>
+          </div>
+          <dl className="space-y-2.5 rounded-xl border border-line bg-canvas-subtle p-4 text-dense">
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-ink-muted">设备回收 / 供货对接</dt>
+              <dd className="font-semibold text-ink-storefront">易富路自营采销部</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-ink-muted">工作时间</dt>
+              <dd className="font-medium text-ink-storefront">周一至周六 09:00 - 18:30</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-ink-muted">受理范围</dt>
+              <dd className="text-right font-medium text-ink-storefront">
+                整厂设备清仓 · 尾货买断 · 工厂直发代发
+              </dd>
+            </div>
+          </dl>
+          <button
+            type="button"
+            className={`${SF_BTN_PRIMARY} h-10 w-full`}
+            onClick={onClose}
+          >
+            我知道了
+          </button>
+        </div>
+      </StorefrontDialog>
+    );
+  }
+
   const title = rejectedMerchant
     ? "修改并重新提交开店申请"
     : factoryEnabled

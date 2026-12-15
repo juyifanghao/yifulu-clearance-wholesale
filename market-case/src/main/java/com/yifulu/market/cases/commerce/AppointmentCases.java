@@ -30,6 +30,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
 import java.util.Objects;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
@@ -95,6 +96,10 @@ public class AppointmentCases {
                                     && command.requestedAt().isBefore(lot.expiresAt()),
                             OperationsErrorCode.INVALID_APPOINTMENT_TIME);
                     Checks.text(command.message(), "MESSAGE", 1000);
+                    String contactPhone = command.contactPhone() == null ? "" : command.contactPhone().strip();
+                    if (!contactPhone.isEmpty()) {
+                        require(contactPhone.matches("^1[3-9]\\d{9}$"), CommonErrorCode.INVALID_PHONE);
+                    }
                     var appointment = new Appointment(
                             runtime.id("apt"),
                             0,
@@ -104,7 +109,8 @@ public class AppointmentCases {
                             command.requestedAt(),
                             command.message(),
                             AppointmentState.REQUESTED.name(),
-                            "");
+                            "",
+                            contactPhone);
                     tx.save(appointment, -1);
                     eventJournal.emit(tx, buyer, OutboxEventType.VIEWING_APPOINTMENT_REQUESTED, appointment);
                     return appointment;

@@ -364,4 +364,20 @@ public interface ReadRepository {
     default int countRefundOrdersByPaymentChannelAndState(String channel, String state) {
         return 0;
     }
+
+    /** 按买家与结算试算 ID 唯一键查重（命中 {@code uk_trade_order_owner_preview}，防换幂等键重复锁库）。 */
+    default Optional<String> findOrderIdByOwnerAndPreviewId(String ownerId, String previewId) {
+        return Optional.empty();
+    }
+
+    /** 按 11 位收货手机号盲索引直查交易订单（命中 {@code ix_trade_order_phone_bidx}）。 */
+    default List<com.yifulu.market.domain.trade.model.aggregate.TradeOrder> findOrdersByReceiverPhone(
+            String normalizedPhone, int limit) {
+        return List.of();
+    }
+
+    /** 检查商品是否存在任意历史交易订单行（命中 {@code ix_order_line_listing}，供 0 成交废品归档使用）。 */
+    default boolean hasAnyOrderForListing(String listingId) {
+        return false;
+    }
 }

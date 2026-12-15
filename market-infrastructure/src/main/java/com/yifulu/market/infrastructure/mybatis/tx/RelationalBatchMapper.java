@@ -46,7 +46,7 @@ public interface RelationalBatchMapper {
                    freight_mode, freight_settlement, freight_note, purchase_purpose,
                    disclosure_ack_digest, disclosure_ack_at,
                    tax_supported_invoice_types, tax_price_inclusive,
-                   tax_freight_invoicable, tax_issue_lead_days
+                   tax_freight_invoicable, tax_issue_lead_days, preview_id
             FROM trade_order
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -63,7 +63,8 @@ public interface RelationalBatchMapper {
                    payee_ref, amount_cents, refunded_cents, state,
                    provider_trade_no, provider_claim_key, wx_out_trade_no, paid_at,
                    voucher_deadline_at, verification_deadline_at, prepay_requested_at,
-                   payer_open_id, created_at
+                   payer_open_id, created_at,
+                   claim_maker_by, claim_maker_ref, claim_maker_received_at
             FROM payment_order
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -93,7 +94,8 @@ public interface RelationalBatchMapper {
     @Select("""
             <script>
             SELECT id, version, owner_id, merchant_id, payment_id, evidence_ids_json, payer_note,
-                   state, reviewed_by, bank_reference, submitted_at
+                   state, reviewed_by, bank_reference, submitted_at,
+                   pre_verified_by, pre_verified_amount_cents, pre_verified_received_at
             FROM payment_voucher
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -176,7 +178,7 @@ public interface RelationalBatchMapper {
     @Select("""
             <script>
             SELECT id, version, merchant_id, name, address, contact_phone,
-                   business_hours, enabled, updated_at
+                   business_hours, enabled, supports_heavy_clearance, updated_at
             FROM pickup_point
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -196,7 +198,7 @@ public interface RelationalBatchMapper {
                    supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                    supplier_id, supplier_sku_code, supplier_cost_cents,
                    state, review_reason, published_at,
-                   base_unit, units_per_package
+                   base_unit, units_per_package, allowed_pickup_point_ids_json
             FROM clearance_lot
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -354,7 +356,7 @@ public interface RelationalBatchMapper {
     @Select("""
             <script>
             SELECT id, version, owner_id, merchant_id, lot_id, requested_at,
-                   message, state, reply, updated_at
+                   message, state, reply, contact_phone, updated_at
             FROM appointment
             WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">

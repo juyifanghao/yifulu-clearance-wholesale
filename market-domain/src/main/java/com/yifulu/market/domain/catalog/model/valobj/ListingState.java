@@ -4,9 +4,9 @@ import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
-/** 商品挂牌生命周期状态：待审核、已驳回、已上架、已下架。 */
+/** 商品挂牌生命周期状态：待审核、已驳回、已上架、已下架、已归档。 */
 public enum ListingState implements CodedEnum {
-    PENDING_REVIEW, REJECTED, PUBLISHED, SUSPENDED;
+    PENDING_REVIEW, REJECTED, PUBLISHED, SUSPENDED, ARCHIVED;
 
     @Override
     public ErrorCode invalidError() {
@@ -40,6 +40,14 @@ public enum ListingState implements CodedEnum {
 
     public boolean isSuspended() {
         return this == SUSPENDED;
+    }
+
+    public boolean isArchived() {
+        return this == ARCHIVED;
+    }
+
+    public boolean isArchivable() {
+        return this == REJECTED || this == SUSPENDED || this == PENDING_REVIEW;
     }
 
     public boolean isResubmittable() {

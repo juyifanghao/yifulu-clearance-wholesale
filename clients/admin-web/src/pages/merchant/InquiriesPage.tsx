@@ -70,7 +70,10 @@ function mapEnrichedMerchantAppointment(
   const ownerId = String(raw?.ownerId ?? "");
   const lotId = String(raw?.lotId ?? "");
   const msg = String(raw?.message ?? "");
-  const extractedPhone = extractMainlandMobile(msg);
+  const contactPhone = String(
+    (raw as { contactPhone?: string | null })?.contactPhone ?? "",
+  ).trim();
+  const extractedPhone = contactPhone || extractMainlandMobile(msg);
   const fallbackBuyer = ownerId
     ? `采购商 #${shortCode(ownerId, 6)}`
     : "采购客户";
@@ -83,6 +86,7 @@ function mapEnrichedMerchantAppointment(
     version: Number(raw?.version ?? 0),
     ownerId,
     buyerDisplay,
+    contactPhone: extractedPhone || undefined,
     merchantId: String(raw?.merchantId ?? fallbackMerchantId),
     lotId,
     lotTitle:

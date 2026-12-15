@@ -21,9 +21,24 @@ public record Appointment(
         Instant requestedAt,
         String message,
         String state,
-        String reply) implements Aggregate {
+        String reply,
+        String contactPhone) implements Aggregate {
+    public Appointment(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String lotId,
+            Instant requestedAt,
+            String message,
+            String state,
+            String reply) {
+        this(id, version, ownerId, merchantId, lotId, requestedAt, message, state, reply, "");
+    }
+
     public Appointment {
         state = AppointmentState.parse(state).name();
+        contactPhone = contactPhone == null ? "" : contactPhone.strip();
     }
 
     public AppointmentState stateEnum() {
@@ -35,13 +50,13 @@ public record Appointment(
         Checks.text(replyText, "REPLY", 1000);
         AppointmentState nextState = accept ? AppointmentState.ACCEPTED : AppointmentState.DECLINED;
         return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message,
-                nextState.name(), replyText);
+                nextState.name(), replyText, contactPhone);
     }
 
     public Appointment cancel() {
         require(stateEnum().isCancellable(), OperationsErrorCode.INVALID_APPOINTMENT_STATE);
         return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message,
-                AppointmentState.CANCELLED.name(), reply);
+                AppointmentState.CANCELLED.name(), reply, contactPhone);
     }
 
     public AppointmentValidity validity(

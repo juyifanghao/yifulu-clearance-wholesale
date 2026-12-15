@@ -12,8 +12,6 @@ import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformHealthQuery } from "../../queries/platform/platformDashboardQueries";
 import {
   usePlatformAuditLogsQuery,
-  usePlatformPiiStatusQuery,
-  useReencryptPiiMutation,
   useRunSystemJobsMutation,
 } from "../../queries/platform/platformGovernanceQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
@@ -26,15 +24,11 @@ import type {
 import { classifyQueryError } from "../../utils/queryError";
 import { AccountInfoPanel } from "./settings/AccountInfoPanel";
 import { AuditLogsPanel } from "./settings/AuditLogsPanel";
-import {
-  PiiEncryptionPanel,
-  ScheduledJobsPanel,
-} from "./settings/PlatformOpsPanels";
+import { ScheduledJobsPanel } from "./settings/PlatformOpsPanels";
 import { SystemHealthPanel } from "./settings/SystemHealthPanel";
 import {
   ALL_AUDIT_GROUPS,
   filterAuditLogs,
-  formatPiiReencryptNotice,
   formatSystemJobsNotice,
   resolveAccountSummary,
 } from "./settings/settingsModel";
@@ -78,10 +72,6 @@ export function SettingsPage({
     liveUser?.id,
     isPlatform && canReadAudit,
   );
-  const piiQuery = usePlatformPiiStatusQuery(
-    liveUser?.id,
-    isPlatform && isAdmin,
-  );
 
   const runJobsMutation = useRunSystemJobsMutation(liveUser?.id, {
     onSuccess: (res) => {
@@ -92,19 +82,6 @@ export function SettingsPage({
     onError: (cause) => {
       onNotify?.(
         cause instanceof Error ? cause.message : "执行系统巡检失败",
-        "warning",
-      );
-    },
-  });
-
-  const reencryptPiiMutation = useReencryptPiiMutation(liveUser?.id, {
-    onSuccess: (res) => {
-      const notice = formatPiiReencryptNotice(res);
-      onNotify?.(notice.text, notice.tone);
-    },
-    onError: (cause) => {
-      onNotify?.(
-        cause instanceof Error ? cause.message : "执行敏感数据重加密失败",
         "warning",
       );
     },
@@ -148,17 +125,6 @@ export function SettingsPage({
     [auditLogsQuery.error],
   );
 
-  const piiError = useMemo(
-    () =>
-      piiQuery.error && !isForbiddenQueryError(piiQuery.error)
-        ? classifyQueryError(
-            piiQuery.error,
-            "读取敏感聚合加密状态失败，请稍后重试",
-          )
-        : null,
-    [piiQuery.error],
-  );
-
   const { displayShopName, activeRoles, activePermissions } = useMemo(
     () =>
       resolveAccountSummary({
@@ -174,7 +140,6 @@ export function SettingsPage({
   const handleRefreshAll = () => {
     void healthQuery.refetch();
     if (canReadAudit) void auditLogsQuery.refetch();
-    if (isAdmin) void piiQuery.refetch();
   };
 
   return (
@@ -184,11 +149,6 @@ export function SettingsPage({
           <h1 className="m-0 text-xl font-bold text-ink-primary">
             {isPlatform ? "系统设置" : "账号与店铺摘要"}
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            {isPlatform
-              ? "查看外部支付物流通道状态、触发定时巡检调度与检索全站操作审计流水"
-              : "查看当前店铺登录岗位与细粒度授权明细"}
-          </p>
         </div>
 
         {isPlatform && (
@@ -234,17 +194,6 @@ export function SettingsPage({
             lastJobsResult={lastJobsResult}
           />
         </div>
-      )}
-
-      {isPlatform && isAdmin && (
-        <PiiEncryptionPanel
-          piiStatus={piiQuery.data ?? null}
-          piiLoading={piiQuery.isPending}
-          piiRotating={reencryptPiiMutation.isPending}
-          piiError={piiError}
-          onRetry={() => void piiQuery.refetch()}
-          onReencrypt={() => reencryptPiiMutation.submit(200)}
-        />
       )}
 
       {isPlatform && (

@@ -7,6 +7,7 @@ import type {
   KnownApiPath,
   ResolveApiPathResponse,
 } from "../generated/contracts";
+import { compressImageIfOversized } from "../utils/imageCompress";
 import {
   classifyCommandOutcome,
   normalizePageResponse,
@@ -371,13 +372,17 @@ export function createUnifiedHttpClient(
     options: ExecuteCommandOptions = {},
   ): Promise<EvidenceResponseDTO> {
     const surface = options.surface ?? "platform";
-    const fingerprint = `${surface}:evidence.upload:${purpose}:${file.name}:${file.size}:${file.lastModified}`;
+    const uploadFile = await compressImageIfOversized(file);
+    if (uploadFile.size > 2 * 1024 * 1024) {
+      throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
+    }
+    const fingerprint = `${surface}:evidence.upload:${purpose}:${uploadFile.name}:${uploadFile.size}:${uploadFile.lastModified}`;
     const { key: idempotencyKey, managed } = idempotencyPool.resolve(
       fingerprint,
       options.idempotencyKey?.trim(),
     );
     const formData = new FormData();
-    formData.append("file", file, file.name);
+    formData.append("file", uploadFile, uploadFile.name);
     formData.append("purpose", purpose);
 
     try {

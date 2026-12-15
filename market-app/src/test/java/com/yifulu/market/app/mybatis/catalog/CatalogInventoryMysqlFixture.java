@@ -66,8 +66,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(6, result.migrationsExecuted, "Flyway V1-V6 迁移脚本必须完整执行");
-                assertEquals("6", result.targetSchemaVersion, "目标数据库版本必须为 6");
+                assertEquals(7, result.migrationsExecuted, "Flyway V1-V7 迁移脚本必须完整执行");
+                assertEquals("7", result.targetSchemaVersion, "目标数据库版本必须为 7");
                 return new CatalogInventoryMysqlFixture(admin, dbName, pool);
             } catch (RuntimeException ex) {
                 pool.close();
@@ -492,6 +492,7 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("publishedAt", anchor.now());
         updateParams.put("baseUnit", "");
         updateParams.put("unitsPerPackage", 1);
+        updateParams.put("allowedPickupPointIdsJson", null);
         updateParams.put("expectedVersion", 0L);
         params.put(prefix + "updateLotOptimistic", updateParams);
         params.put(prefix + "updateAsset", Map.of("item", new ClearanceLotAssetRow(

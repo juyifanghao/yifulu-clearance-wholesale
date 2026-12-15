@@ -41,7 +41,7 @@ export interface CorrectModalState {
 
 export const INITIAL_VIEW_STATE: PortalViewState = {
   tab: "dispatches",
-  dispatchFilter: "ALL",
+  dispatchFilter: "PENDING",
   query: "",
   copiedId: null,
 };

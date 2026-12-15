@@ -59,7 +59,7 @@ class CatalogDetailCharacterizationTest {
     private static final Set<String> PUBLIC_ASSET_KEYS = Set.of("name", "quantity", "unit");
 
     private static final Set<String> PICKUP_POINT_KEYS = Set.of(
-            "id", "merchantId", "name", "address", "contactPhone", "businessHours");
+            "id", "merchantId", "name", "address", "contactPhone", "businessHours", "supportsHeavyClearance");
 
     private static final Set<String> SIBLING_SKU_KEYS = union(Set.of(
             "listingId", "offerId", "skuCode", "title", "specs", "unit", "minOrderQty", "purchaseStep",

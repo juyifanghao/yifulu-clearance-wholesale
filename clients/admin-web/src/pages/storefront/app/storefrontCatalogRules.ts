@@ -102,18 +102,68 @@ export function resolveVisibleSellerFilterOptions(
   return ALL_SELLER_FILTER_OPTIONS.filter(([code]) => allowed.has(code));
 }
 
+const B2B_SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  ["胶带", "封箱胶带", "透明胶带", "胶纸", "封箱胶", "胶布"],
+  ["纸杯", "奶茶杯", "注塑杯", "塑料杯", "饮料杯", "一次性杯", "pp杯", "pet杯", "冷饮杯"],
+  ["餐盒", "打包盒", "快餐盒", "外卖盒", "塑料餐盒", "饭盒"],
+  ["垃圾袋", "塑料袋", "手提袋", "打包袋", "背心袋", "外卖袋", "环保袋"],
+  ["货架", "仓储货架", "展示架", "重型货架", "货柜", "货架子"],
+  ["冷柜", "冰柜", "展示柜", "风幕柜", "冷藏柜", "冷冻柜", "冰箱"],
+  ["收银机", "收银台", "点餐机", "pos机", "扫码枪"],
+  ["纸箱", "快递箱", "瓦楞箱", "包装箱", "周转箱", "收纳箱"],
+  ["手套", "劳保手套", "丁腈手套", "一次性手套", "帆布手套"],
+  ["安全帽", "头盔", "劳保鞋", "反光衣", "工装", "工作服"],
+  ["打印纸", "a4纸", "复印纸", "热敏纸", "收银纸", "标签纸"],
+  ["不锈钢", "工作台", "操作台", "水槽", "厨具", "商用厨具"],
+  ["拖把", "扫把", "清洁", "洗涤剂", "洗洁精", "消毒液"],
+  ["叉车", "液压车", "地牛", "推车", "手推车", "托盘", "栈板"],
+  ["注塑机", "空压机", "发电机", "焊机", "切割机", "电动工具"],
+];
+
+const CJK_PRODUCT_SUFFIXES = [
+  "杯", "袋", "盒", "箱", "架", "柜", "机", "纸", "带", "套", "鞋", "衣", "车", "台", "具", "管", "阀", "灯", "泵",
+];
+
+function expandCatalogToken(token: string): string[] {
+  const variants = new Set<string>([token]);
+  for (const group of B2B_SYNONYM_GROUPS) {
+    if (group.some((term) => term === token || token.includes(term) || term.includes(token))) {
+      for (const term of group) variants.add(term);
+    }
+  }
+  if (/^[\u4e00-\u9fa5]{3,6}$/.test(token)) {
+    for (const suffix of CJK_PRODUCT_SUFFIXES) {
+      if (token.endsWith(suffix) && token.length >= suffix.length + 2) {
+        variants.add(token.slice(0, -suffix.length));
+        variants.add(suffix);
+        break;
+      }
+    }
+  }
+  return Array.from(variants);
+}
+
 export function matchesCatalogKeyword(
   item: Pick<
     CatalogItem,
-    "title" | "skuCode" | "description" | "merchantName"
+    "title" | "skuCode" | "description" | "merchantName" | "category"
   >,
   keyword: string,
 ): boolean {
   const q = keyword.trim().toLowerCase();
   if (!q) return true;
   const hay =
-    `${item.title} ${item.skuCode ?? ""} ${item.description ?? ""} ${item.merchantName}`.toLowerCase();
-  return hay.includes(q);
+    `${item.title} ${item.skuCode ?? ""} ${item.description ?? ""} ${item.merchantName} ${item.category ?? ""}`.toLowerCase();
+  if (hay.includes(q)) return true;
+  const tokens = q
+    .split(/[\s,，、/+|;；]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const matchesToken = (tok: string) =>
+    expandCatalogToken(tok).some((v) => hay.includes(v));
+  if (tokens.every(matchesToken)) return true;
+  return tokens.length >= 2 && tokens.some(matchesToken);
 }
 
 export interface NonSceneCatalogFilter {

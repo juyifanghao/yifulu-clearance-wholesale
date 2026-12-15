@@ -415,7 +415,7 @@ class Lane4TaxSnapshotInvoiceAndDocRegressionTest {
                 "SHIP", "采购员", encPhone.ciphertext(), encPhone.blindIndex(), "杭州市滨江区",
                 "", "", null, "", "payee_1", "ACTIVE", "PAID", ts, ts, ts.plusHours(1), ts,
                 "FIXED", "PREPAID_ONLINE", "", "ENTERPRISE_PROCUREMENT", "", null,
-                "", Boolean.FALSE, Boolean.FALSE, 15);
+                "", Boolean.FALSE, Boolean.FALSE, 15, null);
         TradeOrder rehydratedWithEmptyTypes = MyBatisTradeOrderRelationalRepository.toDomain(
                 crypto, withSnapshotRow, List.of(lineRow));
         assertNotNull(rehydratedWithEmptyTypes.taxPolicySnapshot());
@@ -430,7 +430,7 @@ class Lane4TaxSnapshotInvoiceAndDocRegressionTest {
                 "SHIP", "采购员", encPhone.ciphertext(), encPhone.blindIndex(), "杭州市滨江区",
                 "", "", null, "", "payee_1", "ACTIVE", "PAID", ts, ts, ts.plusHours(1), ts,
                 "FIXED", "PREPAID_ONLINE", "", "ENTERPRISE_PROCUREMENT", "", null,
-                null, null, null, null);
+                null, null, null, null, null);
         TradeOrder rehydratedLegacy = MyBatisTradeOrderRelationalRepository.toDomain(
                 crypto, legacyNullRow, List.of(lineRow));
         assertNull(rehydratedLegacy.taxPolicySnapshot());

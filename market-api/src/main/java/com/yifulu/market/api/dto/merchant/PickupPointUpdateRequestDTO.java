@@ -8,9 +8,15 @@ public record PickupPointUpdateRequestDTO(
         @NotBlank String address,
         @NotBlank String contactPhone,
         String businessHours,
-        Boolean enabled) {
+        Boolean enabled,
+        Boolean supportsHeavyClearance) {
+    public PickupPointUpdateRequestDTO(String pickupPointId, String name, String address, String contactPhone,
+            String businessHours, Boolean enabled) {
+        this(pickupPointId, name, address, contactPhone, businessHours, enabled, null);
+    }
+
     public PickupPointUpdateRequestDTO(String pickupPointId, String name, String address, String contactPhone,
             String businessHours, boolean enabled) {
-        this(pickupPointId, name, address, contactPhone, businessHours, Boolean.valueOf(enabled));
+        this(pickupPointId, name, address, contactPhone, businessHours, Boolean.valueOf(enabled), null);
     }
 }

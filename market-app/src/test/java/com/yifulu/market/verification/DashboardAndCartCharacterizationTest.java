@@ -416,7 +416,8 @@ class DashboardAndCartCharacterizationTest {
                 "merchantId", "sellerType", "legalName", "shopName", "logoRef",
                 "intro", "servicePhone", "pickupAddress", "categories", "pickupPoints",
                 "taxPolicy", "readinessState", "readinessMissingItems");
-        var pointKeys = Set.of("id", "merchantId", "name", "address", "contactPhone", "businessHours");
+        var pointKeys = Set.of(
+                "id", "merchantId", "name", "address", "contactPhone", "businessHours", "supportsHeavyClearance");
         try (var f = new MarketTestWorld()) {
             var api = MockMvcApiDriver.of(f);
 

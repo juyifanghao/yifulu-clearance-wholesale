@@ -239,7 +239,7 @@ describe("Slice-2D PC storefront capability filters, packaging conversion, and s
     expect(isCatalogHeroCollapsed(reset)).toBe(false);
   });
 
-  it("renders 4 capability filter capsules in CatalogFilterBar and fires toggles", () => {
+  it("renders 3 capability filter capsules in CatalogFilterBar (hiding unbuyable sample pill) and fires toggles", () => {
     const onToggleSingle = vi.fn();
     const onToggleSample = vi.fn();
     const onToggleMixed = vi.fn();
@@ -257,7 +257,7 @@ describe("Slice-2D PC storefront capability filters, packaging conversion, and s
         appliedKeyword=""
         pickupOnly={false}
         singleUnitOnly={false}
-        sampleOnly={true}
+        sampleOnly={false}
         mixedBatchOnly={false}
         inspectionOnly={false}
         sortBy="RECOMMENDED"
@@ -277,18 +277,18 @@ describe("Slice-2D PC storefront capability filters, packaging conversion, and s
       />,
     );
 
+    expect(screen.queryByTestId("filter-pill-sample")).toBeNull();
     fireEvent.click(screen.getByTestId("filter-pill-single-unit"));
-    fireEvent.click(screen.getByTestId("filter-pill-sample"));
     fireEvent.click(screen.getByTestId("filter-pill-mixed"));
     fireEvent.click(screen.getByTestId("filter-pill-inspection"));
 
     expect(onToggleSingle).toHaveBeenCalledWith(true);
-    expect(onToggleSample).toHaveBeenCalledWith(false);
+    expect(onToggleSample).not.toHaveBeenCalled();
     expect(onToggleMixed).toHaveBeenCalledWith(true);
     expect(onToggleInspection).toHaveBeenCalledWith(true);
   });
 
-  it("renders packaging conversion text and sample badge on ProductCardGrid and ProductDetailPriceBanner", () => {
+  it("renders packaging conversion text and hides static sample badge on ProductCardGrid and ProductDetailPriceBanner", () => {
     render(
       <ProductCardGrid
         items={[SAMPLE_WHOLESALE_ITEM, TAKE_ALL_CLEARANCE_ITEM]}
@@ -301,9 +301,8 @@ describe("Slice-2D PC storefront capability filters, packaging conversion, and s
     expect(packHints[0].textContent).toContain("1箱 = 24瓶");
     expect(packHints[0].textContent).toContain("折合 ¥5.00/瓶");
 
-    const sampleBadges = screen.getAllByTestId("product-card-sample-badge");
-    expect(sampleBadges).toHaveLength(1);
-    expect(sampleBadges[0].textContent).toContain("支持拿样 ¥15.00");
+    expect(screen.queryByTestId("product-card-sample-badge")).toBeNull();
+    expect(screen.queryByText(/支持拿样/)).toBeNull();
 
     cleanup();
 
@@ -334,9 +333,9 @@ describe("Slice-2D PC storefront capability filters, packaging conversion, and s
     expect(screen.getByTestId("detail-packaging-hint").textContent).toContain(
       "1箱 = 24瓶 · 折合 ¥5.00/瓶（按箱结算）",
     );
-    expect(screen.getByTestId("detail-sample-badge").textContent).toContain(
-      "支持拿样 ¥15.00/箱 · 限购 2箱",
-    );
+    expect(screen.queryByTestId("detail-sample-badge")).toBeNull();
+    expect(screen.queryByTestId("product-detail-sample-badge")).toBeNull();
+    expect(screen.queryByText(/支持拿样/)).toBeNull();
   });
 });
 
