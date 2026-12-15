@@ -7,8 +7,17 @@ const {
 } = require("../../utils/catalogPager");
 const { api, run } = ui;
 
+const baseListHandlers = createCatalogListHandlers();
+
+function resolveHomeBrandSub(caps) {
+  if (caps && !caps.wholesaleEnabled && caps.clearanceEnabled) {
+    return "企业清仓 · 工业尾货";
+  }
+  return (caps && caps.homeBrandSub) || "源头批发 · 企业清仓";
+}
+
 Page({
-  ...createCatalogListHandlers(),
+  ...baseListHandlers,
   ...searchHandlers,
   data: {
     rawItems: [],
@@ -51,8 +60,15 @@ Page({
         clearanceEnabled: cachedCaps.clearanceEnabled,
         factorySellerEnabled: cachedCaps.factorySellerEnabled,
         homeWholesalePill: cachedCaps.homeWholesalePill,
-        homeBrandSub: cachedCaps.homeBrandSub,
+        homeBrandSub: resolveHomeBrandSub(cachedCaps),
       });
+      if (!cachedCaps.wholesaleEnabled) {
+        initPatch.sampleOnly = false;
+        initPatch.mixedBatchOnly = false;
+      }
+      if (!cachedCaps.clearanceEnabled) {
+        initPatch.inspectionOnly = false;
+      }
     }
     this.setData(initPatch);
     this.search();
@@ -72,6 +88,33 @@ Page({
     this.setData({ scene: e.currentTarget.dataset.scene || "" });
     return this.search();
   },
+  toggleSampleOnly() {
+    if (!this.data.wholesaleEnabled) {
+      if (this.data.sampleOnly) {
+        this.setData({ sampleOnly: false });
+      }
+      return Promise.resolve();
+    }
+    return baseListHandlers.toggleSampleOnly.call(this);
+  },
+  toggleMixedBatchOnly() {
+    if (!this.data.wholesaleEnabled) {
+      if (this.data.mixedBatchOnly) {
+        this.setData({ mixedBatchOnly: false });
+      }
+      return Promise.resolve();
+    }
+    return baseListHandlers.toggleMixedBatchOnly.call(this);
+  },
+  toggleInspectionOnly() {
+    if (!this.data.clearanceEnabled) {
+      if (this.data.inspectionOnly) {
+        this.setData({ inspectionOnly: false });
+      }
+      return Promise.resolve();
+    }
+    return baseListHandlers.toggleInspectionOnly.call(this);
+  },
   load(cursor, opts) {
     const forceRefresh = Boolean(opts && opts.forceRefresh === true);
     return run(this, async () => {
@@ -88,13 +131,17 @@ Page({
           clearanceEnabled: caps.clearanceEnabled,
           factorySellerEnabled: caps.factorySellerEnabled,
           homeWholesalePill: caps.homeWholesalePill,
-          homeBrandSub: caps.homeBrandSub,
+          homeBrandSub: resolveHomeBrandSub(caps),
         };
         if (
           (!caps.clearanceEnabled && this.data.scene === "CLEARANCE") ||
           (!caps.wholesaleEnabled && this.data.scene === "WHOLESALE")
         ) {
           patch.scene = "";
+        }
+        if (!caps.wholesaleEnabled) {
+          if (this.data.sampleOnly) patch.sampleOnly = false;
+          if (this.data.mixedBatchOnly) patch.mixedBatchOnly = false;
         }
         if (!caps.clearanceEnabled && this.data.inspectionOnly) {
           patch.inspectionOnly = false;
@@ -129,8 +176,10 @@ Page({
         sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
         inStockOnly: this.data.onlyInStock ? true : "",
         singleUnitOnly: this.data.singleUnitOnly ? true : "",
-        sampleOnly: this.data.sampleOnly ? true : "",
-        mixedBatchOnly: this.data.mixedBatchOnly ? true : "",
+        sampleOnly:
+          this.data.wholesaleEnabled && this.data.sampleOnly ? true : "",
+        mixedBatchOnly:
+          this.data.wholesaleEnabled && this.data.mixedBatchOnly ? true : "",
         inspectionOnly:
           this.data.clearanceEnabled && this.data.inspectionOnly ? true : "",
         cursor,

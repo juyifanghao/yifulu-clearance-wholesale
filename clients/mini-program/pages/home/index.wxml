@@ -18,7 +18,7 @@
 
     <view class="search-bar home-search-bar">
       <image class="search-bar-icon" src="/assets/icons/search.png" mode="aspectFit"/>
-      <input value="{{q}}" maxlength="80" placeholder="{{clearanceEnabled ? '搜批发商品、清仓设备、耗材' : '搜批发商品、耗材、规格'}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
+      <input value="{{q}}" maxlength="80" placeholder="{{wholesaleEnabled && clearanceEnabled ? '搜批发商品、清仓设备、耗材' : (wholesaleEnabled ? '搜批发商品、耗材、规格' : '搜清仓设备、尾货资产、品类')}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
       <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
       <view class="search-btn" bindtap="search">搜索</view>
     </view>
@@ -35,7 +35,7 @@
 
     <view class="trust-strip home-trust-strip">
       <image class="trust-strip-icon" src="/assets/icons/shield-check.png" mode="aspectFit"/>
-      <text class="home-trust-text">阶梯批价透明 · 支持拿样/混批 · 自提免邮 · 企采开票</text>
+      <text class="home-trust-text">{{wholesaleEnabled ? '阶梯批价透明 · 支持拿样/混批 · 自提免邮 · 企采开票' : '实拍瑕疵披露 · 整批议价/约看货 · 自提免邮 · 企采开票'}}</text>
     </view>
 
     <view class="entries-compact">
@@ -57,18 +57,18 @@
       </view>
     </view>
 
-    <view class="kingkong-grid {{clearanceEnabled ? '' : 'kingkong-grid-3'}}">
+    <view class="kingkong-grid {{!wholesaleEnabled ? 'kingkong-grid-2' : (clearanceEnabled ? '' : 'kingkong-grid-3')}}">
       <view class="kingkong-item {{singleUnitOnly ? 'kingkong-active' : ''}}" bindtap="toggleSingleUnit">
         <image class="kingkong-icon" src="/assets/icons/kk-single.png" mode="aspectFit"/>
         <text class="kingkong-label">一件起购</text>
         <text class="kingkong-sub">小单试采</text>
       </view>
-      <view class="kingkong-item {{sampleOnly ? 'kingkong-active' : ''}}" bindtap="toggleSampleOnly">
+      <view wx:if="{{wholesaleEnabled}}" class="kingkong-item {{sampleOnly ? 'kingkong-active' : ''}}" bindtap="toggleSampleOnly">
         <image class="kingkong-icon" src="/assets/icons/kk-sample.png" mode="aspectFit"/>
         <text class="kingkong-label">支持拿样</text>
         <text class="kingkong-sub">先验后批</text>
       </view>
-      <view class="kingkong-item {{mixedBatchOnly ? 'kingkong-active' : ''}}" bindtap="toggleMixedBatchOnly">
+      <view wx:if="{{wholesaleEnabled}}" class="kingkong-item {{mixedBatchOnly ? 'kingkong-active' : ''}}" bindtap="toggleMixedBatchOnly">
         <image class="kingkong-icon" src="/assets/icons/kk-mixed.png" mode="aspectFit"/>
         <text class="kingkong-label">可混批</text>
         <text class="kingkong-sub">跨款凑单</text>
@@ -108,8 +108,8 @@
 
       <view class="capability-bar home-capability-bar">
         <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
-        <view class="filter-toggle {{sampleOnly ? 'active' : ''}}" bindtap="toggleSampleOnly">支持拿样</view>
-        <view class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">可混批</view>
+        <view wx:if="{{wholesaleEnabled}}" class="filter-toggle {{sampleOnly ? 'active' : ''}}" bindtap="toggleSampleOnly">支持拿样</view>
+        <view wx:if="{{wholesaleEnabled}}" class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">可混批</view>
         <view wx:if="{{clearanceEnabled}}" class="filter-toggle {{inspectionOnly ? 'active' : ''}}" bindtap="toggleInspectionOnly">可看货</view>
       </view>
     </view>

@@ -38,7 +38,7 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
         unit: "台",
         priceCents: 280000,
         disclosure: {
-          condition: "USED_GOOD",
+          condition: "USED_EQUIPMENT",
           images: ["ev_img_01", "ev_img_02"],
         },
       },
@@ -46,7 +46,7 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
     );
 
     expect(payload.title).toBe(
-      "【企业清仓·二手良品】食品厂搬迁商用双门冷柜 ¥2800.00/台",
+      "【企业清仓·二手设备】食品厂搬迁商用双门冷柜 ¥2800.00/台",
     );
     expect(payload.path).toBe("/pages/detail/index?id=lot_abc%2F01");
     expect(payload.imageUrl).toBe(

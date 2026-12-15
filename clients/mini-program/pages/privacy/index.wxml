@@ -29,11 +29,11 @@
     </view>
     <view class="privacy-item">
       <text class="privacy-label">2. 收货与门店自提履约：</text>
-      <text class="subtext">仅在您主动点击「导入微信收货地址」（wx.chooseAddress）或提交订单时使用收货人姓名、联系电话及详细地址，用于快递发货或生成 8 位自提核销码。</text>
+      <text class="subtext">仅在您主动点击「获取微信地址」或提交订单时使用收货人姓名、联系电话及详细地址，用于快递发货或生成 8 位自提核销码。</text>
     </view>
     <view class="privacy-item">
       <text class="privacy-label">3. 转账水单与售后举证：</text>
-      <text class="subtext">仅在您主动上传银行转账水单或售后问题图片（wx.chooseMedia）时读取所选单张图片，并实行订单归属鉴权隔离，不对外公开。</text>
+      <text class="subtext">仅在您主动上传银行转账水单或售后问题图片时读取所选单张图片，并实行订单归属鉴权隔离，不对外公开。</text>
     </view>
     <view class="privacy-item">
       <text class="privacy-label">4. 企业开票信息：</text>
