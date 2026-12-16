@@ -8,6 +8,8 @@ const {
   CHECKOUT_SELECTIONS_KEY,
   clearCheckoutDraftStorage,
   isValidContactPhone,
+  isPickupSelectionBlocked,
+  resolvePickupBlockedMessage,
   buildCheckoutPreviewPayload,
   buildPlaceOrderPayload,
   persistContactDraft,
@@ -226,7 +228,7 @@ async function runCheckoutPreview(page, options, deps) {
     page._unloaded ||
     page._submitting ||
     page.data.listingUnavailable ||
-    page.data.deliveryConflict ||
+    (page.data.deliveryConflict && !page.data.pickupBlocked) ||
     page.data.contextLoadFailed
   ) {
     return false;
@@ -234,6 +236,14 @@ async function runCheckoutPreview(page, options, deps) {
   if (page._previewTimer && typeof clearTimeout === "function") {
     clearTimeout(page._previewTimer);
     page._previewTimer = null;
+  }
+  if (page.data.pickupBlocked || isPickupSelectionBlocked(page.data)) {
+    page.setData({
+      error: resolvePickupBlockedMessage(page.data),
+      errorRef: "",
+      authState: "",
+    });
+    return false;
   }
   if (!isValidContactPhone(page.data.phone)) {
     page.setData({
@@ -466,11 +476,19 @@ async function runCheckoutSubmit(page, deps) {
     page._submitting ||
     page.data.busy ||
     page.data.listingUnavailable ||
-    page.data.deliveryConflict ||
+    (page.data.deliveryConflict && !page.data.pickupBlocked) ||
     page.data.contextLoading ||
     page.data.contextLoadFailed ||
     page.data.detailLoadError
   ) {
+    return;
+  }
+  if (page.data.pickupBlocked || isPickupSelectionBlocked(page.data)) {
+    page.setData({
+      error: resolvePickupBlockedMessage(page.data),
+      errorRef: "",
+      authState: "",
+    });
     return;
   }
   if (page._reconcilePromise) {
@@ -602,6 +620,29 @@ async function runCheckoutSubmit(page, deps) {
   if (!isValidContactPhone(deliveryPhone)) {
     page.setData({
       error: "请填写有效的联系手机或固话号码（至少 7 位数字）",
+      errorRef: "",
+      authState: "",
+    });
+    return;
+  }
+  const placeDelivery =
+    placePayload && placePayload.delivery ? placePayload.delivery : null;
+  if (
+    placeDelivery &&
+    placeDelivery.method === "PICKUP" &&
+    (page.data.pickupBlocked ||
+      page.data.pickupUnavailable ||
+      page.data.allowPickup === false ||
+      (!placeDelivery.pickupPointId &&
+        (page.data.shopHasActivePickupPoints ||
+          page.data.hasPickupWhitelist ||
+          page.data.isTakeAllClearance ||
+          page.data.pickupPointsRestricted ||
+          (Array.isArray(page.data.pickupPoints) &&
+            page.data.pickupPoints.length > 0))))
+  ) {
+    page.setData({
+      error: resolvePickupBlockedMessage(page.data),
       errorRef: "",
       authState: "",
     });

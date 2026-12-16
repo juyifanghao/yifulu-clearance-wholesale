@@ -63,19 +63,21 @@ jobs:
             --ignore-unfixed \
             --format table \
             --output /repo/trivy-report.txt \
-            --exit-code 0
+            --exit-code 1
 
       - name: Publish Trivy security summary to GitHub Step Summary
+        if: ${{ !cancelled() }}
         run: |
           {
             echo "### 安全与供应链扫描战报（Trivy CRITICAL/HIGH，仅已修复漏洞）"
             echo ""
             echo '```text'
-            head -n 120 trivy-report.txt || true
+            if [ -f trivy-report.txt ]; then head -n 120 trivy-report.txt; else echo "trivy-report.txt not generated"; fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate CycloneDX SBOM artifact
+        if: ${{ !cancelled() }}
         run: |
           docker run --rm \
             -v "${{ github.workspace }}:/repo" \
@@ -89,6 +91,7 @@ jobs:
             --exit-code 0
 
       - name: Upload Security Report and CycloneDX SBOM
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: security-sbom-${{ github.run_id }}

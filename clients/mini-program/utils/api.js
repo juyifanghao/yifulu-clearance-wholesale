@@ -139,6 +139,28 @@ function buildNetworkError(err) {
   return e;
 }
 
+const PLACEHOLDER_API_DOMAIN = "REPLACE_WITH_YOUR_API_DOMAIN";
+const API_BASE_UNCONFIGURED_MESSAGE =
+  "小程序尚未配置正式后端 HTTPS 域名（config.js 仍为占位符），请先配置合法域名后再使用";
+
+function isApiBaseUnconfigured() {
+  const raw =
+    config && typeof config.apiBase === "string" ? config.apiBase.trim() : "";
+  return !raw || raw.includes(PLACEHOLDER_API_DOMAIN);
+}
+
+/**
+ * @returns {MiniApiError}
+ */
+function buildApiBaseUnconfiguredError() {
+  /** @type {MiniApiError} */
+  const e = new Error(API_BASE_UNCONFIGURED_MESSAGE);
+  e.code = "API_BASE_UNCONFIGURED";
+  e.network = true;
+  e.txOutcome = "REJECTED";
+  return e;
+}
+
 /**
  * @template [T=any]
  * @param {string} path
@@ -149,6 +171,9 @@ function buildNetworkError(err) {
  * @returns {Promise<T>}
  */
 function request(path, method = "GET", data, headers = {}, options = {}) {
+  if (isApiBaseUnconfigured()) {
+    return Promise.reject(buildApiBaseUnconfiguredError());
+  }
   return new Promise((resolve, reject) => {
     const s = session();
     const capturedToken = s && s.token ? s.token : "";
@@ -439,6 +464,9 @@ async function pickImage() {
  * @returns {Promise<{id: string, publicUrl?: string | null}>}
  */
 function uploadMultipart(filePath, purpose) {
+  if (isApiBaseUnconfigured()) {
+    return Promise.reject(buildApiBaseUnconfiguredError());
+  }
   const s = session();
   if (!s) return Promise.reject(loginRequired());
   const capturedToken = s.token || "";
@@ -541,6 +569,9 @@ function cachedOrderMedia(orderId, evidenceId) {
  * @returns {Promise<{statusCode: number, tempFilePath: string}>}
  */
 async function downloadAuthenticatedFile(path, options = {}) {
+  if (isApiBaseUnconfigured()) {
+    throw buildApiBaseUnconfiguredError();
+  }
   const s = session();
   if (!s || !s.token) {
     throw loginRequired();
@@ -617,6 +648,12 @@ async function downloadOrderMedia(orderId, evidenceId) {
 function shipmentTracking(shipmentId) {
   return request("/api/shipments/" + encodeURIComponent(shipmentId) + "/tracking");
 }
+function orderDocument(orderId) {
+  return apiExports.request(
+    "/api/orders/" + encodeURIComponent(orderId) + "/document",
+    "GET",
+  );
+}
 async function openEvidencePdf(evidenceId) {
   const downloaded = await downloadAuthenticatedFile(
     "/api/evidence/" + encodeURIComponent(evidenceId),
@@ -633,7 +670,7 @@ async function openEvidencePdf(evidenceId) {
   );
   return downloaded.tempFilePath;
 }
-module.exports = {
+const apiExports = {
   TAB_PAGES,
   isTabPage,
   go,
@@ -655,5 +692,7 @@ module.exports = {
   downloadAuthenticatedFile,
   downloadOrderMedia,
   shipmentTracking,
+  orderDocument,
   openEvidencePdf,
 };
+module.exports = apiExports;

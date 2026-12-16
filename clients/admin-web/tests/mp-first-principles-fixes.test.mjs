@@ -209,7 +209,10 @@ test("#604: snapshotThumb never leaks /api/media/ on cache miss and returns cach
     },
   });
 
+  const mpConfig = require(path.join(mpRoot, "config.js"));
+  const prevApiBase = mpConfig.apiBase;
   try {
+    mpConfig.apiBase = "https://mock.yifulu.test";
     const api = require(path.join(mpRoot, "utils/api.js"));
     const format = require(path.join(mpRoot, "utils/format.js"));
     api.clearSession();
@@ -248,6 +251,7 @@ test("#604: snapshotThumb never leaks /api/media/ on cache miss and returns cach
       "wxfile://tmp/ord_604_ev_99.png",
     );
   } finally {
+    mpConfig.apiBase = prevApiBase;
     if (prevWx) {
       Object.defineProperty(globalThis, "wx", prevWx);
     } else {

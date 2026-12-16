@@ -108,9 +108,17 @@ function createWxHarness(
     },
   };
 
+  const originalApiBase = (
+    require(path.join(MP_ROOT, "config.js")) as { apiBase: string }
+  ).apiBase;
+
   function loadFreshModules() {
     purgeMiniProgramModuleCache();
     capturedPageDef = null;
+    const config = require(path.join(MP_ROOT, "config.js")) as {
+      apiBase: string;
+    };
+    config.apiBase = "https://mock.yifulu.test";
     const txRecovery = require(path.join(MP_ROOT, "utils/txRecovery.js"));
     const api = require(path.join(MP_ROOT, "utils/api.js"));
     const ui = require(path.join(MP_ROOT, "utils/ui.js"));
@@ -151,6 +159,10 @@ function createWxHarness(
   }
 
   function restore() {
+    const config = require(path.join(MP_ROOT, "config.js")) as {
+      apiBase: string;
+    };
+    config.apiBase = originalApiBase;
     purgeMiniProgramModuleCache();
     if (originalWx === undefined) {
       delete (globalThis as Record<string, unknown>).wx;

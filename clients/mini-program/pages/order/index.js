@@ -15,6 +15,10 @@ const {
 } = require("../../utils/orderView");
 const { nextExpiryDelayMs } = require("../../utils/clearanceValidity");
 const orderModel = require("../../utils/orderDetailModel");
+const {
+  normalizeOrderDocument,
+  buildOrderDocumentCopyText,
+} = require("../../utils/orderDocument");
 
 function settleCall(fn) {
   return Promise.allSettled([Promise.resolve().then(fn)]).then((list) => list[0]);
@@ -42,6 +46,7 @@ function buildSupportedInvoiceTypesHint(types) {
 
 Page({
   _thumbSeq: 0,
+  _docSeq: 0,
   /** @type {number | null} */
   _expiryTimer: null,
   _hidden: false,
@@ -76,6 +81,10 @@ Page({
     logisticsTrackingConfigured: false,
     liveMode: false,
     historyView: null,
+    orderDocOpen: false,
+    orderDocLoading: false,
+    orderDocError: "",
+    orderDoc: null,
     busy: false,
     error: "",
     errorRef: "",
@@ -109,6 +118,7 @@ Page({
   onUnload() {
     this._unloaded = true;
     this._hidden = true;
+    this._docSeq = (this._docSeq || 0) + 1;
     this.clearExpiryTimer();
   },
   clearExpiryTimer() {
@@ -241,7 +251,7 @@ Page({
         merchantSellerType, shopServicePhone, shopTaxPolicy,
         canRequestOnlineInvoice, taxPolicySummary,
       });
-      if (Number((detailState.order && detailState.order.totalCents) || 0) < 200000) {
+      if (orderModel.isMobileBankFloorBlocked(detailState.order, detailState.payment)) {
         detailState.bank = false;
         detailState.bankPayee = null;
       }
@@ -639,12 +649,16 @@ Page({
   },
   voucher() {
     if (this.blockIfOrderExpired()) return Promise.resolve();
-    const orderTotalCents = Number(
-      (this.data.order && this.data.order.totalCents) || 0,
-    );
-    if (!this.data.bank || orderTotalCents < 200000) {
+    if (orderModel.isMobileBankFloorBlocked(this.data.order, this.data.payment)) {
       this.setData({
         error: "¥2,000 以下订单请使用微信支付，暂不支持对公转账",
+        errorRef: "",
+      });
+      return Promise.resolve();
+    }
+    if (!this.data.bank) {
+      this.setData({
+        error: "当前订单暂不支持对公转账，请使用其他方式付款",
         errorRef: "",
       });
       return Promise.resolve();
@@ -824,6 +838,91 @@ Page({
   },
   aftersales() {
     ui.go("/pages/aftersales/index?orderId=" + encodeURIComponent(this.data.id));
+  },
+  openOrderDocument() {
+    if (!this.data.id) return Promise.resolve(null);
+    const seq = (this._docSeq || 0) + 1;
+    this._docSeq = seq;
+    this.setData({
+      orderDocOpen: true,
+      orderDocLoading: true,
+      orderDocError: "",
+      orderDoc: null,
+    });
+    const fetcher =
+      typeof api.orderDocument === "function"
+        ? () => api.orderDocument(this.data.id)
+        : () =>
+            api.request(
+              "/api/orders/" + encodeURIComponent(this.data.id) + "/document",
+              "GET",
+            );
+    return Promise.resolve()
+      .then(fetcher)
+      .then((res) => {
+        if (this._unloaded || this._docSeq !== seq) return null;
+        const normalized = normalizeOrderDocument(res, this.data.order);
+        if (!normalized) {
+          this.setData({
+            orderDocLoading: false,
+            orderDocError: "采购订单确认单加载失败，请稍后重试",
+            orderDoc: null,
+          });
+          return null;
+        }
+        this.setData({
+          orderDocLoading: false,
+          orderDocError: "",
+          orderDoc: normalized,
+        });
+        return normalized;
+      })
+      .catch((err) => {
+        if (this._unloaded || this._docSeq !== seq) return null;
+        /** @type {Record<string, any>} */
+        const patch = {
+          orderDocLoading: false,
+          orderDoc: null,
+          orderDocError:
+            (err && err.message) || "采购订单确认单加载失败，请稍后重试",
+        };
+        if (
+          err &&
+          (err.loginRequired ||
+            err.status === 401 ||
+            err.code === "LOGIN_REQUIRED" ||
+            err.code === "UNAUTHORIZED")
+        ) {
+          patch.authState = "LOGIN_REQUIRED";
+          patch.orderDocOpen = false;
+        } else if (err && err.forbidden) {
+          patch.authState = "FORBIDDEN";
+        }
+        this.setData(patch);
+        return null;
+      });
+  },
+  closeOrderDocument() {
+    this._docSeq = (this._docSeq || 0) + 1;
+    this.setData({
+      orderDocOpen: false,
+      orderDocLoading: false,
+      orderDocError: "",
+    });
+  },
+  copyOrderDocumentSummary() {
+    const summary = buildOrderDocumentCopyText(this.data.orderDoc, this.data.order);
+    if (!summary) return;
+    if (typeof ui.copyText === "function") {
+      ui.copyText(summary, "采购确认单摘要已复制");
+      return;
+    }
+    if (typeof wx !== "undefined" && typeof wx.setClipboardData === "function") {
+      wx.setClipboardData({
+        data: summary,
+        success: () => this.toastNone("采购确认单摘要已复制"),
+      });
+    }
   },
   prefetchOrderThumbs(order) {
     if (!order || !order.id || !Array.isArray(order.lines) || !order.lines.length) {

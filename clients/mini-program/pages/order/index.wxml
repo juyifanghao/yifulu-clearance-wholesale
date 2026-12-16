@@ -82,16 +82,16 @@
       <view wx:if="{{order.payExpired}}" class="note pay-expired-note">订单支付时效已截止，请重新下单</view>
       <button wx:if="{{wechat && (!payment || payment.channel === 'WECHAT')}}" class="primary pay-btn" bindtap="pay" disabled="{{busy || order.payExpired}}">微信支付 ¥{{order.totalText}}</button>
       <button wx:if="{{simulator && (!payment || payment.channel === 'WECHAT')}}" class="primary pay-btn" bindtap="simulatePay" disabled="{{busy || order.payExpired}}">模拟微信支付（演示，不扣款）</button>
-      <block wx:if="{{bank && order.totalCents >= 200000 && (!payment || payment.channel === 'BANK')}}">
-        <view class="note">大额企业对公转账（满 ¥2,000）支持上传银行回单，亦可登录 PC 端对公核验与打印报价</view>
+      <block wx:if="{{bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')) && (!payment || payment.channel === 'BANK')}}">
+        <view class="note">{{payment && payment.channel === 'BANK' && order.totalCents < 200000 ? '当前订单已绑定对公转账通道，可继续上传或补充银行回单' : '大额企业对公转账（满 ¥2,000）支持上传银行回单，亦可登录 PC 端对公核验与打印报价'}}</view>
         <view class="label">付款户名与转账备注（选填）</view>
         <input value="{{payerNote}}" bindinput="onPayerNote" placeholder="填写付款方户名或转账备注（最多 500 字）" maxlength="500" disabled="{{busy || order.payExpired}}"/>
         <button class="secondary pay-btn" bindtap="voucher" disabled="{{busy || order.payExpired}}">{{latestVoucher && latestVoucher.state === 'REJECTED' ? '重新上传对公转账回单' : (latestVoucher && latestVoucher.state === 'SUBMITTED' ? '补充上传转账回单' : '上传对公转账回单')}}</button>
       </block>
       <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'SUBMITTED'}}" class="note">水单审核中：财务正在核对对公到账流水{{latestVoucher.submittedText ? '（提交于 ' + latestVoucher.submittedText + '）' : ''}}</view>
       <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'REJECTED'}}" class="error">水单已驳回：{{latestVoucher.rejectReason}}</view>
-      <view wx:if="{{bank && order.totalCents >= 200000 && bankPayee}}" class="note">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
-      <view wx:if="{{!wechat && !simulator && !(bank && order.totalCents >= 200000)}}" class="note">暂未开通在线收款，请联系商家</view>
+      <view wx:if="{{bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')) && (!payment || payment.channel === 'BANK') && bankPayee}}" class="note">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
+      <view wx:if="{{!wechat && !simulator && !(bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')))}}" class="note">暂未开通在线收款，请联系商家</view>
     </view>
 
     <!-- 提货码面板 -->
@@ -410,6 +410,7 @@
     <view class="card">
       <view class="card-head">
         <text class="card-title">订单信息</text>
+        <view class="btn btn-sm btn-ghost" bindtap="openOrderDocument">采购确认单</view>
       </view>
       <view class="kv kv-wide">
         <text class="k">订单号</text>
@@ -535,6 +536,119 @@
         <view class="row sheet-actions">
           <button class="secondary" bindtap="closeInvoiceForm" disabled="{{busy}}">取消</button>
           <button class="primary" bindtap="submitInvoiceRequest" loading="{{busy}}" disabled="{{busy}}">提交开票申请</button>
+        </view>
+      </view>
+    </block>
+
+    <!-- 企业采购确认单底部抽屉 -->
+    <block wx:if="{{orderDocOpen}}">
+      <view class="sheet-mask" bindtap="closeOrderDocument"></view>
+      <view class="sheet doc-sheet" catchtap="noop">
+        <view class="sheet-close" bindtap="closeOrderDocument">×</view>
+        <view class="sheet-header-row">
+          <view class="card-title sheet-title">《采购订单确认单》</view>
+        </view>
+        <view wx:if="{{orderDocLoading}}" class="muted doc-loading">正在加载权威采购确认单…</view>
+        <view wx:elif="{{orderDocError}}" class="error">{{orderDocError}}</view>
+        <block wx:elif="{{orderDoc}}">
+          <view class="doc-meta-banner">
+            <view class="doc-meta-no tabular-nums">单据编号：{{orderDoc.documentNo}}</view>
+            <view class="muted tabular-nums">订单号：{{orderDoc.orderId}}</view>
+            <view class="muted tabular-nums">下单时间：{{orderDoc.orderCreatedText}} · 生成时间：{{orderDoc.generatedAtText}}</view>
+            <view class="row-inline doc-tags">
+              <text class="tag tag-blue">{{orderDoc.sceneText}}</text>
+              <text class="tag tag-orange">{{orderDoc.sellerTypeText}}</text>
+              <text class="tag tag-gray">{{orderDoc.orderStateText}} / {{orderDoc.paymentStateText}}</text>
+            </view>
+          </view>
+
+          <view class="doc-section">
+            <view class="kv kv-wide">
+              <text class="k">买方账号</text>
+              <text class="v mono">{{orderDoc.buyerId}}</text>
+            </view>
+            <view class="kv kv-wide">
+              <text class="k">卖方法定主体</text>
+              <text class="v">{{orderDoc.sellerLegalName}}</text>
+            </view>
+            <view class="kv kv-wide">
+              <text class="k">店铺名称</text>
+              <text class="v">{{orderDoc.shopName}}</text>
+            </view>
+            <view class="kv kv-wide">
+              <text class="k">收款账户引用</text>
+              <text class="v mono">{{orderDoc.payeeRefSummary}}</text>
+            </view>
+            <view class="kv kv-wide">
+              <text class="k">交付与履约</text>
+              <text class="v">{{orderDoc.deliveryMethodText}} · {{orderDoc.fulfillmentSummaryText}}</text>
+            </view>
+            <view class="kv kv-wide">
+              <text class="k">运费说明</text>
+              <text class="v">{{orderDoc.freightSummaryText}}</text>
+            </view>
+            <view class="kv kv-wide">
+              <text class="k">卖家税票承诺</text>
+              <text class="v">{{orderDoc.taxPromiseSummary}}</text>
+            </view>
+          </view>
+
+          <view class="label">采购商品明细（共 {{orderDoc.lines.length}} 项）</view>
+          <view class="doc-lines">
+            <view wx:for="{{orderDoc.lines}}" wx:key="lineId" class="doc-line-card">
+              <view class="row-between">
+                <text class="doc-line-title">{{item.title}}</text>
+                <text class="doc-line-subtotal tabular-nums">¥{{item.lineSubtotalText}}</text>
+              </view>
+              <view class="muted tabular-nums">
+                数量 ×{{item.quantity}} · 单价 ¥{{item.unitPriceText}}{{item.priceBasisText ? '（' + item.priceBasisText + '）' : ''}}
+              </view>
+              <view wx:if="{{item.specAndDisclosureSummary}}" class="doc-line-spec">
+                {{item.specAndDisclosureSummary}}
+              </view>
+            </view>
+          </view>
+
+          <view class="doc-totals-box">
+            <view class="summary-row">
+              <text class="muted">货款小计</text>
+              <text class="tabular-nums">¥{{orderDoc.goodsText}}</text>
+            </view>
+            <view class="summary-row">
+              <text class="muted">运费</text>
+              <text class="tabular-nums">¥{{orderDoc.freightText}}</text>
+            </view>
+            <view class="summary-row">
+              <text class="muted">订单总额</text>
+              <text class="tabular-nums">¥{{orderDoc.totalText}}</text>
+            </view>
+            <view wx:if="{{orderDoc.refundedCents > 0}}" class="summary-row">
+              <text class="muted">已退金额</text>
+              <text class="tabular-nums">¥{{orderDoc.refundedText}}</text>
+            </view>
+            <view class="summary-row doc-net-row">
+              <text class="order-fee-total-label">净实付金额</text>
+              <text class="price tabular-nums">¥{{orderDoc.netPaidText}}</text>
+            </view>
+          </view>
+
+          <view wx:if="{{orderDoc.disclosureAckDigest || orderDoc.disclosureAckAtText}}" class="doc-digest-box" style="margin-bottom:14rpx">
+            <view class="doc-digest-label">瑕疵知情确认留痕</view>
+            <view wx:if="{{orderDoc.disclosureAckAtText}}" class="muted tabular-nums">
+              确认时间：{{orderDoc.disclosureAckAtText}}
+            </view>
+            <view wx:if="{{orderDoc.disclosureAckDigest}}" class="mono doc-digest-hash">{{orderDoc.disclosureAckDigest}}</view>
+          </view>
+
+          <view class="doc-digest-box">
+            <view class="doc-digest-label">防伪核验摘要（SHA-256）</view>
+            <view class="mono doc-digest-hash">{{orderDoc.antiCounterfeitSha256 || '—'}}</view>
+          </view>
+        </block>
+
+        <view class="row sheet-actions">
+          <button class="secondary" bindtap="copyOrderDocumentSummary" disabled="{{!orderDoc || orderDocLoading}}">复制确认单摘要</button>
+          <button class="primary" bindtap="closeOrderDocument">关闭</button>
         </view>
       </view>
     </block>

@@ -10,12 +10,14 @@ import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotify
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.job.SchedulerHeartbeat;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
@@ -84,12 +86,14 @@ public class MarketConfiguration {
             WechatSubscriptionNotifyPort wechatSubscriptionNotifyPort,
             ReliabilityJobs reliabilityJobs,
             MarketHealthMonitor healthMonitor,
-            SchedulerHeartbeat schedulerHeartbeat) {
+            SchedulerHeartbeat schedulerHeartbeat,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
         return () -> {
             eventJournal.attachWechatShipping(wechatShippingSyncCases);
             eventJournal.attachWechatSubscriptionNotifier(wechatSubscriptionNotifyPort);
             reliabilityJobs.attachWechatShipping(wechatShippingSyncCases);
             healthMonitor.attachSchedulerHeartbeat(schedulerHeartbeat::healthy);
+            meterRegistryProvider.ifAvailable(healthMonitor::bindMetrics);
             MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identityCases);
         };
     }

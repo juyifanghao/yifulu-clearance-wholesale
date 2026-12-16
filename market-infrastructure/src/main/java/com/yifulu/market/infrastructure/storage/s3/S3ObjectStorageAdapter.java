@@ -10,8 +10,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -19,7 +29,6 @@ import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
 import software.amazon.awssdk.core.signer.Presigner;
 import software.amazon.awssdk.core.signer.Signer;
 import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.SdkHttpFullRequest;
 import software.amazon.awssdk.http.auth.aws.signer.AwsV4FamilyHttpSigner;
 import software.amazon.awssdk.http.auth.aws.signer.AwsV4HttpSigner;
@@ -51,8 +60,12 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
 
     private final S3StorageConfig config;
     private final S3Client s3Client;
+    private final S3Client healthProbeClient;
+    private final boolean ownsHealthProbeClient;
     private final S3Presigner s3Presigner;
     private final Clock clock;
+    private final ExecutorService healthProbeExecutor;
+    private volatile boolean closed;
 
     /** 使用官方 AWS SDK v2 客户端与系统 UTC 时钟构造适配器。 */
     public S3ObjectStorageAdapter(S3StorageConfig config) {
@@ -61,7 +74,13 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
 
     /** 使用官方 AWS SDK v2 客户端与自定义时钟构造适配器（便于确定性测试）。 */
     public S3ObjectStorageAdapter(S3StorageConfig config, Clock clock) {
-        this(config, defaultS3Client(config), defaultS3Presigner(config), clock);
+        this(
+                Objects.requireNonNull(config, "config"),
+                defaultS3Client(config),
+                defaultHealthProbeClient(config),
+                true,
+                defaultS3Presigner(config),
+                Objects.requireNonNull(clock, "clock"));
     }
 
     /** 完整依赖注入构造器。 */
@@ -70,10 +89,42 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
             S3Client s3Client,
             S3Presigner s3Presigner,
             Clock clock) {
+        this(config, s3Client, s3Client, false, s3Presigner, clock);
+    }
+
+    private S3ObjectStorageAdapter(
+            S3StorageConfig config,
+            S3Client s3Client,
+            S3Client healthProbeClient,
+            boolean ownsHealthProbeClient,
+            S3Presigner s3Presigner,
+            Clock clock) {
         this.config = Objects.requireNonNull(config, "config");
         this.s3Client = Objects.requireNonNull(s3Client, "s3Client");
+        this.healthProbeClient = Objects.requireNonNull(healthProbeClient, "healthProbeClient");
+        this.ownsHealthProbeClient = ownsHealthProbeClient;
         this.s3Presigner = Objects.requireNonNull(s3Presigner, "s3Presigner");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.healthProbeExecutor = newHealthProbeExecutor();
+    }
+
+    private static ExecutorService newHealthProbeExecutor() {
+        AtomicInteger threadSeq = new AtomicInteger(1);
+        ThreadFactory daemonFactory = runnable -> {
+            Thread thread = new Thread(runnable, "s3-health-probe-" + threadSeq.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                4,
+                4,
+                30L,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(4),
+                daemonFactory,
+                new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
     }
 
     private static StaticCredentialsProvider credentialsProvider(S3StorageConfig config) {
@@ -90,22 +141,33 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
     }
 
     private static S3Client defaultS3Client(S3StorageConfig config) {
+        return buildS3Client(config, config.connectTimeout(), config.requestTimeout());
+    }
+
+    /** 构造专用于健康探测的轻量 {@link S3Client}，将 TCP 建连与读超时严格收紧至 {@code healthProbeTimeout}。 */
+    public static S3Client defaultHealthProbeClient(S3StorageConfig config) {
         Objects.requireNonNull(config, "config");
-        SdkHttpClient httpClient = UrlConnectionHttpClient.builder()
-                .connectionTimeout(config.connectTimeout())
-                .socketTimeout(config.requestTimeout())
-                .build();
+        return buildS3Client(config, config.healthProbeTimeout(), config.healthProbeTimeout());
+    }
+
+    private static S3Client buildS3Client(
+            S3StorageConfig config,
+            Duration connectionTimeout,
+            Duration socketTimeout) {
+        Objects.requireNonNull(config, "config");
         return S3Client.builder()
                 .endpointOverride(config.endpoint())
                 .region(Region.of(config.region()))
                 .credentialsProvider(credentialsProvider(config))
                 .serviceConfiguration(serviceConfiguration(config))
-                .httpClient(httpClient)
+                .httpClientBuilder(UrlConnectionHttpClient.builder()
+                        .connectionTimeout(connectionTimeout)
+                        .socketTimeout(socketTimeout))
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
                 .overrideConfiguration(c -> c
-                        .apiCallTimeout(config.requestTimeout())
-                        .apiCallAttemptTimeout(config.requestTimeout())
+                        .apiCallTimeout(socketTimeout)
+                        .apiCallAttemptTimeout(socketTimeout)
                         .retryStrategy(DefaultRetryStrategy.doNotRetry()))
                 .build();
     }
@@ -289,18 +351,70 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
 
     @Override
     public boolean healthy() {
-        return probeBucket(StorageVisibility.PUBLIC_MEDIA) && probeBucket(StorageVisibility.PRIVATE_SENSITIVE);
+        if (closed) {
+            return false;
+        }
+        if (config.publicBucket().equals(config.privateBucket())) {
+            return probeBucket(StorageVisibility.PUBLIC_MEDIA);
+        }
+        long waitTimeoutMs = Math.max(1L, config.healthProbeTimeout().plusMillis(500).toMillis());
+        CompletableFuture<Boolean> publicFuture = null;
+        CompletableFuture<Boolean> privateFuture = null;
+        try {
+            publicFuture = CompletableFuture.supplyAsync(
+                    () -> probeBucket(StorageVisibility.PUBLIC_MEDIA), healthProbeExecutor);
+            privateFuture = CompletableFuture.supplyAsync(
+                    () -> probeBucket(StorageVisibility.PRIVATE_SENSITIVE), healthProbeExecutor);
+            CompletableFuture.allOf(publicFuture, privateFuture).get(waitTimeoutMs, TimeUnit.MILLISECONDS);
+            return !closed && Boolean.TRUE.equals(publicFuture.join()) && Boolean.TRUE.equals(privateFuture.join());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            cancelQuietly(publicFuture);
+            cancelQuietly(privateFuture);
+            return false;
+        } catch (TimeoutException | ExecutionException | RuntimeException ex) {
+            cancelQuietly(publicFuture);
+            cancelQuietly(privateFuture);
+            return false;
+        }
+    }
+
+    private static void cancelQuietly(CompletableFuture<Boolean> future) {
+        if (future != null) {
+            future.cancel(true);
+        }
     }
 
     @Override
     public void close() {
-        s3Presigner.close();
-        s3Client.close();
+        closed = true;
+        healthProbeExecutor.shutdownNow();
+        try {
+            s3Presigner.close();
+        } finally {
+            try {
+                if (ownsHealthProbeClient && healthProbeClient != s3Client) {
+                    healthProbeClient.close();
+                }
+            } finally {
+                s3Client.close();
+            }
+        }
     }
 
     private boolean probeBucket(StorageVisibility visibility) {
+        if (closed) {
+            return false;
+        }
         try {
-            s3Client.headBucket(HeadBucketRequest.builder().bucket(bucketFor(visibility)).build());
+            AwsRequestOverrideConfiguration probeOverride = AwsRequestOverrideConfiguration.builder()
+                    .apiCallTimeout(config.healthProbeTimeout())
+                    .apiCallAttemptTimeout(config.healthProbeTimeout())
+                    .build();
+            healthProbeClient.headBucket(HeadBucketRequest.builder()
+                    .bucket(bucketFor(visibility))
+                    .overrideConfiguration(probeOverride)
+                    .build());
             return true;
         } catch (RuntimeException e) {
             return false;

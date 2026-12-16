@@ -36,6 +36,14 @@ function createInitialCheckoutData(canChooseAddress) {
     shopLegalName: "",
     sellerType: "",
     fulfillmentModes: [],
+    scene: "",
+    isTakeAllClearance: false,
+    pickupPointsRestricted: false,
+    shopHasActivePickupPoints: false,
+    hasPickupWhitelist: false,
+    pickupUnavailable: false,
+    pickupUnavailableReason: "",
+    pickupBlocked: false,
     disclosureView: null,
     clearanceDisclosures: [],
     listingUnavailable: false,
@@ -87,11 +95,19 @@ function normalizePickupPoints(rawList, activeId) {
     : clean.length
       ? clean[0].id
       : "";
-  const list = clean.map((p) =>
-    Object.assign({}, p, {
+  const list = clean.map((p) => {
+    const entry = Object.assign({}, p, {
       selected: p.id === chosenId,
-    }),
-  );
+    });
+    if (
+      Object.prototype.hasOwnProperty.call(p, "supportsHeavyClearance") &&
+      p.supportsHeavyClearance !== undefined &&
+      p.supportsHeavyClearance !== null
+    ) {
+      entry.supportsHeavyClearance = Boolean(p.supportsHeavyClearance);
+    }
+    return entry;
+  });
   const selected = list.find((p) => p.id === chosenId) || null;
   return { list, chosenId, selected };
 }
@@ -146,6 +162,11 @@ function buildUnavailableStatePatch(cause) {
   return {
     listingUnavailable: true,
     deliveryConflict: false,
+    pickupBlocked: false,
+    pickupUnavailable: false,
+    pickupUnavailableReason: "",
+    shopHasActivePickupPoints: false,
+    hasPickupWhitelist: false,
     blockedReason: resolveListingUnavailableMessage(cause),
     contextLoading: false,
     contextLoadFailed: false,
@@ -155,6 +176,9 @@ function buildUnavailableStatePatch(cause) {
     shopLegalName: "",
     sellerType: "",
     fulfillmentModes: [],
+    scene: "",
+    isTakeAllClearance: false,
+    pickupPointsRestricted: false,
     disclosureView: null,
     shopMeta: null,
     pickupPoints: [],
@@ -171,10 +195,152 @@ function buildUnavailableStatePatch(cause) {
   };
 }
 
+function hasEnabledPickupPoint(list) {
+  return (
+    Array.isArray(list) &&
+    list.some((p) => Boolean(p && p.id && p.enabled !== false))
+  );
+}
+
+function isPickupSelectionBlocked(data) {
+  if (!data) return false;
+  if (data.pickupBlocked || data.deliveryConflict) return true;
+  if (data.method !== "PICKUP") return false;
+  if (data.pickupUnavailable || data.allowPickup === false) {
+    return true;
+  }
+  const points = Array.isArray(data.pickupPoints) ? data.pickupPoints : [];
+  if (points.length > 0) {
+    if (!data.pickupPointId) return true;
+    return !points.some((p) => p && p.id === data.pickupPointId);
+  }
+  return Boolean(
+    data.shopHasActivePickupPoints ||
+      data.hasPickupWhitelist ||
+      data.isTakeAllClearance ||
+      data.pickupPointsRestricted,
+  );
+}
+
+function resolvePickupBlockedMessage(data) {
+  if (data) {
+    if (data.pickupUnavailableReason) return data.pickupUnavailableReason;
+    if (data.blockedReason) return data.blockedReason;
+    const points = Array.isArray(data.pickupPoints) ? data.pickupPoints : [];
+    if (data.method === "PICKUP" && points.length > 0 && !data.pickupPointId) {
+      return "请先选择自提门店后再试算或提交订单";
+    }
+    if (data.isTakeAllClearance) {
+      return "当前整批清仓暂无符合重货大件要求的自提仓库，暂无法使用门店自提";
+    }
+    if (data.hasPickupWhitelist) {
+      return "当前清仓批次指定的自提网点暂不可用，暂无法使用门店自提";
+    }
+  }
+  return "当前批次暂无可用的自提仓库，请选择快递物流或返回重选";
+}
+
+function buildPickupUnavailableReason({ hasWhitelist, isTakeAllClearance, allowShip }) {
+  if (!allowShip) {
+    if (isTakeAllClearance) {
+      return "当前整批清仓仅支持门店自提，但商家暂无符合重货大件要求的自提仓库，暂无法下单，请联系商家确认或返回重选";
+    }
+    if (hasWhitelist) {
+      return "当前清仓批次仅限指定网点自提，但暂无可用的指定自提仓库，暂无法下单，请联系商家确认或返回重选";
+    }
+    return "当前商品仅支持门店自提，但商家暂无可用的自提仓库，暂无法下单，请联系商家确认或返回重选";
+  }
+  if (isTakeAllClearance) {
+    return "当前整批清仓暂无符合重货大件要求的自提仓库，已自动切换为快递物流";
+  }
+  if (hasWhitelist) {
+    return "当前清仓批次指定的自提网点暂不可用，已自动切换为快递物流";
+  }
+  return "当前批次暂无可用的自提仓库，已自动切换为快递物流";
+}
+
+function resolveCheckoutDeliveryState(params) {
+  const {
+    deliveryConflict: baseConflict = false,
+    deliveryMethods: baseMethods = [],
+    currentMethod = "",
+    pickupPoints = [],
+    shopHasActivePickupPoints = false,
+    hasWhitelist = false,
+    isTakeAllClearance = false,
+    pickupPointsRestricted = false,
+  } = params || {};
+
+  const baseAllowShip = !baseConflict && baseMethods.includes("SHIP");
+  const baseAllowPickup = !baseConflict && baseMethods.includes("PICKUP");
+  const list = Array.isArray(pickupPoints) ? pickupPoints : [];
+
+  const pickupUnavailable = Boolean(
+    baseAllowPickup &&
+      list.length === 0 &&
+      (shopHasActivePickupPoints ||
+        hasWhitelist ||
+        isTakeAllClearance ||
+        pickupPointsRestricted),
+  );
+
+  if (pickupUnavailable) {
+    const reason = buildPickupUnavailableReason({
+      hasWhitelist,
+      isTakeAllClearance,
+      allowShip: baseAllowShip,
+    });
+    if (baseAllowShip) {
+      return {
+        allowShip: true,
+        allowPickup: false,
+        deliveryMethods: ["SHIP"],
+        deliveryConflict: false,
+        pickupBlocked: false,
+        pickupUnavailable: true,
+        pickupUnavailableReason: reason,
+        blockedReason: "",
+        method: "SHIP",
+      };
+    }
+    return {
+      allowShip: false,
+      allowPickup: false,
+      deliveryMethods: [],
+      deliveryConflict: true,
+      pickupBlocked: true,
+      pickupUnavailable: true,
+      pickupUnavailableReason: reason,
+      blockedReason: reason,
+      method: "",
+    };
+  }
+
+  let method = currentMethod;
+  if (baseConflict) {
+    method = "";
+  } else if (!baseMethods.includes(method)) {
+    method = baseMethods[0] || "";
+  }
+
+  return {
+    allowShip: baseAllowShip,
+    allowPickup: baseAllowPickup,
+    deliveryMethods: baseConflict ? [] : baseMethods.slice(),
+    deliveryConflict: Boolean(baseConflict),
+    pickupBlocked: false,
+    pickupUnavailable: false,
+    pickupUnavailableReason: "",
+    blockedReason: "",
+    method,
+  };
+}
+
 function canAutoPreviewCheckout(data) {
   if (
     data.listingUnavailable ||
     data.deliveryConflict ||
+    data.pickupBlocked ||
     data.contextLoading ||
     data.contextLoadFailed ||
     data.detailLoadError
@@ -187,9 +353,7 @@ function canAutoPreviewCheckout(data) {
   const hasPhone = isValidContactPhone(data.phone);
   if (!hasSelections || !hasReceiver || !hasPhone) return false;
   if (data.method === "PICKUP") {
-    return (data.pickupPoints || []).length > 0
-      ? Boolean(data.pickupPointId)
-      : true;
+    return !isPickupSelectionBlocked(data);
   }
   return Boolean(String(data.address || "").trim());
 }
@@ -323,6 +487,25 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     if (allowPickup) deliveryMethods.push("PICKUP");
     if (!deliveryMethods.length) deliveryMethods.push("SHIP", "PICKUP");
   }
+  const firstValid = valid[0] || null;
+  const scene = (firstValid && firstValid.scene) || "";
+  const saleMode = (firstValid && firstValid.saleMode) || "";
+  const dealMode = (firstValid && firstValid.dealMode) || "";
+  const allowedPickupPointIds =
+    firstValid &&
+    Array.isArray(firstValid.allowedPickupPointIds) &&
+    firstValid.allowedPickupPointIds.length > 0
+      ? firstValid.allowedPickupPointIds.filter(Boolean)
+      : null;
+  const hasExplicitPickupPoints = Boolean(
+    firstValid && Array.isArray(firstValid.pickupPoints),
+  );
+  const pickupPointsRestricted = Boolean(
+    allowedPickupPointIds || (scene === "CLEARANCE" && hasExplicitPickupPoints),
+  );
+  const isTakeAllClearance =
+    scene === "CLEARANCE" &&
+    (saleMode === "TAKE_ALL" || dealMode === "TAKE_ALL");
   return {
     unavailableError: null,
     valid,
@@ -335,13 +518,16 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     fulfillmentModes,
     deliveryMethods,
     deliveryConflict,
-    merchantId: (valid[0] && valid[0].merchantId) || "",
-    shopName: (valid[0] && valid[0].merchantName) || "",
-    sellerType: (valid[0] && valid[0].sellerType) || "",
-    rawPoints:
-      valid[0] && Array.isArray(valid[0].pickupPoints)
-        ? valid[0].pickupPoints
-        : [],
+    scene,
+    saleMode,
+    dealMode,
+    allowedPickupPointIds,
+    pickupPointsRestricted,
+    isTakeAllClearance,
+    merchantId: (firstValid && firstValid.merchantId) || "",
+    shopName: (firstValid && firstValid.merchantName) || "",
+    sellerType: (firstValid && firstValid.sellerType) || "",
+    rawPoints: hasExplicitPickupPoints ? firstValid.pickupPoints : [],
   };
 }
 
@@ -425,13 +611,49 @@ function extractClearanceDisclosures(items, quote, uiHelper) {
   return out;
 }
 
+function enrichPointWithDetailFallback(shopPoint, basePointById) {
+  if (!shopPoint || !shopPoint.id) return shopPoint;
+  const basePoint = basePointById.get(shopPoint.id);
+  if (
+    basePoint &&
+    typeof shopPoint.supportsHeavyClearance !== "boolean" &&
+    typeof basePoint.supportsHeavyClearance === "boolean"
+  ) {
+    return Object.assign({}, shopPoint, {
+      supportsHeavyClearance: basePoint.supportsHeavyClearance,
+    });
+  }
+  return shopPoint;
+}
+
 function mergeShopDetails(base, shop) {
-  let shopName = base.shopName || "";
+  const safeBase = base || {};
+  let shopName = safeBase.shopName || "";
   let shopLegalName = "";
-  let sellerType = base.sellerType || "";
+  let sellerType = safeBase.sellerType || "";
   let shopPickupAddress = "";
   let shopPhone = "";
-  let rawPoints = Array.isArray(base.rawPoints) ? base.rawPoints : [];
+  const basePoints = Array.isArray(safeBase.rawPoints)
+    ? safeBase.rawPoints
+    : [];
+  const hasWhitelist =
+    Array.isArray(safeBase.allowedPickupPointIds) &&
+    safeBase.allowedPickupPointIds.length > 0;
+  const isClearance = safeBase.scene === "CLEARANCE";
+  const isTakeAll =
+    isClearance &&
+    (safeBase.saleMode === "TAKE_ALL" || safeBase.dealMode === "TAKE_ALL");
+  const isRestricted =
+    typeof safeBase.pickupPointsRestricted === "boolean"
+      ? safeBase.pickupPointsRestricted
+      : isClearance && Array.isArray(safeBase.rawPoints);
+
+  const basePointById = new Map();
+  for (const p of basePoints) {
+    if (p && p.id) basePointById.set(p.id, p);
+  }
+
+  let rawPoints = basePoints.slice();
   if (shop) {
     shopName = shop.shopName || shopName;
     shopLegalName = shop.legalName || "";
@@ -439,9 +661,46 @@ function mergeShopDetails(base, shop) {
     shopPickupAddress = shop.pickupAddress || "";
     shopPhone = shop.servicePhone || "";
     if (Array.isArray(shop.pickupPoints)) {
-      rawPoints = shop.pickupPoints;
+      if (hasWhitelist) {
+        const allowedSet = new Set(
+          safeBase.allowedPickupPointIds.filter(Boolean),
+        );
+        rawPoints = shop.pickupPoints
+          .filter((p) => p && p.id && allowedSet.has(p.id))
+          .map((p) => enrichPointWithDetailFallback(p, basePointById));
+      } else if (isRestricted) {
+        const detailAllowedIds = new Set(basePointById.keys());
+        rawPoints = shop.pickupPoints
+          .filter((p) => p && p.id && detailAllowedIds.has(p.id))
+          .map((p) => enrichPointWithDetailFallback(p, basePointById));
+      } else {
+        rawPoints = shop.pickupPoints
+          .slice()
+          .map((p) => enrichPointWithDetailFallback(p, basePointById));
+      }
+    } else if (hasWhitelist) {
+      const allowedSet = new Set(
+        safeBase.allowedPickupPointIds.filter(Boolean),
+      );
+      rawPoints = rawPoints.filter((p) => p && p.id && allowedSet.has(p.id));
     }
+  } else if (hasWhitelist) {
+    const allowedSet = new Set(safeBase.allowedPickupPointIds.filter(Boolean));
+    rawPoints = rawPoints.filter((p) => p && p.id && allowedSet.has(p.id));
   }
+
+  if (!hasWhitelist && isTakeAll) {
+    rawPoints = rawPoints.filter(
+      (p) => p && p.supportsHeavyClearance !== false,
+    );
+  }
+
+  const shopHasActivePickupPoints = Boolean(
+    (shop && shop.hasActivePickupPoints) ||
+      hasEnabledPickupPoint(shop && shop.pickupPoints) ||
+      hasEnabledPickupPoint(basePoints),
+  );
+
   return {
     shopName,
     shopLegalName,
@@ -449,6 +708,10 @@ function mergeShopDetails(base, shop) {
     shopPickupAddress,
     shopPhone,
     rawPoints,
+    pickupPointsRestricted: Boolean(hasWhitelist || isRestricted || isTakeAll),
+    isTakeAllClearance: isTakeAll,
+    shopHasActivePickupPoints,
+    hasWhitelist,
   };
 }
 
@@ -468,23 +731,38 @@ function normalizeSelectionsForCommand(selections) {
 }
 
 function buildCheckoutPreviewPayload(data) {
+  if (data && (data.deliveryConflict || data.pickupBlocked)) {
+    throw new Error(resolvePickupBlockedMessage(data));
+  }
   const selections = normalizeSelectionsForCommand(data.selections);
   if (data.method === "PICKUP") {
-    const points = data.pickupPoints || [];
+    if (data.pickupUnavailable || data.allowPickup === false) {
+      throw new Error(resolvePickupBlockedMessage(data));
+    }
+    const points = Array.isArray(data.pickupPoints) ? data.pickupPoints : [];
     if (points.length > 0) {
-      const pointId = data.pickupPointId || points[0].id;
+      const pointId = data.pickupPointId || "";
+      const matched = pointId
+        ? points.find((p) => p && p.id === pointId)
+        : null;
+      if (!matched || !matched.id) {
+        throw new Error(resolvePickupBlockedMessage(data));
+      }
       return {
         selections,
         fromCart: Boolean(data.fromCart),
-        pickupPointId: pointId,
+        pickupPointId: matched.id,
         delivery: {
           method: "PICKUP",
           receiver: data.receiver,
           phone: data.phone,
           address: "",
-          pickupPointId: pointId,
+          pickupPointId: matched.id,
         },
       };
+    }
+    if (isPickupSelectionBlocked(data)) {
+      throw new Error(resolvePickupBlockedMessage(data));
     }
     const fallbackAddress =
       data.shopPickupAddress ||
@@ -780,6 +1058,10 @@ module.exports = {
   buildQuoteInvalidationPatch,
   buildUnavailableStatePatch,
   isValidContactPhone,
+  hasEnabledPickupPoint,
+  isPickupSelectionBlocked,
+  resolvePickupBlockedMessage,
+  resolveCheckoutDeliveryState,
   canAutoPreviewCheckout,
   buildWechatAddressDraft,
   buildFallbackToListingPatch,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -76,8 +77,10 @@ class CiScopeClassifierTests(unittest.TestCase):
 class ParallelPythonTestRunnerTests(unittest.TestCase):
     def test_discovers_repo_python_tests(self) -> None:
         found = py_par.discover_test_files(REPO_ROOT)
-        self.assertGreaterEqual(len(found), 5)
+        self.assertGreaterEqual(len(found), 7)
         self.assertIn("verification/python/test_ci_scope_and_parallel.py", found)
+        self.assertIn("verification/python/test_backup_and_restore_dr.py", found)
+        self.assertIn("verification/python/test_check_prod_env.py", found)
 
     def test_parallel_runner_passes_all_green_and_fails_on_counterexample(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yifulu-py-par-") as tmp:
@@ -132,12 +135,46 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertIn("detect-scope:", qg)
         self.assertIn("tools/ci_scope.py", qg)
         self.assertIn("Quality Gate Dashboard", qg)
+        self.assertRegex(qg, r"(?m)^\s*run:\s*python tools/run_python_tests_parallel\.py\s*$")
+        self.assertNotIn("verification/python/test_", qg)
         for gate in ("gate-backend-unit:", "gate-frontend:", "gate-mysql-it:", "gate-docker-smoke:"):
             self.assertIn(gate, qg)
         for retired in ("check_readability_ratchet.py", "tools/verify.py", "tools/naming/audit.py", "find db/migration", "deploy/Dockerfile"):
             self.assertNotIn(retired, qg)
         self.assertNotIn("find db/migration", nightly)
         self.assertNotIn("deploy/Dockerfile", nightly)
+
+    def test_security_gate_trivy_scan_is_blocking_and_reports_always_upload(self) -> None:
+        sec = (REPO_ROOT / ".github" / "workflows" / "security-gate.yml").read_text(encoding="utf-8")
+        parts = re.split(r"(?m)^      - name: ", sec)
+        steps_by_name: dict[str, str] = {}
+        for part in parts[1:]:
+            title, _, body = part.partition("\n")
+            steps_by_name[title.strip()] = body
+
+        scan_step = steps_by_name["Scan dependencies and container/deploy configs (open-source Trivy CLI)"]
+        self.assertIn("--scanners vuln,misconfig", scan_step)
+        self.assertIn("--severity CRITICAL,HIGH", scan_step)
+        self.assertIn("--ignore-unfixed", scan_step)
+        self.assertIn("--exit-code 1", scan_step)
+        self.assertNotIn("--exit-code 0", scan_step)
+
+        summary_step = steps_by_name["Publish Trivy security summary to GitHub Step Summary"]
+        self.assertRegex(summary_step, r"(?m)^\s+if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$")
+        self.assertIn("trivy-report.txt", summary_step)
+        self.assertIn('if [ -f trivy-report.txt ]; then head -n 120 trivy-report.txt; else echo "trivy-report.txt not generated"; fi', summary_step)
+        self.assertNotIn("head -n 120 trivy-report.txt || true", summary_step)
+
+        sbom_step = steps_by_name["Generate CycloneDX SBOM artifact"]
+        self.assertRegex(sbom_step, r"(?m)^\s+if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$")
+        self.assertIn("--format cyclonedx", sbom_step)
+        self.assertIn("--exit-code 0", sbom_step)
+
+        upload_step = steps_by_name["Upload Security Report and CycloneDX SBOM"]
+        self.assertRegex(upload_step, r"(?m)^\s+if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$")
+        self.assertIn("actions/upload-artifact@", upload_step)
+        self.assertIn("trivy-report.txt", upload_step)
+        self.assertIn("sbom.cdx.json", upload_step)
 
 
 if __name__ == "__main__":
