@@ -1271,6 +1271,7 @@ export interface HealthResponseDTO {
   wechatShippingMode: string;
   wechatShippingSimulator: boolean;
   wechatShippingUpload: boolean;
+  wechatSubscribeTemplates: Record<string, string>;
 }
 
 export interface HealthResponseDTOBankPayeeDTO {

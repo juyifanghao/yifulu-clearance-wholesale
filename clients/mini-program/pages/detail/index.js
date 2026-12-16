@@ -19,9 +19,16 @@ const {
 const { addDetailListingToCart } = require("../../utils/cartBadge");
 const { buildProductSharePayload } = require("../../utils/shareCard");
 const { summarizeTaxPolicy } = require("../../utils/invoice");
+const {
+  requestSubscribeForKeys,
+  loadSubscribeHealth,
+  prefetchSubscribeHealth,
+} = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
 
 Page({
+  /** @type {Record<string, any> | null} */
+  _subscribeHealth: null,
   data: {
     id: "",
     item: null,
@@ -127,6 +134,7 @@ Page({
       explicitId !== this.data.id &&
       Boolean(this.data.item);
     return run(this, async () => {
+      prefetchSubscribeHealth(this, api);
       let names = this.data.categoryNames;
       if (!names) {
         try {
@@ -431,6 +439,9 @@ Page({
       return Promise.resolve();
     }
     return this.runAvailabilityGuarded(async () => {
+      const health =
+        this._subscribeHealth || (await loadSubscribeHealth(this, api));
+      await requestSubscribeForKeys(health, ["QUOTATION_ISSUED"]);
       await api.command("quotation.request", {
         lotId: this.data.id,
         quantity: Number(this.data.qty),
