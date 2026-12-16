@@ -468,3 +468,87 @@ button.hero-logout-btn:not([size="mini"]) {
 .account-confirm-actions {
   margin-top: 16rpx;
 }
+
+.settings-row-hint {
+  font-size: 22rpx;
+  color: var(--brand-orange);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.account-security-box {
+  margin: 12rpx 0 14rpx;
+  padding: 22rpx;
+  border-radius: 18rpx;
+  background: #F8FAFC;
+  border: 1rpx solid var(--line);
+}
+
+.account-security-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 10rpx;
+}
+
+.account-security-title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: var(--ink-1);
+}
+
+.account-security-close {
+  font-size: 23rpx;
+  color: var(--ink-3);
+  padding: 4rpx 8rpx;
+}
+
+.account-security-tip {
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: var(--ink-2);
+  margin-bottom: 16rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 12rpx;
+  background: var(--brand-soft);
+  border: 1rpx solid var(--brand-border);
+}
+
+.security-field {
+  margin-bottom: 14rpx;
+}
+
+.security-label {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 8rpx;
+}
+
+.security-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 76rpx;
+  padding: 0 20rpx;
+  border-radius: 12rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #CBD5E1;
+  font-size: 26rpx;
+  color: var(--ink-1);
+}
+
+.security-error {
+  margin-top: 8rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  background: #FEF2F2;
+  border: 1rpx solid #FECACA;
+  font-size: 23rpx;
+  line-height: 1.45;
+  color: #B91C1C;
+}
+
+.account-security-actions {
+  margin-top: 18rpx;
+}

@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
   ArrowRightOutlined,
+  KeyOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
   UserSwitchOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Card, Space, Tag } from "antd";
+import { Alert, Button, Card, Checkbox, Input, Modal, Space, Tag } from "antd";
 import { RoleBindingsSection } from "../../components/RoleBindingsSection";
 import { ROLE_CODE_LABEL } from "../../constants/domainLabels";
 import {
@@ -19,17 +20,22 @@ import {
   buildMemberAccountIndex,
   buildQuickPickAccounts,
   formatMemberTargetLabel,
+  formatSelectedAccountHint,
   type RoleBindingMemberItem,
 } from "../../domain/permissionMembers";
+import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
+import { platformQueryKeys } from "../../queries/platform/platformDashboardQueries";
 import {
   useGovernanceRolesQuery,
   useRoleBindingMutation,
 } from "../../queries/platform/platformGovernanceQueries";
 import { usePlatformMerchantsQuery } from "../../queries/platform/platformMerchantsQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
+import { formatClientError, httpClient } from "../../services/httpClient";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
 import { classifyQueryError } from "../../utils/queryError";
+import { validateStrongPassword } from "../storefront/modals/StorefrontAuthModal";
 import { PlatformRoleGrantModal } from "./permissions/PlatformRoleGrantModal";
 import {
   RoleBindingModal,
@@ -44,6 +50,11 @@ import {
   UserStatusModal,
   type UserStatusRequest,
 } from "./permissions/UserStatusModal";
+
+const RESET_PASSWORD_REASON_PRESETS: ReadonlyArray<string> = [
+  "成员遗忘密码核验身份后协助重置",
+  "疑似凭证泄露紧急重置密码并强制下线",
+];
 
 export function PermissionsPage({
   access = ANONYMOUS_ACCESS,
@@ -60,12 +71,23 @@ export function PermissionsPage({
   merchants?: Merchant[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const queryClient = useAppQueryClient();
   const [roleEditor, setRoleEditor] = useState<RoleEditorTarget | null>(null);
   const [grantModal, setGrantModal] = useState(false);
   const [bindModal, setBindModal] = useState<RoleBindRequest | null>(null);
   const [statusModal, setStatusModal] = useState<UserStatusRequest | null>(
     null,
   );
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetUserId, setResetUserId] = useState("");
+  const [resetConfirmed, setResetConfirmed] = useState(false);
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [resetConfirmPassword, setResetConfirmPassword] = useState("");
+  const [resetReason, setResetReason] = useState(
+    RESET_PASSWORD_REASON_PRESETS[0],
+  );
+  const [resetError, setResetError] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   const [bindingKeyword, setBindingKeyword] = useState("");
 
   const currentMerchant = useMemo(() => {
@@ -268,6 +290,111 @@ export function PermissionsPage({
     }
   };
 
+  const resetSelectedHint = useMemo(
+    () => formatSelectedAccountHint(resetUserId, memberAccountIndex),
+    [resetUserId, memberAccountIndex],
+  );
+  const resetTargetLabel = useMemo(
+    () =>
+      resetUserId.trim()
+        ? formatMemberTargetLabel(resetUserId.trim(), memberAccountIndex)
+        : "",
+    [resetUserId, memberAccountIndex],
+  );
+
+  const openResetPasswordModal = (prefillUserId = "") => {
+    setResetUserId(prefillUserId);
+    setResetConfirmed(false);
+    setResetNewPassword("");
+    setResetConfirmPassword("");
+    setResetReason(RESET_PASSWORD_REASON_PRESETS[0]);
+    setResetError("");
+    setResetModalOpen(true);
+  };
+
+  const closeResetPasswordModal = () => {
+    if (resetBusy) return;
+    setResetModalOpen(false);
+    setResetNewPassword("");
+    setResetConfirmPassword("");
+    setResetConfirmed(false);
+    setResetError("");
+  };
+
+  const submitAdminResetPassword = async (event: FormEvent) => {
+    event.preventDefault();
+    if (resetBusy) return;
+    const targetUser = resetUserId.trim();
+    const reasonText = resetReason.trim();
+    if (!targetUser) {
+      setResetError("请选择或输入目标账号编号");
+      return;
+    }
+    if (liveUser?.id && targetUser === liveUser.id) {
+      setResetError("不能在此重置当前登录管理员的密码");
+      return;
+    }
+    if (!resetConfirmed) {
+      setResetError("请先勾选确认已核对目标账号");
+      return;
+    }
+    const passwordErr = validateStrongPassword(resetNewPassword);
+    if (passwordErr) {
+      setResetError(passwordErr);
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetError("两次输入的新密码不一致，请核对后再试");
+      return;
+    }
+    if (!reasonText) {
+      setResetError("请填写重置密码的审计原因");
+      return;
+    }
+    if (reasonText.length > 500) {
+      setResetError("重置原因不能超过 500 字");
+      return;
+    }
+    setResetError("");
+    setResetBusy(true);
+    try {
+      await httpClient.adminResetPassword(
+        {
+          userId: targetUser,
+          newPassword: resetNewPassword,
+          reason: reasonText,
+        },
+        { surface: "platform" },
+      );
+      await queryClient.invalidateQueries({
+        queryKey: platformQueryKeys.auditLogsPrefix(liveUser?.id),
+      });
+      await reloadRoles();
+      const targetLabel = formatMemberTargetLabel(
+        targetUser,
+        memberAccountIndex,
+      );
+      setResetNewPassword("");
+      setResetConfirmPassword("");
+      setResetConfirmed(false);
+      setResetModalOpen(false);
+      onNotify(
+        `已重置账号 ${targetLabel} 的登录密码并下线其全部会话`,
+        "success",
+      );
+    } catch (cause) {
+      setResetError(
+        formatClientError(
+          cause,
+          "platform",
+          "重置密码失败，请核对目标账号与输入信息",
+        ),
+      );
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -289,6 +416,18 @@ export function PermissionsPage({
                 onClick={() => openUserStatusModal()}
               >
                 账号启用/停用
+              </Button>
+              <Button
+                icon={<KeyOutlined />}
+                disabled={!isAdmin}
+                title={
+                  isAdmin
+                    ? "重置非管理员成员登录密码并强制下线其全部会话"
+                    : "仅系统管理员可操作"
+                }
+                onClick={() => openResetPasswordModal()}
+              >
+                重置密码
               </Button>
               <Button
                 type="primary"
@@ -477,6 +616,162 @@ export function PermissionsPage({
         scopeLabel={scopeLabel}
         onClose={() => setRoleEditor(null)}
       />
+
+      <Modal
+        open={Boolean(resetModalOpen && isPlatform)}
+        title="重置成员登录密码"
+        onCancel={closeResetPasswordModal}
+        footer={null}
+        destroyOnHidden
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(event) => void submitAdminResetPassword(event)}
+        >
+          <Alert
+            type="warning"
+            showIcon
+            title="重置密码后将立即撤销目标账号的全部登录会话（含网页端与小程序），未绑定账号名的 wx_ 微信快捷号请由用户自行绑定。"
+          />
+
+          {manageableStatusAccounts.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-dense text-ink-muted">快捷选择成员：</div>
+              <Space size={[6, 6]} wrap>
+                {manageableStatusAccounts.map(([uid, name]) => (
+                  <Tag
+                    key={uid}
+                    color={resetUserId === uid ? "blue" : "default"}
+                    className="m-0 cursor-pointer"
+                    onClick={() => {
+                      setResetUserId(uid);
+                      setResetConfirmed(false);
+                      setResetError("");
+                    }}
+                  >
+                    {name}
+                  </Tag>
+                ))}
+              </Space>
+            </div>
+          )}
+
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              目标账号 <span className="text-status-danger">*</span>
+            </div>
+            <Input
+              aria-label="重置目标账号"
+              value={resetUserId}
+              onChange={(e) => {
+                setResetUserId(e.target.value);
+                setResetConfirmed(false);
+                setResetError("");
+              }}
+              placeholder="选择上方账号或输入用户账号 ID"
+            />
+            {resetSelectedHint && (
+              <div className="mt-1 text-caption text-ink-muted">
+                {resetSelectedHint}
+              </div>
+            )}
+          </div>
+
+          <Checkbox
+            checked={resetConfirmed}
+            onChange={(e) => {
+              setResetConfirmed(e.target.checked);
+              setResetError("");
+            }}
+          >
+            {resetTargetLabel
+              ? `我已核对目标账号（${resetTargetLabel}），确认重置其密码并强制下线全部会话`
+              : "我已核对目标账号，确认重置其密码并强制下线全部会话"}
+          </Checkbox>
+
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              新登录密码（12位以上，至少两种字符组合）{" "}
+              <span className="text-status-danger">*</span>
+            </div>
+            <Input.Password
+              aria-label="重置新密码"
+              maxLength={200}
+              value={resetNewPassword}
+              onChange={(e) => {
+                setResetNewPassword(e.target.value);
+                setResetError("");
+              }}
+              placeholder="至少 12 位，包含字母、数字或符号中的至少两种"
+            />
+          </div>
+
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              确认新密码 <span className="text-status-danger">*</span>
+            </div>
+            <Input.Password
+              aria-label="确认重置新密码"
+              maxLength={200}
+              value={resetConfirmPassword}
+              onChange={(e) => {
+                setResetConfirmPassword(e.target.value);
+                setResetError("");
+              }}
+              placeholder="请再次输入新密码"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-dense text-ink-muted">常用原因：</div>
+            <Space size={[6, 6]} wrap>
+              {RESET_PASSWORD_REASON_PRESETS.map((preset) => (
+                <Tag
+                  key={preset}
+                  color={resetReason.trim() === preset ? "blue" : "default"}
+                  className="m-0 cursor-pointer"
+                  onClick={() => setResetReason(preset)}
+                >
+                  {preset}
+                </Tag>
+              ))}
+            </Space>
+            <div>
+              <div className="mb-1 text-console font-medium text-ink-primary">
+                重置原因 <span className="text-status-danger">*</span>
+              </div>
+              <Input.TextArea
+                aria-label="重置密码原因"
+                rows={3}
+                maxLength={500}
+                value={resetReason}
+                onChange={(e) => {
+                  setResetReason(e.target.value);
+                  setResetError("");
+                }}
+                placeholder="填写审计原因，将记入操作日志（仅记录操作人与原因，不记录密码明文）"
+              />
+            </div>
+          </div>
+
+          {resetError && <Alert type="error" showIcon title={resetError} />}
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button disabled={resetBusy} onClick={closeResetPasswordModal}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              danger
+              htmlType="submit"
+              loading={resetBusy}
+              disabled={!isAdmin}
+            >
+              确认重置密码
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

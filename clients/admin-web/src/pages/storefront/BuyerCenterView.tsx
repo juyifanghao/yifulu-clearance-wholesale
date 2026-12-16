@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, RefreshCw, X } from "lucide-react";
+import { ChevronLeft, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import { useExpiryClock } from "../../hooks/useExpiryClock";
 import { queryKeys } from "../../queries/queryKeys";
@@ -27,6 +27,7 @@ import { BuyerFrequentItemsTab } from "./buyer-center/BuyerFrequentItemsTab";
 import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
 import { BuyerInvoicesTab } from "./buyer-center/BuyerInvoicesTab";
 import { BuyerOrdersTab } from "./buyer-center/BuyerOrdersTab";
+import { BuyerSecurityModal } from "./buyer-center/BuyerSecurityModal";
 import {
   InvoiceRequestModal,
   TrackingDetailModal,
@@ -34,6 +35,7 @@ import {
 import {
   SF_ALERT_ERROR,
   SF_BTN_GHOST_SM,
+  SF_BTN_OUTLINE_SM,
   SF_CONTAINER,
   SF_SPINNER,
   SF_STATE_BOX,
@@ -103,6 +105,7 @@ export function BuyerCenterView({
     invoice: InvoiceModalTarget | null;
     afOrder: BuyerOrder | null;
   }>({ invoice: null, afOrder: null });
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
 
   const snapshot = buyerCenterQuery.data;
   const orders = useMemo(() => snapshot?.orders ?? [], [snapshot?.orders]);
@@ -216,6 +219,7 @@ export function BuyerCenterView({
     actionGateRef.current.resetSession();
     setLocalPickupCodes({});
     setActionError("");
+    setSecurityModalOpen(false);
   }, [userId]);
 
   const closeTrackingModal = useCallback(() => {
@@ -368,18 +372,28 @@ export function BuyerCenterView({
           <ChevronLeft size={18} />
           返回采购商城
         </button>
-        <button
-          type="button"
-          className={SF_BTN_GHOST_SM}
-          disabled={buyerCenterQuery.isFetching}
-          onClick={() => void loadAll()}
-        >
-          <RefreshCw
-            size={14}
-            className={buyerCenterQuery.isFetching ? "animate-spin" : ""}
-          />
-          刷新状态
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className={SF_BTN_OUTLINE_SM}
+            onClick={() => setSecurityModalOpen(true)}
+          >
+            <ShieldCheck size={14} />
+            账号安全
+          </button>
+          <button
+            type="button"
+            className={SF_BTN_GHOST_SM}
+            disabled={buyerCenterQuery.isFetching}
+            onClick={() => void loadAll()}
+          >
+            <RefreshCw
+              size={14}
+              className={buyerCenterQuery.isFetching ? "animate-spin" : ""}
+            />
+            刷新状态
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
@@ -564,6 +578,13 @@ export function BuyerCenterView({
           onTabChange("aftersales");
           await loadAll();
         }}
+        onNotify={onNotify}
+      />
+
+      <BuyerSecurityModal
+        open={securityModalOpen}
+        onClose={() => setSecurityModalOpen(false)}
+        onCompleted={onDataChanged}
         onNotify={onNotify}
       />
     </div>
