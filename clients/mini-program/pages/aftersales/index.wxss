@@ -414,6 +414,114 @@ button.btn.btn-sm.btn-outline.af-withdraw-btn {
   font-size: 23rpx;
 }
 
+.af-label-tight {
+  margin-top: 4rpx;
+}
+
+.af-case-price {
+  font-size: 32rpx;
+}
+
+.seg-row-wrap {
+  flex-wrap: wrap;
+}
+
+.af-partial-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-top: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.af-partial-add {
+  flex: none;
+  padding: 10rpx 20rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-orange);
+  font-size: 23rpx;
+  font-weight: 600;
+}
+
+.af-claim-card {
+  padding: 20rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: #F8FAFC;
+  margin-bottom: 16rpx;
+}
+
+.af-claim-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+
+.af-claim-card-title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--ink-1);
+}
+
+.af-claim-del {
+  font-size: 23rpx;
+  color: #DC2626;
+  padding: 4rpx 12rpx;
+}
+
+.af-claim-field {
+  margin-bottom: 14rpx;
+}
+
+.af-claim-field:last-child {
+  margin-bottom: 0;
+}
+
+.af-claim-field-label {
+  font-size: 22rpx;
+  color: var(--ink-3);
+  margin-bottom: 6rpx;
+}
+
+.af-claim-picker {
+  padding: 14rpx 18rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid #CBD5E1;
+  background: #FFFFFF;
+  font-size: 25rpx;
+  color: var(--ink-1);
+}
+
+.af-claim-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14rpx;
+  margin-bottom: 14rpx;
+}
+
+.af-claim-input-full {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  height: 68rpx;
+  min-height: 68rpx;
+  line-height: 68rpx;
+  padding: 0 18rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid #CBD5E1;
+  background: #FFFFFF;
+}
+
+.af-claim-note {
+  margin-bottom: 14rpx;
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
 .evidence-add-plus {
   font-size: 46rpx;
   line-height: 1;

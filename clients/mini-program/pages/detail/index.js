@@ -19,9 +19,15 @@ const {
 const { addDetailListingToCart } = require("../../utils/cartBadge");
 const { buildProductSharePayload } = require("../../utils/shareCard");
 const { summarizeTaxPolicy } = require("../../utils/invoice");
+const {
+  requestSubscribeFromTap,
+  prefetchSubscribeHealth,
+} = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
 
 Page({
+  /** @type {Record<string, any> | null} */
+  _subscribeHealth: null,
   data: {
     id: "",
     item: null,
@@ -72,12 +78,14 @@ Page({
     authState: "",
   },
   onLoad(o) {
+    prefetchSubscribeHealth(this, api);
     this.setData({
       id: (o && o.id) || "",
       cartCount: ui.getCartBadgeCount(),
     });
   },
   onShow() {
+    prefetchSubscribeHealth(this, api);
     this.setData({ cartCount: ui.getCartBadgeCount() });
     if (this.data.id) this.load(this.data.id);
   },
@@ -127,6 +135,7 @@ Page({
       explicitId !== this.data.id &&
       Boolean(this.data.item);
     return run(this, async () => {
+      prefetchSubscribeHealth(this, api);
       let names = this.data.categoryNames;
       if (!names) {
         try {
@@ -424,13 +433,18 @@ Page({
     }
     if (
       !this.ensureActionReady({
+        blockBusy: true,
         requireSubmittable: true,
         fallbackError: "请确认采购数量",
       })
     ) {
       return Promise.resolve();
     }
+    const subscribePromise = requestSubscribeFromTap(this, api, [
+      "QUOTATION_ISSUED",
+    ]);
     return this.runAvailabilityGuarded(async () => {
+      await subscribePromise;
       await api.command("quotation.request", {
         lotId: this.data.id,
         quantity: Number(this.data.qty),

@@ -12,7 +12,14 @@ public interface WechatPayPort {
     boolean configured(String merchantId, String payeeRef);
     record PayRequest(String merchantId, String payeeRef, String outTradeNo, long amountCents, String openId,
             String description, Instant expiresAt) {}
+    record NativePayRequest(String merchantId, String payeeRef, String outTradeNo, long amountCents,
+            String description, Instant expiresAt) {}
     record Prepay(String timeStamp, String nonceStr, String packageValue, String signType, String paySign) {}
+    record NativePrepay(String codeUrl, String outTradeNo) {
+        public NativePrepay(String codeUrl) {
+            this(codeUrl, null);
+        }
+    }
     record PaymentFact(String merchantId, String payeeRef, String outTradeNo, String transactionId, String payerOpenId,
             long totalCents, String currency, String tradeState, Instant paidAt) {}
     record RefundRequest(String merchantId, String payeeRef, String outTradeNo, String outRefundNo, long totalCents,
@@ -28,6 +35,9 @@ public interface WechatPayPort {
     }
     record Notification(String eventId, String eventType, PaymentFact payment, RefundFact refund) {}
     Prepay prepay(PayRequest request);
+    default NativePrepay prepayNative(NativePayRequest request) {
+        throw new UnsupportedOperationException("WeChat Native prepay is not supported by this WechatPayPort");
+    }
     PaymentFact query(String merchantId, String payeeRef, String outTradeNo);
     void close(String merchantId, String payeeRef, String outTradeNo);
     RefundFact refund(RefundRequest request);

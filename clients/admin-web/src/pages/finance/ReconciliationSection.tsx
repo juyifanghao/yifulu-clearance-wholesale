@@ -7,7 +7,7 @@ import {
   formatShanghaiDateTime,
   humanizeReconciliationMismatch,
 } from "../../constants/domainLabels";
-import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
+import { resolveReconciliationMerchantName } from "../../domain/financeMerchant";
 import type { PlatformReconciliationItem } from "../../types";
 import { ReconciliationDetailDrawer } from "./reconciliation/ReconciliationDetailDrawer";
 import {
@@ -61,7 +61,7 @@ export function ReconciliationSection({
       width: 170,
       render: (_, rec) => (
         <span className="font-semibold text-ink-primary">
-          {resolveFinanceMerchantName(rec, merchantNames)}
+          {resolveReconciliationMerchantName(rec, merchantNames)}
         </span>
       ),
     },

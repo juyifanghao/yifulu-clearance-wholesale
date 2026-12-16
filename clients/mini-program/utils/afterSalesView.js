@@ -10,6 +10,182 @@ const poolCap = require("./afterSalesPoolCap");
 const REASON_PILLS = ["少件/漏发", "包装破损", "规格不符", "协商一致退款"];
 const CARRIER_PILLS = ["顺丰速运", "德邦快递", "中通快递", "圆通速递"];
 
+/**
+ * 将元金额字符串无浮点误差地解析为整数分。
+ * @param {string | number | null | undefined} raw
+ * @returns {number | null}
+ */
+function parseYuanInputToCents(raw) {
+  const trimmed = String(raw == null ? "" : raw).trim();
+  if (!trimmed) return 0;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return null;
+  const parts = trimmed.split(".");
+  const yuan = Number(parts[0] || "0");
+  const fracStr = (parts[1] || "").padEnd(2, "0").slice(0, 2);
+  const cents = yuan * 100 + Number(fracStr);
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+/**
+ * 安全解析订单行 disclosureSnapshot JSON。
+ * @param {any} raw
+ * @returns {Record<string, any> | null}
+ */
+function parseDisclosureSnapshotObject(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 从清仓整批（TAKE_ALL）订单中提取部分子资产退赔上下文与子资产清单。
+ * @param {any} o
+ */
+function extractClearanceTakeAllContext(o) {
+  if (!o || o.scene !== "CLEARANCE") {
+    return {
+      isTakeAllClearance: false,
+      canPartialAssetReturn: false,
+      eligibleLineIds: /** @type {string[]} */ ([]),
+      assets: /** @type {any[]} */ ([]),
+      remainingCentsByLine: /** @type {Record<string, number>} */ ({}),
+      totalRemainingCents: 0,
+      totalRemainingMoneyText: money(0),
+    };
+  }
+  const receivedMap = o.received || {};
+  const budget = o.refundBudget || {};
+  const heldQty = budget.heldQty || {};
+  const paidQty = budget.paidQty || {};
+  const heldCents = budget.heldCents || {};
+  const paidCents = budget.paidCents || {};
+
+  let isTakeAllClearance = false;
+  /** @type {string[]} */
+  const eligibleLineIds = [];
+  /** @type {any[]} */
+  const assets = [];
+  /** @type {Record<string, number>} */
+  const remainingCentsByLine = {};
+  let totalRemainingCents = 0;
+
+  for (const line of o.lines || []) {
+    const snapshot = parseDisclosureSnapshotObject(line && line.disclosureSnapshot);
+    if (!snapshot || snapshot.saleMode !== "TAKE_ALL") continue;
+    isTakeAllClearance = true;
+    const receivedQty = Number(receivedMap[line.lineId] || 0);
+    const goodsCents = Number(line.goodsCents || 0);
+    const remCents = Math.max(
+      0,
+      goodsCents - Number(heldCents[line.lineId] || 0) - Number(paidCents[line.lineId] || 0),
+    );
+    const remQty = Math.max(
+      0,
+      Number(line.quantity || 0) - Number(heldQty[line.lineId] || 0) - Number(paidQty[line.lineId] || 0),
+    );
+    if (receivedQty <= 0 || remQty <= 0 || remCents <= 0) continue;
+    eligibleLineIds.push(line.lineId);
+    remainingCentsByLine[line.lineId] = remCents;
+    totalRemainingCents += remCents;
+
+    if (Array.isArray(snapshot.assets)) {
+      for (const entry of snapshot.assets) {
+        if (!entry || typeof entry !== "object") continue;
+        const assetRef = typeof entry.assetRef === "string" ? entry.assetRef.trim() : "";
+        const quantity = Math.floor(Number(entry.quantity || 0));
+        if (!assetRef || !Number.isFinite(quantity) || quantity <= 0) continue;
+        const name =
+          typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : assetRef;
+        const unit =
+          typeof entry.unit === "string" && entry.unit.trim() ? entry.unit.trim() : "件";
+        assets.push({
+          lineId: line.lineId,
+          lineTitle: line.title || "",
+          assetRef,
+          name,
+          quantity,
+          unit,
+          label: assetRef + " · " + name + "（共 " + quantity + unit + "）",
+        });
+      }
+    }
+  }
+
+  return {
+    isTakeAllClearance,
+    canPartialAssetReturn: eligibleLineIds.length > 0,
+    eligibleLineIds,
+    assets,
+    remainingCentsByLine,
+    totalRemainingCents,
+    totalRemainingMoneyText: money(totalRemainingCents),
+  };
+}
+
+/**
+ * 构造默认的部分子资产退赔草稿条目。
+ * @param {any} clearanceCtx
+ * @param {number} seq
+ */
+function createDefaultPartialAssetClaim(clearanceCtx, seq) {
+  const assets = (clearanceCtx && clearanceCtx.assets) || [];
+  const first = assets[0] || null;
+  const eligibleLineIds = (clearanceCtx && clearanceCtx.eligibleLineIds) || [];
+  return {
+    id: "claim_" + seq,
+    lineId: (first && first.lineId) || eligibleLineIds[0] || "",
+    assetRef: (first && first.assetRef) || "",
+    assetIndex: 0,
+    assetLabel: (first && first.label) || "",
+    maxQty: (first && first.quantity) || 0,
+    damagedQty: "1",
+    issueNote: "",
+    amountYuan: "",
+  };
+}
+
+/**
+ * 汇总当前草稿条目的申请赔付总额（元字符串）。
+ * @param {any[]} claims
+ * @returns {string}
+ */
+function computePartialClaimsTotalText(claims) {
+  let totalCents = 0;
+  for (const item of claims || []) {
+    const parsed = parseYuanInputToCents(item && item.amountYuan);
+    if (parsed !== null && parsed > 0) totalCents += parsed;
+  }
+  return money(totalCents);
+}
+
+/**
+ * 将子资产受损说明追加至顶层申请原因（保持 DamagedAssetClaimDTO 仅 3 字段）。
+ * @param {string} baseReason
+ * @param {any[]} claims
+ * @returns {string}
+ */
+function buildPartialAssetReturnReason(baseReason, claims) {
+  const trimmed = String(baseReason || "").trim();
+  /** @type {string[]} */
+  const parts = [];
+  for (const item of claims || []) {
+    const ref = String((item && item.assetRef) || "").trim();
+    const note = String((item && item.issueNote) || "").trim();
+    if (ref && note) {
+      parts.push(ref + ": " + note);
+    }
+  }
+  if (!parts.length) return trimmed;
+  return trimmed + "\n【受损子资产说明】" + parts.join("；");
+}
+
 const TIMELINE_ACTION_LABELS = {
   OPENED: "发起售后申请",
   MERCHANT_APPROVED: "商家审核通过",
@@ -348,6 +524,7 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
       : poolSummary.totalPostReceiptAvailable > 0
     : baseRows.some((r) => r.receivedQty > 0 && r.maximum > 0);
   const canNegotiatedCompensation = baseRows.some((r) => r.canCompensate);
+  const clearanceCtx = extractClearanceTakeAllContext(o);
   /** @type {"REFUND_ONLY" | "RETURN_REFUND"} */
   const activeType = currentType === "RETURN_REFUND" && canReturnRefund ? "RETURN_REFUND" : "REFUND_ONLY";
   const rows = decorateRowsForTarget(baseRows, activeType, "", pools, shipmentsById);
@@ -359,6 +536,16 @@ function buildOrderAfterSalesFormState(o, allShipments, pools, currentType, curr
     shipmentsById,
     resolutionMode: "QUANTITY_REFUND",
     canNegotiatedCompensation,
+    isTakeAllClearance: clearanceCtx.isTakeAllClearance,
+    canPartialAssetReturn: clearanceCtx.canPartialAssetReturn,
+    clearanceAssets: clearanceCtx.assets,
+    clearanceRemainingCents: clearanceCtx.totalRemainingCents,
+    clearanceRemainingMoneyText: clearanceCtx.totalRemainingMoneyText,
+    assetClaims: clearanceCtx.canPartialAssetReturn
+      ? [createDefaultPartialAssetClaim(clearanceCtx, 1)]
+      : [],
+    claimSeq: 2,
+    partialClaimsTotalText: money(0),
     type: activeType,
     refundTargets,
     refundTargetIndex: 0,
@@ -393,16 +580,200 @@ function buildRefundTargetFields(refundTargets, index, type) {
  */
 function validateAndBuildOpenPayload(data) {
   const trimmedReason = String(data.reason || "").trim();
+  if (data.resolutionMode === "PARTIAL_ASSET_RETURN") {
+    const order = data.order || null;
+    /** @type {any} */
+    let clearanceCtx = null;
+    if (order) {
+      if (order.scene !== "CLEARANCE") {
+        return { ok: false, error: "仅整批清仓订单支持部分子资产退赔" };
+      }
+      clearanceCtx = extractClearanceTakeAllContext(order);
+      if (!clearanceCtx.isTakeAllClearance) {
+        return { ok: false, error: "仅整批（TAKE_ALL）清仓订单支持部分子资产退赔" };
+      }
+      if (!clearanceCtx.canPartialAssetReturn) {
+        return {
+          ok: false,
+          error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分子资产退赔",
+        };
+      }
+    }
+    const claims = Array.isArray(data.assetClaims) ? data.assetClaims : [];
+    if (!claims.length) {
+      return { ok: false, error: "请至少添加 1 条受损子资产退赔明细" };
+    }
+    if (claims.length > 50) {
+      return { ok: false, error: "单次最多提交 50 条受损子资产退赔明细" };
+    }
+
+    const knownAssets =
+      (clearanceCtx && clearanceCtx.assets) ||
+      (Array.isArray(data.clearanceAssets) ? data.clearanceAssets : []);
+    /** @type {Record<string, number>} */
+    const allowedQtyByRef = {};
+    /** @type {Record<string, string>} */
+    const lineIdByRef = {};
+    for (const asset of knownAssets) {
+      const ref = String((asset && asset.assetRef) || "").trim();
+      const qty = Math.floor(Number((asset && asset.quantity) || 0));
+      if (!ref || qty <= 0) continue;
+      allowedQtyByRef[ref] = (allowedQtyByRef[ref] || 0) + qty;
+      if (!lineIdByRef[ref] && asset.lineId) {
+        lineIdByRef[ref] = String(asset.lineId);
+      }
+    }
+    const hasKnownAssets = Object.keys(allowedQtyByRef).length > 0;
+
+    /** @type {string[]} */
+    const eligibleLineIds = clearanceCtx
+      ? clearanceCtx.eligibleLineIds
+      : (data.rows || [])
+          .filter(
+            (r) =>
+              r &&
+              Number(r.receivedQty || 0) > 0 &&
+              Number(r.remainingCents || 0) > 0,
+          )
+          .map((r) => String(r.id));
+    /** @type {Record<string, number>} */
+    const remainingCentsByLine = {};
+    if (clearanceCtx) {
+      Object.assign(remainingCentsByLine, clearanceCtx.remainingCentsByLine);
+    } else {
+      for (const r of data.rows || []) {
+        if (r && r.id) {
+          remainingCentsByLine[String(r.id)] = Number(r.remainingCents || 0);
+        }
+      }
+    }
+    if (!eligibleLineIds.length) {
+      return {
+        ok: false,
+        error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分子资产退赔",
+      };
+    }
+
+    /** @type {Record<string, number>} */
+    const claimedQtyByRef = {};
+    /** @type {Record<string, number>} */
+    const requestedLineAmountsCents = {};
+    /** @type {Array<{assetRef: string, damagedQty: number, agreedAmountCents: number}>} */
+    const assetClaims = [];
+
+    for (let idx = 0; idx < claims.length; idx += 1) {
+      const item = claims[idx] || {};
+      const rowLabel = "第 " + (idx + 1) + " 条子资产明细";
+      const assetRef = String(item.assetRef || "").trim();
+      if (!assetRef) {
+        return { ok: false, error: rowLabel + "请填写或选择受损子资产编号" };
+      }
+      if (assetRef.length > 80) {
+        return { ok: false, error: rowLabel + "子资产编号最多 80 个字符" };
+      }
+      if (hasKnownAssets && !Object.prototype.hasOwnProperty.call(allowedQtyByRef, assetRef)) {
+        return {
+          ok: false,
+          error: rowLabel + "子资产编号「" + assetRef + "」不在当前清仓批次资产清单中",
+        };
+      }
+      const qtyRaw = String(item.damagedQty == null ? "" : item.damagedQty).trim();
+      if (!/^[1-9]\d*$/.test(qtyRaw)) {
+        return { ok: false, error: rowLabel + "请输入大于 0 的整数受损数量" };
+      }
+      const damagedQty = Number(qtyRaw);
+      if (!Number.isSafeInteger(damagedQty) || damagedQty <= 0) {
+        return { ok: false, error: rowLabel + "请输入大于 0 的整数受损数量" };
+      }
+      const nextRefQty = (claimedQtyByRef[assetRef] || 0) + damagedQty;
+      if (hasKnownAssets && nextRefQty > allowedQtyByRef[assetRef]) {
+        return {
+          ok: false,
+          error:
+            "子资产「" +
+            assetRef +
+            "」累计受损数量（" +
+            nextRefQty +
+            "）超出批次清单上限（最多 " +
+            allowedQtyByRef[assetRef] +
+            "）",
+        };
+      }
+      claimedQtyByRef[assetRef] = nextRefQty;
+
+      const amountRaw = String(item.amountYuan == null ? "" : item.amountYuan).trim();
+      if (!amountRaw) {
+        return { ok: false, error: rowLabel + "请填写大于 0 的申请赔付金额" };
+      }
+      const agreedAmountCents = parseYuanInputToCents(amountRaw);
+      if (agreedAmountCents === null || agreedAmountCents <= 0) {
+        return {
+          ok: false,
+          error: rowLabel + "请输入大于 0 的有效赔付金额（最多保留两位小数）",
+        };
+      }
+
+      const mappedLineId = lineIdByRef[assetRef];
+      const preferredLineId =
+        item.lineId && eligibleLineIds.includes(String(item.lineId))
+          ? String(item.lineId)
+          : eligibleLineIds[0];
+      const lineId = mappedLineId || preferredLineId;
+      if (!lineId || !eligibleLineIds.includes(lineId)) {
+        return { ok: false, error: rowLabel + "未匹配到已签收的清仓订单行" };
+      }
+
+      requestedLineAmountsCents[lineId] =
+        (requestedLineAmountsCents[lineId] || 0) + agreedAmountCents;
+      assetClaims.push({
+        assetRef,
+        damagedQty,
+        agreedAmountCents,
+      });
+    }
+
+    for (const lineId of Object.keys(requestedLineAmountsCents)) {
+      const capCents = remainingCentsByLine[lineId];
+      if (capCents !== undefined && requestedLineAmountsCents[lineId] > capCents) {
+        return {
+          ok: false,
+          error: "部分子资产退赔合计不能超过剩余可赔额度 ¥" + money(capCents),
+        };
+      }
+    }
+
+    if (!trimmedReason) return { ok: false, error: "请填写申请原因" };
+    const effectiveReason = buildPartialAssetReturnReason(trimmedReason, claims);
+    if (effectiveReason.length > 1000) {
+      return { ok: false, error: "申请原因与受损子资产说明合并后最多 1000 个字符" };
+    }
+    if (!data.evidenceIds || !data.evidenceIds.length) {
+      return { ok: false, error: "请上传至少 1 张问题照片" };
+    }
+    return {
+      ok: true,
+      payload: {
+        orderId: data.orderId,
+        type: "RETURN_REFUND",
+        resolutionMode: "PARTIAL_ASSET_RETURN",
+        requestedLineAmountsCents,
+        assetClaims,
+        includeFreight: false,
+        reason: effectiveReason,
+        evidenceIds: data.evidenceIds,
+      },
+    };
+  }
   if (data.resolutionMode === "NEGOTIATED_COMPENSATION") {
     /** @type {Record<string, number>} */
     const requestedLineAmountsCents = {};
     for (const x of data.rows || []) {
       const raw = String(x.claimYuan || "").trim();
       if (!raw) continue;
-      if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+      const cents = parseYuanInputToCents(raw);
+      if (cents === null) {
         return { ok: false, error: "请输入有效的索赔金额（最多保留两位小数）" };
       }
-      const cents = Math.round(Number(raw) * 100);
       if (cents <= 0) continue;
       if (!x.canCompensate) {
         return { ok: false, error: "当前商品行暂不支持定额协商赔偿" };
@@ -481,6 +852,11 @@ module.exports = {
   CARRIER_PILLS,
   TIMELINE_ACTION_LABELS,
   ROLE_LABELS,
+  parseYuanInputToCents,
+  extractClearanceTakeAllContext,
+  createDefaultPartialAssetClaim,
+  computePartialClaimsTotalText,
+  buildPartialAssetReturnReason,
   calcRefundCents,
   cleanTimelineNote,
   decorateCase,

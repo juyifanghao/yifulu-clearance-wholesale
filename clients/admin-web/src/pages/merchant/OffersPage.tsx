@@ -163,7 +163,7 @@ export function OffersPage({
   const lastSearchSeedSeqRef = useRef<number | null>(null);
 
   const effectiveMerchantId =
-    merchantId || propProducts[0]?.merchantId || "m-001";
+    merchantId || propProducts[0]?.merchantId || "";
   const policy = resolveMerchantActionPolicy(access, merchantState);
   const canCreate = hasPermission(access, "merchant.wholesale.create");
   const canEdit = hasPermission(access, "merchant.wholesale.edit");

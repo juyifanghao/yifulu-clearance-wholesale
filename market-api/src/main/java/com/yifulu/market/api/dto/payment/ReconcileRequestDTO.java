@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.List;
 
 public record ReconcileRequestDTO(
-        @NotBlank String merchantId,
+        @NotNull String merchantId,
         @NotBlank String sourceReference,
         @NotNull @Valid List<StatementRowRequestDTO> rows,
         Instant periodStart,

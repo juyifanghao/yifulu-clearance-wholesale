@@ -4,7 +4,7 @@
 >
 > **当前实测基线**：七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4`）· `db/migration-v2/V1__baseline.sql` + `V2–V7`（**42 张业务表**，零新增表前向演进）· `docs/api/openapi.json`（**84 个写命令 / 124 条路径 / 219 个 Schema**）· `market-trigger/http/` **17 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件**（4 个 `@Scheduled` + 1 个心跳组件）· React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离 + 15 页原生微信小程序。
 >
-> **工程进度声明**：`#612`–`#703`（第二阶段市场能力、V2–V7 增量迁移与第二轮商业化止血 Top1–10）已合入 `main`。并行全栈代码审计识别的上线前 P0 阻断项（DR 备份恢复脚本 `mysql-v2` 对齐、生产 `compose.prod.yaml` S3/CDN 环境变量透传与 Nginx 路由/CSP 对齐、小程序 V7 重型清仓自提网点空列表边界与采购确认单、Prometheus/S3 探活超时与 Trivy 阻断门禁）正由并行 PR `fix/p0-launch-blockers` 收口，随后推进 P1/P2 商业化与规模演进项。
+> **工程进度声明**：`#612`–`#703`（第二阶段市场能力、V2–V7 增量迁移与第二轮商业化止血 Top1–10）已合入 `main`。并行全栈代码审计识别的上线前 P0 阻断项（DR 备份恢复脚本 `mysql-v2` 对齐、生产 `compose.prod.yaml` S3/CDN 环境变量透传与 Nginx 路由/CSP 对齐、小程序 V7 重型清仓自提网点空列表边界与采购确认单、Prometheus/S3 探活超时与 Trivy 阻断门禁）已随 `#723`（`fix/p0-launch-blockers`）合入 `main`（`c66d1ed0`），随后推进 P1/P2 商业化与规模演进项。
 
 ---
 
@@ -88,6 +88,6 @@
 | 商家工作台 | `/console/#merchant`，千牛橙 `#ff5000`，面向销售主体（`SELF_OPERATED` / `FACTORY` / `MERCHANT`） |
 | 合作代发供应商门户 | `/console/#supplier`，千牛橙 `#ff5000`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
 | 平台治理与财务后台 | `/console/#platform`，飞书蓝 `#2563eb`，面向平台审核、财务双人复核与系统巡检 |
-| PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`；`BuyerCenterView` 查看采购单据时因静态导入 `OrderProcurementDocumentModal` 会按需拉入 `vendor-antd`，属已知 P1 待清理项） |
+| PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`；`BuyerOrderCard` 已通过 `React.lazy` 懒加载 `OrderProcurementDocumentModal`，仅在查看《采购订单确认单》时按需拉入对应 chunk；已支持 PC 微信 Native 扫码支付、账密安全绑定/改密及整批清仓部分子资产退赔发起） |
 | 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，[db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql) + `V2–V7`（42 张业务表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 5 列应用层加密） |
 | `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选设计，未签收前禁止擅自实现） |

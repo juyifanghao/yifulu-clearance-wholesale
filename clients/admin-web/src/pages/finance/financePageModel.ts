@@ -1,4 +1,7 @@
-import { resolveFinanceMerchantSearchName } from "../../domain/financeMerchant";
+import {
+  resolveFinanceMerchantSearchName,
+  resolveReconciliationMerchantSearchName,
+} from "../../domain/financeMerchant";
 import { shouldPreferVoucher } from "../../domain/voucherSelection";
 import type {
   DashboardSummary,
@@ -140,7 +143,7 @@ export function filterFinanceViews({
         [
           rec.id,
           rec.merchantId,
-          resolveFinanceMerchantSearchName(rec, merchantNames),
+          resolveReconciliationMerchantSearchName(rec, merchantNames),
           rec.sourceReference,
           rec.payeeRef ?? "",
         ]

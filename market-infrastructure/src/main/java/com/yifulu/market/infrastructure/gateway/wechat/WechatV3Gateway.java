@@ -12,6 +12,7 @@ import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.Codec;
+import com.yifulu.market.types.CommonErrorCode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -228,6 +229,24 @@ public final class WechatV3Gateway implements WechatPayPort {
         return new Prepay(ts, nonce, pack, "RSA",
                 credentials.signer().sign(
                         credentials.spec().appId() + "\n" + ts + "\n" + nonce + "\n" + pack + "\n").getSign());
+    }
+    @Override
+    public NativePrepay prepayNative(NativePayRequest request) {
+        var credentials = account(request.merchantId(), request.payeeRef());
+        require(request.amountCents() > 0, CommonErrorCode.INVALID_AMOUNT);
+        require(request.expiresAt() != null && request.expiresAt().isAfter(clock.instant().plusSeconds(60)),
+                TradeErrorCode.ORDER_NOT_PAYABLE);
+        String outTradeNo = token(request.outTradeNo());
+        var payload = parties(credentials, true);
+        payload.put("description", request.description());
+        payload.put("out_trade_no", outTradeNo);
+        payload.put("time_expire", DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                .format(request.expiresAt().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
+        payload.put("notify_url", credentials.spec().paymentNotifyUrl());
+        payload.put("amount", Map.of("total", request.amountCents(), "currency", "CNY"));
+        var result = call(credentials, "POST", prefix(credentials) + "/native", payload);
+        String codeUrl = Checks.text(string(result, "code_url"), "CODE_URL", 512);
+        return new NativePrepay(codeUrl, outTradeNo);
     }
     public PaymentFact query(String merchant, String payee, String no) {
         var credentials = account(merchant, payee);

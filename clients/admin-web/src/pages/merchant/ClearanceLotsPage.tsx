@@ -108,7 +108,7 @@ export function ClearanceLotsPage({
   onNotify,
 }: ClearanceLotsPageProps) {
   const effectiveMerchantId =
-    merchantId || products[0]?.merchantId || "m-001";
+    merchantId || products[0]?.merchantId || "";
   const policy = resolveMerchantActionPolicy(access, merchantState);
   const canCreate = hasPermission(access, "merchant.clearance.create");
   const canEdit = hasPermission(access, "merchant.clearance.edit");

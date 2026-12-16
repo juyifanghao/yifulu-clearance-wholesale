@@ -1,3 +1,7 @@
+import type {
+  AfterSalesOpenRequestDTO,
+  DamagedAssetClaimDTO,
+} from "../../../generated/contracts";
 import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
 import { translateStorefrontError } from "../storefrontApi";
 import { formatMoneyFromCents, parseYuanToCents } from "../../../domain/money";
@@ -13,7 +17,361 @@ import {
 
 export type AfterSalesResolutionModeOption =
   | "QUANTITY_REFUND"
-  | "NEGOTIATED_COMPENSATION";
+  | "NEGOTIATED_COMPENSATION"
+  | "PARTIAL_ASSET_RETURN";
+
+export interface ClearanceAssetOption {
+  lineId: string;
+  lineTitle: string;
+  assetRef: string;
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface PartialAssetClaimDraft {
+  id: string;
+  lineId: string;
+  assetRef: string;
+  damagedQty: string;
+  issueNote: string;
+  amountYuan: string;
+}
+
+export interface ClearanceTakeAllContext {
+  isTakeAllClearance: boolean;
+  canPartialAssetReturn: boolean;
+  eligibleLineIds: string[];
+  assets: ClearanceAssetOption[];
+  totalRemainingCents: number;
+}
+
+function parseDisclosureSnapshotObject(
+  raw: string | undefined,
+): Record<string, unknown> | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function extractClearanceTakeAllContext(
+  order: BuyerOrder | null,
+): ClearanceTakeAllContext {
+  if (!order || order.scene !== "CLEARANCE") {
+    return {
+      isTakeAllClearance: false,
+      canPartialAssetReturn: false,
+      eligibleLineIds: [],
+      assets: [],
+      totalRemainingCents: 0,
+    };
+  }
+
+  let isTakeAllClearance = false;
+  const eligibleLineIds: string[] = [];
+  const assets: ClearanceAssetOption[] = [];
+  let totalRemainingCents = 0;
+
+  for (const line of order.lines) {
+    const snapshot = parseDisclosureSnapshotObject(line.disclosureSnapshot);
+    if (!snapshot || snapshot.saleMode !== "TAKE_ALL") {
+      continue;
+    }
+    isTakeAllClearance = true;
+    const receivedQty = Number(order.received?.[line.lineId] ?? 0);
+    const remQty = lineBudgetRemainingQty(order, line.lineId, line.quantity);
+    const remCents = lineBudgetRemainingCents(
+      order,
+      line.lineId,
+      line.goodsCents,
+    );
+    if (receivedQty <= 0 || remQty <= 0 || remCents <= 0) {
+      continue;
+    }
+    eligibleLineIds.push(line.lineId);
+    totalRemainingCents += remCents;
+    const rawAssets = snapshot.assets;
+    if (Array.isArray(rawAssets)) {
+      for (const entry of rawAssets) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          continue;
+        }
+        const record = entry as Record<string, unknown>;
+        const assetRef =
+          typeof record.assetRef === "string" ? record.assetRef.trim() : "";
+        const qty = Number(record.quantity ?? 0);
+        if (!assetRef || !Number.isFinite(qty) || qty <= 0) {
+          continue;
+        }
+        const name =
+          typeof record.name === "string" && record.name.trim()
+            ? record.name.trim()
+            : assetRef;
+        const unit =
+          typeof record.unit === "string" && record.unit.trim()
+            ? record.unit.trim()
+            : "件";
+        assets.push({
+          lineId: line.lineId,
+          lineTitle: line.title,
+          assetRef,
+          name,
+          quantity: Math.floor(qty),
+          unit,
+        });
+      }
+    }
+  }
+
+  return {
+    isTakeAllClearance,
+    canPartialAssetReturn: eligibleLineIds.length > 0,
+    eligibleLineIds,
+    assets,
+    totalRemainingCents,
+  };
+}
+
+export function createDefaultPartialAssetClaim(
+  context: ClearanceTakeAllContext,
+  seq: number,
+): PartialAssetClaimDraft {
+  const firstAsset = context.assets[0];
+  return {
+    id: `claim_${seq}`,
+    lineId: firstAsset?.lineId ?? context.eligibleLineIds[0] ?? "",
+    assetRef: firstAsset?.assetRef ?? "",
+    damagedQty: "1",
+    issueNote: "",
+    amountYuan: "",
+  };
+}
+
+export function buildPartialAssetReturnReason(
+  baseReason: string,
+  claims: readonly PartialAssetClaimDraft[],
+): string {
+  const trimmed = baseReason.trim();
+  const details = claims
+    .map((claim) => ({
+      ref: claim.assetRef.trim(),
+      note: claim.issueNote.trim(),
+    }))
+    .filter((entry) => entry.ref.length > 0 && entry.note.length > 0);
+  if (details.length === 0) return trimmed;
+  const summary = details
+    .map((entry) => `${entry.ref}: ${entry.note}`)
+    .join("；");
+  return `${trimmed}\n【受损子资产说明】${summary}`;
+}
+
+export function validatePartialAssetReturnClaims(
+  order: BuyerOrder,
+  claims: readonly PartialAssetClaimDraft[],
+  baseReason: string,
+):
+  | {
+      ok: true;
+      requestedLineAmountsCents: Record<string, number>;
+      assetClaims: DamagedAssetClaimDTO[];
+      effectiveReason: string;
+    }
+  | { ok: false; error: string } {
+  if (order.scene !== "CLEARANCE") {
+    return { ok: false, error: "仅整批清仓订单支持部分子资产退赔" };
+  }
+  const context = extractClearanceTakeAllContext(order);
+  if (!context.isTakeAllClearance) {
+    return {
+      ok: false,
+      error: "仅整批（TAKE_ALL）清仓订单支持部分子资产退赔",
+    };
+  }
+  if (!context.canPartialAssetReturn) {
+    return {
+      ok: false,
+      error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分子资产退赔",
+    };
+  }
+  if (claims.length === 0) {
+    return { ok: false, error: "请至少添加 1 条受损子资产退赔明细" };
+  }
+  if (claims.length > 50) {
+    return { ok: false, error: "单次最多提交 50 条受损子资产退赔明细" };
+  }
+
+  const allowedQtyByRef = new Map<string, number>();
+  const lineIdByRef = new Map<string, string>();
+  for (const asset of context.assets) {
+    allowedQtyByRef.set(
+      asset.assetRef,
+      (allowedQtyByRef.get(asset.assetRef) ?? 0) + asset.quantity,
+    );
+    if (!lineIdByRef.has(asset.assetRef)) {
+      lineIdByRef.set(asset.assetRef, asset.lineId);
+    }
+  }
+  const hasKnownAssets = allowedQtyByRef.size > 0;
+
+  const claimedQtyByRef = new Map<string, number>();
+  const requestedLineAmountsCents: Record<string, number> = {};
+  const assetClaims: DamagedAssetClaimDTO[] = [];
+
+  for (let idx = 0; idx < claims.length; idx += 1) {
+    const claim = claims[idx];
+    const rowLabel = `第 ${idx + 1} 条子资产明细`;
+    const assetRef = claim.assetRef.trim();
+    if (!assetRef) {
+      return { ok: false, error: `${rowLabel}请填写或选择受损子资产编号` };
+    }
+    if (assetRef.length > 80) {
+      return { ok: false, error: `${rowLabel}子资产编号最多 80 个字符` };
+    }
+    if (hasKnownAssets && !allowedQtyByRef.has(assetRef)) {
+      return {
+        ok: false,
+        error: `${rowLabel}子资产编号「${assetRef}」不在当前清仓批次资产清单中`,
+      };
+    }
+
+    const qtyRaw = claim.damagedQty.trim();
+    if (!/^[1-9]\d*$/.test(qtyRaw)) {
+      return { ok: false, error: `${rowLabel}请输入大于 0 的整数受损数量` };
+    }
+    const damagedQty = Number(qtyRaw);
+    if (!Number.isSafeInteger(damagedQty) || damagedQty <= 0) {
+      return { ok: false, error: `${rowLabel}请输入大于 0 的整数受损数量` };
+    }
+    const nextRefQty = (claimedQtyByRef.get(assetRef) ?? 0) + damagedQty;
+    if (hasKnownAssets) {
+      const maxAssetQty = allowedQtyByRef.get(assetRef) ?? 0;
+      if (nextRefQty > maxAssetQty) {
+        return {
+          ok: false,
+          error: `子资产「${assetRef}」累计受损数量（${nextRefQty}）超出批次清单上限（最多 ${maxAssetQty}）`,
+        };
+      }
+    }
+    claimedQtyByRef.set(assetRef, nextRefQty);
+
+    const amountRaw = claim.amountYuan.trim();
+    if (!amountRaw) {
+      return { ok: false, error: `${rowLabel}请填写大于 0 的申请赔付金额` };
+    }
+    const agreedAmountCents = parseYuanInputToCents(amountRaw);
+    if (agreedAmountCents === null || agreedAmountCents <= 0) {
+      return {
+        ok: false,
+        error: `${rowLabel}请输入大于 0 的有效赔付金额（最多保留两位小数）`,
+      };
+    }
+
+    const mappedLineId = lineIdByRef.get(assetRef);
+    const resolvedLineId =
+      mappedLineId ??
+      (claim.lineId && context.eligibleLineIds.includes(claim.lineId)
+        ? claim.lineId
+        : (context.eligibleLineIds[0] ?? ""));
+    const targetLine = order.lines.find(
+      (line) => line.lineId === resolvedLineId,
+    );
+    if (!targetLine) {
+      return { ok: false, error: `${rowLabel}未匹配到已签收的清仓订单行` };
+    }
+    const receivedQty = Number(order.received?.[targetLine.lineId] ?? 0);
+    if (receivedQty <= 0) {
+      return {
+        ok: false,
+        error: `商品「${targetLine.title}」尚未签收，暂不支持部分子资产退赔`,
+      };
+    }
+    if (lineBudgetRemainingQty(order, targetLine.lineId, targetLine.quantity) <= 0) {
+      return {
+        ok: false,
+        error: `商品「${targetLine.title}」已无剩余可退数量，不可再发起退赔`,
+      };
+    }
+
+    requestedLineAmountsCents[targetLine.lineId] =
+      (requestedLineAmountsCents[targetLine.lineId] ?? 0) + agreedAmountCents;
+    assetClaims.push({
+      assetRef,
+      damagedQty,
+      agreedAmountCents,
+    });
+  }
+
+  for (const [lineId, totalCents] of Object.entries(requestedLineAmountsCents)) {
+    const targetLine = order.lines.find((line) => line.lineId === lineId);
+    const maxCents = targetLine
+      ? lineBudgetRemainingCents(order, targetLine.lineId, targetLine.goodsCents)
+      : 0;
+    if (totalCents > maxCents) {
+      return {
+        ok: false,
+        error: `商品「${targetLine?.title ?? lineId}」部分子资产退赔合计超出剩余可赔额度（最多 ${formatMoneyFromCents(maxCents)}）`,
+      };
+    }
+  }
+
+  if (!baseReason.trim()) {
+    return { ok: false, error: "请简要填写申请退款或售后的具体原因" };
+  }
+  const effectiveReason = buildPartialAssetReturnReason(baseReason, claims);
+  if (effectiveReason.length > 1000) {
+    return {
+      ok: false,
+      error: "售后原因与受损子资产说明合并后超过 1000 个字符，请精简后再提交",
+    };
+  }
+
+  return {
+    ok: true,
+    requestedLineAmountsCents,
+    assetClaims,
+    effectiveReason,
+  };
+}
+
+export function buildPartialAssetReturnOpenPayload(params: {
+  order: BuyerOrder;
+  claims: readonly PartialAssetClaimDraft[];
+  reason: string;
+  evidenceIds: readonly string[];
+}): { ok: true; payload: AfterSalesOpenRequestDTO } | { ok: false; error: string } {
+  if (params.evidenceIds.length === 0) {
+    return {
+      ok: false,
+      error: "请至少上传 1 张现场问题实拍照片（最多 8 张）",
+    };
+  }
+  const validated = validatePartialAssetReturnClaims(
+    params.order,
+    params.claims,
+    params.reason,
+  );
+  if (!validated.ok) return validated;
+  return {
+    ok: true,
+    payload: {
+      orderId: params.order.id,
+      type: "RETURN_REFUND",
+      resolutionMode: "PARTIAL_ASSET_RETURN",
+      requestedLineAmountsCents: validated.requestedLineAmountsCents,
+      assetClaims: validated.assetClaims,
+      includeFreight: false,
+      reason: validated.effectiveReason,
+      evidenceIds: [...params.evidenceIds],
+    },
+  };
+}
 
 export function lineBudgetRemainingQty(
   order: BuyerOrder,
@@ -288,6 +646,8 @@ export interface AfterSalesDraftState {
   refundTarget: string;
   afQtys: Record<string, string>;
   afAmountsYuan: Record<string, string>;
+  assetClaims: PartialAssetClaimDraft[];
+  claimSeq: number;
   afFiles: File[];
   afIncludeFreight: boolean;
 }
@@ -299,6 +659,8 @@ export const INITIAL_AFTERSALES_DRAFT: AfterSalesDraftState = {
   refundTarget: "",
   afQtys: {},
   afAmountsYuan: {},
+  assetClaims: [],
+  claimSeq: 1,
   afFiles: [],
   afIncludeFreight: false,
 };
@@ -310,7 +672,11 @@ export type AfterSalesDraftAction =
       order: BuyerOrder;
       snapshot: AfterSalesPoolsSnapshot;
     }
-  | { type: "SET_RESOLUTION_MODE"; mode: AfterSalesResolutionModeOption }
+  | {
+      type: "SET_RESOLUTION_MODE";
+      mode: AfterSalesResolutionModeOption;
+      order?: BuyerOrder;
+    }
   | {
       type: "SET_TYPE";
       afType: AfterSalesType;
@@ -332,6 +698,13 @@ export type AfterSalesDraftAction =
     }
   | { type: "SET_LINE_QTY"; lineId: string; value: string }
   | { type: "SET_LINE_AMOUNT_YUAN"; lineId: string; value: string }
+  | { type: "ADD_ASSET_CLAIM"; order: BuyerOrder }
+  | { type: "REMOVE_ASSET_CLAIM"; claimId: string }
+  | {
+      type: "UPDATE_ASSET_CLAIM";
+      claimId: string;
+      patch: Partial<Omit<PartialAssetClaimDraft, "id">>;
+    }
   | { type: "SET_REASON"; value: string }
   | { type: "SET_FILES"; files: File[] }
   | { type: "SET_INCLUDE_FREIGHT"; value: boolean };
@@ -357,6 +730,7 @@ export function afterSalesDraftReducer(
         );
         amountDefaults[line.lineId] = "";
       }
+      const clearanceCtx = extractClearanceTakeAllContext(action.order);
       return {
         ...state,
         resolutionMode: "QUANTITY_REFUND",
@@ -366,18 +740,41 @@ export function afterSalesDraftReducer(
         afFiles: [],
         afQtys: defaults,
         afAmountsYuan: amountDefaults,
+        assetClaims: clearanceCtx.canPartialAssetReturn
+          ? [createDefaultPartialAssetClaim(clearanceCtx, 1)]
+          : [],
+        claimSeq: 2,
       };
     }
-    case "SET_RESOLUTION_MODE":
+    case "SET_RESOLUTION_MODE": {
+      const nextClaims =
+        action.mode === "PARTIAL_ASSET_RETURN" &&
+        state.assetClaims.length === 0 &&
+        action.order
+          ? [
+              createDefaultPartialAssetClaim(
+                extractClearanceTakeAllContext(action.order),
+                state.claimSeq,
+              ),
+            ]
+          : state.assetClaims;
+      const nextSeq =
+        nextClaims !== state.assetClaims ? state.claimSeq + 1 : state.claimSeq;
       return {
         ...state,
         resolutionMode: action.mode,
-        afType: action.mode === "NEGOTIATED_COMPENSATION" ? "REFUND_ONLY" : state.afType,
-        afIncludeFreight:
+        afType:
           action.mode === "NEGOTIATED_COMPENSATION"
-            ? false
-            : state.afIncludeFreight,
+            ? "REFUND_ONLY"
+            : action.mode === "PARTIAL_ASSET_RETURN"
+              ? "RETURN_REFUND"
+              : state.afType,
+        afIncludeFreight:
+          action.mode === "QUANTITY_REFUND" ? state.afIncludeFreight : false,
+        assetClaims: nextClaims,
+        claimSeq: nextSeq,
       };
+    }
     case "APPLY_INITIAL_POOLS": {
       const nextQtys: Record<string, string> = {};
       for (const line of action.order.lines) {
@@ -438,6 +835,32 @@ export function afterSalesDraftReducer(
       return {
         ...state,
         afAmountsYuan: { ...state.afAmountsYuan, [action.lineId]: action.value },
+      };
+    case "ADD_ASSET_CLAIM": {
+      if (state.assetClaims.length >= 50) return state;
+      const clearanceCtx = extractClearanceTakeAllContext(action.order);
+      return {
+        ...state,
+        assetClaims: [
+          ...state.assetClaims,
+          createDefaultPartialAssetClaim(clearanceCtx, state.claimSeq),
+        ],
+        claimSeq: state.claimSeq + 1,
+      };
+    }
+    case "REMOVE_ASSET_CLAIM":
+      return {
+        ...state,
+        assetClaims: state.assetClaims.filter(
+          (item) => item.id !== action.claimId,
+        ),
+      };
+    case "UPDATE_ASSET_CLAIM":
+      return {
+        ...state,
+        assetClaims: state.assetClaims.map((item) =>
+          item.id === action.claimId ? { ...item, ...action.patch } : item,
+        ),
       };
     case "SET_REASON":
       return { ...state, afReason: action.value };

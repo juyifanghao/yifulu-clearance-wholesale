@@ -307,7 +307,7 @@ export function resolveWorkspaceIdentity({
   shopInfo: ShopInfo | null;
   roleNameByCode?: ReadonlyMap<string, string>;
 }): WorkspaceIdentitySummary {
-  const merchantId = currentMerchant?.id ?? "m-001";
+  const merchantId = currentMerchant?.id ?? "";
   const merchantName = shopInfo?.shopName || currentMerchant?.name || "未命名商家";
   const userName = liveUser?.login ?? "";
   const userRoleLabel = isPlatform

@@ -1,5 +1,9 @@
 const ui = require("../../utils/ui");
 const afterSalesView = require("../../utils/afterSalesView");
+const {
+  requestSubscribeFromTap,
+  prefetchSubscribeHealth,
+} = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
 
 /** @param {any} item */
@@ -71,6 +75,9 @@ function buildCaseBannerMeta(item) {
 }
 
 Page({
+  /** @type {Record<string, any> | null} */
+  _subscribeHealth: null,
+  _requestingSubscribe: false,
   _evSeq: 0,
   _rowThumbSeq: 0,
   data: {
@@ -82,6 +89,14 @@ Page({
     types: ["REFUND_ONLY", "RETURN_REFUND"],
     resolutionMode: "QUANTITY_REFUND",
     canNegotiatedCompensation: false,
+    isTakeAllClearance: false,
+    canPartialAssetReturn: false,
+    clearanceAssets: /** @type {any[]} */ ([]),
+    clearanceRemainingCents: 0,
+    clearanceRemainingMoneyText: "0.00",
+    assetClaims: /** @type {any[]} */ ([]),
+    claimSeq: 1,
+    partialClaimsTotalText: "0.00",
     type: "REFUND_ONLY",
     canReturnRefund: false,
     canRefundFreight: false,
@@ -106,12 +121,14 @@ Page({
     authState: "",
   },
   onLoad(o) {
+    prefetchSubscribeHealth(this, api);
     this.setData({
       id: (o && o.id) || "",
       orderId: (o && o.orderId) || "",
     });
   },
   onShow() {
+    prefetchSubscribeHealth(this, api);
     if (api.requireLogin()) this.load();
   },
   onPullDownRefresh() {
@@ -266,11 +283,100 @@ Page({
       }
       return;
     }
+    if (next === "PARTIAL_ASSET_RETURN" && !this.data.canPartialAssetReturn) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "整批清仓签收后方可发起部分子资产退赔", icon: "none" });
+      }
+      return;
+    }
+    let nextClaims = this.data.assetClaims || [];
+    let nextSeq = Number(this.data.claimSeq || 1);
+    if (next === "PARTIAL_ASSET_RETURN" && !nextClaims.length) {
+      const ctx = this.data.order
+        ? afterSalesView.extractClearanceTakeAllContext(this.data.order)
+        : { assets: this.data.clearanceAssets || [], eligibleLineIds: [] };
+      nextClaims = [afterSalesView.createDefaultPartialAssetClaim(ctx, nextSeq)];
+      nextSeq += 1;
+    }
     this.setData({
       resolutionMode: next,
-      type: next === "NEGOTIATED_COMPENSATION" ? "REFUND_ONLY" : this.data.type,
-      includeFreight:
-        next === "NEGOTIATED_COMPENSATION" ? false : this.data.includeFreight,
+      type:
+        next === "NEGOTIATED_COMPENSATION"
+          ? "REFUND_ONLY"
+          : next === "PARTIAL_ASSET_RETURN"
+            ? "RETURN_REFUND"
+            : this.data.type,
+      includeFreight: next === "QUANTITY_REFUND" ? this.data.includeFreight : false,
+      assetClaims: nextClaims,
+      claimSeq: nextSeq,
+      partialClaimsTotalText: afterSalesView.computePartialClaimsTotalText(nextClaims),
+      error: "",
+      errorRef: "",
+    });
+  },
+  addAssetClaim() {
+    const current = this.data.assetClaims || [];
+    if (current.length >= 50) {
+      this.setData({ error: "单次最多提交 50 条受损子资产明细", errorRef: "" });
+      return;
+    }
+    const nextSeq = Number(this.data.claimSeq || current.length + 1);
+    const ctx = this.data.order
+      ? afterSalesView.extractClearanceTakeAllContext(this.data.order)
+      : { assets: this.data.clearanceAssets || [], eligibleLineIds: [] };
+    const nextClaims = current.concat(
+      afterSalesView.createDefaultPartialAssetClaim(ctx, nextSeq),
+    );
+    this.setData({
+      assetClaims: nextClaims,
+      claimSeq: nextSeq + 1,
+      partialClaimsTotalText: afterSalesView.computePartialClaimsTotalText(nextClaims),
+      error: "",
+      errorRef: "",
+    });
+  },
+  removeAssetClaim(e) {
+    const targetId = e.currentTarget.dataset.id;
+    const current = this.data.assetClaims || [];
+    if (current.length <= 1) return;
+    const nextClaims = current.filter((item) => item.id !== targetId);
+    this.setData({
+      assetClaims: nextClaims,
+      partialClaimsTotalText: afterSalesView.computePartialClaimsTotalText(nextClaims),
+      error: "",
+      errorRef: "",
+    });
+  },
+  pickClaimAsset(e) {
+    const targetId = e.currentTarget.dataset.id;
+    const idx = Number(e.detail.value);
+    const assets = this.data.clearanceAssets || [];
+    const chosen = assets[idx];
+    if (!chosen) return;
+    const nextClaims = (this.data.assetClaims || []).map((item) =>
+      item.id === targetId
+        ? Object.assign({}, item, {
+            assetIndex: idx,
+            assetRef: chosen.assetRef,
+            assetLabel: chosen.label,
+            lineId: chosen.lineId,
+            maxQty: chosen.quantity,
+          })
+        : item,
+    );
+    this.setData({ assetClaims: nextClaims, error: "", errorRef: "" });
+  },
+  inputClaimField(e) {
+    const targetId = e.currentTarget.dataset.id;
+    const field = e.currentTarget.dataset.field;
+    if (!targetId || !field) return;
+    const raw = String((e.detail && e.detail.value) || "");
+    const nextClaims = (this.data.assetClaims || []).map((item) =>
+      item.id === targetId ? Object.assign({}, item, { [field]: raw }) : item,
+    );
+    this.setData({
+      assetClaims: nextClaims,
+      partialClaimsTotalText: afterSalesView.computePartialClaimsTotalText(nextClaims),
       error: "",
       errorRef: "",
     });
@@ -485,18 +591,32 @@ Page({
     });
   },
   submit() {
+    if (this.data.busy || this._requestingSubscribe) {
+      return Promise.resolve();
+    }
     const built = afterSalesView.validateAndBuildOpenPayload(this.data);
     if (!built.ok) {
       this.setData({ error: built.error, errorRef: "" });
       return Promise.resolve();
     }
+    this._requestingSubscribe = true;
+    const subscribePromise = requestSubscribeFromTap(this, api, [
+      "AFTERSALES_RESULT",
+    ]);
     return this.runAndReload(async () => {
+      try {
+        await subscribePromise;
+      } finally {
+        this._requestingSubscribe = false;
+      }
       const result = await api.command("aftersales.open", built.payload);
       this.setData({
         id: result.id,
         reason: "",
         evidenceIds: [],
         evidenceItems: [],
+        assetClaims: [],
+        partialClaimsTotalText: "0.00",
       });
     });
   },

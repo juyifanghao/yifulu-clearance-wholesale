@@ -32,6 +32,12 @@ export interface AdminJobRunResponseDTOWechatSweepDTO {
   failures: number;
 }
 
+export interface AdminResetPasswordRequestDTO {
+  newPassword: string;
+  reason: string;
+  userId: string;
+}
+
 export interface AfterSalesCaseResponseDTO {
   allocation: AllocationResponseDTO;
   assetClaims: Array<DamagedAssetClaimDTO>;
@@ -221,6 +227,11 @@ export interface BankVerifyRequestDTO {
   payeeRef: string;
   receivedAt?: string | null;
   voucherId: string;
+}
+
+export interface BindCredentialsRequestDTO {
+  login: string;
+  password: string;
 }
 
 export interface BulkListingImportRequestDTO {
@@ -466,6 +477,11 @@ export interface CategorySaveRequestDTO {
   parentCode: string;
   scenes: Array<"CLEARANCE" | "WHOLESALE">;
   sortOrder: number;
+}
+
+export interface ChangePasswordRequestDTO {
+  currentPassword: string;
+  newPassword: string;
 }
 
 export interface CheckoutPreviewResponseDTO {
@@ -1271,6 +1287,7 @@ export interface HealthResponseDTO {
   wechatShippingMode: string;
   wechatShippingSimulator: boolean;
   wechatShippingUpload: boolean;
+  wechatSubscribeTemplates: Record<string, string>;
 }
 
 export interface HealthResponseDTOBankPayeeDTO {
@@ -1627,6 +1644,13 @@ export interface MixedCreateRequestDTO {
   quantityUnit: string;
   thresholdType: string;
   waiveSkuMinimum: boolean;
+}
+
+export interface NativePrepayResponseDTO {
+  codeUrl: string;
+  expiresAt: string;
+  outTradeNo: string;
+  simulated: boolean;
 }
 
 export interface OrderConfirmFreightRequestDTO {
@@ -2744,6 +2768,9 @@ export interface ApiPathResponses {
   "/api/admin/pii-encryption-status": PiiEncryptionStatusResponseDTO;
   "/api/admin/reencrypt-pii": ReencryptPiiResponseDTO;
   "/api/admin/run-jobs": AdminJobRunResponseDTO;
+  "/api/auth/admin/reset-password": UserAccountResponseDTO;
+  "/api/auth/bind-credentials": UserAccountResponseDTO;
+  "/api/auth/change-password": LoginResultResponseDTO;
   "/api/auth/login": LoginResultResponseDTO;
   "/api/auth/logout": LogoutResponseDTO;
   "/api/auth/register": LoginResultResponseDTO;
@@ -2854,6 +2881,7 @@ export interface ApiPathResponses {
   "/api/suppliers/{supplierId}/api-key": SupplierApiKeyResponseDTO;
   "/api/waybills/issue": WaybillResultResponseDTO;
   "/api/wechat/close": FinanceOrderResponseDTO | TradeOrderResponseDTO;
+  "/api/wechat/native-prepay": NativePrepayResponseDTO;
   "/api/wechat/prepay": PrepayResponseDTO;
   "/api/wechat/query": PaymentOrderResponseDTO;
   "/api/wechat/refund": RefundOrderResponseDTO;
@@ -2863,6 +2891,9 @@ export interface ApiPathResponses {
 
 export interface ApiPostPathRequests {
   "/api/admin/reencrypt-pii": ReencryptPiiRequestDTO;
+  "/api/auth/admin/reset-password": AdminResetPasswordRequestDTO;
+  "/api/auth/bind-credentials": BindCredentialsRequestDTO;
+  "/api/auth/change-password": ChangePasswordRequestDTO;
   "/api/auth/login": CredentialsRequestDTO;
   "/api/auth/register": CredentialsRequestDTO;
   "/api/auth/wechat": WechatCodeRequestDTO;
@@ -2870,6 +2901,7 @@ export interface ApiPostPathRequests {
   "/api/supplier-api/shipments": SupplierApiShipRequestDTO;
   "/api/waybills/issue": WaybillIssueRequestDTO;
   "/api/wechat/close": PaymentReferenceRequestDTO;
+  "/api/wechat/native-prepay": PaymentReferenceRequestDTO;
   "/api/wechat/notify/{accountKey}": string;
   "/api/wechat/prepay": PaymentReferenceRequestDTO;
   "/api/wechat/query": PaymentReferenceRequestDTO;

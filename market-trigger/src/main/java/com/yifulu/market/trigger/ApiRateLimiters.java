@@ -14,6 +14,8 @@ public final class ApiRateLimiters {
     static final int AUTH_IP_LIMIT_PER_MIN = 60;
     static final int AUTH_ACCOUNT_LIMIT_PER_MIN = 15;
     static final int MAX_AUTH_ACCOUNT_FAILURES = 20;
+    static final int PASSWORD_SECURITY_LIMIT_PER_MIN = 15;
+    static final int MAX_PASSWORD_VERIFY_FAILURES = 10;
     static final int SUPPLIER_ID_LIMIT_PER_MIN = 120;
     static final int SUPPLIER_IP_CEILING_PER_MIN = 180;
     static final int SUPPLIER_BLANK_IP_LIMIT_PER_MIN = 30;
@@ -30,6 +32,8 @@ public final class ApiRateLimiters {
     private final LruRateLimiter authIpLimits;
     private final LruRateLimiter authAccountLimits;
     private final LruRateLimiter.SlidingFailureBucket authAccountFailureLimiter;
+    private final LruRateLimiter passwordSecurityLimits;
+    private final LruRateLimiter.SlidingFailureBucket passwordVerifyFailures;
     private final LruRateLimiter supplierShipLimits;
     private final LruRateLimiter supplierShipIpLimits;
     private final LruRateLimiter supplierShipBlankIpLimits;
@@ -46,6 +50,8 @@ public final class ApiRateLimiters {
         this.authIpLimits = new LruRateLimiter(clock);
         this.authAccountLimits = new LruRateLimiter(clock);
         this.authAccountFailureLimiter = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+        this.passwordSecurityLimits = new LruRateLimiter(clock);
+        this.passwordVerifyFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
         this.supplierShipLimits = new LruRateLimiter(clock);
         this.supplierShipIpLimits = new LruRateLimiter(clock);
         this.supplierShipBlankIpLimits = new LruRateLimiter(clock);
@@ -79,6 +85,11 @@ public final class ApiRateLimiters {
         authAccountLimits.acquire(ipKey + "|" + normalizedLogin, AUTH_ACCOUNT_LIMIT_PER_MIN);
     }
 
+    public void acquirePasswordSecurity(String ipKey, String userId) {
+        String userKey = userId == null ? "" : LruRateLimiter.boundedKey(userId.strip());
+        passwordSecurityLimits.acquire(ipKey + "|" + userKey, PASSWORD_SECURITY_LIMIT_PER_MIN);
+    }
+
     public String acquireSupplierShipIngress(String remoteAddress, String supplierId) {
         String ipKey = normalizeIpKey(remoteAddress);
         supplierShipIpLimits.acquire(ipKey, SUPPLIER_IP_CEILING_PER_MIN);
@@ -108,6 +119,28 @@ public final class ApiRateLimiters {
             throw failure;
         } finally {
             if (!authFailed) {
+                permit.release();
+            }
+        }
+    }
+
+    public <T> T executePasswordVerifyProtected(String userId, Supplier<T> action) {
+        if (userId == null || userId.isBlank()) {
+            return action.get();
+        }
+        var permit = passwordVerifyFailures.reserve(
+                "pwd:" + LruRateLimiter.boundedKey(userId.strip()), MAX_PASSWORD_VERIFY_FAILURES);
+        boolean verifyFailed = false;
+        try {
+            return action.get();
+        } catch (BusinessException failure) {
+            if (CommonErrorCode.INVALID_CREDENTIALS.code().equals(failure.code())
+                    || CommonErrorCode.ACCOUNT_DISABLED.code().equals(failure.code())) {
+                verifyFailed = true;
+            }
+            throw failure;
+        } finally {
+            if (!verifyFailed) {
                 permit.release();
             }
         }

@@ -26,9 +26,36 @@ export function buildFinanceMerchantNameMap(
   return map;
 }
 
+export const PLATFORM_RECONCILIATION_MERCHANT_LABEL = "平台级汇总（跨商家）";
+
 export function formatUnknownMerchantLabel(merchantId?: string | null): string {
   const id = merchantId?.trim() ?? "";
   return id ? `未知商家（${shortId(id, 6)}）` : "未知商家";
+}
+
+export function resolveReconciliationMerchantName(
+  item: FinanceMerchantRef,
+  merchantNames?: ReadonlyMap<string, string>,
+): string {
+  const id = item.merchantId?.trim() ?? "";
+  if (!id) {
+    return item._merchantName?.trim() || PLATFORM_RECONCILIATION_MERCHANT_LABEL;
+  }
+  return resolveFinanceMerchantName(item, merchantNames);
+}
+
+export function resolveReconciliationMerchantSearchName(
+  item: FinanceMerchantRef,
+  merchantNames?: ReadonlyMap<string, string>,
+): string {
+  const id = item.merchantId?.trim() ?? "";
+  if (!id) {
+    const fromRow = item._merchantName?.trim();
+    return fromRow
+      ? `${fromRow} ${PLATFORM_RECONCILIATION_MERCHANT_LABEL}`
+      : PLATFORM_RECONCILIATION_MERCHANT_LABEL;
+  }
+  return resolveFinanceMerchantSearchName(item, merchantNames);
 }
 
 export function resolveFinanceMerchantName(
@@ -56,8 +83,12 @@ export function formatFinanceMerchantOptionLabel(
   merchantId: string,
   merchantNames?: ReadonlyMap<string, string>,
 ): string {
-  const name = merchantNames?.get(merchantId)?.trim();
-  return name ? `${name}（${shortId(merchantId, 6)}）` : formatUnknownMerchantLabel(merchantId);
+  const trimmed = merchantId.trim();
+  if (!trimmed) return PLATFORM_RECONCILIATION_MERCHANT_LABEL;
+  const name = merchantNames?.get(trimmed)?.trim();
+  return name
+    ? `${name}（${shortId(trimmed, 6)}）`
+    : formatUnknownMerchantLabel(trimmed);
 }
 
 export function collectKnownFinanceMerchantIds(
@@ -66,11 +97,13 @@ export function collectKnownFinanceMerchantIds(
 ): string[] {
   const ids = new Set<string>();
   for (const merchant of merchants) {
-    if (merchant.id) ids.add(merchant.id);
+    const id = merchant.id?.trim();
+    if (id) ids.add(id);
   }
   for (const rows of collections) {
     for (const row of rows) {
-      if (row.merchantId) ids.add(row.merchantId);
+      const id = row.merchantId?.trim();
+      if (id) ids.add(id);
     }
   }
   return Array.from(ids);

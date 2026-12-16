@@ -294,14 +294,15 @@ export function buildSavedProduct(params: {
 export function buildPreviewProduct(
   mode: ProductMode,
   state: Pick<ProductEditorState, "title" | "category" | "price" | "stock">,
+  merchantId = "",
 ): Product {
   return {
     id: "preview",
     title: state.title || "商品名称",
     mode,
     status: "PENDING_REVIEW",
-    merchantId: "m-001",
-    merchantName: "华东商用设备仓",
+    merchantId,
+    merchantName: "当前店铺",
     category: state.category,
     price: Number(state.price) || 0,
     stock: Number(state.stock) || 0,

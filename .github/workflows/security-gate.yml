@@ -61,6 +61,8 @@ jobs:
             --scanners vuln,misconfig \
             --severity CRITICAL,HIGH \
             --ignore-unfixed \
+            --ignorefile /repo/.trivyignore.yaml \
+            --show-suppressed \
             --format table \
             --output /repo/trivy-report.txt \
             --exit-code 1

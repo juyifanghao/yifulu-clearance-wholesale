@@ -1,0 +1,14 @@
+# Time-bounded, PURL-scoped VEX waivers for Trivy supply-chain gate.
+# Every entry MUST scope to exact package PURLs, document reachability proof, and set an expired_at date.
+vulnerabilities:
+  - id: CVE-2026-47884
+    purls:
+      - "pkg:maven/org.springframework/spring-webmvc@6.2.19"
+    statement: "Unreachable: application uses zero XsltView/XsltViewResolver/template engines; only ConsoleController maps 3 literal redirect/forward routes and all 17 API controllers are @RestController JSON endpoints. Spring Framework 6.2.19 (Spring Boot 3.5.16) is the final OSS 6.2 release; fixed OSS version 7.0.9+ requires dedicated Spring Boot 4.x major migration."
+    expired_at: 2027-03-31
+
+  - id: CVE-2026-47890
+    purls:
+      - "pkg:maven/org.springframework/spring-webmvc@6.2.19"
+    statement: "Unreachable: application uses zero SseEmitter, FragmentsRendering, TEXT_EVENT_STREAM, or Spring WebFlux endpoints. Spring Framework 6.2.19 (Spring Boot 3.5.16) is the final OSS 6.2 release; fixed OSS version 7.0.9+ requires dedicated Spring Boot 4.x major migration."
+    expired_at: 2027-03-31

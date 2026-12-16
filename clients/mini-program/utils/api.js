@@ -229,7 +229,7 @@ function request(path, method = "GET", data, headers = {}, options = {}) {
         /** @type {MiniApiError} */
         const error = errors.fromResponse(r.statusCode, r.data);
         error.txOutcome = parseTxOutcome(r.data) || "UNKNOWN";
-        if (r.statusCode === 401) {
+        if (r.statusCode === 401 && error.loginRequired) {
           maybeClearSessionOn401(capturedToken, capturedEpoch);
         }
         reject(error);
@@ -519,7 +519,7 @@ function uploadMultipart(filePath, purpose) {
         /** @type {MiniApiError} */
         const error = errors.fromResponse(r.statusCode, payload);
         error.txOutcome = parseTxOutcome(payload) || "UNKNOWN";
-        if (r.statusCode === 401) {
+        if (r.statusCode === 401 && error.loginRequired) {
           maybeClearSessionOn401(capturedToken, capturedEpoch);
         }
         reject(error);

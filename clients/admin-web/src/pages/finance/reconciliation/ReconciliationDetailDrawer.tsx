@@ -6,7 +6,7 @@ import {
   formatShanghaiDateTime,
   humanizeReconciliationMismatch,
 } from "../../../constants/domainLabels";
-import { resolveFinanceMerchantName } from "../../../domain/financeMerchant";
+import { resolveReconciliationMerchantName } from "../../../domain/financeMerchant";
 import { fetchFinanceResource } from "../../../queries/financeQueries";
 import type {
   PlatformPaymentItem,
@@ -123,8 +123,9 @@ export function ReconciliationDetailDrawer({
               />
             </Space>
             <div className="mt-0.5 text-dense font-normal text-ink-muted">
-              对账商家：{resolveFinanceMerchantName(detailRecon, merchantNames)}{" "}
-              · 核对时间 {formatShanghaiDateTime(detailRecon.createdAt)}
+              对账商家：
+              {resolveReconciliationMerchantName(detailRecon, merchantNames)} ·
+              核对时间 {formatShanghaiDateTime(detailRecon.createdAt)}
             </div>
           </div>
         ) : (
@@ -152,7 +153,7 @@ export function ReconciliationDetailDrawer({
               {
                 key: "merchant",
                 label: "对账商家",
-                children: resolveFinanceMerchantName(
+                children: resolveReconciliationMerchantName(
                   detailRecon,
                   merchantNames,
                 ),

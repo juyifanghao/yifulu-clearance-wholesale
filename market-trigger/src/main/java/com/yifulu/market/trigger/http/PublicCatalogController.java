@@ -13,12 +13,14 @@ import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.SpecialResponseMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
+import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +44,7 @@ public class PublicCatalogController {
     private final WechatPaymentCases wechat;
     private final WechatShippingSyncCases wechatShipping;
     private final LogisticsQueryCases logistics;
+    private volatile WechatSubscriptionNotifyPort wechatSubscriptionNotifier = WechatSubscriptionNotifyPort.NOOP;
 
     public PublicCatalogController(
             ReadOnlyCaseRuntime runtime,
@@ -60,6 +63,13 @@ public class PublicCatalogController {
         this.wechat = wechat.orElse(null);
         this.wechatShipping = wechatShipping.orElse(null);
         this.logistics = logistics.orElse(null);
+    }
+
+    @Resource
+    public void setWechatSubscriptionNotifier(WechatSubscriptionNotifyPort wechatSubscriptionNotifier) {
+        this.wechatSubscriptionNotifier = wechatSubscriptionNotifier != null
+                ? wechatSubscriptionNotifier
+                : WechatSubscriptionNotifyPort.NOOP;
     }
 
     @GetMapping("/api/health")
@@ -122,7 +132,8 @@ public class PublicCatalogController {
                 settings.allowedSellerTypeNames(),
                 settings.pcStorefrontEnabled(),
                 settings.siteNotice().isEmpty() ? null : settings.siteNotice(),
-                settings.bankDualCheckThresholdCents());
+                settings.bankDualCheckThresholdCents(),
+                wechatSubscriptionNotifier.activeTemplateIds());
         return ResponseEntity.status(allUp ? 200 : 503).body(dto);
     }
 

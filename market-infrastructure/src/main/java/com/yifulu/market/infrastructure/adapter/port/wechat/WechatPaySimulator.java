@@ -123,39 +123,51 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     public boolean configured(String merchant, String payee) {
         return merchant != null && !merchant.isBlank() && payee != null && !payee.isBlank();
     }
-    public synchronized Prepay prepay(PayRequest prepayRequest) {
-        require(configured(prepayRequest.merchantId(), prepayRequest.payeeRef()),
-                PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
-        require(prepayRequest.amountCents() > 0, CommonErrorCode.INVALID_AMOUNT);
-        require(prepayRequest.expiresAt() != null && prepayRequest.expiresAt().isAfter(clock.instant()),
-                TradeErrorCode.ORDER_NOT_PAYABLE);
-        require(prepayRequest.outTradeNo() != null && prepayRequest.outTradeNo().matches("[A-Za-z0-9_-]{1,64}"),
+    private void ensurePendingTrade(String merchantId, String payeeRef, String outTradeNo, long amountCents,
+            String openId, Instant expiresAt) {
+        require(configured(merchantId, payeeRef), PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        require(amountCents > 0, CommonErrorCode.INVALID_AMOUNT);
+        require(expiresAt != null && expiresAt.isAfter(clock.instant()), TradeErrorCode.ORDER_NOT_PAYABLE);
+        require(outTradeNo != null && outTradeNo.matches("[A-Za-z0-9_-]{1,64}"),
                 GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
-        String openId = prepayRequest.openId() == null ? "" : prepayRequest.openId();
-        var old = trades.get(prepayRequest.outTradeNo());
+        String normalizedOpenId = openId == null ? "" : openId;
+        var old = trades.get(outTradeNo);
         if (old == null) {
-            trades.put(prepayRequest.outTradeNo(),
-                    new Trade(prepayRequest.outTradeNo(), prepayRequest.merchantId(), prepayRequest.payeeRef(),
-                            prepayRequest.amountCents(), openId,
-                            "NOTPAY", null, null, prepayRequest.expiresAt(), 0));
+            trades.put(outTradeNo,
+                    new Trade(outTradeNo, merchantId, payeeRef, amountCents, normalizedOpenId,
+                            "NOTPAY", null, null, expiresAt, 0));
             persist();
         } else {
-            require(old.merchantId().equals(prepayRequest.merchantId())
-                    && old.payeeRef().equals(prepayRequest.payeeRef())
-                    && old.amountCents() == prepayRequest.amountCents(), GatewayErrorCode.WECHAT_OUT_TRADE_NO_USED);
+            require(old.merchantId().equals(merchantId)
+                    && old.payeeRef().equals(payeeRef)
+                    && old.amountCents() == amountCents, GatewayErrorCode.WECHAT_OUT_TRADE_NO_USED);
             require(Set.of("NOTPAY", "PAYERROR").contains(old.state()),
                     old.state().equals("SUCCESS")
                             ? (ErrorCode) PaymentErrorCode.WECHAT_ORDER_PAID
                             : GatewayErrorCode.WECHAT_ORDER_CLOSED);
-            if (!old.state().equals("NOTPAY")) {
-                trades.put(prepayRequest.outTradeNo(), with(old, "NOTPAY", null, null, old.failedAttempts()));
+            String resolvedOpenId = !old.payerOpenId().isBlank() ? old.payerOpenId() : normalizedOpenId;
+            if (!old.state().equals("NOTPAY") || !old.payerOpenId().equals(resolvedOpenId)) {
+                trades.put(outTradeNo,
+                        new Trade(old.outTradeNo(), old.merchantId(), old.payeeRef(), old.amountCents(),
+                                resolvedOpenId, "NOTPAY", null, null, old.expiresAt(), old.failedAttempts()));
                 persist();
             }
         }
+    }
+    public synchronized Prepay prepay(PayRequest prepayRequest) {
+        ensurePendingTrade(prepayRequest.merchantId(), prepayRequest.payeeRef(), prepayRequest.outTradeNo(),
+                prepayRequest.amountCents(), prepayRequest.openId(), prepayRequest.expiresAt());
         String nonce = UUID.randomUUID().toString().replace("-", "");
         // signType/paySign 故意不是合法微信签名：即便被误传给 wx.requestPayment 也不可能发起真实扣款。
         return new Prepay(Long.toString(clock.instant().getEpochSecond()), nonce,
                 "prepay_id=" + PREFIX + prepayRequest.outTradeNo(), "SIMULATED", "SIMULATED-NOT-A-WECHAT-SIGNATURE");
+    }
+    @Override
+    public synchronized NativePrepay prepayNative(NativePayRequest prepayRequest) {
+        ensurePendingTrade(prepayRequest.merchantId(), prepayRequest.payeeRef(), prepayRequest.outTradeNo(),
+                prepayRequest.amountCents(), "", prepayRequest.expiresAt());
+        return new NativePrepay("weixin://wxpay/bizpayurl?pr=SIM_" + prepayRequest.outTradeNo(),
+                prepayRequest.outTradeNo());
     }
     public synchronized void simulatePayment(String merchant, String payee, String no, String outcome) {
         String target = normalizeOutcome(outcome);
@@ -178,11 +190,17 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
             return;
         }
         require(clock.instant().isBefore(simulatedTrade.expiresAt()), TradeErrorCode.ORDER_NOT_PAYABLE);
-        trades.put(no,
-                target.equals("SUCCESS")
-                        ? with(simulatedTrade, "SUCCESS", token("TX_"), clock.instant(),
-                                simulatedTrade.failedAttempts())
-                        : with(simulatedTrade, "PAYERROR", null, null, simulatedTrade.failedAttempts() + 1));
+        if (target.equals("SUCCESS")) {
+            String payerOpenId = simulatedTrade.payerOpenId().isBlank()
+                    ? "SIMULATED_NATIVE_PAYER_" + no
+                    : simulatedTrade.payerOpenId();
+            trades.put(no, new Trade(simulatedTrade.outTradeNo(), simulatedTrade.merchantId(),
+                    simulatedTrade.payeeRef(), simulatedTrade.amountCents(), payerOpenId,
+                    "SUCCESS", token("TX_"), clock.instant(),
+                    simulatedTrade.expiresAt(), simulatedTrade.failedAttempts()));
+        } else {
+            trades.put(no, with(simulatedTrade, "PAYERROR", null, null, simulatedTrade.failedAttempts() + 1));
+        }
         persist();
     }
     public synchronized void sealUncreatedClosed(String merchant, String payee, String no, long amountCents) {

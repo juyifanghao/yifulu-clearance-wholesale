@@ -156,8 +156,22 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertIn("--scanners vuln,misconfig", scan_step)
         self.assertIn("--severity CRITICAL,HIGH", scan_step)
         self.assertIn("--ignore-unfixed", scan_step)
+        self.assertIn("--ignorefile /repo/.trivyignore.yaml", scan_step)
+        self.assertIn("--show-suppressed", scan_step)
         self.assertIn("--exit-code 1", scan_step)
         self.assertNotIn("--exit-code 0", scan_step)
+
+        trivyignore = (REPO_ROOT / ".trivyignore.yaml").read_text(encoding="utf-8")
+        cve_blocks = re.split(r"(?m)^  - id:\s*", trivyignore)[1:]
+        self.assertGreater(len(cve_blocks), 0, ".trivyignore.yaml must declare explicit CVE entries")
+        for block in cve_blocks:
+            self.assertIn("purls:", block, "Every Trivy waiver must be scoped to exact PURLs")
+            self.assertIn("statement:", block, "Every Trivy waiver must document reachability/mitigation proof")
+            self.assertRegex(
+                block,
+                r"(?m)^\s+expired_at:\s*\d{4}-\d{2}-\d{2}\s*$",
+                "Every Trivy waiver must include a YYYY-MM-DD expired_at deadline",
+            )
 
         summary_step = steps_by_name["Publish Trivy security summary to GitHub Step Summary"]
         self.assertRegex(summary_step, r"(?m)^\s+if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$")

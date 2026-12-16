@@ -7,6 +7,7 @@ import com.yifulu.market.api.dto.fulfillment.TrackingResultResponseDTO;
 import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.WaybillResultResponseDTO;
 import com.yifulu.market.api.dto.payment.AbnormalRefundResolutionRequestDTO;
+import com.yifulu.market.api.dto.payment.NativePrepayResponseDTO;
 import com.yifulu.market.api.dto.payment.PaymentOrderResponseDTO;
 import com.yifulu.market.api.dto.payment.PaymentReferenceRequestDTO;
 import com.yifulu.market.api.dto.payment.PrepayResponseDTO;
@@ -46,7 +47,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 微信支付/回调、供应商发货 API 与密钥轮换、自提核销及物流电子面单/轨迹原生强类型控制器（13 条端点）。 */
+/** 微信支付/回调、供应商发货 API 与密钥轮换、自提核销及物流电子面单/轨迹原生强类型控制器（14 条端点）。 */
 @RestController
 public class WechatLogisticsController {
     private final ActorAuthorization authorization;
@@ -104,6 +105,13 @@ public class WechatLogisticsController {
             Actor actor, @Valid @RequestBody PaymentReferenceRequestDTO payload) {
         requireWechatConfigured();
         return ReadModelMapper.from(wechat.prepare(actor, payload.paymentId()));
+    }
+
+    @PostMapping("/api/wechat/native-prepay")
+    public NativePrepayResponseDTO wechatNativePrepay(
+            Actor actor, @Valid @RequestBody PaymentReferenceRequestDTO payload) {
+        requireWechatConfigured();
+        return wechat.prepareNative(actor, payload.paymentId());
     }
 
     @PostMapping("/api/wechat/query")

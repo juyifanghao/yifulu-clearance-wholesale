@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Clock, Wallet } from "lucide-react";
+import { CheckCircle2, Clock, QrCode, RefreshCw, Wallet } from "lucide-react";
+import type { PaymentOrderResponseDTO } from "../../../generated/contracts";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import { queryKeys } from "../../../queries/queryKeys";
 import { useStorefrontShopQuery } from "../../../queries/storefrontQueries";
 import type { HealthStatus, LiveUser } from "../../../types";
+import { generateQrSvg, type QrMatrixSvg } from "../../../utils/qrSvg";
 import {
   OrderPhoto,
   PriceDisplay,
@@ -45,7 +47,20 @@ export interface CheckoutPaymentStepProps {
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
+interface NativeQrSession {
+  orderId: string;
+  paymentId: string;
+  codeUrl: string;
+  outTradeNo: string;
+  simulated: boolean;
+  expiresAt: string;
+  qr: QrMatrixSvg;
+}
+
 const PAYER_NOTE_MAX_LEN = 500;
+const NATIVE_QR_POLL_INTERVAL_MS = 4000;
+const NATIVE_QR_ACTIVE_QUERY_EVERY = 6;
+const NATIVE_QR_MAX_POLLS = 180;
 const ORDER_EXPIRED_NOTICE =
   "该订单支付时效已截止，库存锁定已失效，请返回重新下单";
 
@@ -76,6 +91,11 @@ export function CheckoutPaymentStep({
   const [sessionPayment, setSessionPayment] = useState<BuyerPayment | null>(
     null,
   );
+  const [nativeQr, setNativeQr] = useState<NativeQrSession | null>(null);
+  const [nativeQrLoading, setNativeQrLoading] = useState(false);
+  const [nativeQrError, setNativeQrError] = useState("");
+  const [nativeQrPollExhausted, setNativeQrPollExhausted] = useState(false);
+  const [pollSessionSeq, setPollSessionSeq] = useState(0);
   const [showVoucherForm, setShowVoucherForm] = useState(() =>
     Boolean(health?.bankTransfer && !isSimulatorWechatHealth(health)),
   );
@@ -86,8 +106,30 @@ export function CheckoutPaymentStep({
   const [error, setError] = useState("");
 
   const submittingRef = useRef(false);
+  const nativeQrAbortRef = useRef<AbortController | null>(null);
+  const nativeQrRequestSeqRef = useRef(0);
+  const inFlightQrOrderRef = useRef<{ orderId: string; seq: number } | null>(
+    null,
+  );
+  const paymentCompletedRef = useRef(false);
+  const autoTriggeredOrderRef = useRef("");
   const mountedRef = useRef(true);
   const activeOrderIdRef = useRef<string>(placedOrder.id);
+  const callbacksRef = useRef({
+    onNotify,
+    onOrderPaid,
+    onOrderUpdated,
+    onPaymentCompleted,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onNotify,
+      onOrderPaid,
+      onOrderUpdated,
+      onPaymentCompleted,
+    };
+  }, [onNotify, onOrderPaid, onOrderUpdated, onPaymentCompleted]);
 
   useEffect(() => {
     activeOrderIdRef.current = placedOrder.id;
@@ -97,6 +139,8 @@ export function CheckoutPaymentStep({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      nativeQrAbortRef.current?.abort();
+      nativeQrAbortRef.current = null;
     };
   }, []);
 
@@ -122,9 +166,10 @@ export function CheckoutPaymentStep({
     queryClient,
   );
 
+  const shouldLookupInitialShop = Boolean(initialOrder?.merchantId && !shop);
   const initialShopQuery = useStorefrontShopQuery(
     initialOrder?.merchantId,
-    Boolean(initialOrder?.merchantId && !shop),
+    shouldLookupInitialShop,
   );
 
   useEffect(() => {
@@ -134,11 +179,21 @@ export function CheckoutPaymentStep({
   }, [initialShopQuery.data, onShopLoaded]);
 
   useEffect(() => {
+    nativeQrAbortRef.current?.abort();
+    nativeQrAbortRef.current = null;
+    inFlightQrOrderRef.current = null;
+    nativeQrRequestSeqRef.current += 1;
     setSessionPayment(null);
+    setNativeQr(null);
+    setNativeQrLoading(false);
+    setNativeQrError("");
+    setNativeQrPollExhausted(false);
     setVoucherFile(null);
     setVoucherNote("");
     setError("");
-  }, [initialOrderId]);
+    autoTriggeredOrderRef.current = "";
+    paymentCompletedRef.current = false;
+  }, [initialOrderId, placedOrder.id]);
 
   useEffect(() => {
     if (paymentLookupQuery.data?.channel === "BANK") {
@@ -171,8 +226,19 @@ export function CheckoutPaymentStep({
       paymentLookupQuery.isError &&
       !sessionPayment,
   );
+  const waitingForInitialShopSellerType = Boolean(
+    health?.bankTransfer &&
+      !placedOrder.sellerType &&
+      !shop?.sellerType &&
+      !fallbackSellerType &&
+      initialOrder?.id === placedOrder.id &&
+      shouldLookupInitialShop &&
+      initialShopQuery.isPending,
+  );
   const paymentChannelUnresolved =
-    loadingExistingPayment || paymentLookupFailed;
+    loadingExistingPayment ||
+    paymentLookupFailed ||
+    waitingForInitialShopSellerType;
   const activePayment =
     sessionPayment && sessionPayment.orderId === placedOrder.id
       ? sessionPayment
@@ -184,7 +250,7 @@ export function CheckoutPaymentStep({
   const wechatChannelAllowed =
     !activePayment || activePayment.channel === "WECHAT";
   const bankChannelAllowed = !activePayment || activePayment.channel === "BANK";
-  const simulatorAllowed =
+  const simulatorWechatEnabled =
     !paymentChannelUnresolved && simulatorMode && wechatChannelAllowed;
   const liveWechatEnabled = Boolean(
     !paymentChannelUnresolved &&
@@ -192,6 +258,7 @@ export function CheckoutPaymentStep({
       !simulatorMode &&
       wechatChannelAllowed,
   );
+  const wechatNativeEnabled = liveWechatEnabled || simulatorWechatEnabled;
   const effectiveSellerType =
     placedOrder.sellerType ||
     shop?.sellerType ||
@@ -217,12 +284,321 @@ export function CheckoutPaymentStep({
     Math.floor((expiresAtMs - nowMs) / 1000) <= 0;
   const actionsDisabled = submitting || isOrderExpired;
 
-  const recordActivePayment = (payment: BuyerPayment) => {
+  const recordActivePayment = useCallback((payment: BuyerPayment) => {
     if (!mountedRef.current || activeOrderIdRef.current !== payment.orderId)
       return;
     setSessionPayment(payment);
     if (payment.channel === "BANK") setShowVoucherForm(true);
-  };
+  }, []);
+
+  const applyQueriedPaymentStatus = useCallback(
+    (queried: PaymentOrderResponseDTO) => {
+      recordActivePayment({
+        id: queried.id,
+        orderId: queried.orderId,
+        merchantId: queried.merchantId,
+        channel: queried.channel,
+        amountCents: queried.amountCents,
+        state: queried.state,
+        providerTradeNo: queried.providerTradeNo ?? undefined,
+        paidAt: queried.paidAt ?? undefined,
+        refundedCents: queried.refundedCents,
+      });
+    },
+    [recordActivePayment],
+  );
+
+  const handleGenerateNativeQr = useCallback(async () => {
+    const targetOrderId = placedOrder.id;
+    if (
+      isOrderExpired ||
+      paymentCompletedRef.current ||
+      !wechatNativeEnabled ||
+      placedOrder.state !== "PENDING_PAYMENT" ||
+      placedOrder.paymentState === "PAID" ||
+      activePayment?.state === "SUCCEEDED"
+    ) {
+      return;
+    }
+    if (
+      inFlightQrOrderRef.current?.orderId === targetOrderId &&
+      nativeQrAbortRef.current &&
+      !nativeQrAbortRef.current.signal.aborted
+    ) {
+      return;
+    }
+    nativeQrAbortRef.current?.abort();
+    const controller = new AbortController();
+    nativeQrAbortRef.current = controller;
+    const requestSeq = ++nativeQrRequestSeqRef.current;
+    inFlightQrOrderRef.current = { orderId: targetOrderId, seq: requestSeq };
+    setNativeQrLoading(true);
+    setNativeQrError("");
+    setNativeQrPollExhausted(false);
+    setError("");
+    try {
+      const existingWechat =
+        activePayment &&
+        activePayment.channel === "WECHAT" &&
+        activePayment.state !== "CLOSED"
+          ? activePayment
+          : null;
+      const payment =
+        existingWechat ??
+        (await storefrontApi.createPayment(targetOrderId, "WECHAT"));
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        activeOrderIdRef.current !== targetOrderId ||
+        nativeQrRequestSeqRef.current !== requestSeq
+      ) {
+        return;
+      }
+      if (payment !== existingWechat) {
+        recordActivePayment(payment);
+      }
+      const prepay = await storefrontApi.prepareNativeWechatPay(
+        payment.id,
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        activeOrderIdRef.current !== targetOrderId ||
+        nativeQrRequestSeqRef.current !== requestSeq
+      ) {
+        return;
+      }
+      const qr = generateQrSvg(prepay.codeUrl);
+      setNativeQr({
+        orderId: targetOrderId,
+        paymentId: payment.id,
+        codeUrl: prepay.codeUrl,
+        outTradeNo: prepay.outTradeNo,
+        simulated: prepay.simulated,
+        expiresAt: prepay.expiresAt,
+        qr,
+      });
+      setPollSessionSeq((n) => n + 1);
+    } catch (cause) {
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        activeOrderIdRef.current === targetOrderId &&
+        nativeQrRequestSeqRef.current === requestSeq
+      ) {
+        setNativeQrError(
+          translateStorefrontError(cause, "生成微信支付二维码失败"),
+        );
+      }
+    } finally {
+      if (nativeQrAbortRef.current === controller) {
+        nativeQrAbortRef.current = null;
+      }
+      if (inFlightQrOrderRef.current?.seq === requestSeq) {
+        inFlightQrOrderRef.current = null;
+      }
+      if (mountedRef.current && nativeQrRequestSeqRef.current === requestSeq) {
+        setNativeQrLoading(false);
+      }
+    }
+  }, [
+    activePayment,
+    isOrderExpired,
+    placedOrder.id,
+    placedOrder.paymentState,
+    placedOrder.state,
+    recordActivePayment,
+    wechatNativeEnabled,
+  ]);
+
+  const shouldAutoGenerateNativeQr =
+    wechatNativeEnabled &&
+    !isOrderExpired &&
+    placedOrder.state === "PENDING_PAYMENT" &&
+    placedOrder.paymentState !== "PAID" &&
+    activePayment?.state !== "SUCCEEDED" &&
+    activePayment?.state !== "CLOSED" &&
+    (!bankEnabled || activePayment?.channel === "WECHAT");
+
+  useEffect(() => {
+    if (!shouldAutoGenerateNativeQr || paymentCompletedRef.current) return;
+    if (autoTriggeredOrderRef.current === placedOrder.id) return;
+    if (nativeQr && nativeQr.orderId === placedOrder.id) return;
+    autoTriggeredOrderRef.current = placedOrder.id;
+    void handleGenerateNativeQr();
+  }, [
+    handleGenerateNativeQr,
+    nativeQr,
+    placedOrder.id,
+    shouldAutoGenerateNativeQr,
+  ]);
+
+  const activeNativeQr =
+    nativeQr && nativeQr.orderId === placedOrder.id ? nativeQr : null;
+  const activeNativePaymentId = activeNativeQr?.paymentId ?? "";
+
+  useEffect(() => {
+    if (
+      !activeNativePaymentId ||
+      isOrderExpired ||
+      paymentCompletedRef.current ||
+      nativeQrPollExhausted ||
+      placedOrder.state !== "PENDING_PAYMENT" ||
+      placedOrder.paymentState === "PAID" ||
+      activePayment?.state === "SUCCEEDED" ||
+      activePayment?.state === "CLOSED"
+    ) {
+      return;
+    }
+    const targetOrderId = placedOrder.id;
+    const pollController = new AbortController();
+    let pollCount = 0;
+    let tickInFlight = false;
+    let cancelled = false;
+
+    const confirmPaid = (latestOrder: BuyerOrder | null) => {
+      paymentCompletedRef.current = true;
+      window.clearInterval(timerId);
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        activeOrderIdRef.current !== targetOrderId
+      ) {
+        return;
+      }
+      if (latestOrder) callbacksRef.current.onOrderUpdated(latestOrder);
+      callbacksRef.current.onOrderPaid?.(targetOrderId);
+      callbacksRef.current.onNotify("已确认支付到账，订单进入备货流程", "success");
+      callbacksRef.current.onPaymentCompleted();
+    };
+
+    const timerId = window.setInterval(() => {
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        activeOrderIdRef.current !== targetOrderId ||
+        paymentCompletedRef.current
+      ) {
+        window.clearInterval(timerId);
+        return;
+      }
+      if (pollCount >= NATIVE_QR_MAX_POLLS) {
+        window.clearInterval(timerId);
+        setNativeQrPollExhausted(true);
+        return;
+      }
+      if (tickInFlight || submittingRef.current) {
+        return;
+      }
+      pollCount += 1;
+      const shouldRunActiveFallbackQuery =
+        pollCount % NATIVE_QR_ACTIVE_QUERY_EVERY === 0;
+      tickInFlight = true;
+      void (async () => {
+        try {
+          const latestOrder = await storefrontApi
+            .loadOrderDetail(targetOrderId, pollController.signal)
+            .catch(() => null);
+          if (
+            cancelled ||
+            !mountedRef.current ||
+            activeOrderIdRef.current !== targetOrderId ||
+            paymentCompletedRef.current
+          ) {
+            return;
+          }
+          if (latestOrder?.paymentState === "PAID") {
+            confirmPaid(latestOrder);
+            return;
+          }
+          if (
+            latestOrder &&
+            (latestOrder.state === "CLOSED" ||
+              latestOrder.state === "CANCELLED")
+          ) {
+            window.clearInterval(timerId);
+            callbacksRef.current.onOrderUpdated(latestOrder);
+            setNativeQrError("该订单已关闭，无法继续完成扫码支付");
+            return;
+          }
+          if (shouldRunActiveFallbackQuery) {
+            const queried = await storefrontApi.queryWechatPayment(
+              activeNativePaymentId,
+              pollController.signal,
+            );
+            if (
+              cancelled ||
+              !mountedRef.current ||
+              activeOrderIdRef.current !== targetOrderId ||
+              paymentCompletedRef.current
+            ) {
+              return;
+            }
+            if (queried?.state === "SUCCEEDED") {
+              const refreshedOrder = await storefrontApi
+                .loadOrderDetail(targetOrderId, pollController.signal)
+                .catch(() => latestOrder);
+              confirmPaid(refreshedOrder);
+              return;
+            }
+            if (queried?.state === "CLOSED") {
+              window.clearInterval(timerId);
+              applyQueriedPaymentStatus(queried);
+              const reloadedOrder = await storefrontApi
+                .loadOrderDetail(targetOrderId, pollController.signal)
+                .catch(() => null);
+              if (
+                reloadedOrder &&
+                !cancelled &&
+                mountedRef.current &&
+                activeOrderIdRef.current === targetOrderId
+              ) {
+                callbacksRef.current.onOrderUpdated(reloadedOrder);
+              }
+              setNativeQrError(
+                "当前微信支付单已关闭，请点击“刷新二维码”重新发起或查看订单状态",
+              );
+              return;
+            }
+          }
+          if (pollCount >= NATIVE_QR_MAX_POLLS) {
+            window.clearInterval(timerId);
+            setNativeQrPollExhausted(true);
+          }
+        } catch {
+          // Transient polling error: allow manual sync or subsequent interval tick
+          if (
+            !cancelled &&
+            mountedRef.current &&
+            activeOrderIdRef.current === targetOrderId &&
+            pollCount >= NATIVE_QR_MAX_POLLS
+          ) {
+            window.clearInterval(timerId);
+            setNativeQrPollExhausted(true);
+          }
+        } finally {
+          tickInFlight = false;
+        }
+      })();
+    }, NATIVE_QR_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      pollController.abort();
+      window.clearInterval(timerId);
+    };
+  }, [
+    activeNativePaymentId,
+    activePayment?.state,
+    applyQueriedPaymentStatus,
+    isOrderExpired,
+    nativeQrPollExhausted,
+    placedOrder.id,
+    placedOrder.paymentState,
+    placedOrder.state,
+    pollSessionSeq,
+  ]);
 
   const handleSimulatedWechatPay = async () => {
     if (submittingRef.current || isOrderExpired) return;
@@ -238,6 +614,7 @@ export function CheckoutPaymentStep({
       );
       if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId)
         return;
+      paymentCompletedRef.current = true;
       onOrderPaid?.(targetOrderId);
       onNotify("微信支付已完成，订单进入备货流程", "success");
       onPaymentCompleted();
@@ -258,19 +635,44 @@ export function CheckoutPaymentStep({
     setSubmitting(true);
     setError("");
     try {
-      if (activePayment && activePayment.channel === "WECHAT") {
-        await storefrontApi
-          .queryWechatPayment(activePayment.id)
-          .catch(() => undefined);
+      const wechatPaymentId =
+        activePayment?.channel === "WECHAT"
+          ? activePayment.id
+          : activeNativePaymentId;
+      let queried: PaymentOrderResponseDTO | undefined;
+      let queryCause: unknown = null;
+      if (wechatPaymentId) {
+        try {
+          queried = await storefrontApi.queryWechatPayment(wechatPaymentId);
+        } catch (cause) {
+          queryCause = cause;
+        }
       }
       const latestOrder = await storefrontApi.loadOrderDetail(targetOrderId);
-      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId)
+      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) {
         return;
+      }
       onOrderUpdated(latestOrder);
-      if (latestOrder.paymentState === "PAID") {
+      if (
+        latestOrder.paymentState === "PAID" ||
+        queried?.state === "SUCCEEDED"
+      ) {
+        paymentCompletedRef.current = true;
         onOrderPaid?.(latestOrder.id);
         onNotify("已确认支付到账，订单进入备货流程", "success");
         onPaymentCompleted();
+      } else if (queried?.state === "CLOSED") {
+        applyQueriedPaymentStatus(queried);
+        setNativeQrError(
+          "当前微信支付单已关闭，请点击“刷新二维码”重新发起或查看订单状态",
+        );
+      } else if (
+        latestOrder.state === "CLOSED" ||
+        latestOrder.state === "CANCELLED"
+      ) {
+        setError("该订单已关闭，无法继续完成扫码支付");
+      } else if (queryCause) {
+        setError(translateStorefrontError(queryCause, "同步支付状态失败"));
       } else {
         onNotify("暂未查询到支付完成回执，完成支付后可再次点击同步", "info");
       }
@@ -436,7 +838,7 @@ export function CheckoutPaymentStep({
       {error && <div className={SF_ALERT_ERROR}>{error}</div>}
 
       <div className="space-y-3">
-        {loadingExistingPayment ? (
+        {loadingExistingPayment || waitingForInitialShopSellerType ? (
           <div className={SF_ALERT_NOTICE}>正在同步订单已选支付方式…</div>
         ) : paymentLookupFailed ? (
           <div
@@ -459,49 +861,141 @@ export function CheckoutPaymentStep({
                 : "重新加载支付方式"}
             </button>
           </div>
-        ) : simulatorAllowed ? (
-          <div className="space-y-3 rounded-xl border border-emerald-200 bg-status-success-soft/50 p-4">
+        ) : wechatNativeEnabled ? (
+          <div
+            className="space-y-3 rounded-xl border border-emerald-200 bg-status-success-soft/50 p-4"
+            data-testid="wechat-native-pay-panel"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-console font-bold text-ink-storefront">
                 微信支付收银
               </h3>
               <span className="rounded-md bg-status-success-soft px-2 py-0.5 text-caption font-semibold text-status-success-ink">
-                模拟通道 · 不产生真实扣款
+                {simulatorWechatEnabled
+                  ? "模拟通道 · 不产生真实扣款"
+                  : "微信扫码支付 · 实时到账"}
               </span>
             </div>
-            <button
-              type="button"
-              className={`${SF_BTN_LG} w-full bg-wechat text-white shadow-xs hover:bg-wechat-hover`}
-              disabled={actionsDisabled}
-              onClick={() => void handleSimulatedWechatPay()}
-            >
-              <Wallet size={18} />
-              {submitting
-                ? "正在确认支付结果…"
-                : `微信支付 ¥${formatYuan(placedOrder.totalCents)}（演示免扣款）`}
-            </button>
-          </div>
-        ) : liveWechatEnabled ? (
-          <div className="space-y-3 rounded-xl border border-emerald-200 bg-status-success-soft/50 p-4">
-            <div className="space-y-1">
-              <h3 className="text-console font-bold text-ink-storefront">
-                微信支付收银
-              </h3>
-              <p className="text-dense text-ink-secondary">
-                请使用微信扫码或打开「易富路」微信小程序进入“我的订单”完成支付，付款完成后点击下方按钮同步到账状态。
-              </p>
-            </div>
-            <button
-              type="button"
-              className={`${SF_BTN_LG} w-full bg-wechat text-white shadow-xs hover:bg-wechat-hover`}
-              disabled={actionsDisabled}
-              onClick={() => void handleSyncLivePayment()}
-            >
-              <Wallet size={18} />
-              {submitting
-                ? "正在同步支付结果…"
-                : "我已完成微信支付 · 同步状态"}
-            </button>
+
+            {nativeQrError && (
+              <div className={SF_ALERT_ERROR} role="alert">
+                {nativeQrError}
+              </div>
+            )}
+
+            {activeNativeQr ? (
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-emerald-200/80 bg-white p-4">
+                {(simulatorWechatEnabled || activeNativeQr.simulated) && (
+                  <span
+                    className="rounded-full bg-status-warning-soft px-2.5 py-0.5 text-caption font-semibold text-status-warning-ink"
+                    data-testid="wechat-native-sandbox-badge"
+                  >
+                    模拟沙箱二维码（演示，不扣款）
+                  </span>
+                )}
+                <div className="rounded-lg border border-line bg-white p-3">
+                  <svg
+                    data-testid="wechat-native-qr-svg"
+                    role="img"
+                    aria-label="微信支付二维码"
+                    viewBox={`-4 -4 ${activeNativeQr.qr.size + 8} ${activeNativeQr.qr.size + 8}`}
+                    shapeRendering="crispEdges"
+                    className="h-44 w-44"
+                  >
+                    <rect
+                      x={-4}
+                      y={-4}
+                      width={activeNativeQr.qr.size + 8}
+                      height={activeNativeQr.qr.size + 8}
+                      className="fill-white"
+                    />
+                    <path
+                      d={activeNativeQr.qr.pathData}
+                      className="fill-ink-storefront"
+                    />
+                  </svg>
+                </div>
+                <div className="space-y-1 text-center">
+                  <p className="text-console font-semibold text-ink-storefront">
+                    请使用微信扫一扫完成支付
+                  </p>
+                  <p className="text-dense text-ink-secondary">
+                    应付金额{" "}
+                    <b className="font-bold text-ink-storefront tabular-nums">
+                      ¥{formatYuan(placedOrder.totalCents)}
+                    </b>
+                    {" · "}
+                    <span data-testid="wechat-native-poll-status">
+                      {nativeQrPollExhausted
+                        ? "自动同步已暂停，请点击「同步状态」或「刷新二维码」"
+                        : "每 4 秒自动同步到账状态"}
+                    </span>
+                  </p>
+                </div>
+                <div className="flex w-full flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="wechat-native-refresh-btn"
+                    className={SF_BTN_OUTLINE_SM}
+                    disabled={actionsDisabled || nativeQrLoading}
+                    onClick={() => void handleGenerateNativeQr()}
+                  >
+                    <RefreshCw size={14} />
+                    {nativeQrLoading ? "正在刷新…" : "刷新二维码"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="wechat-native-sync-btn"
+                    className={`${SF_BTN_OUTLINE_SM} border-emerald-300 text-status-success-ink hover:bg-status-success-soft`}
+                    disabled={actionsDisabled}
+                    onClick={() => void handleSyncLivePayment()}
+                  >
+                    <Wallet size={14} />
+                    {submitting
+                      ? "正在同步支付结果…"
+                      : "我已完成扫码支付 · 同步状态"}
+                  </button>
+                </div>
+              </div>
+            ) : nativeQrLoading ? (
+              <div
+                className={SF_ALERT_NOTICE}
+                data-testid="wechat-native-qr-loading"
+              >
+                正在生成微信支付二维码…
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-dense text-ink-secondary">
+                  点击下方按钮生成微信支付二维码，支持手机微信扫一扫即时到账。
+                </p>
+                <button
+                  type="button"
+                  data-testid="wechat-native-generate-btn"
+                  className={`${SF_BTN_LG} w-full bg-wechat text-white shadow-xs hover:bg-wechat-hover`}
+                  disabled={actionsDisabled || nativeQrLoading}
+                  onClick={() => void handleGenerateNativeQr()}
+                >
+                  <QrCode size={18} />
+                  生成微信支付二维码
+                </button>
+              </div>
+            )}
+
+            {simulatorWechatEnabled && (
+              <button
+                type="button"
+                data-testid="wechat-simulator-pay-btn"
+                className={`${SF_BTN_LG} w-full bg-wechat text-white shadow-xs hover:bg-wechat-hover`}
+                disabled={actionsDisabled}
+                onClick={() => void handleSimulatedWechatPay()}
+              >
+                <Wallet size={18} />
+                {submitting
+                  ? "正在确认支付结果…"
+                  : `一键模拟微信付款（不扣款）¥${formatYuan(placedOrder.totalCents)}`}
+              </button>
+            )}
           </div>
         ) : !bankEnabled ? (
           <div className={SF_ALERT_NOTICE}>

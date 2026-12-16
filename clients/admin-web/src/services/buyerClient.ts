@@ -27,6 +27,9 @@ import type {
   CommandResultMap,
   FrequentPurchaseListResponseDTO,
   KnownApiPath,
+  NativePrepayResponseDTO,
+  PaymentOrderResponseDTO,
+  PaymentReferenceRequestDTO,
   ResolveApiPathResponse,
 } from "../generated/contracts";
 import type { CategoryOption, HealthStatus } from "../types";
@@ -516,10 +519,27 @@ export const buyerClient = {
     });
   },
 
-  async queryWechatPayment(paymentId: string): Promise<void> {
-    await buyerRequest("/api/wechat/query", {
+  prepareNativeWechatPay(
+    paymentId: string,
+    signal?: AbortSignal,
+  ): Promise<NativePrepayResponseDTO> {
+    const payload: PaymentReferenceRequestDTO = { paymentId };
+    return buyerRequest("/api/wechat/native-prepay", {
       method: "POST",
-      body: JSON.stringify({ paymentId }),
+      body: JSON.stringify(payload),
+      signal,
+    });
+  },
+
+  queryWechatPayment(
+    paymentId: string,
+    signal?: AbortSignal,
+  ): Promise<PaymentOrderResponseDTO> {
+    const payload: PaymentReferenceRequestDTO = { paymentId };
+    return buyerRequest("/api/wechat/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
     });
   },
 

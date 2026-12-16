@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Alert, Button, DatePicker, Input, Modal, Select, Space } from "antd";
 import dayjs from "dayjs";
-import { formatFinanceMerchantOptionLabel } from "../../../domain/financeMerchant";
+import {
+  PLATFORM_RECONCILIATION_MERCHANT_LABEL,
+  formatFinanceMerchantOptionLabel,
+} from "../../../domain/financeMerchant";
 import { useReconcileStatementMutation } from "../../../queries/financeQueries";
 import { formatClientError } from "../../../services/httpClient";
 import type {
@@ -109,6 +112,16 @@ export function ReconcileStatementModal({
       ? dayjs(header.periodEnd)
       : null;
 
+  const merchantOptions = [
+    { label: PLATFORM_RECONCILIATION_MERCHANT_LABEL, value: "" },
+    ...knownMerchantIds
+      .filter((id) => id.trim() !== "")
+      .map((id) => ({
+        label: formatFinanceMerchantOptionLabel(id, merchantNames),
+        value: id,
+      })),
+  ];
+
   return (
     <Modal
       open
@@ -144,25 +157,13 @@ export function ReconcileStatementModal({
             <span className="text-dense font-medium text-ink-secondary">
               对账商家 <em className="not-italic text-status-danger">*</em>
             </span>
-            {knownMerchantIds.length > 0 ? (
-              <Select
-                aria-label="对账商家"
-                value={header.merchantId}
-                onChange={(merchantId) => updateHeader({ merchantId })}
-                options={knownMerchantIds.map((id) => ({
-                  label: formatFinanceMerchantOptionLabel(id, merchantNames),
-                  value: id,
-                }))}
-                className="w-full"
-              />
-            ) : (
-              <Input
-                value={header.merchantId}
-                onChange={(e) => updateHeader({ merchantId: e.target.value })}
-                placeholder="请输入对账商家编号"
-                aria-label="对账商家编号"
-              />
-            )}
+            <Select
+              aria-label="对账商家"
+              value={header.merchantId}
+              onChange={(merchantId) => updateHeader({ merchantId })}
+              options={merchantOptions}
+              className="w-full"
+            />
           </div>
 
           <label className="block space-y-1">

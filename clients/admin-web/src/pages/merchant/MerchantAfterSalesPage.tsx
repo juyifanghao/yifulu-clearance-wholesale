@@ -67,7 +67,7 @@ export function MerchantAfterSalesPage({
   onRefreshAfterSales,
   onNotify,
 }: MerchantAfterSalesPageProps) {
-  const effectiveMerchantId = merchantId || "m-001";
+  const effectiveMerchantId = merchantId || "";
   const canReadAfterSales = canReadWorkspaceResource(access, "afterSales");
   const canReview = hasPermission(access, "merchant.aftersales.review");
   const canRefundRequest = hasPermission(access, "merchant.refund.request");
