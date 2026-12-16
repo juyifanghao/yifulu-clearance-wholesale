@@ -14,6 +14,14 @@ export interface UserStatusRequest {
   enableAccount: boolean;
 }
 
+function formatUserStatusError(cause: unknown): string {
+  const err = cause as { status?: number; code?: string } | undefined;
+  if (err?.status === 404 || err?.code === "NOT_FOUND") {
+    return "未找到对应的成员账号，请核对账号编号";
+  }
+  return cause instanceof Error ? cause.message : "账号状态变更失败";
+}
+
 export function UserStatusModal({
   request,
   isPlatform,
@@ -72,9 +80,7 @@ export function UserStatusModal({
       setStatusUserId("");
     },
     onError: (cause) => {
-      setStatusError(
-        cause instanceof Error ? cause.message : "账号状态变更失败",
-      );
+      setStatusError(formatUserStatusError(cause));
     },
   });
 
@@ -124,7 +130,10 @@ export function UserStatusModal({
                   key={uid}
                   color={statusUserId === uid ? "blue" : "default"}
                   className="m-0 cursor-pointer"
-                  onClick={() => setStatusUserId(uid)}
+                  onClick={() => {
+                    setStatusUserId(uid);
+                    setStatusError("");
+                  }}
                 >
                   {name}
                 </Tag>
@@ -139,7 +148,10 @@ export function UserStatusModal({
           </div>
           <Input
             value={statusUserId}
-            onChange={(e) => setStatusUserId(e.target.value)}
+            onChange={(e) => {
+              setStatusUserId(e.target.value);
+              setStatusError("");
+            }}
             placeholder="选择上方账号或输入用户账号 ID"
           />
           {statusSelectedHint && (
@@ -181,7 +193,10 @@ export function UserStatusModal({
                 key={preset}
                 color={statusReason.trim() === preset ? "blue" : "default"}
                 className="m-0 cursor-pointer"
-                onClick={() => setStatusReason(preset)}
+                onClick={() => {
+                  setStatusReason(preset);
+                  setStatusError("");
+                }}
               >
                 {preset}
               </Tag>
@@ -194,7 +209,10 @@ export function UserStatusModal({
             <Input.TextArea
               rows={3}
               value={statusReason}
-              onChange={(e) => setStatusReason(e.target.value)}
+              onChange={(e) => {
+                setStatusReason(e.target.value);
+                setStatusError("");
+              }}
               placeholder="填写操作原因，将记入操作日志"
             />
           </div>

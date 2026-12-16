@@ -553,6 +553,7 @@ export function MerchantWorkspaceContent({
         isPlatform={false}
         liveUser={liveUser}
         merchantId={currentMerchant?.id}
+        merchantState={currentMerchant?.state}
         onNotify={onNotify}
       />
     );

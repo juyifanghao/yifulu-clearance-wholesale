@@ -387,7 +387,6 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     // Partial failure / error-honesty rule: if appointments rejects, activeInquiries = null & inquiriesError = true,
     // while fulfilled pendingQuoteCount still uses resolveBuyerQuoteValidity (= 3)
     cleanup();
-    vi.useRealTimers();
 
     appointmentsSpy.mockRejectedValueOnce(new Error("appointments 503"));
     quotesSpy.mockResolvedValueOnce(mixedQuotes);
@@ -400,9 +399,10 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
       </QueryClientProvider>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId("probe-status").textContent).toBe("success");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
     });
+    expect(screen.getByTestId("probe-status").textContent).toBe("success");
     expect(screen.getByTestId("probe-inquiries-error").textContent).toBe(
       "true",
     );

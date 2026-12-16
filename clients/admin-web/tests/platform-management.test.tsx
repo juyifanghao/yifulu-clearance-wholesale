@@ -668,7 +668,9 @@ describe("Wave F3: MerchantsPage, ProductPage & PermissionsPage Mutations", () =
     expect(screen.queryByRole("button", { name: /新建角色/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /查看权限/ }));
-    expect(await screen.findByText(/岗位权限矩阵 · 平台审核员/)).toBeTruthy();
+    expect(
+      await screen.findByText(/岗位权限矩阵 · 商品与准入审核员/),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /解除绑定/ }));
     const confirmRevokeBtn = await screen.findByRole("button", {
