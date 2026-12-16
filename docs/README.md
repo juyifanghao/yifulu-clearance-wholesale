@@ -88,6 +88,6 @@
 | 商家工作台 | `/console/#merchant`，千牛橙 `#ff5000`，面向销售主体（`SELF_OPERATED` / `FACTORY` / `MERCHANT`） |
 | 合作代发供应商门户 | `/console/#supplier`，千牛橙 `#ff5000`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
 | 平台治理与财务后台 | `/console/#platform`，飞书蓝 `#2563eb`，面向平台审核、财务双人复核与系统巡检 |
-| PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`；`BuyerCenterView` 查看采购单据时因静态导入 `OrderProcurementDocumentModal` 会按需拉入 `vendor-antd`，属已知 P1 待清理项） |
+| PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`；`BuyerOrderCard` 已通过 `React.lazy` 懒加载 `OrderProcurementDocumentModal`，仅在查看《采购订单确认单》时按需拉入对应 chunk；已支持 PC 微信 Native 扫码支付、账密安全绑定/改密及整批清仓部分子资产退赔发起） |
 | 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，[db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql) + `V2–V7`（42 张业务表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 5 列应用层加密） |
 | `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选设计，未签收前禁止擅自实现） |

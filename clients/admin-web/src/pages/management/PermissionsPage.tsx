@@ -184,6 +184,34 @@ export function PermissionsPage({
     [liveUser, remoteBindings, merchants],
   );
 
+  const resettablePasswordAccounts = useMemo(
+    () =>
+      buildQuickPickAccounts({
+        liveUser,
+        bindings: remoteBindings,
+        merchants,
+        excludeSelf: true,
+        excludeDeleted: true,
+        limit: 50,
+      })
+        .filter(([uid, label]) => {
+          const meta = memberAccountIndex.get(uid);
+          if (meta?.status === "DISABLED" || label.includes("已停用")) {
+            return false;
+          }
+          const login = meta?.login?.trim().toLowerCase() ?? "";
+          if (
+            login.startsWith("wx_") ||
+            label.trim().toLowerCase().startsWith("wx_")
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .slice(0, 12),
+    [liveUser, remoteBindings, merchants, memberAccountIndex],
+  );
+
   const roleById = useMemo(
     () => new Map(remoteRoles.map((r) => [r.id, r])),
     [remoteRoles],
@@ -634,11 +662,11 @@ export function PermissionsPage({
             title="重置密码后将立即撤销目标账号的全部登录会话（含网页端与小程序），未绑定账号名的 wx_ 微信快捷号请由用户自行绑定。"
           />
 
-          {manageableStatusAccounts.length > 0 && (
+          {resettablePasswordAccounts.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-dense text-ink-muted">快捷选择成员：</div>
               <Space size={[6, 6]} wrap>
-                {manageableStatusAccounts.map(([uid, name]) => (
+                {resettablePasswordAccounts.map(([uid, name]) => (
                   <Tag
                     key={uid}
                     color={resetUserId === uid ? "blue" : "default"}

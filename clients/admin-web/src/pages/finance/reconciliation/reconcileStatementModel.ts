@@ -65,7 +65,7 @@ export const formatPeriodWindow = (
 export const createInitialReconcileHeader = (
   knownMerchantIds: string[],
 ): ReconcileHeaderState => ({
-  merchantId: knownMerchantIds[0] ?? "",
+  merchantId: knownMerchantIds.find((id) => id.trim() !== "") ?? "",
   sourceRef: `RECON-${formatShanghaiDate()}`,
   channel: "",
   payeeRef: "",
@@ -111,7 +111,7 @@ export function buildPrefillReconcileRows(
   | { kind: "error"; message: string }
   | { kind: "ok"; rows: EditableStatementRow[]; emptyNotice?: string } {
   const { merchantId, periodStart, periodEnd, channel, payeeRef } = header;
-  if (!merchantId) return { kind: "noop" };
+  const targetMerchantId = merchantId.trim();
 
   const hasWindow = Boolean(periodStart && periodEnd);
   const startMs = hasWindow ? parseShanghaiInputTime(periodStart) : Number.NaN;
@@ -133,7 +133,11 @@ export function buildPrefillReconcileRows(
   if (hasWindow) {
     const periodPayRows: EditableStatementRow[] = payments
       .filter((p) => {
-        if (p.merchantId !== merchantId || p.state !== "SUCCEEDED" || !p.providerTradeNo) {
+        if (
+          (targetMerchantId && p.merchantId !== targetMerchantId) ||
+          p.state !== "SUCCEEDED" ||
+          !p.providerTradeNo
+        ) {
           return false;
         }
         if (channel && p.channel !== channel) return false;
@@ -151,7 +155,11 @@ export function buildPrefillReconcileRows(
 
     const periodRefundRows: EditableStatementRow[] = refunds
       .filter((r) => {
-        if (r.merchantId !== merchantId || r.state !== "SUCCEEDED" || !r.providerRefundNo) {
+        if (
+          (targetMerchantId && r.merchantId !== targetMerchantId) ||
+          r.state !== "SUCCEEDED" ||
+          !r.providerRefundNo
+        ) {
           return false;
         }
         const parent = paymentById.get(r.paymentId);
@@ -185,7 +193,11 @@ export function buildPrefillReconcileRows(
   }
 
   const succeeded = payments.filter((p) => {
-    if (p.merchantId !== merchantId || p.state !== "SUCCEEDED" || !p.providerTradeNo) {
+    if (
+      (targetMerchantId && p.merchantId !== targetMerchantId) ||
+      p.state !== "SUCCEEDED" ||
+      !p.providerTradeNo
+    ) {
       return false;
     }
     if (channel && p.channel !== channel) return false;
@@ -196,7 +208,9 @@ export function buildPrefillReconcileRows(
     return {
       kind: "ok",
       rows: [],
-      emptyNotice: "该商家当前暂无已入账收款流水，将以空账单执行核对",
+      emptyNotice: targetMerchantId
+        ? "该商家当前暂无已入账收款流水，将以空账单执行核对"
+        : "当前筛选范围内暂无已入账收款流水，将以空账单执行核对",
     };
   }
   return {
@@ -217,9 +231,6 @@ export function validateReconcileSubmission(
 ):
   | { ok: false; error: string }
   | { ok: true; payload: ReconcileSubmissionPayload } {
-  if (!header.merchantId.trim()) {
-    return { ok: false, error: "请选择对账商家" };
-  }
   if (!header.sourceRef.trim()) {
     return { ok: false, error: "请填写外部对账单批次编号" };
   }

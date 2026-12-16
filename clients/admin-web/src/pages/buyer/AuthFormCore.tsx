@@ -73,6 +73,15 @@ export function isWeakPassword(raw: string): boolean {
   return /^[a-z]+$/.test(lower) && isCyclicStepOne(lower, 97, 26);
 }
 
+export function hasAtLeastTwoCharClasses(raw: string): boolean {
+  const classes = [
+    /[a-zA-Z]/.test(raw),
+    /[0-9]/.test(raw),
+    /[^a-zA-Z0-9]/.test(raw),
+  ].filter(Boolean).length;
+  return classes >= 2;
+}
+
 interface AuthAntdFormValues {
   login: string;
   password: string;
@@ -201,11 +210,15 @@ export function AuthFormCore({
         return;
       }
       if (password.length < 12) {
-        setError("密码请至少设置 12 位字符");
+        setError("密码请至少设置 12 位字符（含字母、数字或符号至少两种组合）");
         return;
       }
       if (password.length > 200) {
         setError("密码不能为空且长度不能超过 200 位");
+        return;
+      }
+      if (!hasAtLeastTwoCharClasses(password)) {
+        setError("12 位以上密码请至少包含字母、数字、符号中的两种组合");
         return;
       }
       if (isWeakPassword(password)) {

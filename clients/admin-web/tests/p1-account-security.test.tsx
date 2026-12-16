@@ -9,6 +9,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsoleThemeProvider } from "../src/components/theme/ConsoleThemeProvider";
@@ -17,12 +18,15 @@ import {
   RUNTIME_HEALTH_QUERY_KEY,
   createAppQueryClient,
 } from "../src/hooks/useAppQueryClient";
+import { AuthFormCore } from "../src/pages/buyer/AuthFormCore";
 import { PermissionsPage } from "../src/pages/management/PermissionsPage";
 import { BuyerCenterView } from "../src/pages/storefront/BuyerCenterView";
+import { StorefrontApp } from "../src/pages/storefront/StorefrontApp";
 import { BuyerSecurityModal } from "../src/pages/storefront/buyer-center/BuyerSecurityModal";
 import { DEFAULT_STOREFRONT_CAPABILITIES } from "../src/pages/storefront/storefrontTypes";
 import { StorefrontAuthModal } from "../src/pages/storefront/modals/StorefrontAuthModal";
 import { storefrontApi } from "../src/pages/storefront/storefrontApi";
+import { api } from "../src/services/api";
 import {
   applySession,
   clearSession,
@@ -288,6 +292,39 @@ describe("P1-B: StorefrontAuthModal unified >= 12 char + >= 2 class password pol
       );
     });
     expect(onLoggedIn).toHaveBeenCalledWith(TEST_BUYER_USER, true);
+  });
+
+  it("AuthFormCore rejects 12-char single-class passwords such as abababababab before calling register API", async () => {
+    vi.spyOn(api, "health").mockResolvedValue(LIVE_HEALTH);
+    const registerSpy = vi
+      .spyOn(api, "register")
+      .mockResolvedValue({} as never);
+    vi.spyOn(api, "me").mockResolvedValue(TEST_BUYER_USER);
+
+    const onLoggedIn = vi.fn();
+    render(
+      <AuthFormCore
+        initialMode="register"
+        headingContext="storefront"
+        onLoggedIn={onLoggedIn}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("账号名"), {
+      target: { value: "buyer_core_1class" },
+    });
+    fireEvent.change(screen.getByLabelText("登录密码"), {
+      target: { value: "abababababab" },
+    });
+    fireEvent.change(screen.getByLabelText("确认登录密码"), {
+      target: { value: "abababababab" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /立即免费注册/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/两种组合/)).toBeTruthy();
+    });
+    expect(registerSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -580,6 +617,154 @@ describe("P1-B: httpClient & BuyerSecurityModal web flows", () => {
 
     expect(await screen.findByText("buyer_p1b_01")).toBeTruthy();
   });
+
+  it("httpClient falls back to in-memory getAuthToken() when sessionStorage token is empty", async () => {
+    applySession({
+      token: "tok_mem_fallback",
+      userId: "usr_mem_1",
+      platformRoles: [],
+    });
+    sessionStorage.clear();
+    expect(readActiveSessionToken()).toBe("");
+    expect(getAuthToken()).toBe("tok_mem_fallback");
+
+    let capturedAuthHeader = "";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      capturedAuthHeader = headers.get("Authorization") ?? "";
+      return jsonResponse(200, { data: { id: "usr_mem_1", login: "mem_user" } });
+    });
+
+    await httpClient.request("/api/me", {}, { surface: "buyer" });
+    expect(capturedAuthHeader).toBe("Bearer tok_mem_fallback");
+  });
+
+  it("StorefrontApp refreshes /api/me and updates StorefrontHeader login immediately after BuyerSecurityModal binds wx_* account", async () => {
+    window.location.hash = "#market/buyer/orders";
+    applySession({
+      token: "tok_wx_session",
+      userId: "usr_wx_header",
+      platformRoles: [],
+    });
+
+    let bound = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/health")) {
+        return jsonResponse(200, { data: LIVE_HEALTH });
+      }
+      if (url.endsWith("/api/categories")) {
+        return jsonResponse(200, { data: [] });
+      }
+      if (url.includes("/api/catalog")) {
+        return jsonResponse(200, { data: { items: [], nextCursor: null } });
+      }
+      if (url.endsWith("/api/cart")) {
+        return jsonResponse(200, {
+          data: {
+            version: 1,
+            items: [],
+            totalQuantity: 0,
+            subtotalCents: 0,
+            selectedCount: 0,
+          },
+        });
+      }
+      if (url.endsWith("/api/me")) {
+        return jsonResponse(200, {
+          data: {
+            id: "usr_wx_header",
+            login: bound ? "buyer_bound_pc01" : "wx_openid_header",
+            platformRoles: [],
+            permissions: [],
+            merchants: [],
+            suppliers: [],
+            workspaces: ["buyer"],
+            platformRevision: 1,
+          },
+        });
+      }
+      if (url.endsWith("/api/auth/bind-credentials")) {
+        bound = true;
+        return jsonResponse(200, {
+          data: {
+            id: "usr_wx_header",
+            version: 2,
+            login: "buyer_bound_pc01",
+            platformRoles: [],
+            enabled: true,
+          },
+        });
+      }
+      return jsonResponse(200, { data: { items: [], nextCursor: null } });
+    });
+
+    const initialUser: LiveUser = {
+      id: "usr_wx_header",
+      login: "wx_openid_header",
+      platformRoles: [],
+      permissions: [],
+      merchants: [],
+      suppliers: [],
+    };
+    let currentUser: LiveUser | null = initialUser;
+    const onUserChange = vi.fn((next: LiveUser | null) => {
+      currentUser = next;
+    });
+
+    const qc = createAppQueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <StorefrontApp
+          user={currentUser}
+          onUserChange={onUserChange}
+          onSwitchWorkspace={vi.fn()}
+          onLogout={async () => undefined}
+          onNotify={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("wx_openid_header")).toBeTruthy();
+
+    const securityBtn = await screen.findByRole("button", { name: "账号安全" });
+    fireEvent.click(securityBtn);
+
+    fireEvent.change(await screen.findByLabelText("绑定账号名"), {
+      target: { value: "buyer_bound_pc01" },
+    });
+    fireEvent.change(screen.getByLabelText("新登录密码"), {
+      target: { value: "BoundHeaderPass99!" },
+    });
+    fireEvent.change(screen.getByLabelText("确认新登录密码"), {
+      target: { value: "BoundHeaderPass99!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "确认绑定" }));
+
+    await waitFor(() => {
+      expect(onUserChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "usr_wx_header",
+          login: "buyer_bound_pc01",
+        }),
+      );
+    });
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <StorefrontApp
+          user={currentUser}
+          onUserChange={onUserChange}
+          onSwitchWorkspace={vi.fn()}
+          onLogout={async () => undefined}
+          onNotify={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("buyer_bound_pc01")).toBeTruthy();
+    expect(screen.queryByText("wx_openid_header")).toBeNull();
+  });
 });
 
 describe("P1-B: PermissionsPage admin password reset modal", () => {
@@ -598,6 +783,26 @@ describe("P1-B: PermissionsPage admin password reset modal", () => {
                 id: "rb_1",
                 ownerId: "usr_staff_reset",
                 _ownerLogin: "auditor_li",
+                _ownerStatus: "ACTIVE",
+                roleId: "REVIEWER",
+                scopeType: "PLATFORM",
+                scopeId: "",
+                enabled: true,
+              },
+              {
+                id: "rb_2",
+                ownerId: "usr_staff_disabled",
+                _ownerLogin: "disabled_staff",
+                _ownerStatus: "DISABLED",
+                roleId: "REVIEWER",
+                scopeType: "PLATFORM",
+                scopeId: "",
+                enabled: true,
+              },
+              {
+                id: "rb_3",
+                ownerId: "usr_wx_unbound",
+                _ownerLogin: "wx_unbound_99",
                 _ownerStatus: "ACTIVE",
                 roleId: "REVIEWER",
                 scopeType: "PLATFORM",
@@ -651,6 +856,12 @@ describe("P1-B: PermissionsPage admin password reset modal", () => {
       name: /重置密码/,
     });
     fireEvent.click(openResetBtn);
+
+    // Quick-pick tags inside reset modal include active bound staff and exclude DISABLED & unbound wx_* accounts
+    const resetDialog = await screen.findByRole("dialog");
+    expect(within(resetDialog).getByText(/auditor_li/)).toBeTruthy();
+    expect(within(resetDialog).queryByText(/disabled_staff/)).toBeNull();
+    expect(within(resetDialog).queryByText(/wx_unbound_99/)).toBeNull();
 
     fireEvent.change(await screen.findByLabelText("重置目标账号"), {
       target: { value: "usr_staff_reset" },
@@ -778,8 +989,6 @@ describe("P1-B: Mini-Program pages/account credential binding & password change"
         }
         if (url === "/api/auth/change-password") {
           if (failWrongPassword) {
-            // Simulate api.js clearSession-on-401 side effect to verify recovery
-            currentSession = null;
             const err = new Error("账号或密码错误") as Error & {
               code?: string;
               status?: number;

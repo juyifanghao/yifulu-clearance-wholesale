@@ -176,11 +176,18 @@
 
     <view wx:if="{{current && securityModalOpen}}" class="account-security-box">
       <view class="account-security-head">
-        <view class="account-security-title">{{isWechatUnbound ? '绑定 PC 登录账号与密码' : '修改登录密码'}}</view>
+        <view class="account-security-title">{{(securityLoading || securityLoadError) ? '账号安全设置' : (isWechatUnbound ? '绑定 PC 登录账号与密码' : '修改登录密码')}}</view>
         <text class="account-security-close" bindtap="closeSecurityModal">收起</text>
       </view>
 
       <view wx:if="{{securityLoading}}" class="muted account-gap">正在读取当前账号安全状态…</view>
+      <view wx:elif="{{securityLoadError}}">
+        <view class="security-error">{{securityLoadError}}</view>
+        <view class="row account-security-actions">
+          <button class="subtle" bindtap="closeSecurityModal" disabled="{{busy}}">取消</button>
+          <button class="btn btn-primary" bindtap="openSecurityModal" disabled="{{busy}}">重新加载</button>
+        </view>
+      </view>
       <block wx:else="">
         <view wx:if="{{isWechatUnbound}}" class="account-security-tip">
           当前账号通过微信快捷登录（{{accountLogin}}）。绑定永久账号名与 12 位以上强密码后，可在 PC 网页端与小程序端互通登录，历史订单与地址完整保留。

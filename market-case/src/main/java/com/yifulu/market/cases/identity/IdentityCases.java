@@ -388,18 +388,24 @@ public class IdentityCases {
         String normalizedTargetUserId = Checks.text(targetUserId, "USER_ID", 80);
         String cleanReason = Checks.text(reason, "REASON", 500);
         Checks.text(newPassword, "PASSWORD", 200);
+        require(!actor.userId().equals(normalizedTargetUserId), CommonErrorCode.FORBIDDEN);
+        runtime.uow().readOnly(tx -> {
+            actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
+            return null;
+        });
+        String newHash = hashStrongPassword(newPassword);
         return runtime.uow().transact(tx -> {
             actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
             require(!actor.userId().equals(normalizedTargetUserId), CommonErrorCode.FORBIDDEN);
             var user = tx.getForUpdate(UserAccount.class, normalizedTargetUserId);
-            require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+            require(user.enabled() && !user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
             require(!actorAuthorization.platformRolesForUser(tx, normalizedTargetUserId)
-                    .contains(PermissionCatalog.ROLE_ADMIN),
+                    .contains(PermissionCatalog.ROLE_ADMIN)
+                    && !user.platformRoles().contains(PermissionCatalog.ROLE_ADMIN),
                     IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
             boolean isUnboundWechat = user.login().startsWith("wx_")
                     && (user.passwordHash() == null || user.passwordHash().isBlank());
             require(!isUnboundWechat, CommonErrorCode.INVALID_ARGUMENT);
-            String newHash = hashStrongPassword(newPassword);
             var updated = new UserAccount(
                     user.id(),
                     user.version() + 1,
@@ -672,16 +678,57 @@ public class IdentityCases {
     }
     private String hashStrongPassword(String rawPassword) {
         Checks.text(rawPassword, "PASSWORD", 200);
-        String hash = runtime.security().hashPassword(rawPassword);
         if (rawPassword.length() < 12) {
             throw new BusinessException(
                     ErrorCodeRegistry.find(PASSWORD_TOO_SHORT_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
         }
-        if (charClassCount(rawPassword) < 2) {
+        if (charClassCount(rawPassword) < 2 || isWeakPassword(rawPassword)) {
             throw new BusinessException(
                     ErrorCodeRegistry.find(PASSWORD_TOO_WEAK_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
         }
-        return hash;
+        return runtime.security().hashPassword(rawPassword);
+    }
+    private static boolean isWeakPassword(String raw) {
+        if (raw == null || raw.isEmpty() || raw.chars().distinct().count() <= 1) {
+            return true;
+        }
+        boolean asciiAscending = true;
+        boolean asciiDescending = true;
+        boolean digitsOnly = true;
+        boolean lettersOnly = true;
+        for (int index = 0; index < raw.length(); index++) {
+            char currentChar = raw.charAt(index);
+            if (currentChar < '0' || currentChar > '9') {
+                digitsOnly = false;
+            }
+            char lowerChar = Character.toLowerCase(currentChar);
+            if (lowerChar < 'a' || lowerChar > 'z') {
+                lettersOnly = false;
+            }
+            if (index > 0) {
+                int charDelta = currentChar - raw.charAt(index - 1);
+                asciiAscending = asciiAscending && charDelta == 1;
+                asciiDescending = asciiDescending && charDelta == -1;
+            }
+        }
+        if (asciiAscending || asciiDescending) {
+            return true;
+        }
+        if (digitsOnly && isCyclicStepOne(raw, '0', 10)) {
+            return true;
+        }
+        return lettersOnly && isCyclicStepOne(raw.toLowerCase(Locale.ROOT), 'a', 26);
+    }
+    private static boolean isCyclicStepOne(String value, char baseChar, int modulus) {
+        boolean ascending = true;
+        boolean descending = true;
+        for (int index = 1; index < value.length(); index++) {
+            int previousOffset = value.charAt(index - 1) - baseChar;
+            int currentOffset = value.charAt(index) - baseChar;
+            ascending = ascending && (previousOffset + 1) % modulus == currentOffset;
+            descending = descending && (previousOffset + modulus - 1) % modulus == currentOffset;
+        }
+        return ascending || descending;
     }
     private static int charClassCount(String raw) {
         boolean hasLetter = false;

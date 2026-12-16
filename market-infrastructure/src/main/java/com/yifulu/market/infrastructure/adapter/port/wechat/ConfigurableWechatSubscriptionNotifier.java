@@ -461,9 +461,11 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
             case "tradeorder", "order" -> !safeId.isEmpty()
                     ? "pages/order/index?id=" + urlEncode(safeId)
                     : "pages/orders/index";
-            case "aftersalescase", "aftersales" -> !orderId.isEmpty()
-                    ? "pages/aftersales/index?orderId=" + urlEncode(orderId)
-                    : (!safeId.isEmpty() ? "pages/aftersales/index?id=" + urlEncode(safeId) : "pages/orders/index");
+            case "aftersalescase", "aftersales" -> !safeId.isEmpty()
+                    ? "pages/aftersales/index?id=" + urlEncode(safeId)
+                    : (!orderId.isEmpty()
+                            ? "pages/aftersales/index?orderId=" + urlEncode(orderId)
+                            : "pages/orders/index");
             default -> "pages/home/index";
         };
     }

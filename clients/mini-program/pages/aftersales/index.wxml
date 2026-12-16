@@ -86,7 +86,7 @@
       <view wx:if="{{item.assetClaimsView.length}}" class="kv">
         <text class="k">受损明细</text>
         <view class="v">
-          <view wx:for="{{item.assetClaimsView}}" wx:for-item="claim" wx:key="assetRef" class="tabular-nums">{{claim.assetRef}} × {{claim.damagedQty}}（¥{{claim.amountText}}）</view>
+          <view wx:for="{{item.assetClaimsView}}" wx:for-item="claim" wx:key="index" class="tabular-nums">{{claim.assetRef}} × {{claim.damagedQty}}（¥{{claim.amountText}}）</view>
         </view>
       </view>
       <view class="kv">

@@ -22,6 +22,7 @@ import {
 import {
   applySession,
   clearSession,
+  getAuthToken,
   registerSessionResetListener,
 } from "./apiCore";
 import {
@@ -234,7 +235,9 @@ export function createUnifiedHttpClient(
     const snapshot = captureSessionSnapshot();
     const reqEpoch = getSessionEpoch();
     const activeToken =
-      options.bearerToken !== undefined ? options.bearerToken : snapshot.token;
+      options.bearerToken !== undefined
+        ? options.bearerToken
+        : snapshot.token || getAuthToken();
     const allowSessionExpiry = !isPublicAuthPath(path);
 
     const response = await fetchJsonRequest(path, init, {

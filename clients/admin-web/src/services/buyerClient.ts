@@ -531,11 +531,15 @@ export const buyerClient = {
     });
   },
 
-  queryWechatPayment(paymentId: string): Promise<PaymentOrderResponseDTO> {
+  queryWechatPayment(
+    paymentId: string,
+    signal?: AbortSignal,
+  ): Promise<PaymentOrderResponseDTO> {
     const payload: PaymentReferenceRequestDTO = { paymentId };
     return buyerRequest("/api/wechat/query", {
       method: "POST",
       body: JSON.stringify(payload),
+      signal,
     });
   },
 

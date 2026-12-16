@@ -352,7 +352,7 @@ export const quoteVisualProduct = (
     title: quote.product,
     mode: "clearance",
     status: "PUBLISHED",
-    merchantId: quote.merchantId ?? "m-001",
+    merchantId: quote.merchantId ?? "",
     merchantName: merchantName || "当前商家",
     category: "清仓物资",
     price: quote.target,

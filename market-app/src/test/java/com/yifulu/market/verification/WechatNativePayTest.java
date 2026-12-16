@@ -5,6 +5,7 @@ import static com.yifulu.market.verification.MarketTestWorld.OTHER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,6 +13,7 @@ import com.yifulu.market.api.dto.payment.NativePrepayResponseDTO;
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.PaymentReferenceRequestDTO;
 import com.yifulu.market.api.dto.payment.SimulatedPaymentRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.cases.payment.PaymentCases;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.cases.shared.Commands;
@@ -38,6 +40,9 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -242,6 +247,16 @@ class WechatNativePayTest {
             assertEquals("ACTIVE", paidOrder.state());
             assertEquals("PAID", paidOrder.paymentState());
 
+            // Payee suspended rejected with WECHAT_PAY_NOT_CONFIGURED without calling prepayNative
+            var suspendedOrder = f.order(offer.id(), 1);
+            var suspendedPay = payCases.create(BUYER, f.key(),
+                    new PaymentCreateRequestDTO(suspendedOrder.id(), "WECHAT"));
+            livePort.lastNativeRequest = null;
+            livePort.payeeSuspended = true;
+            assertBizError("WECHAT_PAY_NOT_CONFIGURED", () -> wxCases.prepareNative(BUYER, suspendedPay.id()));
+            assertNull(livePort.lastNativeRequest);
+            livePort.payeeSuspended = false;
+
             // Expired order rejected with ORDER_EXPIRED
             var expOrder = f.order(offer.id(), 1);
             var expPay = payCases.create(BUYER, f.key(), new PaymentCreateRequestDTO(expOrder.id(), "WECHAT"));
@@ -350,12 +365,85 @@ class WechatNativePayTest {
         }
     }
 
+    @Test
+    void queryShortCircuitsForSettledAndClosedPaymentsAndSweepReconcilesNativePaymentEndToEnd() {
+        try (var f = new MarketTestWorld()) {
+            var livePort = new RecordingLiveNativePort();
+            var payCases = new PaymentCases(f.s, livePort, TransactionalPaymentReservationRepository::new);
+            var wxCases = new WechatPaymentCases(f.s, payCases, f.after, livePort);
+            var offer = f.offer(1, 1, 10);
+
+            // 1. Native prepay leaves payerOpenId blank; WechatCompensationJob.sweep() reconciles it end-to-end
+            var nativeOrder = f.order(offer.id(), 1);
+            var nativePay = payCases.create(BUYER, f.key(), new PaymentCreateRequestDTO(nativeOrder.id(), "WECHAT"));
+            NativePrepayResponseDTO nativePrepay = wxCases.prepareNative(BUYER, nativePay.id());
+            assertEquals("", f.get(PaymentOrder.class, nativePay.id()).payerOpenId());
+
+            livePort.nextFact = new WechatPayPort.PaymentFact(
+                    nativePay.merchantId(),
+                    nativePay.payeeRef(),
+                    nativePrepay.outTradeNo(),
+                    "WX_NATIVE_SWEEP_001",
+                    "oNativeSweepScanner01",
+                    nativePay.amountCents(),
+                    "CNY",
+                    "SUCCESS",
+                    f.time.instant());
+            livePort.queryCalls.set(0);
+
+            Map<String, Integer> sweepResult = wxCases.sweep();
+            assertEquals(1, sweepResult.get("checked"));
+            assertEquals(0, sweepResult.get("failures"));
+            assertEquals(1, livePort.queryCalls.get());
+
+            PaymentOrder sweptPay = f.get(PaymentOrder.class, nativePay.id());
+            assertEquals("SUCCEEDED", sweptPay.state());
+            assertEquals("WX_NATIVE_SWEEP_001", sweptPay.providerTradeNo());
+            assertEquals("oNativeSweepScanner01", sweptPay.payerOpenId());
+            TradeOrder sweptOrder = f.get(TradeOrder.class, nativeOrder.id());
+            assertEquals("ACTIVE", sweptOrder.state());
+            assertEquals("PAID", sweptOrder.paymentState());
+
+            // 2. query() on already SUCCEEDED payment short-circuits locally without calling port.query(...)
+            livePort.queryCalls.set(0);
+            PaymentOrder queriedSucceeded = wxCases.query(BUYER, nativePay.id());
+            assertEquals("SUCCEEDED", queriedSucceeded.state());
+            assertEquals("WX_NATIVE_SWEEP_001", queriedSucceeded.providerTradeNo());
+            assertEquals(0, livePort.queryCalls.get(),
+                    "query() must short-circuit SUCCEEDED payments without outbound port.query()");
+
+            // 3. query() on already CLOSED payment also short-circuits locally without calling port.query(...)
+            var closingOrder = f.order(offer.id(), 1);
+            var closingPay = payCases.create(BUYER, f.key(), new PaymentCreateRequestDTO(closingOrder.id(), "WECHAT"));
+            livePort.nextFact = null;
+            f.pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(closingOrder.id()));
+            TradeOrder closedOrder = wxCases.close(BUYER, closingPay.id());
+            assertEquals("CANCELLED", closedOrder.state());
+            assertTrue(f.get(PaymentOrder.class, closingPay.id()).isClosed());
+
+            livePort.queryCalls.set(0);
+            PaymentOrder queriedClosed = wxCases.query(BUYER, closingPay.id());
+            assertEquals("CLOSED", queriedClosed.state());
+            assertEquals(0, livePort.queryCalls.get(),
+                    "query() must short-circuit CLOSED payments without outbound port.query()");
+        }
+    }
+
     private static final class RecordingLiveNativePort implements WechatPayPort {
         NativePayRequest lastNativeRequest;
+        final AtomicInteger queryCalls = new AtomicInteger();
+        final Set<String> closedOutTradeNos = ConcurrentHashMap.newKeySet();
+        volatile PaymentFact nextFact;
+        volatile boolean payeeSuspended;
 
         @Override
         public boolean configured(String merchantId, String payeeRef) {
             return true;
+        }
+
+        @Override
+        public boolean payeeSuspended(String merchantId, String payeeRef) {
+            return payeeSuspended;
         }
 
         @Override
@@ -371,11 +459,20 @@ class WechatNativePayTest {
 
         @Override
         public PaymentFact query(String merchantId, String payeeRef, String outTradeNo) {
+            queryCalls.incrementAndGet();
+            if (closedOutTradeNos.contains(outTradeNo)) {
+                return new PaymentFact(merchantId, payeeRef, outTradeNo, null, null, -1L, "CNY", "CLOSED", null);
+            }
+            PaymentFact configuredFact = nextFact;
+            if (configuredFact != null && outTradeNo.equals(configuredFact.outTradeNo())) {
+                return configuredFact;
+            }
             return new PaymentFact(merchantId, payeeRef, outTradeNo, null, null, -1L, "CNY", "NOTPAY", null);
         }
 
         @Override
         public void close(String merchantId, String payeeRef, String outTradeNo) {
+            closedOutTradeNos.add(outTradeNo);
         }
 
         @Override

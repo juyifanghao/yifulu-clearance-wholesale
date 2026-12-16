@@ -304,7 +304,7 @@ export function resolveDashboardOrderVisualProduct(
     mode: order.mode,
     category: "日用百货",
     merchantName: order.merchant,
-    merchantId: order.merchantId ?? "m-001",
+    merchantId: order.merchantId ?? "",
     price: order.amount,
     stock: 1,
     sold: 1,

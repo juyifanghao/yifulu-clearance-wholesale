@@ -185,6 +185,7 @@ Page({
     isWechatUnbound: false,
     securityModalOpen: false,
     securityLoading: false,
+    securityLoadError: "",
     bindLogin: "",
     currentPassword: "",
     newPassword: "",
@@ -257,13 +258,19 @@ Page({
         accountLogin: "",
         isWechatUnbound: false,
         securityModalOpen: false,
+        securityLoadError: "",
       });
     }
   },
-  loadAccountProfile() {
+  /** @param {{ throwOnError?: boolean }} [options] */
+  loadAccountProfile(options) {
+    const throwOnError = Boolean(options && options.throwOnError);
     const s = api.session && api.session();
     if (!s || !s.token || typeof api.request !== "function") {
       this.setData({ accountLogin: "", isWechatUnbound: false });
+      if (throwOnError && s && s.token) {
+        return Promise.reject(new Error("当前环境暂不支持读取账号安全状态"));
+      }
       return Promise.resolve(null);
     }
     return Promise.resolve()
@@ -271,12 +278,18 @@ Page({
       .then((me) => {
         const login =
           me && typeof me.login === "string" ? me.login.trim() : "";
-        if (!login) return null;
+        if (!login) {
+          if (throwOnError) {
+            throw new Error("账号安全状态加载失败，请点击重新加载");
+          }
+          return null;
+        }
         const isWechatUnbound = login.startsWith("wx_");
         /** @type {Record<string, unknown>} */
         const patch = {
           accountLogin: login,
           isWechatUnbound,
+          securityLoadError: "",
         };
         if (!isWechatUnbound) {
           patch.accountText = login;
@@ -285,7 +298,12 @@ Page({
         this.setData(patch);
         return me;
       })
-      .catch(() => null);
+      .catch((err) => {
+        if (throwOnError) {
+          throw err;
+        }
+        return null;
+      });
   },
   loadFrequentItems() {
     const s = api.session();
@@ -498,6 +516,7 @@ Page({
           accountLogin: "",
           isWechatUnbound: false,
           securityModalOpen: false,
+          securityLoadError: "",
           bindLogin: "",
           currentPassword: "",
           newPassword: "",
@@ -523,6 +542,7 @@ Page({
     this.setData({
       securityModalOpen: true,
       securityLoading: true,
+      securityLoadError: "",
       bindLogin: "",
       currentPassword: "",
       newPassword: "",
@@ -532,15 +552,34 @@ Page({
       error: "",
       errorRef: "",
     });
-    return this.loadAccountProfile().finally(() => {
-      this.setData({ securityLoading: false });
-    });
+    return this.loadAccountProfile({ throwOnError: true })
+      .catch((err) => {
+        if (err && err.loginRequired) {
+          this.setData({
+            current: null,
+            securityModalOpen: false,
+            securityLoadError: "",
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+            errorRef: err.ref || "",
+          });
+          return;
+        }
+        this.setData({
+          securityLoadError:
+            (err && err.message) || "账号安全状态加载失败，请点击重新加载",
+        });
+      })
+      .finally(() => {
+        this.setData({ securityLoading: false });
+      });
   },
   closeSecurityModal() {
     if (this.data.busy) return;
     this.setData({
       securityModalOpen: false,
       securityLoading: false,
+      securityLoadError: "",
       bindLogin: "",
       currentPassword: "",
       newPassword: "",
@@ -644,7 +683,6 @@ Page({
       });
       return Promise.resolve();
     }
-    const prevSession = api.session && api.session();
     this.setData({ busy: true, securityError: "", error: "", errorRef: "" });
     return Promise.resolve()
       .then(() =>
@@ -672,15 +710,6 @@ Page({
       })
       .catch((err) => {
         if (err && err.code === "INVALID_CREDENTIALS") {
-          if (
-            prevSession &&
-            prevSession.token &&
-            (!api.session || !api.session()) &&
-            typeof api.setSession === "function"
-          ) {
-            api.setSession(prevSession);
-            this.setData({ current: prevSession });
-          }
           this.setData({ securityError: "当前登录密码不正确，请核对后重试" });
           return;
         }
@@ -759,6 +788,7 @@ Page({
         accountLogin: "",
         isWechatUnbound: false,
         securityModalOpen: false,
+        securityLoadError: "",
         bindLogin: "",
         currentPassword: "",
         newPassword: "",

@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,23 +12,34 @@ const MP_MODULES = [
   "utils/errors.js",
   "utils/txRecovery.js",
   "utils/api.js",
+  "utils/format.js",
+  "utils/catalog.js",
+  "utils/cartBadge.js",
+  "utils/storage.js",
   "utils/ui.js",
   "utils/subscribeNotify.js",
   "utils/detailModel.js",
-  "utils/cartBadge.js",
   "utils/shareCard.js",
   "utils/invoice.js",
   "utils/listingAvailability.js",
+  "utils/checkoutCartSync.js",
   "utils/checkoutContext.js",
   "utils/checkoutOrderSubmit.js",
+  "utils/afterSalesPoolCap.js",
+  "utils/afterSalesView.js",
   "pages/detail/index.js",
   "pages/checkout/index.js",
+  "pages/aftersales/index.js",
 ].map((rel) => path.join(MP_ROOT, rel));
 
 function purgeMpCache(): void {
   for (const mod of MP_MODULES) {
     delete requireCjs.cache[mod];
   }
+}
+
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function createWxPageHarness(options?: {
@@ -39,6 +51,8 @@ function createWxPageHarness(options?: {
   ]);
   const navigations: string[] = [];
   let capturedPageDef: Record<string, any> | null = null;
+  let insideSyncTapGesture = false;
+  const gestureViolations: string[] = [];
 
   const originalWx = (globalThis as Record<string, unknown>).wx;
   const originalPage = (globalThis as Record<string, unknown>).Page;
@@ -64,19 +78,40 @@ function createWxPageHarness(options?: {
       navigations.push(url);
     },
     showToast: () => undefined,
-    showModal: (opts: { success?: (res: { confirm: boolean; cancel: boolean }) => void }) => {
+    showModal: (opts: {
+      success?: (res: { confirm: boolean; cancel: boolean }) => void;
+    }) => {
       opts.success?.({ confirm: true, cancel: false });
     },
     setTabBarBadge: () => undefined,
     removeTabBarBadge: () => undefined,
   };
   if (options?.requestSubscribeMessage) {
-    wxMock.requestSubscribeMessage = options.requestSubscribeMessage;
+    const userImpl = options.requestSubscribeMessage;
+    wxMock.requestSubscribeMessage = (opts: Record<string, any>) => {
+      if (!insideSyncTapGesture) {
+        gestureViolations.push(
+          "requestSubscribeMessage:fail can only be invoked by user TAP gesture",
+        );
+        throw new Error(
+          "requestSubscribeMessage:fail can only be invoked by user TAP gesture",
+        );
+      }
+      return userImpl(opts);
+    };
   }
   (globalThis as Record<string, unknown>).wx = wxMock;
 
-  function loadPage(relPath: string, overrides?: Record<string, unknown>) {
-    purgeMpCache();
+  function loadPage(
+    relPath: string,
+    overrides?: Record<string, unknown>,
+    preserveCache = false,
+  ) {
+    if (!preserveCache) {
+      purgeMpCache();
+    } else {
+      delete requireCjs.cache[path.join(MP_ROOT, relPath)];
+    }
     capturedPageDef = null;
     const api = requireCjs(path.join(MP_ROOT, "utils/api.js"));
     const subscribeNotify = requireCjs(
@@ -99,6 +134,26 @@ function createWxPageHarness(options?: {
     return { page, api, subscribeNotify };
   }
 
+  async function invokeTap<T>(fn: () => Promise<T> | T): Promise<T> {
+    insideSyncTapGesture = true;
+    let result: Promise<T> | T;
+    try {
+      result = fn();
+    } finally {
+      insideSyncTapGesture = false;
+    }
+    return await result;
+  }
+
+  function runWithSyncGesture<T>(fn: () => T): T {
+    insideSyncTapGesture = true;
+    try {
+      return fn();
+    } finally {
+      insideSyncTapGesture = false;
+    }
+  }
+
   function restore() {
     purgeMpCache();
     if (originalWx === undefined) {
@@ -113,7 +168,16 @@ function createWxPageHarness(options?: {
     }
   }
 
-  return { storage, navigations, wxMock, loadPage, restore };
+  return {
+    storage,
+    navigations,
+    wxMock,
+    gestureViolations,
+    loadPage,
+    invokeTap,
+    runWithSyncGesture,
+    restore,
+  };
 }
 
 afterEach(() => {
@@ -121,7 +185,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiring", () => {
+describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wiring", () => {
   it("deduplicates matching configured template IDs and caps at WeChat limit of 3", () => {
     const harness = createWxPageHarness();
     try {
@@ -196,9 +260,11 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
       const subscribeNotify = requireCjs(
         path.join(MP_ROOT, "utils/subscribeNotify.js"),
       );
-      const resEmpty = await subscribeNotify.requestSubscribeForKeys(
-        { wechatSubscribeTemplates: {} },
-        ["QUOTATION_ISSUED"],
+      const resEmpty = await unconfiguredHarness.invokeTap(() =>
+        subscribeNotify.requestSubscribeForKeys(
+          { wechatSubscribeTemplates: {} },
+          ["QUOTATION_ISSUED"],
+        ),
       );
       expect(resEmpty).toEqual({ requested: false, tmplIds: [] });
       expect(spySub).not.toHaveBeenCalled();
@@ -217,9 +283,11 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
       const subscribeNotify = requireCjs(
         path.join(MP_ROOT, "utils/subscribeNotify.js"),
       );
-      const resFail = await subscribeNotify.requestSubscribeForKeys(
-        { wechatSubscribeTemplates: { SHIPMENT_CREATED: "tmpl_ship_2" } },
-        ["SHIPMENT_CREATED"],
+      const resFail = await failHarness.invokeTap(() =>
+        subscribeNotify.requestSubscribeForKeys(
+          { wechatSubscribeTemplates: { SHIPMENT_CREATED: "tmpl_ship_2" } },
+          ["SHIPMENT_CREATED"],
+        ),
       );
       expect(resFail).toEqual({
         requested: false,
@@ -240,9 +308,11 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
       const subscribeNotify = requireCjs(
         path.join(MP_ROOT, "utils/subscribeNotify.js"),
       );
-      const resThrow = await subscribeNotify.requestSubscribeForKeys(
-        { wechatSubscribeTemplates: { PICKUP_PREPARED: "tmpl_pickup_3" } },
-        ["PICKUP_PREPARED"],
+      const resThrow = await throwHarness.invokeTap(() =>
+        subscribeNotify.requestSubscribeForKeys(
+          { wechatSubscribeTemplates: { PICKUP_PREPARED: "tmpl_pickup_3" } },
+          ["PICKUP_PREPARED"],
+        ),
       );
       expect(resThrow).toEqual({
         requested: false,
@@ -263,9 +333,11 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
       const subscribeNotify = requireCjs(
         path.join(MP_ROOT, "utils/subscribeNotify.js"),
       );
-      const resOk = await subscribeNotify.requestSubscribeForKeys(
-        { wechatSubscribeTemplates: { QUOTATION_ISSUED: "tmpl_quote_1" } },
-        ["QUOTATION_ISSUED"],
+      const resOk = await okHarness.invokeTap(() =>
+        subscribeNotify.requestSubscribeForKeys(
+          { wechatSubscribeTemplates: { QUOTATION_ISSUED: "tmpl_quote_1" } },
+          ["QUOTATION_ISSUED"],
+        ),
       );
       expect(resOk).toEqual({
         requested: true,
@@ -277,13 +349,95 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
     }
   });
 
-  it("wires detail inquire() and checkout submit() to request subscribe opt-in without blocking submission on decline", async () => {
+  it("caches /api/health across module cache and NEVER awaits loadSubscribeHealth before wx.requestSubscribeMessage on cold tap", async () => {
+    const requestedBatches: string[][] = [];
+    const harness = createWxPageHarness({
+      requestSubscribeMessage: (opts) => {
+        requestedBatches.push(opts.tmplIds);
+        opts.success?.({ [opts.tmplIds[0]]: "accept" });
+      },
+    });
+
+    try {
+      purgeMpCache();
+      const subscribeNotify = requireCjs(
+        path.join(MP_ROOT, "utils/subscribeNotify.js"),
+      );
+      let healthCalls = 0;
+      const api = {
+        request: async (url: string) => {
+          if (url === "/api/health") {
+            healthCalls += 1;
+            return {
+              status: "UP",
+              wechatSubscribeTemplates: {
+                QUOTATION_ISSUED: "tmpl_cached_quote",
+                AFTERSALES_RESULT: "tmpl_cached_aftersales",
+              },
+            };
+          }
+          return {};
+        },
+      };
+
+      const pageA: Record<string, any> = { _subscribeHealth: null };
+      // Cold tap: must skip wx.requestSubscribeMessage (never await health first!) and warm background cache
+      const coldRes = await harness.invokeTap(() =>
+        subscribeNotify.requestSubscribeFromTap(pageA, api, [
+          "QUOTATION_ISSUED",
+        ]),
+      );
+      expect(coldRes).toEqual({ requested: false, tmplIds: [] });
+      expect(requestedBatches).toEqual([]);
+      expect(harness.gestureViolations).toEqual([]);
+
+      await flushMicrotasks();
+      expect(healthCalls).toBe(1);
+      expect(subscribeNotify.getCachedSubscribeHealth()).toEqual({
+        status: "UP",
+        wechatSubscribeTemplates: {
+          QUOTATION_ISSUED: "tmpl_cached_quote",
+          AFTERSALES_RESULT: "tmpl_cached_aftersales",
+        },
+      });
+
+      // Second tap on pageB without its own _subscribeHealth picks up module cache synchronously
+      const pageB: Record<string, any> = { _subscribeHealth: null };
+      const warmRes = await harness.invokeTap(() =>
+        subscribeNotify.requestSubscribeFromTap(pageB, api, [
+          "AFTERSALES_RESULT",
+        ]),
+      );
+      expect(warmRes).toEqual({
+        requested: true,
+        tmplIds: ["tmpl_cached_aftersales"],
+        result: { tmpl_cached_aftersales: "accept" },
+      });
+      expect(requestedBatches).toEqual([["tmpl_cached_aftersales"]]);
+      expect(harness.gestureViolations).toEqual([]);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it("enforces synchronous tap-gesture invocation across detail inquire(), checkout submit(), and aftersales submit()", async () => {
     const requestedBatches: string[][] = [];
     const commandsSent: Array<{ name: string; body: Record<string, unknown> }> =
       [];
+    const healthPayload = {
+      status: "UP",
+      wechatSubscribeTemplates: {
+        QUOTATION_ISSUED: "tmpl_real_quote",
+        SHIPMENT_CREATED: "tmpl_real_ship",
+        PICKUP_PREPARED: "tmpl_real_pickup",
+        AFTERSALES_RESULT: "tmpl_real_aftersales",
+      },
+    };
 
     const harness = createWxPageHarness({
       requestSubscribeMessage: (opts) => {
+        // Must have been invoked on the SAME tick before any async network await!
+        expect(commandsSent).toHaveLength(0);
         requestedBatches.push(opts.tmplIds);
         // Simulate buyer declining/closing the subscribe sheet — core actions MUST still succeed!
         opts.fail?.({ errMsg: "requestSubscribeMessage:fail user cancel" });
@@ -291,7 +445,8 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
     });
 
     try {
-      // A. Detail page inquire() requests QUOTATION_ISSUED then submits quotation.request
+      // A. Detail page: cold tap does NOT await /api/health before wx.requestSubscribeMessage;
+      //    once onLoad/onShow prefetches /api/health, inquire() triggers wx.requestSubscribeMessage synchronously!
       const detail = harness.loadPage("pages/detail/index.js", {
         id: "lot_sub_1",
         qty: "2",
@@ -307,14 +462,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
       });
       vi.spyOn(detail.api, "request").mockImplementation(async (url: string) => {
         if (url === "/api/health") {
-          return {
-            status: "UP",
-            wechatSubscribeTemplates: {
-              QUOTATION_ISSUED: "tmpl_real_quote",
-              SHIPMENT_CREATED: "tmpl_real_ship",
-              PICKUP_PREPARED: "tmpl_real_pickup",
-            },
-          };
+          return healthPayload;
         }
         return {};
       });
@@ -325,8 +473,20 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
         },
       );
 
-      await detail.page.inquire();
+      // Cold tap (before onLoad/onShow prefetch): skips subscribe prompt, runs background prefetch, still submits!
+      await harness.invokeTap(() => detail.page.inquire());
+      expect(requestedBatches).toEqual([]);
+      expect(commandsSent).toHaveLength(1);
+      await flushMicrotasks();
+      expect(detail.subscribeNotify.getCachedSubscribeHealth()).toEqual(
+        healthPayload,
+      );
+
+      // Warm tap (after background/onLoad prefetch): invokes wx.requestSubscribeMessage synchronously on same tick!
+      commandsSent.length = 0;
+      await harness.invokeTap(() => detail.page.inquire());
       expect(requestedBatches).toEqual([["tmpl_real_quote"]]);
+      expect(harness.gestureViolations).toEqual([]);
       expect(commandsSent).toEqual([
         {
           name: "quotation.request",
@@ -334,7 +494,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
         },
       ]);
 
-      // B. Checkout page submit() requests SHIPMENT_CREATED + PICKUP_PREPARED then submits order.place
+      // B. Checkout page: onLoad prefetches health, submit() invokes wx.requestSubscribeMessage synchronously BEFORE order.place
       requestedBatches.length = 0;
       commandsSent.length = 0;
       const checkout = harness.loadPage("pages/checkout/index.js", {
@@ -371,14 +531,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
       vi.spyOn(checkout.api, "request").mockImplementation(
         async (url: string) => {
           if (url === "/api/health") {
-            return {
-              status: "UP",
-              wechatSubscribeTemplates: {
-                QUOTATION_ISSUED: "tmpl_real_quote",
-                SHIPMENT_CREATED: "tmpl_real_ship",
-                PICKUP_PREPARED: "tmpl_real_pickup",
-              },
-            };
+            return healthPayload;
           }
           return {};
         },
@@ -390,12 +543,198 @@ describe("P1-C: Mini-Program subscribeNotify helper & quote/checkout opt-in wiri
         },
       );
 
-      await checkout.page.submit();
+      checkout.page.onLoad();
+      await flushMicrotasks();
+
+      await harness.invokeTap(() => checkout.page.submit());
       expect(requestedBatches).toEqual([
         ["tmpl_real_ship", "tmpl_real_pickup"],
       ]);
+      expect(harness.gestureViolations).toEqual([]);
       expect(commandsSent.map((c) => c.name)).toEqual(["order.place"]);
       expect(harness.navigations).toContain("/pages/order/index?id=ord_sub_1");
+
+      // C. Aftersales page: onLoad/onShow prefetches health, valid submit() invokes AFTERSALES_RESULT synchronously!
+      requestedBatches.length = 0;
+      commandsSent.length = 0;
+      const aftersales = harness.loadPage("pages/aftersales/index.js", {
+        orderId: "ord_af_1",
+        type: "REFUND_ONLY",
+        resolutionMode: "QUANTITY_REFUND",
+        rows: [
+          {
+            id: "ln_af_1",
+            title: "测试货品",
+            quantity: 1,
+            maximum: 2,
+            currentMax: 2,
+          },
+        ],
+        reason: "外包装破损",
+        evidenceIds: ["ev_af_1"],
+      });
+      vi.spyOn(aftersales.api, "request").mockImplementation(
+        async (url: string) => {
+          if (url === "/api/health") {
+            return healthPayload;
+          }
+          if (url.startsWith("/api/resources/aftersales/")) {
+            return {
+              id: "af_created_1",
+              orderId: "ord_af_1",
+              state: "APPLIED",
+              type: "REFUND_ONLY",
+            };
+          }
+          return {};
+        },
+      );
+      vi.spyOn(aftersales.api, "command").mockImplementation(
+        async (name: string, body: Record<string, unknown>) => {
+          commandsSent.push({ name, body });
+          return { id: "af_created_1" };
+        },
+      );
+
+      aftersales.page.onLoad({ orderId: "ord_af_1" });
+      await flushMicrotasks();
+
+      await harness.invokeTap(() => aftersales.page.submit());
+      expect(requestedBatches).toEqual([["tmpl_real_aftersales"]]);
+      expect(harness.gestureViolations).toEqual([]);
+      expect(commandsSent).toEqual([
+        {
+          name: "aftersales.open",
+          body: {
+            orderId: "ord_af_1",
+            type: "REFUND_ONLY",
+            quantities: { ln_af_1: 1 },
+            includeFreight: false,
+            reason: "外包装破损",
+            evidenceIds: ["ev_af_1"],
+          },
+        },
+      ]);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it("does NOT prompt wx.requestSubscribeMessage on dirty/invalid checkout or invalid aftersales taps", async () => {
+    const spySub = vi.fn((opts: Record<string, any>) => {
+      opts.success?.({});
+    });
+    const harness = createWxPageHarness({
+      requestSubscribeMessage: spySub,
+    });
+
+    try {
+      const checkout = harness.loadPage("pages/checkout/index.js", {
+        selections: [{ listingId: "off_1", quantity: 2 }],
+        previewItems: [
+          { listingId: "off_1", title: "测试商品", quantity: 2, unit: "件" },
+        ],
+        method: "SHIP",
+        receiver: "张采购",
+        phone: "13800138000",
+        address: "浙江省杭州市滨江区1号",
+        quote: null,
+      });
+      checkout.subscribeNotify.setCachedSubscribeHealth({
+        status: "UP",
+        wechatSubscribeTemplates: {
+          SHIPMENT_CREATED: "tmpl_real_ship",
+          PICKUP_PREPARED: "tmpl_real_pickup",
+          AFTERSALES_RESULT: "tmpl_real_aftersales",
+        },
+      });
+      vi.spyOn(checkout.api, "command").mockResolvedValue({
+        id: "preview_unused",
+        goodsCents: 2000,
+        freightCents: 0,
+        totalCents: 2000,
+        delivery: {
+          method: "SHIP",
+          receiver: "张采购",
+          phone: "13800138000",
+          address: "浙江省杭州市滨江区1号",
+        },
+        lines: [],
+      });
+
+      // 1) Missing quote -> no subscribe prompt
+      await harness.invokeTap(() => checkout.page.submit());
+      expect(spySub).not.toHaveBeenCalled();
+
+      // 2) Dirty quote -> no subscribe prompt
+      checkout.page.setData({
+        quote: {
+          id: "preview_dirty_1",
+          totalCents: 2000,
+          delivery: {
+            method: "SHIP",
+            receiver: "张采购",
+            phone: "13800138000",
+            address: "浙江省杭州市滨江区1号",
+          },
+          lines: [{ listingId: "off_1", quantity: 2 }],
+        },
+        quoteDirty: true,
+      });
+      await harness.invokeTap(() => checkout.page.submit());
+      expect(spySub).not.toHaveBeenCalled();
+
+      // 3) pickupBlocked -> no subscribe prompt
+      checkout.page.setData({ quoteDirty: false, pickupBlocked: true });
+      await harness.invokeTap(() => checkout.page.submit());
+      expect(spySub).not.toHaveBeenCalled();
+
+      // 4) Invalid contact phone when method === "SHIP" -> no subscribe prompt
+      checkout.page.setData({
+        pickupBlocked: false,
+        method: "SHIP",
+        phone: "123",
+        quote: {
+          id: "preview_bad_phone",
+          totalCents: 2000,
+          delivery: {
+            method: "SHIP",
+            receiver: "张采购",
+            phone: "123",
+            address: "浙江省杭州市滨江区1号",
+          },
+          lines: [{ listingId: "off_1", quantity: 2 }],
+        },
+      });
+      await harness.invokeTap(() => checkout.page.submit());
+      expect(spySub).not.toHaveBeenCalled();
+      expect(checkout.page.data.error).toContain("联系手机或固话");
+
+      // 5) Invalid aftersales payload -> no subscribe prompt
+      const aftersales = harness.loadPage(
+        "pages/aftersales/index.js",
+        {
+          orderId: "ord_af_invalid",
+          type: "REFUND_ONLY",
+          resolutionMode: "QUANTITY_REFUND",
+          rows: [{ id: "ln_1", quantity: 1 }],
+          reason: "",
+          evidenceIds: [],
+        },
+        true,
+      );
+      await harness.invokeTap(() => aftersales.page.submit());
+      expect(spySub).not.toHaveBeenCalled();
+      expect(aftersales.page.data.error).toContain("申请原因");
+
+      // 6) WXML key regression: assetClaimsView uses wx:key="index", not wx:key="assetRef"
+      const afWxml = fs.readFileSync(
+        path.join(MP_ROOT, "pages/aftersales/index.wxml"),
+        "utf8",
+      );
+      expect(afWxml).toContain('wx:for="{{item.assetClaimsView}}"');
+      expect(afWxml).not.toContain('wx:key="assetRef"');
+      expect(afWxml).toMatch(/assetClaimsView[^>\n]*wx:key="index"/);
     } finally {
       harness.restore();
     }

@@ -62,7 +62,7 @@ Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，待按 §5 P0 对齐路由与单 C
 | `PII_ALLOW_PLAINTEXT_READ` | 生产默认 `false`（Fail-Closed：若启动时检测到 `unencryptedCount > 0` 直接拒绝启动，错误码 `PII_PLAINTEXT_FORBIDDEN`） |
 | `PICKUP_SECRET` | 必填高熵随机串（`>= 32` 字符）；注：P0-4 后门店自提 8 位码核销已改用随机码 + `shipment.pickup_code_hash` 索引，**不再受 `PICKUP_SECRET` 轮换影响** |
 
-**PII 密钥在线轮换（`k1 → k2`）标准步骤**（注：前端 `PiiEncryptionPanel` 尚未挂入平台设置页 `SettingsPage`，当前由平台超级管理员通过受权 HTTP 接口直接操作）：
+**PII 密钥在线轮换（`k1 → k2`）标准步骤**（平台超级管理员可在平台设置页 `SettingsPage` 的 `PiiEncryptionPanel` 面板或通过下列受权 HTTP 接口直接操作）：
 1. 在 `/etc/yifulu/app.env` 追加新密钥并切换活跃 ID：`PII_KEYS=k1:<旧密钥>,k2:<新密钥>`、`PII_ACTIVE_KEY_ID=k2`，滚动重启应用；
 2. 平台超级管理员调用 `POST /api/admin/reencrypt-pii` 分批重加密旧密文（`MyBatisPiiRotationService` 仅操作 `PiiEncryptedColumn` 编译期白名单，并保持历史 `updated_at` 不被篡改）；
 3. 调用 `GET /api/admin/pii-encryption-status` 核验 `unencryptedCount == 0`、`staleKeyCount == 0`、`fullyEncrypted == true`、`allowPlaintextRead == false`；
@@ -101,11 +101,11 @@ Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SD
 | `BANK_DUAL_CHECK_THRESHOLD_CENTS` | 大额对公银行转账双人盲输复核阈值（单位：分，默认 **`500000` 即 ¥5,000**）；达到或超过该金额时，水单核验（`payment.verifyBank`）与银行无水单认领（`payment.claimBank`）强制要求初审与另一名 `FINANCE` 复核员盲输二次核验 |
 | `WECHAT_PAY_ENABLED` / `WECHAT_APP_ID` / `WECHAT_APP_SECRET` / `WECHAT_PAY_ACCOUNTS_FILE` / `WX_MERCHANT_API_V3_KEY` / `WECHAT_API_V3_KEY` | 默认关闭；后端基于官方 `wechatpay-java` `0.2.17` 支持 `DIRECT`（直连普通商户）与 `PARTNER`（普通服务商）模式，启用时通过 `/run/secrets:ro` 只读挂载商户证书与账号配置 |
 | `WECHAT_SHIPPING_UPLOAD_ENABLED` | 微信支付发货信息录入同步开关（默认 `false`） |
-| `WECHAT_SUBSCRIBE_NOTIFY_ENABLED` / `WECHAT_TPL_*` | 微信订阅消息开关（默认 `false`）；注意当前真实 HTTP 发送尚未接入，开启后仍返回 `DEFERRED_GATEWAY_UNIMPLEMENTED`（见 §5） |
+| `WECHAT_SUBSCRIBE_NOTIFY_ENABLED` / `WECHAT_TPL_*` | 微信订阅消息网关开关（默认 `false`）；已接入 `ConfigurableWechatSubscriptionNotifier` 真实微信 `cgi-bin/stable_token` 与 `cgi-bin/message/subscribe/send` HTTP 投递（未配置真实 AppID/模板 ID 时按受控降级处理，非生产环境可开启 `WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED=true` 走模拟器） |
 | `LOGISTICS_TRACKING_*` / `WAYBILL_*` | 仅支持通用 `HTTP_JSON` 网关或默认 `NONE`（未配置网关时 fail-closed 返回 `503`） |
 
 > **PC 商城与微信资金关键边界**：
-> 1. 当前**未实现 PC 端微信 Native 扫码支付或 H5 支付**，PC 商城仅支持在获批范围下浏览/议价/下单与对公转账（若开启）或引导至微信小程序完成微信支付；
+> 1. PC 商城已支持**微信 Native 扫码支付**（通过 `POST /api/wechat/native-prepay` 生成扫码二维码，并结合订单读取与低频主动查单同步到账状态；H5 支付暂未实现），同时保留对公银行转账（自营订单开启时）与微信小程序支付；
 > 2. 当前**未实现微信平台收付通、自动分账或自动提现**；普通商户号不得未经法务/合规审批默认代收所有第三方商家货款（详见 [微信接入与资金边界](../微信接入与资金边界.md)）。
 
 ---
@@ -185,11 +185,11 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
    - `market-app/src/main/resources/application.yml` 当前 `management.endpoints.web.exposure.include` 仅暴露 `health`，缺少 Prometheus 指标端点；
    - `.github/workflows/security-gate.yml` 中 Trivy 漏洞/IaC 扫描附带 `--exit-code 0`，发现 `CRITICAL`/`HIGH` 问题时仅出表而不阻断合并。
 
-### 5.2 P1 / P2 已知能力边界（非本轮 P0，后续演进与审批约束）
+### 5.2 P1 / P2 已知能力边界（后续演进与审批约束）
 
-- **账号与身份**：无短信验证码登录，无自助忘记/重置密码；PC 端扫码与小程序 `wx_*` 账号尚未绑定互通；
-- **支付、证书与对账**：PC 端无微信 Native 扫码付或 H5 支付；微信平台证书依赖静态 PEM 配置，无 `/v3/certificates` 自动轮换；对账无 `tradebill` / `fundflowbill` 自动拉取；无收付通/自动分账；
-- **微信订阅消息与手机授权**：`ConfigurableWechatSubscriptionNotifier` 在生产开关开启时返回 `DEFERRED_GATEWAY_UNIMPLEMENTED`（仅模拟器/诊断日志可用），小程序尚未接入 `wx.requestSubscribeMessage` 与 `wx.getPhoneNumber`；
+- **账号与身份**：已实现登录态自助修改密码（`POST /api/auth/change-password`）、管理员审计重置密码（`POST /api/auth/admin/reset-password`）及小程序 `wx_*` 账号与 PC 账密跨端绑定（`POST /api/auth/bind-credentials`）；尚无短信验证码登录与短信自助找回密码；
+- **支付、证书与对账**：PC 端已支持微信 Native 扫码付（暂无 H5 支付）；财务对账已支持平台级跨商家汇总对账（`merchantId: ""`）与单商家对账，仍无 `tradebill` / `fundflowbill` 自动拉取；微信平台证书依赖静态 PEM 配置，无 `/v3/certificates` 自动轮换；无收付通/自动分账；
+- **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；小程序 `wx.getPhoneNumber` 尚未接入；
 - **物流与面单**：仅提供通用 `HTTP_JSON` 协议适配器（无顺丰/中通/菜鸟/快递100 等主流快递公司原生适配器）；
 - **单机内存状态与多实例拓扑**：`LruRateLimiter` 与 `WechatShippingAdapter` `access_token` 缓存均为单机 JVM 内存（无 Redis/Tair）；`@EnableScheduling` 共用单线程池；当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待多机改造及外部共享缓存落地后再行对齐。
 

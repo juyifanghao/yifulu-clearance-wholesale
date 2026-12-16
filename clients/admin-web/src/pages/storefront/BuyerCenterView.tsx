@@ -358,6 +358,13 @@ export function BuyerCenterView({
     readyForCurrentUser,
   ]);
 
+  const handleSecurityCompleted = useCallback(() => {
+    onDataChanged?.();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("yifulu-buyer-identity-updated"));
+    }
+  }, [onDataChanged]);
+
   return (
     <div className={`${SF_CONTAINER} space-y-4 pt-3 pb-10`}>
       <div
@@ -584,7 +591,7 @@ export function BuyerCenterView({
       <BuyerSecurityModal
         open={securityModalOpen}
         onClose={() => setSecurityModalOpen(false)}
-        onCompleted={onDataChanged}
+        onCompleted={handleSecurityCompleted}
         onNotify={onNotify}
       />
     </div>

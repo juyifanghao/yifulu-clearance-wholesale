@@ -209,6 +209,8 @@ public class WechatPaymentCases {
             require(paymentOrder.isWechat(), PaymentErrorCode.NOT_WECHAT_PAYMENT);
             require(port.configured(paymentOrder.merchantId(), paymentOrder.payeeRef()),
                     PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+            require(!port.payeeSuspended(paymentOrder.merchantId(), paymentOrder.payeeRef()),
+                    PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
             require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentOrder.isPending(),
                     TradeErrorCode.ORDER_NOT_PAYABLE);
             require(runtime.now().isBefore(order.expiresAt())
@@ -283,6 +285,9 @@ public class WechatPaymentCases {
     }
     public PaymentOrder query(Actor requestingActor, String id) {
         PaymentOrder paymentOrder = authorized(requestingActor, id);
+        if (!paymentOrder.isPending()) {
+            return paymentOrder;
+        }
         String channelOutNo = channelOutNo(paymentOrder.id());
         WechatPayPort.PaymentFact fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo);
         return applyPayment(fact);

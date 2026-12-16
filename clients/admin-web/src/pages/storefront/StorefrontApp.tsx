@@ -108,12 +108,16 @@ export function StorefrontApp({
   );
   const pendingBuyerRouteAuthRef = useRef(false);
   const checkoutStateRef = useRef<StorefrontCheckoutState | null>(null);
+  const onUserChangeRef = useRef(onUserChange);
   const effectiveSessionChecking = Boolean(
     sessionChecking || (!user && localSessionChecking),
   );
   useEffect(() => {
     checkoutStateRef.current = checkoutState;
   }, [checkoutState]);
+  useEffect(() => {
+    onUserChangeRef.current = onUserChange;
+  }, [onUserChange]);
 
   const requireLogin = useCallback(
     (
@@ -272,6 +276,42 @@ export function StorefrontApp({
       window.removeEventListener(SESSION_CLEARED_EVENT, onSessionCleared);
     };
   }, [resetBuyerData, resetSessionUiState]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const onBuyerIdentityUpdated = () => {
+      const refreshEpoch = getSessionEpoch();
+      const expectedUserId = activeUserIdRef.current;
+      void storefrontApi
+        .me()
+        .then((freshUser) => {
+          if (
+            cancelled ||
+            getSessionEpoch() !== refreshEpoch ||
+            !activeUserIdRef.current
+          ) {
+            return;
+          }
+          if (expectedUserId && freshUser.id !== expectedUserId) {
+            return;
+          }
+          activeUserIdRef.current = freshUser.id;
+          onUserChangeRef.current(freshUser);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener(
+      "yifulu-buyer-identity-updated",
+      onBuyerIdentityUpdated,
+    );
+    return () => {
+      cancelled = true;
+      window.removeEventListener(
+        "yifulu-buyer-identity-updated",
+        onBuyerIdentityUpdated,
+      );
+    };
+  }, []);
 
   useEffect(() => {
     if (!suppressMountResetRef.current) return;

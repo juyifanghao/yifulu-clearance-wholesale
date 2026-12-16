@@ -20,8 +20,7 @@ const { addDetailListingToCart } = require("../../utils/cartBadge");
 const { buildProductSharePayload } = require("../../utils/shareCard");
 const { summarizeTaxPolicy } = require("../../utils/invoice");
 const {
-  requestSubscribeForKeys,
-  loadSubscribeHealth,
+  requestSubscribeFromTap,
   prefetchSubscribeHealth,
 } = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
@@ -79,12 +78,14 @@ Page({
     authState: "",
   },
   onLoad(o) {
+    prefetchSubscribeHealth(this, api);
     this.setData({
       id: (o && o.id) || "",
       cartCount: ui.getCartBadgeCount(),
     });
   },
   onShow() {
+    prefetchSubscribeHealth(this, api);
     this.setData({ cartCount: ui.getCartBadgeCount() });
     if (this.data.id) this.load(this.data.id);
   },
@@ -432,16 +433,18 @@ Page({
     }
     if (
       !this.ensureActionReady({
+        blockBusy: true,
         requireSubmittable: true,
         fallbackError: "请确认采购数量",
       })
     ) {
       return Promise.resolve();
     }
+    const subscribePromise = requestSubscribeFromTap(this, api, [
+      "QUOTATION_ISSUED",
+    ]);
     return this.runAvailabilityGuarded(async () => {
-      const health =
-        this._subscribeHealth || (await loadSubscribeHealth(this, api));
-      await requestSubscribeForKeys(health, ["QUOTATION_ISSUED"]);
+      await subscribePromise;
       await api.command("quotation.request", {
         lotId: this.data.id,
         quantity: Number(this.data.qty),

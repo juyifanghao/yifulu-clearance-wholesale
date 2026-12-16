@@ -16,10 +16,21 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsoleThemeProvider } from "../src/components/theme/ConsoleThemeProvider";
 import { resolveAccessContext } from "../src/domain/accessControl";
+import { resolveDashboardOrderVisualProduct } from "../src/domain/merchantStockAlert";
+import { resolveWorkspaceIdentity } from "../src/app/AppWorkspaceHelpers";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
 import { SettingsPage } from "../src/pages/management/SettingsPage";
 import { buildOrderThumbProduct } from "../src/pages/management/orders/ordersPageModel";
 import { AccountInfoPanel } from "../src/pages/management/settings/AccountInfoPanel";
+import { filterFinanceViews } from "../src/pages/finance/financePageModel";
+import { ReconciliationSection } from "../src/pages/finance/ReconciliationSection";
+import { ReconcileStatementModal } from "../src/pages/finance/reconciliation/ReconcileStatementModal";
+import {
+  buildPrefillReconcileRows,
+  validateReconcileSubmission,
+} from "../src/pages/finance/reconciliation/reconcileStatementModel";
+import { quoteVisualProduct } from "../src/pages/merchant/inquiries/inquiryHelpers";
+import { orderVisualProduct } from "../src/pages/merchant/shipping/shippingHelpers";
 import { buildPreviewProduct } from "../src/pages/products/editor/productEditorModel";
 import { AfterSalesOpenModal } from "../src/pages/storefront/AfterSalesOpenModal";
 import {
@@ -33,7 +44,14 @@ import type { BuyerOrder } from "../src/pages/storefront/storefrontTypes";
 import { api } from "../src/services/api";
 import { buyerClient } from "../src/services/buyerClient";
 import { httpClient } from "../src/services/httpClient";
-import type { LiveUser, Order } from "../src/types";
+import type {
+  LiveUser,
+  Order,
+  PlatformPaymentItem,
+  PlatformReconciliationItem,
+  PlatformRefundItem,
+  Quote,
+} from "../src/types";
 
 const require = createRequire(import.meta.url);
 const adminWebRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -402,7 +420,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
     });
   });
 
-  it("removes hardcoded m-001 fallback across all 8 cleaned merchant source files", () => {
+  it("removes hardcoded m-001 fallback across all 12 cleaned merchant source files", () => {
     const cleanedFiles = [
       "src/app/MerchantWorkspaceContent.tsx",
       "src/pages/merchant/OffersPage.tsx",
@@ -412,6 +430,10 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
       "src/pages/merchant/MerchantAfterSalesPage.tsx",
       "src/pages/management/orders/ordersPageModel.ts",
       "src/pages/products/editor/productEditorModel.ts",
+      "src/app/AppWorkspaceHelpers.ts",
+      "src/domain/merchantStockAlert.ts",
+      "src/pages/merchant/inquiries/inquiryHelpers.ts",
+      "src/pages/merchant/shipping/shippingHelpers.ts",
     ];
     for (const rel of cleanedFiles) {
       const text = fs.readFileSync(path.join(adminWebRoot, rel), "utf8");
@@ -443,6 +465,180 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
       getCachedOrderMediaUrl: () => undefined,
     });
     expect(thumbProduct.merchantId).toBe("");
+
+    expect(
+      resolveWorkspaceIdentity({
+        isPlatform: false,
+        liveUser: null,
+        currentMerchant: undefined,
+        shopInfo: null,
+      }).merchantId,
+    ).toBe("");
+    expect(resolveDashboardOrderVisualProduct(thumbOrder, []).merchantId).toBe(
+      "",
+    );
+    expect(orderVisualProduct(thumbOrder, []).merchantId).toBe("");
+    const sampleQuote: Quote = {
+      id: "q_no_mer",
+      lotId: "lot_1",
+      buyer: "买家A",
+      product: "办公椅",
+      quantity: 10,
+      target: 500,
+      status: "待回复",
+      expiresAt: "2026-12-20T00:00:00Z",
+    };
+    expect(quoteVisualProduct(sampleQuote, []).merchantId).toBe("");
+  });
+
+  it("supports platform-level reconciliation (merchantId: '') display, search, cross-merchant prefill, and submission", async () => {
+    const platformRecon: PlatformReconciliationItem = {
+      id: "recon_platform_001",
+      version: 1,
+      ownerId: "u_admin_1",
+      merchantId: "",
+      createdAt: "2026-12-16T02:00:00Z",
+      sourceReference: "WX-PLATFORM-20261216",
+      mismatches: [],
+      comparedRows: 2,
+      comparedPayments: 2,
+      comparedRefunds: 0,
+    };
+    const merchantNames = new Map([["m_a", "宏达仓"], ["m_b", "源头厂"]]);
+
+    const filtered = filterFinanceViews({
+      payments: [],
+      refunds: [],
+      reconciliations: [platformRecon],
+      invoices: [],
+      wechatShippings: [],
+      paymentById: new Map(),
+      merchantNames,
+      query: "平台级汇总",
+      channelFilter: "全部渠道",
+    });
+    expect(filtered.visibleReconciliations).toHaveLength(1);
+
+    renderWithQuery(
+      <ReconciliationSection
+        reconciliations={[platformRecon]}
+        merchantNames={merchantNames}
+        canReconcile
+      />,
+    );
+    expect(screen.getByText("平台级汇总（跨商家）")).toBeTruthy();
+    expect(screen.queryByText("未知商家")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看明细" }));
+    expect(await screen.findByText(/渠道对账核对报告/)).toBeTruthy();
+    expect(
+      screen.getAllByText(/平台级汇总（跨商家）/).length,
+    ).toBeGreaterThanOrEqual(2);
+
+    const payments: PlatformPaymentItem[] = [
+      {
+        id: "pay_a",
+        version: 1,
+        ownerId: "u1",
+        merchantId: "m_a",
+        orderId: "ord_a",
+        channel: "WECHAT",
+        payeeRef: "wx_a",
+        amountCents: 12000,
+        state: "SUCCEEDED",
+        providerTradeNo: "TX_A_001",
+        paidAt: "2026-12-16T01:00:00Z",
+        refundedCents: 0,
+      },
+      {
+        id: "pay_b",
+        version: 1,
+        ownerId: "u2",
+        merchantId: "m_b",
+        orderId: "ord_b",
+        channel: "WECHAT",
+        payeeRef: "wx_b",
+        amountCents: 25000,
+        state: "SUCCEEDED",
+        providerTradeNo: "TX_B_002",
+        paidAt: "2026-12-16T01:30:00Z",
+        refundedCents: 0,
+      },
+    ];
+    const refunds: PlatformRefundItem[] = [];
+
+    const prefillResult = buildPrefillReconcileRows(
+      {
+        merchantId: "",
+        sourceRef: "WX-ALL-20261216",
+        channel: "",
+        payeeRef: "",
+        periodStart: "",
+        periodEnd: "",
+      },
+      payments,
+      refunds,
+    );
+    expect(prefillResult.kind).toBe("ok");
+    if (prefillResult.kind === "ok") {
+      expect(prefillResult.rows.map((r) => r.providerTradeNo)).toEqual([
+        "TX_A_001",
+        "TX_B_002",
+      ]);
+      const validated = validateReconcileSubmission(
+        {
+          merchantId: "",
+          sourceRef: "WX-ALL-20261216",
+          channel: "",
+          payeeRef: "",
+          periodStart: "",
+          periodEnd: "",
+        },
+        prefillResult.rows,
+      );
+      expect(validated.ok).toBe(true);
+      if (validated.ok) {
+        expect(validated.payload.merchantId).toBe("");
+        expect(validated.payload.rows).toHaveLength(2);
+      }
+    }
+
+    const commandSpy = vi
+      .spyOn(httpClient, "command")
+      .mockResolvedValue(platformRecon);
+    const onCompleted = vi.fn();
+    renderWithQuery(
+      <ReconcileStatementModal
+        userId="u_admin_1"
+        knownMerchantIds={[]}
+        merchantNames={merchantNames}
+        payments={payments}
+        refunds={refunds}
+        onClose={vi.fn()}
+        onCompleted={onCompleted}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    expect(
+      (await screen.findAllByText("平台级汇总（跨商家）")).length,
+    ).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole("button", { name: "一键导入已入账流水" }));
+    fireEvent.click(screen.getByRole("button", { name: "提交对账核对" }));
+
+    await waitFor(() => {
+      expect(commandSpy).toHaveBeenCalledWith(
+        "finance.reconcile",
+        expect.objectContaining({
+          merchantId: "",
+          rows: expect.arrayContaining([
+            expect.objectContaining({ providerTradeNo: "TX_A_001" }),
+            expect.objectContaining({ providerTradeNo: "TX_B_002" }),
+          ]),
+        }),
+        expect.anything(),
+      );
+    });
   });
 
   it("validates and builds exact PC PARTIAL_ASSET_RETURN payload matching DamagedAssetClaimDTO", () => {

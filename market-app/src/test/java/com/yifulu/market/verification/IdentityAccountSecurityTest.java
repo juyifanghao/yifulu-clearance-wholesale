@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
@@ -13,12 +15,17 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.infrastructure.security.SecurityAdapter;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -365,6 +372,123 @@ class IdentityAccountSecurityTest {
                     && a.requestKey().contains(resetReason)));
             assertNoPlaintextSecretInAuditsAndReceipts(
                     db, adminPass, secondAdminPass, supportPass, targetOldPass, targetResetPass);
+        }
+    }
+
+    @Test
+    void adminResetPasswordRejectsDisabledAccountWith403AndSkipsPbkdf2ForInvalidPasswords() {
+        try (var world = createWorldWithMockWechat()) {
+            var db = (MemoryUnitOfWork) world.db;
+            var api = buildDriverWithMockWechat(world, Map.of());
+            var codec = api.codec();
+
+            String adminPass = "DisabledTestAdmin#2026";
+            String userOldPass = "DisabledUserOld#2026";
+            String userNewPass = "DisabledUserNew#2026";
+
+            UserAccount adminAcc = world.identity.bootstrap("sec_disabled_admin", adminPass);
+            var adminLogin = api.post("/api/auth/login",
+                    codec.encode(Map.of("login", adminAcc.login(), "password", adminPass)));
+            assertEquals(200, adminLogin.status());
+            String adminToken = String.valueOf(adminLogin.dataMap(codec).get("token"));
+
+            var userReg = api.post("/api/auth/register",
+                    codec.encode(Map.of("login", "sec_disabled_target", "password", userOldPass)));
+            assertEquals(200, userReg.status());
+            String disabledUserId = String.valueOf(userReg.dataMap(codec).get("userId"));
+
+            world.identity.changeStatus(new Actor(adminAcc.id()), world.key(),
+                    new UserStatusChangeRequestDTO(disabledUserId, false, "账号违规停用"));
+            UserAccount disabledBefore = db.readOnly(tx -> tx.get(UserAccount.class, disabledUserId));
+            assertFalse(disabledBefore.enabled());
+
+            var disabledReset = api.post("/api/auth/admin/reset-password", adminToken,
+                    codec.encode(Map.of(
+                            "userId", disabledUserId,
+                            "newPassword", userNewPass,
+                            "reason", "尝试重置已停用账号")));
+            assertEquals(403, disabledReset.status());
+            assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabledReset.code(codec));
+
+            UserAccount disabledAfter = db.readOnly(tx -> tx.get(UserAccount.class, disabledUserId));
+            assertEquals(disabledBefore.version(), disabledAfter.version());
+            assertEquals(disabledBefore.passwordHash(), disabledAfter.passwordHash());
+
+            // 校验 legacy user.platformRoles() 含 ROLE_ADMIN 但无 RoleBinding 时亦受 ADMIN_CANNOT_BE_CHANGED_HERE 保护
+            db.transact(tx -> {
+                var legacyAdmin = new UserAccount(
+                        "usr_legacy_admin_1", 0, "legacy_admin_1",
+                        world.s.security.hashPassword("LegacyAdminPass#2026"),
+                        "", Set.of(PermissionCatalog.ROLE_ADMIN), true);
+                tx.save(legacyAdmin, -1);
+                return null;
+            });
+            var legacyAdminReset = api.post("/api/auth/admin/reset-password", adminToken,
+                    codec.encode(Map.of(
+                            "userId", "usr_legacy_admin_1",
+                            "newPassword", userNewPass,
+                            "reason", "越权重置旧快照管理员")));
+            assertEquals(422, legacyAdminReset.status());
+            assertEquals(IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE.code(), legacyAdminReset.code(codec));
+
+            // 验证 invalid / single-class / weak 密码在调用 SecurityPort.hashPassword 之前被拦截，绝不浪费 210k PBKDF2
+            AtomicInteger hashCalls = new AtomicInteger();
+            SecurityPort delegateSecurity = new SecurityAdapter("test-secret-only-not-a-production-credential-123456");
+            SecurityPort countingSecurity = new SecurityPort() {
+                @Override
+                public String token() {
+                    return delegateSecurity.token();
+                }
+
+                @Override
+                public String hash(String text) {
+                    return delegateSecurity.hash(text);
+                }
+
+                @Override
+                public String hashBytes(byte[] bytes) {
+                    return delegateSecurity.hashBytes(bytes);
+                }
+
+                @Override
+                public String hashPassword(String text) {
+                    hashCalls.incrementAndGet();
+                    return delegateSecurity.hashPassword(text);
+                }
+
+                @Override
+                public boolean matches(String text, String hash) {
+                    return delegateSecurity.matches(text, hash);
+                }
+
+                @Override
+                public String generatePickupCode() {
+                    return delegateSecurity.generatePickupCode();
+                }
+            };
+            var countingSupport = new CaseSupport(
+                    db, world.json, countingSecurity, world.clock, world.s.settings());
+            var countingIdentity = new IdentityCases(countingSupport, null, world.authorization);
+            hashCalls.set(0); // exclude dummyPasswordHash initialization
+
+            Actor adminActor = new Actor(adminAcc.id());
+            BusinessException shortEx = org.junit.jupiter.api.Assertions.assertThrows(
+                    BusinessException.class,
+                    () -> countingIdentity.adminResetPassword(adminActor, disabledUserId, "Short1!", "测试"));
+            assertEquals(GatewayErrorCode.PASSWORD_TOO_SHORT.code(), shortEx.code());
+
+            BusinessException singleClassEx = org.junit.jupiter.api.Assertions.assertThrows(
+                    BusinessException.class,
+                    () -> countingIdentity.adminResetPassword(adminActor, disabledUserId, "abababababab", "测试"));
+            assertEquals(GatewayErrorCode.PASSWORD_TOO_WEAK.code(), singleClassEx.code());
+
+            BusinessException asciiSeqEx = org.junit.jupiter.api.Assertions.assertThrows(
+                    BusinessException.class,
+                    () -> countingIdentity.adminResetPassword(adminActor, disabledUserId, "0123456789:;", "测试"));
+            assertEquals(GatewayErrorCode.PASSWORD_TOO_WEAK.code(), asciiSeqEx.code());
+
+            assertEquals(0, hashCalls.get(),
+                    "Invalid/weak passwords must never trigger PBKDF2 hashPassword()");
         }
     }
 }

@@ -1,5 +1,9 @@
 const ui = require("../../utils/ui");
 const afterSalesView = require("../../utils/afterSalesView");
+const {
+  requestSubscribeFromTap,
+  prefetchSubscribeHealth,
+} = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
 
 /** @param {any} item */
@@ -71,6 +75,9 @@ function buildCaseBannerMeta(item) {
 }
 
 Page({
+  /** @type {Record<string, any> | null} */
+  _subscribeHealth: null,
+  _requestingSubscribe: false,
   _evSeq: 0,
   _rowThumbSeq: 0,
   data: {
@@ -114,12 +121,14 @@ Page({
     authState: "",
   },
   onLoad(o) {
+    prefetchSubscribeHealth(this, api);
     this.setData({
       id: (o && o.id) || "",
       orderId: (o && o.orderId) || "",
     });
   },
   onShow() {
+    prefetchSubscribeHealth(this, api);
     if (api.requireLogin()) this.load();
   },
   onPullDownRefresh() {
@@ -582,12 +591,24 @@ Page({
     });
   },
   submit() {
+    if (this.data.busy || this._requestingSubscribe) {
+      return Promise.resolve();
+    }
     const built = afterSalesView.validateAndBuildOpenPayload(this.data);
     if (!built.ok) {
       this.setData({ error: built.error, errorRef: "" });
       return Promise.resolve();
     }
+    this._requestingSubscribe = true;
+    const subscribePromise = requestSubscribeFromTap(this, api, [
+      "AFTERSALES_RESULT",
+    ]);
     return this.runAndReload(async () => {
+      try {
+        await subscribePromise;
+      } finally {
+        this._requestingSubscribe = false;
+      }
       const result = await api.command("aftersales.open", built.payload);
       this.setData({
         id: result.id,

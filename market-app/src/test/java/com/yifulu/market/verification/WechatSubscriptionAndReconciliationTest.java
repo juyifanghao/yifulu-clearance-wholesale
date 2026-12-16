@@ -268,6 +268,60 @@ class WechatSubscriptionAndReconciliationTest {
     }
 
     @Test
+    void aftersalesResultNotificationPrioritizesAftersalesTargetIdOverOrderIdInTargetPage() {
+        var clock = new MarketTestWorld.Time(Instant.parse("2026-12-16T03:30:00Z"));
+        var codec = new StrictJacksonJsonCodec();
+        var wireCalls = new ArrayList<WireCall>();
+
+        ConfigurableWechatSubscriptionNotifier.Wire wire = (url, body) -> {
+            wireCalls.add(new WireCall(url, body));
+            if (url.startsWith("https://api.weixin.qq.com/cgi-bin/stable_token")) {
+                return "{\"access_token\":\"tok_aftersales_page\",\"expires_in\":7200}";
+            }
+            return "{\"errcode\":0,\"errmsg\":\"ok\"}";
+        };
+
+        var notifier = ConfigurableWechatSubscriptionNotifier.fromEnvironment(
+                Map.of(
+                        "WECHAT_SUBSCRIBE_NOTIFY_ENABLED", "true",
+                        "WECHAT_APP_ID", REAL_APP_ID,
+                        "WECHAT_APP_SECRET", REAL_APP_SECRET,
+                        "WECHAT_TPL_AFTERSALES_RESULT", "tmpl_real_after_04"),
+                true,
+                codec,
+                clock,
+                DiagnosticLogPort.NOOP,
+                wire);
+
+        var withBothIds = notifier.notifyEvent(
+                "usr_buyer_1",
+                "openid_buyer_001",
+                "AFTERSALES_RESULT",
+                "AfterSalesCase",
+                "as_1",
+                Map.of("orderId", "ord_1", "outcome", "APPROVED", "note", "同意退款"));
+        assertTrue(withBothIds.dispatched());
+
+        var withOrderIdOnly = notifier.notifyEvent(
+                "usr_buyer_1",
+                "openid_buyer_001",
+                "AFTERSALES_RESULT",
+                "AfterSalesCase",
+                "",
+                Map.of("orderId", "ord_1", "outcome", "APPROVED", "note", "同意退款"));
+        assertTrue(withOrderIdOnly.dispatched());
+
+        assertEquals(3, wireCalls.size());
+        @SuppressWarnings("unchecked")
+        var primaryPayload = (Map<String, Object>) codec.parse(wireCalls.get(1).body());
+        assertEquals("pages/aftersales/index?id=as_1", primaryPayload.get("page"));
+
+        @SuppressWarnings("unchecked")
+        var fallbackPayload = (Map<String, Object>) codec.parse(wireCalls.get(2).body());
+        assertEquals("pages/aftersales/index?orderId=ord_1", fallbackPayload.get("page"));
+    }
+
+    @Test
     void liveGatewayHandles43101DeclineMissingCredentialsPlaceholderTemplatesExceptionsAndSimulatorIntact() {
         var clock = new MarketTestWorld.Time(Instant.parse("2026-12-16T04:00:00Z"));
         var codec = new StrictJacksonJsonCodec();

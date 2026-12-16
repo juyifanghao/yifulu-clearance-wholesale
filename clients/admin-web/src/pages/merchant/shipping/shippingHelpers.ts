@@ -164,7 +164,7 @@ export const orderVisualProduct = (order: Order, products: Product[]): Product =
     title: firstLine?.title ?? order.item,
     mode: order.mode,
     status: "PUBLISHED",
-    merchantId: order.merchantId ?? "m-001",
+    merchantId: order.merchantId ?? "",
     merchantName: order.merchant,
     category: order.mode === "wholesale" ? "工程材料" : "清仓商品",
     price: order.amount,

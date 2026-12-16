@@ -11,6 +11,8 @@ const {
   normalizePickupPoints,
   readContactDraft,
   persistContactDraft,
+  isValidContactPhone,
+  isPickupSelectionBlocked,
   buildQuoteInvalidationPatch,
   buildUnavailableStatePatch,
   canAutoPreviewCheckout,
@@ -31,8 +33,7 @@ const {
   reconcilePendingOrderPlace,
 } = require("../../utils/txRecovery");
 const {
-  requestSubscribeForKeys,
-  loadSubscribeHealth,
+  requestSubscribeFromTap,
   prefetchSubscribeHealth,
 } = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
@@ -90,6 +91,7 @@ Page({
   onLoad() {
     this._unloaded = false;
     this._reconcilePromise = null;
+    prefetchSubscribeHealth(this, api);
     const selections = wx.getStorageSync(CHECKOUT_SELECTIONS_KEY) || [];
     const fromCart = Boolean(wx.getStorageSync(CHECKOUT_FROM_CART_KEY));
     const userId = resolveSessionUserId(api);
@@ -126,6 +128,7 @@ Page({
     if (api && typeof api.requireLogin === "function") {
       if (!api.requireLogin()) return;
     }
+    prefetchSubscribeHealth(this, api);
     const userId = resolveSessionUserId(api);
     if (userId && readOrderPlaceHandle(userId)) {
       this.reconcilePendingOrder().then((recon) => {
@@ -514,29 +517,45 @@ Page({
     if (this._requestingSubscribe) {
       return;
     }
-    if (
+    const quote = this.data.quote;
+    const quoteDelivery =
+      quote && quote.delivery && typeof quote.delivery === "object"
+        ? quote.delivery
+        : null;
+    const effectiveMethod =
+      (quoteDelivery && quoteDelivery.method) || this.data.method || "SHIP";
+    const effectivePhone = String(this.data.phone || "").trim()
+      ? this.data.phone
+      : quoteDelivery && quoteDelivery.phone;
+    const canPromptSubscribe =
       !this._unloaded &&
       !this._submitting &&
       !this.data.busy &&
       !this.data.listingUnavailable &&
+      !(this.data.deliveryConflict && !this.data.pickupBlocked) &&
       !this.data.contextLoading &&
       !this.data.contextLoadFailed &&
       !this.data.detailLoadError &&
       !this.data.pickupBlocked &&
-      this.data.quote &&
-      (!this.data.quote.requiresDisclosureAck ||
-        this.data.disclosureAcknowledged)
-    ) {
-      this._requestingSubscribe = true;
-      try {
-        const health =
-          this._subscribeHealth || (await loadSubscribeHealth(this, api));
-        await requestSubscribeForKeys(health, [
-          "SHIPMENT_CREATED",
-          "PICKUP_PREPARED",
-        ]);
-      } finally {
-        this._requestingSubscribe = false;
+      !isPickupSelectionBlocked(this.data) &&
+      Boolean(quote) &&
+      !this.data.quoteDirty &&
+      (!quote.requiresDisclosureAck || this.data.disclosureAcknowledged) &&
+      (effectiveMethod !== "SHIP" || isValidContactPhone(effectivePhone));
+    if (canPromptSubscribe) {
+      const wxRuntime = /** @type {any} */ (
+        typeof wx !== "undefined" ? wx : null
+      );
+      if (wxRuntime && typeof wxRuntime.requestSubscribeMessage === "function") {
+        this._requestingSubscribe = true;
+        try {
+          await requestSubscribeFromTap(this, api, [
+            "SHIPMENT_CREATED",
+            "PICKUP_PREPARED",
+          ]);
+        } finally {
+          this._requestingSubscribe = false;
+        }
       }
     }
     return runCheckoutSubmit(this, { api, ui, run });
