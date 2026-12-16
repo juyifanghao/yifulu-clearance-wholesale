@@ -52,6 +52,14 @@ public interface WechatSubscriptionNotifyPort {
         return notifyEvent(recipientUserId, eventCode, targetType, targetId, summaryFields);
     }
 
+    /**
+     * 返回当前已启用且实际可投递的微信订阅消息模板 ID 映射（{@code templateKey -> templateId}）。
+     * 仅暴露公开模板 ID（真实网关模式仅含非占位符模板 ID，沙箱模拟模式含模拟模板 ID，未启用时为空映射），绝不包含任何密钥。
+     */
+    default Map<String, String> activeTemplateIds() {
+        return Map.of();
+    }
+
     WechatSubscriptionNotifyPort NOOP = (recipientUserId, eventCode, targetType, targetId,
             summaryFields) -> new DeliveryResult(false, "NOOP", "", "");
 }

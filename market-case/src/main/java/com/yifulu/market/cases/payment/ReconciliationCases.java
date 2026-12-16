@@ -85,6 +85,7 @@ public class ReconciliationCases {
     public Reconciliation reconcile(Actor actor, String idempotencyKey, ReconcileRequestDTO command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
         require(command != null, OperationsErrorCode.INVALID_RECONCILE_REQUEST);
+        String merchantId = normalizeMerchantScope(command.merchantId());
         String receiptId = runtime.security()
                 .hash(actor.userId() + "\n" + CommandId.FINANCE_RECONCILE.receiptAction() + "\n" + idempotencyKey);
         ReconSnapshot readSnapshot = runtime.uow().readOnly(tx -> {
@@ -92,17 +93,19 @@ public class ReconciliationCases {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
             if (tx.find(CommandReceipt.class, receiptId).isPresent())
                 return null;
-            return computeReconciliation(tx, command);
+            return computeReconciliation(tx, command, merchantId);
         });
         return commandKernel.write(actor, CommandId.FINANCE_RECONCILE, idempotencyKey, command, Reconciliation.class,
                 tx -> authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ), tx -> {
-                    ReconSnapshot snapshot = readSnapshot != null ? readSnapshot : computeReconciliation(tx, command);
+                    ReconSnapshot snapshot = readSnapshot != null
+                            ? readSnapshot
+                            : computeReconciliation(tx, command, merchantId);
                     String status = ReconciliationStatus.fromMismatches(snapshot.problems()).name();
                     var result = new Reconciliation(
                             runtime.id("recon"),
                             0,
                             actor.userId(),
-                            command.merchantId(),
+                            merchantId,
                             runtime.now(),
                             snapshot.sourceReference(),
                             snapshot.problems(),
@@ -124,8 +127,11 @@ public class ReconciliationCases {
                 });
     }
 
-    private ReconSnapshot computeReconciliation(ReadRepository tx, ReconcileRequestDTO command) {
-        tx.get(Merchant.class, command.merchantId());
+    private ReconSnapshot computeReconciliation(
+            ReadRepository tx, ReconcileRequestDTO command, String merchantId) {
+        if (!merchantId.isEmpty()) {
+            tx.get(Merchant.class, merchantId);
+        }
         String sourceRef = Checks.text(command.sourceReference(), "STATEMENT_SOURCE", 300);
         require(command.rows() != null && command.rows().size() <= STATEMENT_ROW_LIMIT,
                 OperationsErrorCode.STATEMENT_ROW_LIMIT);
@@ -162,15 +168,17 @@ public class ReconciliationCases {
         }
         boolean ledgerMode = windowed || hasExplicitLedgerEntry;
         if (!ledgerMode) {
-            return computeLegacySummaryReconciliation(tx, command, sourceRef, filterChannel, filterPayee);
+            return computeLegacySummaryReconciliation(
+                    tx, command, merchantId, sourceRef, filterChannel, filterPayee);
         }
-        return computeLedgerReconciliation(tx, command, sourceRef, periodStart, periodEnd, windowed, filterChannel,
-                filterPayee);
+        return computeLedgerReconciliation(
+                tx, command, merchantId, sourceRef, periodStart, periodEnd, windowed, filterChannel, filterPayee);
     }
 
     private ReconSnapshot computeLegacySummaryReconciliation(
             ReadRepository tx,
             ReconcileRequestDTO command,
+            String merchantId,
             String sourceRef,
             String filterChannel,
             String filterPayee) {
@@ -183,12 +191,13 @@ public class ReconciliationCases {
             externalRows.addSummary(effectiveChannel, effectivePayee, tradeNo, row.paidCents(), row.refundedCents());
         }
 
+        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
         var inScopePayments = new ArrayList<PaymentOrder>();
         var orderIds = new ArrayList<String>();
         String cursor = null;
         do {
             var page = tx.query(PaymentOrder.class,
-                    new Repository.Query(null, command.merchantId(), PaymentOrderState.SUCCEEDED.name(), cursor, 100));
+                    new Repository.Query(null, queryMerchantId, PaymentOrderState.SUCCEEDED.name(), cursor, 100));
             for (var payment : page) {
                 if (matchesScope(payment.channel(), payment.payeeRef(), filterChannel, filterPayee)) {
                     inScopePayments.add(payment);
@@ -206,6 +215,7 @@ public class ReconciliationCases {
     private ReconSnapshot computeLedgerReconciliation(
             ReadRepository tx,
             ReconcileRequestDTO command,
+            String merchantId,
             String sourceRef,
             Instant periodStart,
             Instant periodEnd,
@@ -214,9 +224,9 @@ public class ReconciliationCases {
             String filterPayee) {
         ExternalLedger external = parseExternalLedger(command, filterChannel, filterPayee);
         PeriodPayments payments = loadPeriodPayments(
-                tx, command.merchantId(), periodStart, periodEnd, windowed, filterChannel, filterPayee);
+                tx, merchantId, periodStart, periodEnd, windowed, filterChannel, filterPayee);
         RefundReconciliationContext refunds = loadPeriodRefundsAndResolveExceptions(
-                tx, command.merchantId(), periodStart, periodEnd, windowed, filterChannel, filterPayee, payments);
+                tx, merchantId, periodStart, periodEnd, windowed, filterChannel, filterPayee, payments);
 
         var problems = new ArrayList<>(
                 external.payments().comparePayments(payments.inPeriod(), refunds.unresolvedExceptions()));
@@ -291,7 +301,7 @@ public class ReconciliationCases {
             boolean windowed,
             String filterChannel,
             String filterPayee) {
-        if (windowed) {
+        if (windowed && !merchantId.isEmpty()) {
             var candidateIds = tx.findSucceededPaymentIdsInWindow(merchantId, periodStart, periodEnd);
             if (candidateIds.isPresent()) {
                 var loadedPayments = candidateIds.get().isEmpty()
@@ -301,7 +311,9 @@ public class ReconciliationCases {
                         loadedPayments, periodStart, periodEnd, true, filterChannel, filterPayee);
             }
         }
-        return scanPeriodPayments(tx, merchantId, periodStart, periodEnd, windowed, filterChannel, filterPayee);
+        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
+        return scanPeriodPayments(
+                tx, queryMerchantId, periodStart, periodEnd, windowed, filterChannel, filterPayee);
     }
 
     private static PeriodPayments collectPeriodPayments(
@@ -375,7 +387,7 @@ public class ReconciliationCases {
         var candidateRefunds = new ArrayList<RefundOrder>();
         var missingPaymentIds = new LinkedHashSet<String>();
         var unresolvedExceptions = exceptionalOrderIds(tx, payments.orderIds(), windowed);
-        if (windowed) {
+        if (windowed && !merchantId.isEmpty()) {
             var refundIds = tx.findSucceededRefundIdsForReconciliation(
                     merchantId, periodStart, periodEnd, unresolvedExceptions);
             if (refundIds.isPresent()) {
@@ -390,8 +402,9 @@ public class ReconciliationCases {
                         missingPaymentIds, unresolvedExceptions);
             }
         }
+        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
         scanRefundCandidates(
-                tx, merchantId, periodStart, periodEnd, windowed, payments, unresolvedExceptions,
+                tx, queryMerchantId, periodStart, periodEnd, windowed, payments, unresolvedExceptions,
                 candidateRefunds, missingPaymentIds);
         return buildRefundContext(
                 tx, filterChannel, filterPayee, payments, candidateRefunds,
@@ -528,6 +541,10 @@ public class ReconciliationCases {
 
     private static String effectiveScope(String rowValue, String cmdValue) {
         return rowValue != null ? rowValue : cmdValue;
+    }
+
+    private static String normalizeMerchantScope(String rawMerchantId) {
+        return rawMerchantId == null ? "" : rawMerchantId.trim();
     }
 
     private static String nonBlank(String raw) {

@@ -233,10 +233,11 @@ class MarketDefaultPortsConfig {
     @Bean
     @ConditionalOnMissingBean(WechatSubscriptionNotifyPort.class)
     WechatSubscriptionNotifyPort defaultWechatSubscriptionNotifyPort(
-            MarketEnvironment marketEnv, Clock clock, ObjectProvider<DiagnosticLogPort> logProvider) {
+            MarketEnvironment marketEnv, Codec codec, Clock clock, ObjectProvider<DiagnosticLogPort> logProvider) {
         return ConfigurableWechatSubscriptionNotifier.fromEnvironment(
                 marketEnv.env(),
                 marketEnv.live(),
+                codec,
                 clock,
                 logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP));
     }

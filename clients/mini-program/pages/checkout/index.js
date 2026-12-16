@@ -30,9 +30,17 @@ const {
   readOrderPlaceHandle,
   reconcilePendingOrderPlace,
 } = require("../../utils/txRecovery");
+const {
+  requestSubscribeForKeys,
+  loadSubscribeHealth,
+  prefetchSubscribeHealth,
+} = require("../../utils/subscribeNotify");
 const { api, run, form } = ui;
 
 Page({
+  /** @type {Record<string, any> | null} */
+  _subscribeHealth: null,
+  _requestingSubscribe: false,
   /** @type {number | null} */
   _previewTimer: null,
   /** @type {Promise<any> | null} */
@@ -200,6 +208,7 @@ Page({
     return Promise.resolve();
   },
   async loadContext(selections) {
+    prefetchSubscribeHealth(this, api);
     const ctxSeq = (this._contextSeq || 0) + 1;
     this._contextSeq = ctxSeq;
     this.setData({
@@ -501,7 +510,35 @@ Page({
       ui,
     });
   },
-  submit() {
+  async submit() {
+    if (this._requestingSubscribe) {
+      return;
+    }
+    if (
+      !this._unloaded &&
+      !this._submitting &&
+      !this.data.busy &&
+      !this.data.listingUnavailable &&
+      !this.data.contextLoading &&
+      !this.data.contextLoadFailed &&
+      !this.data.detailLoadError &&
+      !this.data.pickupBlocked &&
+      this.data.quote &&
+      (!this.data.quote.requiresDisclosureAck ||
+        this.data.disclosureAcknowledged)
+    ) {
+      this._requestingSubscribe = true;
+      try {
+        const health =
+          this._subscribeHealth || (await loadSubscribeHealth(this, api));
+        await requestSubscribeForKeys(health, [
+          "SHIPMENT_CREATED",
+          "PICKUP_PREPARED",
+        ]);
+      } finally {
+        this._requestingSubscribe = false;
+      }
+    }
     return runCheckoutSubmit(this, { api, ui, run });
   },
   fallbackToListingPrice() {
