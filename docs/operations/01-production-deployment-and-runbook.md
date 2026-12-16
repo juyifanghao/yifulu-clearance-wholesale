@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 微信资金红线：[微信接入与资金边界](../微信接入与资金边界.md) · Nginx 模板：[deploy/README.md](../../deploy/README.md)
 >
-> **对齐基线与上线阻断提示**：本文档严格对齐 `main @ 75c3c4c6`（含 `#612`–`#703`、`V1`–`V7` 迁移与第二轮商业化止血 Top1–10）。**第 5 节如实列出当前主干上仍存在的 P0 上线硬阻断与 P1/P2 边界**：P0 项正于并行 PR `fix/p0-launch-blockers` 中修复，**在 `fix/p0-launch-blockers` 合入并验证通过前，严禁直接按当前主干编排模板上线真实生产流量**。
+> **对齐基线与上线阻断提示**：本文档主体对齐 `main @ 75c3c4c6`（含 `#612`–`#703`、`V1`–`V7` 迁移与第二轮商业化止血 Top1–10）；**状态更新**：第 5 节所列 P0 上线硬阻断已随 `#723`（`fix/p0-launch-blockers`）合入 `main`（`c66d1ed0`），上线前仍须完成第 5.3 节外部待验收与真实云端压测演练。
 
 ---
 

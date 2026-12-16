@@ -12,6 +12,8 @@ import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformHealthQuery } from "../../queries/platform/platformDashboardQueries";
 import {
   usePlatformAuditLogsQuery,
+  usePlatformPiiStatusQuery,
+  useReencryptPiiMutation,
   useRunSystemJobsMutation,
 } from "../../queries/platform/platformGovernanceQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
@@ -24,11 +26,15 @@ import type {
 import { classifyQueryError } from "../../utils/queryError";
 import { AccountInfoPanel } from "./settings/AccountInfoPanel";
 import { AuditLogsPanel } from "./settings/AuditLogsPanel";
-import { ScheduledJobsPanel } from "./settings/PlatformOpsPanels";
+import {
+  PiiEncryptionPanel,
+  ScheduledJobsPanel,
+} from "./settings/PlatformOpsPanels";
 import { SystemHealthPanel } from "./settings/SystemHealthPanel";
 import {
   ALL_AUDIT_GROUPS,
   filterAuditLogs,
+  formatPiiReencryptNotice,
   formatSystemJobsNotice,
   resolveAccountSummary,
 } from "./settings/settingsModel";
@@ -36,6 +42,7 @@ import {
 export interface SettingsPageProps {
   isPlatform?: boolean;
   liveUser?: LiveUser | null;
+  liveMode?: boolean;
   merchantId?: string;
   access?: AccessContext;
   merchantName?: string;
@@ -49,6 +56,7 @@ export interface SettingsPageProps {
 export function SettingsPage({
   isPlatform = false,
   liveUser,
+  liveMode,
   merchantId,
   access = ANONYMOUS_ACCESS,
   merchantName,
@@ -72,6 +80,10 @@ export function SettingsPage({
     liveUser?.id,
     isPlatform && canReadAudit,
   );
+  const piiStatusQuery = usePlatformPiiStatusQuery(
+    liveUser?.id,
+    isPlatform && isAdmin,
+  );
 
   const runJobsMutation = useRunSystemJobsMutation(liveUser?.id, {
     onSuccess: (res) => {
@@ -82,6 +94,19 @@ export function SettingsPage({
     onError: (cause) => {
       onNotify?.(
         cause instanceof Error ? cause.message : "执行系统巡检失败",
+        "warning",
+      );
+    },
+  });
+
+  const reencryptPiiMutation = useReencryptPiiMutation(liveUser?.id, {
+    onSuccess: (res) => {
+      const notice = formatPiiReencryptNotice(res);
+      onNotify?.(notice.text, notice.tone);
+    },
+    onError: (cause) => {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "执行敏感数据在线重加密失败",
         "warning",
       );
     },
@@ -125,6 +150,17 @@ export function SettingsPage({
     [auditLogsQuery.error],
   );
 
+  const piiError = useMemo(
+    () =>
+      piiStatusQuery.error
+        ? classifyQueryError(
+            piiStatusQuery.error,
+            "读取敏感数据加密状态失败，请稍后刷新重试",
+          )
+        : null,
+    [piiStatusQuery.error],
+  );
+
   const { displayShopName, activeRoles, activePermissions } = useMemo(
     () =>
       resolveAccountSummary({
@@ -137,9 +173,12 @@ export function SettingsPage({
     [isPlatform, liveUser, merchantId, merchantName, shopInfo],
   );
 
+  const resolvedLiveMode = liveMode ?? healthQuery.data?.liveMode;
+
   const handleRefreshAll = () => {
     void healthQuery.refetch();
     if (canReadAudit) void auditLogsQuery.refetch();
+    if (isAdmin) void piiStatusQuery.refetch();
   };
 
   return (
@@ -155,7 +194,11 @@ export function SettingsPage({
           <Space size={8} wrap>
             <Button
               icon={<ReloadOutlined />}
-              loading={healthQuery.isFetching || auditLogsQuery.isFetching}
+              loading={
+                healthQuery.isFetching ||
+                auditLogsQuery.isFetching ||
+                (isAdmin && piiStatusQuery.isFetching)
+              }
               onClick={handleRefreshAll}
             >
               刷新运行状态
@@ -196,6 +239,17 @@ export function SettingsPage({
         </div>
       )}
 
+      {isPlatform && isAdmin && (
+        <PiiEncryptionPanel
+          piiStatus={piiStatusQuery.data ?? null}
+          piiLoading={piiStatusQuery.isFetching}
+          piiRotating={reencryptPiiMutation.isPending}
+          piiError={piiError}
+          onRetry={() => void piiStatusQuery.refetch()}
+          onReencrypt={() => reencryptPiiMutation.submit(undefined)}
+        />
+      )}
+
       {isPlatform && (
         <AuditLogsPanel
           canReadAudit={canReadAudit}
@@ -218,6 +272,7 @@ export function SettingsPage({
       <AccountInfoPanel
         isPlatform={isPlatform}
         liveUser={liveUser}
+        liveMode={resolvedLiveMode}
         shopInfo={shopInfo}
         displayShopName={displayShopName}
         activeRoles={activeRoles}

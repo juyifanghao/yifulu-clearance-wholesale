@@ -15,13 +15,16 @@ import { AfterSalesPoolsSection } from "./aftersales/AfterSalesPoolsSection";
 import {
   INITIAL_AFTERSALES_DRAFT,
   afterSalesDraftReducer,
+  buildPartialAssetReturnOpenPayload,
   computeCanIncludeFreight,
   computeOrderLineCaps,
   computeSelectableParcels,
+  extractClearanceTakeAllContext,
   lineBudgetRemainingCents,
   lineBudgetRemainingQty,
   validateAfterSalesLines,
   validateCompensationLineAmounts,
+  validatePartialAssetReturnClaims,
 } from "./aftersales/afterSalesOpenModel";
 import { useAfterSalesPools } from "./aftersales/useAfterSalesPools";
 import {
@@ -149,9 +152,18 @@ export function AfterSalesOpenModal({
     );
   }, [order, totalShippedQty]);
 
+  const clearanceTakeAll = useMemo(
+    () => extractClearanceTakeAllContext(order),
+    [order],
+  );
+
+  const isAmountBasedMode =
+    draft.resolutionMode === "NEGOTIATED_COMPENSATION" ||
+    draft.resolutionMode === "PARTIAL_ASSET_RETURN";
+
   const canIncludeFreight = useMemo(
     () =>
-      draft.resolutionMode === "NEGOTIATED_COMPENSATION"
+      isAmountBasedMode
         ? false
         : computeCanIncludeFreight(
             order,
@@ -161,7 +173,7 @@ export function AfterSalesOpenModal({
           ),
     [
       draft.afQtys,
-      draft.resolutionMode,
+      isAmountBasedMode,
       order,
       refundableFreightCents,
       totalShippedQty,
@@ -221,11 +233,14 @@ export function AfterSalesOpenModal({
     event.preventDefault();
     if (submitting) return;
     const isCompensation = draft.resolutionMode === "NEGOTIATED_COMPENSATION";
-    if (!isCompensation && poolsLoading) {
+    const isPartialAssetReturn =
+      draft.resolutionMode === "PARTIAL_ASSET_RETURN";
+    const isAmountBased = isCompensation || isPartialAssetReturn;
+    if (!isAmountBased && poolsLoading) {
       setModalError("正在核对各来源池可退上限，请稍候");
       return;
     }
-    if (!isCompensation && (poolsError || !pools)) {
+    if (!isAmountBased && (poolsError || !pools)) {
       setModalError(poolsError || "尚未获取到最新可退上限，请先重新核对");
       return;
     }
@@ -243,6 +258,14 @@ export function AfterSalesOpenModal({
       return;
     }
 
+    const validatedPartialReturn = isPartialAssetReturn
+      ? validatePartialAssetReturnClaims(order, draft.assetClaims, trimmedReason)
+      : null;
+    if (validatedPartialReturn && !validatedPartialReturn.ok) {
+      setModalError(validatedPartialReturn.error);
+      return;
+    }
+
     const validatedCompensation = isCompensation
       ? validateCompensationLineAmounts(order, draft.afAmountsYuan)
       : null;
@@ -250,7 +273,7 @@ export function AfterSalesOpenModal({
       setModalError(validatedCompensation.error);
       return;
     }
-    const validated = isCompensation
+    const validated = isAmountBased
       ? null
       : validateAfterSalesLines(
           order,
@@ -279,7 +302,19 @@ export function AfterSalesOpenModal({
           return uploaded.id;
         }),
       );
-      if (isCompensation && validatedCompensation?.ok) {
+      if (isPartialAssetReturn) {
+        const built = buildPartialAssetReturnOpenPayload({
+          order,
+          claims: draft.assetClaims,
+          reason: trimmedReason,
+          evidenceIds,
+        });
+        if (!built.ok) {
+          setModalError(built.error);
+          return;
+        }
+        await storefrontApi.openAfterSales(built.payload);
+      } else if (isCompensation && validatedCompensation?.ok) {
         await storefrontApi.openAfterSales({
           orderId: order.id,
           type: "REFUND_ONLY",
@@ -311,7 +346,7 @@ export function AfterSalesOpenModal({
       await onSubmitted();
     } catch (cause) {
       setModalError(translateStorefrontError(cause, "提交售后申请失败"));
-      if (!isCompensation) {
+      if (!isAmountBased) {
         void refreshPoolsAfterError(draft.afType, draft.refundTarget);
       }
     } finally {
@@ -338,6 +373,11 @@ export function AfterSalesOpenModal({
           order={order}
           resolutionMode={draft.resolutionMode}
           canNegotiatedCompensation={canNegotiatedCompensation}
+          isTakeAllClearance={clearanceTakeAll.isTakeAllClearance}
+          canPartialAssetReturn={clearanceTakeAll.canPartialAssetReturn}
+          clearanceAssets={clearanceTakeAll.assets}
+          clearanceRemainingCents={clearanceTakeAll.totalRemainingCents}
+          assetClaims={draft.assetClaims}
           afType={draft.afType}
           refundTarget={draft.refundTarget}
           afQtys={draft.afQtys}
@@ -356,7 +396,7 @@ export function AfterSalesOpenModal({
           refundableFreightCents={refundableFreightCents}
           onSwitchResolutionMode={(mode) => {
             if (modalError) setModalError("");
-            dispatchDraft({ type: "SET_RESOLUTION_MODE", mode });
+            dispatchDraft({ type: "SET_RESOLUTION_MODE", mode, order });
           }}
           onSwitchType={switchAfType}
           onSwitchTarget={switchRefundTarget}
@@ -368,6 +408,18 @@ export function AfterSalesOpenModal({
           onLineAmountYuanChange={(lineId, value) => {
             if (modalError) setModalError("");
             dispatchDraft({ type: "SET_LINE_AMOUNT_YUAN", lineId, value });
+          }}
+          onAddAssetClaim={() => {
+            if (modalError) setModalError("");
+            dispatchDraft({ type: "ADD_ASSET_CLAIM", order });
+          }}
+          onRemoveAssetClaim={(claimId) => {
+            if (modalError) setModalError("");
+            dispatchDraft({ type: "REMOVE_ASSET_CLAIM", claimId });
+          }}
+          onUpdateAssetClaim={(claimId, patch) => {
+            if (modalError) setModalError("");
+            dispatchDraft({ type: "UPDATE_ASSET_CLAIM", claimId, patch });
           }}
           onIncludeFreightChange={(value) =>
             dispatchDraft({ type: "SET_INCLUDE_FREIGHT", value })
@@ -422,7 +474,7 @@ export function AfterSalesOpenModal({
             className={SF_BTN_PRIMARY}
             disabled={
               submitting ||
-              (draft.resolutionMode !== "NEGOTIATED_COMPENSATION" &&
+              (!isAmountBasedMode &&
                 (poolsLoading || Boolean(poolsError) || !pools))
             }
           >
