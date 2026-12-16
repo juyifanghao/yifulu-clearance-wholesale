@@ -32,6 +32,7 @@ public record S3StorageConfig(
         int maxPresignTtlSeconds,
         Duration connectTimeout,
         Duration requestTimeout,
+        Duration healthProbeTimeout,
         long maxObjectBytes) {
 
     /** 默认连接超时（5 秒）。 */
@@ -39,6 +40,9 @@ public record S3StorageConfig(
 
     /** 默认单次请求超时（15 秒）。 */
     public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(15);
+
+    /** 默认健康探测超时（2 秒，双桶串行探测总上限 4 秒以严格低于容器 5 秒 HEALTHCHECK 超时）。 */
+    public static final Duration DEFAULT_HEALTH_PROBE_TIMEOUT = Duration.ofSeconds(2);
 
     /** 默认单对象最大字节数（10 MiB）。 */
     public static final long DEFAULT_MAX_OBJECT_BYTES = 10L * 1024 * 1024;
@@ -72,9 +76,54 @@ public record S3StorageConfig(
         }
         validatePositiveDuration(connectTimeout, "connectTimeout");
         validatePositiveDuration(requestTimeout, "requestTimeout");
+        validatePositiveDuration(healthProbeTimeout, "healthProbeTimeout");
+        if (healthProbeTimeout.compareTo(requestTimeout) > 0) {
+            throw new IllegalArgumentException("healthProbeTimeout 不得超过 requestTimeout");
+        }
         if (maxObjectBytes <= 0L) {
             throw new IllegalArgumentException("maxObjectBytes 必须大于 0");
         }
+    }
+
+    /** 兼容历史 14 参数构造签名，默认采用 2 秒健康探测超时（若 {@code requestTimeout} 更短则同步收紧）。 */
+    public S3StorageConfig(
+            URI endpoint,
+            String region,
+            String accessKeyId,
+            String secretAccessKey,
+            String publicBucket,
+            String privateBucket,
+            URI publicCdnBaseUrl,
+            String webpTransformQuery,
+            boolean pathStyleAccess,
+            boolean liveMode,
+            int maxPresignTtlSeconds,
+            Duration connectTimeout,
+            Duration requestTimeout,
+            long maxObjectBytes) {
+        this(
+                endpoint,
+                region,
+                accessKeyId,
+                secretAccessKey,
+                publicBucket,
+                privateBucket,
+                publicCdnBaseUrl,
+                webpTransformQuery,
+                pathStyleAccess,
+                liveMode,
+                maxPresignTtlSeconds,
+                connectTimeout,
+                requestTimeout,
+                defaultHealthProbeTimeoutFor(requestTimeout),
+                maxObjectBytes);
+    }
+
+    private static Duration defaultHealthProbeTimeoutFor(Duration requestTimeout) {
+        if (requestTimeout != null && requestTimeout.compareTo(DEFAULT_HEALTH_PROBE_TIMEOUT) < 0) {
+            return requestTimeout;
+        }
+        return DEFAULT_HEALTH_PROBE_TIMEOUT;
     }
 
     /** 创建强类型配置构建器（默认开启生产 HTTPS 强校验与 60 秒预签名上限）。 */
@@ -99,6 +148,7 @@ public record S3StorageConfig(
                 + ", maxPresignTtlSeconds=" + maxPresignTtlSeconds
                 + ", connectTimeout=" + connectTimeout
                 + ", requestTimeout=" + requestTimeout
+                + ", healthProbeTimeout=" + healthProbeTimeout
                 + ", maxObjectBytes=" + maxObjectBytes
                 + '}';
     }
@@ -195,6 +245,8 @@ public record S3StorageConfig(
         private int maxPresignTtlSeconds = (int) ObjectStorageAccessPort.MAX_PRESIGN_TTL_SECONDS;
         private Duration connectTimeout = DEFAULT_CONNECT_TIMEOUT;
         private Duration requestTimeout = DEFAULT_REQUEST_TIMEOUT;
+        private Duration healthProbeTimeout = DEFAULT_HEALTH_PROBE_TIMEOUT;
+        private boolean healthProbeTimeoutSet;
         private long maxObjectBytes = DEFAULT_MAX_OBJECT_BYTES;
 
         private Builder() {
@@ -275,12 +327,21 @@ public record S3StorageConfig(
             return this;
         }
 
+        public Builder healthProbeTimeout(Duration healthProbeTimeout) {
+            this.healthProbeTimeout = healthProbeTimeout;
+            this.healthProbeTimeoutSet = true;
+            return this;
+        }
+
         public Builder maxObjectBytes(long maxObjectBytes) {
             this.maxObjectBytes = maxObjectBytes;
             return this;
         }
 
         public S3StorageConfig build() {
+            Duration resolvedHealthProbeTimeout = healthProbeTimeoutSet
+                    ? healthProbeTimeout
+                    : defaultHealthProbeTimeoutFor(requestTimeout);
             return new S3StorageConfig(
                     endpoint,
                     region,
@@ -295,6 +356,7 @@ public record S3StorageConfig(
                     maxPresignTtlSeconds,
                     connectTimeout,
                     requestTimeout,
+                    resolvedHealthProbeTimeout,
                     maxObjectBytes);
         }
     }

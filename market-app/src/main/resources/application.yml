@@ -30,7 +30,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: ${ACTUATOR_ENDPOINTS_INCLUDE:health,prometheus}
   endpoint:
     health:
       probes:
@@ -41,6 +41,9 @@ management:
           include: readinessState,marketStorage,marketDisk,marketScheduler
         liveness:
           include: livenessState,marketScheduler
+  metrics:
+    tags:
+      application: ${spring.application.name}
 springdoc:
   api-docs:
     enabled: ${SPRINGDOC_ENABLED:false}
