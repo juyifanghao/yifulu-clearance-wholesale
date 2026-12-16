@@ -1,6 +1,6 @@
-# 透明关系型数据库基线（`db/migration-v2/V1__baseline.sql`）
+# 透明关系型数据库基线与迁移（`db/migration-v2/`）
 
-本目录为“易富路 B2B 平台”的唯一生产数据库迁移基线（MySQL 8.0 InnoDB `utf8mb4`，共 **42 张表**）。因项目尚无真实线上存量数据，经显式授权将原 61 表 V1–V5 迁移彻底压平为单一人类可读的 `V1__baseline.sql`。
+本目录为“易富路 B2B 平台”的唯一生产数据库迁移目录（`STORE_BACKEND=mysql-v2`，MySQL 8.0/8.4 InnoDB `utf8mb4`）。全库共 **42 张业务表**（均在 `V1__baseline.sql` 创建），后续通过 **`V2`–`V7` 零新增表 `ALTER TABLE` 增量迁移**向后兼容演进，全部脚本 SHA-256 锁定于 [db/migration.lock.json](../migration.lock.json)。因项目尚无真实线上存量数据，早期迁移曾压平为单一人类可读基线 `V1__baseline.sql`。
 
 ## 1. 设计核心原则
 
@@ -20,9 +20,22 @@
 4. **P0-4 自提码根治**：
    - 备货时由 `SecureRandom` 生成随机 8 位数字码，密文写入 `shipment.pickup_code_enc`，SHA-256 摘要写入 `shipment.pickup_code_hash`，完全解绑 `PICKUP_SECRET`；
    - 门店核销命中复合索引 `ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)` 执行 O(1) 点查，彻底消除全表扫描与轮换死锁。
+5. **前向增量不可变规范**：
+   - 全部已发布迁移（`V1`–`V7`）永久禁止篡改或回删列；所有新增业务字段与约束必须以新版本号 `V8+` 增量脚本前向追加，并通过 `tools/lock_migrations.py` 更新/校验 `db/migration.lock.json`。
 
-## 2. 迁移脚本清单
+## 2. 迁移脚本清单（V1–V7 · 维持 42 张业务表）
 
-| 脚本 | 表数 | 覆盖子域 |
+| 脚本 | 变更范围 | 核心内容与业务支撑 |
 |---|---|---|
-| `V1__baseline.sql` | 42 | 身份认证与极简 RBAC（8）+ 商品库存与进货车议价（11）+ 交易支付履约售后发票（15）+ 运维审计调度（8） |
+| [`V1__baseline.sql`](V1__baseline.sql) | 建表 42 张 | 身份认证与极简静态 RBAC（8）+ 商品库存与进货车议价（11）+ 交易支付履约售后发票（15）+ 运维审计调度（8），含 3 类 5 列 PII 应用层加密与核心 `CHECK`/`UNIQUE KEY` 约束 |
+| [`V2__aftersales_partial_compensation.sql`](V2__aftersales_partial_compensation.sql) | 改表 2 张 | `after_sales_case` 新增 `resolution_mode`、`counter_amounts_json`、`asset_claims_json`；放宽 `after_sales_line` `ck_after_sales_line_vals` 约束，允许 `quantity = 0 AND amount_cents > 0` 以支持整批清仓协商定额赔付 |
+| [`V3__freight_policy_and_order_lock.sql`](V3__freight_policy_and_order_lock.sql) | 改表 2 张 | `storefront.freight_config_json` 六模式运费策略；`trade_order` 新增运费快照（`freight_mode`、`freight_settlement`、`freight_note`）、`purchase_purpose` 及清仓瑕疵知情留痕（`disclosure_ack_digest`、`disclosure_ack_at`） |
+| [`V4__merchant_tax_and_invoice_routing.sql`](V4__merchant_tax_and_invoice_routing.sql) | 改表 2 张 | `merchant` 新增税票政策披露列（`supported_invoice_types`、`price_tax_inclusive`、`freight_invoicable`、`invoice_lead_days`）；`invoice_request` 新增 `issuer_mode`（`PLATFORM_SELF_OPERATED` / `MERCHANT_DIRECT`） |
+| [`V5__packaging_and_sample_filters.sql`](V5__packaging_and_sample_filters.sql) | 改表 2 张 | `wholesale_offer` 与 `clearance_lot` 新增双层包装换算（`base_unit`、`units_per_package`）及约束；`wholesale_offer` 新增拿样策略（`sample_unit_price_cents`、`max_sample_qty`） |
+| [`V6__trade_order_tax_policy_snapshot.sql`](V6__trade_order_tax_policy_snapshot.sql) | 改表 1 张 | `trade_order` 新增下单期卖家税票政策不可变快照列（`tax_supported_invoice_types`、`tax_price_inclusive`、`tax_freight_invoicable`、`tax_issue_lead_days`） |
+| [`V7__commercial_round2_top10.sql`](V7__commercial_round2_top10.sql) | 改表 7 张 | `#703` 第二轮商业化止血：`trade_order.preview_id` + `uk_trade_order_owner_preview` 单次试算锁定；`trade_order_line.ix_order_line_listing`；`pickup_point.supports_heavy_clearance` + `clearance_lot.allowed_pickup_point_ids_json` 重型清仓网点隔离；`payment_voucher.pre_verified_*` 与 `payment_order.claim_maker_*` 大额（`>= ¥5,000`）双人盲输初审；`appointment.contact_phone` |
+
+## 3. 迁移托管与锁校验命令
+
+- 运行期托管：`MarketFlywayMigrator` 默认在 `STORE_BACKEND=mysql-v2` 时按顺序执行 `classpath:db/migration-v2`（配套架构说明见 [七模块 DDD 全景架构](../../docs/architecture/01-ddd-7module-architecture.md)）。
+- 新增脚本校验：新增前向迁移脚本后，运行 `python tools/lock_migrations.py` 更新并校验 `db/migration.lock.json` 中的 SHA-256 摘要。

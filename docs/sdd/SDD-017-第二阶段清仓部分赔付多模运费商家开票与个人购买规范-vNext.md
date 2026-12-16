@@ -1,4 +1,4 @@
-> **文档定位（2026-12-12）：** 本文是面向**第二阶段市场核心交易能力演进（及第三阶段轻量清仓委托接口预留）**的专项系统设计规范（vNext 候选设计稿）。遵循七模块 DDD 与 `ArchUnit` 39 条强守卫，在**绝不篡改已锁定基线迁移 `db/migration-v2/V1__baseline.sql`** 的前提下，以增量 Flyway 迁移（`V2+`）与向后兼容契约扩展现有模型。第一阶段交易可信加固（`P0-01`～`03`、`P1-01`～`03`、`#07`）正在独立分支并行合入；本文定义的第二阶段写命令与新表须待业务拍板后按独立 PR 切片落地。
+> **文档定位（2026-12-15 更新，代码基准 `main @ 75c3c4c6` / `#703`）：** 本文原为面向第二阶段市场核心交易能力与第三阶段轻量清仓委托预留的专项系统设计规范。截至 `#703`（`V1`–`V7`），**本文第二阶段核心交易主体（§2–§5 及增量表结构演进）已通过 `db/migration-v2/V2`～`V7` 零新增表方式（维持 42 张业务表）编码合入 `main`**，支撑当前 **84 个写命令 / 124 条 HTTP 路径 / 219 个 Schema / 17 个 `@RestController`** 基线；第三阶段「我要清仓」委托处置中心（§6）与部分外部通道/前端补全项仍属待排期/待拍板项。**下文完整保留原规范章节与锚点**，并在 §0 显式对齐每一节的实时代码落地状态与尚存缺口。
 
 # SDD-017｜第二阶段清仓部分赔付、多模运费、商家开票与个人购买规范（vNext）
 
@@ -6,11 +6,28 @@
 
 ---
 
+## 0. 当前代码落地对齐状态表（截至 `main @ 75c3c4c6` / V7）
+
+> 实时契约规模：**84 个写命令 / 124 条 HTTP 路径 / 219 个 Schema / 17 个 `@RestController` / 42 张业务表（`V1`–`V7` 零新增表增量演进）**。
+
+| 规范章节 | 对应迁移 / PR | 当前状态 | 已合入 `main @ 75c3c4c6` 的代码事实 | 尚存缺口 / 待办与差异说明 |
+|---|---|---|---|---|
+| **§1 架构与迁移原则** | `V1`–`V7` / `#612`–`#703` | **已对齐** | 维持七模块单向依赖与 39 条 ArchUnit 守卫；未修改 `V1__baseline.sql`（42 表），所有演进均通过 `V2`–`V7` 增量列与索引完成（**保持 42 张业务表不变**） | 实际未新建原草案所列的 `after_sales_asset_item` 等独立子表，而以 JSON 列 + 复合索引保持 42 表稳态 |
+| **§2 整批清仓部分折价与定额协商赔偿** | `V2` / `#612`, `#693` | **主体已落地；局部前端入口待补（P1）** | `V2__aftersales_partial_compensation.sql`（`after_sales_case.resolution_mode`、`counter_amounts_json`、`asset_claims_json` 及 `after_sales_line` 约束放宽）；`NEGOTIATED_COMPENSATION` 金额协商赔偿、`aftersales.confirmCounter` 买卖反报价与平台仲裁核定全栈落地 | 1) 子资产索赔以 `asset_claims_json` 落库（未拆子表）；<br>2) 后端已支持 `PARTIAL_ASSET_RETURN` 且 PC/小程序已展示回复状态，但 **PC 与小程序买家发起售后界面尚未开放 `PARTIAL_ASSET_RETURN` 发起入口**（列入 P1） |
+| **§3 六模式运费与协商运费锁单** | `V3` / `#614`, `#693` | **已全栈落地** | `V3__freight_policy_and_order_lock.sql`（`storefront.freight_config_json`、`trade_order.freight_mode`/`freight_settlement`/`freight_note`）；六模式（`FIXED`/`FREE`/`PER_UNIT`/`BY_WEIGHT`/`FREIGHT_COLLECT`/`NEGOTIATED_FREIGHT`）与 `order.quoteFreight` / `order.confirmFreight` 锁单报价确认状态流全栈上线 | 无功能缺口；大宗特殊装卸费用口径由商家与运营在履约中按条款填报 |
+| **§4.1 商家经营就绪状态机** | `#615`, `#693` | **已全栈落地** | `MerchantReadinessEvaluator` 实时计算 `APPLIED` / `APPROVED_PENDING_PAYEE` / `READY_FOR_TRADE` / `PAYEE_SUSPENDED` / `SUSPENDED` 状态与缺失待办，接入试算、下单与后台提示 | 无核心逻辑缺口；正式启用 Mode-C 入驻直收仍待老板拍板及商家微信商户号就绪 |
+| **§4.2 多商家税票前置披露、多主体开票与企采单据** | `V4`, `V6` / `#615`, `#693` | **主体已落地；小程序确认单并行收口中** | `V4__merchant_tax_and_invoice_routing.sql`（商家税票政策 4 列 + `invoice_request.issuer_mode`：`PLATFORM_SELF_OPERATED` / `MERCHANT_DIRECT`）；`V6__trade_order_tax_policy_snapshot.sql`（下单固化订单级不可变税票快照）；`GET /api/orders/{orderId}/document`《采购订单确认单》与 PC 端 `OrderProcurementDocumentModal` 已上线 | 1) **微信小程序端《采购订单确认单》补齐**正在并行分支 `fix/p0-launch-blockers`（P0）收口；<br>2) 《采购报价单 PDF》/《交接验收单 PDF》与数电税控直连列入 P2；<br>3) Mode-C 开启时机与 Mode-B 平台代收分账仍待老板、法务与持牌支付合规书面签收 |
+| **§5.1 双层包装换算与 §5.2 拿样/能力筛选/瑕疵确认留痕** | `V3`, `V5` / `#614`, `#616`, `#693` | **技术契约已全栈落地；消保文本待法务签收** | `V5__packaging_and_sample_filters.sql`（`base_unit`/`units_per_package`、`sample_unit_price_cents`/`max_sample_qty`）；`/api/catalog` 6 项服务端能力筛选（`singleUnitOnly`/`sampleOnly`/`mixedBatchOnly`/`pickupOnly`/`inStockOnly`/`inspectionOnly`）；`V3` 订单购买用途 `purchase_purpose` 与清仓瑕疵确认快照 `disclosure_ack_digest`/`disclosure_ack_at` 已全栈落地 | 1) 小数称重计量（`SDD-015 §2`）尚未开启（维持整数包装换算）；<br>2) 个人买家生活消费与清仓瑕疵消保协议条款尚待**法务与老板正式签收** |
+| **§6 企业库存处置中心（「我要清仓」）** | `V7+`（未实施） | **尚未编码落地（第三阶段待拍板）** | 目前仅支持现有 `Appointment` 预约看货（含 V7 新增 `appointment.contact_phone`） | `ClearanceConsignment` 轻量免开店委托模块尚未实现，待第一阶段自营试点跑通及老板立项后在 P2 排期 |
+| **增补：P2 增长与 V7 商业化止血 Top 1–10** | `V7` / `#613`, `#620`–`#703` | **主体已落地；外部网关与 P0 收口中** | 已合入：常购清单复购（`GET /api/frequent-items`）、JSON 批量导品（`listing.batchImport`，单批 ≤ 50）、小程序 15 页商业级 UI 精修与分享名片、微信订阅通知端口（`ConfigurableWechatSubscriptionNotifier` 模拟器可用）、51+ 项缺陷清零，以及 **V7（`#703`）** `trade_order.preview_id` 唯一锁、`trade_order_line.ix_order_line_listing` 支撑 `listing.archive`、重货清仓自提仓解耦（`supports_heavy_clearance` / `allowed_pickup_point_ids_json`）、`>= ¥5,000` 大额对公盲输初审（`pre_verified_*` / `claim_maker_*`）、`appointment.contact_phone`、全站公告 `SITE_NOTICE`、批量运单导入、异常订单救火弹窗与小程序 `< ¥2,000` 对公门槛引导 | 1) **微信订阅消息真实下发**当前为 `DEFERRED_GATEWAY_UNIMPLEMENTED` 桩，小程序未接 `wx.requestSubscribeMessage`（P1）；<br>2) `PiiEncryptionPanel` 尚未挂入 `SettingsPage`（P1）；<br>3) Excel 批量导品/批量传图与主流快递原生协议待 P1/P2；<br>4) DR 备份恢复脚本适配 `mysql-v2`、生产 S3/Nginx/CSP 与小程序 V7 空重货网点拦截正于 `fix/p0-launch-blockers` 并行收口 |
+
+---
+
 ## 1. 架构演进总原则：保持模块化单体，收敛跨端规则
 
 1. **不拆微服务、不引分布式事务（Seata/TCC）或重型 MQ**：当前七模块 Spring Boot `3.5.16` + MySQL `8.4` 关系型引擎 + `Outbox/JobLeaseCoordinator` 足以支撑相当长周期的 B2B/清仓交易体量。所有新增能力继续遵循 `market-trigger → market-case → market-domain ← market-infrastructure` 单向依赖。
 2. **服务端唯一业务规则源（Thin Client, Authoritative Server）**：起订量、步长、混批豁免、起批命中单价、最低起批总额、清仓过期可售态、运费试算、可开票资格与可退金额上限，全部由 `market-domain` / `market-case` 计算并随响应 DTO 显式下发，消除 Java、PC Web、微信小程序三端重复维护相似公式引发的口径漂移。
-3. **只增不改迁移铁律**：`V1__baseline.sql`（42 表）永久锁定 SHA-256；第二阶段所有表结构演进均通过增量 `V2__*.sql`～`V6__*.sql` 实施，且历史订单快照保持 100% 可读。
+3. **只增不改迁移铁律**：`V1__baseline.sql`（42 表）永久锁定 SHA-256；第二阶段所有表结构演进均通过增量 `V2__*.sql`～`V7__*.sql` 实施，且历史订单快照保持 100% 可读。
 
 ---
 
@@ -190,3 +207,12 @@ flowchart TD
 | **Slice-2D** | `#08 + #16` 双单位包装换算、一件起购/拿样筛选与清仓瑕疵确认留痕 | `V5__packaging_sample_and_disclosure_ack.sql` | `domain(catalog/wholesale/trade)`、`mybatis/catalog/query`、PC 商城与小程序筛选栏及结算页 | 第一阶段 P1-01～03 合入 |
 | **Slice-2E** | `#09 + #13 + #14 + #15` 订阅通知、批量导品、常购复购与微信分享 | `V6__wechat_subscription_and_frequent_items.sql`（或纯投影） | `infrastructure(wechat)`、`case(catalog/operations)`、`#merchant` 导品台、小程序分享与常购页 | 正式小程序 AppID 就绪 |
 | **Slice-3A** | `#17 + #22` 企业库存处置中心（“我要清仓”）与看货验收证据链 | `V7__clearance_consignment_and_inspection.sql` | 新增 `consignment` 子域包、三端“我要清仓”向导与平台处置撮合台 | 第一阶段自营试点跑通 |
+
+> **实际数据库迁移映射注记（截至 `main @ 75c3c4c6`）**：上表为原规划建议排期；主干实际已于 `db/migration-v2/` 落地增量迁移 `V2`～`V7`（均保持 42 张业务表不变）：
+> - `V2__aftersales_partial_compensation.sql`（`#612`：整批定额折价赔偿与子资产 JSON 明细）
+> - `V3__freight_policy_and_order_lock.sql`（`#614`：六模式运费、协商锁单与清仓瑕疵知情确认留痕）
+> - `V4__merchant_tax_and_invoice_routing.sql`（`#615`：商家税票政策披露与多主体开票模式路由）
+> - `V5__packaging_and_sample_filters.sql`（`#616`：双层包装换算与拿样策略）
+> - `V6__trade_order_tax_policy_snapshot.sql`（`#693`：订单级不可变税票政策快照）
+> - `V7__commercial_round2_top10.sql`（`#703`：商业化第二轮止血 Top 1–10：`preview_id` 唯一锁、废品归档索引、重货清仓网点解耦、大额对公双人盲输初审与预约联系电话）
+> - 原表中的 `Slice-3A`（「我要清仓」委托处置中心）将作为第三阶段后续增量迁移（`V8+`）在立项后实施。

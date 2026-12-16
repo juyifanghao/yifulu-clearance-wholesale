@@ -1,6 +1,8 @@
 # 本地开发、一键启动与三层测试金字塔
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 生产部署与运维：[生产部署与运维手册](../operations/01-production-deployment-and-runbook.md) · 四端演示脚本：[混合 B2B 双板块演示手册](../演示手册-混合B2B双板块.md)
+>
+> **对齐基线**：`main @ 75c3c4c6`（已合入 `#612`–`#703` 第二阶段能力、增量迁移 `V1`–`V7` 42 表、`84` 个写命令 / `124` 条路径 / `219` 个 Schema）。
 
 本文档提供当前主干的标准化本地开发、一键演示/启动、三层测试金字塔执行、OpenAPI 契约导出同步与 Git Worktree 协作全流程。
 
@@ -11,30 +13,51 @@
 | 工具 / 运行时 | 推荐版本（对齐 CI 与 `pom.xml` / `Dockerfile`） | 用途 |
 |---|---|---|
 | **JDK** | Temurin / OpenJDK **17** | 编译与运行七模块 Maven / Spring Boot `3.5.16` |
-| **Maven** | **3.8+**（推荐 `3.9.9`） | 多模块编译、Spotless 格式校验、Surefire / Failsafe 测试与打包 |
-| **MySQL** | **8.4**（兼容 8.0，InnoDB `utf8mb4`） | 本地运行（`STORE_BACKEND=mysql-v2`）与 Layer 2 真库集成测试 |
+| **Maven** | **3.8+**（推荐 `3.8.8` / `3.9.9`） | 多模块编译、Spotless 格式校验、Surefire / Failsafe 测试与打包 |
+| **MySQL** | **8.4**（兼容 8.0，InnoDB `utf8mb4`） | 本地运行（`STORE_BACKEND=mysql-v2`）、一键演示与 Layer 2 真库集成测试 |
 | **Node.js / npm** | **Node 20+**（CI 与镜像使用 `22`） | 构建 `clients/admin-web`、运行 `oxlint`、Vitest / Node 契约测与 Playwright E2E |
 | **Python** | **3.11+** | 执行 `tools/` 工程脚手架、交付门禁与 `verification/python/` 治理单测 |
 | **Playwright Chromium** | 配套 `playwright-core@1.52.0` | 执行 Layer 3 五条黄金主链路浏览器端到端回归 |
 | **Docker（可选）** | Docker Engine + Compose v2 | 本地一键沙箱编排（`compose.yaml`）或容器冒烟（`tools/docker_smoke.py`） |
 
+> **Windows 本地工具链提示**：
+> - 若 Maven 未加入默认 `PATH`，可在 PowerShell 设置 `MAVEN_HOME`（`tools/pre_pr_check.py` 会按 `PATH` → `MAVEN_HOME` → `M2_HOME` 自动探测 `mvn.cmd`），或直接用 `mvn.cmd` 绝对路径执行；
+> - 本机内存紧张时，建议在执行 Maven 全量测试/集成回归前设置 `MAVEN_OPTS="-Xmx512m"`，Surefire 可附加 `-DargLine="-Xmx256m"`；
+> - 仓库 `.githooks/*` 脚本要求保持 **LF** 行尾（`pre_pr_check.py` 会显式校验 CRLF 并阻断）；请保持 `git config core.autocrlf` 与项目设置一致，避免破坏 shell hook 与行尾敏感脚本。
+
 ---
 
 ## 2. 一键本地启动与演示
 
-### 2.1 一键构建前端并启动本地演示环境（推荐体验入口）
+### 2.1 一键启动本地混合 B2B 演示环境（`tools/run_demo.py` + `#621` 二期种子）
 
-`python tools/run_demo.py` 会自动构建前端静态资源（或复用产物）、以 `STORE_BACKEND=mysql-v2` + `LIVE_MODE=false` 启动 Spring Boot，并在非生产沙箱下执行幂等演示数据灌入（详细分幕剧本见 [混合 B2B 双板块演示手册](../演示手册-混合B2B双板块.md)）：
+`tools/run_demo.py` 当前以 **真实 Spring Boot 宿主（`MarketApplication`）+ `STORE_BACKEND=mysql-v2` + `LIVE_MODE=false`** 启动，自动构建前端（或复用 `static/console`）与后端 fat-jar，并调用 `tools/seed_demo.py` 通过真实 HTTP API 幂等灌入 `#621` 第二阶段演示数据（双层包装、拿样、六模运费与大宗协商运费锁单、清仓定额折价还价、多主体税票、常购/代发/对公待核水单及 `#703` 样单）。
 
-```bash
+启动前须先准备隔离 MySQL 8.4（可使用根目录 `compose.yaml` 仅启动数据库服务，或连接本地已运行的隔离测试库）：
+
+```powershell
+# 1. 启动本地沙箱 MySQL 8.4（若尚未启动；仅需执行一次初始化 .env）
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+# 在 .env 中填入隔离测试库口令后启动 MySQL：
+docker compose up -d mysql
+
+# 2. 注入隔离测试库连接参数并启动一键演示（端口默认 8080，数据目录默认 runtime-data/demo）
+$env:JDBC_URL = 'jdbc:mysql://127.0.0.1:3307/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC'
+$env:DB_USER = 'market'
+$env:DB_PASSWORD = Read-Host '输入本地隔离测试数据库密码'
 python tools/run_demo.py
 ```
 
-> **边界提示**：演示模式启用非生产沙箱模拟器，不等同于真实微信支付、真实物流网关或生产验收。
+常用参数与独立灌数：
+- `--verify-only --port 18310`：启动 → 灌数 → 校验 `/api/health` 模拟器状态、根路径跳转、560×560 JPEG 商品实图、多规格 SPU、3 家自提门店、代发与发票种子 → 干净停机；
+- `--rebuild`：强制重编后端 fat-jar 与管理端静态产物；
+- `python tools/seed_demo.py --base-url http://127.0.0.1:8080 --admin-login market_admin --admin-password <密码>`：对运行中的非生产服务幂等重灌/补齐二期种子数据。
+
+> **边界提示**：演示模式启用 `WECHAT_PAY_SIMULATOR_ENABLED=true`、`WECHAT_SHIPPING_SIMULATOR_ENABLED=true`、`LOGISTICS_TRACKING_PROVIDER=SIMULATOR`、`WAYBILL_PROVIDER=SIMULATOR` 与 `TEST_PAYMENTS_ENABLED=true`，仅用于非生产演示，不等同于真实微信支付、真实物流网关或生产验收。
 
 ### 2.2 构建前端静态资源并连接本地隔离 MySQL 8.4 启动
 
-1. 构建 `clients/admin-web` 并同步至非入库目录 `market-app/src/main/resources/static/console/`：
+1. 构建 `clients/admin-web` 并同步至非入库目录 `market-app/src/main/resources/static/console/`（若 `node_modules` 已齐全且无锁文件漂移，可加 `--skip-install` 跳过 `npm ci`）：
 
 ```bash
 python tools/build_console.py
@@ -78,17 +101,17 @@ docker compose up --build -d
 
 ## 3. 三层测试金字塔实操命令
 
-本仓库采用清晰的三层测试金字塔，与 GitHub Actions **Core 4 Gates**（[.github/workflows/quality-gate.yml](../../.github/workflows/quality-gate.yml)）一一对齐：
+本仓库采用清晰的三层测试金字塔，与 GitHub Actions **Core 4 Gates**（[.github/workflows/quality-gate.yml](../../.github/workflows/quality-gate.yml)）及本地智能推前门禁 `tools/pre_pr_check.py` 一一对齐：
 
 ```text
-                ┌──────────────────────────────────────────────┐
-                │  Layer 3 · 5 条 Playwright 黄金主链路 E2E     │  ~分钟级，端到端浏览器闭环
-                ├──────────────────────────────────────────────┤
-                │  Layer 2 · 真实 MySQL 8.4 集成测试 (-Pmysql-it-core) │ 并发/资金守恒/EXPLAIN/P0-P1
-                ├──────────────────────────────────────────────┤
-                │  Layer 1 · 领域单测 + 39条 ArchUnit + MockMvc  │  毫秒~秒级，高频快速反馈
-                │            + 前端 Lint/Build/单测 + Python 治理 │
-                └──────────────────────────────────────────────┘
+                ┌────────────────────────────────────────────────────┐
+                │  Layer 3 · 5 条 Playwright 黄金主链路 E2E           │  分钟级，端到端浏览器闭环
+                ├────────────────────────────────────────────────────┤
+                │  Layer 2 · 真实 MySQL 8.4 集成测试 (-Pmysql-it-core) │ 并发/资金守恒/EXPLAIN/V1-V7
+                ├────────────────────────────────────────────────────┤
+                │  Layer 1 · 领域单测 + 39条 ArchUnit + MockMvc        │  毫秒~秒级，高频快速反馈
+                │            + 前端 Lint/Build/单测 + Python 并发测试  │
+                └────────────────────────────────────────────────────┘
 ```
 
 ### Layer 1：快速单元、架构守卫与契约单测（零外部数据库依赖）
@@ -96,28 +119,31 @@ docker compose up --build -d
 ```bash
 # 1. 后端七模块编译、领域/用例单测、39 条 ArchUnit 规则、MockMvc 契约与 OpenAPI 零漂移校验
 mvn -B -ntp test
-# （并行加速版：mvn -B -ntp -T 1C test）
+# （并行加速版：mvn -B -ntp -T 1C test；格式校验与修复：mvn -B -ntp spotless:check / spotless:apply）
 
 # 2. 前端 Lint (oxlint --deny-warnings)、TypeScript + Vite 生产构建与全量前端/小程序单测
 npm --prefix clients/admin-web run lint
 npm --prefix clients/admin-web run build
 npm --prefix clients/admin-web run test:fe-all
-# test:fe-all 串行覆盖：
-#   - test:arch       (scripts/verify-fe-architecture.mjs AST 架构守卫)
-#   - test:mp-checkjs (小程序 jsconfig 类型检查)
-#   - test:unit       (13 组 Node 纯逻辑与契约单测)
-#   - test:vitest     (Vitest + Testing Library 组件与双宿主隔离单测)
+# test:fe-all 按序执行以下 4 项前端与小程序门禁：
+#   - test:arch       (scripts/verify-fe-architecture.mjs AST 架构与双宿主隔离守卫)
+#   - test:mp-checkjs (tsc --noEmit -p ../mini-program/jsconfig.json 小程序类型检查)
+#   - test:unit       (14 组 Node 纯逻辑与契约单测，覆盖导航/金额/误差目录/小程序核心逻辑)
+#   - test:vitest     (Vitest + Testing Library 全量组件、双宿主隔离、V2-V7 行为与小程序单测)
 
-# 3. 仓库静态交付安全门禁（JSON/XML/JS/Python/WXML 语法、秘钥忽略、Compose 加固、文档断链）
+# 3. 仓库静态交付安全门禁（JSON/XML/JS/Python/WXML 语法、Java 通配符导入禁令、
+#    小程序禁用原始 UTC 切片、秘钥忽略、compose.prod.yaml 安全规则、契约同步与文档断链）
 python tools/check_delivery.py
 
-# 4. Python 协作/CI 范围/容器冒烟/演示幂等单测
+# 4. Python 治理/CI范围/容器冒烟/演示幂等并发单测（多进程并发执行 verification/python/ 5 个套件）
+python tools/run_python_tests_parallel.py
+# 等价单进程标准 unittest 入口：
 python -m unittest discover -s verification/python -p "test_*.py" -v
 ```
 
 ### Layer 2：真实 MySQL 8.4 集成测试（`gate-mysql-it`）
 
-真库套件强制连接库名以 `_test` 结尾的隔离 MySQL 8.4 库（连接失败直接阻断，绝不静默降级至内存库），覆盖高并发抢库存/防超卖、资金与退款预算守恒、`MyBatisExplainGate` 执行计划门禁、六大子表真 Diff 更新、多实例租约围栏及 P0/P1 全量回归：
+真库套件强制连接库名以 `_test` 结尾的隔离 MySQL 8.4 库（连接失败直接阻断，绝不静默降级至内存库），覆盖 `Flyway V1–V7` 迁移、高并发抢库存/防超卖、资金与退款预算守恒、`MyBatisExplainGate` 执行计划门禁、六大子表真 Diff 更新、多实例租约围栏及 P0/P1/V7 全量回归：
 
 ```powershell
 $env:ALLOW_TEST_DATABASE = 'true'
@@ -134,7 +160,7 @@ mvn -B -ntp -Pmysql-it verify
 
 ### Layer 3：5 条 Playwright 黄金主链路（`clients/admin-web/e2e/run-golden-e2e.mjs`）
 
-支持 `--simulate`（内置契约仿真后端，快速校验 UI 流程与双宿主隔离）及对接真实运行中的 Spring Boot + MySQL 8.4（`BASE_URL` + `E2E_ADMIN_PASSWORD`）：
+支持 `--simulate`（内置契约仿真后端，快速校验 UI 流程与双宿主隔离）及对接真实运行中的 Spring Boot + MySQL 8.4（`--spring-mysql` + `BASE_URL` + `E2E_ADMIN_PASSWORD`）：
 
 ```bash
 # 仿真契约模式一键冒烟 5 条黄金主链路（支持 --filter G01 跑单条）
@@ -145,11 +171,11 @@ BASE_URL=http://127.0.0.1:8080 E2E_ADMIN_PASSWORD=<管理员密码> \
   node clients/admin-web/e2e/run-golden-e2e.mjs --spring-mysql
 ```
 
-**5 条黄金主链路覆盖清单**：
+**5 条 Playwright 黄金主链路覆盖清单**：
 
 | 编号 | 用例脚本 | 验证主链路 |
 |---|---|---|
-| **G01** | `01-buyer-storefront-checkout.mjs` | 访问 `#market`（断言零 `vendor-antd` 加载）→ 买家登录 → 商品筛选与 SKU 矩阵 → 无状态 `checkout.preview` 与携带 `expectedTotalCents` 下单 |
+| **G01** | `01-buyer-storefront-checkout.mjs` | 访问 `#market`（断言零 `vendor-antd` 加载）→ 买家登录 → 商品筛选与详情 SKU 矩阵 → 无状态 `checkout.preview` 与携带 `expectedTotalCents` 下单 |
 | **G02** | `02-merchant-publish-and-pricing.mjs` | 商家登录 → 千牛橙商家后台（`#merchant`）→ 尾货清仓发布与批发阶梯价/混批策略配置 |
 | **G03** | `03-fulfillment-waybill-and-pickup.mjs` | 电子面单履约发货 + 门店自提 8 位码核销（独立于 `PICKUP_SECRET`）与发货状态同步 |
 | **G04** | `04-aftersales-refund-reconciliation.mjs` | 买家发起售后 → 商家审核请款 → 平台财务 Maker-Checker 退款执行与对账视图校验 |
@@ -159,13 +185,14 @@ BASE_URL=http://127.0.0.1:8080 E2E_ADMIN_PASSWORD=<管理员密码> \
 
 ## 4. OpenAPI 导出与客户端强类型契约同步
 
-`docs/api/openapi.json`（当前 113 条路径 / 75 个写命令 / 195 个 Schema）、`docs/api/command-registry.json`（75 个写命令）与 `clients/*/generated/` 均为自动生成产物，**严禁手工编辑**。
+`docs/api/openapi.json`（当前 **124 条路径 / 84 个写命令 / 219 个 Schema / 17 个 `@RestController`**）、`docs/api/command-registry.json`（84 个写命令）与 `clients/*/generated/`（`clients/admin-web/src/generated/contracts.ts` 与 `clients/mini-program/generated/commands.js`）均为自动生成产物，**严禁手工编辑**。
 
 修改后端 `market-api` DTO 或 `market-trigger` HTTP 路由后，必须按以下两步重新导出并同步客户端强类型契约：
 
 ```bash
-# 第 1 步：从 Spring MVC 实时路由与 DTO 重新导出 docs/api/openapi.json 与 command-registry.json
-mvn -B -ntp -pl market-app -Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test
+# 第 1 步：通过 OpenApiExportRunnerTest 从 Spring MVC /v3/api-docs 实时导出 openapi.json 与 command-registry.json
+mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test
 
 # 第 2 步：从 OpenAPI 同步生成 clients/admin-web/src/generated/* 与 clients/mini-program/generated/*
 python tools/generate_client_contracts.py
@@ -174,11 +201,27 @@ python tools/generate_client_contracts.py
 python tools/generate_client_contracts.py --check
 ```
 
-若修改了数据库结构（`db/migration-v2/`），需确保永远保持前向迁移不篡改已应用脚本，并通过 `python tools/lock_migrations.py` 刷新/校验 `db/migration.lock.json`。
+### 数据库迁移与 SHA-256 锁（`V1`–`V7`）
+
+唯一生产数据库迁移目录为 `db/migration-v2/`（维持 **42 张业务表**不变，详情见 [db/migration-v2/README.md](../../db/migration-v2/README.md)），当前包含 7 个前向脚本并全部锁定于 [db/migration.lock.json](../../db/migration.lock.json)：
+
+- `V1__baseline.sql`（42 张业务表基线与静态 RBAC / 3 类 5 列加密）
+- `V2__aftersales_partial_compensation.sql`（整批清仓定额协商赔偿 `NEGOTIATED_COMPENSATION`）
+- `V3__freight_policy_and_order_lock.sql`（六模式运费、协商运费锁单、清仓瑕疵确认与采购用途）
+- `V4__merchant_tax_and_invoice_routing.sql`（商家税票政策披露与多主体开票路由）
+- `V5__packaging_and_sample_filters.sql`（双层包装换算与批发拿样策略）
+- `V6__trade_order_tax_policy_snapshot.sql`（订单级不可变税票政策快照）
+- `V7__commercial_round2_top10.sql`（`trade_order.preview_id` 防重锁、`ix_order_line_listing`、`supports_heavy_clearance` / `allowed_pickup_point_ids_json`、大额对公双人盲输初审、`appointment.contact_phone`）
+
+**严禁篡改已应用迁移脚本**；若需演进表结构，只允许新增更高版本号前向迁移脚本，并通过以下脚本更新并校验 SHA-256 锁文件：
+
+```bash
+python tools/lock_migrations.py
+```
 
 ---
 
-## 5. Git Worktree 协作与 PR 提交流程
+## 5. Git Worktree 协作与 `pre_pr_check.py` 三级验证漏斗
 
 仓库强制保持主工作区 `main` 干净，所有开发与文档修改均在独立 Git Worktree 中完成（规则源自 `tools/git_policy.py` 与根目录 `AGENTS.md`）：
 
@@ -192,16 +235,27 @@ python tools/worktree.py overlap
 
 # 3. 提交 PR 前执行智能范围推前门禁（自动镜像 CI quality-gate 规则）
 python tools/pre_pr_check.py
-# 可选：--dry-run 预览执行计划；--all 强制跑全部快速门禁；--tier l1|l2|l3 分层校验
+```
 
-# 4. 代码格式自动修复（Spotless）
+`tools/pre_pr_check.py` 支持三级验证漏斗（`--tier l1|l2|l3`）与依赖感知并行 DAG（`-j/--jobs`）：
+
+| 层级 | 命令 | 覆盖范围与定位 |
+|---|---|---|
+| **L1（开发内循环）** | `python tools/pre_pr_check.py --tier l1` | `<=15s` 快速反馈：仅跑受影响 Maven 模块 `spotless:check` + `test-compile`、前端 `lint` + `test:arch` + `test:mp-checkjs`、定向 Python 单测与 `worktree-overlap` |
+| **L2（PR 就绪默认）** | `python tools/pre_pr_check.py`（默认 `--tier l2`） | 镜像 CI `quality-gate`：校验 `.githooks/*` LF 换行，按 diff scope 并行调度 `spotless-check`、`OpenApiExportRunnerTest` + `generated-zero-drift`、`run_python_tests_parallel.py`、`build_console.py --skip-install`、`test:fe-all`、`mvn test` 与 `check_delivery.py` |
+| **L3（合入前全量）** | `python tools/pre_pr_check.py --tier l3`（等价 `--full`） | 强制全量运行全部门禁 + `mvn -B -ntp clean verify` + `tools/http_acceptance.py --spawn` |
+
+常用辅助参数：`--dry-run`（仅打印检测到的改动范围与执行 DAG，不执行命令）、`--all`（忽略 diff 范围跑全量快速门禁）、`--skip-maven`、`--jobs <N>`（`1` 为串行）、`--base <ref>`、`--json-summary <path>`。
+
+```bash
+# 代码格式自动修复（Spotless）
 mvn -B -ntp spotless:apply
 
-# 5. 合并后安全清理已合入的 worktree（默认 dry-run）
+# 合并后安全清理已合入的 worktree（默认 dry-run）
 python tools/worktree.py clean
 ```
 
 ### 报告验证证据的诚实原则
 
 每次 PR 与验收汇报须如实标注观测到的证据层级，绝不把仿真或 Mock 报成实测：
-- `coded` → `build` → `unit`（Layer 1）→ `mock / simulate`（`--simulate`）→ `real MySQL`（Layer 2）→ `browser`（真实 Spring + MySQL + Playwright）→ `real funds / real device`（实付/真机，当前尚未执行）。
+- `coded` → `build` → `unit`（Layer 1）→ `mock / simulate`（`--simulate` / 沙箱模拟器）→ `real MySQL`（Layer 2）→ `browser`（真实 Spring + MySQL + Playwright）→ `real funds / real device`（实付/真机，当前尚未执行）。
