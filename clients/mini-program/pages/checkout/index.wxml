@@ -31,6 +31,16 @@
     </view>
   </view>
 
+  <view wx:elif="{{pickupBlocked}}" class="state-card">
+    <view class="state-title">暂无可用的自提仓库，暂无法提交订单</view>
+    <view class="muted">{{blockedReason || pickupUnavailableReason || '当前清仓批次仅支持门店自提，但商家暂无符合重货或指定网点要求的自提仓库，暂无法提交订单'}}</view>
+    <view class="state-action row-inline" style="justify-content:center">
+      <view wx:if="{{fromCart}}" class="btn btn-primary" bindtap="backCart">返回进货车</view>
+      <view wx:else="" class="btn btn-primary" bindtap="backPrev">返回上一页</view>
+      <view class="btn btn-ghost" bindtap="backHome">返回商城首页</view>
+    </view>
+  </view>
+
   <view wx:elif="{{deliveryConflict}}" class="state-card">
     <view class="state-title">配送方式冲突，无法合单结算</view>
     <view class="muted">所选商品配送方式冲突（仅快递与仅自提不可合单），请返回进货单分批勾选结算</view>
@@ -65,6 +75,7 @@
           <view class="delivery-option-sub">核销提货 · 免运费</view>
         </view>
       </view>
+      <view wx:if="{{pickupUnavailable && pickupUnavailableReason && method !== 'PICKUP'}}" class="note">{{pickupUnavailableReason}}</view>
 
       <block wx:if="{{method === 'PICKUP'}}">
         <block wx:if="{{pickupPoints.length}}">
@@ -90,10 +101,10 @@
           </view>
         </block>
         <block wx:else="">
-          <view wx:if="{{isTakeAllClearance || pickupPointsRestricted}}" class="note">
-            当前清仓批次暂无符合重货或指定网点要求的自提仓库，建议改选快递物流或联系商家确认仓库自提地址
+          <view wx:if="{{isTakeAllClearance || pickupPointsRestricted || pickupUnavailable}}" class="note">
+            {{pickupUnavailableReason || '当前清仓批次暂无符合重货或指定网点要求的自提仓库，建议改选快递物流或联系商家确认仓库自提地址'}}
           </view>
-          <view wx:if="{{shopPickupAddress || (!isTakeAllClearance && !pickupPointsRestricted)}}" class="pickup-brief">
+          <view wx:if="{{!isTakeAllClearance && !pickupPointsRestricted && !pickupUnavailable}}" class="pickup-brief">
             自提地点：{{shopPickupAddress || '到店自提（以店铺公布地址为准）'}}{{shopPhone ? ' · ' + shopPhone : ''}}
           </view>
         </block>
@@ -315,8 +326,8 @@
           <view class="muted">{{method === 'PICKUP' ? '门店自提 · 免运费' : '快递物流 · 填写地址后试算'}}</view>
         </block>
       </view>
-      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
-      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">{{contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : (quote && quote.isNegotiatedFreight ? '提交锁单' : '提交订单')))}}</button>
+      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || pickupBlocked || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
+      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || pickupBlocked || contextLoading || contextLoadFailed || !previewItems.length}}">{{contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : (quote && quote.isNegotiatedFreight ? '提交锁单' : '提交订单')))}}</button>
     </view>
   </block>
 </view>

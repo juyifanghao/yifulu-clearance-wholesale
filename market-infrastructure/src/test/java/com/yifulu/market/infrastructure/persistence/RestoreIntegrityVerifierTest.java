@@ -14,19 +14,23 @@ import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier.Evi
 import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier.VerificationReport;
 import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
+import com.yifulu.market.types.BusinessException;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -189,6 +193,7 @@ class RestoreIntegrityVerifierTest {
         assertEquals(42, report.tableCount());
         assertNull(report.flywaySchemaVersion());
         assertEquals("s3", report.storageBackend());
+        assertEquals("k1", report.activeKeyId());
         assertEquals(2L, report.evidenceRowCount());
         assertEquals(0L, report.verifiedEvidenceBlobs());
         assertEquals(List.of(), report.unreferencedEvidenceFiles());
@@ -287,6 +292,211 @@ class RestoreIntegrityVerifierTest {
         }
     }
 
+    @Test
+    void rejectsEvidencePurposeVisibilityMismatchBlindIndexMismatchAndOrphanInvoiceBidx() throws Exception {
+        Map<String, String> env = Map.of(
+                "LIVE_MODE", "true",
+                "PII_KEYS", "k1:" + KEY_1_HEX,
+                "PII_ACTIVE_KEY_ID", "k1",
+                "PII_BLIND_INDEX_KEY", BIDX_HEX,
+                "PII_ALLOW_PLAINTEXT_READ", "false");
+        var crypto = RestoreIntegrityVerifier.resolveCrypto(env);
+
+        // (a) Sensitive purpose in public/media/ and PRODUCT in private/sensitive/
+        List<EvidenceCatalogRow> sensitiveInPublic = List.of(
+                new EvidenceCatalogRow("ev_pub_leak", "public/media/voucher.png", 128L,
+                        "a".repeat(64), "PAYMENT", "image/png"));
+        IllegalStateException leakEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), sensitiveInPublic),
+                        null, null, "s3", null, null, crypto));
+        assertTrue(leakEx.getMessage().contains("visibility mismatch"));
+
+        List<EvidenceCatalogRow> productInPrivate = List.of(
+                new EvidenceCatalogRow("ev_priv_prod", "private/sensitive/item.jpg", 128L,
+                        "a".repeat(64), "PRODUCT", "image/jpeg"));
+        IllegalStateException prodEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), productInPrivate),
+                        null, null, "s3", null, null, crypto));
+        assertTrue(prodEx.getMessage().contains("visibility mismatch"));
+
+        // (b) phone_bidx and bank_account_bidx blind-index mismatches
+        FieldCipher cipher = FieldCipher.fromKeyringSpec("k1:" + KEY_1_HEX, "k1");
+        BlindIndexHasher hasher = BlindIndexHasher.create(FieldCipher.decodeKeyBytes(BIDX_HEX, "bidx"), cipher);
+
+        Map<String, List<Object[]>> badPhoneBidx = emptyPiiRows();
+        badPhoneBidx.put("trade_order", List.<Object[]>of(new Object[]{
+                "ord_1",
+                cipher.encrypt("trade_order", "ord_1", "phone_enc", "13800138000"),
+                hasher.hash(BlindIndexScope.PHONE, "13900139000")
+        }));
+        IllegalStateException phoneBidxEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, badPhoneBidx, List.of()),
+                        null, null, "s3", null, null, crypto));
+        assertTrue(phoneBidxEx.getMessage().contains("trade_order.phone_bidx"));
+
+        Map<String, List<Object[]>> badBankBidx = emptyPiiRows();
+        badBankBidx.put("invoice_profile", List.<Object[]>of(new Object[]{
+                "prof_1",
+                cipher.encrypt("invoice_profile", "prof_1", "bank_account_enc", "6222021001001234"),
+                "0".repeat(64)
+        }));
+        IllegalStateException bankBidxEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, badBankBidx, List.of()),
+                        null, null, "s3", null, null, crypto));
+        assertTrue(bankBidxEx.getMessage().contains("invoice_profile.bank_account_bidx"));
+
+        // (c) Anomalous invoice_profile row: bank_account_enc IS NULL AND bank_account_bidx IS NOT NULL
+        Map<String, List<Object[]>> orphanBidxRows = emptyPiiRows();
+        orphanBidxRows.put("invoice_profile", List.<Object[]>of(new Object[]{
+                "prof_orphan",
+                null,
+                "a".repeat(64)
+        }));
+        IllegalStateException orphanEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, orphanBidxRows, List.of()),
+                        null, null, "s3", null, null, crypto));
+        assertTrue(orphanEx.getMessage().contains("bank_account_enc IS NULL"));
+        assertTrue(orphanEx.getMessage().contains("bank_account_bidx IS NOT NULL"));
+        assertTrue(orphanEx.getMessage().contains("prof_orphan"));
+    }
+
+    @Test
+    void rejectsMissingOrCorruptedLocalEvidenceBlobsAndCountMismatch() throws Exception {
+        Map<String, String> env = Map.of(
+                "LIVE_MODE", "true",
+                "PII_KEYS", "k1:" + KEY_1_HEX,
+                "PII_ALLOW_PLAINTEXT_READ", "false");
+        var crypto = RestoreIntegrityVerifier.resolveCrypto(env);
+
+        // (d1) Missing local blob
+        Path missingDir = Files.createDirectories(tempDir.resolve("missing-ev"));
+        byte[] sampleBytes = "hello-evidence".getBytes(StandardCharsets.UTF_8);
+        List<EvidenceCatalogRow> missingCatalog = List.of(
+                new EvidenceCatalogRow("ev_missing", "private/sensitive/missing.png",
+                        sampleBytes.length, Crypto.sha256Bytes(sampleBytes), "PAYMENT", "image/png"));
+        assertThrows(BusinessException.class, () -> RestoreIntegrityVerifier.verifyWithConnection(
+                mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), missingCatalog),
+                missingDir, LocalBlobStore.forReadOnlyVerification(missingDir),
+                RestoreIntegrityVerifier.STORAGE_BACKEND_LOCAL, null, null, crypto));
+
+        // (d2) Size mismatch
+        Path sizeDir = Files.createDirectories(tempDir.resolve("size-ev"));
+        Files.createDirectories(sizeDir.resolve("private/sensitive"));
+        Files.write(sizeDir.resolve("private/sensitive/size.png"), sampleBytes);
+        List<EvidenceCatalogRow> sizeCatalog = List.of(
+                new EvidenceCatalogRow("ev_size", "private/sensitive/size.png",
+                        sampleBytes.length + 10L, Crypto.sha256Bytes(sampleBytes), "PAYMENT", "image/png"));
+        IllegalStateException sizeEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), sizeCatalog),
+                        sizeDir, LocalBlobStore.forReadOnlyVerification(sizeDir),
+                        RestoreIntegrityVerifier.STORAGE_BACKEND_LOCAL, null, null, crypto));
+        assertTrue(sizeEx.getMessage().contains("size mismatch"));
+
+        // (d3) SHA-256 mismatch with identical size
+        Path shaDir = Files.createDirectories(tempDir.resolve("sha-ev"));
+        Files.createDirectories(shaDir.resolve("private/sensitive"));
+        Files.write(shaDir.resolve("private/sensitive/sha.png"), sampleBytes);
+        List<EvidenceCatalogRow> shaCatalog = List.of(
+                new EvidenceCatalogRow("ev_sha", "private/sensitive/sha.png",
+                        sampleBytes.length, "0".repeat(64), "PAYMENT", "image/png"));
+        IllegalStateException shaEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), shaCatalog),
+                        shaDir, LocalBlobStore.forReadOnlyVerification(shaDir),
+                        RestoreIntegrityVerifier.STORAGE_BACKEND_LOCAL, null, null, crypto));
+        assertTrue(shaEx.getMessage().contains("SHA-256 mismatch"));
+
+        // (d4) expectedEvidenceCount mismatch
+        List<EvidenceCatalogRow> validCatalog = List.of(
+                new EvidenceCatalogRow("ev_ok", "private/sensitive/sha.png",
+                        sampleBytes.length, Crypto.sha256Bytes(sampleBytes), "PAYMENT", "image/png"));
+        IllegalStateException countEx = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), validCatalog),
+                        shaDir, LocalBlobStore.forReadOnlyVerification(shaDir),
+                        RestoreIntegrityVerifier.STORAGE_BACKEND_LOCAL, 2L, null, crypto));
+        assertTrue(countEx.getMessage().contains("expected manifest count"));
+    }
+
+    @Test
+    void handlesNullablePiiPlaintextFlagOmittedMultiKeyActiveIdAndDevBlindIndexDerivation() throws Exception {
+        // (e1) Nullable PII cells and PII_ALLOW_PLAINTEXT_READ=true
+        FieldCipher cipher = FieldCipher.fromKeyringSpec("k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k1");
+        Map<String, List<Object[]>> nullableAndPlaintextRows = emptyPiiRows();
+        nullableAndPlaintextRows.put("trade_order", List.<Object[]>of(
+                new Object[]{"ord_plain", "13800138000"}));
+        nullableAndPlaintextRows.put("shipment", List.<Object[]>of(
+                new Object[]{"ship_null", null},
+                new Object[]{"ship_enc", cipher.encrypt("shipment", "ship_enc", "pickup_code_enc", "87654321")}));
+        nullableAndPlaintextRows.put("invoice_profile", List.<Object[]>of(
+                new Object[]{"prof_null", null, null}));
+        nullableAndPlaintextRows.put("invoice_request", List.<Object[]>of(
+                new Object[]{"req_null", null}));
+
+        // Multi-key PII_KEYS without PII_ACTIVE_KEY_ID must emit null activeKeyId (never guessed)
+        Map<String, String> multiKeyPlaintextEnv = Map.of(
+                "LIVE_MODE", "false",
+                "PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX,
+                "PII_ALLOW_PLAINTEXT_READ", "true");
+        VerificationReport multiKeyReport = RestoreIntegrityVerifier.verifyWithConnection(
+                mockConnection(ALL_42_V2_TABLES, 0L, null, nullableAndPlaintextRows, List.of()),
+                null, null, "s3", null, null,
+                RestoreIntegrityVerifier.resolveCrypto(multiKeyPlaintextEnv));
+
+        assertTrue(multiKeyReport.allowPlaintextRead());
+        assertNull(multiKeyReport.activeKeyId());
+        assertEquals(0L, multiKeyReport.staleKeyPiiCells());
+        assertEquals(2L, multiKeyReport.totalPiiCells());
+        assertEquals(1L, multiKeyReport.encryptedPiiCells());
+        assertEquals(1L, multiKeyReport.decryptedPiiCells());
+        assertEquals(1L, multiKeyReport.unencryptedPiiCells());
+
+        // (e2) Non-live dev blind-index derivation from PICKUP_SECRET when PII_BLIND_INDEX_KEY is blank
+        String pickupSecret = "dev-pickup-secret-at-least-32-characters-long";
+        byte[] devAesKey = MessageDigest.getInstance("SHA-256")
+                .digest(("yfl-v2-field-aes:" + pickupSecret).getBytes(StandardCharsets.UTF_8));
+        byte[] devBidxKey = MessageDigest.getInstance("SHA-256")
+                .digest(("yfl-v2-blind-index:" + pickupSecret).getBytes(StandardCharsets.UTF_8));
+        FieldCipher devCipher = FieldCipher.fromKeyring(Map.of("dev-derived", devAesKey), "dev-derived");
+        BlindIndexHasher devHasher = BlindIndexHasher.create(devBidxKey, devCipher);
+
+        Map<String, List<Object[]>> devRows = emptyPiiRows();
+        devRows.put("trade_order", List.<Object[]>of(new Object[]{
+                "ord_dev_1",
+                devCipher.encrypt("trade_order", "ord_dev_1", "phone_enc", "13800138000"),
+                devHasher.hash(BlindIndexScope.PHONE, "13800138000")
+        }));
+        Map<String, String> devEnv = Map.of(
+                "LIVE_MODE", "false",
+                "PICKUP_SECRET", pickupSecret,
+                "PII_BLIND_INDEX_KEY", "   ");
+        VerificationReport devOk = RestoreIntegrityVerifier.verifyWithConnection(
+                mockConnection(ALL_42_V2_TABLES, 0L, null, devRows, List.of()),
+                null, null, "s3", null, null,
+                RestoreIntegrityVerifier.resolveCrypto(devEnv));
+        assertEquals("dev-derived", devOk.activeKeyId());
+        assertEquals(1L, devOk.decryptedPiiCells());
+
+        Map<String, List<Object[]>> devBadRows = emptyPiiRows();
+        devBadRows.put("trade_order", List.<Object[]>of(new Object[]{
+                "ord_dev_1",
+                devCipher.encrypt("trade_order", "ord_dev_1", "phone_enc", "13800138000"),
+                "0".repeat(64)
+        }));
+        IllegalStateException devBidxMismatch = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, devBadRows, List.of()),
+                        null, null, "s3", null, null,
+                        RestoreIntegrityVerifier.resolveCrypto(devEnv)));
+        assertTrue(devBidxMismatch.getMessage().contains("trade_order.phone_bidx"));
+    }
+
     private static Map<String, List<Object[]>> emptyPiiRows() {
         Map<String, List<Object[]>> rows = new LinkedHashMap<>();
         rows.put("trade_order", List.of());
@@ -350,16 +560,50 @@ class RestoreIntegrityVerifierTest {
             String sql,
             Map<String, List<Object[]>> piiRows,
             List<EvidenceCatalogRow> evidenceRows) {
+        List<String> projectedCols = parseProjectedColumns(sql);
+        String table = extractFromTable(sql);
         List<Object[]> matchedRows;
-        if (sql.contains("FROM evidence")) {
+        if ("evidence".equals(table)) {
+            List<String> expectedEvidenceCols = List.of(
+                    "id", "storage_key", "size_bytes", "lower(sha256)", "purpose", "media_type");
+            if (!expectedEvidenceCols.equals(projectedCols)) {
+                throw new AssertionError("Unexpected evidence SQL projection: " + projectedCols);
+            }
             matchedRows = evidenceRows.stream()
                     .map(r -> new Object[]{
                             r.id(), r.storageKey(), r.sizeBytes(), r.sha256(), r.purpose(), r.mediaType()
                     })
                     .toList();
+        } else if ("invoice_profile".equals(table)
+                && sql.contains("WHERE bank_account_enc IS NULL AND bank_account_bidx IS NOT NULL")) {
+            if (!List.of("id").equals(projectedCols)) {
+                throw new AssertionError("Unexpected orphan invoice_profile projection: " + projectedCols);
+            }
+            matchedRows = piiRows.getOrDefault("invoice_profile", List.of()).stream()
+                    .filter(row -> row[1] == null && row.length >= 3 && row[2] != null)
+                    .limit(1)
+                    .map(row -> new Object[]{row[0]})
+                    .toList();
         } else {
-            String table = extractFromTable(sql);
-            matchedRows = piiRows.getOrDefault(table, List.of());
+            String expectedEncCol = expectedEncColumn(table);
+            String expectedBidxCol = expectedBidxColumn(table);
+            validatePiiProjection(table, projectedCols, expectedEncCol, expectedBidxCol, sql);
+            List<Object[]> sourceRows = piiRows.getOrDefault(table, List.of());
+            List<Object[]> projected = new ArrayList<>();
+            for (Object[] row : sourceRows) {
+                if (row[1] == null) {
+                    continue;
+                }
+                if (projectedCols.size() == 3) {
+                    if (row.length < 3) {
+                        throw new AssertionError("Test row missing bidx column for " + table);
+                    }
+                    projected.add(new Object[]{row[0], row[1], row[2]});
+                } else {
+                    projected.add(new Object[]{row[0], row[1]});
+                }
+            }
+            matchedRows = projected;
         }
         return (PreparedStatement) Proxy.newProxyInstance(
                 RestoreIntegrityVerifierTest.class.getClassLoader(),
@@ -371,10 +615,65 @@ class RestoreIntegrityVerifierTest {
                 });
     }
 
+    private static List<String> parseProjectedColumns(String sql) {
+        String lower = sql.toLowerCase(Locale.ROOT);
+        int selectIdx = lower.indexOf("select ");
+        int fromIdx = lower.indexOf(" from ");
+        if (selectIdx != 0 || fromIdx <= 7) {
+            throw new AssertionError("Malformed SQL statement: " + sql);
+        }
+        String projection = sql.substring(7, fromIdx);
+        return Arrays.stream(projection.split(","))
+                .map(col -> col.strip().toLowerCase(Locale.ROOT))
+                .toList();
+    }
+
     private static String extractFromTable(String sql) {
-        int fromIdx = sql.indexOf(" FROM ");
-        int whereIdx = sql.indexOf(" WHERE ", fromIdx);
-        return sql.substring(fromIdx + 6, whereIdx).strip();
+        String lower = sql.toLowerCase(Locale.ROOT);
+        int fromIdx = lower.indexOf(" from ");
+        int whereIdx = lower.indexOf(" where ", fromIdx);
+        int orderIdx = lower.indexOf(" order by ", fromIdx);
+        int endIdx = whereIdx >= 0 ? whereIdx : (orderIdx >= 0 ? orderIdx : sql.length());
+        return sql.substring(fromIdx + 6, endIdx).strip().toLowerCase(Locale.ROOT);
+    }
+
+    private static String expectedEncColumn(String table) {
+        return switch (table) {
+            case "trade_order", "fulfillment_dispatch" -> "phone_enc";
+            case "shipment" -> "pickup_code_enc";
+            case "invoice_profile", "invoice_request" -> "bank_account_enc";
+            default -> throw new AssertionError("Unexpected PII table: " + table);
+        };
+    }
+
+    private static String expectedBidxColumn(String table) {
+        return switch (table) {
+            case "trade_order" -> "phone_bidx";
+            case "invoice_profile" -> "bank_account_bidx";
+            default -> null;
+        };
+    }
+
+    private static void validatePiiProjection(
+            String table,
+            List<String> projectedCols,
+            String expectedEncCol,
+            String expectedBidxCol,
+            String sql) {
+        if (!sql.contains("WHERE " + expectedEncCol + " IS NOT NULL")) {
+            throw new AssertionError("Missing IS NOT NULL filter on " + expectedEncCol + ": " + sql);
+        }
+        if (projectedCols.size() == 2) {
+            if (!List.of("id", expectedEncCol).equals(projectedCols)) {
+                throw new AssertionError("Unexpected PII projection for " + table + ": " + projectedCols);
+            }
+        } else if (projectedCols.size() == 3 && expectedBidxCol != null) {
+            if (!List.of("id", expectedEncCol, expectedBidxCol).equals(projectedCols)) {
+                throw new AssertionError("Unexpected PII+bidx projection for " + table + ": " + projectedCols);
+            }
+        } else {
+            throw new AssertionError("Unexpected projection column count for " + table + ": " + projectedCols);
+        }
     }
 
     private static ResultSet mockResultSet(List<Object[]> rows) {

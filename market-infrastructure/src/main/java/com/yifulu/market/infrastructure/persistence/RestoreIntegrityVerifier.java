@@ -162,7 +162,11 @@ public final class RestoreIntegrityVerifier {
             FieldCipher fieldCipher,
             boolean activeKeyIdConfigured,
             BlindIndexHasher blindIndexHasher,
-            boolean allowPlaintextRead) {}
+            boolean allowPlaintextRead) {
+        String activeKeyId() {
+            return activeKeyIdConfigured && fieldCipher != null ? fieldCipher.activeKeyId() : null;
+        }
+    }
 
     private RestoreIntegrityVerifier() {
     }
@@ -255,7 +259,7 @@ public final class RestoreIntegrityVerifier {
                     pii.unencryptedCells(),
                     pii.staleKeyCells(),
                     crypto.allowPlaintextRead(),
-                    crypto.fieldCipher() != null ? crypto.fieldCipher().activeKeyId() : null,
+                    crypto.activeKeyId(),
                     evidence.rowCount(),
                     evidence.catalogSha256(),
                     evidence.verifiedBlobs(),
@@ -304,6 +308,7 @@ public final class RestoreIntegrityVerifier {
         String rawPiiKeys = env.get("PII_KEYS");
         String configuredActiveId = env.get("PII_ACTIVE_KEY_ID");
 
+        String pickupSecret = env.get("PICKUP_SECRET");
         FieldCipher fieldCipher = null;
         boolean activeKeyIdConfigured = false;
         if (rawPiiKeys != null && !rawPiiKeys.isBlank()) {
@@ -323,7 +328,6 @@ public final class RestoreIntegrityVerifier {
         } else if (liveMode) {
             throw new IllegalArgumentException("LIVE_MODE=true requires PII_KEYS");
         } else {
-            String pickupSecret = env.get("PICKUP_SECRET");
             if (pickupSecret != null && pickupSecret.length() >= 32) {
                 byte[] devKey = sha256("yfl-v2-field-aes:" + pickupSecret);
                 fieldCipher = FieldCipher.fromKeyring(Map.of(DEV_DERIVED_KEY_ID, devKey), DEV_DERIVED_KEY_ID);
@@ -355,6 +359,13 @@ public final class RestoreIntegrityVerifier {
             if (fieldCipher != null) {
                 blindIndexHasher = BlindIndexHasher.create(bidxKey, fieldCipher);
             }
+        } else if (!liveMode && pickupSecret != null && pickupSecret.length() >= 32 && fieldCipher != null) {
+            byte[] devBidxKey = sha256("yfl-v2-blind-index:" + pickupSecret);
+            if (backupKey != null && MessageDigest.isEqual(devBidxKey, backupKey)) {
+                throw new IllegalStateException(
+                        "Derived dev blind-index key must not reuse BACKUP_ENCRYPTION_KEY");
+            }
+            blindIndexHasher = BlindIndexHasher.create(devBidxKey, fieldCipher);
         }
 
         return new CipherResolution(fieldCipher, activeKeyIdConfigured, blindIndexHasher, allowPlaintextRead);
@@ -496,6 +507,19 @@ public final class RestoreIntegrityVerifier {
             }
         }
 
+        String orphanBidxSql = "SELECT id FROM invoice_profile "
+                + "WHERE bank_account_enc IS NULL AND bank_account_bidx IS NOT NULL LIMIT 1";
+        try (PreparedStatement ps = conn.prepareStatement(
+                orphanBidxSql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+                ResultSet rs = ps.executeQuery()) {
+            if (rs.next()) {
+                String pk = rs.getString(1);
+                throw new IllegalStateException(
+                        "Anomalous invoice_profile row has bank_account_enc IS NULL and bank_account_bidx IS NOT NULL id="
+                                + pk);
+            }
+        }
+
         return new PiiAuditResult(totalCells, encryptedCells, decryptedCells, unencryptedCells, staleKeyCells);
     }
 
@@ -535,6 +559,20 @@ public final class RestoreIntegrityVerifier {
                     String normalizedSha = sha256.toLowerCase(Locale.ROOT);
                     EvidencePurpose.parse(purpose);
                     String validatedKey = validateStorageKey(storageKey);
+                    if (!LEGACY_EVIDENCE_FILE_PATTERN.matcher(validatedKey).matches()) {
+                        StorageVisibility expectedVisibility = StorageVisibility.forPurposeCode(purpose);
+                        StorageVisibility actualVisibility = validatedKey.startsWith(S3ObjectKeyGuard.PUBLIC_PREFIX)
+                                ? StorageVisibility.PUBLIC_MEDIA
+                                : StorageVisibility.PRIVATE_SENSITIVE;
+                        if (expectedVisibility != actualVisibility) {
+                            throw new IllegalStateException(
+                                    "Evidence storage_key visibility mismatch for id=" + id
+                                            + " (purpose=" + purpose
+                                            + ", expected=" + expectedVisibility
+                                            + ", actual=" + actualVisibility
+                                            + ", key=" + validatedKey + ")");
+                        }
+                    }
 
                     catalogRows.add(new EvidenceCatalogRow(
                             id, validatedKey, sizeBytes, normalizedSha, purpose, mediaType));

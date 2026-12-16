@@ -558,6 +558,131 @@ class MarketApplicationTests {
         assertTrue(ok5kRes.body().contains("\"status\":\"MISMATCH_DETECTED\""));
     }
 
+    @Test
+    void healthMonitorBindsMetricsIdempotentlyAndScrapesWithoutBlockingUnderDegradation() throws Exception {
+        var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        var probeStarted = new java.util.concurrent.CountDownLatch(1);
+        var releaseProbe = new java.util.concurrent.CountDownLatch(1);
+        var storageProbeCalls = new AtomicInteger();
+        var diskProbeCalls = new AtomicInteger();
+        var schedulerHealthy = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        CatalogUnitOfWork stalledUow = new CatalogUnitOfWork() {
+            @Override
+            public <T> T transact(java.util.function.Function<com.yifulu.market.domain.shared.Repository, T> work) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public <T> T readCatalog(
+                    java.util.function.Function<com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository, T> work) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean healthy() {
+                storageProbeCalls.incrementAndGet();
+                probeStarted.countDown();
+                try {
+                    releaseProbe.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                return false;
+            }
+        };
+
+        var stalledStorage = new com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort() {
+            @Override
+            public String putObject(StorageVisibility visibility, String logicalKey, byte[] bytes,
+                    String contentType) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public byte[] getObject(StorageVisibility visibility, String objectKey) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void deleteObjectIfExists(StorageVisibility visibility, String objectKey) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PresignedDownloadUrl presignDownload(StorageVisibility visibility, String objectKey,
+                    java.time.Duration ttl) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean healthy() {
+                diskProbeCalls.incrementAndGet();
+                return false;
+            }
+        };
+
+        try (var monitor = new MarketHealthMonitor(stalledUow, stalledStorage)) {
+            monitor.attachSchedulerHeartbeat(schedulerHealthy::get);
+            monitor.bindMetrics(null);
+            monitor.bindMetrics(registry);
+            monitor.bindMetrics(registry);
+
+            assertEquals(1, registry.find("market.health.storage").gauges().size());
+            assertEquals(1, registry.find("market.health.disk").gauges().size());
+            assertEquals(1, registry.find("market.health.scheduler").gauges().size());
+
+            var storageGauge = registry.get("market.health.storage").gauge();
+            var diskGauge = registry.get("market.health.disk").gauge();
+            var schedulerGauge = registry.get("market.health.scheduler").gauge();
+
+            long startNanos = System.nanoTime();
+            double initialStorage = storageGauge.value();
+            double initialDisk = diskGauge.value();
+            double initialScheduler = schedulerGauge.value();
+            long scrapeElapsedMillis = java.util.concurrent.TimeUnit.NANOSECONDS
+                    .toMillis(System.nanoTime() - startNanos);
+
+            assertTrue(scrapeElapsedMillis < 250,
+                    "Prometheus gauge scrape must never block on slow DB/S3 probes, elapsed="
+                            + scrapeElapsedMillis + "ms");
+            assertEquals(1.0, initialStorage);
+            assertEquals(1.0, initialDisk);
+            assertEquals(1.0, initialScheduler);
+
+            assertTrue(probeStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            // Multiple scrapes while refresh is in-flight must remain non-blocking and single-flight
+            assertEquals(1.0, storageGauge.value());
+            assertEquals(1.0, diskGauge.value());
+            assertEquals(1, storageProbeCalls.get());
+
+            schedulerHealthy.set(false);
+            assertEquals(0.0, schedulerGauge.value());
+
+            releaseProbe.countDown();
+            long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while ((storageGauge.value() != 0.0 || diskGauge.value() != 0.0)
+                    && System.nanoTime() < deadlineNanos) {
+                Thread.sleep(10);
+            }
+            assertEquals(0.0, storageGauge.value());
+            assertEquals(0.0, diskGauge.value());
+            assertEquals(1, diskProbeCalls.get());
+
+            monitor.close();
+            assertEquals(0.0, storageGauge.value());
+            assertEquals(0.0, diskGauge.value());
+            assertEquals(0.0, schedulerGauge.value());
+        } finally {
+            releaseProbe.countDown();
+        }
+    }
+
     private org.springframework.mock.web.MockHttpServletResponse runPreflightReject(
             jakarta.servlet.http.HttpServletRequest request) throws Exception {
         var response = new org.springframework.mock.web.MockHttpServletResponse();

@@ -66,12 +66,22 @@ def decode_key_32_bytes(encoded: str, label: str) -> bytes:
     try:
         if HEX_256_RE.match(trimmed):
             raw = bytes.fromhex(trimmed)
-        else:
+        elif "+" in trimmed or "/" in trimmed:
+            if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", trimmed):
+                raise ValueError(f"{label} contains invalid standard Base64 characters")
+            if "=" in trimmed and len(trimmed) % 4 != 0:
+                raise ValueError(f"{label} has invalid standard Base64 padding")
             padded = trimmed + ("=" * ((4 - len(trimmed) % 4) % 4))
-            if "+" in trimmed or "/" in trimmed:
-                raw = base64.b64decode(padded, validate=True)
-            else:
-                raw = base64.urlsafe_b64decode(padded)
+            raw = base64.b64decode(padded, validate=True)
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", trimmed):
+                raise ValueError(f"{label} is not valid 64-char hex or Base64URL")
+            if "=" in trimmed and len(trimmed) % 4 != 0:
+                raise ValueError(f"{label} has invalid Base64URL padding")
+            padded = trimmed + ("=" * ((4 - len(trimmed) % 4) % 4))
+            raw = base64.urlsafe_b64decode(padded)
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError(f"{label} is not valid 64-char hex or base64") from exc
     if len(raw) != 32:
@@ -81,9 +91,8 @@ def decode_key_32_bytes(encoded: str, label: str) -> bytes:
 
 def enforce_backup_key_separation(backup_key_raw: str, env: dict[str, str]) -> None:
     backup_bytes = decode_key_32_bytes(backup_key_raw, "BACKUP_ENCRYPTION_KEY")
-    live_mode = env.get("LIVE_MODE", "false").strip().lower() == "true"
-    if live_mode and len(set(backup_bytes)) == 1:
-        raise ValueError("LIVE_MODE=true rejects trivial constant-byte BACKUP_ENCRYPTION_KEY")
+    if len(set(backup_bytes)) == 1:
+        raise ValueError("BACKUP_ENCRYPTION_KEY must not be trivial constant-byte material")
 
     raw_pii_keys = env.get("PII_KEYS", "").strip()
     if raw_pii_keys:
@@ -162,7 +171,7 @@ def resolve_java_binary() -> str:
     return resolve_jdk_tool("java")
 
 
-def resolve_cipher_classpath() -> str:
+def resolve_cipher_classpath(build_dir: Path | None = None) -> str:
     explicit = os.environ.get("JAVA_CLASSPATH")
     if explicit:
         return explicit
@@ -175,20 +184,23 @@ def resolve_cipher_classpath() -> str:
         raise FileNotFoundError(f"BackupArchiveCipher source not found: {cipher_src}")
     latest_src_mtime = cipher_src.stat().st_mtime
 
-    target_dir = ROOT / "market-infrastructure/target/classes"
-    target_class = target_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class"
-    if target_class.is_file() and target_class.stat().st_mtime >= latest_src_mtime:
-        return str(target_dir)
+    if build_dir is None:
+        target_dir = ROOT / "market-infrastructure/target/classes"
+        target_class = target_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class"
+        if target_class.is_file() and target_class.stat().st_mtime >= latest_src_mtime:
+            return str(target_dir)
+        resolved_build_dir = ROOT / ".build/backup-cipher"
+    else:
+        resolved_build_dir = Path(build_dir)
 
-    build_dir = ROOT / ".build/backup-cipher"
-    build_class = build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class"
+    build_class = resolved_build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class"
     if build_class.is_file() and build_class.stat().st_mtime >= latest_src_mtime:
-        return str(build_dir)
+        return str(resolved_build_dir)
 
-    build_dir.mkdir(parents=True, exist_ok=True)
+    resolved_build_dir.mkdir(parents=True, exist_ok=True)
     javac = resolve_jdk_tool("javac")
     subprocess.run(
-        [javac, "--release", "17", "-encoding", "UTF-8", "-d", str(build_dir), str(cipher_src)],
+        [javac, "--release", "17", "-encoding", "UTF-8", "-d", str(resolved_build_dir), str(cipher_src)],
         cwd=ROOT,
         check=True,
         capture_output=True,
@@ -196,7 +208,7 @@ def resolve_cipher_classpath() -> str:
         encoding="utf-8",
         errors="replace",
     )
-    return str(build_dir)
+    return str(resolved_build_dir)
 
 
 def sha256_file(path: Path) -> str:
@@ -270,6 +282,16 @@ def validate_evidence_storage_key(key: str) -> str:
     if filename.startswith(".") or not ALLOWED_EVIDENCE_EXT_RE.search(filename):
         raise ValueError(f"Unsupported or hidden evidence file extension: {key!r}")
     return key
+
+
+def validate_evidence_purpose_prefix(purpose: str, validated_key: str) -> None:
+    if EVIDENCE_FILE_RE.fullmatch(validated_key):
+        return
+    expected_prefix = "public/media/" if purpose == "PRODUCT" else "private/sensitive/"
+    if not validated_key.startswith(expected_prefix):
+        raise ValueError(
+            f"Evidence purpose {purpose!r} requires {expected_prefix!r} storage_key prefix: {validated_key!r}"
+        )
 
 
 def _validate_dir_segment(name: str) -> None:
@@ -437,6 +459,7 @@ def parse_and_validate_evidence_references(references: Path) -> list[dict[str, A
             ):
                 raise ValueError(f"Unsupported or malformed Evidence row metadata: id={ev_id!r}")
             validated_key = validate_evidence_storage_key(key)
+            validate_evidence_purpose_prefix(purpose, validated_key)
             if ev_id in seen_ids or validated_key in seen_keys:
                 raise ValueError(f"Duplicate Evidence id or storage_key in database export: {ev_id!r}, {validated_key!r}")
             seen_ids.add(ev_id)
@@ -610,7 +633,6 @@ def main() -> int:
     mysqldump_bin = resolve_mysql_tool("mysqldump", args.mysql_bin)
     mysql_bin = resolve_mysql_tool("mysql", args.mysql_bin)
     java_bin = resolve_java_binary()
-    cipher_cp = resolve_cipher_classpath()
 
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -618,6 +640,7 @@ def main() -> int:
 
     stage_dir = Path(tempfile.mkdtemp(prefix="yifulu-backup-stage-"))
     try:
+        cipher_cp = resolve_cipher_classpath(build_dir=stage_dir / "cipher-classes")
         cnf_path = stage_dir / "client.cnf"
         write_mysql_defaults_file(cnf_path, host, port, args.user, password)
         schema_version = query_flyway_schema_version(mysql_bin, cnf_path, database)

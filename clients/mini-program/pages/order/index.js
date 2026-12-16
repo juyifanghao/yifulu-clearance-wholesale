@@ -886,8 +886,15 @@ Page({
           orderDocError:
             (err && err.message) || "采购订单确认单加载失败，请稍后重试",
         };
-        if (err && err.loginRequired) {
+        if (
+          err &&
+          (err.loginRequired ||
+            err.status === 401 ||
+            err.code === "LOGIN_REQUIRED" ||
+            err.code === "UNAUTHORIZED")
+        ) {
           patch.authState = "LOGIN_REQUIRED";
+          patch.orderDocOpen = false;
         } else if (err && err.forbidden) {
           patch.authState = "FORBIDDEN";
         }

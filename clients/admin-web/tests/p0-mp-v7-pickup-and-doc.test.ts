@@ -42,6 +42,9 @@ function loadFreshMpModules() {
     checkoutContext: requireCjs(
       path.join(MP_ROOT, "utils/checkoutContext.js"),
     ) as Record<string, any>,
+    checkoutOrderSubmit: requireCjs(
+      path.join(MP_ROOT, "utils/checkoutOrderSubmit.js"),
+    ) as Record<string, any>,
     orderDetailModel: requireCjs(
       path.join(MP_ROOT, "utils/orderDetailModel.js"),
     ) as Record<string, any>,
@@ -135,6 +138,7 @@ function createPageHarness(
   });
 
   const mods = loadFreshMpModules();
+  const prevApiBase = mods.config.apiBase;
   if (options?.apiBase !== undefined) {
     mods.config.apiBase = options.apiBase;
   }
@@ -155,6 +159,7 @@ function createPageHarness(
   });
 
   const restore = () => {
+    mods.config.apiBase = prevApiBase;
     delete requireCjs.cache[fullPagePath];
     if (prevWx) {
       Object.defineProperty(globalThis, "wx", prevWx);
@@ -349,11 +354,41 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
           return {};
         });
 
+        h.page.setData({ method: "PICKUP" });
         await h.page.loadContext([{ listingId: "lot_empty_pp", quantity: 1 }]);
         expect(h.page.data.pickupPoints).toEqual([]);
         expect(h.page.data.pickupPointId).toBe("");
         expect(h.page.data.pickupPointsRestricted).toBe(true);
         expect(h.page.data.isTakeAllClearance).toBe(true);
+        expect(h.page.data.shopHasActivePickupPoints).toBe(true);
+        expect(h.page.data.pickupUnavailable).toBe(true);
+        expect(h.page.data.pickupUnavailableReason).toContain("快递物流");
+        expect(h.page.data.allowPickup).toBe(false);
+        expect(h.page.data.allowShip).toBe(true);
+        expect(h.page.data.deliveryMethods).toEqual(["SHIP"]);
+        expect(h.page.data.method).toBe("SHIP");
+        expect(h.page.data.deliveryConflict).toBe(false);
+        expect(h.page.data.pickupBlocked).toBe(false);
+
+        // Even if forced back to PICKUP via pickMethod or direct check, PICKUP without valid point is blocked
+        await h.page.pickMethod({ currentTarget: { dataset: { method: "PICKUP" } } });
+        expect(h.page.data.method).toBe("SHIP");
+        expect(
+          h.checkoutContext.canAutoPreviewCheckout({
+            ...h.page.data,
+            method: "PICKUP",
+            receiver: "张",
+            phone: "13800138000",
+          }),
+        ).toBe(false);
+        expect(() =>
+          h.checkoutContext.buildCheckoutPreviewPayload({
+            ...h.page.data,
+            method: "PICKUP",
+            receiver: "张",
+            phone: "13800138000",
+          }),
+        ).toThrow();
 
         // Case 2: Clearance lot with restricted filtered subset [heavyPoint] must NOT re-add officeOnly from /api/shops
         vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
@@ -389,6 +424,9 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
         ).toEqual(["pp_heavy_1"]);
         expect(h.page.data.pickupPoints[0].supportsHeavyClearance).toBe(true);
         expect(h.page.data.pickupPointId).toBe("pp_heavy_1");
+        expect(h.page.data.pickupUnavailable).toBe(false);
+        expect(h.page.data.pickupBlocked).toBe(false);
+        expect(h.page.data.allowPickup).toBe(true);
 
         // Case 3: Wholesale order loads all enabled shop.pickupPoints normally
         vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
@@ -432,7 +470,131 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       expect(checkoutWxml).toContain("item.supportsHeavyClearance");
       expect(checkoutWxml).toContain("支持重货");
       expect(checkoutWxml).toContain("isTakeAllClearance || pickupPointsRestricted");
+      expect(checkoutWxml).toContain(
+        "!isTakeAllClearance && !pickupPointsRestricted && !pickupUnavailable",
+      );
+      expect(checkoutWxml).toContain("wx:elif=\"{{pickupBlocked}}\"");
       expect(checkoutWxml).not.toContain("&amp;");
+    });
+
+    it("blocks preview and submit when allowShip=false on TAKE_ALL or whitelisted clearance with 0 eligible warehouses", async () => {
+      const h = createPageHarness("pages/checkout/index.js", {
+        apiBase: "https://mock.yifulu.test",
+      });
+      try {
+        const officeOnly = {
+          id: "pp_office_only",
+          name: "市中心写字楼自提点",
+          address: "延安路100号",
+          supportsHeavyClearance: false,
+          enabled: true,
+        };
+        const cmdSpy = vi.spyOn(h.api, "command");
+
+        vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
+          if (url === "/api/catalog/lot_pickup_only_empty") {
+            return {
+              id: "lot_pickup_only_empty",
+              scene: "CLEARANCE",
+              saleMode: "TAKE_ALL",
+              title: "重型龙门铣床（仅自提）",
+              merchantId: "mer_heavy_only",
+              merchantName: "工业重货清仓仓",
+              sellerType: "SELF_OPERATED",
+              deliveryMethods: ["PICKUP"],
+              pickupPoints: [],
+            };
+          }
+          if (url === "/api/shops/mer_heavy_only") {
+            return {
+              merchantId: "mer_heavy_only",
+              shopName: "工业重货清仓仓",
+              sellerType: "SELF_OPERATED",
+              pickupAddress: "写字楼办公室301",
+              pickupPoints: [officeOnly],
+            };
+          }
+          return {};
+        });
+
+        h.page.setData({
+          selections: [{ listingId: "lot_pickup_only_empty", quantity: 1 }],
+          receiver: "王总",
+          phone: "13800138000",
+        });
+        await h.page.loadContext([
+          { listingId: "lot_pickup_only_empty", quantity: 1 },
+        ]);
+
+        expect(h.page.data.allowShip).toBe(false);
+        expect(h.page.data.allowPickup).toBe(false);
+        expect(h.page.data.pickupUnavailable).toBe(true);
+        expect(h.page.data.pickupBlocked).toBe(true);
+        expect(h.page.data.deliveryConflict).toBe(true);
+        expect(h.page.data.deliveryMethods).toEqual([]);
+        expect(h.page.data.method).toBe("");
+        expect(h.page.data.blockedReason).toContain("自提仓库");
+        expect(h.page.data.pickupUnavailableReason).toContain("自提仓库");
+
+        expect(h.checkoutContext.canAutoPreviewCheckout(h.page.data)).toBe(
+          false,
+        );
+        expect(() =>
+          h.checkoutContext.buildCheckoutPreviewPayload({
+            ...h.page.data,
+            method: "PICKUP",
+          }),
+        ).toThrow();
+
+        const previewOk = await h.page.preview();
+        expect(previewOk).toBe(false);
+        expect(h.page.data.error).toContain("自提仓库");
+        await h.page.submit();
+        expect(h.page.data.error).toContain("自提仓库");
+        expect(cmdSpy).not.toHaveBeenCalled();
+
+        // Defense-in-depth: direct runCheckoutSubmit with stale PICKUP quote missing pickupPointId is also blocked
+        const stalePage = {
+          _unloaded: false,
+          _submitting: false,
+          data: {
+            ...h.checkoutContext.createInitialCheckoutData(false),
+            selections: [{ listingId: "lot_wl_empty", quantity: 1 }],
+            previewItems: [{ listingId: "lot_wl_empty", title: "测试", quantity: 1 }],
+            hasPickupWhitelist: true,
+            pickupPointsRestricted: true,
+            allowShip: false,
+            allowPickup: false,
+            pickupUnavailable: true,
+            method: "PICKUP",
+            receiver: "王总",
+            phone: "13800138000",
+            quote: {
+              id: "q_stale_pickup",
+              totalCents: 50000,
+              lines: [{ listingId: "lot_wl_empty", quantity: 1 }],
+              delivery: {
+                method: "PICKUP",
+                receiver: "王总",
+                phone: "13800138000",
+                address: "写字楼办公室301",
+              },
+            },
+          },
+          setData(patch: Record<string, unknown>) {
+            Object.assign(this.data, patch);
+          },
+        };
+        await h.checkoutOrderSubmit.runCheckoutSubmit(stalePage, {
+          api: h.api,
+          ui: h.ui,
+          run: (_p: any, fn: () => Promise<void>) => fn(),
+        });
+        expect(stalePage.data.error).toBeTruthy();
+        expect(cmdSpy).not.toHaveBeenCalled();
+      } finally {
+        h.restore();
+      }
     });
   });
 
@@ -662,6 +824,18 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
         expect(h.page.data.orderDocOpen).toBe(true);
         expect(h.page.data.orderDoc).toBeNull();
         expect(h.page.data.orderDocError).toBe("确认单服务暂不可用");
+
+        // Third open fails with 401 LOGIN_REQUIRED -> closes orderDocOpen so login button isn't covered
+        vi.spyOn(h.api, "request").mockRejectedValueOnce(
+          Object.assign(new Error("请先登录"), {
+            loginRequired: true,
+            status: 401,
+            code: "LOGIN_REQUIRED",
+          }),
+        );
+        await h.page.openOrderDocument();
+        expect(h.page.data.authState).toBe("LOGIN_REQUIRED");
+        expect(h.page.data.orderDocOpen).toBe(false);
       } finally {
         h.page.clearExpiryTimer();
         h.restore();
@@ -674,7 +848,146 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       expect(orderWxml).toContain("采购确认单");
       expect(orderWxml).toContain("复制确认单摘要");
       expect(orderWxml).toContain("orderDoc.antiCounterfeitSha256");
+      expect(orderWxml).toContain("瑕疵知情确认留痕");
+      expect(orderWxml).toContain("防伪核验摘要（SHA-256）");
+      expect(orderWxml).not.toContain(
+        "orderDoc.disclosureAckDigest || orderDoc.antiCounterfeitSha256",
+      );
       expect(orderWxml).not.toContain("&amp;");
+    });
+
+    it("maps real backend priceBasis tokens without leaking unknown internal tokens and keeps antiCounterfeitSha256 unshadowed by disclosureAckDigest", () => {
+      const { orderDocument } = loadFreshMpModules();
+
+      expect(orderDocument.priceBasisText("SKU_TIER_UNIT_1500")).toBe(
+        "阶梯批发价",
+      );
+      expect(orderDocument.priceBasisText("LOT_TOTAL")).toBe("整批一口价");
+      expect(orderDocument.priceBasisText("PIECE_PRICE")).toBe("按件清仓价");
+      expect(orderDocument.priceBasisText("NEGOTIATED_GOODS_TOTAL")).toBe(
+        "议价锁价",
+      );
+      expect(orderDocument.priceBasisText("INTERNAL_UNKNOWN_BASIS_V9")).toBe(
+        "",
+      );
+
+      const doc = orderDocument.normalizeOrderDocument(
+        {
+          documentNo: "DOC-CLEARANCE-BOTH",
+          antiCounterfeitSha256: "real_doc_sha256_hash_001",
+          orderId: "ord_clr_both",
+          scene: "CLEARANCE",
+          orderState: "ACTIVE",
+          paymentState: "PAID",
+          buyerId: "usr_ent_clr",
+          sellerLegalName: "易富路清仓中心",
+          lines: [
+            {
+              lineId: "l1",
+              listingId: "off_1",
+              title: "批发纸箱",
+              quantity: 100,
+              unitPriceCents: 1500,
+              priceBasis: "SKU_TIER_UNIT_1500",
+              lineSubtotalCents: 150000,
+            },
+            {
+              lineId: "l2",
+              listingId: "lot_2",
+              title: "整批清仓机床",
+              quantity: 1,
+              unitPriceCents: 500000,
+              priceBasis: "LOT_TOTAL",
+              lineSubtotalCents: 500000,
+            },
+            {
+              lineId: "l3",
+              listingId: "lot_3",
+              title: "按件清仓电机",
+              quantity: 4,
+              unitPriceCents: 20000,
+              priceBasis: "PIECE_PRICE",
+              lineSubtotalCents: 80000,
+            },
+            {
+              lineId: "l4",
+              listingId: "lot_4",
+              title: "议价锁定机组",
+              quantity: 1,
+              unitPriceCents: 300000,
+              priceBasis: "NEGOTIATED_GOODS_TOTAL",
+              lineSubtotalCents: 300000,
+            },
+            {
+              lineId: "l5",
+              listingId: "lot_5",
+              title: "未识别计价标识商品",
+              quantity: 1,
+              unitPriceCents: 10000,
+              priceBasis: "RAW_INTERNAL_DEBUG_TOKEN",
+              lineSubtotalCents: 10000,
+            },
+          ],
+          goodsCents: 1040000,
+          freightCents: 0,
+          totalCents: 1040000,
+          refundedCents: 0,
+          netPaidCents: 1040000,
+          deliveryMethod: "SHIP",
+        },
+        {
+          disclosureAckDigest: "disc_ack_digest_shadow_candidate",
+          disclosureAckAt: "2026-12-15T01:59:30Z",
+        },
+      );
+
+      expect(doc.lines.map((l: { priceBasisText: string }) => l.priceBasisText)).toEqual([
+        "阶梯批发价",
+        "整批一口价",
+        "按件清仓价",
+        "议价锁价",
+        "",
+      ]);
+      expect(doc.antiCounterfeitSha256).toBe("real_doc_sha256_hash_001");
+      expect(doc.disclosureAckDigest).toBe("disc_ack_digest_shadow_candidate");
+
+      const copyText = orderDocument.buildOrderDocumentCopyText(doc);
+      expect(copyText).toContain("[阶梯批发价]");
+      expect(copyText).toContain("[整批一口价]");
+      expect(copyText).toContain("[按件清仓价]");
+      expect(copyText).toContain("[议价锁价]");
+      expect(copyText).not.toContain("RAW_INTERNAL_DEBUG_TOKEN");
+      expect(copyText).toContain(
+        "瑕疵知情确认留痕：已确认（2026-12-15 09:59:30） · 留痕摘要：disc_ack_digest_shadow_candidate",
+      );
+      expect(copyText).toContain(
+        "防伪核验摘要（SHA-256）：real_doc_sha256_hash_001",
+      );
+
+      // Without disclosureAckDigest, disclosureAckDigest remains "" rather than copying antiCounterfeitSha256
+      const wholesaleDoc = orderDocument.normalizeOrderDocument({
+        documentNo: "DOC-WH-1",
+        antiCounterfeitSha256: "real_doc_sha256_hash_002",
+        orderId: "ord_wh_1",
+        scene: "WHOLESALE",
+        orderState: "ACTIVE",
+        paymentState: "PAID",
+        buyerId: "usr_wh",
+        sellerLegalName: "批发测试公司",
+        goodsCents: 1000,
+        freightCents: 0,
+        totalCents: 1000,
+        refundedCents: 0,
+        netPaidCents: 1000,
+        deliveryMethod: "SHIP",
+      });
+      expect(wholesaleDoc.antiCounterfeitSha256).toBe("real_doc_sha256_hash_002");
+      expect(wholesaleDoc.disclosureAckDigest).toBe("");
+      const wholesaleCopy = orderDocument.buildOrderDocumentCopyText(wholesaleDoc);
+      expect(wholesaleCopy).not.toContain("瑕疵知情确认留痕");
+      expect(wholesaleCopy).toContain(
+        "防伪核验摘要（SHA-256）：real_doc_sha256_hash_002",
+      );
     });
   });
 
@@ -817,6 +1130,9 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       );
       expect(orderWxml).toContain(
         "order.totalCents >= 200000 || (payment && payment.channel === 'BANK')",
+      );
+      expect(orderWxml).toContain(
+        "bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')) && (!payment || payment.channel === 'BANK') && bankPayee",
       );
     });
   });

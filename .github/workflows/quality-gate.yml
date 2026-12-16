@@ -286,6 +286,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -296,14 +302,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run core Python verification tests (multi-process parallel)
-        run: >-
-          python tools/run_python_tests_parallel.py
-          verification/python/test_ci_scope_and_parallel.py
-          verification/python/test_docker_smoke.py
-          verification/python/test_git_collaboration.py
-          verification/python/test_pre_pr_check.py
-          verification/python/test_seed_demo_idempotency.py
+      - name: Run all Python verification tests (multi-process parallel)
+        run: python tools/run_python_tests_parallel.py
 
       - name: Run offline delivery safety and contract sync checks
         run: python tools/check_delivery.py

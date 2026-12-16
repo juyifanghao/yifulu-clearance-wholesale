@@ -271,7 +271,7 @@ def validate(
                 errors.append(f"app env missing required S3 variable when STORAGE_BACKEND=s3: {skey}")
         s3_endpoint = app.get("S3_ENDPOINT", "").strip()
         if s3_endpoint:
-            _, endpoint_err = _parse_https_url(s3_endpoint, "S3_ENDPOINT", forbid_placeholder=False)
+            _, endpoint_err = _parse_https_url(s3_endpoint, "S3_ENDPOINT", forbid_placeholder=True)
             if endpoint_err:
                 errors.append(endpoint_err)
         s3_region = app.get("S3_REGION", "").strip()
@@ -309,6 +309,13 @@ def validate(
     raw_path_style = app.get("S3_PATH_STYLE_ACCESS", "").strip()
     if raw_path_style and raw_path_style.lower() not in ("true", "false"):
         errors.append("S3_PATH_STYLE_ACCESS must be 'true' or 'false'")
+
+    raw_webp_query = app.get("S3_WEBP_TRANSFORM_QUERY", "").strip()
+    if raw_webp_query:
+        if raw_webp_query.startswith(("?", "#")):
+            errors.append("S3_WEBP_TRANSFORM_QUERY must not start with '?' or '#'")
+        elif any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_webp_query):
+            errors.append("S3_WEBP_TRANSFORM_QUERY must not contain whitespace or control characters")
 
     cdn_origins: dict[str, str] = {}
     for cdn_key in ("S3_PUBLIC_CDN_BASE_URL", "CDN_PUBLIC_ORIGIN", "S3_PUBLIC_BASE_URL"):
@@ -393,7 +400,7 @@ def validate(
         except ValueError as exc:
             errors.append(str(exc))
 
-    if app.get("PII_ALLOW_PLAINTEXT_READ", "false").lower() != "false":
+    if (app.get("PII_ALLOW_PLAINTEXT_READ", "false").strip() or "false").lower() != "false":
         warnings.append(
             "PII_ALLOW_PLAINTEXT_READ is not 'false'; ensure legacy rows are rotated via /api/admin/reencrypt-pii and flip back to 'false' before opening traffic"
         )
@@ -464,7 +471,7 @@ def validate(
                     errors.append(f"backup env missing {rkey}")
             if not benv.get("DATA_DIR", "").strip():
                 warnings.append("backup env missing DATA_DIR (set to match compose.prod.yaml RUNTIME_DATA_DIR)")
-            if benv.get("PII_ALLOW_PLAINTEXT_READ", "false").lower() != "false":
+            if (benv.get("PII_ALLOW_PLAINTEXT_READ", "false").strip() or "false").lower() != "false":
                 warnings.append("backup env PII_ALLOW_PLAINTEXT_READ is not 'false'")
 
     check_mini_program_config(warnings, repo_root=repo_root, errors=errors, strict=strict_mini_program)

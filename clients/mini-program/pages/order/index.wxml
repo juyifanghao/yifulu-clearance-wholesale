@@ -90,7 +90,7 @@
       </block>
       <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'SUBMITTED'}}" class="note">水单审核中：财务正在核对对公到账流水{{latestVoucher.submittedText ? '（提交于 ' + latestVoucher.submittedText + '）' : ''}}</view>
       <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'REJECTED'}}" class="error">水单已驳回：{{latestVoucher.rejectReason}}</view>
-      <view wx:if="{{bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')) && bankPayee}}" class="note">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
+      <view wx:if="{{bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')) && (!payment || payment.channel === 'BANK') && bankPayee}}" class="note">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
       <view wx:if="{{!wechat && !simulator && !(bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')))}}" class="note">暂未开通在线收款，请联系商家</view>
     </view>
 
@@ -632,12 +632,17 @@
             </view>
           </view>
 
-          <view class="doc-digest-box">
-            <view class="doc-digest-label">瑕疵披露 / 防伪核验摘要（SHA-256）</view>
+          <view wx:if="{{orderDoc.disclosureAckDigest || orderDoc.disclosureAckAtText}}" class="doc-digest-box" style="margin-bottom:14rpx">
+            <view class="doc-digest-label">瑕疵知情确认留痕</view>
             <view wx:if="{{orderDoc.disclosureAckAtText}}" class="muted tabular-nums">
-              瑕疵知情确认时间：{{orderDoc.disclosureAckAtText}}
+              确认时间：{{orderDoc.disclosureAckAtText}}
             </view>
-            <view class="mono doc-digest-hash">{{orderDoc.disclosureAckDigest || orderDoc.antiCounterfeitSha256 || '—'}}</view>
+            <view wx:if="{{orderDoc.disclosureAckDigest}}" class="mono doc-digest-hash">{{orderDoc.disclosureAckDigest}}</view>
+          </view>
+
+          <view class="doc-digest-box">
+            <view class="doc-digest-label">防伪核验摘要（SHA-256）</view>
+            <view class="mono doc-digest-hash">{{orderDoc.antiCounterfeitSha256 || '—'}}</view>
           </view>
         </block>
 

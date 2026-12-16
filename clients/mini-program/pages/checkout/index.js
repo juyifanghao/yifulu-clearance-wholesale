@@ -18,6 +18,7 @@ const {
   buildFallbackToListingPatch,
   resolveCatalogSettlementContext,
   mergeShopDetails,
+  resolveCheckoutDeliveryState,
 } = require("../../utils/checkoutContext");
 const {
   runCheckoutPreview,
@@ -206,6 +207,9 @@ Page({
       contextLoadFailed: false,
       listingUnavailable: false,
       deliveryConflict: false,
+      pickupBlocked: false,
+      pickupUnavailable: false,
+      pickupUnavailableReason: "",
       blockedReason: "",
       detailLoadError: "",
     });
@@ -264,24 +268,40 @@ Page({
         rawPoints,
         pickupPointsRestricted,
         isTakeAllClearance,
+        shopHasActivePickupPoints,
+        hasWhitelist,
       } = mergeShopDetails(resolved, shop);
-      let method = this.data.method;
-      if (deliveryConflict) {
-        method = "";
-      } else if (!deliveryMethods.includes(method)) {
-        method = deliveryMethods[0];
-      }
       const { list, chosenId, selected } = normalizePickupPoints(
         rawPoints,
         this.data.pickupPointId,
       );
+      const deliveryState = resolveCheckoutDeliveryState({
+        deliveryConflict,
+        deliveryMethods,
+        currentMethod: this.data.method,
+        pickupPoints: list,
+        shopHasActivePickupPoints,
+        hasWhitelist,
+        isTakeAllClearance,
+        pickupPointsRestricted,
+      });
+      const methodChanged =
+        Boolean(this.data.quote && this.data.quote.delivery) &&
+        this.data.quote.delivery.method !== deliveryState.method;
+      const nextQuote =
+        contextLoadFailed ||
+        deliveryState.deliveryConflict ||
+        deliveryState.pickupBlocked ||
+        methodChanged
+          ? null
+          : this.data.quote;
       const disclosureView = buildDisclosureView({
         sellerType,
         shopLegalName,
         shopName,
         fulfillmentModes,
-        method,
-        quote: this.data.quote,
+        method: deliveryState.method,
+        quote: nextQuote,
         hasValidItems: valid.length > 0 && failedCount === 0,
       });
       this.setData({
@@ -290,13 +310,18 @@ Page({
         contextLoading: false,
         contextLoadFailed,
         listingUnavailable: false,
-        deliveryConflict: Boolean(deliveryConflict),
-        blockedReason: "",
+        deliveryConflict: deliveryState.deliveryConflict,
+        pickupBlocked: deliveryState.pickupBlocked,
+        pickupUnavailable: deliveryState.pickupUnavailable,
+        pickupUnavailableReason: deliveryState.pickupUnavailableReason,
+        blockedReason: deliveryState.blockedReason,
         detailLoadError,
         hasNegotiated,
         scene: resolved.scene || "",
         isTakeAllClearance: Boolean(isTakeAllClearance),
         pickupPointsRestricted: Boolean(pickupPointsRestricted),
+        shopHasActivePickupPoints: Boolean(shopHasActivePickupPoints),
+        hasPickupWhitelist: Boolean(hasWhitelist),
         shopName,
         shopLegalName,
         sellerType,
@@ -308,15 +333,16 @@ Page({
         pickupPoints: list,
         pickupPointId: chosenId,
         selectedPickupPoint: selected,
-        deliveryMethods,
-        allowShip: !deliveryConflict && deliveryMethods.includes("SHIP"),
-        allowPickup: !deliveryConflict && deliveryMethods.includes("PICKUP"),
-        method,
-        quote: contextLoadFailed || deliveryConflict ? null : this.data.quote,
+        deliveryMethods: deliveryState.deliveryMethods,
+        allowShip: deliveryState.allowShip,
+        allowPickup: deliveryState.allowPickup,
+        method: deliveryState.method,
+        quote: nextQuote,
       });
       if (
         !contextLoadFailed &&
-        !deliveryConflict &&
+        !deliveryState.deliveryConflict &&
+        !deliveryState.pickupBlocked &&
         !this.data.quote &&
         this.canAutoPreview() &&
         (!api.session || api.session())
@@ -376,7 +402,9 @@ Page({
     if (
       this._submitting ||
       !next ||
-      !this.data.deliveryMethods.includes(next)
+      !this.data.deliveryMethods.includes(next) ||
+      (next === "PICKUP" && !this.data.allowPickup) ||
+      (next === "SHIP" && !this.data.allowShip)
     ) {
       return Promise.resolve();
     }

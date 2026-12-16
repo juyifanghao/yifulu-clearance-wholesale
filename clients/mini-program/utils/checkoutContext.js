@@ -39,6 +39,11 @@ function createInitialCheckoutData(canChooseAddress) {
     scene: "",
     isTakeAllClearance: false,
     pickupPointsRestricted: false,
+    shopHasActivePickupPoints: false,
+    hasPickupWhitelist: false,
+    pickupUnavailable: false,
+    pickupUnavailableReason: "",
+    pickupBlocked: false,
     disclosureView: null,
     clearanceDisclosures: [],
     listingUnavailable: false,
@@ -157,6 +162,11 @@ function buildUnavailableStatePatch(cause) {
   return {
     listingUnavailable: true,
     deliveryConflict: false,
+    pickupBlocked: false,
+    pickupUnavailable: false,
+    pickupUnavailableReason: "",
+    shopHasActivePickupPoints: false,
+    hasPickupWhitelist: false,
     blockedReason: resolveListingUnavailableMessage(cause),
     contextLoading: false,
     contextLoadFailed: false,
@@ -185,10 +195,152 @@ function buildUnavailableStatePatch(cause) {
   };
 }
 
+function hasEnabledPickupPoint(list) {
+  return (
+    Array.isArray(list) &&
+    list.some((p) => Boolean(p && p.id && p.enabled !== false))
+  );
+}
+
+function isPickupSelectionBlocked(data) {
+  if (!data) return false;
+  if (data.pickupBlocked || data.deliveryConflict) return true;
+  if (data.method !== "PICKUP") return false;
+  if (data.pickupUnavailable || data.allowPickup === false) {
+    return true;
+  }
+  const points = Array.isArray(data.pickupPoints) ? data.pickupPoints : [];
+  if (points.length > 0) {
+    if (!data.pickupPointId) return true;
+    return !points.some((p) => p && p.id === data.pickupPointId);
+  }
+  return Boolean(
+    data.shopHasActivePickupPoints ||
+      data.hasPickupWhitelist ||
+      data.isTakeAllClearance ||
+      data.pickupPointsRestricted,
+  );
+}
+
+function resolvePickupBlockedMessage(data) {
+  if (data) {
+    if (data.pickupUnavailableReason) return data.pickupUnavailableReason;
+    if (data.blockedReason) return data.blockedReason;
+    const points = Array.isArray(data.pickupPoints) ? data.pickupPoints : [];
+    if (data.method === "PICKUP" && points.length > 0 && !data.pickupPointId) {
+      return "请先选择自提门店后再试算或提交订单";
+    }
+    if (data.isTakeAllClearance) {
+      return "当前整批清仓暂无符合重货大件要求的自提仓库，暂无法使用门店自提";
+    }
+    if (data.hasPickupWhitelist) {
+      return "当前清仓批次指定的自提网点暂不可用，暂无法使用门店自提";
+    }
+  }
+  return "当前批次暂无可用的自提仓库，请选择快递物流或返回重选";
+}
+
+function buildPickupUnavailableReason({ hasWhitelist, isTakeAllClearance, allowShip }) {
+  if (!allowShip) {
+    if (isTakeAllClearance) {
+      return "当前整批清仓仅支持门店自提，但商家暂无符合重货大件要求的自提仓库，暂无法下单，请联系商家确认或返回重选";
+    }
+    if (hasWhitelist) {
+      return "当前清仓批次仅限指定网点自提，但暂无可用的指定自提仓库，暂无法下单，请联系商家确认或返回重选";
+    }
+    return "当前商品仅支持门店自提，但商家暂无可用的自提仓库，暂无法下单，请联系商家确认或返回重选";
+  }
+  if (isTakeAllClearance) {
+    return "当前整批清仓暂无符合重货大件要求的自提仓库，已自动切换为快递物流";
+  }
+  if (hasWhitelist) {
+    return "当前清仓批次指定的自提网点暂不可用，已自动切换为快递物流";
+  }
+  return "当前批次暂无可用的自提仓库，已自动切换为快递物流";
+}
+
+function resolveCheckoutDeliveryState(params) {
+  const {
+    deliveryConflict: baseConflict = false,
+    deliveryMethods: baseMethods = [],
+    currentMethod = "",
+    pickupPoints = [],
+    shopHasActivePickupPoints = false,
+    hasWhitelist = false,
+    isTakeAllClearance = false,
+    pickupPointsRestricted = false,
+  } = params || {};
+
+  const baseAllowShip = !baseConflict && baseMethods.includes("SHIP");
+  const baseAllowPickup = !baseConflict && baseMethods.includes("PICKUP");
+  const list = Array.isArray(pickupPoints) ? pickupPoints : [];
+
+  const pickupUnavailable = Boolean(
+    baseAllowPickup &&
+      list.length === 0 &&
+      (shopHasActivePickupPoints ||
+        hasWhitelist ||
+        isTakeAllClearance ||
+        pickupPointsRestricted),
+  );
+
+  if (pickupUnavailable) {
+    const reason = buildPickupUnavailableReason({
+      hasWhitelist,
+      isTakeAllClearance,
+      allowShip: baseAllowShip,
+    });
+    if (baseAllowShip) {
+      return {
+        allowShip: true,
+        allowPickup: false,
+        deliveryMethods: ["SHIP"],
+        deliveryConflict: false,
+        pickupBlocked: false,
+        pickupUnavailable: true,
+        pickupUnavailableReason: reason,
+        blockedReason: "",
+        method: "SHIP",
+      };
+    }
+    return {
+      allowShip: false,
+      allowPickup: false,
+      deliveryMethods: [],
+      deliveryConflict: true,
+      pickupBlocked: true,
+      pickupUnavailable: true,
+      pickupUnavailableReason: reason,
+      blockedReason: reason,
+      method: "",
+    };
+  }
+
+  let method = currentMethod;
+  if (baseConflict) {
+    method = "";
+  } else if (!baseMethods.includes(method)) {
+    method = baseMethods[0] || "";
+  }
+
+  return {
+    allowShip: baseAllowShip,
+    allowPickup: baseAllowPickup,
+    deliveryMethods: baseConflict ? [] : baseMethods.slice(),
+    deliveryConflict: Boolean(baseConflict),
+    pickupBlocked: false,
+    pickupUnavailable: false,
+    pickupUnavailableReason: "",
+    blockedReason: "",
+    method,
+  };
+}
+
 function canAutoPreviewCheckout(data) {
   if (
     data.listingUnavailable ||
     data.deliveryConflict ||
+    data.pickupBlocked ||
     data.contextLoading ||
     data.contextLoadFailed ||
     data.detailLoadError
@@ -201,9 +353,7 @@ function canAutoPreviewCheckout(data) {
   const hasPhone = isValidContactPhone(data.phone);
   if (!hasSelections || !hasReceiver || !hasPhone) return false;
   if (data.method === "PICKUP") {
-    return (data.pickupPoints || []).length > 0
-      ? Boolean(data.pickupPointId)
-      : true;
+    return !isPickupSelectionBlocked(data);
   }
   return Boolean(String(data.address || "").trim());
 }
@@ -545,6 +695,12 @@ function mergeShopDetails(base, shop) {
     );
   }
 
+  const shopHasActivePickupPoints = Boolean(
+    (shop && shop.hasActivePickupPoints) ||
+      hasEnabledPickupPoint(shop && shop.pickupPoints) ||
+      hasEnabledPickupPoint(basePoints),
+  );
+
   return {
     shopName,
     shopLegalName,
@@ -554,6 +710,8 @@ function mergeShopDetails(base, shop) {
     rawPoints,
     pickupPointsRestricted: Boolean(hasWhitelist || isRestricted || isTakeAll),
     isTakeAllClearance: isTakeAll,
+    shopHasActivePickupPoints,
+    hasWhitelist,
   };
 }
 
@@ -573,23 +731,38 @@ function normalizeSelectionsForCommand(selections) {
 }
 
 function buildCheckoutPreviewPayload(data) {
+  if (data && (data.deliveryConflict || data.pickupBlocked)) {
+    throw new Error(resolvePickupBlockedMessage(data));
+  }
   const selections = normalizeSelectionsForCommand(data.selections);
   if (data.method === "PICKUP") {
-    const points = data.pickupPoints || [];
+    if (data.pickupUnavailable || data.allowPickup === false) {
+      throw new Error(resolvePickupBlockedMessage(data));
+    }
+    const points = Array.isArray(data.pickupPoints) ? data.pickupPoints : [];
     if (points.length > 0) {
-      const pointId = data.pickupPointId || points[0].id;
+      const pointId = data.pickupPointId || "";
+      const matched = pointId
+        ? points.find((p) => p && p.id === pointId)
+        : null;
+      if (!matched || !matched.id) {
+        throw new Error(resolvePickupBlockedMessage(data));
+      }
       return {
         selections,
         fromCart: Boolean(data.fromCart),
-        pickupPointId: pointId,
+        pickupPointId: matched.id,
         delivery: {
           method: "PICKUP",
           receiver: data.receiver,
           phone: data.phone,
           address: "",
-          pickupPointId: pointId,
+          pickupPointId: matched.id,
         },
       };
+    }
+    if (isPickupSelectionBlocked(data)) {
+      throw new Error(resolvePickupBlockedMessage(data));
     }
     const fallbackAddress =
       data.shopPickupAddress ||
@@ -885,6 +1058,10 @@ module.exports = {
   buildQuoteInvalidationPatch,
   buildUnavailableStatePatch,
   isValidContactPhone,
+  hasEnabledPickupPoint,
+  isPickupSelectionBlocked,
+  resolvePickupBlockedMessage,
+  resolveCheckoutDeliveryState,
   canAutoPreviewCheckout,
   buildWechatAddressDraft,
   buildFallbackToListingPatch,

@@ -112,12 +112,14 @@ function documentPaymentStateText(paymentState) {
 function priceBasisText(basis) {
   const token = String(basis || "").trim();
   if (!token) return "";
-  if (token === "TAKE_ALL") return "整批一口价";
+  if (/^SKU_TIER_UNIT_\d+$/.test(token)) return "阶梯批发价";
+  if (token === "LOT_TOTAL" || token === "TAKE_ALL") return "整批一口价";
+  if (token === "PIECE_PRICE") return "按件清仓价";
+  if (token === "NEGOTIATED_GOODS_TOTAL" || token === "QUOTATION") return "议价锁价";
   if (token === "TIERED") return "阶梯批发价";
-  if (token === "QUOTATION") return "议价锁价";
   if (token === "SAMPLE") return "拿样试购价";
   if (token === "LISTING") return "挂牌价";
-  return token;
+  return "";
 }
 
 /**
@@ -284,7 +286,6 @@ function normalizeOrderDocument(rawDoc, orderFallback) {
   const disclosureAckDigest = String(
     rawDoc.disclosureAckDigest ||
       (orderFallback && orderFallback.disclosureAckDigest) ||
-      antiCounterfeitSha256 ||
       "",
   ).trim();
   const disclosureAckAt = String(
@@ -441,12 +442,18 @@ function buildOrderDocumentCopyText(docOrRaw, orderFallback) {
   out.push(
     "下单时间：" + doc.orderCreatedText + " | 单据生成：" + doc.generatedAtText,
   );
-  if (doc.disclosureAckAtText) {
-    out.push("瑕疵知情确认：已确认（" + doc.disclosureAckAtText + "）");
+  if (doc.disclosureAckDigest || doc.disclosureAckAtText) {
+    const ackParts = [];
+    if (doc.disclosureAckAtText) {
+      ackParts.push("已确认（" + doc.disclosureAckAtText + "）");
+    }
+    if (doc.disclosureAckDigest) {
+      ackParts.push("留痕摘要：" + doc.disclosureAckDigest);
+    }
+    out.push("瑕疵知情确认留痕：" + ackParts.join(" · "));
   }
   out.push(
-    "防伪/披露摘要（SHA-256）：" +
-      (doc.disclosureAckDigest || doc.antiCounterfeitSha256 || "—"),
+    "防伪核验摘要（SHA-256）：" + (doc.antiCounterfeitSha256 || "—"),
   );
   return out.join("\n");
 }
@@ -457,6 +464,7 @@ module.exports = {
   fulfillmentSummaryText,
   documentOrderStateText,
   documentPaymentStateText,
+  priceBasisText,
   normalizeOrderDocument,
   buildOrderDocumentCopyText,
 };

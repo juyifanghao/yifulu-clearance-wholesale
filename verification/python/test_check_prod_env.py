@@ -384,6 +384,88 @@ class CheckProdEnvTests(unittest.TestCase):
             for secret in secrets:
                 self.assertNotIn(secret, combined)
 
+    def test_blank_pii_allow_plaintext_read_defaults_to_false_without_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _make_fake_repo(tmp_path, "https://api.yifulu-prod.cn")
+            for blank_val in ("", "   "):
+                env = _base_app_env()
+                env["PII_ALLOW_PLAINTEXT_READ"] = blank_val
+                benv = _base_backup_env()
+                benv["PII_ALLOW_PLAINTEXT_READ"] = blank_val
+                app_env = _write_env(tmp_path / "app-blank.env", env)
+                backup_env = _write_env(tmp_path / "backup-blank.env", benv)
+                errors, warnings = check_prod_env.validate(app_env, backup_env, repo_root=repo)
+                self.assertEqual(errors, [])
+                self.assertEqual(warnings, [])
+
+            env_true = _base_app_env()
+            env_true["PII_ALLOW_PLAINTEXT_READ"] = "true"
+            benv_true = _base_backup_env()
+            benv_true["PII_ALLOW_PLAINTEXT_READ"] = "true"
+            errors_t, warnings_t = check_prod_env.validate(
+                _write_env(tmp_path / "app-true.env", env_true),
+                _write_env(tmp_path / "backup-true.env", benv_true),
+                repo_root=repo,
+            )
+            self.assertEqual(errors_t, [])
+            self.assertEqual(len(warnings_t), 2)
+
+    def test_s3_endpoint_rejects_placeholder_and_local_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _make_fake_repo(tmp_path, "https://api.yifulu-prod.cn")
+            for bad_ep in (
+                "https://oss.example.com",
+                "https://localhost:9000",
+                "https://127.0.0.1:9000",
+                "https://REPLACE_WITH_S3_ENDPOINT.aliyuncs.com",
+            ):
+                with self.subTest(endpoint=bad_ep):
+                    env = _base_app_env()
+                    env.update(
+                        {
+                            "STORAGE_BACKEND": "s3",
+                            "S3_ENDPOINT": bad_ep,
+                            "S3_REGION": "oss-cn-hangzhou",
+                            "S3_ACCESS_KEY_ID": S3_AK,
+                            "S3_SECRET_ACCESS_KEY": S3_SK,
+                            "S3_PUBLIC_BUCKET": "yifulu-prod-public",
+                            "S3_PRIVATE_BUCKET": "yifulu-prod-private",
+                        }
+                    )
+                    app_env = _write_env(tmp_path / "app_bad_ep.env", env)
+                    errors, _ = check_prod_env.validate(app_env, None, repo_root=repo)
+                    self.assertTrue(any("S3_ENDPOINT" in e for e in errors), f"{bad_ep} -> {errors}")
+
+    def test_s3_webp_transform_query_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _make_fake_repo(tmp_path, "https://api.yifulu-prod.cn")
+            for valid_query in ("", "x-oss-process=image/format,webp"):
+                env = _base_app_env()
+                env["S3_WEBP_TRANSFORM_QUERY"] = valid_query
+                errors, warnings = check_prod_env.validate(
+                    _write_env(tmp_path / "app_ok_webp.env", env), None, repo_root=repo
+                )
+                self.assertEqual(errors, [])
+                self.assertEqual(warnings, [])
+
+            for bad_query in (
+                "?x-oss-process=image/format,webp",
+                "#fragment",
+                "x-oss-process=image/format,webp extra",
+                "x-oss\tprocess",
+                "x-oss\x00process",
+            ):
+                with self.subTest(query=bad_query):
+                    env = _base_app_env()
+                    env["S3_WEBP_TRANSFORM_QUERY"] = bad_query
+                    errors, _ = check_prod_env.validate(
+                        _write_env(tmp_path / "app_bad_webp.env", env), None, repo_root=repo
+                    )
+                    self.assertTrue(any("S3_WEBP_TRANSFORM_QUERY" in e for e in errors), f"{bad_query!r} -> {errors}")
+
 
 if __name__ == "__main__":
     unittest.main()

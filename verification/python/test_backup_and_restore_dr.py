@@ -1,6 +1,7 @@
 """Comprehensive unit tests for `tools/backup_market.py` and `tools/restore_verify.py` (mysql-v2 DR)."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -285,8 +286,78 @@ class BackupMarketUnitTests(unittest.TestCase):
         v2_derived = hashlib.sha256(f"yfl-v2-field-aes:{secret}".encode("utf-8")).hexdigest()
         with self.assertRaisesRegex(ValueError, "derived PII"):
             backup_market.enforce_backup_key_separation(v2_derived, {"PICKUP_SECRET": secret})
-        with self.assertRaisesRegex(ValueError, "constant-byte"):
-            backup_market.enforce_backup_key_separation("aa" * 32, {"LIVE_MODE": "true"})
+        for env_case in ({}, {"LIVE_MODE": "false"}, {"LIVE_MODE": "true"}):
+            with self.subTest(env=env_case):
+                with self.assertRaisesRegex(ValueError, "constant-byte"):
+                    backup_market.enforce_backup_key_separation("aa" * 32, env_case)
+
+    def test_decode_key_32_bytes_validates_base64url_strictly(self) -> None:
+        raw_key = bytes.fromhex(BACKUP_KEY_HEX)
+        std_b64 = base64.b64encode(raw_key).decode("ascii")
+        url_b64_padded = base64.urlsafe_b64encode(raw_key).decode("ascii")
+        url_b64_unpadded = url_b64_padded.rstrip("=")
+
+        self.assertEqual(backup_market.decode_key_32_bytes(BACKUP_KEY_HEX, "K"), raw_key)
+        self.assertEqual(backup_market.decode_key_32_bytes(std_b64, "K"), raw_key)
+        self.assertEqual(backup_market.decode_key_32_bytes(url_b64_padded, "K"), raw_key)
+        self.assertEqual(backup_market.decode_key_32_bytes(url_b64_unpadded, "K"), raw_key)
+
+        bad_inputs = [
+            "!" + url_b64_padded,
+            url_b64_unpadded[:10] + "$" + url_b64_unpadded[10:],
+            url_b64_unpadded[:10] + " " + url_b64_unpadded[10:],
+            url_b64_unpadded[:20] + "=" + url_b64_unpadded[20:],
+            url_b64_unpadded[:-1] + "=",
+            "====",
+        ]
+        for bad in bad_inputs:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    backup_market.decode_key_32_bytes(bad, "K")
+
+    def test_parse_evidence_references_enforces_purpose_and_prefix_alignment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Legacy file_<32hex>.bin remains compatible with any valid purpose
+            legacy_refs = tmp_path / "legacy.jsonl"
+            legacy_key = "file_0123456789abcdef0123456789abcdef.bin"
+            legacy_refs.write_text(
+                json.dumps(["ev_leg_1", legacy_key, 12, "a" * 64, "PRODUCT", "application/octet-stream"])
+                + "\n"
+                + json.dumps(["ev_leg_2", "file_fedcba9876543210fedcba9876543210.bin", 12, "b" * 64, "PAYMENT", "application/octet-stream"])
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(len(backup_market.parse_and_validate_evidence_references(legacy_refs)), 2)
+
+            bad_cases = [
+                ("PRODUCT", "private/sensitive/prod.jpg"),
+                ("QUALIFICATION", "public/media/qual.jpg"),
+                ("PAYMENT", "public/media/voucher.pdf"),
+                ("AFTERSALES", "public/media/aftersales.jpg"),
+                ("INVOICE", "public/media/inv.pdf"),
+                ("WAREHOUSE_RECEIPT", "public/media/wh.pdf"),
+            ]
+            for idx, (purpose, key) in enumerate(bad_cases, start=1):
+                with self.subTest(purpose=purpose, key=key):
+                    bad_refs = tmp_path / f"bad_{idx}.jsonl"
+                    bad_refs.write_text(
+                        json.dumps([f"ev_{idx}", key, 64, "a" * 64, purpose, "image/jpeg"]) + "\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(ValueError):
+                        backup_market.parse_and_validate_evidence_references(bad_refs)
+
+    def test_backup_env_example_documents_live_mode_active_key_and_blind_index(self) -> None:
+        backup_env_example = (ROOT / ".env.backup.example").read_text(encoding="utf-8")
+        for line in (
+            "LIVE_MODE=true",
+            "PII_KEYS=",
+            "PII_ACTIVE_KEY_ID=",
+            "PII_BLIND_INDEX_KEY=",
+            "PII_ALLOW_PLAINTEXT_READ=false",
+        ):
+            self.assertIn(line, backup_env_example)
 
 
 class RestoreVerifyUnitTests(unittest.TestCase):
@@ -449,6 +520,53 @@ class RestoreVerifyUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                 restore_verify.extract_and_verify_bundle(bad_bundle, work_bad)
 
+    def test_validate_manifest_evidence_catalog_rejects_purpose_prefix_mismatch(self) -> None:
+        for purpose, key in (
+            ("PRODUCT", "private/sensitive/item.jpg"),
+            ("PAYMENT", "public/media/voucher.pdf"),
+            ("INVOICE", "public/media/inv.pdf"),
+        ):
+            with self.subTest(purpose=purpose, key=key):
+                rows = [
+                    {
+                        "id": "ev_1",
+                        "mediaType": "image/jpeg",
+                        "purpose": purpose,
+                        "sha256": "a" * 64,
+                        "sizeBytes": 16,
+                        "storageKey": key,
+                    }
+                ]
+                manifest = {
+                    "evidenceCatalog": {
+                        "count": 1,
+                        "sha256": backup_market.compute_evidence_catalog_sha256(rows),
+                        "rows": rows,
+                    }
+                }
+                with self.assertRaises(ValueError):
+                    restore_verify.validate_manifest_evidence_catalog(manifest, required=True)
+
+        # Legacy key remains accepted regardless of purpose
+        legacy_rows = [
+            {
+                "id": "ev_legacy",
+                "mediaType": "application/octet-stream",
+                "purpose": "PRODUCT",
+                "sha256": "a" * 64,
+                "sizeBytes": 16,
+                "storageKey": "file_0123456789abcdef0123456789abcdef.bin",
+            }
+        ]
+        legacy_manifest = {
+            "evidenceCatalog": {
+                "count": 1,
+                "sha256": backup_market.compute_evidence_catalog_sha256(legacy_rows),
+                "rows": legacy_rows,
+            }
+        }
+        self.assertIsNotNone(restore_verify.validate_manifest_evidence_catalog(legacy_manifest, required=True))
+
     def test_sql_dump_safety_accepts_v2_migrations_and_rejects_dangerous_sql(self) -> None:
         for migration in sorted((ROOT / "db" / "migration-v2").glob("V*.sql")):
             with self.subTest(migration=migration.name):
@@ -495,15 +613,53 @@ class RestoreVerifyUnitTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         restore_verify.verify_mysql_least_privilege("mysql", cnf, {"yifulu_prod"}, False)
 
+    def test_find_mysql_driver_jar_uses_maven_home_settings_and_numeric_version_sort(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            maven_home = tmp_path / "apache-maven"
+            (maven_home / "conf").mkdir(parents=True)
+            custom_repo = tmp_path / "custom-m2-repo"
+            (maven_home / "conf" / "settings.xml").write_text(
+                f"<settings><localRepository>{custom_repo}</localRepository></settings>\n",
+                encoding="utf-8",
+            )
+            driver_base = custom_repo / "com/mysql/mysql-connector-j"
+            for ver in ("8.0.9", "8.0.33", "9.1.0", "10.0.0"):
+                vdir = driver_base / ver
+                vdir.mkdir(parents=True)
+                (vdir / f"mysql-connector-j-{ver}.jar").write_bytes(b"jar")
+            (driver_base / "10.0.0" / "mysql-connector-j-10.0.0-sources.jar").write_bytes(b"src")
+            (driver_base / "10.0.0" / "mysql-connector-j-10.0.0-javadoc.jar").write_bytes(b"doc")
+
+            with mock.patch.object(restore_verify, "STANDARD_MVN_SETTINGS", []):
+                with mock.patch.dict(os.environ, {"MAVEN_HOME": str(maven_home)}, clear=False):
+                    os.environ.pop("MYSQL_JDBC_JAR", None)
+                    os.environ.pop("M2_HOME", None)
+                    with mock.patch("pathlib.Path.home", return_value=tmp_path / "empty-home"):
+                        found = restore_verify.find_mysql_driver_jar(tmp_path)
+                        self.assertEqual(found, driver_base / "10.0.0" / "mysql-connector-j-10.0.0.jar")
+
+                        # Also confirm 8.0.33 > 8.0.9 (not lexicographic 8.0.9 > 8.0.33)
+                        shutil.rmtree(driver_base / "9.1.0")
+                        shutil.rmtree(driver_base / "10.0.0")
+                        found_8 = restore_verify.find_mysql_driver_jar(tmp_path)
+                        self.assertEqual(found_8, driver_base / "8.0.33" / "mysql-connector-j-8.0.33.jar")
+
     def test_java_cipher_and_verifier_standalone_compilation_and_roundtrip(self) -> None:
-        # Ensure pure-JDK standalone javac compilation works even without Maven target/classes.
+        # Force pure-JDK standalone javac compilation into isolated temp build dirs (bypassing target/classes).
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("JAVA_CLASSPATH", None)
-            cipher_cp = backup_market.resolve_cipher_classpath()
             java_bin = backup_market.resolve_java_binary()
 
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
+                cipher_build = tmp_path / "cipher-build"
+                cipher_cp = backup_market.resolve_cipher_classpath(build_dir=cipher_build)
+                self.assertEqual(cipher_cp, str(cipher_build))
+                self.assertTrue(
+                    (cipher_build / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class").is_file()
+                )
+
                 plain_bundle = self._build_local_bundle(
                     tmp_path, {"public/media/ev_roundtrip.jpg": b"\xff\xd8\xffroundtrip"}
                 )
@@ -584,14 +740,19 @@ class RestoreVerifyUnitTests(unittest.TestCase):
                     b"\xff\xd8\xffroundtrip",
                 )
 
-                # Also verify RestoreIntegrityVerifier standalone classpath compiles cleanly and enforces *_test guard.
+                # Always force standalone javac compilation of _verifier_source_paths() into temp build_dir.
+                verifier_build = tmp_path / "verifier-build"
                 has_driver = True
                 try:
                     restore_verify.find_mysql_driver_jar(verify_work)
                 except FileNotFoundError:
                     has_driver = False
                 if has_driver:
-                    verifier_cp = restore_verify.resolve_verifier_classpath(verify_work)
+                    verifier_cp = restore_verify.resolve_verifier_classpath(verify_work, build_dir=verifier_build)
+                    self.assertTrue(
+                        (verifier_build / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class").is_file()
+                    )
+                    self.assertTrue(verifier_cp.startswith(str(verifier_build) + os.pathsep))
                     cli_res = subprocess.run(
                         [
                             java_bin,
@@ -611,6 +772,15 @@ class RestoreVerifyUnitTests(unittest.TestCase):
                     )
                     self.assertNotEqual(cli_res.returncode, 0)
                     self.assertIn("*_test", cli_res.stderr + cli_res.stdout)
+                else:
+                    dummy_jar = tmp_path / "dummy-mysql.jar"
+                    dummy_jar.write_bytes(b"")
+                    with mock.patch.object(restore_verify, "find_mysql_driver_jar", return_value=dummy_jar):
+                        verifier_cp = restore_verify.resolve_verifier_classpath(verify_work, build_dir=verifier_build)
+                    self.assertTrue(
+                        (verifier_build / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class").is_file()
+                    )
+                    self.assertIn(str(verifier_build), verifier_cp)
 
 
 if __name__ == "__main__":

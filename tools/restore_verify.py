@@ -45,6 +45,7 @@ resolve_java_binary = backup_market.resolve_java_binary
 resolve_jdk_tool = backup_market.resolve_jdk_tool
 resolve_mysql_tool = backup_market.resolve_mysql_tool
 sha256_file = backup_market.sha256_file
+validate_evidence_purpose_prefix = backup_market.validate_evidence_purpose_prefix
 validate_evidence_storage_key = backup_market.validate_evidence_storage_key
 write_mysql_defaults_file = backup_market.write_mysql_defaults_file
 
@@ -82,27 +83,62 @@ def parse_jdbc_target(jdbc_url: str) -> tuple[str, str, int, str, str]:
     return prefix, host, port, db_name, query_suffix
 
 
+def _candidate_maven_repo_roots() -> list[Path]:
+    settings_candidates: list[Path] = [Path.home() / ".m2/settings.xml"]
+    for env_var in ("MAVEN_HOME", "M2_HOME"):
+        home_val = os.environ.get(env_var, "").strip()
+        if home_val:
+            settings_candidates.append(Path(home_val) / "conf/settings.xml")
+    settings_candidates.extend(STANDARD_MVN_SETTINGS)
+
+    repo_roots: list[Path] = []
+    seen_settings: set[Path] = set()
+    seen_repos: set[Path] = set()
+    for settings_xml in settings_candidates:
+        resolved_settings = settings_xml.expanduser()
+        if resolved_settings in seen_settings or not resolved_settings.is_file():
+            continue
+        seen_settings.add(resolved_settings)
+        try:
+            tree = ET.fromstring(resolved_settings.read_text(encoding="utf-8"))
+            for elem in tree.iter():
+                if elem.tag.endswith("localRepository") and elem.text and elem.text.strip():
+                    repo_path = Path(elem.text.strip()).expanduser()
+                    if repo_path not in seen_repos:
+                        seen_repos.add(repo_path)
+                        repo_roots.append(repo_path)
+        except Exception:
+            pass
+
+    default_repo = (Path.home() / ".m2/repository").expanduser()
+    if default_repo not in seen_repos:
+        repo_roots.append(default_repo)
+    return repo_roots
+
+
+def _mysql_jar_version_key(jar_path: Path) -> tuple[tuple[int, ...], int, str]:
+    ver_dir = jar_path.parent.name
+    nums = tuple(int(part) for part in re.findall(r"\d+", ver_dir or jar_path.stem))
+    is_release = 0 if "-" in ver_dir else 1
+    return (nums, is_release, jar_path.name)
+
+
 def find_mysql_driver_jar(work_dir: Path) -> Path:
     explicit = os.environ.get("MYSQL_JDBC_JAR")
     if explicit and Path(explicit).is_file():
         return Path(explicit)
 
-    repo_roots: list[Path] = [Path.home() / ".m2/repository"]
-    for settings_xml in STANDARD_MVN_SETTINGS:
-        if settings_xml.is_file():
-            try:
-                tree = ET.fromstring(settings_xml.read_text(encoding="utf-8"))
-                for elem in tree.iter():
-                    if elem.tag.endswith("localRepository") and elem.text and elem.text.strip():
-                        repo_roots.insert(0, Path(elem.text.strip()))
-            except Exception:
-                pass
-    for repo in repo_roots:
-        candidates = sorted(repo.glob("com/mysql/mysql-connector-j/*/*.jar"))
+    for repo in _candidate_maven_repo_roots():
+        candidates = list(repo.glob("com/mysql/mysql-connector-j/*/*.jar"))
         non_sources = [
-            c for c in candidates if not c.name.endswith("-sources.jar") and not c.name.endswith("-javadoc.jar")
+            c
+            for c in candidates
+            if not c.name.endswith("-sources.jar")
+            and not c.name.endswith("-javadoc.jar")
+            and not c.name.endswith("-tests.jar")
         ]
         if non_sources:
+            non_sources.sort(key=_mysql_jar_version_key)
             return non_sources[-1]
 
     for fat_jar in sorted((ROOT / "market-app/target").glob("market-app-*.jar")):
@@ -135,7 +171,7 @@ def _verifier_source_paths() -> list[Path]:
     return [p for p in sources if p.is_file()]
 
 
-def resolve_verifier_classpath(work_dir: Path) -> str:
+def resolve_verifier_classpath(work_dir: Path, build_dir: Path | None = None) -> str:
     explicit = os.environ.get("JAVA_CLASSPATH")
     if explicit:
         return explicit
@@ -152,26 +188,28 @@ def resolve_verifier_classpath(work_dir: Path) -> str:
         ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
         ROOT / "market-infrastructure/target/classes/com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
     ]
-    if all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in target_markers) and all(
-        (d / "com").is_dir() for d in module_dirs
+    if (
+        build_dir is None
+        and all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in target_markers)
+        and all((d / "com").is_dir() for d in module_dirs)
     ):
         base_entries = [str(d) for d in module_dirs]
     else:
-        build_dir = ROOT / ".build/restore-verifier"
+        resolved_build_dir = Path(build_dir) if build_dir is not None else (work_dir / "restore-verifier-classes")
         build_markers = [
-            build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
-            build_dir / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
+            resolved_build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
+            resolved_build_dir / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
         ]
         if not all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in build_markers):
-            build_dir.mkdir(parents=True, exist_ok=True)
-            arg_file = build_dir / "restore-verifier-sources.txt"
+            resolved_build_dir.mkdir(parents=True, exist_ok=True)
+            arg_file = resolved_build_dir / "restore-verifier-sources.txt"
             arg_file.write_text(
                 "\n".join('"' + str(p).replace("\\", "/") + '"' for p in source_paths),
                 encoding="utf-8",
             )
             javac = resolve_jdk_tool("javac")
             subprocess.run(
-                [javac, "--release", "17", "-encoding", "UTF-8", "-d", str(build_dir), "@" + str(arg_file)],
+                [javac, "--release", "17", "-encoding", "UTF-8", "-d", str(resolved_build_dir), "@" + str(arg_file)],
                 cwd=ROOT,
                 check=True,
                 capture_output=True,
@@ -179,7 +217,7 @@ def resolve_verifier_classpath(work_dir: Path) -> str:
                 encoding="utf-8",
                 errors="replace",
             )
-        base_entries = [str(build_dir)]
+        base_entries = [str(resolved_build_dir)]
     driver_jar = find_mysql_driver_jar(work_dir)
     return sep.join([*base_entries, str(driver_jar)])
 
@@ -596,7 +634,8 @@ def validate_manifest_evidence_catalog(manifest: dict[str, Any], *, required: bo
             or not media_type.strip()
         ):
             raise ValueError(f"Malformed evidenceCatalog row: {row!r}")
-        validate_evidence_storage_key(key)
+        validated_key = validate_evidence_storage_key(key)
+        validate_evidence_purpose_prefix(purpose, validated_key)
 
     actual_sha = compute_evidence_catalog_sha256(rows)
     if actual_sha != digest.lower():
@@ -976,8 +1015,8 @@ def main() -> int:
     created_by_this_process = False
     try:
         write_mysql_defaults_file(cnf_path, host, port, restore_user, password)
-        cipher_cp = resolve_cipher_classpath()
-        verifier_cp = resolve_verifier_classpath(work_dir)
+        cipher_cp = resolve_cipher_classpath(build_dir=work_dir / "cipher-classes")
+        verifier_cp = resolve_verifier_classpath(work_dir, build_dir=work_dir / "verifier-classes")
 
         bundle_zip = work_dir / "decrypted-bundle.zip"
         dec_cmd = [
