@@ -18,6 +18,14 @@ export interface RoleBindRequest {
   prefillUserId: string;
 }
 
+function formatRoleBindingError(cause: unknown): string {
+  const err = cause as { status?: number; code?: string } | undefined;
+  if (err?.status === 404 || err?.code === "NOT_FOUND") {
+    return "未找到对应的成员账号或角色，请核对账号编号";
+  }
+  return cause instanceof Error ? cause.message : "角色绑定变更失败";
+}
+
 export function RoleBindingModal({
   request,
   isPlatform,
@@ -36,7 +44,7 @@ export function RoleBindingModal({
   isPlatform: boolean;
   liveUserId?: string;
   merchantId: string;
-  merchants: Merchant[];
+  merchants: ReadonlyArray<Pick<Merchant, "id" | "name">>;
   remoteRoles: RemoteRoleItem[];
   roleById: Map<string, RemoteRoleItem>;
   knownAccounts: Array<[string, string]>;
@@ -56,11 +64,11 @@ export function RoleBindingModal({
   useEffect(() => {
     if (!request) return;
     setBindError("");
-    setBindScopeType(request.defaultScopeType);
-    setBindScopeId(request.defaultScopeId);
+    setBindScopeType(isPlatform ? "PLATFORM" : "MERCHANT");
+    setBindScopeId(isPlatform ? "" : request.defaultScopeId || merchantId || merchants[0]?.id || "");
     setBindRoleId(request.defaultRoleId);
     setBindUserId(request.prefillUserId);
-  }, [request]);
+  }, [request, isPlatform, merchantId, merchants]);
 
   const bindSelectedHint = useMemo(
     () => formatSelectedAccountHint(bindUserId, memberAccountIndex),
@@ -86,9 +94,7 @@ export function RoleBindingModal({
         setBindUserId("");
       },
       onError: (cause) => {
-        setBindError(
-          cause instanceof Error ? cause.message : "角色绑定变更失败",
-        );
+        setBindError(formatRoleBindingError(cause));
       },
     },
   );
@@ -139,7 +145,10 @@ export function RoleBindingModal({
                   key={uid}
                   color={bindUserId === uid ? "blue" : "default"}
                   className="m-0 cursor-pointer"
-                  onClick={() => setBindUserId(uid)}
+                  onClick={() => {
+                    setBindUserId(uid);
+                    setBindError("");
+                  }}
                 >
                   {name}
                 </Tag>
@@ -154,7 +163,10 @@ export function RoleBindingModal({
           </div>
           <Input
             value={bindUserId}
-            onChange={(e) => setBindUserId(e.target.value)}
+            onChange={(e) => {
+              setBindUserId(e.target.value);
+              setBindError("");
+            }}
             placeholder="点击上方快捷选择，或粘贴成员账号编号"
           />
           {bindSelectedHint && (
@@ -172,19 +184,12 @@ export function RoleBindingModal({
             <Select
               value={bindScopeType}
               className="w-full"
-              onChange={(next: "PLATFORM" | "MERCHANT") => {
-                setBindScopeType(next);
-                if (next === "PLATFORM") setBindScopeId("");
-                else if (!bindScopeId) {
-                  setBindScopeId(merchantId || merchants[0]?.id || "");
-                }
-              }}
-              options={[
-                ...(isPlatform
+              disabled
+              options={
+                isPlatform
                   ? [{ label: "平台全局", value: "PLATFORM" as const }]
-                  : []),
-                { label: "指定商家", value: "MERCHANT" as const },
-              ]}
+                  : [{ label: "指定商家", value: "MERCHANT" as const }]
+              }
             />
           </div>
 
@@ -197,19 +202,26 @@ export function RoleBindingModal({
             </div>
             {bindScopeType === "PLATFORM" ? (
               <Input value="平台全局" disabled readOnly />
-            ) : merchants.length > 0 ? (
+            ) : merchants.length > 1 ? (
               <Select
                 value={bindScopeId || undefined}
                 placeholder="-- 请选择商家 --"
-                onChange={setBindScopeId}
+                onChange={(val) => {
+                  setBindScopeId(val);
+                  setBindError("");
+                }}
                 className="w-full"
                 options={merchants.map((m) => ({ label: m.name, value: m.id }))}
               />
             ) : (
               <Input
-                value={bindScopeId}
-                onChange={(e) => setBindScopeId(e.target.value)}
-                placeholder="输入所属商家编号"
+                value={
+                  merchants.find((m) => m.id === bindScopeId)?.name ??
+                  merchants[0]?.name ??
+                  "当前经营店铺"
+                }
+                disabled
+                readOnly
               />
             )}
           </div>
@@ -223,7 +235,10 @@ export function RoleBindingModal({
             <Select
               value={bindRoleId || undefined}
               placeholder="-- 请选择角色 --"
-              onChange={setBindRoleId}
+              onChange={(val) => {
+                setBindRoleId(val);
+                setBindError("");
+              }}
               className="w-full"
               options={remoteRoles.map((r) => ({
                 label: `${ROLE_CODE_LABEL[r.code] ?? r.name}（${r.permissions.length} 项权限）`,
@@ -233,7 +248,10 @@ export function RoleBindingModal({
           ) : (
             <Input
               value={bindRoleId}
-              onChange={(e) => setBindRoleId(e.target.value)}
+              onChange={(e) => {
+                setBindRoleId(e.target.value);
+                setBindError("");
+              }}
               placeholder="请先新建角色"
             />
           )}

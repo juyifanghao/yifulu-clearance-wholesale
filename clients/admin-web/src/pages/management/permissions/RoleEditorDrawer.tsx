@@ -3,6 +3,7 @@ import { PERMISSION_LABELS } from "../../../components/primitives";
 import {
   MERCHANT_PERM_GROUPS,
   PLATFORM_PERM_GROUPS,
+  ROLE_CODE_LABEL,
 } from "../../../constants/domainLabels";
 
 export interface RemoteRoleItem {
@@ -39,7 +40,11 @@ export function RoleEditorDrawer({
     <Drawer
       open={Boolean(role)}
       size="large"
-      title={role ? `岗位权限矩阵 · ${role.name}` : "岗位权限矩阵"}
+      title={
+        role
+          ? `岗位权限矩阵 · ${ROLE_CODE_LABEL[role.code] ?? role.name}`
+          : "岗位权限矩阵"
+      }
       onClose={onClose}
       footer={
         <div className="flex items-center justify-end">

@@ -159,6 +159,7 @@ public class AuthorizationCases {
             RoleBindingChangeRequestDTO command,
             Role role) {
         var merchant = tx.get(Merchant.class, scopeId);
+        require(!merchant.ownerId().equals(command.userId()), MerchantErrorCode.CANNOT_CHANGE_MERCHANT_OWNER);
         if (merchant.ownerId().equals(actor.userId())) {
             return;
         }

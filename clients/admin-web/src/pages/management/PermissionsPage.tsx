@@ -61,6 +61,7 @@ export function PermissionsPage({
   isPlatform,
   liveUser,
   merchantId: activeMerchantId,
+  merchantState: propMerchantState,
   merchants: propMerchants,
   onNotify,
 }: {
@@ -68,6 +69,7 @@ export function PermissionsPage({
   isPlatform: boolean;
   liveUser?: LiveUser | null;
   merchantId?: string;
+  merchantState?: string;
   merchants?: Merchant[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -98,7 +100,13 @@ export function PermissionsPage({
     );
   }, [liveUser, activeMerchantId]);
 
-  const merchantId = currentMerchant?.id ?? "";
+  const merchantId = currentMerchant?.id ?? activeMerchantId ?? "";
+  const effectiveMerchantState =
+    propMerchantState ?? currentMerchant?.state ?? "";
+  const merchantAllowsGrant =
+    isPlatform ||
+    !effectiveMerchantState ||
+    effectiveMerchantState === "ACTIVE";
   const liveRoles = useMemo(
     () =>
       isPlatform
@@ -130,10 +138,17 @@ export function PermissionsPage({
     isPlatform && propMerchants === undefined && canReadMerchants,
   );
 
-  const merchants = useMemo(
-    () => propMerchants ?? flattenInfinitePages(merchantsQuery.data?.pages),
-    [propMerchants, merchantsQuery.data?.pages],
-  );
+  const merchants = useMemo<
+    ReadonlyArray<Pick<Merchant, "id" | "name" | "ownerId">>
+  >(() => {
+    if (propMerchants !== undefined) return propMerchants;
+    if (isPlatform) return flattenInfinitePages(merchantsQuery.data?.pages);
+    return (liveUser?.merchants ?? []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      ownerId: m.owner && liveUser?.id ? liveUser.id : undefined,
+    }));
+  }, [propMerchants, isPlatform, merchantsQuery.data?.pages, liveUser]);
   const remoteRoles = useMemo<RemoteRoleItem[]>(
     () => (canManageRoles ? (rolesQuery.data?.roles ?? []) : []),
     [canManageRoles, rolesQuery.data?.roles],
@@ -162,15 +177,58 @@ export function PermissionsPage({
     [liveUser, remoteBindings, merchants],
   );
 
-  const knownAccounts = useMemo(
-    () =>
-      buildQuickPickAccounts({
-        liveUser,
-        bindings: remoteBindings,
-        merchants,
-      }),
-    [liveUser, remoteBindings, merchants],
+  const roleById = useMemo(
+    () => new Map(remoteRoles.map((r) => [r.id, r])),
+    [remoteRoles],
   );
+
+  const knownAccounts = useMemo(() => {
+    const protectedAdminIds = new Set<string>();
+    if (isPlatform) {
+      for (const binding of remoteBindings) {
+        if (binding.scopeType !== "PLATFORM" || !binding.enabled) continue;
+        const code = roleById.get(binding.roleId)?.code ?? binding.roleId;
+        if (code === "ADMIN") {
+          protectedAdminIds.add(binding.ownerId);
+        }
+      }
+    }
+    const merchantOwnerIds = new Set<string>();
+    if (!isPlatform) {
+      for (const m of merchants) {
+        if (m.ownerId) merchantOwnerIds.add(m.ownerId);
+      }
+    }
+    return buildQuickPickAccounts({
+      liveUser,
+      bindings: remoteBindings,
+      merchants,
+      excludeSelf: true,
+      excludeDeleted: true,
+      limit: 50,
+    })
+      .filter(([uid, label]) => {
+        const meta = memberAccountIndex.get(uid);
+        if (meta?.status === "DISABLED" || label.includes("已停用")) {
+          return false;
+        }
+        if (isPlatform && protectedAdminIds.has(uid)) {
+          return false;
+        }
+        if (!isPlatform && merchantOwnerIds.has(uid)) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, 12);
+  }, [
+    isPlatform,
+    liveUser,
+    remoteBindings,
+    merchants,
+    memberAccountIndex,
+    roleById,
+  ]);
 
   const manageableStatusAccounts = useMemo(
     () =>
@@ -212,11 +270,6 @@ export function PermissionsPage({
     [liveUser, remoteBindings, merchants, memberAccountIndex],
   );
 
-  const roleById = useMemo(
-    () => new Map(remoteRoles.map((r) => [r.id, r])),
-    [remoteRoles],
-  );
-
   const activeCountByRole = useMemo(() => {
     const counts = new Map<string, number>();
     for (const b of remoteBindings) {
@@ -249,7 +302,9 @@ export function PermissionsPage({
         id: "session-self",
         name: liveRoles.length
           ? liveRoles.map((code) => ROLE_CODE_LABEL[code] ?? code).join(" / ")
-          : "当前登录岗位",
+          : !isPlatform && currentMerchant?.owner
+            ? "企业主账号（全量权限）"
+            : "当前登录岗位",
         scope: `${scopeLabel} · 当前会话`,
         members: 1,
         permissions: livePermissions.length,
@@ -258,7 +313,15 @@ export function PermissionsPage({
         viewableRole: undefined as RemoteRoleItem | undefined,
       },
     ];
-  }, [liveRoles, scopeLabel, livePermissions.length, remoteRoles, activeCountByRole]);
+  }, [
+    liveRoles,
+    scopeLabel,
+    livePermissions.length,
+    remoteRoles,
+    activeCountByRole,
+    isPlatform,
+    currentMerchant?.owner,
+  ]);
 
   const toggleBindingMutation = useRoleBindingMutation(
     liveUser?.id,
@@ -472,8 +535,14 @@ export function PermissionsPage({
           )}
           <Button
             icon={<TeamOutlined />}
-            disabled={!canManageRoles}
-            title={canManageRoles ? undefined : "当前账号无角色绑定权限"}
+            disabled={!canManageRoles || !merchantAllowsGrant}
+            title={
+              !canManageRoles
+                ? "当前账号无角色绑定权限"
+                : !merchantAllowsGrant
+                  ? "当前店铺未处于营业状态，暂不可新增成员授权"
+                  : undefined
+            }
             onClick={() => openBindModal()}
           >
             分配角色成员
@@ -481,7 +550,7 @@ export function PermissionsPage({
         </Space>
       </div>
 
-      {loadError && (
+      {loadError && remoteBindings.length > 0 && (
         <Alert
           type="error"
           showIcon
@@ -560,11 +629,13 @@ export function PermissionsPage({
                       type="link"
                       size="small"
                       className="px-0"
-                      disabled={!canManageRoles}
+                      disabled={!canManageRoles || !merchantAllowsGrant}
                       title={
-                        canManageRoles
-                          ? undefined
-                          : "当前账号无角色绑定管理权限"
+                        !canManageRoles
+                          ? "当前账号无角色绑定管理权限"
+                          : !merchantAllowsGrant
+                            ? "当前店铺未处于营业状态，暂不可新增成员授权"
+                            : undefined
                       }
                       onClick={() => openBindModal(role.bindableRoleId)}
                     >
@@ -616,6 +687,7 @@ export function PermissionsPage({
       <PlatformRoleGrantModal
         open={Boolean(grantModal && isPlatform)}
         liveUserId={liveUser?.id}
+        bindings={remoteBindings}
         knownAccounts={knownAccounts}
         memberAccountIndex={memberAccountIndex}
         onClose={() => setGrantModal(false)}

@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import {
-  Alert,
   Button,
   Card,
   Empty,
@@ -225,47 +224,29 @@ export function RoleBindingsSection({
                 账号管控
               </Button>
             )}
-            {binding.enabled ? (
-              <Popconfirm
-                title={`确认解除「${member.confirmTargetLabel}」的角色绑定？`}
-                description={`解除后将立即收回「${member.confirmTargetLabel}」的「${roleLabel}」权限。`}
-                okText="确认解除"
-                cancelText="取消"
-                okButtonProps={{ danger: true, loading: bindingBusy }}
-                disabled={isAdminRole || bindingBusy}
-                onConfirm={() => onToggleBinding(binding)}
-              >
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  disabled={isAdminRole || bindingBusy}
-                  title={
-                    isAdminRole
-                      ? "系统管理员账号受保护，不可在此处解绑"
-                      : undefined
-                  }
-                >
-                  解除绑定
-                </Button>
-              </Popconfirm>
-            ) : (
+            <Popconfirm
+              title={`确认解除「${member.confirmTargetLabel}」的角色绑定？`}
+              description={`解除后将立即收回「${member.confirmTargetLabel}」的「${roleLabel}」权限。`}
+              okText="确认解除"
+              cancelText="取消"
+              okButtonProps={{ danger: true, loading: bindingBusy }}
+              disabled={isAdminRole || bindingBusy}
+              onConfirm={() => onToggleBinding(binding)}
+            >
               <Button
                 type="link"
                 size="small"
-                disabled={isAdminRole || isDeletedAccount || bindingBusy}
+                danger
+                disabled={isAdminRole || bindingBusy}
                 title={
                   isAdminRole
-                    ? "系统管理员账号受保护，不可在此处变更"
-                    : isDeletedAccount
-                      ? "已注销账号不可恢复角色绑定"
-                      : undefined
+                    ? "系统管理员账号受保护，不可在此处解绑"
+                    : undefined
                 }
-                onClick={() => void onToggleBinding(binding)}
               >
-                恢复启用
+                解除绑定
               </Button>
-            )}
+            </Popconfirm>
           </Space>
         );
       },
@@ -297,20 +278,15 @@ export function RoleBindingsSection({
           刷新列表
         </Button>
       }
-      banner={
-        loadError && bindings.length === 0 ? (
-          <Alert
-            type="error"
-            showIcon
-            title="成员绑定读取失败"
-            description={loadError.message}
-            action={
-              <Button size="small" onClick={onRefresh}>
-                重试
-              </Button>
+      error={
+        loadError && bindings.length === 0
+          ? {
+              title: "成员绑定读取失败",
+              message: loadError.message,
+              retryText: "重试",
+              onRetry: onRefresh,
             }
-          />
-        ) : undefined
+          : null
       }
       columns={columns}
       dataSource={filteredBindings}

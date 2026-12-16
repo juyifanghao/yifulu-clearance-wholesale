@@ -618,12 +618,12 @@ export { PLATFORM_PERM_GROUPS, MERCHANT_PERM_GROUPS } from "../domain/accessCont
 export const PLATFORM_PRESET_ROLE_OPTIONS = [
   {
     code: "REVIEWER",
-    label: "准入与商品审核员",
+    label: ROLE_CODE_LABEL.REVIEWER,
     desc: "负责商家准入审核、清仓与批发商品上架审核及类目维护",
   },
   {
     code: "FINANCE",
-    label: "财务核验员",
+    label: ROLE_CODE_LABEL.FINANCE,
     desc: "负责收款水单核验、售后退款执行、自营开票与渠道对账",
   },
   {
