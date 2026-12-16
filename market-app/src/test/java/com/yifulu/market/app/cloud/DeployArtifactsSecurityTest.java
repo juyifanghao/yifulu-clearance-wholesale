@@ -64,16 +64,29 @@ class DeployArtifactsSecurityTest {
             "FLYWAY_ENABLED",
             "LOGISTICS_TRACKING_PROVIDER",
             "WAYBILL_PROVIDER",
+            "DB_POOL_MAX",
+            "DB_POOL_MIN_IDLE",
+            "DB_CONN_TIMEOUT_MS",
+            "DISK_MIN_FREE_BYTES",
             "PII_ALLOW_PLAINTEXT_READ",
             "ENABLED_SCENES",
             "ALLOWED_SELLER_TYPES",
             "PC_STOREFRONT_ENABLED",
             "ALLOWED_CATEGORIES",
+            "RESERVATION_MINUTES",
+            "BANK_RESERVATION_TTL_MINUTES",
+            "BANK_VOUCHER_UPLOAD_TTL_MINUTES",
+            "STORAGE_BACKEND",
+            "S3_PATH_STYLE_ACCESS",
+            "S3_MAX_PRESIGN_TTL_SECONDS",
+            "S3_MAX_OBJECT_BYTES",
             "BANK_TRANSFER_ENABLED",
             "BANK_DUAL_CHECK_THRESHOLD_CENTS",
             "WECHAT_PAY_ENABLED",
-            "WECHAT_SHIPPING_UPLOAD_ENABLED");
+            "WECHAT_SHIPPING_UPLOAD_ENABLED",
+            "WECHAT_SUBSCRIBE_NOTIFY_ENABLED");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");
+    private static final String SENSITIVE_API_LOCATION_HEADER = "location ~ ^/api/(auth/|wechat/(prepay|query|close|refund)|commands/(payment|aftersales|refund)\\.) {";
 
     @Test
     void deployFilesContainNoPlaintextSecretsOrFallbackDefaults() throws IOException {
@@ -115,6 +128,67 @@ class DeployArtifactsSecurityTest {
             assertTrue(
                     compose.contains("${" + varName + ":?"),
                     "compose.prod.yaml 必须强制校验必填环境变量: " + varName);
+        }
+
+        // S3 凭据绝不允许出现在 ALLOWED_NON_SECRET_FALLBACK_VARS 中，且仅允许空回退 ${VAR:-}
+        for (String s3SecretVar : List.of("S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")) {
+            assertFalse(
+                    ALLOWED_NON_SECRET_FALLBACK_VARS.contains(s3SecretVar),
+                    "S3 密钥变量严禁加入非密钥默认回退白名单: " + s3SecretVar);
+            assertTrue(
+                    compose.contains(s3SecretVar + ": \"${" + s3SecretVar + ":-}\""),
+                    "compose.prod.yaml 对可选 S3 密钥只能声明空回退 ${" + s3SecretVar + ":-}");
+            Matcher nonEmptySecretFallback = FALLBACK_ENV_DEFAULT.matcher("${" + s3SecretVar + ":-plaintext-secret}");
+            assertTrue(nonEmptySecretFallback.find(), "安全扫描正则必须能检出非空默认值");
+            assertFalse(
+                    ALLOWED_NON_SECRET_FALLBACK_VARS.contains(nonEmptySecretFallback.group(1)),
+                    "若配置非空 S3 密钥默认值必须被安全单测拦截");
+        }
+
+        for (String expectedPassthrough : List.of(
+                "STORAGE_BACKEND: \"${STORAGE_BACKEND:-local}\"",
+                "S3_ENDPOINT: \"${S3_ENDPOINT:-}\"",
+                "S3_REGION: \"${S3_REGION:-}\"",
+                "S3_PUBLIC_BUCKET: \"${S3_PUBLIC_BUCKET:-}\"",
+                "S3_PRIVATE_BUCKET: \"${S3_PRIVATE_BUCKET:-}\"",
+                "S3_PUBLIC_CDN_BASE_URL: \"${S3_PUBLIC_CDN_BASE_URL:-}\"",
+                "CDN_PUBLIC_ORIGIN: \"${CDN_PUBLIC_ORIGIN:-}\"",
+                "S3_WEBP_TRANSFORM_QUERY: \"${S3_WEBP_TRANSFORM_QUERY:-}\"",
+                "S3_PATH_STYLE_ACCESS: \"${S3_PATH_STYLE_ACCESS:-false}\"",
+                "S3_MAX_PRESIGN_TTL_SECONDS: \"${S3_MAX_PRESIGN_TTL_SECONDS:-60}\"",
+                "S3_MAX_OBJECT_BYTES: \"${S3_MAX_OBJECT_BYTES:-10485760}\"",
+                "DB_POOL_MAX: \"${DB_POOL_MAX:-20}\"",
+                "DB_POOL_MIN_IDLE: \"${DB_POOL_MIN_IDLE:-4}\"",
+                "DB_CONN_TIMEOUT_MS: \"${DB_CONN_TIMEOUT_MS:-5000}\"",
+                "DISK_MIN_FREE_BYTES: \"${DISK_MIN_FREE_BYTES:-16777216}\"",
+                "RESERVATION_MINUTES: \"${RESERVATION_MINUTES:-30}\"",
+                "BANK_RESERVATION_TTL_MINUTES: \"${BANK_RESERVATION_TTL_MINUTES:-4320}\"",
+                "BANK_VOUCHER_UPLOAD_TTL_MINUTES: \"${BANK_VOUCHER_UPLOAD_TTL_MINUTES:-1440}\"",
+                "WECHAT_SUBSCRIBE_NOTIFY_ENABLED: \"${WECHAT_SUBSCRIBE_NOTIFY_ENABLED:-false}\"",
+                "WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED: \"false\"")) {
+            assertTrue(
+                    compose.contains(expectedPassthrough),
+                    "compose.prod.yaml 缺少必需 S3/CDN 或运维透传环境变量: " + expectedPassthrough);
+        }
+
+        String prodEnvExample = Files.readString(repoRoot.resolve(".env.prod.example"), StandardCharsets.UTF_8);
+        assertTrue(
+                prodEnvExample.contains("PC_STOREFRONT_ENABLED=false"),
+                ".env.prod.example 必须与 compose.prod.yaml 对齐默认关闭 PC_STOREFRONT_ENABLED");
+        for (String expectedKey : List.of(
+                "STORAGE_BACKEND=local",
+                "S3_ENDPOINT=",
+                "S3_REGION=",
+                "S3_ACCESS_KEY_ID=",
+                "S3_SECRET_ACCESS_KEY=",
+                "S3_PUBLIC_BUCKET=",
+                "S3_PRIVATE_BUCKET=",
+                "S3_PUBLIC_CDN_BASE_URL=",
+                "CDN_PUBLIC_ORIGIN=",
+                "WECHAT_SUBSCRIBE_NOTIFY_ENABLED=false")) {
+            assertTrue(
+                    prodEnvExample.contains(expectedKey),
+                    ".env.prod.example 缺少必需生产配置项: " + expectedKey);
         }
     }
 
@@ -199,8 +273,70 @@ class DeployArtifactsSecurityTest {
         assertTrue(nginx.contains("x-oss-process=image/format,webp"), "Nginx 必须包含 OSS WebP 透传配置示例");
         assertTrue(nginx.contains("Vary \"Accept\""), "Nginx OSS WebP 缓存必须输出 Vary: Accept");
 
-        assertLocationContainsAllHeaders(nginx, "location ~ ^/api/(auth|sms|payments|refunds)/ {");
-        assertLocationContainsAllHeaders(nginx, "location /api/ {");
+        assertFalse(
+                nginx.contains("location ~ ^/api/(auth|sms|payments|refunds)/"),
+                "Nginx 必须移除不存在的旧路径限流正则 /api/(auth|sms|payments|refunds)/");
+        assertTrue(
+                nginx.contains("CDN_PUBLIC_ORIGIN") && nginx.contains("S3_PUBLIC_CDN_BASE_URL"),
+                "Nginx 模板必须提醒运维人员同步设置 app.env 中的 CDN_PUBLIC_ORIGIN / S3_PUBLIC_CDN_BASE_URL");
+
+        String httpsServerBlock = extractBlock(nginx, "# --- 6.");
+        assertLocationContainsAllHeaders(httpsServerBlock, "location ^~ /console/assets/ {");
+        assertLocationContainsAllHeaders(httpsServerBlock, "location ^~ /console/ {");
+        assertLocationContainsAllHeaders(httpsServerBlock, SENSITIVE_API_LOCATION_HEADER);
+        assertLocationContainsAllHeaders(httpsServerBlock, "location /api/ {");
+
+        for (String proxiedBlockHeader : List.of(
+                "location ^~ /console/assets/ {",
+                "location ^~ /console/ {",
+                SENSITIVE_API_LOCATION_HEADER,
+                "location /api/ {",
+                "location / {")) {
+            String block = extractBlock(httpsServerBlock, proxiedBlockHeader);
+            assertTrue(
+                    block.contains("proxy_hide_header Content-Security-Policy;"),
+                    proxiedBlockHeader + " 必须隐藏上游 BrowserSecurityFilter 的 Content-Security-Policy 以避免双 CSP 冲突");
+        }
+
+        String rootRedirectBlock = extractBlock(httpsServerBlock, "location = / {");
+        assertTrue(rootRedirectBlock.contains("return 302 /console/;"), "根路径必须对齐 ConsoleController 重定向至 /console/");
+        String consoleSlashRedirectBlock = extractBlock(httpsServerBlock, "location = /console {");
+        assertTrue(
+                consoleSlashRedirectBlock.contains("return 302 /console/;"),
+                "/console 无尾斜杠必须重定向至 /console/");
+
+        Matcher sensitiveLocMatcher = Pattern.compile("location\\s+~\\s+(\\^/api/\\([^\\s{]+)\\s*\\{").matcher(nginx);
+        assertTrue(sensitiveLocMatcher.find(), "未找到高敏 API 正则 location");
+        Pattern sensitiveRoutePattern = Pattern.compile(sensitiveLocMatcher.group(1));
+        for (String sensitivePath : List.of(
+                "/api/auth/login",
+                "/api/auth/register",
+                "/api/auth/wechat",
+                "/api/auth/logout",
+                "/api/wechat/prepay",
+                "/api/wechat/query",
+                "/api/wechat/close",
+                "/api/wechat/refund",
+                "/api/commands/payment.create",
+                "/api/commands/payment.voucher",
+                "/api/commands/payment.verifyBank",
+                "/api/commands/aftersales.open",
+                "/api/commands/refund.request",
+                "/api/commands/refund.confirm")) {
+            assertTrue(
+                    sensitiveRoutePattern.matcher(sensitivePath).find(),
+                    "高敏 5r/m 限流正则必须命中真实接口: " + sensitivePath);
+        }
+        for (String nonSensitiveOrWebhookPath : List.of(
+                "/api/wechat/notify/default",
+                "/api/wechat/notify/merchant_a",
+                "/api/catalog",
+                "/api/health",
+                "/api/commands/order.place")) {
+            assertFalse(
+                    sensitiveRoutePattern.matcher(nonSensitiveOrWebhookPath).find(),
+                    "微信支付回调或常规接口不得被 5r/m 高敏限流误伤: " + nonSensitiveOrWebhookPath);
+        }
 
         String mediaBlock = extractBlock(nginx, "location /media/public/ {");
         assertTrue(mediaBlock.contains("Strict-Transport-Security"), "/media/public/ 必须保留 HSTS 安全响应头");
@@ -218,7 +354,7 @@ class DeployArtifactsSecurityTest {
             cspHeaderCount++;
             assertStrictCspDirectives(cspMatcher.group(1));
         } while (cspMatcher.find());
-        assertEquals(4, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
+        assertEquals(5, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
     }
 
     @Test
