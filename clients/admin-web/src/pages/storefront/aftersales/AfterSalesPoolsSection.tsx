@@ -7,6 +7,8 @@ import {
   SF_ALERT_ERROR,
   SF_ALERT_NOTICE,
   SF_BTN_GHOST_SM,
+  SF_BTN_OUTLINE_SM,
+  SF_INPUT,
   SF_INPUT_INLINE,
   SF_SELECT,
   StorefrontCheckbox,
@@ -16,13 +18,21 @@ import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
 import {
   lineBudgetRemainingCents,
   lineBudgetRemainingQty,
+  parseYuanInputToCents,
   type AfterSalesResolutionModeOption,
+  type ClearanceAssetOption,
+  type PartialAssetClaimDraft,
 } from "./afterSalesOpenModel";
 
 export function AfterSalesPoolsSection({
   order,
   resolutionMode = "QUANTITY_REFUND",
   canNegotiatedCompensation = false,
+  isTakeAllClearance = false,
+  canPartialAssetReturn = false,
+  clearanceAssets = [],
+  clearanceRemainingCents = 0,
+  assetClaims = [],
   afType,
   refundTarget,
   afQtys,
@@ -45,11 +55,19 @@ export function AfterSalesPoolsSection({
   onReloadPools,
   onLineQtyChange,
   onLineAmountYuanChange,
+  onAddAssetClaim,
+  onRemoveAssetClaim,
+  onUpdateAssetClaim,
   onIncludeFreightChange,
 }: {
   order: BuyerOrder;
   resolutionMode?: AfterSalesResolutionModeOption;
   canNegotiatedCompensation?: boolean;
+  isTakeAllClearance?: boolean;
+  canPartialAssetReturn?: boolean;
+  clearanceAssets?: readonly ClearanceAssetOption[];
+  clearanceRemainingCents?: number;
+  assetClaims?: readonly PartialAssetClaimDraft[];
   afType: AfterSalesType;
   refundTarget: string;
   afQtys: Record<string, string>;
@@ -76,28 +94,45 @@ export function AfterSalesPoolsSection({
   onReloadPools: () => void;
   onLineQtyChange: (lineId: string, value: string) => void;
   onLineAmountYuanChange?: (lineId: string, value: string) => void;
+  onAddAssetClaim?: () => void;
+  onRemoveAssetClaim?: (claimId: string) => void;
+  onUpdateAssetClaim?: (
+    claimId: string,
+    patch: Partial<Omit<PartialAssetClaimDraft, "id">>,
+  ) => void;
   onIncludeFreightChange: (checked: boolean) => void;
 }) {
   const isCompensation = resolutionMode === "NEGOTIATED_COMPENSATION";
+  const isPartialAssetReturn = resolutionMode === "PARTIAL_ASSET_RETURN";
+  const isAmountBased = isCompensation || isPartialAssetReturn;
+  const showResolutionSelector =
+    Boolean(onSwitchResolutionMode) &&
+    (canNegotiatedCompensation || isTakeAllClearance);
+  const partialClaimsTotalCents = assetClaims.reduce((sum, item) => {
+    const parsed = parseYuanInputToCents(item.amountYuan);
+    return parsed && parsed > 0 ? sum + parsed : sum;
+  }, 0);
 
   return (
     <div className="space-y-4">
-      {canNegotiatedCompensation && onSwitchResolutionMode && (
+      {showResolutionSelector && onSwitchResolutionMode && (
         <div className="space-y-2">
           <span className="block text-dense font-bold text-ink-storefront">
             售后赔付方式 *
           </span>
           <div
-            className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+            className={`grid grid-cols-1 gap-2.5 ${
+              isTakeAllClearance ? "sm:grid-cols-3" : "sm:grid-cols-2"
+            }`}
             role="radiogroup"
             aria-label="售后赔付方式"
           >
             <button
               type="button"
               role="radio"
-              aria-checked={!isCompensation}
+              aria-checked={!isAmountBased}
               className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
-                !isCompensation
+                !isAmountBased
                   ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
                   : "border-line bg-surface hover:border-brand-storefront-border"
               }`}
@@ -110,29 +145,56 @@ export function AfterSalesPoolsSection({
                 按销售件数退货或全批退款
               </small>
             </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={isCompensation}
-              className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
-                isCompensation
-                  ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
-                  : "border-line bg-surface hover:border-brand-storefront-border"
-              }`}
-              onClick={() => onSwitchResolutionMode("NEGOTIATED_COMPENSATION")}
-            >
-              <b className="text-console font-bold text-ink-storefront">
-                协商定额折价赔偿（保留商品）
-              </b>
-              <small className="text-caption text-ink-muted">
-                局部损坏或少件不退货，填报定额折价赔偿金额
-              </small>
-            </button>
+            {canNegotiatedCompensation && (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isCompensation}
+                className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
+                  isCompensation
+                    ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
+                    : "border-line bg-surface hover:border-brand-storefront-border"
+                }`}
+                onClick={() =>
+                  onSwitchResolutionMode("NEGOTIATED_COMPENSATION")
+                }
+              >
+                <b className="text-console font-bold text-ink-storefront">
+                  协商定额折价赔偿（保留商品）
+                </b>
+                <small className="text-caption text-ink-muted">
+                  局部损坏或少件不退货，填报定额折价赔偿金额
+                </small>
+              </button>
+            )}
+            {isTakeAllClearance && (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isPartialAssetReturn}
+                disabled={!canPartialAssetReturn}
+                className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                  isPartialAssetReturn
+                    ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
+                    : "border-line bg-surface hover:border-brand-storefront-border"
+                }`}
+                onClick={() => onSwitchResolutionMode("PARTIAL_ASSET_RETURN")}
+              >
+                <b className="text-console font-bold text-ink-storefront">
+                  部分子资产退赔
+                </b>
+                <small className="text-caption text-ink-muted">
+                  {canPartialAssetReturn
+                    ? "退回受损子资产并按明细索赔，其余整批保留"
+                    : "整批签收后可申请部分子资产退赔"}
+                </small>
+              </button>
+            )}
           </div>
         </div>
       )}
 
-      {!isCompensation && (
+      {!isAmountBased && (
         <div className="space-y-2">
           <span className="block text-dense font-bold text-ink-storefront">
             选择服务类型 *
@@ -185,12 +247,12 @@ export function AfterSalesPoolsSection({
         </div>
       )}
 
-      {!isCompensation && poolsLoading && (
+      {!isAmountBased && poolsLoading && (
         <div className={SF_ALERT_NOTICE}>
           正在核对各来源池剩余可退数量…
         </div>
       )}
-      {!isCompensation && poolsError && (
+      {!isAmountBased && poolsError && (
         <div
           className={`${SF_ALERT_ERROR} flex flex-wrap items-center justify-between gap-2`}
         >
@@ -205,7 +267,169 @@ export function AfterSalesPoolsSection({
         </div>
       )}
 
-      {isCompensation ? (
+      {isPartialAssetReturn ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="block text-dense font-bold text-ink-storefront">
+                受损子资产退赔明细 *
+              </span>
+              <small className="text-caption text-ink-muted tabular-nums">
+                当前合计 ¥{formatYuan(partialClaimsTotalCents)} / 剩余可赔上限 ¥
+                {formatYuan(clearanceRemainingCents)}
+              </small>
+            </div>
+            {onAddAssetClaim && (
+              <button
+                type="button"
+                className={SF_BTN_OUTLINE_SM}
+                disabled={assetClaims.length >= 50}
+                onClick={onAddAssetClaim}
+              >
+                + 添加受损子资产
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            {assetClaims.map((claim, idx) => {
+              const matchedAsset = clearanceAssets.find(
+                (asset) => asset.assetRef === claim.assetRef,
+              );
+              return (
+                <div
+                  key={claim.id}
+                  className="space-y-2.5 rounded-xl border border-line bg-canvas-subtle p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-caption font-semibold text-ink-storefront">
+                      子资产条目 #{idx + 1}
+                    </span>
+                    {onRemoveAssetClaim && assetClaims.length > 1 && (
+                      <button
+                        type="button"
+                        className={SF_BTN_GHOST_SM}
+                        onClick={() => onRemoveAssetClaim(claim.id)}
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_96px_132px]">
+                    <label className="block space-y-1">
+                      <span className="text-caption font-medium text-ink-secondary">
+                        受损子资产 *
+                      </span>
+                      {clearanceAssets.length > 0 ? (
+                        <select
+                          aria-label={`第 ${idx + 1} 条受损子资产`}
+                          value={claim.assetRef}
+                          onChange={(e) => {
+                            const nextRef = e.target.value;
+                            const chosen = clearanceAssets.find(
+                              (asset) => asset.assetRef === nextRef,
+                            );
+                            onUpdateAssetClaim?.(claim.id, {
+                              assetRef: nextRef,
+                              lineId: chosen?.lineId ?? claim.lineId,
+                            });
+                          }}
+                          className={SF_SELECT}
+                        >
+                          {clearanceAssets.map((asset) => (
+                            <option
+                              key={`${asset.lineId}:${asset.assetRef}`}
+                              value={asset.assetRef}
+                            >
+                              {asset.assetRef} · {asset.name}（共 {asset.quantity}
+                              {asset.unit}）
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          maxLength={80}
+                          aria-label={`第 ${idx + 1} 条受损子资产`}
+                          value={claim.assetRef}
+                          onChange={(e) =>
+                            onUpdateAssetClaim?.(claim.id, {
+                              assetRef: e.target.value,
+                            })
+                          }
+                          placeholder="输入子资产编号/名称"
+                          className={SF_INPUT}
+                        />
+                      )}
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-caption font-medium text-ink-secondary">
+                        受损数量 *
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={matchedAsset?.quantity}
+                        aria-label={`第 ${idx + 1} 条受损数量`}
+                        value={claim.damagedQty}
+                        onChange={(e) =>
+                          onUpdateAssetClaim?.(claim.id, {
+                            damagedQty: e.target.value,
+                          })
+                        }
+                        className={`${SF_INPUT} text-center tabular-nums`}
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-caption font-medium text-ink-secondary">
+                        申请赔付（元） *
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={`第 ${idx + 1} 条申请赔付（元）`}
+                        value={claim.amountYuan}
+                        onChange={(e) =>
+                          onUpdateAssetClaim?.(claim.id, {
+                            amountYuan: e.target.value,
+                          })
+                        }
+                        placeholder="金额（元）"
+                        className={`${SF_INPUT} text-right tabular-nums`}
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-caption font-medium text-ink-secondary">
+                      子资产受损说明（选填）
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      aria-label={`第 ${idx + 1} 条受损说明`}
+                      value={claim.issueNote}
+                      onChange={(e) =>
+                        onUpdateAssetClaim?.(claim.id, {
+                          issueNote: e.target.value,
+                        })
+                      }
+                      placeholder="例如：扶手断裂、运输压损，寄回退赔该部分子资产"
+                      className={SF_INPUT}
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+          <small className="block text-caption text-ink-muted">
+            部分子资产退赔需将受损子资产寄回商家验收，验收通过后按约定金额原路退款；其余完好资产保留，不支持退还运费。
+          </small>
+        </div>
+      ) : isCompensation ? (
         <div className="space-y-2.5">
           <span className="block text-dense font-bold text-ink-storefront">
             填写协商折价索赔金额（元，保留商品不退货） *
@@ -345,7 +569,7 @@ export function AfterSalesPoolsSection({
         </div>
       )}
 
-      {!isCompensation && order.freightCents > 0 && (
+      {!isAmountBased && order.freightCents > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas-subtle px-3.5 py-2.5">
           <div className="flex items-center gap-2 text-dense text-ink-storefront">
             <StorefrontCheckbox

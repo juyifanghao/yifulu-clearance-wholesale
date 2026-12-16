@@ -4,7 +4,7 @@
 >
 > **当前实测基线**：七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4`）· `db/migration-v2/V1__baseline.sql` + `V2–V7`（**42 张业务表**，零新增表前向演进）· `docs/api/openapi.json`（**84 个写命令 / 124 条路径 / 219 个 Schema**）· `market-trigger/http/` **17 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件**（4 个 `@Scheduled` + 1 个心跳组件）· React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离 + 15 页原生微信小程序。
 >
-> **工程进度声明**：`#612`–`#703`（第二阶段市场能力、V2–V7 增量迁移与第二轮商业化止血 Top1–10）已合入 `main`。并行全栈代码审计识别的上线前 P0 阻断项（DR 备份恢复脚本 `mysql-v2` 对齐、生产 `compose.prod.yaml` S3/CDN 环境变量透传与 Nginx 路由/CSP 对齐、小程序 V7 重型清仓自提网点空列表边界与采购确认单、Prometheus/S3 探活超时与 Trivy 阻断门禁）正由并行 PR `fix/p0-launch-blockers` 收口，随后推进 P1/P2 商业化与规模演进项。
+> **工程进度声明**：`#612`–`#703`（第二阶段市场能力、V2–V7 增量迁移与第二轮商业化止血 Top1–10）已合入 `main`。并行全栈代码审计识别的上线前 P0 阻断项（DR 备份恢复脚本 `mysql-v2` 对齐、生产 `compose.prod.yaml` S3/CDN 环境变量透传与 Nginx 路由/CSP 对齐、小程序 V7 重型清仓自提网点空列表边界与采购确认单、Prometheus/S3 探活超时与 Trivy 阻断门禁）已随 `#723`（`fix/p0-launch-blockers`）合入 `main`（`c66d1ed0`），随后推进 P1/P2 商业化与规模演进项。
 
 ---
 

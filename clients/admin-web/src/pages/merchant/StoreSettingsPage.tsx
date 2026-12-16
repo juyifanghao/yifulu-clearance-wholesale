@@ -80,7 +80,7 @@ export function StoreSettingsPage({
   ) as (LiveUser["merchants"][number] & { sellerType?: string }) | undefined;
 
   const effectiveMerchantId =
-    merchantId || currentMerchant?.id || shopInfo?.merchantId || "m-001";
+    merchantId || currentMerchant?.id || shopInfo?.merchantId || "";
   const initialSellerType = normalizeMerchantSellerType(
     currentMerchant?.sellerType,
   );
@@ -285,6 +285,10 @@ export function StoreSettingsPage({
     });
     if (validationError) {
       setShopError(validationError);
+      return;
+    }
+    if (!effectiveMerchantId) {
+      setShopError("当前未绑定有效店铺，暂不可保存设置");
       return;
     }
     setShopError("");
@@ -579,7 +583,11 @@ export function StoreSettingsPage({
                     column={{ xs: 1, sm: 3 }}
                   >
                     <Descriptions.Item label="店铺编号">
-                      <CopyId id={effectiveMerchantId} />
+                      {effectiveMerchantId ? (
+                        <CopyId id={effectiveMerchantId} />
+                      ) : (
+                        "—"
+                      )}
                     </Descriptions.Item>
                     <Descriptions.Item label="营业状态">
                       <ConsoleStatusTag

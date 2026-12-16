@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -8,7 +8,6 @@ import {
   ShoppingCart,
   Truck,
 } from "lucide-react";
-import { OrderProcurementDocumentModal } from "../../../components/OrderProcurementDocumentModal";
 import { computeBuyerOrderFulfillmentQuantities } from "../../../domain/buyerOrderView";
 import { PURCHASE_PURPOSE_LABEL } from "../../../constants/domainLabels";
 import type { QueryErrorInfo } from "../../../utils/queryError";
@@ -49,6 +48,12 @@ import {
   storefrontToneBadgeClass,
   type InvoiceModalTarget,
 } from "./buyerCenterModels";
+
+const LazyOrderProcurementDocumentModal = lazy(() =>
+  import("../../../components/OrderProcurementDocumentModal").then((mod) => ({
+    default: mod.OrderProcurementDocumentModal,
+  })),
+);
 
 export function BuyerOrderCard({
   order,
@@ -719,12 +724,16 @@ export function BuyerOrderCard({
         </div>
       </div>
 
-      <OrderProcurementDocumentModal
-        orderId={docOrderId}
-        surface="buyer"
-        onClose={() => setDocOrderId(null)}
-        onNotify={onNotify}
-      />
+      {docOrderId && (
+        <Suspense fallback={null}>
+          <LazyOrderProcurementDocumentModal
+            orderId={docOrderId}
+            surface="buyer"
+            onClose={() => setDocOrderId(null)}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
     </article>
   );
 }

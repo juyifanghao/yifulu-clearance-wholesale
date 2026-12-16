@@ -175,7 +175,7 @@ export function buildOrderThumbProduct({
     mode: order.mode,
     category: matched?.category ?? "日用百货",
     merchantName: order.merchant,
-    merchantId: order.merchantId ?? "m-001",
+    merchantId: order.merchantId ?? "",
     price: targetLine?.amount ?? order.amount,
     stock: 1,
     sold: 1,

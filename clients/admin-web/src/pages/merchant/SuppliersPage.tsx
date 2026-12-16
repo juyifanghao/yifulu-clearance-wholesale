@@ -81,7 +81,7 @@ export function SuppliersPage({
   const [csvBusy, setCsvBusy] = useState(false);
   const [overlay, setOverlay] = useState<ActiveSupplierOverlay>(null);
 
-  const effectiveMerchantId = merchantId || "m-001";
+  const effectiveMerchantId = merchantId || "";
   const policy = resolveMerchantActionPolicy(access, merchantState);
   const isMerchantActive = policy.isMerchantActive;
   const hasStaffManagePermission = hasPermission(access, "merchant.staff.manage");

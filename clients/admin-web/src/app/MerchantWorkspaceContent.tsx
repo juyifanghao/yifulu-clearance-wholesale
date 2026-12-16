@@ -159,7 +159,7 @@ export function MerchantWorkspaceContent({
   const inquiryNavSeqRef = useRef(0);
   const pendingSearchTargetRef = useRef<PlatformSection | null>(null);
 
-  const merchantId = currentMerchant?.id ?? "m-001";
+  const merchantId = currentMerchant?.id ?? "";
   const merchantState = currentMerchant?.state;
   const merchantOwner = Boolean(currentMerchant?.owner);
   const isRejected = merchantState === "REJECTED";
@@ -184,7 +184,11 @@ export function MerchantWorkspaceContent({
   );
 
   const effectiveShopInfo: ShopInfo | null = useMemo(() => {
-    if (savedShopOverride && savedShopOverride.merchantId === merchantId) {
+    if (
+      merchantId &&
+      savedShopOverride &&
+      savedShopOverride.merchantId === merchantId
+    ) {
       return savedShopOverride;
     }
     if (!storefrontQuery.data) return null;
@@ -247,10 +251,11 @@ export function MerchantWorkspaceContent({
     liveUser?.id,
     merchantId,
     dashboardWindow,
-    canReadDashboard,
+    Boolean(merchantId && canReadDashboard),
   );
 
   const resolvedSummary =
+    Boolean(merchantId) &&
     summaryQuery.data?.scope === "merchant" &&
     (!summaryQuery.data.merchantId ||
       summaryQuery.data.merchantId === merchantId)
@@ -258,12 +263,12 @@ export function MerchantWorkspaceContent({
       : null;
 
   const handleRefreshDashboard = useCallback(async () => {
-    if (!canReadDashboard) return;
+    if (!canReadDashboard || !merchantId) return;
     const result = await summaryQuery.refetch();
     if (result.isError && !isForbiddenQueryError(result.error)) {
       throw result.error ?? new Error("工作台看板摘要刷新失败");
     }
-  }, [canReadDashboard, summaryQuery]);
+  }, [canReadDashboard, merchantId, summaryQuery]);
 
   const qualificationQuery = useMerchantQualificationQuery(
     liveUser?.id,
@@ -424,7 +429,7 @@ export function MerchantWorkspaceContent({
         userName={identity.userName}
         merchantName={identity.merchantName}
         loading={
-          canReadDashboard &&
+          Boolean(merchantId && canReadDashboard) &&
           summaryQuery.isPending &&
           !summaryQuery.isPlaceholderData
         }
