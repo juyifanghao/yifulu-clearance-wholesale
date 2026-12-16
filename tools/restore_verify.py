@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""S03 恢复演练校验工具（最小权限隔离 + 零生产配置回退 + 冲突拒写保护）：
+"""S03 恢复演练校验工具（mysql-v2 关系基线 + 最小权限隔离 + 零生产配置回退 + 冲突拒写保护）：
 AES-256-GCM 解密 -> 清单 SHA-256 校验 -> SHOW GRANTS 最小权限门禁 -> 仅新建 yifulu_rv_*_restore_verify_test 临时库导入
--> S05 聚合解密与证据完整性核验 -> finally 仅删除本进程成功新建的临时库。
+-> mysql-v2 42 表基线、PII 字段级密文全量解密与 AAD 绑定及 local/S3 证据完整性核验 -> finally 仅删除本进程成功新建的临时库。
 
 推荐专用最小权限演练账号配置（MySQL 8.0+）：
     CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';
@@ -10,7 +10,6 @@ AES-256-GCM 解密 -> 清单 SHA-256 校验 -> SHOW GRANTS 最小权限门禁 ->
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,13 +22,32 @@ import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from typing import Any
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import backup_market  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
+ALLOWED_EVIDENCE_PURPOSES = backup_market.ALLOWED_EVIDENCE_PURPOSES
+HEX_256_RE = backup_market.HEX_256_RE
+compute_evidence_catalog_sha256 = backup_market.compute_evidence_catalog_sha256
+enforce_backup_key_separation = backup_market.enforce_backup_key_separation
+resolve_cipher_classpath = backup_market.resolve_cipher_classpath
+resolve_java_binary = backup_market.resolve_java_binary
+resolve_jdk_tool = backup_market.resolve_jdk_tool
+resolve_mysql_tool = backup_market.resolve_mysql_tool
+sha256_file = backup_market.sha256_file
+validate_evidence_storage_key = backup_market.validate_evidence_storage_key
+write_mysql_defaults_file = backup_market.write_mysql_defaults_file
+
 JDBC_MYSQL_RE = re.compile(r"^(jdbc:mysql://([^/:?]+)(?::(\d+))?/)([^?]*)(\?.*)?$")
 TEMP_SCHEMA_RE = re.compile(r"^yifulu_rv_[a-z0-9_]+_restore_verify_test$")
 GRANT_LINE_RE = re.compile(r"^\s*GRANT\s+(.+?)\s+ON\s+(.+?)\s+TO\s+(.+?)\s*$", re.IGNORECASE)
@@ -45,15 +63,11 @@ SQL_WORD_RE = re.compile(r"[A-Za-z0-9_$]+")
 SQL_SAFE_MODE_STR_RE = re.compile(r"[A-Z0-9_, ]*")
 FORBIDDEN_SQL_MODES = {"NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "ANSI"}
 FORBIDDEN_SQL_MODE_SCOPES = {"GLOBAL", "PERSIST", "PERSIST_ONLY"}
-STANDARD_MYSQL_BINS = [
-    Path("D:/develop/mysql-8.0.31-winx64/bin"),
-    Path("C:/Program Files/MySQL/MySQL Server 8.0/bin"),
-    Path("C:/Program Files/MySQL/MySQL Server 8.4/bin"),
-]
 STANDARD_MVN_SETTINGS = [
     Path("D:/develop/Maven/apache-maven-3.8.8/conf/settings.xml"),
     Path.home() / ".m2/settings.xml",
 ]
+ALLOWED_BUNDLE_ENTRIES = frozenset({"manifest.json", "database.sql", "private-evidence.tar.gz"})
 
 
 def parse_jdbc_target(jdbc_url: str) -> tuple[str, str, int, str, str]:
@@ -66,43 +80,6 @@ def parse_jdbc_target(jdbc_url: str) -> tuple[str, str, int, str, str]:
     db_name = (match.group(4) or "").strip()
     query_suffix = match.group(5) or "?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC"
     return prefix, host, port, db_name, query_suffix
-
-
-def resolve_mysql_tool(tool_name: str, explicit_dir: str | None) -> str:
-    exe_names = [f"{tool_name}.exe", tool_name] if os.name == "nt" else [tool_name]
-    search_dirs: list[Path] = []
-    if explicit_dir:
-        search_dirs.append(Path(explicit_dir))
-    env_dir = os.environ.get("MYSQL_BIN_DIR")
-    if env_dir:
-        search_dirs.append(Path(env_dir))
-    for directory in search_dirs:
-        for exe in exe_names:
-            candidate = directory / exe
-            if candidate.is_file():
-                return str(candidate)
-    found = shutil.which(tool_name)
-    if found:
-        return found
-    for directory in STANDARD_MYSQL_BINS:
-        for exe in exe_names:
-            candidate = directory / exe
-            if candidate.is_file():
-                return str(candidate)
-    raise FileNotFoundError(f"{tool_name} not found on PATH or standard MySQL bin directories")
-
-
-def resolve_java_binary() -> str:
-    java_home = os.environ.get("JAVA_HOME")
-    if java_home:
-        exe = "java.exe" if os.name == "nt" else "java"
-        candidate = Path(java_home) / "bin" / exe
-        if candidate.is_file():
-            return str(candidate)
-    found = shutil.which("java")
-    if not found:
-        raise FileNotFoundError("java runtime not found")
-    return found
 
 
 def find_mysql_driver_jar(work_dir: Path) -> Path:
@@ -140,14 +117,30 @@ def find_mysql_driver_jar(work_dir: Path) -> Path:
     raise FileNotFoundError("mysql-connector-j jar not found; set JAVA_CLASSPATH or MYSQL_JDBC_JAR")
 
 
+def _verifier_source_paths() -> list[Path]:
+    sources: list[Path] = []
+    sources.extend(sorted(ROOT.glob("market-types/src/main/java/**/*.java")))
+    sources.extend(sorted(ROOT.glob("market-domain/src/main/java/**/*.java")))
+    infra_root = ROOT / "market-infrastructure/src/main/java/com/yifulu/market/infrastructure"
+    sources.extend(sorted((infra_root / "crypto").glob("*.java")))
+    sources.extend([
+        infra_root / "gateway/GatewayErrorCode.java",
+        infra_root / "mybatis/pii/PiiEncryptedColumn.java",
+        infra_root / "persistence/RestoreIntegrityVerifier.java",
+        infra_root / "security/BackupArchiveCipher.java",
+        infra_root / "security/Crypto.java",
+        infra_root / "storage/LocalBlobStore.java",
+        infra_root / "storage/s3/S3ObjectKeyGuard.java",
+    ])
+    return [p for p in sources if p.is_file()]
+
+
 def resolve_verifier_classpath(work_dir: Path) -> str:
     explicit = os.environ.get("JAVA_CLASSPATH")
     if explicit:
         return explicit
     sep = os.pathsep
-    source_paths = sorted(
-        p for p in ROOT.glob("market-*/src/main/java/**/*.java") if "/app/spring/" not in p.as_posix()
-    )
+    source_paths = _verifier_source_paths()
     latest_src_mtime = max((p.stat().st_mtime for p in source_paths), default=0.0)
 
     module_dirs = [
@@ -164,19 +157,19 @@ def resolve_verifier_classpath(work_dir: Path) -> str:
     ):
         base_entries = [str(d) for d in module_dirs]
     else:
-        build_dir = ROOT / ".build"
+        build_dir = ROOT / ".build/restore-verifier"
         build_markers = [
             build_dir / "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
             build_dir / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
         ]
         if not all(m.is_file() and m.stat().st_mtime >= latest_src_mtime for m in build_markers):
-            build_dir.mkdir(exist_ok=True)
+            build_dir.mkdir(parents=True, exist_ok=True)
             arg_file = build_dir / "restore-verifier-sources.txt"
             arg_file.write_text(
                 "\n".join('"' + str(p).replace("\\", "/") + '"' for p in source_paths),
                 encoding="utf-8",
             )
-            javac = shutil.which("javac") or "javac"
+            javac = resolve_jdk_tool("javac")
             subprocess.run(
                 [javac, "--release", "17", "-encoding", "UTF-8", "-d", str(build_dir), "@" + str(arg_file)],
                 cwd=ROOT,
@@ -189,35 +182,6 @@ def resolve_verifier_classpath(work_dir: Path) -> str:
         base_entries = [str(build_dir)]
     driver_jar = find_mysql_driver_jar(work_dir)
     return sep.join([*base_entries, str(driver_jar)])
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def write_mysql_defaults_file(path: Path, host: str, port: int, user: str, password: str) -> None:
-    for field_name, field_val in (("host", host), ("user", user), ("password", password)):
-        if any(ch in field_val for ch in ("\r", "\n", "\x00")):
-            raise ValueError(f"Illegal control character in MySQL {field_name}")
-    escaped_pw = password.replace("\\", "\\\\").replace('"', '\\"')
-    content = (
-        "[client]\n"
-        f"host={host}\n"
-        f"port={port}\n"
-        f"user={user}\n"
-        f'password="{escaped_pw}"\n'
-        "default-character-set=utf8mb4\n"
-    )
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(content)
 
 
 def _validate_set_statement(
@@ -574,24 +538,174 @@ def validate_sql_dump_safety(sql_path: Path) -> None:
         finish_statement(last_line_no)
 
 
-def extract_and_verify_bundle(bundle_zip: Path, work_dir: Path) -> tuple[dict, Path, Path]:
-    expected_entries = {"manifest.json", "database.sql", "private-evidence.tar.gz"}
+def resolve_manifest_storage_mode(manifest: dict[str, Any]) -> str:
+    raw_storage_backend = manifest.get("storageBackend")
+    raw_evidence_mode = manifest.get("evidenceStorageMode")
+    if (
+        raw_storage_backend is not None
+        and raw_evidence_mode is not None
+        and str(raw_storage_backend).strip().lower() != str(raw_evidence_mode).strip().lower()
+    ):
+        raise ValueError(
+            f"Conflicting manifest storageBackend ({raw_storage_backend!r}) and "
+            f"evidenceStorageMode ({raw_evidence_mode!r})"
+        )
+    resolved = str(raw_evidence_mode or raw_storage_backend or "local").strip().lower()
+    if resolved not in {"local", "s3"}:
+        raise ValueError(f"Unsupported evidenceStorageMode / storageBackend in manifest: {resolved!r}")
+    return resolved
+
+
+def validate_manifest_evidence_catalog(manifest: dict[str, Any], *, required: bool) -> dict[str, Any] | None:
+    catalog = manifest.get("evidenceCatalog")
+    if catalog is None:
+        if required:
+            raise ValueError("manifest.evidenceCatalog is required in s3 storage mode")
+        return None
+    if not isinstance(catalog, dict):
+        raise ValueError("manifest.evidenceCatalog must be an object")
+    count = catalog.get("count")
+    digest = catalog.get("sha256")
+    rows = catalog.get("rows")
+    if type(count) is not int or count < 0:
+        raise ValueError("manifest.evidenceCatalog.count must be a non-negative integer")
+    if not isinstance(digest, str) or not HEX_256_RE.fullmatch(digest):
+        raise ValueError("manifest.evidenceCatalog.sha256 must be a 64-char hex digest")
+    if not isinstance(rows, list) or len(rows) != count:
+        raise ValueError("manifest.evidenceCatalog.rows length must match count")
+
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("manifest.evidenceCatalog.rows entries must be objects")
+        ev_id = row.get("id")
+        key = row.get("storageKey")
+        size = row.get("sizeBytes")
+        row_sha = row.get("sha256")
+        purpose = row.get("purpose")
+        media_type = row.get("mediaType")
+        if (
+            not isinstance(ev_id, str)
+            or not ev_id.strip()
+            or type(size) is not int
+            or size <= 0
+            or not isinstance(row_sha, str)
+            or not HEX_256_RE.fullmatch(row_sha)
+            or not isinstance(purpose, str)
+            or purpose not in ALLOWED_EVIDENCE_PURPOSES
+            or not isinstance(media_type, str)
+            or not media_type.strip()
+        ):
+            raise ValueError(f"Malformed evidenceCatalog row: {row!r}")
+        validate_evidence_storage_key(key)
+
+    actual_sha = compute_evidence_catalog_sha256(rows)
+    if actual_sha != digest.lower():
+        raise ValueError(
+            f"manifest.evidenceCatalog SHA-256 mismatch: expected={digest.lower()}, actual={actual_sha}"
+        )
+    return catalog
+
+
+def _extract_local_evidence_tar(
+    evidence_tar_path: Path,
+    evidence_dir: Path,
+    manifest: dict[str, Any],
+) -> None:
+    expected_blobs = manifest.get("evidenceFiles")
+    if not isinstance(expected_blobs, dict):
+        raise ValueError("manifest.evidenceFiles must be an object")
+    for key in expected_blobs:
+        validate_evidence_storage_key(key)
+
+    resolved_root = evidence_dir.resolve()
+    seen_members: set[str] = set()
+    with tarfile.open(evidence_tar_path, "r:gz") as tar:
+        for member in tar.getmembers():
+            if not member.isfile() or member.issym() or member.islnk():
+                raise ValueError(f"Unsafe tar member type in private-evidence.tar.gz: {member.name}")
+            member_key = validate_evidence_storage_key(member.name)
+            if member_key in seen_members:
+                raise ValueError(f"Duplicate tar member in private-evidence.tar.gz: {member.name}")
+            if member_key not in expected_blobs:
+                raise ValueError(f"Unlisted tar member in private-evidence.tar.gz: {member.name}")
+            seen_members.add(member_key)
+
+            src = tar.extractfile(member)
+            if src is None:
+                raise ValueError(f"Unreadable tar member: {member.name}")
+
+            dest = evidence_dir.joinpath(*member_key.split("/"))
+            # Verify no directory component inside work_dir/private-evidence is a symlink before creation.
+            cur = evidence_dir
+            for seg in member_key.split("/")[:-1]:
+                cur = cur / seg
+                if cur.is_symlink():
+                    raise ValueError(f"Symlink directory encountered during extraction: {cur}")
+                cur.mkdir(exist_ok=True)
+            resolved_dest = dest.resolve()
+            resolved_dest.relative_to(resolved_root)
+            if dest.is_symlink():
+                raise ValueError(f"Symlink target encountered during extraction: {dest}")
+
+            with src, dest.open("wb") as out_fh:
+                shutil.copyfileobj(src, out_fh)
+            blob_meta = expected_blobs[member_key]
+            if dest.stat().st_size != blob_meta.get("sizeBytes") or sha256_file(dest) != blob_meta.get("sha256"):
+                raise ValueError(f"Evidence blob checksum mismatch in archive: {member_key}")
+
+    if seen_members != set(expected_blobs.keys()) or len(seen_members) != manifest.get("evidenceBlobCount", 0):
+        raise ValueError(
+            f"Evidence blob set mismatch: expected={sorted(expected_blobs.keys())}, actual={sorted(seen_members)}"
+        )
+
+
+def extract_and_verify_bundle(bundle_zip: Path, work_dir: Path) -> tuple[dict[str, Any], Path, Path | None]:
     with zipfile.ZipFile(bundle_zip, "r") as zf:
-        actual_entries = set(zf.namelist())
-        if actual_entries != expected_entries:
+        raw_names = zf.namelist()
+        if len(raw_names) != len(set(raw_names)):
+            raise ValueError(f"Duplicate entries in backup bundle: {raw_names}")
+        actual_entries = set(raw_names)
+        if not actual_entries.issubset(ALLOWED_BUNDLE_ENTRIES) or not {"manifest.json", "database.sql"}.issubset(
+            actual_entries
+        ):
             raise ValueError(f"Unexpected backup bundle entries: {sorted(actual_entries)}")
-        for name in expected_entries:
+        for name in actual_entries:
             zf.extract(name, path=work_dir)
 
     manifest_path = work_dir / "manifest.json"
     sql_path = work_dir / "database.sql"
-    evidence_tar_path = work_dir / "private-evidence.tar.gz"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("formatVersion") != 1:
-        raise ValueError(f"Unsupported backup formatVersion: {manifest.get('formatVersion')}")
+    fmt_ver = manifest.get("formatVersion")
+    if type(fmt_ver) is not int or fmt_ver not in (1, 2):
+        raise ValueError(f"Unsupported backup formatVersion: {fmt_ver}")
+
+    storage_mode = resolve_manifest_storage_mode(manifest)
+    expected_entries = (
+        {"manifest.json", "database.sql", "private-evidence.tar.gz"}
+        if storage_mode == "local"
+        else {"manifest.json", "database.sql"}
+    )
+    if actual_entries != expected_entries:
+        raise ValueError(
+            f"Backup bundle entries {sorted(actual_entries)} do not match storage mode {storage_mode!r} "
+            f"(expected {sorted(expected_entries)})"
+        )
 
     files_meta = manifest.get("files") or {}
-    for name, file_path in [("database.sql", sql_path), ("private-evidence.tar.gz", evidence_tar_path)]:
+    if not isinstance(files_meta, dict):
+        raise ValueError("manifest.files must be an object")
+    expected_file_keys = {"database.sql", "private-evidence.tar.gz"} if storage_mode == "local" else {"database.sql"}
+    if set(files_meta.keys()) != expected_file_keys:
+        raise ValueError(
+            f"manifest.files keys {sorted(files_meta.keys())} do not match expected {sorted(expected_file_keys)}"
+        )
+
+    files_to_check: list[tuple[str, Path]] = [("database.sql", sql_path)]
+    evidence_tar_path = work_dir / "private-evidence.tar.gz"
+    if storage_mode == "local":
+        files_to_check.append(("private-evidence.tar.gz", evidence_tar_path))
+
+    for name, file_path in files_to_check:
         meta = files_meta.get(name) or {}
         actual_size = file_path.stat().st_size
         actual_sha = sha256_file(file_path)
@@ -603,42 +717,17 @@ def extract_and_verify_bundle(bundle_zip: Path, work_dir: Path) -> tuple[dict, P
 
     validate_sql_dump_safety(sql_path)
 
-    evidence_dir = work_dir / "private-evidence"
-    evidence_dir.mkdir(parents=True, exist_ok=True)
-    expected_blobs = manifest.get("evidenceFiles")
-    if not isinstance(expected_blobs, dict):
-        raise ValueError("manifest.evidenceFiles must be an object")
+    if storage_mode == "local":
+        evidence_dir = work_dir / "private-evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        _extract_local_evidence_tar(evidence_tar_path, evidence_dir, manifest)
+        validate_manifest_evidence_catalog(manifest, required=False)
+        return manifest, sql_path, evidence_dir
 
-    seen_members: set[str] = set()
-    with tarfile.open(evidence_tar_path, "r:gz") as tar:
-        for member in tar.getmembers():
-            if not member.isfile() or member.issym() or member.islnk():
-                raise ValueError(f"Unsafe tar member type in private-evidence.tar.gz: {member.name}")
-            if "/" in member.name or "\\" in member.name or ".." in member.name:
-                raise ValueError(f"Unsafe path in private-evidence.tar.gz: {member.name}")
-            if not re.fullmatch(r"file_[0-9a-f]{32}\.bin", member.name):
-                raise ValueError(f"Unexpected evidence filename: {member.name}")
-            if member.name in seen_members:
-                raise ValueError(f"Duplicate tar member in private-evidence.tar.gz: {member.name}")
-            if member.name not in expected_blobs:
-                raise ValueError(f"Unlisted tar member in private-evidence.tar.gz: {member.name}")
-            seen_members.add(member.name)
-
-            src = tar.extractfile(member)
-            if src is None:
-                raise ValueError(f"Unreadable tar member: {member.name}")
-            dest = evidence_dir / member.name
-            with src, dest.open("wb") as out_fh:
-                shutil.copyfileobj(src, out_fh)
-            blob_meta = expected_blobs[member.name]
-            if dest.stat().st_size != blob_meta.get("sizeBytes") or sha256_file(dest) != blob_meta.get("sha256"):
-                raise ValueError(f"Evidence blob checksum mismatch in archive: {member.name}")
-
-    if seen_members != set(expected_blobs.keys()) or len(seen_members) != manifest.get("evidenceBlobCount", 0):
-        raise ValueError(
-            f"Evidence blob set mismatch: expected={sorted(expected_blobs.keys())}, actual={sorted(seen_members)}"
-        )
-    return manifest, sql_path, evidence_dir
+    if manifest.get("evidenceBlobCount", 0) != 0 or (manifest.get("evidenceFiles") or {}) != {}:
+        raise ValueError("s3 storage mode must not declare local evidenceFiles or non-zero evidenceBlobCount")
+    validate_manifest_evidence_catalog(manifest, required=True)
+    return manifest, sql_path, None
 
 
 def mysql_grant_db_matches(grant_db_pattern: str, candidate_db: str) -> bool:
@@ -823,6 +912,7 @@ def main() -> int:
     backup_key = os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip()
     if not backup_key:
         raise SystemExit("Missing BACKUP_ENCRYPTION_KEY environment variable")
+    enforce_backup_key_separation(backup_key, dict(os.environ))
 
     backup_path = Path(args.backup).resolve()
     if not backup_path.is_file():
@@ -886,6 +976,7 @@ def main() -> int:
     created_by_this_process = False
     try:
         write_mysql_defaults_file(cnf_path, host, port, restore_user, password)
+        cipher_cp = resolve_cipher_classpath()
         verifier_cp = resolve_verifier_classpath(work_dir)
 
         bundle_zip = work_dir / "decrypted-bundle.zip"
@@ -893,7 +984,7 @@ def main() -> int:
             java_bin,
             "-Dfile.encoding=UTF-8",
             "-cp",
-            verifier_cp,
+            cipher_cp,
             "com.yifulu.market.infrastructure.security.BackupArchiveCipher",
             "decrypt",
             "--in",
@@ -917,6 +1008,7 @@ def main() -> int:
             raise RuntimeError(f"BackupArchiveCipher decrypt failed: {dec_res.stderr.strip() or dec_res.stdout.strip()}")
 
         manifest, sql_path, evidence_dir = extract_and_verify_bundle(bundle_zip, work_dir)
+        storage_mode = resolve_manifest_storage_mode(manifest)
         source_db = str(manifest.get("sourceDatabase") or "").strip()
         if not source_db:
             raise ValueError("manifest.sourceDatabase must be a non-empty string")
@@ -980,9 +1072,20 @@ def main() -> int:
             restore_user,
             "--password-env",
             password_env,
-            "--evidence-dir",
-            str(evidence_dir),
+            "--storage-backend",
+            storage_mode,
         ]
+        if evidence_dir is not None:
+            verify_cmd.extend(["--evidence-dir", str(evidence_dir)])
+        catalog = manifest.get("evidenceCatalog")
+        if isinstance(catalog, dict):
+            verify_cmd.extend([
+                "--expected-evidence-count",
+                str(catalog["count"]),
+                "--expected-catalog-sha256",
+                str(catalog["sha256"]),
+            ])
+
         ver_res = subprocess.run(
             verify_cmd,
             cwd=ROOT,
@@ -1001,12 +1104,21 @@ def main() -> int:
         if domain_report.get("status") != "VERIFIED":
             raise RuntimeError(f"Unexpected verifier report: {domain_report}")
 
+        expected_schema_version = manifest.get("schemaVersion")
+        if expected_schema_version is not None and domain_report.get("flywaySchemaVersion") != expected_schema_version:
+            raise RuntimeError(
+                f"Restored flywaySchemaVersion mismatch: expected={expected_schema_version!r}, "
+                f"actual={domain_report.get('flywaySchemaVersion')!r}"
+            )
+
         summary = {
             **domain_report,
             "status": "RESTORE_VERIFIED",
             "backup": str(backup_path),
             "tempSchema": temp_schema,
             "sourceDatabase": source_db,
+            "manifestSchemaVersion": expected_schema_version,
+            "evidenceStorageMode": storage_mode,
             "manifestChecksumsVerified": True,
         }
         print(json.dumps(summary, ensure_ascii=False))
