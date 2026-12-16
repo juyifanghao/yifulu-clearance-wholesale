@@ -814,13 +814,14 @@ public class ApiInputBoundaryMatrixTest {
                             true,
                             false,
                             WaybillIssueRequestDTO.class));
-                    case "/api/wechat/prepay", "/api/wechat/query", "/api/wechat/close" -> targets.add(
-                            new DedicatedPostTarget(
-                                    path,
-                                    Map.of("authorization", buyerBearer),
-                                    true,
-                                    false,
-                                    PaymentReferenceRequestDTO.class));
+                    case "/api/wechat/prepay", "/api/wechat/native-prepay", "/api/wechat/query", "/api/wechat/close" ->
+                        targets.add(
+                                new DedicatedPostTarget(
+                                        path,
+                                        Map.of("authorization", buyerBearer),
+                                        true,
+                                        false,
+                                        PaymentReferenceRequestDTO.class));
                     case "/api/wechat/simulator/pay" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("authorization", buyerBearer),

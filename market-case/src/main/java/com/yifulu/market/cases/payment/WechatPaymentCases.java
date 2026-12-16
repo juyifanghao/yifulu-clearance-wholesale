@@ -1,4 +1,5 @@
 package com.yifulu.market.cases.payment;
+import com.yifulu.market.api.dto.payment.NativePrepayResponseDTO;
 import com.yifulu.market.cases.aftersales.AfterSalesCases;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseRuntime;
@@ -195,6 +196,35 @@ public class WechatPaymentCases {
         });
         return port.prepay(request);
     }
+    /** PC 端微信 Native 扫码预下单：允许无微信 openId 的账密买家下单并在事务外申请二维码 code_url。 */
+    public NativePrepayResponseDTO prepareNative(Actor buyer, String paymentId) {
+        require(enabled(), PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        PaymentOrder paymentPeek = authorized(buyer, paymentId);
+        WechatPayPort.NativePayRequest request = runtime.uow().transact(tx -> {
+            authorization.lockActiveUser(tx, buyer);
+            TradeOrder order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
+            PaymentOrder paymentOrder = tx.getForUpdate(PaymentOrder.class, paymentPeek.id());
+            authorization.owner(buyer, order);
+            require(paymentOrder.ownerId().equals(buyer.userId()), CommonErrorCode.NOT_FOUND);
+            require(paymentOrder.isWechat(), PaymentErrorCode.NOT_WECHAT_PAYMENT);
+            require(port.configured(paymentOrder.merchantId(), paymentOrder.payeeRef()),
+                    PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentOrder.isPending(),
+                    TradeErrorCode.ORDER_NOT_PAYABLE);
+            require(runtime.now().isBefore(order.expiresAt())
+                    && (simulator() || order.expiresAt().isAfter(runtime.now().plusSeconds(60))),
+                    TradeErrorCode.ORDER_EXPIRED);
+            PaymentOrder marked = paymentOrder.markPrepayRequested(runtime.now());
+            if (marked != paymentOrder)
+                tx.save(marked, paymentOrder.version());
+            String channelOutNo = channelOutNo(paymentOrder.id());
+            return new WechatPayPort.NativePayRequest(paymentOrder.merchantId(), paymentOrder.payeeRef(),
+                    channelOutNo, paymentOrder.amountCents(),
+                    "易富路清仓/批发交易", order.expiresAt());
+        });
+        WechatPayPort.NativePrepay prepay = port.prepayNative(request);
+        return new NativePrepayResponseDTO(prepay.codeUrl(), request.outTradeNo(), simulator(), request.expiresAt());
+    }
     /** 仅演示：订单买家本人触发模拟渠道结果（SUCCESS|CLOSED|FAIL|PAYERROR），并经真实查单/事实校验链路同步本地状态，绝不直接改写 TradeOrder。 */
     public PaymentOrder simulate(Actor buyer, String paymentId, String outcome) {
         require(port instanceof WechatPaySimulatorPort, CommonErrorCode.NOT_FOUND);
@@ -296,7 +326,7 @@ public class WechatPaymentCases {
             String actualOpenId = fact.payerOpenId().strip();
             if (!payment.payerOpenId().isBlank()) {
                 require(payment.payerOpenId().equals(actualOpenId), PaymentErrorCode.PAYMENT_PAYER_MISMATCH);
-            } else {
+            } else if (payment.prepayRequestedAt() == null) {
                 UserAccount payer = tx.get(UserAccount.class, payment.ownerId());
                 if (!payer.login().startsWith("deleted_") || !payer.openId().isEmpty()) {
                     String expected = payerOpenId(payer);

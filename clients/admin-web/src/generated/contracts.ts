@@ -1629,6 +1629,13 @@ export interface MixedCreateRequestDTO {
   waiveSkuMinimum: boolean;
 }
 
+export interface NativePrepayResponseDTO {
+  codeUrl: string;
+  expiresAt: string;
+  outTradeNo: string;
+  simulated: boolean;
+}
+
 export interface OrderConfirmFreightRequestDTO {
   accept: boolean;
   expectedTotalCents?: number | null;
@@ -2854,6 +2861,7 @@ export interface ApiPathResponses {
   "/api/suppliers/{supplierId}/api-key": SupplierApiKeyResponseDTO;
   "/api/waybills/issue": WaybillResultResponseDTO;
   "/api/wechat/close": FinanceOrderResponseDTO | TradeOrderResponseDTO;
+  "/api/wechat/native-prepay": NativePrepayResponseDTO;
   "/api/wechat/prepay": PrepayResponseDTO;
   "/api/wechat/query": PaymentOrderResponseDTO;
   "/api/wechat/refund": RefundOrderResponseDTO;
@@ -2870,6 +2878,7 @@ export interface ApiPostPathRequests {
   "/api/supplier-api/shipments": SupplierApiShipRequestDTO;
   "/api/waybills/issue": WaybillIssueRequestDTO;
   "/api/wechat/close": PaymentReferenceRequestDTO;
+  "/api/wechat/native-prepay": PaymentReferenceRequestDTO;
   "/api/wechat/notify/{accountKey}": string;
   "/api/wechat/prepay": PaymentReferenceRequestDTO;
   "/api/wechat/query": PaymentReferenceRequestDTO;
