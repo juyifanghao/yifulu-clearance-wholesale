@@ -262,6 +262,8 @@ Page({
         shopPickupAddress,
         shopPhone,
         rawPoints,
+        pickupPointsRestricted,
+        isTakeAllClearance,
       } = mergeShopDetails(resolved, shop);
       let method = this.data.method;
       if (deliveryConflict) {
@@ -292,6 +294,9 @@ Page({
         blockedReason: "",
         detailLoadError,
         hasNegotiated,
+        scene: resolved.scene || "",
+        isTakeAllClearance: Boolean(isTakeAllClearance),
+        pickupPointsRestricted: Boolean(pickupPointsRestricted),
         shopName,
         shopLegalName,
         sellerType,

@@ -36,6 +36,9 @@ function createInitialCheckoutData(canChooseAddress) {
     shopLegalName: "",
     sellerType: "",
     fulfillmentModes: [],
+    scene: "",
+    isTakeAllClearance: false,
+    pickupPointsRestricted: false,
     disclosureView: null,
     clearanceDisclosures: [],
     listingUnavailable: false,
@@ -87,11 +90,19 @@ function normalizePickupPoints(rawList, activeId) {
     : clean.length
       ? clean[0].id
       : "";
-  const list = clean.map((p) =>
-    Object.assign({}, p, {
+  const list = clean.map((p) => {
+    const entry = Object.assign({}, p, {
       selected: p.id === chosenId,
-    }),
-  );
+    });
+    if (
+      Object.prototype.hasOwnProperty.call(p, "supportsHeavyClearance") &&
+      p.supportsHeavyClearance !== undefined &&
+      p.supportsHeavyClearance !== null
+    ) {
+      entry.supportsHeavyClearance = Boolean(p.supportsHeavyClearance);
+    }
+    return entry;
+  });
   const selected = list.find((p) => p.id === chosenId) || null;
   return { list, chosenId, selected };
 }
@@ -155,6 +166,9 @@ function buildUnavailableStatePatch(cause) {
     shopLegalName: "",
     sellerType: "",
     fulfillmentModes: [],
+    scene: "",
+    isTakeAllClearance: false,
+    pickupPointsRestricted: false,
     disclosureView: null,
     shopMeta: null,
     pickupPoints: [],
@@ -323,6 +337,25 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     if (allowPickup) deliveryMethods.push("PICKUP");
     if (!deliveryMethods.length) deliveryMethods.push("SHIP", "PICKUP");
   }
+  const firstValid = valid[0] || null;
+  const scene = (firstValid && firstValid.scene) || "";
+  const saleMode = (firstValid && firstValid.saleMode) || "";
+  const dealMode = (firstValid && firstValid.dealMode) || "";
+  const allowedPickupPointIds =
+    firstValid &&
+    Array.isArray(firstValid.allowedPickupPointIds) &&
+    firstValid.allowedPickupPointIds.length > 0
+      ? firstValid.allowedPickupPointIds.filter(Boolean)
+      : null;
+  const hasExplicitPickupPoints = Boolean(
+    firstValid && Array.isArray(firstValid.pickupPoints),
+  );
+  const pickupPointsRestricted = Boolean(
+    allowedPickupPointIds || (scene === "CLEARANCE" && hasExplicitPickupPoints),
+  );
+  const isTakeAllClearance =
+    scene === "CLEARANCE" &&
+    (saleMode === "TAKE_ALL" || dealMode === "TAKE_ALL");
   return {
     unavailableError: null,
     valid,
@@ -335,13 +368,16 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     fulfillmentModes,
     deliveryMethods,
     deliveryConflict,
-    merchantId: (valid[0] && valid[0].merchantId) || "",
-    shopName: (valid[0] && valid[0].merchantName) || "",
-    sellerType: (valid[0] && valid[0].sellerType) || "",
-    rawPoints:
-      valid[0] && Array.isArray(valid[0].pickupPoints)
-        ? valid[0].pickupPoints
-        : [],
+    scene,
+    saleMode,
+    dealMode,
+    allowedPickupPointIds,
+    pickupPointsRestricted,
+    isTakeAllClearance,
+    merchantId: (firstValid && firstValid.merchantId) || "",
+    shopName: (firstValid && firstValid.merchantName) || "",
+    sellerType: (firstValid && firstValid.sellerType) || "",
+    rawPoints: hasExplicitPickupPoints ? firstValid.pickupPoints : [],
   };
 }
 
@@ -425,13 +461,49 @@ function extractClearanceDisclosures(items, quote, uiHelper) {
   return out;
 }
 
+function enrichPointWithDetailFallback(shopPoint, basePointById) {
+  if (!shopPoint || !shopPoint.id) return shopPoint;
+  const basePoint = basePointById.get(shopPoint.id);
+  if (
+    basePoint &&
+    typeof shopPoint.supportsHeavyClearance !== "boolean" &&
+    typeof basePoint.supportsHeavyClearance === "boolean"
+  ) {
+    return Object.assign({}, shopPoint, {
+      supportsHeavyClearance: basePoint.supportsHeavyClearance,
+    });
+  }
+  return shopPoint;
+}
+
 function mergeShopDetails(base, shop) {
-  let shopName = base.shopName || "";
+  const safeBase = base || {};
+  let shopName = safeBase.shopName || "";
   let shopLegalName = "";
-  let sellerType = base.sellerType || "";
+  let sellerType = safeBase.sellerType || "";
   let shopPickupAddress = "";
   let shopPhone = "";
-  let rawPoints = Array.isArray(base.rawPoints) ? base.rawPoints : [];
+  const basePoints = Array.isArray(safeBase.rawPoints)
+    ? safeBase.rawPoints
+    : [];
+  const hasWhitelist =
+    Array.isArray(safeBase.allowedPickupPointIds) &&
+    safeBase.allowedPickupPointIds.length > 0;
+  const isClearance = safeBase.scene === "CLEARANCE";
+  const isTakeAll =
+    isClearance &&
+    (safeBase.saleMode === "TAKE_ALL" || safeBase.dealMode === "TAKE_ALL");
+  const isRestricted =
+    typeof safeBase.pickupPointsRestricted === "boolean"
+      ? safeBase.pickupPointsRestricted
+      : isClearance && Array.isArray(safeBase.rawPoints);
+
+  const basePointById = new Map();
+  for (const p of basePoints) {
+    if (p && p.id) basePointById.set(p.id, p);
+  }
+
+  let rawPoints = basePoints.slice();
   if (shop) {
     shopName = shop.shopName || shopName;
     shopLegalName = shop.legalName || "";
@@ -439,9 +511,40 @@ function mergeShopDetails(base, shop) {
     shopPickupAddress = shop.pickupAddress || "";
     shopPhone = shop.servicePhone || "";
     if (Array.isArray(shop.pickupPoints)) {
-      rawPoints = shop.pickupPoints;
+      if (hasWhitelist) {
+        const allowedSet = new Set(
+          safeBase.allowedPickupPointIds.filter(Boolean),
+        );
+        rawPoints = shop.pickupPoints
+          .filter((p) => p && p.id && allowedSet.has(p.id))
+          .map((p) => enrichPointWithDetailFallback(p, basePointById));
+      } else if (isRestricted) {
+        const detailAllowedIds = new Set(basePointById.keys());
+        rawPoints = shop.pickupPoints
+          .filter((p) => p && p.id && detailAllowedIds.has(p.id))
+          .map((p) => enrichPointWithDetailFallback(p, basePointById));
+      } else {
+        rawPoints = shop.pickupPoints
+          .slice()
+          .map((p) => enrichPointWithDetailFallback(p, basePointById));
+      }
+    } else if (hasWhitelist) {
+      const allowedSet = new Set(
+        safeBase.allowedPickupPointIds.filter(Boolean),
+      );
+      rawPoints = rawPoints.filter((p) => p && p.id && allowedSet.has(p.id));
     }
+  } else if (hasWhitelist) {
+    const allowedSet = new Set(safeBase.allowedPickupPointIds.filter(Boolean));
+    rawPoints = rawPoints.filter((p) => p && p.id && allowedSet.has(p.id));
   }
+
+  if (!hasWhitelist && isTakeAll) {
+    rawPoints = rawPoints.filter(
+      (p) => p && p.supportsHeavyClearance !== false,
+    );
+  }
+
   return {
     shopName,
     shopLegalName,
@@ -449,6 +552,8 @@ function mergeShopDetails(base, shop) {
     shopPickupAddress,
     shopPhone,
     rawPoints,
+    pickupPointsRestricted: Boolean(hasWhitelist || isRestricted || isTakeAll),
+    isTakeAllClearance: isTakeAll,
   };
 }
 
