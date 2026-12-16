@@ -12,6 +12,7 @@ import java.time.ZoneOffset;
 import java.util.Objects;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -300,7 +301,14 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
 
     private boolean probeBucket(StorageVisibility visibility) {
         try {
-            s3Client.headBucket(HeadBucketRequest.builder().bucket(bucketFor(visibility)).build());
+            AwsRequestOverrideConfiguration probeOverride = AwsRequestOverrideConfiguration.builder()
+                    .apiCallTimeout(config.healthProbeTimeout())
+                    .apiCallAttemptTimeout(config.healthProbeTimeout())
+                    .build();
+            s3Client.headBucket(HeadBucketRequest.builder()
+                    .bucket(bucketFor(visibility))
+                    .overrideConfiguration(probeOverride)
+                    .build());
             return true;
         } catch (RuntimeException e) {
             return false;

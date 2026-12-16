@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -138,6 +139,36 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
             self.assertNotIn(retired, qg)
         self.assertNotIn("find db/migration", nightly)
         self.assertNotIn("deploy/Dockerfile", nightly)
+
+    def test_security_gate_trivy_scan_is_blocking_and_reports_always_upload(self) -> None:
+        sec = (REPO_ROOT / ".github" / "workflows" / "security-gate.yml").read_text(encoding="utf-8")
+        parts = re.split(r"(?m)^      - name: ", sec)
+        steps_by_name: dict[str, str] = {}
+        for part in parts[1:]:
+            title, _, body = part.partition("\n")
+            steps_by_name[title.strip()] = body
+
+        scan_step = steps_by_name["Scan dependencies and container/deploy configs (open-source Trivy CLI)"]
+        self.assertIn("--scanners vuln,misconfig", scan_step)
+        self.assertIn("--severity CRITICAL,HIGH", scan_step)
+        self.assertIn("--ignore-unfixed", scan_step)
+        self.assertIn("--exit-code 1", scan_step)
+        self.assertNotIn("--exit-code 0", scan_step)
+
+        summary_step = steps_by_name["Publish Trivy security summary to GitHub Step Summary"]
+        self.assertRegex(summary_step, r"(?m)^\s+if:\s*always\(\)\s*$")
+        self.assertIn("trivy-report.txt", summary_step)
+
+        sbom_step = steps_by_name["Generate CycloneDX SBOM artifact"]
+        self.assertRegex(sbom_step, r"(?m)^\s+if:\s*always\(\)\s*$")
+        self.assertIn("--format cyclonedx", sbom_step)
+        self.assertIn("--exit-code 0", sbom_step)
+
+        upload_step = steps_by_name["Upload Security Report and CycloneDX SBOM"]
+        self.assertRegex(upload_step, r"(?m)^\s+if:\s*always\(\)\s*$")
+        self.assertIn("actions/upload-artifact@", upload_step)
+        self.assertIn("trivy-report.txt", upload_step)
+        self.assertIn("sbom.cdx.json", upload_step)
 
 
 if __name__ == "__main__":

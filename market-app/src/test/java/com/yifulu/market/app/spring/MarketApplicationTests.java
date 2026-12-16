@@ -37,6 +37,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -50,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(classes = {MarketApplication.class,
         MarketApplicationTests.TestShippingConfig.class}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureObservability(tracing = false)
 class MarketApplicationTests {
     static final AtomicInteger SHIPPING_UPLOADS = new AtomicInteger();
     private static final Path TEST_ROOT = initTestRoot();
@@ -183,13 +185,27 @@ class MarketApplicationTests {
             assertEquals("nosniff", actRes.headers().firstValue("X-Content-Type-Options").orElse(""), actuatorPath);
         }
 
-        // 未公开的敏感 Actuator 端点必须不可访问
+        // 未公开的敏感 Actuator 端点必须不可访问（保持 404 关闭）
         var envRes = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/actuator/env")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
-        assertTrue(envRes.statusCode() == 404 || envRes.statusCode() == 403);
+        assertEquals(404, envRes.statusCode());
 
-        // 模拟后台任务心跳超时：/api/health 与 Actuator readiness/liveness 均必须返回 503 DOWN
+        // /actuator/prometheus 暴露核心健康指标并强制保留安全响应头
+        var promRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/actuator/prometheus")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, promRes.statusCode());
+        assertEquals("no-store", promRes.headers().firstValue("Cache-Control").orElse(""));
+        assertEquals("nosniff", promRes.headers().firstValue("X-Content-Type-Options").orElse(""));
+        String promBody = promRes.body();
+        assertTrue(promBody.contains("market_health_storage{"), promBody);
+        assertTrue(promBody.contains("market_health_disk{"), promBody);
+        assertTrue(promBody.contains("market_health_scheduler{"), promBody);
+        assertTrue(promBody.contains("application=\"yifulu-clearance-wholesale\""), promBody);
+        assertTrue(promBody.matches("(?s).*market_health_scheduler\\{[^}]*\\}\\s+1\\.0\\b.*"), promBody);
+
+        // 模拟后台任务心跳超时：/api/health 与 Actuator readiness/liveness 均必须返回 503 DOWN，Prometheus 调度指标跌落至 0.0
         schedulerHeartbeat.recordHeartbeatForTest(0L);
         try {
             var degradedApi = client.send(
@@ -204,6 +220,13 @@ class MarketApplicationTests {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(503, degradedActuator.statusCode());
             assertTrue(degradedActuator.body().contains("\"status\":\"DOWN\""));
+
+            var degradedProm = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/actuator/prometheus")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, degradedProm.statusCode());
+            assertTrue(degradedProm.body().matches("(?s).*market_health_scheduler\\{[^}]*\\}\\s+0\\.0\\b.*"),
+                    degradedProm.body());
         } finally {
             orderExpirationJob.run();
         }
