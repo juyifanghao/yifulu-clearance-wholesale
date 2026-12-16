@@ -5,8 +5,8 @@ const {
   decorateInvoiceRecord,
   decorateProfile,
   validateInvoiceHeader,
-  supportsOnlineInvoicing,
-  summarizeTaxPolicy,
+  annotateInvoiceProfiles,
+  resolveOrderInvoiceEligibility,
 } = require("../../utils/invoice");
 const { calcOrderRefundedCents, calcOrderHeldRefundCents } = require("../../utils/orderView");
 
@@ -18,8 +18,11 @@ Page({
     eligibleOrders: [],
     requestSheetOpen: false,
     requestOrder: null,
+    sheetProfiles: [],
     selectedProfileId: "__INLINE__",
     requestForm: emptyInvoiceForm(),
+    sheetError: "",
+    sheetErrorRef: "",
     formOpen: false,
     canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     editingId: "",
@@ -61,7 +64,7 @@ Page({
       const [invoices, profiles, orders] = await Promise.all([
         api.all("invoices"),
         api.all("invoiceProfiles"),
-        api.all("orders").catch(() => []),
+        api.all("orders"),
       ]);
       const invoiceList = invoices || [];
       const invoiceByOrder = new Map();
@@ -97,26 +100,29 @@ Page({
       const eligibleOrders = [];
       for (const o of paidCandidates) {
         const shop = shopMap.get(o.merchantId) || null;
-        const sellerType = o.sellerType || (shop && shop.sellerType) || "";
-        const taxPolicy = (shop && shop.taxPolicy) || null;
-        if (!supportsOnlineInvoicing(taxPolicy, sellerType)) continue;
-        const refunded = calcOrderRefundedCents(o);
-        const netPaid = Math.max(0, Number(o.totalCents || 0) - refunded);
-        const supportedTypes =
-          taxPolicy && Array.isArray(taxPolicy.supportedInvoiceTypes) && taxPolicy.supportedInvoiceTypes.length
-            ? taxPolicy.supportedInvoiceTypes
-            : ["NORMAL", "SPECIAL"];
+        const existing = invoiceByOrder.get(o.id) || null;
+        const elig = resolveOrderInvoiceEligibility(o, shop, existing);
+        if (!elig.eligible) continue;
         eligibleOrders.push({
           orderId: o.id,
           shortNo: "#" + ui.shortId(o.id),
-          shopName: (shop && shop.shopName) || (sellerType === "SELF_OPERATED" ? "易富路自营" : "入驻商家"),
-          sellerType,
-          issuerModeText: sellerType === "SELF_OPERATED" ? "平台自营开票" : "商家直开",
-          netPaidCents: netPaid,
-          netPaidText: ui.money(netPaid),
-          supportedInvoiceTypes: supportedTypes,
-          supportsSpecial: supportedTypes.indexOf("SPECIAL") >= 0,
-          taxPolicySummary: summarizeTaxPolicy(taxPolicy, sellerType),
+          shopName:
+            (shop && shop.shopName) ||
+            (elig.sellerType === "SELF_OPERATED" ? "易富路自营" : "入驻商家"),
+          sellerType: elig.sellerType,
+          issuerModeText:
+            elig.sellerType === "SELF_OPERATED" ? "平台自营开票" : "商家直开",
+          netPaidCents: elig.netInvoiceableCents,
+          netPaidText: ui.money(elig.netInvoiceableCents),
+          excludedFreightCents: elig.excludedFreightCents,
+          excludedFreightText:
+            elig.excludedFreightCents > 0
+              ? ui.money(elig.excludedFreightCents)
+              : "",
+          supportedInvoiceTypes: elig.supportedInvoiceTypes,
+          supportsNormal: elig.supportsNormal,
+          supportsSpecial: elig.supportsSpecial,
+          taxPolicySummary: elig.taxPolicySummary,
         });
       }
       this.setData({
@@ -133,35 +139,68 @@ Page({
     const orderId = e.currentTarget.dataset.orderId;
     const target = (this.data.eligibleOrders || []).find((x) => x.orderId === orderId);
     if (!target) return;
-    const compatibleProfiles = (this.data.profiles || []).filter(
-      (p) => target.supportedInvoiceTypes.indexOf(p.invoiceType) >= 0,
+    const supportedTypes = Array.isArray(target.supportedInvoiceTypes)
+      ? target.supportedInvoiceTypes
+      : [];
+    const sheetProfiles = annotateInvoiceProfiles(
+      this.data.profiles || [],
+      supportedTypes,
     );
-    const defaultType = target.supportedInvoiceTypes[0] || "NORMAL";
+    const compatibleProfiles = sheetProfiles.filter((p) => p.supported);
+    const defaultType = supportedTypes[0] || "NORMAL";
     this.setData({
       requestSheetOpen: true,
       requestOrder: target,
+      sheetProfiles,
       selectedProfileId: compatibleProfiles.length ? compatibleProfiles[0].id : "__INLINE__",
       requestForm: Object.assign(emptyInvoiceForm(), {
         invoiceType: defaultType,
-        buyerKind: defaultType === "SPECIAL" ? "ENTERPRISE" : "ENTERPRISE",
+        buyerKind: "ENTERPRISE",
       }),
-      error: "",
-      errorRef: "",
+      sheetError: "",
+      sheetErrorRef: "",
     });
   },
   closeOrderInvoiceSheet() {
     this.setData({
       requestSheetOpen: false,
       requestOrder: null,
-      error: "",
-      errorRef: "",
+      sheetProfiles: [],
+      sheetError: "",
+      sheetErrorRef: "",
     });
   },
   pickRequestProfile(e) {
+    const id = e.currentTarget.dataset.id || "__INLINE__";
+    if (id !== "__INLINE__") {
+      const target = (this.data.sheetProfiles || this.data.profiles || []).find(
+        (p) => p && p.id === id,
+      );
+      const order = this.data.requestOrder;
+      const supportedTypes =
+        order && Array.isArray(order.supportedInvoiceTypes)
+          ? order.supportedInvoiceTypes
+          : [];
+      if (
+        target &&
+        (target.supported === false ||
+          (supportedTypes.length &&
+            supportedTypes.indexOf(target.invoiceType) < 0))
+      ) {
+        this.setData({
+          sheetError: "当前卖家不支持该抬头的发票类型",
+          sheetErrorRef: "",
+        });
+        if (typeof wx.showToast === "function") {
+          wx.showToast({ title: "当前卖家不支持该抬头的发票类型", icon: "none" });
+        }
+        return;
+      }
+    }
     this.setData({
-      selectedProfileId: e.currentTarget.dataset.id || "__INLINE__",
-      error: "",
-      errorRef: "",
+      selectedProfileId: id,
+      sheetError: "",
+      sheetErrorRef: "",
     });
   },
   pickRequestInvoiceType(e) {
@@ -174,8 +213,8 @@ Page({
         invoiceType,
         buyerKind: isSpecial ? "ENTERPRISE" : this.data.requestForm.buyerKind,
       }),
-      error: "",
-      errorRef: "",
+      sheetError: "",
+      sheetErrorRef: "",
     });
   },
   pickRequestBuyerKind(e) {
@@ -185,8 +224,8 @@ Page({
     }
     this.setData({
       requestForm: Object.assign({}, this.data.requestForm, { buyerKind }),
-      error: "",
-      errorRef: "",
+      sheetError: "",
+      sheetErrorRef: "",
     });
   },
   onRequestField(e) {
@@ -195,22 +234,46 @@ Page({
       requestForm: Object.assign({}, this.data.requestForm, {
         [field]: e.detail.value,
       }),
-      error: "",
-      errorRef: "",
+      sheetError: "",
+      sheetErrorRef: "",
     });
   },
   submitOrderInvoiceRequest() {
     const order = this.data.requestOrder;
-    if (!order) return Promise.resolve();
+    if (!order || this.data.busy) return Promise.resolve();
+    const supportedTypes = Array.isArray(order.supportedInvoiceTypes)
+      ? order.supportedInvoiceTypes
+      : [];
     const selected = this.data.selectedProfileId || "__INLINE__";
     let payload;
     if (selected !== "__INLINE__") {
+      const picked = (this.data.sheetProfiles || this.data.profiles || []).find(
+        (p) => p && p.id === selected,
+      );
+      if (
+        !picked ||
+        picked.supported === false ||
+        (supportedTypes.length && supportedTypes.indexOf(picked.invoiceType) < 0)
+      ) {
+        this.setData({
+          sheetError: "当前卖家不支持所选抬头的发票类型",
+          sheetErrorRef: "",
+        });
+        return Promise.resolve();
+      }
       payload = { orderId: order.orderId, profileId: selected };
     } else {
       const f = this.data.requestForm;
+      if (supportedTypes.length && supportedTypes.indexOf(f.invoiceType) < 0) {
+        this.setData({
+          sheetError: "当前卖家不支持所选发票类型",
+          sheetErrorRef: "",
+        });
+        return Promise.resolve();
+      }
       const hint = validateInvoiceHeader(f);
       if (hint) {
-        this.setData({ error: hint, errorRef: "" });
+        this.setData({ sheetError: hint, sheetErrorRef: "" });
         return Promise.resolve();
       }
       payload = {
@@ -227,15 +290,37 @@ Page({
         registerPhone: f.invoiceType === "SPECIAL" ? String(f.registerPhone || "").trim() : "",
       };
     }
-    return run(this, async () => {
-      await api.command("invoice.request", payload, "inv.req." + order.orderId);
-      this.setData({ requestSheetOpen: false, requestOrder: null, tab: "records" });
-      if (typeof wx.showToast === "function") {
-        wx.showToast({ title: "开票申请已提交", icon: "none" });
-      }
-    }).then(() => {
-      if (!this.data.error) return this.load();
-    });
+    this.setData({ busy: true, sheetError: "", sheetErrorRef: "" });
+    return Promise.resolve()
+      .then(async () => {
+        await api.command("invoice.request", payload, "inv.req." + order.orderId);
+        this.setData({
+          requestSheetOpen: false,
+          requestOrder: null,
+          sheetProfiles: [],
+          sheetError: "",
+          sheetErrorRef: "",
+          tab: "records",
+          busy: false,
+        });
+        if (typeof wx.showToast === "function") {
+          wx.showToast({ title: "开票申请已提交", icon: "none" });
+        }
+        return this.load();
+      })
+      .catch((e) => {
+        this.setData({
+          busy: false,
+          sheetError: (e && (e.message || e.errMsg)) || "操作失败",
+          sheetErrorRef: (e && e.ref) || "",
+          authState:
+            e && e.loginRequired
+              ? "LOGIN_REQUIRED"
+              : e && e.forbidden
+                ? "FORBIDDEN"
+                : this.data.authState,
+        });
+      });
   },
   openCreate() {
     this.setData({

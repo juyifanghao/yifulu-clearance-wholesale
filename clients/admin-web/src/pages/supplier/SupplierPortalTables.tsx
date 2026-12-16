@@ -23,6 +23,24 @@ import type { QueryErrorInfo } from "../../utils/queryError";
 import { dispatchQuantity } from "../../constants/trackingSources";
 import type { DispatchFilter, PortalTab, PortalViewState } from "./supplierPortalModel";
 
+const TRACKING_STATE_LABELS: Readonly<Record<string, string>> = {
+  CREATED: "待揽收",
+  COLLECTED: "已揽收",
+  PICKED_UP: "已揽收",
+  IN_TRANSIT: "运输中",
+  OUT_FOR_DELIVERY: "派送中",
+  DELIVERED: "已签收",
+  SIGNED: "已签收",
+  EXCEPTION: "物流异常",
+  RETURNED: "已退回",
+  UNKNOWN: "轨迹更新中",
+};
+
+function formatTrackingStateLabel(state: string): string {
+  const normalized = state.trim().toUpperCase();
+  return TRACKING_STATE_LABELS[normalized] ?? state;
+}
+
 const DISPATCH_FILTER_OPTIONS: Array<{ label: string; value: DispatchFilter }> = [
   { label: "全部派单状态", value: "ALL" },
   { label: "待发货", value: "PENDING" },
@@ -346,6 +364,13 @@ export function SupplierPortalContentCard({
       >
         {trackingTarget && (
           <div className="space-y-4">
+            {trackingData?.provider === "SIMULATOR" && (
+              <Alert
+                type="warning"
+                showIcon
+                title="模拟物流沙箱轨迹（SIMULATOR）· 非真实快递数据"
+              />
+            )}
             <Descriptions
               size="small"
               column={1}
@@ -359,7 +384,13 @@ export function SupplierPortalContentCard({
                   children: `${trackingTarget.carrier} · ${trackingTarget.trackingNo}`,
                 },
                 ...(trackingData?.state
-                  ? [{ key: "state", label: "轨迹状态", children: trackingData.state }]
+                  ? [
+                      {
+                        key: "state",
+                        label: "轨迹状态",
+                        children: formatTrackingStateLabel(trackingData.state),
+                      },
+                    ]
                   : []),
               ]}
             />

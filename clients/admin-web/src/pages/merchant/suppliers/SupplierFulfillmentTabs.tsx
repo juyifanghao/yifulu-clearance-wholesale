@@ -179,12 +179,22 @@ type ReconciliationRow = SupplierReconciliationReport["rows"][number];
 
 export function SupplierReconciliationTab({
   report,
+  query = "",
   loading = false,
 }: {
   report: SupplierReconciliationReport | null | undefined;
+  query?: string;
   loading?: boolean;
 }) {
   const rows = report?.rows ?? [];
+  const trimmedQuery = query.trim().toLowerCase();
+  const filteredRows = trimmedQuery
+    ? rows.filter((row) =>
+        `${row.dispatchId ?? ""}\0${row.orderId ?? ""}\0${row.supplierName ?? ""}\0${row.title ?? ""}\0${row.supplierSkuCode ?? ""}\0${row.trackingSummary ?? ""}`
+          .toLowerCase()
+          .includes(trimmedQuery),
+      )
+    : rows;
 
   const columns: TableProps<ReconciliationRow>["columns"] = [
     {
@@ -293,7 +303,7 @@ export function SupplierReconciliationTab({
   return (
     <Table<ReconciliationRow>
       columns={columns}
-      dataSource={[...rows]}
+      dataSource={[...filteredRows]}
       rowKey={(row) => `${row.dispatchId}-${row.lineId}`}
       loading={loading}
       pagination={false}
@@ -303,14 +313,25 @@ export function SupplierReconciliationTab({
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={
-              <div className="space-y-1 py-2">
-                <div className="text-console font-medium text-ink-secondary">
-                  暂无代发结算对账明细
+              trimmedQuery ? (
+                <div className="space-y-1 py-2">
+                  <div className="text-console font-medium text-ink-secondary">
+                    未找到匹配“{query.trim()}”的对账明细
+                  </div>
+                  <div className="text-dense text-ink-muted">
+                    可尝试清空或更换派单号、订单号、供应商、商品或运单号关键词
+                  </div>
                 </div>
-                <div className="text-dense text-ink-muted">
-                  产生代发订单后，可在此核对参考采购成本并一键导出 CSV 对账单
+              ) : (
+                <div className="space-y-1 py-2">
+                  <div className="text-console font-medium text-ink-secondary">
+                    暂无代发结算对账明细
+                  </div>
+                  <div className="text-dense text-ink-muted">
+                    产生代发订单后，可在此核对参考采购成本并一键导出 CSV 对账单
+                  </div>
                 </div>
-              </div>
+              )
             }
           />
         ),

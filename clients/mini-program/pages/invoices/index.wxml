@@ -153,6 +153,9 @@
       <view class="note eligible-policy-note">
         卖家税票承诺：{{item.taxPolicySummary}}
       </view>
+      <view wx:if="{{item.excludedFreightText}}" class="muted tabular-nums eligible-policy-note">
+        已按税票政策扣除不计入开票运费 ¥{{item.excludedFreightText}}
+      </view>
       <view class="card-actions">
         <button class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单</button>
         <button class="btn btn-sm btn-primary" data-order-id="{{item.orderId}}" bindtap="openOrderInvoiceSheet" disabled="{{busy}}">立即申请开票</button>
@@ -165,18 +168,22 @@
         <view class="sheet-close" bindtap="closeOrderInvoiceSheet">×</view>
         <view class="card-title sheet-title">提交开票申请 · {{requestOrder.shortNo}}</view>
         <view class="note sheet-policy-note">{{requestOrder.taxPolicySummary}}</view>
-        <view wx:if="{{error}}" class="error">{{error}}</view>
+        <view class="muted sheet-policy-note tabular-nums">
+          可开票金额：¥{{requestOrder.netPaidText}}{{requestOrder.excludedFreightText ? '（已扣除运费 ¥' + requestOrder.excludedFreightText + '）' : ''}}
+        </view>
+        <view wx:if="{{sheetError}}" class="error">{{sheetError}}</view>
 
         <view class="label">选择已存抬头或临时填写</view>
         <view class="seg-row" style="flex-wrap:wrap">
           <view
-            wx:for="{{profiles}}"
+            wx:for="{{sheetProfiles}}"
             wx:key="id"
-            class="seg-btn {{selectedProfileId === item.id ? 'active' : ''}}"
+            class="seg-btn {{selectedProfileId === item.id ? 'active' : ''}} {{item.supported === false ? 'disabled' : ''}}"
             data-id="{{item.id}}"
             bindtap="pickRequestProfile"
           >
-            {{item.title}} ({{item.invoiceTypeText}})
+            <text>{{item.title}} ({{item.invoiceTypeText}})</text>
+            <text wx:if="{{item.supported === false}}" class="tag tag-gray" style="margin-left:8rpx">卖家不支持</text>
           </view>
           <view class="seg-btn {{selectedProfileId === '__INLINE__' ? 'active' : ''}}" data-id="__INLINE__" bindtap="pickRequestProfile">
             临时填写抬头
@@ -186,7 +193,7 @@
         <block wx:if="{{selectedProfileId === '__INLINE__'}}">
           <view class="label">发票类型</view>
           <view class="seg-row">
-            <view class="seg-btn {{requestForm.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickRequestInvoiceType">
+            <view wx:if="{{requestOrder.supportsNormal}}" class="seg-btn {{requestForm.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickRequestInvoiceType">
               普通发票
             </view>
             <view wx:if="{{requestOrder.supportsSpecial}}" class="seg-btn {{requestForm.invoiceType === 'SPECIAL' ? 'active' : ''}}" data-value="SPECIAL" bindtap="pickRequestInvoiceType">

@@ -8,10 +8,26 @@ import {
 import type { SupplierItem, ToastMessage } from "../../../types";
 import { parseMemberTokens } from "./supplierHelpers";
 
+function formatMembersError(cause: unknown): string {
+  if (cause && typeof cause === "object") {
+    const err = cause as { status?: unknown; code?: unknown };
+    const code =
+      typeof err.code === "string" ? err.code.trim().toUpperCase() : "";
+    if (
+      code === "NOT_FOUND" ||
+      (err.status === 404 && code !== "SUPPLIER_NOT_FOUND")
+    ) {
+      return "未找到对应的用户账号，请核对账号 ID 后重试";
+    }
+  }
+  return formatMerchantClientError(cause, "更新代发操作员失败");
+}
+
 export interface SupplierMembersDrawerProps {
   liveUserId?: string;
   merchantId?: string;
   supplier: SupplierItem;
+  allowAddMember?: boolean;
   onLiveSaved?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
@@ -21,10 +37,12 @@ export function SupplierMembersDrawer({
   liveUserId,
   merchantId,
   supplier,
+  allowAddMember = true,
   onLiveSaved,
   onNotify,
   onClose,
 }: SupplierMembersDrawerProps) {
+  const removeOnly = !allowAddMember;
   const [memberTags, setMemberTags] = useState<string[]>(() => [
     ...(supplier.memberUserIds ?? []),
   ]);
@@ -46,6 +64,7 @@ export function SupplierMembersDrawer({
   }, []);
 
   const addDraftMembers = (rawText: string) => {
+    if (removeOnly) return;
     const tokens = parseMemberTokens(rawText);
     if (tokens.length === 0) return;
     setMemberTags((prev) => Array.from(new Set([...prev, ...tokens])));
@@ -54,7 +73,7 @@ export function SupplierMembersDrawer({
 
   const submitMembers = async () => {
     if (setMembersMutation.isPending) return;
-    const pendingTokens = parseMemberTokens(memberDraft);
+    const pendingTokens = removeOnly ? [] : parseMemberTokens(memberDraft);
     const finalIds = Array.from(new Set([...memberTags, ...pendingTokens]));
     setModalError("");
     try {
@@ -69,9 +88,7 @@ export function SupplierMembersDrawer({
       onClose();
     } catch (cause) {
       if (mountedRef.current) {
-        setModalError(
-          formatMerchantClientError(cause, "更新代发操作员失败"),
-        );
+        setModalError(formatMembersError(cause));
       }
     }
   };
@@ -107,6 +124,14 @@ export function SupplierMembersDrawer({
           title="被授权账号仅可登录代发门户处理该厂家的派单，不可查看买家金额与店铺数据。"
         />
 
+        {removeOnly && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前店铺处于停用态，仅允许移除已绑定代发操作员止损，暂不支持新增绑定。"
+          />
+        )}
+
         <Form.Item
           label="添加操作员账号 ID（支持逗号或空格批量粘贴）"
           className="mb-0"
@@ -114,6 +139,7 @@ export function SupplierMembersDrawer({
           <Space.Compact className="w-full">
             <Input
               value={memberDraft}
+              disabled={removeOnly || setMembersMutation.isPending}
               onChange={(e) => setMemberDraft(e.target.value)}
               onPressEnter={(e) => {
                 e.preventDefault();
@@ -124,6 +150,7 @@ export function SupplierMembersDrawer({
             />
             <Button
               icon={<PlusOutlined />}
+              disabled={removeOnly || setMembersMutation.isPending}
               onClick={() => addDraftMembers(memberDraft)}
             >
               添加账号

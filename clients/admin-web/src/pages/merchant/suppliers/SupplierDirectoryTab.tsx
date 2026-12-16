@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { Button, Empty, Space, Table, Tag, type TableProps } from "antd";
+import {
+  Button,
+  Empty,
+  Popconfirm,
+  Space,
+  Table,
+  Tag,
+  type TableProps,
+} from "antd";
 import { CopyId } from "../../../components/primitives";
 import {
   formatMerchantClientError,
@@ -16,6 +24,7 @@ export interface SupplierDirectoryTabProps {
   suppliers: ReadonlyArray<SupplierItem>;
   loading?: boolean;
   canManageSuppliers: boolean;
+  canRevokeSupplierAccess?: boolean;
   onEdit: (item: SupplierItem) => void;
   onManageMembers: (item: SupplierItem) => void;
   onToggleState: (item: SupplierItem) => void;
@@ -30,6 +39,7 @@ export function SupplierDirectoryTab({
   suppliers,
   loading = false,
   canManageSuppliers,
+  canRevokeSupplierAccess = false,
   onEdit,
   onManageMembers,
   onToggleState,
@@ -37,6 +47,7 @@ export function SupplierDirectoryTab({
   onLiveMutated,
   onNotify,
 }: SupplierDirectoryTabProps) {
+  const canStopLoss = canManageSuppliers || canRevokeSupplierAccess;
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [activeKeyId, setActiveKeyId] = useState<string | null>(null);
 
@@ -103,14 +114,24 @@ export function SupplierDirectoryTab({
     {
       title: "供应商名称与备注",
       key: "name",
+      width: 260,
       render: (_, item) => (
-        <div className="space-y-0.5">
-          <strong className="text-console font-semibold text-ink-primary">
+        <div className="max-w-xs space-y-0.5">
+          <strong
+            className="block truncate text-console font-semibold text-ink-primary"
+            title={item.name}
+          >
             {item.name}
           </strong>
-          <div className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
-            <CopyId id={item.id} />
-            {item.note && <span>· {item.note}</span>}
+          <div className="flex items-center gap-1.5 text-caption text-ink-muted">
+            <span className="shrink-0">
+              <CopyId id={item.id} />
+            </span>
+            {item.note && (
+              <span className="min-w-0 truncate" title={item.note}>
+                · {item.note}
+              </span>
+            )}
           </div>
         </div>
       ),
@@ -188,21 +209,43 @@ export function SupplierDirectoryTab({
           </Button>
           <Button
             size="small"
-            disabled={!canManageSuppliers || busy}
+            disabled={!canStopLoss || busy}
             onClick={() => onManageMembers(item)}
           >
             绑定账号
           </Button>
-          <Button
-            size="small"
-            type="primary"
-            ghost
-            loading={rotateKeyMutation.isPending && activeKeyId === item.id}
-            disabled={!canManageSuppliers || busy || item.state !== "ACTIVE"}
-            onClick={() => void handleRotateKey(item)}
-          >
-            {item.apiKeyPrefix ? "轮换密钥" : "签发密钥"}
-          </Button>
+          {item.apiKeyPrefix ? (
+            <Popconfirm
+              title="确认轮换打单接口密钥？"
+              description="轮换后原密钥将立即失效，已接入的外部 ERP/打单系统需同步更新新密钥。"
+              okText="确认轮换"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              disabled={!canManageSuppliers || busy || item.state !== "ACTIVE"}
+              onConfirm={() => void handleRotateKey(item)}
+            >
+              <Button
+                size="small"
+                type="primary"
+                ghost
+                loading={rotateKeyMutation.isPending && activeKeyId === item.id}
+                disabled={!canManageSuppliers || busy || item.state !== "ACTIVE"}
+              >
+                轮换密钥
+              </Button>
+            </Popconfirm>
+          ) : (
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              loading={rotateKeyMutation.isPending && activeKeyId === item.id}
+              disabled={!canManageSuppliers || busy || item.state !== "ACTIVE"}
+              onClick={() => void handleRotateKey(item)}
+            >
+              签发密钥
+            </Button>
+          )}
           {item.apiKeyPrefix &&
             (confirmRevokeId === item.id ? (
               <Space size={4}>
@@ -230,7 +273,7 @@ export function SupplierDirectoryTab({
               <Button
                 size="small"
                 danger
-                disabled={!canManageSuppliers || busy}
+                disabled={!canStopLoss || busy}
                 onClick={() => setConfirmRevokeId(item.id)}
               >
                 吊销

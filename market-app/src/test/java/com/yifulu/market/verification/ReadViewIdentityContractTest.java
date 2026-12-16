@@ -505,7 +505,7 @@ class ReadViewIdentityContractTest {
             case "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply", "merchant.clearance.edit")
                     .contains(perm);
             case "roles", "roleBindings" -> "merchant.staff.manage".equals(perm);
-            case "storefronts" -> Set.of("merchant.shop.edit", "merchant.staff.manage").contains(perm);
+            case "storefronts" -> PermissionCatalog.merchantAll().contains(perm);
             case "pickupPoints" -> Set.of("merchant.shop.edit", "merchant.order.read", "merchant.order.ship",
                     "merchant.pickup.verify", "merchant.staff.manage").contains(perm);
             case "reviews" -> Set.of("merchant.clearance.create", "merchant.clearance.edit",

@@ -15,6 +15,7 @@ import {
   Empty,
   Form,
   Input,
+  Popconfirm,
   Skeleton,
   Space,
   Table,
@@ -29,10 +30,13 @@ import {
 } from "../../components/console/ConsoleEvidenceUpload";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { CopyId } from "../../components/primitives";
-import { ANONYMOUS_ACCESS, type AccessContext } from "../../domain/accessControl";
+import {
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  type AccessContext,
+} from "../../domain/accessControl";
 import {
   MERCHANT_SELLER_TYPE_META,
-  fetchAuthorizedMerchantEvidenceUrl,
   formatMerchantClientError,
   normalizeMerchantSellerType,
   uploadMerchantProductEvidence,
@@ -44,6 +48,7 @@ import {
   type MerchantPickupPointItem,
 } from "../../queries/merchantQueries";
 import { api } from "../../services/api";
+import { shopLogoUrl } from "../../services/buyerClient";
 import type { LiveUser, ShopInfo, ToastMessage } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { formatCategories } from "../../utils/format";
@@ -92,6 +97,13 @@ export function StoreSettingsPage({
     canSaveStorefrontState,
     isMerchantActive,
   } = resolveStoreSettingsPermissions(access, merchantState);
+  const canReadCatalog = canReadWorkspaceResource(access, "products");
+  const isMerchantOwner =
+    (access.kind === "authenticated" &&
+      access.scope === "merchant" &&
+      access.isMerchantOwner) ||
+    Boolean(currentMerchant?.owner);
+  const canViewQualificationOriginal = isMerchantOwner && canEditShop;
 
   const matchedShopInfo =
     shopInfo && shopInfo.merchantId === effectiveMerchantId ? shopInfo : null;
@@ -106,7 +118,9 @@ export function StoreSettingsPage({
   );
   const [logoPreview, setLogoPreview] = useState<string | null>(() =>
     matchedShopInfo?.logoRef
-      ? (api.getCachedEvidenceUrl(matchedShopInfo.logoRef) ?? null)
+      ? effectiveMerchantId
+        ? shopLogoUrl(effectiveMerchantId, matchedShopInfo.logoRef)
+        : (api.getCachedEvidenceUrl(matchedShopInfo.logoRef) ?? null)
       : null,
   );
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -181,24 +195,16 @@ export function StoreSettingsPage({
         pickupAddress: view.pickupAddress,
       });
       setLogoRef(view.logoRef);
-      const cached = view.logoRef
-        ? api.getCachedEvidenceUrl(view.logoRef)
-        : null;
-      setLogoPreview(cached ?? null);
-      if (view.logoRef && !cached) {
-        let cancelled = false;
-        void fetchAuthorizedMerchantEvidenceUrl(view.logoRef).then((url) => {
-          if (!cancelled && url) {
-            setLogoPreview(url);
-          }
-        });
-        return () => {
-          cancelled = true;
-        };
-      }
+      const resolvedMerchantId = view.merchantId || effectiveMerchantId;
+      setLogoPreview(
+        view.logoRef
+          ? resolvedMerchantId
+            ? shopLogoUrl(resolvedMerchantId, view.logoRef)
+            : (api.getCachedEvidenceUrl(view.logoRef) ?? null)
+          : null,
+      );
     }
-    return undefined;
-  }, [form, storefrontQuery.data, userEdited]);
+  }, [effectiveMerchantId, form, storefrontQuery.data, userEdited]);
 
   const watchedShopName =
     Form.useWatch("shopName", form) ??
@@ -430,15 +436,39 @@ export function StoreSettingsPage({
             >
               编辑
             </Button>
-            <Button
-              size="small"
-              danger={pt.enabled}
-              disabled={!canManagePickupPoints || !isMerchantActive}
-              loading={togglingPointId === pt.id}
-              onClick={() => void handleTogglePoint(pt)}
-            >
-              {pt.enabled ? "停用" : "启用"}
-            </Button>
+            {pt.enabled ? (
+              <Popconfirm
+                title="确认停用该自提门店？"
+                description="停用后买家结算页将无法再选择此自提网点。"
+                okText="确认停用"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                disabled={
+                  !canManagePickupPoints ||
+                  !isMerchantActive ||
+                  togglingPointId === pt.id
+                }
+                onConfirm={() => void handleTogglePoint(pt)}
+              >
+                <Button
+                  size="small"
+                  danger
+                  disabled={!canManagePickupPoints || !isMerchantActive}
+                  loading={togglingPointId === pt.id}
+                >
+                  停用
+                </Button>
+              </Popconfirm>
+            ) : (
+              <Button
+                size="small"
+                disabled={!canManagePickupPoints || !isMerchantActive}
+                loading={togglingPointId === pt.id}
+                onClick={() => void handleTogglePoint(pt)}
+              >
+                启用
+              </Button>
+            )}
           </Space>
         ),
       },
@@ -500,6 +530,7 @@ export function StoreSettingsPage({
                 src={logoPreview}
                 alt="店铺标志预览"
                 className="h-14 w-14 shrink-0 rounded-xl border border-line bg-surface object-cover"
+                onError={() => setLogoPreview(null)}
               />
             ) : (
               <span className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-brand-merchant text-lg font-bold text-white shadow-xs">
@@ -738,8 +769,10 @@ export function StoreSettingsPage({
                   merchantId={effectiveMerchantId}
                   freightConfig={storefrontQuery.data?.freightConfig ?? null}
                   canEdit={canEditShop && canSaveStorefrontState}
+                  canReadCatalog={canReadCatalog}
                   loading={storefrontQuery.isPending}
                   hasLoadError={storefrontQuery.isError}
+                  onRetry={() => void storefrontQuery.refetch()}
                   onNotify={onNotify}
                 />
               ),
@@ -894,7 +927,7 @@ export function StoreSettingsPage({
                     </Descriptions.Item>
                   </Descriptions>
 
-                  {qual?.qualificationRef ? (
+                  {canViewQualificationOriginal && qual?.qualificationRef ? (
                     <div className="space-y-2">
                       <div className="text-console font-semibold text-ink-primary">
                         营业执照与入驻资质凭证

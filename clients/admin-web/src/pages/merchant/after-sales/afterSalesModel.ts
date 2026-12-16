@@ -315,7 +315,7 @@ export function resolveInspectSubmission(params: {
       ok: true;
       trimmedNote: string;
       alsoRequestRefund: boolean;
-      busyKey: "inspect" | "inspect-refund";
+      busyKey: "inspect-accept" | "inspect-reject" | "inspect-refund";
       successMessage: string;
     } {
   if (!params.canReview) {
@@ -329,6 +329,12 @@ export function resolveInspectSubmission(params: {
     return { ok: false, error: "退货实物验收记录最多 1000 个字符" };
   }
   const alsoRequestRefund = params.decision === "acceptAndRefund";
+  const busyKey =
+    params.decision === "reject"
+      ? "inspect-reject"
+      : alsoRequestRefund
+        ? "inspect-refund"
+        : "inspect-accept";
   const successMessage =
     params.decision === "reject"
       ? "已记录验货拒收，买家可提交申诉"
@@ -339,7 +345,7 @@ export function resolveInspectSubmission(params: {
     ok: true,
     trimmedNote,
     alsoRequestRefund,
-    busyKey: alsoRequestRefund ? "inspect-refund" : "inspect",
+    busyKey,
     successMessage,
   };
 }

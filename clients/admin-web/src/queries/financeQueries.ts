@@ -8,7 +8,11 @@ import type {
 import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
 import { classifyCommandOutcome } from "../services/apiBoundary";
-import { httpClient, type PagedResponse } from "../services/httpClient";
+import {
+  httpClient,
+  type PagedResponse,
+  type UnifiedQueryPageParams,
+} from "../services/httpClient";
 import type {
   DashboardSummary,
   HealthStatus,
@@ -39,6 +43,48 @@ export function isForbiddenQueryError(cause: unknown): boolean {
   if (!cause || typeof cause !== "object") return false;
   const c = cause as { code?: unknown; status?: unknown };
   return c.code === "FORBIDDEN" || c.status === 403;
+}
+
+function isOptionalStateQueryError(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const c = cause as { code?: unknown; status?: unknown };
+  return (
+    c.code === "FORBIDDEN" ||
+    c.code === "NOT_FOUND" ||
+    c.status === 403 ||
+    c.status === 404
+  );
+}
+
+const MAX_FINANCE_PAGES = 50;
+
+export async function queryAllFinancePages<T>(
+  params: Omit<UnifiedQueryPageParams, "cursor" | "scope" | "surface">,
+  maxPages = MAX_FINANCE_PAGES,
+): Promise<T[]> {
+  const allItems: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    const page: PagedResponse<T> = await httpClient.queryPage<T>({
+      ...params,
+      scope: "platform",
+      surface: "platform",
+      cursor,
+    });
+    if (page.items.length > 0) {
+      allItems.push(...page.items);
+    }
+    const nextCursor: string | null = page.nextCursor;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+
+  return allItems;
 }
 
 export async function fetchFinanceResource<T>(
@@ -134,34 +180,31 @@ export function useFinanceVouchersQuery(userId: string | null | undefined, enabl
       queryKey: financeQueryKeys.dataset(userId, "vouchers"),
       enabled,
       queryFn: async ({ signal }) => {
-        const [allPage, submittedPage, preVerifiedPage] = await Promise.all([
-          httpClient.queryPage<PlatformVoucherItem>({
+        const [allItems, submittedItems, preVerifiedItems] = await Promise.all([
+          queryAllFinancePages<PlatformVoucherItem>({
             view: "vouchers",
-            scope: "platform",
-            surface: "platform",
             enrich: true,
             signal,
           }),
-          httpClient.queryPage<PlatformVoucherItem>({
+          queryAllFinancePages<PlatformVoucherItem>({
             view: "vouchers",
-            scope: "platform",
-            surface: "platform",
             state: "SUBMITTED",
             enrich: true,
             signal,
           }),
-          httpClient
-            .queryPage<PlatformVoucherItem>({
-              view: "vouchers",
-              scope: "platform",
-              surface: "platform",
-              state: "PRE_VERIFIED",
-              enrich: true,
-              signal,
-            })
-            .catch(() => ({ items: [] as PlatformVoucherItem[], nextCursor: null })),
+          queryAllFinancePages<PlatformVoucherItem>({
+            view: "vouchers",
+            state: "PRE_VERIFIED",
+            enrich: true,
+            signal,
+          }).catch((cause) => {
+            if (isOptionalStateQueryError(cause)) {
+              return [] as PlatformVoucherItem[];
+            }
+            throw cause;
+          }),
         ]);
-        return mergeById(allPage.items, [...submittedPage.items, ...preVerifiedPage.items]);
+        return mergeById(allItems, [...submittedItems, ...preVerifiedItems]);
       },
     },
     useAppQueryClient(),
@@ -205,21 +248,17 @@ export function useFinanceRemoteOrderStatesQuery(
       enabled,
       queryFn: async ({ signal }) => {
         const loadByState = (state: string) =>
-          httpClient
-            .queryPage<OrderStateRow>({
-              view: "orders",
-              scope: "platform",
-              surface: "platform",
-              state,
-              signal,
-            })
-            .catch(() => ({ items: [] as OrderStateRow[], nextCursor: null }));
-        const [closing, exception] = await Promise.all([
+          queryAllFinancePages<OrderStateRow>({
+            view: "orders",
+            state,
+            signal,
+          });
+        const [closingItems, exceptionItems] = await Promise.all([
           loadByState("CLOSING"),
           loadByState("PAYMENT_EXCEPTION"),
         ]);
         const stateMap: Record<string, string> = {};
-        for (const row of [...closing.items, ...exception.items]) {
+        for (const row of [...closingItems, ...exceptionItems]) {
           if (row?.id && row?.state) stateMap[String(row.id)] = String(row.state);
         }
         return stateMap;
