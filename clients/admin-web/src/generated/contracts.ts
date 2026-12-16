@@ -32,6 +32,12 @@ export interface AdminJobRunResponseDTOWechatSweepDTO {
   failures: number;
 }
 
+export interface AdminResetPasswordRequestDTO {
+  newPassword: string;
+  reason: string;
+  userId: string;
+}
+
 export interface AfterSalesCaseResponseDTO {
   allocation: AllocationResponseDTO;
   assetClaims: Array<DamagedAssetClaimDTO>;
@@ -221,6 +227,11 @@ export interface BankVerifyRequestDTO {
   payeeRef: string;
   receivedAt?: string | null;
   voucherId: string;
+}
+
+export interface BindCredentialsRequestDTO {
+  login: string;
+  password: string;
 }
 
 export interface BulkListingImportRequestDTO {
@@ -466,6 +477,11 @@ export interface CategorySaveRequestDTO {
   parentCode: string;
   scenes: Array<"CLEARANCE" | "WHOLESALE">;
   sortOrder: number;
+}
+
+export interface ChangePasswordRequestDTO {
+  currentPassword: string;
+  newPassword: string;
 }
 
 export interface CheckoutPreviewResponseDTO {
@@ -2752,6 +2768,9 @@ export interface ApiPathResponses {
   "/api/admin/pii-encryption-status": PiiEncryptionStatusResponseDTO;
   "/api/admin/reencrypt-pii": ReencryptPiiResponseDTO;
   "/api/admin/run-jobs": AdminJobRunResponseDTO;
+  "/api/auth/admin/reset-password": UserAccountResponseDTO;
+  "/api/auth/bind-credentials": UserAccountResponseDTO;
+  "/api/auth/change-password": LoginResultResponseDTO;
   "/api/auth/login": LoginResultResponseDTO;
   "/api/auth/logout": LogoutResponseDTO;
   "/api/auth/register": LoginResultResponseDTO;
@@ -2872,6 +2891,9 @@ export interface ApiPathResponses {
 
 export interface ApiPostPathRequests {
   "/api/admin/reencrypt-pii": ReencryptPiiRequestDTO;
+  "/api/auth/admin/reset-password": AdminResetPasswordRequestDTO;
+  "/api/auth/bind-credentials": BindCredentialsRequestDTO;
+  "/api/auth/change-password": ChangePasswordRequestDTO;
   "/api/auth/login": CredentialsRequestDTO;
   "/api/auth/register": CredentialsRequestDTO;
   "/api/auth/wechat": WechatCodeRequestDTO;

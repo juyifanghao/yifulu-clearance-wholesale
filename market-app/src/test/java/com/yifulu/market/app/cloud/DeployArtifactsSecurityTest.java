@@ -86,7 +86,7 @@ class DeployArtifactsSecurityTest {
             "WECHAT_SHIPPING_UPLOAD_ENABLED",
             "WECHAT_SUBSCRIBE_NOTIFY_ENABLED");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");
-    private static final String SENSITIVE_API_LOCATION_HEADER = "location ~ ^/api/(auth/|wechat/(prepay|query|close|refund)|commands/(payment|aftersales|refund)\\.) {";
+    private static final String SENSITIVE_API_LOCATION_HEADER = "location ~ ^/api/(auth/|wechat/((native-)?prepay|query|close|refund)|commands/(payment|aftersales|refund)\\.) {";
 
     @Test
     void deployFilesContainNoPlaintextSecretsOrFallbackDefaults() throws IOException {
@@ -313,7 +313,11 @@ class DeployArtifactsSecurityTest {
                 "/api/auth/register",
                 "/api/auth/wechat",
                 "/api/auth/logout",
+                "/api/auth/change-password",
+                "/api/auth/bind-credentials",
+                "/api/auth/admin/reset-password",
                 "/api/wechat/prepay",
+                "/api/wechat/native-prepay",
                 "/api/wechat/query",
                 "/api/wechat/close",
                 "/api/wechat/refund",

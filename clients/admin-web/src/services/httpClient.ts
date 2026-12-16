@@ -1,11 +1,16 @@
 import { formatSurfaceError, type ErrorSurface } from "../domain/errorCatalog";
 import type {
+  AdminResetPasswordRequestDTO,
+  BindCredentialsRequestDTO,
+  ChangePasswordRequestDTO,
   CommandName,
   CommandPayloads,
   CommandResultMap,
   EvidenceResponseDTO,
   KnownApiPath,
+  LoginResultResponseDTO,
   ResolveApiPathResponse,
+  UserAccountResponseDTO,
 } from "../generated/contracts";
 import { compressImageIfOversized } from "../utils/imageCompress";
 import {
@@ -14,7 +19,11 @@ import {
   unwrapJsonResponse,
   type ApiClientError,
 } from "./apiBoundary";
-import { clearSession, registerSessionResetListener } from "./apiCore";
+import {
+  applySession,
+  clearSession,
+  registerSessionResetListener,
+} from "./apiCore";
 import {
   captureSessionSnapshot,
   getSessionEpoch,
@@ -51,6 +60,7 @@ export interface HttpRequestOptions {
   strictCommandEnvelope?: boolean;
   bearerToken?: string;
   baseUrl?: string;
+  preserveSessionOnInvalidCredentials?: boolean;
 }
 
 export interface ExecuteCommandOptions {
@@ -148,6 +158,40 @@ export interface UnifiedHttpClient {
     loadOrderDetail: (orderId: string) => Promise<TOrder | null>,
     surface?: ClientSurface,
   ) => Promise<ReconcileCheckoutOutcome<TOrder>>;
+  changePassword: (
+    payload: ChangePasswordRequestDTO,
+    options?: HttpRequestOptions,
+  ) => Promise<LoginResultResponseDTO>;
+  bindCredentials: (
+    payload: BindCredentialsRequestDTO,
+    options?: HttpRequestOptions,
+  ) => Promise<UserAccountResponseDTO>;
+  adminResetPassword: (
+    payload: AdminResetPasswordRequestDTO,
+    options?: HttpRequestOptions,
+  ) => Promise<UserAccountResponseDTO>;
+}
+
+async function readErrorCodeFromClone(response: Response): Promise<string> {
+  if (typeof response.clone !== "function") {
+    return "";
+  }
+  const cloned = response.clone();
+  if (typeof cloned.text !== "function") {
+    return "";
+  }
+  try {
+    const raw = await cloned.text();
+    if (!raw.trim()) return "";
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && "code" in parsed) {
+      const code = (parsed as { code?: unknown }).code;
+      return typeof code === "string" ? code.trim() : "";
+    }
+    return "";
+  } catch {
+    return "";
+  }
 }
 
 export interface CreateHttpClientDeps {
@@ -197,6 +241,11 @@ export function createUnifiedHttpClient(
       bearerToken: activeToken,
       baseUrl: options.baseUrl,
     });
+    let preserveSessionOn401 = false;
+    if (response.status === 401 && options.preserveSessionOnInvalidCredentials) {
+      preserveSessionOn401 =
+        (await readErrorCodeFromClone(response)) === "INVALID_CREDENTIALS";
+    }
 
     return unwrapJsonResponse<T>(response, {
       surface: errorSurface,
@@ -205,6 +254,7 @@ export function createUnifiedHttpClient(
       onUnauthorized: () => {
         if (
           !allowSessionExpiry ||
+          preserveSessionOn401 ||
           !snapshot.token ||
           getSessionEpoch() !== reqEpoch
         ) {
@@ -425,6 +475,62 @@ export function createUnifiedHttpClient(
     }
   }
 
+  async function changePassword(
+    payload: ChangePasswordRequestDTO,
+    options: HttpRequestOptions = {},
+  ): Promise<LoginResultResponseDTO> {
+    const result = await request<LoginResultResponseDTO>(
+      "/api/auth/change-password",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      {
+        ...options,
+        surface: options.surface ?? "buyer",
+        preserveSessionOnInvalidCredentials: true,
+      },
+    );
+    if (!options.bearerToken && result.token) {
+      applySession(result);
+    }
+    return result;
+  }
+
+  function bindCredentials(
+    payload: BindCredentialsRequestDTO,
+    options: HttpRequestOptions = {},
+  ): Promise<UserAccountResponseDTO> {
+    return request<UserAccountResponseDTO>(
+      "/api/auth/bind-credentials",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      {
+        ...options,
+        surface: options.surface ?? "buyer",
+      },
+    );
+  }
+
+  function adminResetPassword(
+    payload: AdminResetPasswordRequestDTO,
+    options: HttpRequestOptions = {},
+  ): Promise<UserAccountResponseDTO> {
+    return request<UserAccountResponseDTO>(
+      "/api/auth/admin/reset-password",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      {
+        ...options,
+        surface: options.surface ?? "platform",
+      },
+    );
+  }
+
   return {
     idempotencyPool,
     request,
@@ -433,6 +539,9 @@ export function createUnifiedHttpClient(
     uploadEvidence,
     queryCommandReceipt,
     reconcileCheckoutHandle,
+    changePassword,
+    bindCredentials,
+    adminResetPassword,
   };
 }
 

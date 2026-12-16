@@ -9,6 +9,9 @@ import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
+import com.yifulu.market.api.dto.identity.AdminResetPasswordRequestDTO;
+import com.yifulu.market.api.dto.identity.BindCredentialsRequestDTO;
+import com.yifulu.market.api.dto.identity.ChangePasswordRequestDTO;
 import com.yifulu.market.api.dto.identity.CredentialsRequestDTO;
 import com.yifulu.market.api.dto.identity.WechatCodeRequestDTO;
 import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
@@ -790,6 +793,13 @@ public class ApiInputBoundaryMatrixTest {
                             path, Map.of(), true, false, WechatCodeRequestDTO.class));
                     case "/api/auth/logout" -> targets.add(new DedicatedPostTarget(
                             path, Map.of("authorization", buyerBearer), false, true, null));
+                    case "/api/auth/change-password" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of("authorization", buyerBearer), true, false, ChangePasswordRequestDTO.class));
+                    case "/api/auth/bind-credentials" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of("authorization", buyerBearer), true, false, BindCredentialsRequestDTO.class));
+                    case "/api/auth/admin/reset-password" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of("authorization", adminBearer), true, false,
+                            AdminResetPasswordRequestDTO.class));
                     case "/api/supplier-api/shipments" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("x-supplier-id", supplierId, "x-supplier-key", supplierApiKey),

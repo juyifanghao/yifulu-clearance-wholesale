@@ -8,6 +8,98 @@ const {
 } = require("./frequentCart");
 const { api, run, form } = ui;
 
+const RESERVED_LOGIN_NAMES = new Set([
+  "admin",
+  "market_admin",
+  "root",
+  "system",
+]);
+
+/**
+ * @param {string} value
+ * @param {number} baseCode
+ * @param {number} mod
+ * @returns {boolean}
+ */
+function isCyclicStepOne(value, baseCode, mod) {
+  let asc = true;
+  let desc = true;
+  for (let i = 1; i < value.length; i += 1) {
+    const prev = value.charCodeAt(i - 1) - baseCode;
+    const cur = value.charCodeAt(i) - baseCode;
+    if ((prev + 1) % mod !== cur) asc = false;
+    if ((prev + mod - 1) % mod !== cur) desc = false;
+  }
+  return asc || desc;
+}
+
+/** @param {string} raw @returns {boolean} */
+function isWeakPassword(raw) {
+  if (!raw || !raw.trim() || new Set(raw).size <= 1) return true;
+  let asciiAsc = true;
+  let asciiDesc = true;
+  for (let i = 1; i < raw.length; i += 1) {
+    const diff = raw.charCodeAt(i) - raw.charCodeAt(i - 1);
+    if (diff !== 1) asciiAsc = false;
+    if (diff !== -1) asciiDesc = false;
+  }
+  if (asciiAsc || asciiDesc) return true;
+  if (/^[0-9]+$/.test(raw) && isCyclicStepOne(raw, 48, 10)) return true;
+  const lower = raw.toLowerCase();
+  return /^[a-z]+$/.test(lower) && isCyclicStepOne(lower, 97, 26);
+}
+
+/** @param {string} raw @returns {boolean} */
+function hasAtLeastTwoCharClasses(raw) {
+  const classes = [
+    /[a-zA-Z]/.test(raw),
+    /[0-9]/.test(raw),
+    /[^a-zA-Z0-9]/.test(raw),
+  ].filter(Boolean).length;
+  return classes >= 2;
+}
+
+/** @param {string} rawPassword @returns {string} */
+function validateStrongPassword(rawPassword) {
+  if (!rawPassword) return "请输入登录密码";
+  if (!rawPassword.trim()) return "密码不能全为空白字符";
+  if (rawPassword.length < 12) {
+    return "密码请至少设置 12 位字符（含字母、数字或符号至少两种组合）";
+  }
+  if (rawPassword.length > 200) return "密码不能为空且长度不能超过 200 位";
+  if (!hasAtLeastTwoCharClasses(rawPassword)) {
+    return "12 位以上密码请至少包含字母、数字、符号中的两种组合";
+  }
+  if (isWeakPassword(rawPassword)) {
+    return "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度";
+  }
+  return "";
+}
+
+/** @param {string} rawLogin @returns {{ normalized: string, error: string }} */
+function validateBindableLogin(rawLogin) {
+  const normalized = String(rawLogin || "").trim().toLowerCase();
+  if (!normalized) return { normalized, error: "请输入要绑定的登录账号名" };
+  if (
+    normalized.startsWith("wx_") ||
+    normalized.startsWith("deleted_") ||
+    RESERVED_LOGIN_NAMES.has(normalized)
+  ) {
+    return {
+      normalized,
+      error: "账号名不能使用 wx_、deleted_ 或系统保留名称，请更换",
+    };
+  }
+  if (!/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized)) {
+    return {
+      normalized,
+      error:
+        "账号名请使用 3~80 位字母、数字、_、. 或 -（须以字母或数字开头）",
+    };
+  }
+  return { normalized, error: "" };
+}
+
 function decorateFrequentItem(raw) {
   const item = raw && typeof raw === "object" ? raw : {};
   const meta = resolveFrequentEffectiveMin(item);
@@ -89,6 +181,16 @@ Page({
     confirmingDelete: false,
     confirmation: "",
     deletedNotice: "",
+    accountLogin: "",
+    isWechatUnbound: false,
+    securityModalOpen: false,
+    securityLoading: false,
+    bindLogin: "",
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+    securityError: "",
+    securityNotice: "",
   },
   applyCapabilities(caps, markChecked) {
     if (!caps) return false;
@@ -145,14 +247,45 @@ Page({
     this.syncCapabilities(false);
     if (s && s.token) {
       this.loadFrequentItems();
+      this.loadAccountProfile();
     } else {
       this.setData({
         frequentItems: [],
         frequentLoaded: false,
         frequentError: "",
         purchasableWholesaleCount: 0,
+        accountLogin: "",
+        isWechatUnbound: false,
+        securityModalOpen: false,
       });
     }
+  },
+  loadAccountProfile() {
+    const s = api.session && api.session();
+    if (!s || !s.token || typeof api.request !== "function") {
+      this.setData({ accountLogin: "", isWechatUnbound: false });
+      return Promise.resolve(null);
+    }
+    return Promise.resolve()
+      .then(() => api.request("/api/me"))
+      .then((me) => {
+        const login =
+          me && typeof me.login === "string" ? me.login.trim() : "";
+        if (!login) return null;
+        const isWechatUnbound = login.startsWith("wx_");
+        /** @type {Record<string, unknown>} */
+        const patch = {
+          accountLogin: login,
+          isWechatUnbound,
+        };
+        if (!isWechatUnbound) {
+          patch.accountText = login;
+          patch.accountInitial = login.slice(0, 1).toUpperCase();
+        }
+        this.setData(patch);
+        return me;
+      })
+      .catch(() => null);
   },
   loadFrequentItems() {
     const s = api.session();
@@ -362,6 +495,15 @@ Page({
           current: null,
           accountText: "",
           accountInitial: "买",
+          accountLogin: "",
+          isWechatUnbound: false,
+          securityModalOpen: false,
+          bindLogin: "",
+          currentPassword: "",
+          newPassword: "",
+          confirmPassword: "",
+          securityError: "",
+          securityNotice: "",
           frequentItems: [],
           frequentLoaded: false,
           frequentError: "",
@@ -371,6 +513,194 @@ Page({
         });
       }
     });
+  },
+  openSecurityModal() {
+    const s = api.session && api.session();
+    if (!s || !s.token) {
+      ui.go("/pages/login/index");
+      return Promise.resolve();
+    }
+    this.setData({
+      securityModalOpen: true,
+      securityLoading: true,
+      bindLogin: "",
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+      securityError: "",
+      securityNotice: "",
+      error: "",
+      errorRef: "",
+    });
+    return this.loadAccountProfile().finally(() => {
+      this.setData({ securityLoading: false });
+    });
+  },
+  closeSecurityModal() {
+    if (this.data.busy) return;
+    this.setData({
+      securityModalOpen: false,
+      securityLoading: false,
+      bindLogin: "",
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+      securityError: "",
+    });
+  },
+  submitBindCredentials() {
+    if (this.data.busy) return Promise.resolve();
+    const loginCheck = validateBindableLogin(this.data.bindLogin);
+    if (loginCheck.error) {
+      this.setData({ securityError: loginCheck.error });
+      return Promise.resolve();
+    }
+    const newPassword = String(this.data.newPassword || "");
+    const confirmPassword = String(this.data.confirmPassword || "");
+    const passwordErr = validateStrongPassword(newPassword);
+    if (passwordErr) {
+      this.setData({ securityError: passwordErr });
+      return Promise.resolve();
+    }
+    if (newPassword !== confirmPassword) {
+      this.setData({ securityError: "两次输入的密码不一致，请核对后再试" });
+      return Promise.resolve();
+    }
+    this.setData({ busy: true, securityError: "", error: "", errorRef: "" });
+    return Promise.resolve()
+      .then(() =>
+        api.request("/api/auth/bind-credentials", "POST", {
+          login: loginCheck.normalized,
+          password: newPassword,
+        }),
+      )
+      .then((updated) => {
+        const nextLogin =
+          updated && typeof updated.login === "string" && updated.login.trim()
+            ? updated.login.trim()
+            : loginCheck.normalized;
+        this.setData({
+          accountLogin: nextLogin,
+          isWechatUnbound: nextLogin.startsWith("wx_"),
+          accountText: nextLogin,
+          accountInitial: nextLogin.slice(0, 1).toUpperCase(),
+          bindLogin: "",
+          currentPassword: "",
+          newPassword: "",
+          confirmPassword: "",
+          securityError: "",
+          securityModalOpen: false,
+          securityNotice:
+            "已绑定 PC 登录账号 " +
+            nextLogin +
+            "，现在可使用该账号密码在网页端登录",
+        });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "PC 登录账号绑定成功", icon: "success" });
+        }
+      })
+      .catch((err) => {
+        if (err && err.loginRequired) {
+          this.setData({
+            current: null,
+            securityModalOpen: false,
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+            errorRef: err.ref || "",
+          });
+          return;
+        }
+        const msg =
+          err && err.code === "UNIQUE_CLAIM_CONFLICT"
+            ? "当前账号已绑定登录凭证，请改用修改密码功能"
+            : (err && err.message) || "绑定登录账号失败，请核对后重试";
+        this.setData({ securityError: msg });
+      })
+      .finally(() => {
+        this.setData({ busy: false });
+      });
+  },
+  submitChangePassword() {
+    if (this.data.busy) return Promise.resolve();
+    const currentPassword = String(this.data.currentPassword || "");
+    const newPassword = String(this.data.newPassword || "");
+    const confirmPassword = String(this.data.confirmPassword || "");
+    if (!currentPassword) {
+      this.setData({ securityError: "请输入当前登录密码" });
+      return Promise.resolve();
+    }
+    const passwordErr = validateStrongPassword(newPassword);
+    if (passwordErr) {
+      this.setData({ securityError: passwordErr });
+      return Promise.resolve();
+    }
+    if (newPassword === currentPassword) {
+      this.setData({ securityError: "新密码不能与当前密码相同，请更换新密码" });
+      return Promise.resolve();
+    }
+    if (newPassword !== confirmPassword) {
+      this.setData({
+        securityError: "两次输入的新密码不一致，请核对后再试",
+      });
+      return Promise.resolve();
+    }
+    const prevSession = api.session && api.session();
+    this.setData({ busy: true, securityError: "", error: "", errorRef: "" });
+    return Promise.resolve()
+      .then(() =>
+        api.request("/api/auth/change-password", "POST", {
+          currentPassword,
+          newPassword,
+        }),
+      )
+      .then((result) => {
+        if (result && result.token && typeof api.setSession === "function") {
+          api.setSession(result);
+        }
+        this.setData({
+          current: (api.session && api.session()) || result || this.data.current,
+          currentPassword: "",
+          newPassword: "",
+          confirmPassword: "",
+          securityError: "",
+          securityModalOpen: false,
+          securityNotice: "登录密码已修改，其它设备登录已自动下线",
+        });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "登录密码已更新", icon: "success" });
+        }
+      })
+      .catch((err) => {
+        if (err && err.code === "INVALID_CREDENTIALS") {
+          if (
+            prevSession &&
+            prevSession.token &&
+            (!api.session || !api.session()) &&
+            typeof api.setSession === "function"
+          ) {
+            api.setSession(prevSession);
+            this.setData({ current: prevSession });
+          }
+          this.setData({ securityError: "当前登录密码不正确，请核对后重试" });
+          return;
+        }
+        if (err && err.loginRequired) {
+          this.setData({
+            current: null,
+            securityModalOpen: false,
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+            errorRef: err.ref || "",
+          });
+          return;
+        }
+        this.setData({
+          securityError: (err && err.message) || "修改密码失败，请核对后重试",
+        });
+      })
+      .finally(() => {
+        this.setData({ busy: false });
+      });
   },
   openDeleteConfirm() {
     this.setData({
@@ -426,6 +756,15 @@ Page({
         current: null,
         accountText: "",
         accountInitial: "买",
+        accountLogin: "",
+        isWechatUnbound: false,
+        securityModalOpen: false,
+        bindLogin: "",
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+        securityError: "",
+        securityNotice: "",
         frequentItems: [],
         frequentLoaded: false,
         frequentError: "",

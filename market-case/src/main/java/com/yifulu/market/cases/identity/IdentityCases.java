@@ -26,13 +26,16 @@ import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.ErrorCodeRegistry;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -49,6 +52,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class IdentityCases {
+    private static final String PASSWORD_TOO_SHORT_CODE = "PASSWORD_TOO_SHORT";
+    private static final String PASSWORD_TOO_WEAK_CODE = "PASSWORD_TOO_WEAK";
+
     public record LoginResult(String token, String userId, Set<String> platformRoles) {}
     private final CommandKernel commandKernel;
     private final ActorAuthorization actorAuthorization;
@@ -57,11 +63,13 @@ public class IdentityCases {
     private final WechatIdentityPort wechat;
     private final AuthorizationCases authorization;
     private final UserSessionStore userSessions;
+    private final AuditLogStore auditLogs;
     private final String dummyPasswordHash;
 
     public IdentityCases(CaseSupport caseSupport, WechatIdentityPort wechat, AuthorizationCases authorization) {
         this(caseSupport, caseSupport, caseSupport, caseSupport, wechat, authorization,
-                Objects.requireNonNull(caseSupport, "caseSupport").userSessionStore());
+                Objects.requireNonNull(caseSupport, "caseSupport").userSessionStore(),
+                caseSupport.auditLogStore());
     }
 
     public IdentityCases(
@@ -72,7 +80,20 @@ public class IdentityCases {
             WechatIdentityPort wechat,
             AuthorizationCases authorization) {
         this(commandKernel, actorAuthorization, eventJournal, runtime, wechat, authorization,
-                Objects.requireNonNull(runtime, "runtime").userSessionStore());
+                Objects.requireNonNull(runtime, "runtime").userSessionStore(),
+                runtime.auditLogStore());
+    }
+
+    public IdentityCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            WechatIdentityPort wechat,
+            AuthorizationCases authorization,
+            UserSessionStore userSessions) {
+        this(commandKernel, actorAuthorization, eventJournal, runtime, wechat, authorization, userSessions,
+                Objects.requireNonNull(runtime, "runtime").auditLogStore());
     }
 
     @Autowired
@@ -83,7 +104,8 @@ public class IdentityCases {
             CaseRuntime runtime,
             WechatIdentityPort wechat,
             AuthorizationCases authorization,
-            UserSessionStore userSessions) {
+            UserSessionStore userSessions,
+            AuditLogStore auditLogs) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.actorAuthorization = Objects.requireNonNull(actorAuthorization, "actorAuthorization");
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
@@ -91,6 +113,7 @@ public class IdentityCases {
         this.wechat = wechat;
         this.authorization = authorization;
         this.userSessions = Objects.requireNonNull(userSessions, "userSessions");
+        this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
         this.dummyPasswordHash = buildDummyPasswordHash(this.runtime.security());
     }
 
@@ -224,13 +247,16 @@ public class IdentityCases {
         return session(user);
     }
     private LoginResult session(UserAccount user) {
-        String token = runtime.security().token();
-        var roles = runtime.uow().transact(tx -> {
+        return runtime.uow().transact(tx -> {
             actorAuthorization.lockActiveUser(tx, new Actor(user.id()));
-            userSessions.insert(new Session(
-                    runtime.security().hash(token), 0, user.id(), runtime.now().plusSeconds(8 * 3600), false));
-            return actorAuthorization.platformRoles(tx, new Actor(user.id()));
+            return issueSessionInTx(tx, user);
         });
+    }
+    private LoginResult issueSessionInTx(Repository tx, UserAccount user) {
+        String token = runtime.security().token();
+        userSessions.insert(new Session(
+                runtime.security().hash(token), 0, user.id(), runtime.now().plusSeconds(8 * 3600), false));
+        var roles = actorAuthorization.platformRoles(tx, new Actor(user.id()));
         return new LoginResult(token, user.id(), roles);
     }
     @Transactional(readOnly = true)
@@ -263,6 +289,139 @@ public class IdentityCases {
             actorAuthorization.owner(actor, session.ownerId());
             userSessions.revokeById(tokenHash);
             return null;
+        });
+    }
+    @RetryOnDeadlock
+    public LoginResult changePassword(Actor actor, String currentPassword, String newPassword) {
+        Objects.requireNonNull(actor, "actor");
+        Checks.text(currentPassword, "PASSWORD", 200);
+        Checks.text(newPassword, "PASSWORD", 200);
+        return runtime.uow().transact(tx -> {
+            var user = actorAuthorization.lockActiveUser(tx, actor);
+            require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+            require(!user.login().startsWith("wx_")
+                    && user.passwordHash() != null
+                    && !user.passwordHash().isBlank(), CommonErrorCode.INVALID_ARGUMENT);
+            boolean currentMatched = runtime.security().verifyPassword(currentPassword, user.passwordHash());
+            require(currentMatched, CommonErrorCode.INVALID_CREDENTIALS);
+            require(!newPassword.equals(currentPassword), CommonErrorCode.INVALID_ARGUMENT);
+            String newHash = hashStrongPassword(newPassword);
+            var updated = new UserAccount(
+                    user.id(),
+                    user.version() + 1,
+                    user.login(),
+                    newHash,
+                    user.openId(),
+                    user.platformRoles(),
+                    user.enabled());
+            tx.save(updated, user.version());
+            revokeAllUserSessions(tx, user.id());
+            LoginResult freshSession = issueSessionInTx(tx, updated);
+            auditLogs.append(new AuditEntry(
+                    runtime.id("audit"),
+                    0,
+                    actor.userId(),
+                    "",
+                    "identity.changePassword",
+                    "UserAccount",
+                    user.id(),
+                    "sessionsRevoked=true",
+                    runtime.now()));
+            return freshSession;
+        });
+    }
+    @RetryOnDeadlock
+    public UserAccount bindCredentials(Actor actor, String login, String password) {
+        Objects.requireNonNull(actor, "actor");
+        String normalized = normalize(login);
+        if (runtime.settings().liveMode() && isReservedLogin(normalized)) {
+            throw new BusinessException(IdentityErrorCode.RESERVED_LOGIN);
+        }
+        String hash = hashStrongPassword(password);
+        try {
+            return runtime.uow().transact(tx -> {
+                var user = actorAuthorization.lockActiveUser(tx, actor);
+                require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+                boolean isWechatUnbound = user.login().startsWith("wx_")
+                        && (user.passwordHash() == null || user.passwordHash().isBlank());
+                require(isWechatUnbound, CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                require(tx.findUserIdByLogin(normalized).isEmpty(), IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+                var updated = new UserAccount(
+                        user.id(),
+                        user.version() + 1,
+                        normalized,
+                        hash,
+                        user.openId(),
+                        user.platformRoles(),
+                        user.enabled());
+                try {
+                    tx.save(updated, user.version());
+                } catch (BusinessException conflict) {
+                    if (CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
+                            || CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                        throw new BusinessException(IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+                    }
+                    throw conflict;
+                }
+                auditLogs.append(new AuditEntry(
+                        runtime.id("audit"),
+                        0,
+                        actor.userId(),
+                        "",
+                        "identity.bindCredentials",
+                        "UserAccount",
+                        user.id(),
+                        "boundLogin=" + normalized,
+                        runtime.now()));
+                return updated;
+            });
+        } catch (BusinessException conflict) {
+            if (CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                throw new BusinessException(IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+            }
+            throw conflict;
+        }
+    }
+    @RetryOnDeadlock
+    public UserAccount adminResetPassword(Actor actor, String targetUserId, String newPassword, String reason) {
+        Objects.requireNonNull(actor, "actor");
+        String normalizedTargetUserId = Checks.text(targetUserId, "USER_ID", 80);
+        String cleanReason = Checks.text(reason, "REASON", 500);
+        Checks.text(newPassword, "PASSWORD", 200);
+        return runtime.uow().transact(tx -> {
+            actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
+            require(!actor.userId().equals(normalizedTargetUserId), CommonErrorCode.FORBIDDEN);
+            var user = tx.getForUpdate(UserAccount.class, normalizedTargetUserId);
+            require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+            require(!actorAuthorization.platformRolesForUser(tx, normalizedTargetUserId)
+                    .contains(PermissionCatalog.ROLE_ADMIN),
+                    IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
+            boolean isUnboundWechat = user.login().startsWith("wx_")
+                    && (user.passwordHash() == null || user.passwordHash().isBlank());
+            require(!isUnboundWechat, CommonErrorCode.INVALID_ARGUMENT);
+            String newHash = hashStrongPassword(newPassword);
+            var updated = new UserAccount(
+                    user.id(),
+                    user.version() + 1,
+                    user.login(),
+                    newHash,
+                    user.openId(),
+                    user.platformRoles(),
+                    user.enabled());
+            tx.save(updated, user.version());
+            revokeAllUserSessions(tx, user.id());
+            String auditMeta = "reason=" + (cleanReason.length() > 150 ? cleanReason.substring(0, 150) : cleanReason);
+            auditLogs.append(new AuditEntry(
+                    runtime.id("audit"),
+                    0,
+                    actor.userId(),
+                    "",
+                    "platform.resetUserPassword",
+                    "UserAccount",
+                    user.id(),
+                    auditMeta,
+                    runtime.now()));
+            return updated;
         });
     }
     @RetryOnDeadlock
@@ -510,6 +669,35 @@ public class IdentityCases {
     }
     private void revokeAllUserSessions(Repository tx, String userId) {
         userSessions.revokeAllByUserId(userId);
+    }
+    private String hashStrongPassword(String rawPassword) {
+        Checks.text(rawPassword, "PASSWORD", 200);
+        String hash = runtime.security().hashPassword(rawPassword);
+        if (rawPassword.length() < 12) {
+            throw new BusinessException(
+                    ErrorCodeRegistry.find(PASSWORD_TOO_SHORT_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
+        }
+        if (charClassCount(rawPassword) < 2) {
+            throw new BusinessException(
+                    ErrorCodeRegistry.find(PASSWORD_TOO_WEAK_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
+        }
+        return hash;
+    }
+    private static int charClassCount(String raw) {
+        boolean hasLetter = false;
+        boolean hasDigit = false;
+        boolean hasOther = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                hasLetter = true;
+            } else if (c >= '0' && c <= '9') {
+                hasDigit = true;
+            } else {
+                hasOther = true;
+            }
+        }
+        return (hasLetter ? 1 : 0) + (hasDigit ? 1 : 0) + (hasOther ? 1 : 0);
     }
     private String normalize(String login) {
         String value = Checks.text(login, "LOGIN", 80).toLowerCase(Locale.ROOT);

@@ -97,6 +97,9 @@ class MarketSpringMvcControllersTest {
             "/api/auth/login",
             "/api/auth/wechat",
             "/api/auth/logout",
+            "/api/auth/change-password",
+            "/api/auth/bind-credentials",
+            "/api/auth/admin/reset-password",
             "/api/me",
             "/api/dashboard",
             "/api/cart",
@@ -250,16 +253,16 @@ class MarketSpringMvcControllersTest {
                 .collect(Collectors.toSet());
         assertEquals(84, expectedCommandPatterns.size(),
                 "Native command controllers must contain exactly 84 commands");
-        assertEquals(41, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 41");
+        assertEquals(44, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 44");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
-        Set<String> expectedAll125 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
-        expectedAll125.addAll(expectedCommandPatterns);
-        assertEquals(125, expectedAll125.size(), "Total expected explicit /api/* endpoints must be 125");
-        assertEquals(expectedAll125, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 125 explicit endpoints");
+        Set<String> expectedAll128 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
+        expectedAll128.addAll(expectedCommandPatterns);
+        assertEquals(128, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 128");
+        assertEquals(expectedAll128, allApiPatterns,
+                "Registered Spring MVC /api/* patterns must exactly match the 128 explicit endpoints");
 
         // 3. 验证 17 个领域控制器全部注册且全部 87 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()

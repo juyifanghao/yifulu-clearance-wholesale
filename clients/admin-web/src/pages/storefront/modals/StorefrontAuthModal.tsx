@@ -86,6 +86,69 @@ export function isWeakPassword(raw: string): boolean {
   return /^[a-z]+$/.test(lower) && isCyclicStepOne(lower, 97, 26);
 }
 
+export function hasAtLeastTwoCharClasses(raw: string): boolean {
+  const classes = [
+    /[a-zA-Z]/.test(raw),
+    /[0-9]/.test(raw),
+    /[^a-zA-Z0-9]/.test(raw),
+  ].filter(Boolean).length;
+  return classes >= 2;
+}
+
+export function validateStrongPassword(password: string): string {
+  if (!password) {
+    return "请输入登录密码";
+  }
+  if (!password.trim()) {
+    return "密码不能全为空白字符";
+  }
+  if (password.length < 12) {
+    return "密码请至少设置 12 位字符（含字母、数字或符号至少两种组合）";
+  }
+  if (password.length > 200) {
+    return "密码不能为空且长度不能超过 200 位";
+  }
+  if (!hasAtLeastTwoCharClasses(password)) {
+    return "12 位以上密码请至少包含字母、数字、符号中的两种组合";
+  }
+  if (isWeakPassword(password)) {
+    return "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度";
+  }
+  return "";
+}
+
+export function validateBindableLoginInput(
+  rawLogin: string,
+  liveMode = true,
+): { normalized: string; error: string } {
+  const normalized = rawLogin.trim().toLowerCase();
+  if (!normalized) {
+    return { normalized, error: "请输入账号名" };
+  }
+  const isAlwaysReserved =
+    normalized.startsWith("wx_") || normalized.startsWith("deleted_");
+  const isLiveReserved =
+    liveMode &&
+    (normalized.startsWith("demo_") ||
+      normalized.startsWith("buyer_demo_") ||
+      RESERVED_LOGIN_NAMES.has(normalized));
+  if (isAlwaysReserved || isLiveReserved) {
+    return {
+      normalized,
+      error:
+        "账号名不能使用系统保留前缀（wx_、deleted_、demo_ 等）或保留名称，请更换其他账号名",
+    };
+  }
+  if (!/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized)) {
+    return {
+      normalized,
+      error:
+        "账号名请使用 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头）",
+    };
+  }
+  return { normalized, error: "" };
+}
+
 export function StorefrontAuthModal({
   open,
   capabilities,
@@ -161,53 +224,17 @@ export function StorefrontAuthModal({
     }
 
     if (effectiveMode === "register") {
-      const isAlwaysReserved =
-        normalized.startsWith("wx_") || normalized.startsWith("deleted_");
-      const isLiveReserved =
-        health?.liveMode !== false &&
-        (normalized.startsWith("demo_") ||
-          normalized.startsWith("buyer_demo_") ||
-          RESERVED_LOGIN_NAMES.has(normalized));
-      if (isAlwaysReserved || isLiveReserved) {
-        setError(
-          "账号名不能使用系统保留前缀（wx_、deleted_、demo_ 等）或保留名称，请更换其他账号名",
-        );
+      const loginCheck = validateBindableLoginInput(
+        login,
+        health?.liveMode !== false,
+      );
+      if (loginCheck.error) {
+        setError(loginCheck.error);
         return;
       }
-      if (!/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized)) {
-        setError(
-          "账号名请使用 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头）",
-        );
-        return;
-      }
-      if (!password.trim()) {
-        setError("密码不能全为空白字符");
-        return;
-      }
-      if (password.length < 8) {
-        setError("密码请至少设置 8 位字符（含字母与数字组合）");
-        return;
-      }
-      if (password.length > 200) {
-        setError("密码不能为空且长度不能超过 200 位");
-        return;
-      }
-      if (password.length < 12) {
-        const classes = [
-          /[a-z]/.test(password),
-          /[A-Z]/.test(password),
-          /[0-9]/.test(password),
-          /[^a-zA-Z0-9]/.test(password),
-        ].filter(Boolean).length;
-        if (classes < 2) {
-          setError("8~11 位密码请至少包含字母、数字、符号中的两种组合");
-          return;
-        }
-      }
-      if (isWeakPassword(password)) {
-        setError(
-          "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度",
-        );
+      const passwordError = validateStrongPassword(password);
+      if (passwordError) {
+        setError(passwordError);
         return;
       }
       if (password !== confirmPassword) {
@@ -369,7 +396,7 @@ export function StorefrontAuthModal({
           <label className="block space-y-1">
             <span className="text-dense font-medium text-ink-secondary">
               {effectiveMode === "register"
-                ? "设置登录密码（8位以上，字母+数字组合） *"
+                ? "设置登录密码（12位以上，至少两种字符组合） *"
                 : "登录密码 *"}
             </span>
             <div className="relative">
@@ -390,7 +417,7 @@ export function StorefrontAuthModal({
                 className={`${SF_INPUT} pr-9`}
                 placeholder={
                   effectiveMode === "register"
-                    ? "请输入至少 8 位密码（字母与数字组合）"
+                    ? "请输入至少 12 位密码（字母、数字或符号至少两种）"
                     : "请输入登录密码"
                 }
               />
