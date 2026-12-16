@@ -72,7 +72,7 @@ Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，待按 §5 P0 对齐路由与单 C
 
 Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SDK v2 S3 `2.60.1`，兼容阿里云 OSS S3 协议端点与 MinIO）已支持公私双桶对象存储；`BrowserSecurityFilter` 会自动读取 `CDN_PUBLIC_ORIGIN` / `S3_PUBLIC_CDN_BASE_URL` / `S3_PUBLIC_BASE_URL` 中严格校验通过的 `https://host[:port]` 追加到 `Content-Security-Policy` 的 `img-src`。
 
-> **重要 P0 差距提示（`main @ 75c3c4c6`）**：当前主干的 `compose.prod.yaml`、`.env.prod.example` 与 `tools/check_prod_env.py` 尚未透传下表环境变量（会静默回落 `STORAGE_BACKEND=local` 单机磁盘），相关补齐正于并行 PR `fix/p0-launch-blockers` 中修复。
+> **生产编排校验（已随 `#723` 合入 `main`）**：`compose.prod.yaml`、`.env.prod.example` 与 `tools/check_prod_env.py` 已完整透传并预检下表环境变量；启用 `STORAGE_BACKEND=s3` 时若缺少任一必填项，`check_prod_env.py` 会在发布前直接阻断。
 
 | 变量（后端 `MarketConfiguration` / `RelationalEngineFactory` 支持） | 说明与安全约束 |
 |---|---|
@@ -158,7 +158,7 @@ python3 tools/backup_market.py --out /var/backups/yifulu/market-$(date -u +%Y%m%
 python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 ```
 
-> **P0 阻断警告**：在 `main @ 75c3c4c6` 上，`tools/backup_market.py` 与 `tools/restore_verify.py` 尚未适配 `mysql-v2` 与 `LocalBlobStore`/S3（详见 §5.1 P0 #1），直接执行会查询不存在的 `aggregate_snapshot` 表或 `RestoreIntegrityVerifier` 类并失败；须待并行 PR `fix/p0-launch-blockers` 合入后再执行真实备份与恢复演练。
+> **DR 工具基线（已随 `#723` 合入 `main`）**：`tools/backup_market.py`、`tools/restore_verify.py` 与 `com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier` 已适配 `mysql-v2`、`LocalBlobStore` 分层目录及 `STORAGE_BACKEND=s3`；正式上线前仍须在真实云端环境完成一次加密备份与隔离恢复实操演练。
 
 ### 4.3 应急回滚准则
 
@@ -168,22 +168,21 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 
 ---
 
-## 5. 真实代码差距盘点与上线前待验收边界（`main @ 75c3c4c6`）
+## 5. 真实代码差距盘点与上线前待验收边界（已对齐 `#723` 与 P1 商业化批次）
 
-### 5.1 P0 上线硬阻断（已在并行 PR `fix/p0-launch-blockers` 修复中）
+### 5.1 P0 上线硬阻断处置台账（已随 `#723` 合入 `main`）
 
-以下三项为当前 `main @ 75c3c4c6` 源码实测确认的上线硬阻断，合入 `fix/p0-launch-blockers` 并重跑验证前**不得直接按当前配置上线生产**：
+以下三项前期盘点出的上线硬阻断已随 `#723`（`c66d1ed0`）完成代码与门禁落地：
 
-1. **DR 备份与恢复脚本尚未适配 `mysql-v2`、`LocalBlobStore` 分层目录与 S3**：
-   - `tools/backup_market.py` 仍查询已退役表 `aggregate_snapshot`，且 `archive_private_evidence` 仅扫描平铺的 `file_[0-9a-f]{32}.bin` 文件；
-   - `tools/restore_verify.py` 仍校验 `file_[0-9a-f]{32}.bin` 并调用已删除的 `com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier` 类，无法针对当前 `mysql-v2`（`evidence` 表）、`LocalBlobStore` 分层对象路径与 `STORAGE_BACKEND=s3` 完成加密备份与恢复演练。
-2. **生产编排 S3/CDN 环境变量断档与 Nginx 路由 / CSP 错位**：
-   - `compose.prod.yaml`、`.env.prod.example` 与 `tools/check_prod_env.py` 遗漏 `STORAGE_BACKEND`、`S3_*`、`CDN_PUBLIC_ORIGIN` 变量透传与预检，容器会静默回落单机 `LocalBlobStore`；
-   - `deploy/nginx-cdn-oss.conf` 高敏限流正则 `^/api/(auth|sms|payments|refunds)/` 与后端真实高敏路径 `/api/wechat/*`、`/api/commands/payment.*`、`/api/pickup-code/lookup` 错位（`/api/sms/` 当前并不存在）；静态控制台路由尚未对齐后端 `/console/`，且 Nginx 静态 `Content-Security-Policy` 响应头会与后端 `BrowserSecurityFilter` 动态 CSP 发生双重头冲突。
-3. **S3 健康探针超时风险、Actuator 指标缺失与 Trivy 未阻断**：
-   - 启用 `STORAGE_BACKEND=s3` 时，`S3ObjectStorageAdapter.healthy()` 串行对公私桶各调用一次 `headBucket`（`S3StorageConfig` 默认单次 `requestTimeout = 15s`），总耗时最高达 `30s`，超出 `compose.prod.yaml` 中 `HEALTHCHECK` `5s` 超时窗口，存在误判不健康摘流风险；
-   - `market-app/src/main/resources/application.yml` 当前 `management.endpoints.web.exposure.include` 仅暴露 `health`，缺少 Prometheus 指标端点；
-   - `.github/workflows/security-gate.yml` 中 Trivy 漏洞/IaC 扫描附带 `--exit-code 0`，发现 `CRITICAL`/`HIGH` 问题时仅出表而不阻断合并。
+1. **DR 备份与恢复脚本适配 `mysql-v2`、`LocalBlobStore` 分层目录与 S3（已落地）**：
+   - `tools/backup_market.py`、`tools/restore_verify.py` 与 `RestoreIntegrityVerifier` 已适配 `mysql-v2` 全表清单、加密证据分层归档与 `STORAGE_BACKEND=s3`；
+2. **生产编排 S3/CDN 环境变量与 Nginx 路由 / CSP 对齐（已落地）**：
+   - `compose.prod.yaml`、`.env.prod.example` 与 `tools/check_prod_env.py` 已补齐 `STORAGE_BACKEND`、`S3_*`、`CDN_PUBLIC_ORIGIN` 透传与防呆校验；
+   - `deploy/nginx-cdn-oss.conf` 已对齐 `/api/wechat/(native-)?prepay|query|refund`、`/api/commands/payment.*`、`/api/pickup-code/lookup` 高敏限流、`/console/` 路由，并移除静态 CSP 以避免与后端 `BrowserSecurityFilter` 动态 CSP 双重头冲突；
+3. **S3 并发快速健康探针、Prometheus 指标与阻断式 Trivy 门禁（已落地）**：
+   - `S3ObjectStorageAdapter.healthy()` 已改为 2s 级超时并发双桶探针，匹配 `compose.prod.yaml` `HEALTHCHECK` 5s 窗口；
+   - `application.yml` 已暴露 `prometheus` 指标并配齐自定义健康 Gauge；
+   - `.github/workflows/security-gate.yml` 中 Trivy 扫描已启用 `--exit-code 1` 阻断；`httpcore5` 通过排除无用 `aws-sdk:apache5-client` 并在根 `pom.xml` 锁定 `5.4.4` 修复 `CVE-2026-54399`/`CVE-2026-54428`；Spring Framework `6.2.19`（OSS 末版）不可达 CVE（`CVE-2026-47884` XsltView / `CVE-2026-47890` SSE 视图片段）通过 PURL+期限受控的 `.trivyignore.yaml` 配合 `--show-suppressed` 透明治理，待后续专项升级至 Spring Boot 4.x / Spring Framework 7.x 后移除。
 
 ### 5.2 P1 / P2 已知能力边界（后续演进与审批约束）
 
@@ -200,5 +199,5 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 - [ ] **业务与法务书面签收**：完成 [老板需求确认清单](../product/01-老板需求确认清单.md) 与 [第一阶段试点方案草案](../product/02-第一阶段试点方案草案.md)（D1–D9）拍板，落实 `FUNDS_APPROVAL_REF` 与 `CATEGORY_APPROVAL_REF`；
 - [ ] **真实微信实付与对账闭环**：配置正式微信商户号与证书，完成 0.01 元真钱支付、微信回调验签解密、发货信息录入同步、原路退款与次日账单核对；
 - [ ] **微信小程序真机与提审验收**：在微信开发者工具与 iOS/Android 真机验证全部 15 个页面、HTTPS 合法域名、`wx.uploadFile` 上传、隐私指引与类目提审；
-- [ ] **云端真实生产拓扑与压测**：合入 `fix/p0-launch-blockers` 后完成真实阿里云/云主机 RDS TDE、OSS 公私双桶 + CDN HTTPS、Nginx TLS/限流部署，并开展目标并发量级下的容量压测、故障注入与加密备份恢复实操演练；
+- [ ] **云端真实生产拓扑与压测**：在真实阿里云/云主机完成 RDS TDE、OSS 公私双桶 + CDN HTTPS、Nginx TLS/限流部署，并开展目标并发量级下的容量压测、故障注入与加密备份恢复实操演练；
 - [ ] **真实物流/电子面单网关对接**：接入真实承运商或聚合电子面单接口，完成取号与轨迹回传验收。
