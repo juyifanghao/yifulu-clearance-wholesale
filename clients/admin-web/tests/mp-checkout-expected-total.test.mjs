@@ -13,6 +13,9 @@ const mpRoot = path.resolve(
 
 function withMockWx(overrides, fn) {
   const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "wx");
+  const mpConfig = require(path.join(mpRoot, "config.js"));
+  const prevApiBase = mpConfig.apiBase;
+  mpConfig.apiBase = "https://mock.yifulu.test";
   const storage = new Map();
   const calls = {
     modals: [],
@@ -67,6 +70,7 @@ function withMockWx(overrides, fn) {
     value: Object.assign(baseWx, overrides || {}),
   });
   const restore = () => {
+    mpConfig.apiBase = prevApiBase;
     if (prevDescriptor) {
       Object.defineProperty(globalThis, "wx", prevDescriptor);
     } else {

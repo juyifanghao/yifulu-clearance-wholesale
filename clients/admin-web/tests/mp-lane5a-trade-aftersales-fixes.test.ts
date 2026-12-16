@@ -122,6 +122,11 @@ function loadMiniProgramPage(
     },
   };
 
+  const configPath = path.join(MP_ROOT, "config.js");
+  const mpConfig = requireCjs(configPath) as { apiBase: string };
+  const prevApiBase = mpConfig.apiBase;
+  mpConfig.apiBase = "https://mock.yifulu.test";
+
   delete requireCjs.cache[fullPagePath];
   const ui = requireCjs(uiPath);
   const api = requireCjs(apiPath);
@@ -136,6 +141,7 @@ function loadMiniProgramPage(
   };
 
   const restore = () => {
+    mpConfig.apiBase = prevApiBase;
     delete requireCjs.cache[fullPagePath];
     if (originalPage === undefined) {
       delete (globalThis as Record<string, unknown>).Page;

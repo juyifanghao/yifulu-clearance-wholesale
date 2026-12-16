@@ -89,6 +89,30 @@ function resolveBankPayee(bankEnabled, health, isLiveMode) {
   return !isLiveMode ? Object.assign({}, SANDBOX_BANK_PAYEE) : null;
 }
 
+const MOBILE_BANK_FLOOR_CENTS = 200000;
+
+/**
+ * 判断订单是否已绑定对公银行转账支付通道（例如由 PC 端创建的 BANK 支付单）。
+ * @param {any} payment
+ * @returns {boolean}
+ */
+function hasExistingBankPayment(payment) {
+  return Boolean(payment && payment.channel === "BANK");
+}
+
+/**
+ * 移动端对公转账最低金额门槛校验（#703）：
+ * 仅对尚无 BANK 支付单的新增移动端发起强制要求 >= ¥2,000（200,000 分），
+ * 对已有 BANK 通道的订单不拦截水单上传与收款专户展示。
+ * @param {any} order
+ * @param {any} payment
+ * @returns {boolean}
+ */
+function isMobileBankFloorBlocked(order, payment) {
+  if (hasExistingBankPayment(payment)) return false;
+  return Number((order && order.totalCents) || 0) < MOBILE_BANK_FLOOR_CENTS;
+}
+
 /** 组装订单详情页主视图 `setData` 补丁。 @param {{ order: any, health: any, shipments: any[], payments: any[], aftersales: any[], invoices: any[], invoiceProfiles: any[], invoiceLoadError: string, vouchers: any[], merchantSellerType: string, shopServicePhone: string, shopTaxPolicy?: any, canRequestOnlineInvoice?: boolean, taxPolicySummary?: string }} input */
 function buildOrderDetailState(input) {
   const o = input.order;
@@ -100,10 +124,12 @@ function buildOrderDetailState(input) {
     rawPayment && rawPayment.channel === "BANK"
       ? pickLatestVoucher(input.vouchers, rawPayment.id)
       : null;
+  const existingBankPayment = hasExistingBankPayment(rawPayment);
+  const bankFloorBlocked = isMobileBankFloorBlocked(o, rawPayment);
   const isBankEligible =
-    Boolean(rawPayment && rawPayment.channel === "BANK") ||
-    input.merchantSellerType === "SELF_OPERATED";
-  const bankEnabled = Boolean(h.bankTransfer) && isBankEligible;
+    existingBankPayment || input.merchantSellerType === "SELF_OPERATED";
+  const bankEnabled =
+    Boolean(h.bankTransfer) && isBankEligible && !bankFloorBlocked;
   const isLiveMode = Boolean(h.liveMode);
   const bankPayee = resolveBankPayee(bankEnabled, h, isLiveMode);
   const rawInvoice = (input.invoices || []).find((x) => x.orderId === o.id) || null;
@@ -416,6 +442,9 @@ function validateBankVoucherSubmission(rawNote, payment) {
 }
 
 module.exports = {
+  MOBILE_BANK_FLOOR_CENTS,
+  hasExistingBankPayment,
+  isMobileBankFloorBlocked,
   buildOrderShipments,
   shouldPreferVoucher,
   pickLatestVoucher,

@@ -69,10 +69,15 @@
       <block wx:if="{{method === 'PICKUP'}}">
         <block wx:if="{{pickupPoints.length}}">
           <view class="label">选择自提门店（共 {{pickupPoints.length}} 家）</view>
+          <view wx:if="{{isTakeAllClearance}}" class="muted">整批清仓已自动筛选支持重货大件提货的自提仓库</view>
+          <view wx:elif="{{pickupPointsRestricted}}" class="muted">当前清仓批次仅限以下指定自提网点提货</view>
           <view class="pickup-list">
             <view wx:for="{{pickupPoints}}" wx:key="id" class="pickup-card {{item.id === pickupPointId ? 'active' : ''}}" data-id="{{item.id}}" bindtap="selectPickupPoint">
               <view class="row-between">
-                <text class="pickup-point-name">{{item.name}}</text>
+                <view class="row-inline">
+                  <text class="pickup-point-name">{{item.name}}</text>
+                  <text wx:if="{{item.supportsHeavyClearance}}" class="tag tag-green">支持重货</text>
+                </view>
                 <text class="tag {{item.id === pickupPointId ? 'tag-orange' : 'tag-gray'}}">{{item.id === pickupPointId ? '已选门店' : '选择'}}</text>
               </view>
               <view class="pickup-meta">地址：{{item.address}}</view>
@@ -84,9 +89,14 @@
             </view>
           </view>
         </block>
-        <view wx:else="" class="pickup-brief">
-          自提地点：{{shopPickupAddress || '到店自提（以店铺公布地址为准）'}}{{shopPhone ? ' · ' + shopPhone : ''}}
-        </view>
+        <block wx:else="">
+          <view wx:if="{{isTakeAllClearance || pickupPointsRestricted}}" class="note">
+            当前清仓批次暂无符合重货或指定网点要求的自提仓库，建议改选快递物流或联系商家确认仓库自提地址
+          </view>
+          <view wx:if="{{shopPickupAddress || (!isTakeAllClearance && !pickupPointsRestricted)}}" class="pickup-brief">
+            自提地点：{{shopPickupAddress || '到店自提（以店铺公布地址为准）'}}{{shopPhone ? ' · ' + shopPhone : ''}}
+          </view>
+        </block>
       </block>
 
       <view class="contact-form-grid">
