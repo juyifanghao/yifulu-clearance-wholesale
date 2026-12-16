@@ -86,6 +86,7 @@ export function SuppliersPage({
   const isMerchantActive = policy.isMerchantActive;
   const hasStaffManagePermission = hasPermission(access, "merchant.staff.manage");
   const canManageSuppliers = policy.canManageSuppliers;
+  const canRevokeSupplierAccess = policy.canRevokeSupplierAccess;
   const canReadDispatches = hasAnyPermission(access, [
     "merchant.order.read",
     "merchant.order.ship",
@@ -276,7 +277,7 @@ export function SuppliersPage({
         <Alert
           type="warning"
           showIcon
-          title="当前店铺未处于营业状态，代发供应商新增、编辑、启停及密钥管理已暂停，仅支持只读查看与对账导出。"
+          title="当前店铺未处于营业状态，代发供应商新增、编辑、启停及密钥轮换已暂停；仍可执行密钥吊销、移除已绑定操作员与只读对账导出。"
         />
       )}
 
@@ -365,7 +366,9 @@ export function SuppliersPage({
               placeholder={
                 tab === "suppliers"
                   ? "搜索供应商名称 / 联系人 / 电话"
-                  : "搜索派单号 / 订单号 / 收件人 / 商品"
+                  : tab === "reconciliation"
+                    ? "搜索派单号 / 订单号 / 供应商 / 商品 / 货号 / 运单号"
+                    : "搜索派单号 / 订单号 / 收件人 / 商品"
               }
               aria-label="搜索代发数据"
               className="w-72"
@@ -405,6 +408,7 @@ export function SuppliersPage({
             suppliers={loadError ? [] : filteredSuppliers}
             loading={isLoading}
             canManageSuppliers={canManageSuppliers}
+            canRevokeSupplierAccess={canRevokeSupplierAccess}
             onEdit={(item) => setOverlay({ kind: "edit", mode: "edit", item })}
             onManageMembers={(item) => setOverlay({ kind: "members", item })}
             onToggleState={(item) =>
@@ -433,6 +437,7 @@ export function SuppliersPage({
         ) : (
           <SupplierReconciliationTab
             report={loadError ? null : report}
+            query={query}
             loading={isLoading}
           />
         )}
@@ -457,6 +462,7 @@ export function SuppliersPage({
           liveUserId={liveUserId}
           merchantId={merchantId}
           supplier={overlay.item}
+          allowAddMember={canManageSuppliers}
           onLiveSaved={reloadAll}
           onNotify={onNotify}
           onClose={() => setOverlay(null)}

@@ -285,8 +285,14 @@ export function MerchantTaxAndInvoicePanel({
     }
   };
 
+  const modalBusy =
+    issueMutation.isPending ||
+    rejectMutation.isPending ||
+    redFlushMutation.isPending ||
+    uploadingPdf;
+
   const handleSubmitModal = async () => {
-    if (!modalState) return;
+    if (!modalState || uploadingPdf) return;
     const { mode, item } = modalState;
     try {
       if (mode === "issue") {
@@ -560,12 +566,19 @@ export function MerchantTaxAndInvoicePanel({
               ? "驳回开票申请"
               : "登记商家红字发票"
         }
-        onCancel={() => setModalState(null)}
+        closable={!modalBusy}
+        mask={{ closable: !modalBusy }}
+        keyboard={!modalBusy}
+        onCancel={() => {
+          if (!modalBusy) setModalState(null);
+        }}
         confirmLoading={
           issueMutation.isPending ||
           rejectMutation.isPending ||
           redFlushMutation.isPending
         }
+        okButtonProps={{ disabled: uploadingPdf }}
+        cancelButtonProps={{ disabled: modalBusy }}
         onOk={() => void handleSubmitModal()}
         okText="确认提交"
         cancelText="取消"

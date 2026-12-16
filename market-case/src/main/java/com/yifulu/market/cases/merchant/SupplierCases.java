@@ -37,6 +37,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** 代发供应商档案、供应商账号绑定与回调 API 凭证管理。 */
 @Service
 public class SupplierCases {
+    private static final int MAX_SUPPLIER_MEMBERS = 50;
+
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
@@ -136,7 +138,7 @@ public class SupplierCases {
                             tx, actor, existingSupplier.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
                 },
                 tx -> {
-                    // 1. 归一化并排序目标操作员清单；新增成员前须确认所属商家处于正常经营态
+                    // 1. 归一化并排序目标操作员清单；先校验人数上限再加锁查人，新增成员前须确认所属商家处于正常经营态
                     var old = tx.get(Supplier.class, command.supplierId());
                     var sortedMembers = new TreeSet<String>();
                     if (command.memberUserIds() != null) {
@@ -144,6 +146,8 @@ public class SupplierCases {
                             sortedMembers.add(Checks.text(uid, "USER_ID", 80));
                         }
                     }
+                    require(sortedMembers.size() <= MAX_SUPPLIER_MEMBERS,
+                            MerchantErrorCode.TOO_MANY_SUPPLIER_MEMBERS);
                     boolean addingNewMember = !old.memberUserIds().containsAll(sortedMembers);
                     if (addingNewMember) {
                         require(tx.get(Merchant.class, old.merchantId()).isActive(),

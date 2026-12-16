@@ -2,6 +2,7 @@ package com.yifulu.market;
 
 import com.yifulu.market.cases.identity.ReadAccessPolicy;
 import com.yifulu.market.cases.operations.ReadView;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -66,5 +67,8 @@ class ReadAccessMatrixTest {
         assertEquals(Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read",
                 "merchant.quote.read", "merchant.quote.reply"),
                 matrix.get("lots").merchant());
+        assertEquals(Set.of("platform.merchant.review"), matrix.get("storefronts").platformList());
+        assertEquals(Set.of("platform.merchant.review"), matrix.get("storefronts").platformResource());
+        assertEquals(PermissionCatalog.merchantAll(), matrix.get("storefronts").merchant());
     }
 }

@@ -173,6 +173,7 @@ export function PlatformFinancePage({
         : []),
       ...(canReconcile ? [reconciliationsQuery.error] : []),
       ...(canReadWechatShipping ? [wechatShippingQuery.error] : []),
+      ...(canReadPlatformOrders ? [remoteOrderStatesQuery.error] : []),
     ];
     return candidates.find(
       (cause) => Boolean(cause) && !isForbiddenQueryError(cause),
@@ -181,6 +182,7 @@ export function PlatformFinancePage({
     canReadPayments,
     canReconcile,
     canReadWechatShipping,
+    canReadPlatformOrders,
     overviewQuery.error,
     paymentsQuery.error,
     vouchersQuery.error,
@@ -188,6 +190,7 @@ export function PlatformFinancePage({
     invoicesQuery.error,
     reconciliationsQuery.error,
     wechatShippingQuery.error,
+    remoteOrderStatesQuery.error,
   ]);
 
   const financeError = useMemo(
@@ -223,10 +226,12 @@ export function PlatformFinancePage({
   const isReloading =
     overviewQuery.isFetching ||
     paymentsQuery.isFetching ||
+    vouchersQuery.isFetching ||
     refundsQuery.isFetching ||
     reconciliationsQuery.isFetching ||
     invoicesQuery.isFetching ||
-    wechatShippingQuery.isFetching;
+    wechatShippingQuery.isFetching ||
+    remoteOrderStatesQuery.isFetching;
 
   const reloadAllFinanceQueries = useCallback(() => {
     void queryClient.invalidateQueries({

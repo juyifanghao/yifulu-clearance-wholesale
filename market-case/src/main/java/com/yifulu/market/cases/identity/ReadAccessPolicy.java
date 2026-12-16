@@ -81,6 +81,9 @@ public class ReadAccessPolicy {
             PermissionCatalog.MERCHANT_REFUND_REQUEST,
             PermissionCatalog.MERCHANT_SHOP_EDIT);
 
+    /** 单一真源：同商家店铺档案只读权限集合（覆盖店主与全部合法业务角色，严守商户租户隔离）。 */
+    public static final Set<String> MERCHANT_STOREFRONT_READ_PERMISSIONS = PermissionCatalog.merchantAll();
+
     /** Single source of truth for view -> platform list / platform resource / merchant permissions. */
     private static final Map<String, ReadRule> MATRIX = buildMatrix();
 
@@ -89,7 +92,7 @@ public class ReadAccessPolicy {
         // shape helpers: most views use the same platform permission set for list and resource
         rules.put("merchants", platformOnly(Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW)));
         rules.put("storefronts", both(Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW),
-                Set.of(PermissionCatalog.MERCHANT_SHOP_EDIT, PermissionCatalog.MERCHANT_STAFF_MANAGE)));
+                MERCHANT_STOREFRONT_READ_PERMISSIONS));
         rules.put("pickupPoints", both(
                 Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW, PermissionCatalog.PLATFORM_ORDER_READ,
                         PermissionCatalog.PLATFORM_CATALOG_MANAGE),

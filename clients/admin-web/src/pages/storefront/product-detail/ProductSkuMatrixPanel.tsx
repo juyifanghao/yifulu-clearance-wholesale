@@ -29,6 +29,30 @@ interface ProductSkuMatrixPanelProps {
   onBlurSku: (sku: SiblingSkuItem) => void;
 }
 
+function resolveSkuFreightLabel(
+  detail: Pick<CatalogDetail, "deliveryFeeCents" | "freightPolicy">,
+  sku: Pick<SiblingSkuItem, "deliveryFeeCents">,
+): string {
+  const fp = detail.freightPolicy;
+  if (fp?.mode === "FREIGHT_COLLECT") {
+    return "专线到付";
+  }
+  if (fp?.mode === "NEGOTIATED_FREIGHT") {
+    return "协商运费";
+  }
+  if (fp?.mode === "FREE") {
+    return "包邮";
+  }
+  if (fp?.mode === "PER_UNIT" || fp?.mode === "BY_WEIGHT") {
+    return "按量/按重计费";
+  }
+  const fixedFeeCents =
+    fp?.mode === "FIXED"
+      ? (fp.fixedFeeCents ?? sku.deliveryFeeCents ?? detail.deliveryFeeCents ?? 0)
+      : (sku.deliveryFeeCents ?? detail.deliveryFeeCents ?? 0);
+  return fixedFeeCents > 0 ? `运费 ¥${formatYuan(fixedFeeCents)}` : "包邮";
+}
+
 export function ProductSkuMatrixPanel({
   activeId,
   detail,
@@ -128,15 +152,7 @@ export function ProductSkuMatrixPanel({
                         }
                       </span>
                       <small className="text-2xs text-ink-muted">
-                        {detail.freightPolicy?.mode === "FREIGHT_COLLECT"
-                          ? "专线到付"
-                          : detail.freightPolicy?.mode === "NEGOTIATED_FREIGHT"
-                            ? "协商运费"
-                            : (sku.deliveryFeeCents ??
-                                  detail.deliveryFeeCents ??
-                                  0) > 0
-                              ? `运费 ¥${formatYuan(sku.deliveryFeeCents ?? detail.deliveryFeeCents)}`
-                              : "包邮"}
+                        {resolveSkuFreightLabel(detail, sku)}
                       </small>
                     </div>
                   </td>

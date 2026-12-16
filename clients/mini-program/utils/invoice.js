@@ -172,6 +172,103 @@ function decorateOrderInvoice(x, order) {
   });
 }
 
+function resolveSupportedInvoiceTypes(taxPolicy, sellerType) {
+  if (taxPolicy && Array.isArray(taxPolicy.supportedInvoiceTypes)) {
+    return taxPolicy.supportedInvoiceTypes.filter(
+      (t) => t === "NORMAL" || t === "SPECIAL",
+    );
+  }
+  return sellerType === "SELF_OPERATED" ? ["NORMAL", "SPECIAL"] : [];
+}
+
+/**
+ * 标记每条常用抬头是否被当前卖家的开票策略支持。
+ * @param {any[]} profiles
+ * @param {string[]} supportedTypes
+ */
+function annotateInvoiceProfiles(profiles, supportedTypes) {
+  const allowed = Array.isArray(supportedTypes) ? supportedTypes : [];
+  return (profiles || []).map((p) =>
+    Object.assign({}, p, {
+      supported: allowed.indexOf(p && p.invoiceType) >= 0,
+    }),
+  );
+}
+
+/**
+ * 计算订单开票资格、有效冻结税票策略、扣除不可开票运费后的可开票金额及支持的发票类型。
+ * 与订单详情页保持一致：优先使用下单冻结的 `order.taxPolicySnapshot`。
+ * @param {any} order
+ * @param {any} shop
+ * @param {any} existingInvoice
+ */
+function resolveOrderInvoiceEligibility(order, shop, existingInvoice) {
+  const o = order || null;
+  if (!o || o.paymentState !== "PAID") {
+    return { eligible: false };
+  }
+  if (o.state === "CANCELLED" || o.state === "PAYMENT_EXCEPTION") {
+    return { eligible: false };
+  }
+  if (existingInvoice) {
+    const canReapply =
+      existingInvoice.state === "REJECTED" ||
+      (existingInvoice.state === "RED_FLUSHED" &&
+        !existingInvoice.redAmountVerificationRequired);
+    if (!canReapply) {
+      return { eligible: false };
+    }
+  }
+  const sellerType = o.sellerType || (shop && shop.sellerType) || "";
+  const shopTaxPolicy = (shop && shop.taxPolicy) || null;
+  const effectiveTaxPolicy = o.taxPolicySnapshot || shopTaxPolicy || null;
+  if (!supportsOnlineInvoicing(effectiveTaxPolicy, sellerType)) {
+    return { eligible: false };
+  }
+  const supportedInvoiceTypes = resolveSupportedInvoiceTypes(
+    effectiveTaxPolicy,
+    sellerType,
+  );
+  if (!supportedInvoiceTypes.length) {
+    return { eligible: false };
+  }
+  const refundedCents = calcOrderRefundedCents(o);
+  const heldRefundCents = calcOrderHeldRefundCents(o);
+  if (heldRefundCents > 0) {
+    return { eligible: false };
+  }
+  const totalCents = Math.max(0, Number(o.totalCents || 0));
+  const remainingRefundableCents = Math.max(0, totalCents - refundedCents);
+  const freightInvoicable = !(
+    effectiveTaxPolicy && effectiveTaxPolicy.freightInvoicable === false
+  );
+  const freightCents = Math.max(0, Number(o.freightCents || 0));
+  const freightPaid = Math.max(
+    0,
+    Number((o.refundBudget && o.refundBudget.freightPaid) || 0),
+  );
+  const unrefundedFreightCents = Math.max(0, freightCents - freightPaid);
+  const excludedFreightCents = freightInvoicable ? 0 : unrefundedFreightCents;
+  const netInvoiceableCents = freightInvoicable
+    ? remainingRefundableCents
+    : Math.max(0, remainingRefundableCents - unrefundedFreightCents);
+  if (netInvoiceableCents <= 0) {
+    return { eligible: false };
+  }
+  return {
+    eligible: true,
+    sellerType,
+    effectiveTaxPolicy,
+    freightInvoicable,
+    excludedFreightCents,
+    netInvoiceableCents,
+    supportedInvoiceTypes,
+    supportsNormal: supportedInvoiceTypes.indexOf("NORMAL") >= 0,
+    supportsSpecial: supportedInvoiceTypes.indexOf("SPECIAL") >= 0,
+    taxPolicySummary: summarizeTaxPolicy(effectiveTaxPolicy, sellerType),
+  };
+}
+
 module.exports = {
   emptyInvoiceForm,
   invoiceStateClass,
@@ -179,6 +276,9 @@ module.exports = {
   validateInvoiceHeader,
   supportsOnlineInvoicing,
   summarizeTaxPolicy,
+  resolveSupportedInvoiceTypes,
+  annotateInvoiceProfiles,
+  resolveOrderInvoiceEligibility,
   decorateProfile,
   decorateInvoiceRecord,
   decorateOrderInvoice,

@@ -37,7 +37,11 @@ import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
 import { isRecord } from "../services/apiBoundary";
 import { configuredBase, getAuthToken } from "../services/apiCore";
-import { httpClient, type PagedResponse } from "../services/httpClient";
+import {
+  formatClientError,
+  httpClient,
+  type PagedResponse,
+} from "../services/httpClient";
 import { captureSessionSnapshot } from "../services/sessionGuard";
 import type {
   FulfillmentDispatchItem,
@@ -1392,10 +1396,70 @@ export function useCancelMerchantAppointmentMutation(
   });
 }
 
+export interface PartialRefundRequestError extends Error {
+  partialRefundRequestFailed: true;
+  afterSalesId: string;
+  step1Action: "review" | "inspect";
+  originalError: unknown;
+}
+
+export function isPartialRefundRequestError(
+  cause: unknown,
+): cause is PartialRefundRequestError {
+  return (
+    cause instanceof Error &&
+    (cause as Partial<PartialRefundRequestError>).partialRefundRequestFailed ===
+      true
+  );
+}
+
+const pendingPartialRefundAlertByCaseId = new Map<string, string>();
+
+export function getPendingPartialRefundAlert(afterSalesId: string): string {
+  return pendingPartialRefundAlertByCaseId.get(afterSalesId) ?? "";
+}
+
+export function clearPendingPartialRefundAlert(afterSalesId: string): void {
+  pendingPartialRefundAlertByCaseId.delete(afterSalesId);
+}
+
+function createPartialRefundRequestError(
+  step1Action: "review" | "inspect",
+  afterSalesId: string,
+  originalError: unknown,
+): PartialRefundRequestError {
+  const detail = formatClientError(
+    originalError,
+    "merchant",
+    "发起退款失败",
+  );
+  const prefix =
+    step1Action === "review"
+      ? "审核已通过，但发起退款失败，请点击下方「立即发起退款」重试"
+      : "验货已通过，但发起退款失败，请点击下方「立即发起退款」重试";
+  const wrapped = new Error(
+    `${prefix}（原始错误：${detail}）`,
+  ) as PartialRefundRequestError;
+  wrapped.name = "PartialRefundRequestError";
+  wrapped.partialRefundRequestFailed = true;
+  wrapped.afterSalesId = afterSalesId;
+  wrapped.step1Action = step1Action;
+  wrapped.originalError = originalError;
+  return wrapped;
+}
+
 export function useReviewMerchantAfterSalesMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
+  const queryClient = useAppQueryClient();
+  const invalidateKeys = [
+    merchantOpsQueryKeys.afterSalesCasesPrefix(userId, merchantId),
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "afterSales"),
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "orders"),
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
+  ];
+
   return useCommandMutation<
     {
       afterSalesId: string;
@@ -1429,20 +1493,33 @@ export function useReviewMerchantAfterSalesMutation(
         { surface: "merchant" },
       );
       if (approve && !counterOffer && alsoRequestRefund) {
-        await httpClient.command(
-          "refund.request",
-          { afterSalesId },
-          { surface: "merchant" },
-        );
+        try {
+          await httpClient.command(
+            "refund.request",
+            { afterSalesId },
+            { surface: "merchant" },
+          );
+        } catch (refundError) {
+          const partialError = createPartialRefundRequestError(
+            "review",
+            afterSalesId,
+            refundError,
+          );
+          pendingPartialRefundAlertByCaseId.set(
+            afterSalesId,
+            partialError.message,
+          );
+          await Promise.all(
+            invalidateKeys.map((queryKey) =>
+              queryClient.invalidateQueries({ queryKey }),
+            ),
+          );
+          throw partialError;
+        }
       }
       return reviewed;
     },
-    invalidateKeys: [
-      merchantOpsQueryKeys.afterSalesCasesPrefix(userId, merchantId),
-      queryKeys.merchant.resourcePrefix(userId, merchantId, "afterSales"),
-      queryKeys.merchant.resourcePrefix(userId, merchantId, "orders"),
-      queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
-    ],
+    invalidateKeys,
   });
 }
 
@@ -1450,6 +1527,14 @@ export function useInspectMerchantReturnMutation(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
 ) {
+  const queryClient = useAppQueryClient();
+  const invalidateKeys = [
+    merchantOpsQueryKeys.afterSalesCasesPrefix(userId, merchantId),
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "afterSales"),
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "orders"),
+    queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
+  ];
+
   return useCommandMutation<
     {
       afterSalesId: string;
@@ -1471,20 +1556,33 @@ export function useInspectMerchantReturnMutation(
         { surface: "merchant" },
       );
       if (approved && alsoRequestRefund) {
-        await httpClient.command(
-          "refund.request",
-          { afterSalesId },
-          { surface: "merchant" },
-        );
+        try {
+          await httpClient.command(
+            "refund.request",
+            { afterSalesId },
+            { surface: "merchant" },
+          );
+        } catch (refundError) {
+          const partialError = createPartialRefundRequestError(
+            "inspect",
+            afterSalesId,
+            refundError,
+          );
+          pendingPartialRefundAlertByCaseId.set(
+            afterSalesId,
+            partialError.message,
+          );
+          await Promise.all(
+            invalidateKeys.map((queryKey) =>
+              queryClient.invalidateQueries({ queryKey }),
+            ),
+          );
+          throw partialError;
+        }
       }
       return inspected;
     },
-    invalidateKeys: [
-      merchantOpsQueryKeys.afterSalesCasesPrefix(userId, merchantId),
-      queryKeys.merchant.resourcePrefix(userId, merchantId, "afterSales"),
-      queryKeys.merchant.resourcePrefix(userId, merchantId, "orders"),
-      queryKeys.merchant.resourcePrefix(userId, merchantId, "dashboard"),
-    ],
+    invalidateKeys,
   });
 }
 

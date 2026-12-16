@@ -259,6 +259,14 @@ describe("P1 #07: Mini-Program orders pagination race guard, badge storm elimina
         if (url === "/api/query?view=orders&scope=buyer&state=PENDING_PAYMENT") {
           return fastPendingDeferred.promise;
         }
+        if (
+          url ===
+            "/api/query?view=orders&scope=buyer&state=AWAITING_FREIGHT_CONFIRM" ||
+          url ===
+            "/api/query?view=orders&scope=buyer&state=AWAITING_FREIGHT_QUOTE"
+        ) {
+          return Promise.resolve({ items: [], nextCursor: "" });
+        }
         return Promise.reject(new Error(`Unexpected URL: ${url}`));
       });
 

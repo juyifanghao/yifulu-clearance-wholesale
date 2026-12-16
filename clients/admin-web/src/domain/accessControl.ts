@@ -313,14 +313,16 @@ export interface MerchantActionPolicy {
   readonly canSuspendClearance: boolean;
   readonly canAdjustInventory: boolean;
   readonly canManageSuppliers: boolean;
+  /** 允许暂停营业（SUSPENDED）商家吊销泄露的打单密钥或移除已绑定操作员止损，仅禁新增/编辑/轮换/新增绑定。 */
+  readonly canRevokeSupplierAccess: boolean;
   readonly canReplyQuotes: boolean;
   readonly canReplyAppointments: boolean;
 }
 
 /**
  * 商家后台统一的「RBAC 权限 × 店铺经营状态」能力策略投影：
- * - 商业供给扩张型操作（发布、编辑、重提、库存调整、供应商管理、对外报价与看货确认）严格要求 `isMerchantActive`；
- * - 防御性风险收敛操作（`listing.suspend` 主动下架）在 `SUSPENDED` 态仍允许具备编辑权限的商家执行，保持 M02/M03 与后端对称。
+ * - 商业供给扩张型操作（发布、编辑、重提、库存调整、供应商建档/轮换/新增绑定、对外报价与看货确认）严格要求 `isMerchantActive`；
+ * - 防御性风险收敛操作（`listing.suspend` 主动下架、供应商密钥吊销与操作员移除止损）在 `SUSPENDED` 态仍允许具备对应权限的商家执行，保持与后端对称。
  */
 export function resolveMerchantActionPolicy(
   access: MaybeAccess,
@@ -334,6 +336,7 @@ export function resolveMerchantActionPolicy(
   const isMerchantActive = !effectiveState || effectiveState === "ACTIVE";
   const hasWholesaleEdit = hasPermission(access, "merchant.wholesale.edit");
   const hasClearanceEdit = hasPermission(access, "merchant.clearance.edit");
+  const hasStaffManage = hasPermission(access, "merchant.staff.manage");
 
   return {
     effectiveState,
@@ -348,8 +351,8 @@ export function resolveMerchantActionPolicy(
     canSuspendClearance: hasClearanceEdit,
     canAdjustInventory:
       hasPermission(access, "merchant.inventory.adjust") && isMerchantActive,
-    canManageSuppliers:
-      hasPermission(access, "merchant.staff.manage") && isMerchantActive,
+    canManageSuppliers: hasStaffManage && isMerchantActive,
+    canRevokeSupplierAccess: hasStaffManage,
     canReplyQuotes:
       hasPermission(access, "merchant.quote.reply") && isMerchantActive,
     canReplyAppointments: hasClearanceEdit && isMerchantActive,

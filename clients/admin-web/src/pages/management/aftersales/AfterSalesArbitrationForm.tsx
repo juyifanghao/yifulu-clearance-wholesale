@@ -139,7 +139,8 @@ export function AfterSalesArbitrationForm({
                       }
                       prefix="¥"
                       placeholder="核定金额（元）"
-                      className="w-40 shrink-0"
+                      className="shrink-0"
+                      style={{ width: 160 }}
                       aria-label={`仲裁核定金额 ${lineTitle}`}
                     />
                   </div>

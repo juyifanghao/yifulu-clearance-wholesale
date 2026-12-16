@@ -277,6 +277,54 @@ function computeQuantityState(rawQty, x) {
 }
 
 /**
+ * 根据商品 V3 运费策略解析运费展示文案。
+ * @param {any} raw
+ * @returns {string}
+ */
+function resolveFreightText(raw) {
+  const fp = raw && raw.freightPolicy;
+  const mode = fp && fp.mode;
+  if (mode === "FREIGHT_COLLECT") {
+    const hasMin = typeof fp.estimatedMinCents === "number";
+    const hasMax = typeof fp.estimatedMaxCents === "number";
+    const range =
+      hasMin && hasMax
+        ? "，预估 ¥" +
+          money(fp.estimatedMinCents) +
+          "~¥" +
+          money(fp.estimatedMaxCents)
+        : hasMin
+          ? "，预估 ¥" + money(fp.estimatedMinCents) + " 起"
+          : hasMax
+            ? "，预估不超过 ¥" + money(fp.estimatedMaxCents)
+            : "";
+    return "专线运费到付（非包邮" + range + "）";
+  }
+  if (mode === "NEGOTIATED_FREIGHT") {
+    return "大宗协商运费（下单锁库待商家核定）";
+  }
+  if (mode === "FREE") {
+    return "包邮";
+  }
+  if (mode === "PER_UNIT" || mode === "BY_WEIGHT") {
+    const firstFee =
+      fp && fp.firstFeeCents != null
+        ? fp.firstFeeCents
+        : raw && raw.deliveryFeeCents != null
+          ? raw.deliveryFeeCents
+          : 0;
+    return "按量/按重计费，首费 ¥" + money(firstFee) + " 起";
+  }
+  const fee =
+    fp && fp.fixedFeeCents != null
+      ? fp.fixedFeeCents
+      : raw && raw.deliveryFeeCents != null
+        ? raw.deliveryFeeCents
+        : 0;
+  return Number(fee) > 0 ? "运费 ¥" + money(fee) : "包邮";
+}
+
+/**
  * 组装商品详情页加载视图（装饰商品、规格面板、同款 SKU 列表、自提门店与混批说明）。
  * @param {any} raw
  * @param {Record<string, string>} categoryNames
@@ -284,10 +332,7 @@ function computeQuantityState(rawQty, x) {
  */
 function buildDetailViewState(raw, categoryNames, cartCount) {
   const decorated = Object.assign({}, decorateListing(raw, categoryNames), {
-    freightText:
-      raw.deliveryFeeCents > 0
-        ? "运费 ¥" + money(raw.deliveryFeeCents)
-        : "包邮",
+    freightText: resolveFreightText(raw),
     rawTiers: raw.tiers || [],
     assetCount: (raw.assets || []).length,
   });
@@ -432,6 +477,7 @@ module.exports = {
   isSingleSkuMixedWaived,
   clearanceUnavailableToast,
   computeQuantityState,
+  resolveFreightText,
   buildDetailViewState,
   markSiblingSoldOut,
   buildUnavailableState,

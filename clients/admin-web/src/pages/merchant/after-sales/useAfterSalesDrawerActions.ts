@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { centsToYuanInput } from "../../../domain/money";
 import {
+  clearPendingPartialRefundAlert,
   formatMerchantClientError,
+  getPendingPartialRefundAlert,
+  isPartialRefundRequestError,
   useInspectMerchantReturnMutation,
   useRequestMerchantRefundMutation,
   useReviewMerchantAfterSalesMutation,
@@ -53,7 +56,28 @@ export function useAfterSalesDrawerActions({
     Record<string, string>
   >(() => ({ ...initialCounterAmounts }));
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setErrorState] = useState(() =>
+    detail.state === "APPROVED"
+      ? getPendingPartialRefundAlert(detail.id)
+      : "",
+  );
+
+  const setError = (next: string) => {
+    if (!next) {
+      clearPendingPartialRefundAlert(detail.id);
+    }
+    setErrorState(next);
+  };
+
+  useEffect(() => {
+    if (
+      detail.state !== "APPLIED" &&
+      detail.state !== "RETURN_IN_TRANSIT" &&
+      getPendingPartialRefundAlert(detail.id)
+    ) {
+      clearPendingPartialRefundAlert(detail.id);
+    }
+  }, [detail.id, detail.state]);
 
   const reviewMutation = useReviewMerchantAfterSalesMutation(
     liveUserId,
@@ -94,7 +118,16 @@ export function useAfterSalesDrawerActions({
       await onChanged?.();
       onNotify(decision.successMessage, "success");
     } catch (cause) {
-      setError(formatMerchantClientError(cause, "售后审核提交失败"));
+      if (isPartialRefundRequestError(cause)) {
+        setError(cause.message);
+        try {
+          await onChanged?.();
+        } catch {
+          // 若工单列表刷新短暂失败，保留当前错误提示以便手动重试
+        }
+      } else {
+        setError(formatMerchantClientError(cause, "售后审核提交失败"));
+      }
     } finally {
       setBusyAction(null);
     }
@@ -157,7 +190,16 @@ export function useAfterSalesDrawerActions({
       await onChanged?.();
       onNotify(resolved.successMessage, "success");
     } catch (cause) {
-      setError(formatMerchantClientError(cause, "退货验货提交失败"));
+      if (isPartialRefundRequestError(cause)) {
+        setError(cause.message);
+        try {
+          await onChanged?.();
+        } catch {
+          // 若工单列表刷新短暂失败，保留当前错误提示以便手动重试
+        }
+      } else {
+        setError(formatMerchantClientError(cause, "退货验货提交失败"));
+      }
     } finally {
       setBusyAction(null);
     }

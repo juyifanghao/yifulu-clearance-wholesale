@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import {
-  Alert,
   Button,
   Card,
   Col,
@@ -219,6 +218,8 @@ export function MerchantAfterSalesPage({
     },
   ];
 
+  const isColdLoadError = Boolean(loadError && cases.length === 0);
+
   const kpis: Array<{
     key: AfterSalesTab;
     label: string;
@@ -228,36 +229,36 @@ export function MerchantAfterSalesPage({
     {
       key: "PENDING",
       label: "待商家初审",
-      value: loadError ? "—" : counts.PENDING,
-      highlight: !loadError && counts.PENDING > 0,
+      value: isColdLoadError ? "—" : counts.PENDING,
+      highlight: !isColdLoadError && counts.PENDING > 0,
     },
     {
       key: "RETURN",
       label: "退货待收 / 待验货",
-      value: loadError ? "—" : counts.RETURN,
-      highlight: !loadError && counts.RETURN > 0,
+      value: isColdLoadError ? "—" : counts.RETURN,
+      highlight: !isColdLoadError && counts.RETURN > 0,
     },
     {
       key: "APPROVED",
       label: "待发起退款",
-      value: loadError ? "—" : counts.APPROVED,
-      highlight: !loadError && counts.APPROVED > 0,
+      value: isColdLoadError ? "—" : counts.APPROVED,
+      highlight: !isColdLoadError && counts.APPROVED > 0,
     },
     {
       key: "DISPUTE",
       label: "申诉 / 平台仲裁",
-      value: loadError ? "—" : counts.DISPUTE,
-      highlight: !loadError && counts.DISPUTE > 0,
+      value: isColdLoadError ? "—" : counts.DISPUTE,
+      highlight: !isColdLoadError && counts.DISPUTE > 0,
     },
     {
       key: "REFUND",
       label: "退款执行中",
-      value: loadError ? "—" : counts.REFUND,
+      value: isColdLoadError ? "—" : counts.REFUND,
     },
     {
       key: "DONE",
       label: "已完结",
-      value: loadError ? "—" : counts.DONE,
+      value: isColdLoadError ? "—" : counts.DONE,
     },
   ];
 
@@ -354,23 +355,17 @@ export function MerchantAfterSalesPage({
             )}
           </>
         }
-        banner={
-          loadError ? (
-            <Alert
-              type="error"
-              showIcon
-              title="读取售后工单失败"
-              description={loadError.message}
-              action={
-                <Button size="small" onClick={() => void casesQuery.refetch()}>
-                  重试
-                </Button>
+        error={
+          loadError
+            ? {
+                title: "读取售后工单失败",
+                message: loadError.message,
+                onRetry: () => void casesQuery.refetch(),
               }
-            />
-          ) : undefined
+            : null
         }
         columns={columns}
-        dataSource={loadError ? [] : filtered}
+        dataSource={filtered}
         rowKey="id"
         loading={casesQuery.isLoading && cases.length === 0}
         hasMore={Boolean(casesQuery.hasNextPage)}

@@ -336,30 +336,22 @@ Page({
                 cursor: "",
               }),
           ),
-          Promise.resolve()
-            .then(() =>
-              api.request(
-                "/api/query?" +
-                  ui.query({
-                    view: "orders",
-                    scope: "buyer",
-                    state: "AWAITING_FREIGHT_CONFIRM",
-                  }),
-              ),
-            )
-            .catch(() => ({ items: [] })),
-          Promise.resolve()
-            .then(() =>
-              api.request(
-                "/api/query?" +
-                  ui.query({
-                    view: "orders",
-                    scope: "buyer",
-                    state: "AWAITING_FREIGHT_QUOTE",
-                  }),
-              ),
-            )
-            .catch(() => ({ items: [] })),
+          api.request(
+            "/api/query?" +
+              ui.query({
+                view: "orders",
+                scope: "buyer",
+                state: "AWAITING_FREIGHT_CONFIRM",
+              }),
+          ),
+          api.request(
+            "/api/query?" +
+              ui.query({
+                view: "orders",
+                scope: "buyer",
+                state: "AWAITING_FREIGHT_QUOTE",
+              }),
+          ),
         ]);
         p = pendingRes;
         rawList = ordersHub.appendUniqueOrders(

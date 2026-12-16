@@ -231,6 +231,15 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INVALID_PURCHASE_PURPOSE: "请选择有效的采购用途（个人自用、个体门店进货或企业采购）",
   ORDER_FREIGHT_NOT_CONFIRMABLE: "当前订单状态暂不支持确认或拒绝核定运费，请刷新查看最新状态",
   ORDER_FREIGHT_NOT_QUOTABLE: "当前订单状态暂不支持录入核定运费，请刷新查看最新状态",
+  INVALID_BANK_ACCOUNT: "专票开户银行账号格式不正确或超长，请核对后重试",
+  INVALID_BANK_NAME: "专票开户银行名称格式不正确或超长，请核对后重试",
+  INVALID_REGISTER_ADDRESS: "专票企业注册地址格式不正确或超长，请核对后重试",
+  INVALID_REGISTER_PHONE: "专票企业注册电话格式不正确或超长，请核对后重试",
+  BUYER_ACCOUNT_DISABLED: "当前买家账号已被停用，请联系平台客服",
+  INVALID_FREIGHT_NOTE: "运费备注格式不正确或超长，请精简后重试",
+  INVALID_REFUND_AMOUNT: "退款金额无效或超过可退余额，请核对后重试",
+  INVOICE_NOT_ISSUED: "发票尚未开具，暂不可执行该操作",
+  INVOICE_NOT_REQUESTED: "该订单尚未提交开票申请",
 }));
 
 const FIELD_NAMES = Object.freeze(Object.assign(Object.create(null), {

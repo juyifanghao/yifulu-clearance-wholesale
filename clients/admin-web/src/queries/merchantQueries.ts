@@ -40,6 +40,7 @@ import {
   formatClientError,
   httpClient,
   type PagedResponse,
+  type UnifiedQueryPageParams,
 } from "../services/httpClient";
 import type {
   AfterSalesItem,
@@ -1056,6 +1057,35 @@ export async function fetchMerchantInventoryItem(
   return normalizeMerchantInventorySnapshot(raw, stockId);
 }
 
+const MAX_MERCHANT_CURSOR_PAGES = 50;
+
+async function queryAllMerchantPages<T>(
+  params: Omit<UnifiedQueryPageParams, "cursor">,
+  maxPages = MAX_MERCHANT_CURSOR_PAGES,
+): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  const seenCursors = new Set<string>();
+  const pageCap = Number.isFinite(maxPages)
+    ? Math.max(1, Math.floor(maxPages))
+    : 1;
+  for (let pageIdx = 0; pageIdx < pageCap; pageIdx += 1) {
+    const page: PagedResponse<T> = await httpClient.queryPage<T>({
+      ...params,
+      ...(cursor ? { cursor } : {}),
+    });
+    items.push(...page.items);
+    const next: string =
+      typeof page.nextCursor === "string" ? page.nextCursor.trim() : "";
+    if (!next || seenCursors.has(next)) {
+      break;
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+  return items;
+}
+
 export async function fetchMerchantStorefront(options: {
   merchantId: string;
   fallbackSellerType?: unknown;
@@ -1064,34 +1094,14 @@ export async function fetchMerchantStorefront(options: {
   signal?: AbortSignal;
 }): Promise<MerchantStorefrontView> {
   const fallbackName = options.fallbackName || "未命名店铺";
+  let publicShop: ShopInfo | null = null;
+  let publicShopNotFound = false;
   try {
-    const publicShop = await httpClient.request<ShopInfo | null>(
+    publicShop = await httpClient.request<ShopInfo | null>(
       `/api/shops/${encodeURIComponent(options.merchantId)}`,
       { signal: options.signal },
       { surface: "merchant" },
     );
-    const sfResource = await httpClient
-      .request<StorefrontResponseDTO | null>(
-        `/api/resources/storefronts/${encodeURIComponent(options.merchantId)}`,
-        { signal: options.signal },
-        { surface: "merchant" },
-      )
-      .catch(() => null);
-    return {
-      merchantId: String(publicShop?.merchantId || options.merchantId),
-      sellerType: normalizeMerchantSellerType(
-        publicShop?.sellerType ?? options.fallbackSellerType,
-      ),
-      shopName: String(publicShop?.shopName || fallbackName),
-      logoRef: String(publicShop?.logoRef ?? ""),
-      intro: String(publicShop?.intro ?? ""),
-      servicePhone: String(publicShop?.servicePhone ?? ""),
-      pickupAddress: String(publicShop?.pickupAddress ?? ""),
-      categories: Array.isArray(publicShop?.categories)
-        ? publicShop.categories.map(String)
-        : [],
-      freightConfig: sfResource?.freightConfig ?? null,
-    };
   } catch (error) {
     if (isAbortSignalError(error)) throw error;
     const status = (error as { status?: number } | undefined)?.status;
@@ -1099,6 +1109,10 @@ export async function fetchMerchantStorefront(options: {
     if (status !== 404 && code !== "NOT_FOUND") {
       throw error;
     }
+    publicShopNotFound = true;
+  }
+
+  if (publicShopNotFound) {
     if (
       options.merchantState === "APPLIED" ||
       options.merchantState === "REJECTED"
@@ -1131,6 +1145,44 @@ export async function fetchMerchantStorefront(options: {
       freightConfig: sf?.freightConfig ?? null,
     };
   }
+
+  let sfResource: StorefrontResponseDTO | null = null;
+  try {
+    sfResource = await httpClient.request<StorefrontResponseDTO | null>(
+      `/api/resources/storefronts/${encodeURIComponent(options.merchantId)}`,
+      { signal: options.signal },
+      { surface: "merchant" },
+    );
+  } catch (sfError) {
+    if (isAbortSignalError(sfError)) throw sfError;
+    const sfStatus = (sfError as { status?: number } | undefined)?.status;
+    const sfCode = (sfError as { code?: string } | undefined)?.code;
+    if (
+      isForbiddenQueryError(sfError) ||
+      sfStatus === 404 ||
+      sfCode === "NOT_FOUND"
+    ) {
+      sfResource = null;
+    } else {
+      throw sfError;
+    }
+  }
+
+  return {
+    merchantId: String(publicShop?.merchantId || options.merchantId),
+    sellerType: normalizeMerchantSellerType(
+      publicShop?.sellerType ?? options.fallbackSellerType,
+    ),
+    shopName: String(publicShop?.shopName || fallbackName),
+    logoRef: String(publicShop?.logoRef ?? ""),
+    intro: String(publicShop?.intro ?? ""),
+    servicePhone: String(publicShop?.servicePhone ?? ""),
+    pickupAddress: String(publicShop?.pickupAddress ?? ""),
+    categories: Array.isArray(publicShop?.categories)
+      ? publicShop.categories.map(String)
+      : [],
+    freightConfig: sfResource?.freightConfig ?? null,
+  };
 }
 
 export async function fetchMerchantPickupPoints(
@@ -1138,14 +1190,14 @@ export async function fetchMerchantPickupPoints(
   signal?: AbortSignal,
 ): Promise<MerchantPickupPointItem[]> {
   if (!merchantId) return [];
-  const page = await httpClient.queryPage<PickupPointResponseDTO>({
+  const items = await queryAllMerchantPages<PickupPointResponseDTO>({
     view: "pickupPoints",
     scope: "merchant",
     surface: "merchant",
     merchantId,
     signal,
   });
-  return page.items.map((raw) => normalizeMerchantPickupPoint(raw, merchantId));
+  return items.map((raw) => normalizeMerchantPickupPoint(raw, merchantId));
 }
 
 export async function fetchMerchantQualification(
@@ -1233,7 +1285,7 @@ export async function fetchMerchantInvoices(
 ): Promise<PlatformInvoiceItem[]> {
   if (!merchantId) return [];
   try {
-    const page = await httpClient.queryPage<PlatformInvoiceItem>({
+    return await queryAllMerchantPages<PlatformInvoiceItem>({
       view: "invoices",
       scope: "merchant",
       merchantId,
@@ -1241,7 +1293,6 @@ export async function fetchMerchantInvoices(
       signal,
       surface: "merchant",
     });
-    return page.items;
   } catch (cause) {
     if (isAbortSignalError(cause)) throw cause;
     if (isForbiddenQueryError(cause)) return [];
@@ -1255,14 +1306,13 @@ export async function fetchMerchantSuppliers(
 ): Promise<SupplierItem[]> {
   if (!merchantId) return [];
   try {
-    const page = await httpClient.queryPage<SupplierItem>({
+    return await queryAllMerchantPages<SupplierItem>({
       view: "suppliers",
       scope: "merchant",
       surface: "merchant",
       merchantId,
       signal,
     });
-    return page.items;
   } catch (cause) {
     if (isAbortSignalError(cause)) throw cause;
     if (isForbiddenQueryError(cause)) return [];

@@ -152,7 +152,8 @@ export function AfterSalesActionForms({
                       }}
                       prefix="¥"
                       placeholder="还价金额（元）"
-                      className="w-40 shrink-0"
+                      className="shrink-0"
+                      style={{ width: 160 }}
                       aria-label={`协商还价金额 ${lineTitle}`}
                     />
                   </div>
@@ -265,18 +266,19 @@ export function AfterSalesActionForms({
 
           <Space wrap>
             <Button
-              loading={busyAction === "inspect"}
+              loading={busyAction === "inspect-accept"}
               disabled={!canReview || busyAction !== null}
               onClick={() => onInspect("accept")}
             >
-              {busyAction === "inspect" ? "提交中…" : "仅确认验货通过"}
+              {busyAction === "inspect-accept" ? "提交中…" : "仅确认验货通过"}
             </Button>
             <Button
               danger
+              loading={busyAction === "inspect-reject"}
               disabled={!canReview || busyAction !== null}
               onClick={() => onInspect("reject")}
             >
-              拒收并记录原因
+              {busyAction === "inspect-reject" ? "提交中…" : "拒收并记录原因"}
             </Button>
             {canRefundRequest && (
               <Button

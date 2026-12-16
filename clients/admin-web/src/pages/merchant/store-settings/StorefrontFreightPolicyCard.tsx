@@ -5,6 +5,7 @@ import {
   Descriptions,
   Divider,
   Input,
+  Popconfirm,
   Select,
   Space,
   Tag,
@@ -13,6 +14,7 @@ import { FREIGHT_MODE_LABEL } from "../../../constants/domainLabels";
 import {
   centsToYuanInput,
   formatMoneyFromCents,
+  formatStorefrontYuan,
   parseYuanToCents,
 } from "../../../domain/money";
 import type {
@@ -236,6 +238,9 @@ export function buildFreightPolicyPayload(
     if (!logisticsNote) {
       return { ok: false, error: "专线运费到付模式必须填写专线物流与到付说明" };
     }
+    if (logisticsNote.length > 300) {
+      return { ok: false, error: "专线物流与到付说明不能超过 300 字" };
+    }
     return {
       ok: true,
       payload: {
@@ -252,6 +257,12 @@ export function buildFreightPolicyPayload(
       return {
         ok: false,
         error: "大宗协商运费模式必须填写装卸、叉车或吊装责任条款说明",
+      };
+    }
+    if (handlingTerms.length > 300) {
+      return {
+        ok: false,
+        error: "装卸、叉车或吊装责任条款说明不能超过 300 字",
       };
     }
     return {
@@ -283,10 +294,16 @@ function summarizePolicy(policy?: FreightPolicyResponseDTO | null): string {
     return `${label} · 单件 ${policy.unitGrossWeightGrams ?? 0}g，首重 ${policy.firstWeightGrams ?? 0}g ${formatMoneyFromCents(policy.firstFeeCents ?? 0)}，每续 ${policy.stepWeightGrams ?? 0}g 加 ${formatMoneyFromCents(policy.stepFeeCents ?? 0)}`;
   }
   if (policy.mode === "FREIGHT_COLLECT") {
+    const hasMin = policy.estimatedMinCents != null;
+    const hasMax = policy.estimatedMaxCents != null;
     const range =
-      policy.estimatedMinCents != null && policy.estimatedMaxCents != null
-        ? `预估 ${formatMoneyFromCents(policy.estimatedMinCents)}~${formatMoneyFromCents(policy.estimatedMaxCents)}`
-        : "线下结算给物流商";
+      hasMin && hasMax
+        ? `预估 ¥${formatStorefrontYuan(policy.estimatedMinCents)}~¥${formatStorefrontYuan(policy.estimatedMaxCents)}`
+        : hasMin
+          ? `预估 ¥${formatStorefrontYuan(policy.estimatedMinCents)} 起`
+          : hasMax
+            ? `预估不超过 ¥${formatStorefrontYuan(policy.estimatedMaxCents)}`
+            : "线下结算给物流商";
     return `${label} · ${range}${policy.logisticsNote ? `（${policy.logisticsNote}）` : ""}`;
   }
   if (policy.mode === "NEGOTIATED_FREIGHT") {
@@ -300,16 +317,20 @@ export function StorefrontFreightPolicyCard({
   merchantId,
   freightConfig,
   canEdit,
+  canReadCatalog = canEdit,
   loading,
   hasLoadError,
+  onRetry,
   onNotify,
 }: {
   liveUserId?: string;
   merchantId: string;
   freightConfig?: StorefrontFreightConfigResponseDTO | null;
   canEdit: boolean;
+  canReadCatalog?: boolean;
   loading: boolean;
   hasLoadError: boolean;
+  onRetry?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [targetListingId, setTargetListingId] = useState("");
@@ -325,15 +346,17 @@ export function StorefrontFreightPolicyCard({
     liveUserId,
     merchantId,
   );
+  const catalogQueryEnabled =
+    Boolean(merchantId) && canReadCatalog && !hasLoadError;
   const wholesaleCatalogQuery = useMerchantWholesaleCatalogQuery(
     liveUserId,
     merchantId,
-    { enabled: Boolean(merchantId), canReadInventory: false },
+    { enabled: catalogQueryEnabled, canReadInventory: false },
   );
   const clearanceLotsQuery = useMerchantClearanceLotsQuery(
     liveUserId,
     merchantId,
-    { enabled: Boolean(merchantId), canReadInventory: false },
+    { enabled: catalogQueryEnabled, canReadInventory: false },
   );
 
   useEffect(() => {
@@ -359,7 +382,7 @@ export function StorefrontFreightPolicyCard({
       const skuSuffix = item.skuCode ? ` · ${item.skuCode}` : "";
       const displayTitle = `[批发] ${item.title}${skuSuffix}`;
       titleMap.set(id, displayTitle);
-      options.push({ value: id, label: `${displayTitle} (${id})` });
+      options.push({ value: id, label: displayTitle });
     }
     const clearanceItems = (clearanceLotsQuery.data?.pages ?? []).flatMap(
       (page) => page.items,
@@ -370,7 +393,7 @@ export function StorefrontFreightPolicyCard({
       seen.add(id);
       const displayTitle = `[清仓] ${item.title}`;
       titleMap.set(id, displayTitle);
-      options.push({ value: id, label: `${displayTitle} (${id})` });
+      options.push({ value: id, label: displayTitle });
     }
     for (const [lid] of listingEntries) {
       if (!seen.has(lid)) {
@@ -385,6 +408,8 @@ export function StorefrontFreightPolicyCard({
     listingEntries,
   ]);
   const disabled = !canEdit || loading || hasLoadError;
+  const listingDisplayLabel = (lid: string) =>
+    listingTitleById.get(lid) ?? lid;
 
   const patchForm = (patch: Partial<FreightFormState>) => {
     setError("");
@@ -416,7 +441,7 @@ export function StorefrontFreightPolicyCard({
       if (!outcome.executed) return;
       onNotify(
         trimmedListing
-          ? `已保存商品 ${trimmedListing} 的专属运费策略`
+          ? `已保存商品「${listingDisplayLabel(trimmedListing)}」的专属运费策略`
           : "店铺默认运费策略已保存生效",
         "success",
       );
@@ -439,7 +464,14 @@ export function StorefrontFreightPolicyCard({
         removeListingPolicy: true,
       });
       if (!outcome.executed) return;
-      onNotify(`已移除商品 ${listingId} 的单独运费覆盖`, "info");
+      if (targetListingId.trim() === listingId) {
+        setTargetListingId("");
+        setFormState(policyToFormState(freightConfig?.defaultPolicy));
+      }
+      onNotify(
+        `已移除商品「${listingDisplayLabel(listingId)}」的单独运费覆盖`,
+        "info",
+      );
     } catch (cause) {
       setError(formatMerchantClientError(cause, "移除商品运费覆盖失败"));
     } finally {
@@ -456,64 +488,84 @@ export function StorefrontFreightPolicyCard({
         description="门店自提订单始终免线上运费且无需协商锁单；专线运费到付会在结算页明确提示线下付给物流商（严防误认包邮）；大宗协商运费下单后将锁定库存并进入「待核定运费」状态，待您核定运费并经买家确认后才开放支付。"
       />
 
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="当前店铺默认运费策略">
-          <Tag color="blue" variant="filled" className="m-0">
-            {summarizePolicy(freightConfig?.defaultPolicy)}
-          </Tag>
-        </Descriptions.Item>
-        <Descriptions.Item label="单商品独立覆盖规则">
-          {listingEntries.length === 0 ? (
-            <span className="text-ink-muted">
-              暂无单商品覆盖（所有商品均按店铺默认策略或商品自带固定运费计算）
-            </span>
-          ) : (
-            <div className="space-y-1.5">
-              {listingEntries.map(([lid, pol]) => (
-                <div
-                  key={lid}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-canvas-subtle px-2.5 py-1.5"
-                >
-                  <div className="text-dense">
-                    <strong className="text-ink-primary">
-                      {listingTitleById.get(lid) ?? lid}
-                    </strong>
-                    {listingTitleById.has(lid) && (
-                      <span className="ml-1.5 font-mono text-caption text-ink-muted">
-                        ({lid})
+      {hasLoadError ? (
+        <Alert
+          type="error"
+          showIcon
+          title="读取店铺运费策略失败，已禁止保存以防覆盖历史配置"
+          description="请重新加载当前生效的运费规则后再修改保存，避免覆盖线上配置。"
+          action={
+            onRetry ? (
+              <Button size="small" onClick={onRetry}>
+                重新加载
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="当前店铺默认运费策略">
+            <Tag color="blue" variant="filled" className="m-0">
+              {summarizePolicy(freightConfig?.defaultPolicy)}
+            </Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="单商品独立覆盖规则">
+            {listingEntries.length === 0 ? (
+              <span className="text-ink-muted">
+                暂无单商品覆盖（所有商品均按店铺默认策略或商品自带固定运费计算）
+              </span>
+            ) : (
+              <div className="space-y-1.5">
+                {listingEntries.map(([lid, pol]) => (
+                  <div
+                    key={lid}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-canvas-subtle px-2.5 py-1.5"
+                  >
+                    <div className="text-dense">
+                      <strong className="text-ink-primary">
+                        {listingDisplayLabel(lid)}
+                      </strong>
+                      <span className="ml-2 text-ink-secondary">
+                        {summarizePolicy(pol)}
                       </span>
-                    )}
-                    <span className="ml-2 text-ink-secondary">
-                      {summarizePolicy(pol)}
-                    </span>
+                    </div>
+                    <Space size={6}>
+                      <Button
+                        size="small"
+                        disabled={disabled}
+                        onClick={() => {
+                          setTargetListingId(lid);
+                          setFormState(policyToFormState(pol));
+                        }}
+                      >
+                        编辑
+                      </Button>
+                      <Popconfirm
+                        title="确认移除该商品的专属运费覆盖？"
+                        description="移除后该商品将立即恢复沿用全店默认运费策略。"
+                        okText="确认移除"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true }}
+                        disabled={disabled || removingListingId === lid}
+                        onConfirm={() => void handleRemoveListingOverride(lid)}
+                      >
+                        <Button
+                          size="small"
+                          danger
+                          disabled={disabled}
+                          loading={removingListingId === lid}
+                        >
+                          移除
+                        </Button>
+                      </Popconfirm>
+                    </Space>
                   </div>
-                  <Space size={6}>
-                    <Button
-                      size="small"
-                      disabled={disabled}
-                      onClick={() => {
-                        setTargetListingId(lid);
-                        setFormState(policyToFormState(pol));
-                      }}
-                    >
-                      编辑
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      disabled={disabled}
-                      loading={removingListingId === lid}
-                      onClick={() => void handleRemoveListingOverride(lid)}
-                    >
-                      移除
-                    </Button>
-                  </Space>
-                </div>
-              ))}
-            </div>
-          )}
-        </Descriptions.Item>
-      </Descriptions>
+                ))}
+              </div>
+            )}
+          </Descriptions.Item>
+        </Descriptions>
+      )}
 
       <Divider className="my-2" />
 
@@ -551,7 +603,9 @@ export function StorefrontFreightPolicyCard({
               allowClear
               optionFilterProp="label"
               loading={
-                wholesaleCatalogQuery.isPending || clearanceLotsQuery.isPending
+                catalogQueryEnabled &&
+                (wholesaleCatalogQuery.isPending ||
+                  clearanceLotsQuery.isPending)
               }
               disabled={disabled}
               value={targetListingId}
@@ -566,9 +620,11 @@ export function StorefrontFreightPolicyCard({
                 } else {
                   const existingOverride =
                     freightConfig?.listingPolicies?.[nextId];
-                  if (existingOverride) {
-                    setFormState(policyToFormState(existingOverride));
-                  }
+                  setFormState(
+                    policyToFormState(
+                      existingOverride ?? freightConfig?.defaultPolicy,
+                    ),
+                  );
                 }
               }}
             />
@@ -755,7 +811,8 @@ export function StorefrontFreightPolicyCard({
                 rows={2}
                 aria-label="专线物流说明"
                 disabled={disabled}
-                maxLength={500}
+                maxLength={300}
+                showCount
                 value={formState.logisticsNote}
                 placeholder="例如：德邦/安能专线物流直达，货到后由买家现场按实际运费结算给承运物流商"
                 onChange={(e) => patchForm({ logisticsNote: e.target.value })}
@@ -773,7 +830,8 @@ export function StorefrontFreightPolicyCard({
               rows={3}
               aria-label="装卸条款说明"
               disabled={disabled}
-              maxLength={500}
+              maxLength={300}
+              showCount
               value={formState.handlingTerms}
               placeholder="例如：整车专车发运，卖家负责出库装车，买家负责到厂卸货及叉车/吊装费用"
               onChange={(e) => patchForm({ handlingTerms: e.target.value })}
@@ -794,7 +852,7 @@ export function StorefrontFreightPolicyCard({
           </Button>
           {targetListingId.trim() && (
             <Button
-              disabled={saveFreightPolicyMutation.isPending}
+              disabled={saveFreightPolicyMutation.isPending || disabled}
               onClick={() => {
                 setTargetListingId("");
                 setFormState(policyToFormState(freightConfig?.defaultPolicy));

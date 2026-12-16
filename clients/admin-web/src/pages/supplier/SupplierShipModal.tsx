@@ -206,6 +206,7 @@ export function SupplierShipModal({
                         onChange={(e) => onLineQtyChange(line.lineId, e.target.value)}
                         aria-label={`${line.title}发货数量`}
                         className="w-28 shrink-0"
+                        style={{ width: 112 }}
                       />
                     </div>
                   );
