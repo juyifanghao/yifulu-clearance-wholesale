@@ -8,7 +8,9 @@ import { formatShanghaiDate } from "../../domain/dateTime";
 import { describeInvoiceSummary } from "../../domain/invoicePresentation";
 import { formatMoneyFromCents } from "../../domain/money";
 import { api } from "../../services/api";
+import { formatClientError } from "../../services/httpClient";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import { isSelfOperatedPlatformInvoice } from "./financePageModel";
 import {
   InvoiceActionDrawer,
@@ -27,6 +29,8 @@ export function InvoicesSection({
   canReadPayments,
   canVerify,
   loading = false,
+  error = null,
+  onRetry,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -40,6 +44,8 @@ export function InvoicesSection({
   canReadPayments: boolean;
   canVerify: boolean;
   loading?: boolean;
+  error?: QueryErrorInfo | null;
+  onRetry?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -145,8 +151,17 @@ export function InvoicesSection({
     setOpeningEvidenceIds((prev) => ({ ...prev, [evidenceId]: true }));
     try {
       const url = await api.fetchEvidenceObjectUrl(evidenceId);
-      const win = window.open(url, "_blank", "noopener,noreferrer");
-      if (!win) {
+      // Do NOT pass "noopener" in features here: per WHATWG HTML spec,
+      // window.open(..., "noopener") always returns null even when the tab opens,
+      // which would falsely trigger the popup-blocked download fallback every time.
+      const win = window.open(url, "_blank");
+      if (win) {
+        try {
+          win.opener = null;
+        } catch {
+          // Ignore cross-context opener assignment errors on restricted browsers.
+        }
+      } else {
         const link = document.createElement("a");
         link.href = url;
         link.download = `${label}.pdf`;
@@ -157,7 +172,7 @@ export function InvoicesSection({
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (cause) {
       onNotify(
-        cause instanceof Error ? cause.message : "发票 PDF 加载失败",
+        formatClientError(cause, "platform", "发票 PDF 加载失败"),
         "warning",
       );
     } finally {
@@ -448,6 +463,15 @@ export function InvoicesSection({
       )}
       <ConsoleTableCard<PlatformInvoiceItem>
         toolbar={subFilterPills}
+        error={
+          error
+            ? {
+                title: "读取自营开票记录失败",
+                message: error.message,
+                onRetry,
+              }
+            : null
+        }
         columns={columns}
         dataSource={filteredInvoices}
         rowKey="id"

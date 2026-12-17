@@ -209,7 +209,17 @@ def resolve_verifier_classpath(work_dir: Path, build_dir: Path | None = None) ->
             )
             javac = resolve_jdk_tool("javac")
             subprocess.run(
-                [javac, "--release", "17", "-encoding", "UTF-8", "-d", str(resolved_build_dir), "@" + str(arg_file)],
+                [
+                    javac,
+                    "-J-Dfile.encoding=UTF-8",
+                    "--release",
+                    "17",
+                    "-encoding",
+                    "UTF-8",
+                    "-d",
+                    str(resolved_build_dir),
+                    "@" + str(arg_file),
+                ],
                 cwd=ROOT,
                 check=True,
                 capture_output=True,

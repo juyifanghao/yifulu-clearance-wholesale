@@ -19,6 +19,8 @@ import type { BankVerifyRequestDTO } from "../../../generated/contracts";
 import {
   BANK_REJECT_PRESETS,
   EMPTY_BANK_VERIFICATION_DRAFT,
+  MAX_BANK_NOTE_LENGTH,
+  MAX_BANK_REFERENCE_LENGTH,
   buildBankVerificationCommandPayload,
   type BankVerificationDraft,
   type BankVerificationTarget,
@@ -30,6 +32,7 @@ export function BankVerificationDrawer({
   dualCheckThresholdCents = 500000,
   busy,
   submitError,
+  onClearSubmitError,
   onClose,
   onSubmitVerify,
 }: {
@@ -38,6 +41,7 @@ export function BankVerificationDrawer({
   dualCheckThresholdCents?: number;
   busy: boolean;
   submitError: string;
+  onClearSubmitError?: () => void;
   onClose: () => void;
   onSubmitVerify: (
     payload: BankVerifyRequestDTO,
@@ -71,6 +75,12 @@ export function BankVerificationDrawer({
       const base = prev.target === target ? prev.draft : target.initialDraft;
       return { target, draft: updater(base) };
     });
+    if (localError) {
+      setErrorState({ target, message: "" });
+    }
+    if (submitError) {
+      onClearSubmitError?.();
+    }
   };
 
   const setError = (message: string) => {
@@ -267,10 +277,14 @@ export function BankVerificationDrawer({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
                 <span className="text-dense font-medium text-ink-secondary">
-                  企业网银回单流水号{" "}
+                  企业网银回单流水号（限 {MAX_BANK_REFERENCE_LENGTH} 字）{" "}
                   <em className="not-italic text-status-danger">*</em>
                 </span>
                 <Input
+                  showCount={{
+                    formatter: ({ count }) =>
+                      `${count} / ${MAX_BANK_REFERENCE_LENGTH}`,
+                  }}
                   value={draft.bankReference}
                   onChange={(e) =>
                     updateDraft((prev) => ({
@@ -325,9 +339,13 @@ export function BankVerificationDrawer({
 
               <label className="block space-y-1">
                 <span className="text-dense font-medium text-ink-secondary">
-                  财务核对备注（选填）
+                  财务核对备注（选填，限 {MAX_BANK_NOTE_LENGTH} 字）
                 </span>
                 <Input
+                  showCount={{
+                    formatter: ({ count }) =>
+                      `${count} / ${MAX_BANK_NOTE_LENGTH}`,
+                  }}
                   value={draft.bankNote}
                   onChange={(e) =>
                     updateDraft((prev) => ({

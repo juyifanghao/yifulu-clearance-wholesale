@@ -133,6 +133,9 @@ export function resolveBankPaymentRowDecision({
   };
 }
 
+export const MAX_BANK_REFERENCE_LENGTH = 160;
+export const MAX_BANK_NOTE_LENGTH = 500;
+
 export function buildBankVerificationCommandPayload(
   payment: PlatformPaymentItem,
   voucher: PlatformVoucherItem,
@@ -151,6 +154,20 @@ export function buildBankVerificationCommandPayload(
       error: draft.bankApprove
         ? "核验通过请填写企业网银到账回单流水号"
         : "驳回水单请选择或填写明确的驳回原因",
+    };
+  }
+  if (effectiveReference.length > MAX_BANK_REFERENCE_LENGTH) {
+    return {
+      ok: false,
+      error: draft.bankApprove
+        ? `企业网银回单流水号最多 ${MAX_BANK_REFERENCE_LENGTH} 个字符，请核对后重试`
+        : `水单驳回说明最多 ${MAX_BANK_REFERENCE_LENGTH - "REJECT:".length} 个字符，请精简后重试`,
+    };
+  }
+  if (rawNote.length > MAX_BANK_NOTE_LENGTH) {
+    return {
+      ok: false,
+      error: `财务核对备注最多 ${MAX_BANK_NOTE_LENGTH} 个字符，请精简后重试`,
     };
   }
   let verifiedAmountCents = payment.amountCents;
@@ -179,11 +196,11 @@ export function buildBankVerificationCommandPayload(
     payload: {
       voucherId: voucher.id,
       approve: draft.bankApprove,
-      bankReference: effectiveReference.slice(0, 160),
+      bankReference: effectiveReference,
       amountCents: verifiedAmountCents,
       payeeRef: payment.payeeRef,
       receivedAt: isoReceivedAt,
-      note: rawNote ? rawNote.slice(0, 500) : null,
+      note: rawNote || null,
     },
   };
 }

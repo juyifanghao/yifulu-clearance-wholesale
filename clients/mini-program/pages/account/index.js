@@ -63,12 +63,12 @@ function hasAtLeastTwoCharClasses(raw) {
 function validateStrongPassword(rawPassword) {
   if (!rawPassword) return "请输入登录密码";
   if (!rawPassword.trim()) return "密码不能全为空白字符";
-  if (rawPassword.length < 12) {
-    return "密码请至少设置 12 位字符（含字母、数字或符号至少两种组合）";
+  if (rawPassword.length < 8) {
+    return "密码请至少设置 8 位字符（含字母、数字或符号至少两种组合）";
   }
   if (rawPassword.length > 200) return "密码不能为空且长度不能超过 200 位";
   if (!hasAtLeastTwoCharClasses(rawPassword)) {
-    return "12 位以上密码请至少包含字母、数字、符号中的两种组合";
+    return "8 位以上密码请至少包含字母、数字、符号中的两种组合";
   }
   if (isWeakPassword(rawPassword)) {
     return "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度";

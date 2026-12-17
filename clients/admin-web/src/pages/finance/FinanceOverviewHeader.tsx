@@ -25,6 +25,7 @@ export function FinanceOverviewHeader({
   totals,
   query,
   channelFilter,
+  channelFilterApplicable = true,
   onReload,
   onOpenReconcile,
   onQueryChange,
@@ -37,6 +38,7 @@ export function FinanceOverviewHeader({
   totals: FinanceTotalsSummary | null;
   query: string;
   channelFilter: string;
+  channelFilterApplicable?: boolean;
   onReload: () => void;
   onOpenReconcile: () => void;
   onQueryChange: (value: string) => void;
@@ -204,6 +206,12 @@ export function FinanceOverviewHeader({
           value={channelFilter}
           onChange={onChannelFilterChange}
           options={CHANNEL_FILTER_OPTIONS}
+          disabled={!channelFilterApplicable}
+          title={
+            channelFilterApplicable
+              ? undefined
+              : "当前页签不按支付渠道筛选（仅收款核验、退款执行、对账记录适用）"
+          }
           className="w-44"
         />
       </div>

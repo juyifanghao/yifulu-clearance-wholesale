@@ -224,8 +224,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("P1-B: StorefrontAuthModal unified >= 12 char + >= 2 class password policy", () => {
-  it("blocks <12 char passwords and single-class 12-char passwords before calling register API", async () => {
+describe("P1-B / #744: StorefrontAuthModal buyer >= 8 char + >= 2 class password policy", () => {
+  it("blocks <8 char passwords and single-class passwords, and accepts 8~11 char mixed buyer passwords", async () => {
     const registerSpy = vi
       .spyOn(storefrontApi, "register")
       .mockResolvedValue({} as never);
@@ -248,17 +248,17 @@ describe("P1-B: StorefrontAuthModal unified >= 12 char + >= 2 class password pol
       target: { value: "buyer_p1b_reg" },
     });
 
-    // 1. 11-char mixed password rejected (unified to >=12)
+    // 1. 7-char mixed password rejected (buyer min length is 8)
     fireEvent.change(screen.getByLabelText("登录密码"), {
-      target: { value: "Abc9!xyz123" },
+      target: { value: "Abc9!xy" },
     });
     fireEvent.change(screen.getByLabelText("确认登录密码"), {
-      target: { value: "Abc9!xyz123" },
+      target: { value: "Abc9!xy" },
     });
     fireEvent.click(screen.getByRole("button", { name: "立即免费注册" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("12 位");
+      expect(screen.getByRole("alert").textContent).toContain("8 位");
     });
     expect(registerSpy).not.toHaveBeenCalled();
 
@@ -276,19 +276,19 @@ describe("P1-B: StorefrontAuthModal unified >= 12 char + >= 2 class password pol
     });
     expect(registerSpy).not.toHaveBeenCalled();
 
-    // 3. Valid >=12 char & >=2 classes submits cleanly
+    // 3. Valid 8-char & >=2 classes buyer password submits cleanly (#744)
     fireEvent.change(screen.getByLabelText("登录密码"), {
-      target: { value: "BuyerStrong9!x" },
+      target: { value: "Reg88abc" },
     });
     fireEvent.change(screen.getByLabelText("确认登录密码"), {
-      target: { value: "BuyerStrong9!x" },
+      target: { value: "Reg88abc" },
     });
     fireEvent.click(screen.getByRole("button", { name: "立即免费注册" }));
 
     await waitFor(() => {
       expect(registerSpy).toHaveBeenCalledWith(
         "buyer_p1b_reg",
-        "BuyerStrong9!x",
+        "Reg88abc",
       );
     });
     expect(onLoggedIn).toHaveBeenCalledWith(TEST_BUYER_USER, true);
@@ -943,12 +943,12 @@ describe("P1-B: Mini-Program pages/account credential binding & password change"
         confirmPassword: "short",
       });
       await page.submitBindCredentials();
-      expect(page.data.securityError).toContain("12 位");
+      expect(page.data.securityError).toContain("8 位");
 
       page.setData({
         bindLogin: "  MP_Bound_Buyer ",
-        newPassword: "MpStrongBind99!",
-        confirmPassword: "MpStrongBind99!",
+        newPassword: "NewPass99",
+        confirmPassword: "NewPass99",
       });
       await page.submitBindCredentials();
 
@@ -960,7 +960,7 @@ describe("P1-B: Mini-Program pages/account credential binding & password change"
         method: "POST",
         body: {
           login: "mp_bound_buyer",
-          password: "MpStrongBind99!",
+          password: "NewPass99",
         },
       });
       expect(page.data.accountLogin).toBe("mp_bound_buyer");

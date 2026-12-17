@@ -9,6 +9,7 @@ import {
 } from "../../constants/domainLabels";
 import { resolveReconciliationMerchantName } from "../../domain/financeMerchant";
 import type { PlatformReconciliationItem } from "../../types";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import { ReconciliationDetailDrawer } from "./reconciliation/ReconciliationDetailDrawer";
 import {
   formatChannel,
@@ -22,6 +23,8 @@ export function ReconciliationSection({
   merchantNames,
   canReconcile,
   loading = false,
+  error = null,
+  onRetry,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -30,6 +33,8 @@ export function ReconciliationSection({
   merchantNames: Map<string, string>;
   canReconcile: boolean;
   loading?: boolean;
+  error?: QueryErrorInfo | null;
+  onRetry?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -165,6 +170,15 @@ export function ReconciliationSection({
   return (
     <>
       <ConsoleTableCard<PlatformReconciliationItem>
+        error={
+          error
+            ? {
+                title: "读取渠道对账记录失败",
+                message: error.message,
+                onRetry,
+              }
+            : null
+        }
         columns={columns}
         dataSource={reconciliations}
         rowKey="id"

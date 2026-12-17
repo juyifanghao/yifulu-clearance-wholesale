@@ -6,7 +6,7 @@ import { httpClient } from "../../../services/httpClient";
 import { translateStorefrontError } from "../storefrontApi";
 import {
   validateBindableLoginInput,
-  validateStrongPassword,
+  validateBuyerPassword,
 } from "../modals/StorefrontAuthModal";
 import {
   SF_ALERT_ERROR,
@@ -115,7 +115,7 @@ export function BuyerSecurityModal({
         setError(loginCheck.error);
         return;
       }
-      const passwordError = validateStrongPassword(newPassword);
+      const passwordError = validateBuyerPassword(newPassword);
       if (passwordError) {
         setError(passwordError);
         return;
@@ -164,7 +164,7 @@ export function BuyerSecurityModal({
       setError("请输入当前登录密码");
       return;
     }
-    const passwordError = validateStrongPassword(newPassword);
+    const passwordError = validateBuyerPassword(newPassword);
     if (passwordError) {
       setError(passwordError);
       return;
@@ -322,8 +322,8 @@ export function BuyerSecurityModal({
               <label className="block space-y-1">
                 <span className="text-dense font-medium text-ink-secondary">
                   {isWechatUnbound
-                    ? "设置登录密码（12位以上，至少两种字符组合） *"
-                    : "设置新密码（12位以上，至少两种字符组合） *"}
+                    ? "设置登录密码（8位以上，至少两种字符组合） *"
+                    : "设置新密码（8位以上，至少两种字符组合） *"}
                 </span>
                 <div className="relative">
                   <input
@@ -337,7 +337,7 @@ export function BuyerSecurityModal({
                       setError("");
                     }}
                     className={`${SF_INPUT} pr-9`}
-                    placeholder="至少 12 位，包含字母、数字或符号中的至少两种"
+                    placeholder="至少 8 位，包含字母、数字或符号中的至少两种"
                   />
                   <button
                     type="button"

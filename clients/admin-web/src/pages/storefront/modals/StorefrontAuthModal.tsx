@@ -95,26 +95,39 @@ export function hasAtLeastTwoCharClasses(raw: string): boolean {
   return classes >= 2;
 }
 
-export function validateStrongPassword(password: string): string {
+function validatePasswordWithMinLength(
+  password: string,
+  minLength: number,
+): string {
   if (!password) {
     return "请输入登录密码";
   }
   if (!password.trim()) {
     return "密码不能全为空白字符";
   }
-  if (password.length < 12) {
-    return "密码请至少设置 12 位字符（含字母、数字或符号至少两种组合）";
+  if (password.length < minLength) {
+    return `密码请至少设置 ${minLength} 位字符（含字母、数字或符号至少两种组合）`;
   }
   if (password.length > 200) {
     return "密码不能为空且长度不能超过 200 位";
   }
   if (!hasAtLeastTwoCharClasses(password)) {
-    return "12 位以上密码请至少包含字母、数字、符号中的两种组合";
+    return `${minLength} 位以上密码请至少包含字母、数字、符号中的两种组合`;
   }
   if (isWeakPassword(password)) {
     return "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度";
   }
   return "";
+}
+
+/** 买家/普通账号密码校验（至少 8 位且含字母、数字或符号至少两种组合，与后端 Crypto.buyerPassword 对齐） */
+export function validateBuyerPassword(password: string): string {
+  return validatePasswordWithMinLength(password, 8);
+}
+
+/** 平台管理员/高权限岗位强密码校验（保持 12 位以上 + 至少两种字符组合） */
+export function validateStrongPassword(password: string): string {
+  return validatePasswordWithMinLength(password, 12);
 }
 
 export function validateBindableLoginInput(
@@ -232,7 +245,7 @@ export function StorefrontAuthModal({
         setError(loginCheck.error);
         return;
       }
-      const passwordError = validateStrongPassword(password);
+      const passwordError = validateBuyerPassword(password);
       if (passwordError) {
         setError(passwordError);
         return;
@@ -396,7 +409,7 @@ export function StorefrontAuthModal({
           <label className="block space-y-1">
             <span className="text-dense font-medium text-ink-secondary">
               {effectiveMode === "register"
-                ? "设置登录密码（12位以上，至少两种字符组合） *"
+                ? "设置登录密码（8位以上，至少两种字符组合） *"
                 : "登录密码 *"}
             </span>
             <div className="relative">
@@ -417,7 +430,7 @@ export function StorefrontAuthModal({
                 className={`${SF_INPUT} pr-9`}
                 placeholder={
                   effectiveMode === "register"
-                    ? "请输入至少 12 位密码（字母、数字或符号至少两种）"
+                    ? "请输入至少 8 位密码（字母、数字或符号至少两种）"
                     : "请输入登录密码"
                 }
               />

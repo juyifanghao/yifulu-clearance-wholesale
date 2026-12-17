@@ -115,7 +115,7 @@ export function filterFinanceViews({
   query: string;
   channelFilter: string;
 }) {
-  const qLower = query.trim().toLowerCase();
+  const qLower = query.trim().replace(/^#+/, "").toLowerCase();
   const visiblePayments = payments.filter((p) => {
     if (channelFilter !== "全部渠道" && p.channel !== channelFilter) {
       return false;
@@ -137,20 +137,22 @@ export function filterFinanceViews({
       .includes(qLower);
   });
 
-  const visibleReconciliations = !qLower
-    ? reconciliations
-    : reconciliations.filter((rec) =>
-        [
-          rec.id,
-          rec.merchantId,
-          resolveReconciliationMerchantSearchName(rec, merchantNames),
-          rec.sourceReference,
-          rec.payeeRef ?? "",
-        ]
-          .join(" ")
-          .toLowerCase()
-          .includes(qLower),
-      );
+  const visibleReconciliations = reconciliations.filter((rec) => {
+    if (channelFilter !== "全部渠道" && (rec.channel ?? "") !== channelFilter) {
+      return false;
+    }
+    if (!qLower) return true;
+    return [
+      rec.id,
+      rec.merchantId,
+      resolveReconciliationMerchantSearchName(rec, merchantNames),
+      rec.sourceReference,
+      rec.payeeRef ?? "",
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(qLower);
+  });
 
   const matchedInvoices = !qLower
     ? invoices

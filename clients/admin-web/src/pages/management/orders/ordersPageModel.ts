@@ -89,12 +89,12 @@ export function filterOrders(
     query: string;
   },
 ): Order[] {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = query.trim().replace(/^#+/, "").toLowerCase();
   return orders.filter(
     (order) =>
       matchesPlatformOrderTab(order, tab) &&
       (scene === "全部板块" || modeLabel[order.mode] === scene) &&
-      (!query ||
+      (!normalizedQuery ||
         `${order.id}${order.buyer}${order.merchant}${order.item}`
           .toLowerCase()
           .includes(normalizedQuery)),

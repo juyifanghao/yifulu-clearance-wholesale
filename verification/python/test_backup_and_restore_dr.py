@@ -782,6 +782,36 @@ class RestoreVerifyUnitTests(unittest.TestCase):
                     )
                     self.assertIn(str(verifier_build), verifier_cp)
 
+    def test_resolve_verifier_classpath_passes_utf8_jvm_encoding_for_non_ascii_paths(self) -> None:
+        """#745: javac must receive -J-Dfile.encoding=UTF-8 so UTF-8 @argfile works on Chinese Windows paths."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            non_ascii_build = tmp_path / "中文容灾校验目录" / "verifier-build"
+            dummy_jar = tmp_path / "dummy-mysql.jar"
+            dummy_jar.write_bytes(b"")
+            captured_cmds: list[list[str]] = []
+            real_run = subprocess.run
+
+            def spy_run(cmd, *args, **kwargs):
+                captured_cmds.append(list(cmd))
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("JAVA_CLASSPATH", None)
+                with mock.patch.object(restore_verify, "find_mysql_driver_jar", return_value=dummy_jar):
+                    with mock.patch.object(restore_verify.subprocess, "run", side_effect=spy_run):
+                        verifier_cp = restore_verify.resolve_verifier_classpath(tmp_path, build_dir=non_ascii_build)
+
+            self.assertIn(str(non_ascii_build), verifier_cp)
+            self.assertTrue(
+                (non_ascii_build / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class").is_file()
+            )
+            self.assertEqual(len(captured_cmds), 1)
+            javac_cmd = captured_cmds[0]
+            self.assertIn("-J-Dfile.encoding=UTF-8", javac_cmd)
+            self.assertIn("-encoding", javac_cmd)
+            self.assertIn("UTF-8", javac_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

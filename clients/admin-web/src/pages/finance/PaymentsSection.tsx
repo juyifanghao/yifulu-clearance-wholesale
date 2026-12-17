@@ -25,6 +25,7 @@ import type {
   PlatformVoucherItem,
   ToastMessage,
 } from "../../types";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import { BankVerificationDrawer } from "./payments/BankVerificationDrawer";
 import { PaymentActionModals } from "./payments/PaymentActionModals";
 import { PaymentRowActions } from "./payments/PaymentRowActions";
@@ -45,6 +46,8 @@ export function PaymentsSection({
   health,
   canVerify,
   loading = false,
+  error = null,
+  onRetry,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -62,6 +65,8 @@ export function PaymentsSection({
   health: HealthStatus | null;
   canVerify: boolean;
   loading?: boolean;
+  error?: QueryErrorInfo | null;
+  onRetry?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -76,6 +81,8 @@ export function PaymentsSection({
   const [testModal, setTestModal] = useState<PlatformPaymentItem | null>(null);
   const [bankModal, setBankModal] = useState<BankVerificationTarget | null>(null);
   const [closeModal, setCloseModal] = useState<PlatformPaymentItem | null>(null);
+  const [wechatCloseModal, setWechatCloseModal] =
+    useState<PlatformPaymentItem | null>(null);
   const [reverseModal, setReverseModal] = useState<PlatformPaymentItem | null>(
     null,
   );
@@ -90,15 +97,22 @@ export function PaymentsSection({
     (payment: PlatformPaymentItem): boolean =>
       orderStateById?.get(payment.orderId) === "CLOSING" &&
       payment.state === "PENDING" &&
-      (payment.channel === "BANK" || payment.channel === "TEST"),
+      (payment.channel === "BANK" ||
+        payment.channel === "TEST" ||
+        payment.channel === "WECHAT"),
     [orderStateById],
   );
 
   const isLateExceptionPayment = useCallback(
-    (payment: PlatformPaymentItem): boolean =>
-      orderStateById?.get(payment.orderId) === "PAYMENT_EXCEPTION" &&
-      payment.state === "SUCCEEDED",
-    [orderStateById],
+    (payment: PlatformPaymentItem): boolean => {
+      if (payment.state !== "SUCCEEDED") return false;
+      if (orderStateById?.get(payment.orderId) === "PAYMENT_EXCEPTION") {
+        return true;
+      }
+      const lateRefund = lateRefundByOrderId?.get(payment.orderId);
+      return Boolean(lateRefund && lateRefund.state !== "CANCELLED");
+    },
+    [orderStateById, lateRefundByOrderId],
   );
 
   const counts = useMemo(
@@ -107,19 +121,12 @@ export function PaymentsSection({
         (p) => p.state === "PENDING" && !isClosingPayment(p),
       ).length,
       closing: visiblePayments.filter(isClosingPayment).length,
-      exception: visiblePayments.filter(
-        (p) =>
-          isLateExceptionPayment(p) &&
-          lateRefundByOrderId?.get(p.orderId)?.state !== "SUCCEEDED",
+      exception: visiblePayments.filter(isLateExceptionPayment).length,
+      succeeded: visiblePayments.filter(
+        (p) => p.state === "SUCCEEDED" && !isLateExceptionPayment(p),
       ).length,
-      succeeded: visiblePayments.filter((p) => p.state === "SUCCEEDED").length,
     }),
-    [
-      visiblePayments,
-      isClosingPayment,
-      isLateExceptionPayment,
-      lateRefundByOrderId,
-    ],
+    [visiblePayments, isClosingPayment, isLateExceptionPayment],
   );
 
   const filteredPayments = useMemo(() => {
@@ -135,7 +142,9 @@ export function PaymentsSection({
       return visiblePayments.filter(isLateExceptionPayment);
     }
     if (subFilter === "SUCCEEDED") {
-      return visiblePayments.filter((p) => p.state === "SUCCEEDED");
+      return visiblePayments.filter(
+        (p) => p.state === "SUCCEEDED" && !isLateExceptionPayment(p),
+      );
     }
     return visiblePayments;
   }, [visiblePayments, subFilter, isClosingPayment, isLateExceptionPayment]);
@@ -350,6 +359,11 @@ export function PaymentsSection({
           (!health?.testPayments || health?.liveMode
             ? "当前未启用测试收款通道"
             : undefined);
+        const wechatCloseDisabledReason =
+          verifyPermOrMakerReason ??
+          (health && !health.wechatPayments && !health.wechatPaySimulator
+            ? "当前未启用微信支付通道"
+            : undefined);
         const { showBankVerify, showBankClaim, bankDisabledReason } =
           resolveBankPaymentRowDecision({
             payment,
@@ -367,6 +381,7 @@ export function PaymentsSection({
             lateException={lateException}
             lateRefund={lateRefund}
             verifyPermOrMakerReason={verifyPermOrMakerReason}
+            wechatCloseDisabledReason={wechatCloseDisabledReason}
             claimDisabledReason={claimDisabledReason}
             testDisabledReason={testDisabledReason}
             showBankVerify={showBankVerify}
@@ -374,6 +389,7 @@ export function PaymentsSection({
             bankDisabledReason={bankDisabledReason}
             bankTransferDisabledReason={bankTransferDisabledReason}
             onOpenCloseUnpaid={setCloseModal}
+            onOpenWechatClose={setWechatCloseModal}
             onOpenTestConfirm={setTestModal}
             onOpenBankVerify={(targetPayment, targetVoucher) => {
               setVerifyError("");
@@ -434,6 +450,15 @@ export function PaymentsSection({
             登记无水单银行到账
           </Button>
         }
+        error={
+          error
+            ? {
+                title: "读取收款核验列表失败",
+                message: error.message,
+                onRetry,
+              }
+            : null
+        }
         columns={columns}
         dataSource={filteredPayments}
         rowKey="id"
@@ -449,9 +474,11 @@ export function PaymentsSection({
         userId={userId}
         testModal={testModal}
         closeModal={closeModal}
+        wechatCloseModal={wechatCloseModal}
         reverseModal={reverseModal}
         onCloseTest={() => setTestModal(null)}
         onCloseUnpaid={() => setCloseModal(null)}
+        onCloseWechatClose={() => setWechatCloseModal(null)}
         onCloseReverse={() => setReverseModal(null)}
         onFinanceMutated={onFinanceMutated}
         onNotify={onNotify}
@@ -463,6 +490,7 @@ export function PaymentsSection({
         dualCheckThresholdCents={health?.bankDualCheckThresholdCents ?? 500000}
         busy={verifyBankMutation.isPending}
         submitError={verifyError}
+        onClearSubmitError={() => setVerifyError("")}
         onClose={() => setBankModal(null)}
         onSubmitVerify={(payload, target) => {
           setVerifyError("");
@@ -479,6 +507,7 @@ export function PaymentsSection({
         dualCheckThresholdCents={health?.bankDualCheckThresholdCents ?? 500000}
         busy={claimBankMutation.isPending}
         submitError={claimError}
+        onClearSubmitError={() => setClaimError("")}
         onClose={() => setClaimModalState({ open: false, preset: null })}
         onSubmitClaim={(payload) => {
           setClaimError("");
