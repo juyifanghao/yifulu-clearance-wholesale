@@ -78,6 +78,7 @@ const LOT_STATE_TAG_COLOR: Readonly<
   REJECTED: "error",
   EXPIRED: "error",
   SUSPENDED: "default",
+  ARCHIVED: "default",
 };
 
 export interface ClearanceLotsPageProps {
@@ -209,7 +210,10 @@ export function ClearanceLotsPage({
   );
 
   const lots = useMemo(
-    () => flattenMerchantClearancePages(lotsQuery.data?.pages),
+    () =>
+      flattenMerchantClearancePages(lotsQuery.data?.pages).filter(
+        (lot) => lot.listingState !== "ARCHIVED",
+      ),
     [lotsQuery.data?.pages],
   );
 

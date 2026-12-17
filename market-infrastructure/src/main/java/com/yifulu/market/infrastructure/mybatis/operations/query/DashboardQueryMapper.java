@@ -248,7 +248,7 @@ public interface DashboardQueryMapper {
             SELECT 'CLEARANCE' AS scene,
                    'PENDING_REVIEW' AS state,
                    COUNT(*) AS total_count,
-                   COUNT(*) AS active_count
+                   COALESCE(SUM(CASE WHEN expires_at > #{activeAt} THEN 1 ELSE 0 END), 0) AS active_count
             FROM clearance_lot FORCE INDEX (ix_clearance_lot_state_expires)
             WHERE state = 'PENDING_REVIEW'
             UNION ALL

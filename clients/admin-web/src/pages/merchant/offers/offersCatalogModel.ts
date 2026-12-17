@@ -65,13 +65,15 @@ export function mergeWholesaleCatalogItems(
       .filter((product) => product.mode === "wholesale")
       .map((item) => [item.id, item]),
   );
-  return liveItems.map((item) => {
-    const fromProp = propById.get(item.id);
-    if (fromProp && fromProp.imageUrl && !item.imageUrl) {
-      return { ...item, imageUrl: fromProp.imageUrl };
-    }
-    return item;
-  });
+  return liveItems
+    .filter((item) => item.status !== "ARCHIVED")
+    .map((item) => {
+      const fromProp = propById.get(item.id);
+      if (fromProp && fromProp.imageUrl && !item.imageUrl) {
+        return { ...item, imageUrl: fromProp.imageUrl };
+      }
+      return item;
+    });
 }
 
 /** 按 offerId 优先、id 回退查找批发商品详情。 */
@@ -359,6 +361,7 @@ export function resolveOfferStatusLabel(status: ProductStatus): string {
   if (status === "PUBLISHED") return "在售";
   if (status === "SUSPENDED") return "已下架";
   if (status === "PENDING_REVIEW") return "待审核";
+  if (status === "ARCHIVED") return "已归档";
   return "已驳回";
 }
 

@@ -15,7 +15,9 @@ import {
   mapResolvedListingProduct,
 } from "../../services/apiProductMapper";
 import { httpClient, type ClientSurface, type PagedResponse } from "../../services/httpClient";
-import type { CategoryOption, Merchant, Product, ProductStatus } from "../../types";
+import type { CategoryOption, MarketScene, Merchant, Product, ProductStatus } from "../../types";
+import { registerCategoryLabels } from "../../utils/format";
+import { isForbiddenQueryError } from "../financeQueries";
 import { queryKeys } from "../queryKeys";
 import { useCommandMutation } from "../useCommandMutation";
 import { platformQueryKeys, type PlatformMutationCallbacks } from "./platformDashboardQueries";
@@ -24,6 +26,7 @@ import { resolveMerchantLookupMaps } from "./platformMerchantsQueries";
 export interface ScopedProductsFetchOptions {
   scope: "platform" | "merchant";
   merchantId?: string;
+  scene?: MarketScene;
   fallbackMerchantName?: string;
   merchants?: readonly Merchant[];
   canReadInventory?: boolean;
@@ -37,6 +40,7 @@ export async function fetchScopedProductsPage(
   const {
     scope,
     merchantId,
+    scene,
     fallbackMerchantName,
     merchants = [],
     canReadInventory = true,
@@ -44,7 +48,14 @@ export async function fetchScopedProductsPage(
     signal,
   } = options;
   const page = await httpClient.queryPage<EnrichedLISTINGSStaff>({
-    view: "listings", scope, surface: scope, merchantId, enrich: true, cursor: cursor ?? null, signal,
+    view: "listings",
+    scope,
+    surface: scope,
+    merchantId,
+    enrich: true,
+    cursor: cursor ?? null,
+    extraParams: scene ? { scene } : undefined,
+    signal,
   });
 
   const seededMerchants: readonly Merchant[] =
@@ -115,16 +126,19 @@ export async function fetchScopedProductsPage(
 
 export async function fetchAllPlatformCategories(signal?: AbortSignal): Promise<CategoryOption[]> {
   const [publicItems, persistedPage] = await Promise.all([
-    httpClient
-      .request<Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>>(
-        "/api/categories", { signal }, { surface: "platform" },
-      )
-      .catch(() => [] as CategoryOption[]),
+    httpClient.request<Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>>(
+      "/api/categories", { signal }, { surface: "platform" },
+    ),
     httpClient
       .queryPage<CategoryResponseDTO>({
         view: "categories", scope: "platform", surface: "platform", signal,
       })
-      .catch(() => ({ items: [] as CategoryResponseDTO[], nextCursor: null })),
+      .catch((cause) => {
+        if (isForbiddenQueryError(cause)) {
+          return { items: [] as CategoryResponseDTO[], nextCursor: null };
+        }
+        throw cause;
+      }),
   ]);
 
   const byCode = new Map<string, CategoryOption>();
@@ -141,9 +155,11 @@ export async function fetchAllPlatformCategories(signal?: AbortSignal): Promise<
     if (!code) continue;
     byCode.set(code, mapCategoryOption(code, raw, { scenes: [], enabled: false }));
   }
-  return Array.from(byCode.values()).sort(
+  const sorted = Array.from(byCode.values()).sort(
     (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.code.localeCompare(b.code),
   );
+  registerCategoryLabels(sorted);
+  return sorted;
 }
 
 function useScopedProductsInfiniteQuery(
@@ -170,13 +186,18 @@ function useScopedProductsInfiniteQuery(
 
 export function usePlatformProductsQuery(
   userId: string | null | undefined,
-  options: { enabled?: boolean; canReadInventory?: boolean; merchants?: readonly Merchant[] } = {},
+  options: {
+    enabled?: boolean;
+    canReadInventory?: boolean;
+    scene?: MarketScene;
+    merchants?: readonly Merchant[];
+  } = {},
 ) {
-  const { enabled = true, canReadInventory = true, merchants = [] } = options;
+  const { enabled = true, canReadInventory = true, scene, merchants = [] } = options;
   return useScopedProductsInfiniteQuery(
-    platformQueryKeys.products(userId, canReadInventory),
+    platformQueryKeys.products(userId, canReadInventory, scene),
     enabled,
-    { scope: "platform", merchants, canReadInventory },
+    { scope: "platform", scene, merchants, canReadInventory },
   );
 }
 
@@ -325,7 +346,9 @@ export function useSaveCategoryMutation(
       const raw = await httpClient.command(
         "category.save", payload, { surface: "platform" },
       );
-      return mapCategoryOption(raw.code || payload.code, raw, payload);
+      const saved = mapCategoryOption(raw.code || payload.code, raw, payload);
+      registerCategoryLabels([saved]);
+      return saved;
     },
     invalidateKeys: [
       platformQueryKeys.categoriesPrefix(userId),

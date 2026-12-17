@@ -1417,7 +1417,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                 if (merchantId != null && !merchantId.equals(lot.merchantId())) {
                     continue;
                 }
-                if (lot.reviewState() == ListingState.PENDING_REVIEW) {
+                if (lot.reviewState() == ListingState.PENDING_REVIEW && !lot.isExpired(activeAt)) {
                     pendingClearance++;
                 } else if (lot.reviewState() == ListingState.PUBLISHED && !lot.isExpired(activeAt)) {
                     publishedClearance++;

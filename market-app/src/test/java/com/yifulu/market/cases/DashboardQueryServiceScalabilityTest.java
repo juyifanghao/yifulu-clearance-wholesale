@@ -293,7 +293,8 @@ class DashboardQueryServiceScalabilityTest {
             assertFalse(queryLog.contains("Reconciliation:MISMATCH_DETECTED"),
                     "Zero MISMATCH_DETECTED state count must skip Reconciliation queries completely");
 
-            // Add an out-of-window MISMATCH_DETECTED (20d ago): 7d window must still skip scanning MATCHED rows!
+            // Add an older unresolved MISMATCH_DETECTED (20d ago): 7d trend window must still surface it
+            // as an open reconciliation exception, and only drop it once a later MATCHED resolves that scope.
             uow.transact(tx -> {
                 Instant oldEnd = FIXED_NOW.minusSeconds(20L * 86400L);
                 tx.save(new Reconciliation("rec-old-mis", 0, "fin-1", "m-1", oldEnd,
@@ -304,10 +305,9 @@ class DashboardQueryServiceScalabilityTest {
             queryLog.clear();
             countLog.clear();
             Map<String, Object> oldMismatch = service.dashboard(new Actor("recon-1"), "platform", null, "7d");
-            assertEquals(0L, oldMismatch.get("reconciliationMismatches"));
+            assertEquals(1L, oldMismatch.get("reconciliationMismatches"));
             assertTrue(queryLog.contains("Reconciliation:MISMATCH_DETECTED"));
-            assertFalse(queryLog.contains("Reconciliation:MATCHED"),
-                    "Out-of-window mismatch must not trigger scanning historical MATCHED reconciliations");
+            assertTrue(queryLog.contains("Reconciliation:MATCHED"));
         }
     }
 

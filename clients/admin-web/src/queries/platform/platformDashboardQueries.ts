@@ -5,7 +5,7 @@ import {
 } from "../../hooks/useAppQueryClient";
 import { api } from "../../services/api";
 import { httpClient, type ClientSurface } from "../../services/httpClient";
-import type { DashboardSummary, HealthStatus } from "../../types";
+import type { DashboardSummary, HealthStatus, MarketScene } from "../../types";
 import { isForbiddenQueryError } from "../financeQueries";
 import { normalizeQueryUserId, queryKeys } from "../queryKeys";
 
@@ -26,8 +26,16 @@ export const platformQueryKeys = {
     queryKeys.platform.resource(userId, "merchants"),
   productsPrefix: (userId?: string | null) =>
     queryKeys.platform.resourcePrefix(userId, "products"),
-  products: (userId: string | null | undefined, canReadInventory = true) =>
-    queryKeys.platform.resource(userId, "products", { canReadInventory }),
+  products: (
+    userId: string | null | undefined,
+    canReadInventory = true,
+    scene?: MarketScene,
+  ) =>
+    queryKeys.platform.resource(
+      userId,
+      "products",
+      scene ? { canReadInventory, scene } : { canReadInventory },
+    ),
   inventoryPrefix: (
     userId: string | null | undefined,
     scope: "platform" | "merchant" = "platform",

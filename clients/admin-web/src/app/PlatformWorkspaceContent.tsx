@@ -18,7 +18,10 @@ import {
 } from "../domain/accessControl";
 import { isSectionEnabledByScenes } from "../domain/navigation";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
-import { usePlatformProductsQuery } from "../queries/platform/platformCatalogQueries";
+import {
+  usePlatformCategoriesQuery,
+  usePlatformProductsQuery,
+} from "../queries/platform/platformCatalogQueries";
 import {
   platformQueryKeys,
   usePlatformDashboardSummaryQuery,
@@ -35,6 +38,7 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
+import { registerCategoryLabels } from "../utils/format";
 import {
   createQuickSearchSeed,
   resolveWorkspaceIdentity,
@@ -154,6 +158,16 @@ export function PlatformWorkspaceContent({
     dashboardWindow,
     canReadDashboard,
   );
+  // 全平台工作区预注册动态商品类目字典，确保新增自定义类目统一渲染中文名称
+  const platformCategoriesQuery = usePlatformCategoriesQuery(
+    liveUser?.id,
+    Boolean(liveUser?.id),
+  );
+  useEffect(() => {
+    if (platformCategoriesQuery.data && platformCategoriesQuery.data.length > 0) {
+      registerCategoryLabels(platformCategoriesQuery.data);
+    }
+  }, [platformCategoriesQuery.data]);
 
   // 仅在打开财务工作台（补充商家名称映射）或用户主动聚焦顶栏快捷搜索时按需拉取单页数据
   const needSharedMerchants =

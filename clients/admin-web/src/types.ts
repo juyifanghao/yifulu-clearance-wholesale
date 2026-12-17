@@ -29,7 +29,12 @@ export type Section =
 export type PlatformSection = Section | "finance";
 
 export type ProductMode = "clearance" | "wholesale";
-export type ProductStatus = "PUBLISHED" | "PENDING_REVIEW" | "REJECTED" | "SUSPENDED";
+export type ProductStatus =
+  | "PUBLISHED"
+  | "PENDING_REVIEW"
+  | "REJECTED"
+  | "SUSPENDED"
+  | "ARCHIVED";
 
 export interface PriceTier {
   threshold: number;

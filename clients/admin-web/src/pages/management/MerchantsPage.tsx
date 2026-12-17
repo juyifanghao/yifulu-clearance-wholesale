@@ -26,7 +26,10 @@ import {
 import { formatMerchantFulfillmentSummary } from "../../domain/managementConsole";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformProductsQuery } from "../../queries/platform/platformCatalogQueries";
-import { usePlatformHealthQuery } from "../../queries/platform/platformDashboardQueries";
+import {
+  usePlatformDashboardSummaryQuery,
+  usePlatformHealthQuery,
+} from "../../queries/platform/platformDashboardQueries";
 import {
   enrichPlatformMerchants,
   usePlatformMerchantsQuery,
@@ -88,6 +91,11 @@ export function MerchantsPage({
   const canReadOrders = canReadWorkspaceResource(access, "orders");
 
   const healthQuery = usePlatformHealthQuery();
+  const dashboardSummaryQuery = usePlatformDashboardSummaryQuery(
+    liveUserId,
+    "7d",
+    isAutonomous && canReadMerchants,
+  );
   const merchantsQuery = usePlatformMerchantsQuery(
     liveUserId,
     isAutonomous && canReadMerchants,
@@ -175,6 +183,27 @@ export function MerchantsPage({
   const pending = merchants.filter((m) => m.status === "PENDING").length;
   const suspended = merchants.filter((m) => m.status === "SUSPENDED").length;
   const rejected = merchants.filter((m) => m.status === "REJECTED").length;
+  const dashboardSummary = isAutonomous ? dashboardSummaryQuery.data : null;
+  const authoritativeActive =
+    dashboardSummary?.activeMerchants != null
+      ? Number(dashboardSummary.activeMerchants)
+      : active;
+  const authoritativePending =
+    dashboardSummary?.pendingMerchantReviews != null
+      ? Number(dashboardSummary.pendingMerchantReviews)
+      : pending;
+  const authoritativeSuspended =
+    dashboardSummary?.suspendedMerchants != null
+      ? Number(dashboardSummary.suspendedMerchants)
+      : suspended;
+  const authoritativeTotal = Math.max(
+    merchants.length,
+    authoritativeActive +
+      authoritativePending +
+      authoritativeSuspended +
+      rejected,
+  );
+  const canDisplayGmv = !isAutonomous || canReadOrders;
 
   const detailMerchant = useMemo(
     () =>
@@ -270,16 +299,22 @@ export function MerchantsPage({
       title: "累计成交",
       key: "gmv",
       align: "right",
-      render: (_, merchant) => (
-        <div>
-          <strong className="font-semibold text-ink-primary">
-            {compactMoney(merchant.paidAmount)}
-          </strong>
-          <div className="text-caption text-ink-muted">
-            {merchant.paidOrderCount ?? 0} 笔已付
+      render: (_, merchant) =>
+        canDisplayGmv ? (
+          <div>
+            <strong className="font-semibold text-ink-primary">
+              {compactMoney(merchant.paidAmount)}
+            </strong>
+            <div className="text-caption text-ink-muted">
+              {merchant.paidOrderCount ?? 0} 笔已付
+            </div>
           </div>
-        </div>
-      ),
+        ) : (
+          <div title="当前角色无订单读取权限，成交额已脱敏隐藏">
+            <strong className="font-semibold text-ink-muted">—</strong>
+            <div className="text-caption text-ink-muted">无订单权限</div>
+          </div>
+        ),
     },
     {
       title: "状态",
@@ -404,7 +439,7 @@ export function MerchantsPage({
           icon={<FilterOutlined />}
           onClick={() => setTab("待审核")}
         >
-          待审核商家（{pending}）
+          待审核商家（{authoritativePending}）
         </Button>
       </div>
 
@@ -426,32 +461,42 @@ export function MerchantsPage({
 
       <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <Card size="small" className="border-line shadow-card">
-          <Statistic title="入驻商家数" value={merchants.length} />
+          <Statistic
+            title="入驻商家数"
+            value={authoritativeTotal}
+            suffix={
+              hasMoreMerchants ? (
+                <span className="ml-1 text-caption text-ink-muted">
+                  已加载 {merchants.length}
+                </span>
+              ) : undefined
+            }
+          />
         </Card>
         <Card size="small" className="border-line shadow-card">
           <Statistic
             title="营业中"
-            value={active}
+            value={authoritativeActive}
             suffix={
               <span className="ml-1.5 text-caption text-ink-muted">
                 占比{" "}
-                {merchants.length
-                  ? `${((active / merchants.length) * 100).toFixed(1)}%`
+                {authoritativeTotal
+                  ? `${((authoritativeActive / authoritativeTotal) * 100).toFixed(1)}%`
                   : "0%"}
               </span>
             }
           />
         </Card>
         <Card size="small" className="border-line shadow-card">
-          <Statistic title="待审核" value={pending} />
+          <Statistic title="待审核" value={authoritativePending} />
         </Card>
         <Card size="small" className="border-line shadow-card">
           <Statistic
             title="已暂停 / 已驳回"
-            value={suspended + rejected}
+            value={authoritativeSuspended + rejected}
             suffix={
               <span className="ml-1.5 text-caption text-status-danger">
-                暂停 {suspended} · 驳回 {rejected}
+                暂停 {authoritativeSuspended} · 驳回 {rejected}
               </span>
             }
           />
@@ -509,6 +554,7 @@ export function MerchantsPage({
       <MerchantDetailDrawer
         detailMerchant={detailMerchant}
         canReviewMerchant={canReviewMerchant}
+        canReadOrders={canDisplayGmv}
         onClose={() => setDetailMerchantId(null)}
         onOpenReview={setReviewTarget}
         onOpenGovernance={(merchant, action) =>

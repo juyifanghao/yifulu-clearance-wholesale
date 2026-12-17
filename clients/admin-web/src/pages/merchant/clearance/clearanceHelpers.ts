@@ -137,6 +137,7 @@ export const statusLabel = (state: ClearanceLotEffectiveState) => {
   if (state === "EXPIRED") return "已过期";
   if (state === "PENDING_REVIEW") return "待审核";
   if (state === "REJECTED") return "已驳回";
+  if (state === "ARCHIVED") return "已归档";
   return "已下架";
 };
 
