@@ -438,6 +438,47 @@ def validate(
             "as /run/secrets:ro in compose.prod.yaml"
         )
 
+    redis_enabled_raw = (app.get("REDIS_ENABLED", "false").strip() or "false").lower()
+    if redis_enabled_raw not in ("true", "false"):
+        errors.append("REDIS_ENABLED must be 'true' or 'false'")
+    elif redis_enabled_raw == "true":
+        redis_host = app.get("REDIS_HOST", "").strip()
+        if not redis_host:
+            errors.append("REDIS_HOST must be set when REDIS_ENABLED=true")
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9._:\[\]-]{1,255}", redis_host):
+                errors.append("REDIS_HOST contains invalid characters")
+            else:
+                local_hit = _is_placeholder_or_local_host(redis_host.strip("[]"))
+                if local_hit is not None:
+                    errors.append(
+                        f"REDIS_HOST must not point to local or placeholder host ({local_hit}) in production"
+                    )
+        if not app.get("REDIS_PASSWORD", "").strip():
+            errors.append("REDIS_PASSWORD must be set when REDIS_ENABLED=true in production")
+        redis_port_raw = app.get("REDIS_PORT", "6379").strip() or "6379"
+        if not redis_port_raw.isdigit() or not (1 <= int(redis_port_raw) <= 65535):
+            errors.append("REDIS_PORT must be an integer between 1 and 65535")
+        redis_db_raw = app.get("REDIS_DATABASE", "0").strip() or "0"
+        if not redis_db_raw.isdigit() or not (0 <= int(redis_db_raw) <= 15):
+            errors.append("REDIS_DATABASE must be an integer between 0 and 15")
+        redis_timeout_raw = app.get("REDIS_TIMEOUT_MS", "300").strip() or "300"
+        if not redis_timeout_raw.isdigit() or not (50 <= int(redis_timeout_raw) <= 10000):
+            errors.append("REDIS_TIMEOUT_MS must be an integer between 50 and 10000")
+        redis_pool_raw = app.get("REDIS_POOL_MAX", "16").strip() or "16"
+        if not redis_pool_raw.isdigit() or not (2 <= int(redis_pool_raw) <= 256):
+            errors.append("REDIS_POOL_MAX must be an integer between 2 and 256")
+        redis_prefix = app.get("REDIS_KEY_PREFIX", "yifulu:prod:").strip() or "yifulu:prod:"
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", redis_prefix):
+            errors.append("REDIS_KEY_PREFIX must match [A-Za-z0-9._:-]{1,64}")
+        redis_ssl_raw = (app.get("REDIS_SSL", "true").strip() or "true").lower()
+        if redis_ssl_raw not in ("true", "false"):
+            errors.append("REDIS_SSL must be 'true' or 'false'")
+        elif redis_ssl_raw != "true":
+            warnings.append(
+                "REDIS_SSL is not 'true'; enable TLS when connecting to managed cloud Redis across networks"
+            )
+
     if backup_env_path is not None:
         if not backup_env_path.is_file():
             errors.append(f"Backup env file not found: {backup_env_path}")

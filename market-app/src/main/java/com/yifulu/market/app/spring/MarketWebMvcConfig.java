@@ -4,6 +4,8 @@ import com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -17,6 +19,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * </ol>
  */
 @Configuration
+@Order(Ordered.LOWEST_PRECEDENCE)
 public class MarketWebMvcConfig implements WebMvcConfigurer {
     private final StrictRecordJsonHttpMessageConverter strictJsonConverter;
     private final AuthenticatedActorResolver authenticatedActorResolver;

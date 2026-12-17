@@ -12,7 +12,6 @@ import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
-import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
@@ -34,6 +33,8 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.support.CompositeCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -240,6 +241,14 @@ class MarketDefaultPortsConfig {
                 codec,
                 clock,
                 logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(CacheManager.class)
+    CacheManager defaultNoOpCacheManager() {
+        var manager = new CompositeCacheManager();
+        manager.setFallbackToNoOpCache(true);
+        return manager;
     }
 
     private static HikariDataSource buildHikariPool(Map<String, String> env) {

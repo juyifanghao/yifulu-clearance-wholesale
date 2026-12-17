@@ -466,6 +466,86 @@ class CheckProdEnvTests(unittest.TestCase):
                     )
                     self.assertTrue(any("S3_WEBP_TRANSFORM_QUERY" in e for e in errors), f"{bad_query!r} -> {errors}")
 
+    def test_redis_validation_and_secret_redaction(self) -> None:
+        redis_secret = "SuperSecretRedisPass_2026_NotLeaked!"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _make_fake_repo(tmp_path, "https://api.yifulu-prod.cn")
+
+            # Valid managed cloud Redis with TLS passes cleanly
+            ok_env = _base_app_env()
+            ok_env.update(
+                {
+                    "REDIS_ENABLED": "true",
+                    "REDIS_HOST": "r-bp1prodcache.redis.rds.aliyuncs.com",
+                    "REDIS_PORT": "6379",
+                    "REDIS_DATABASE": "0",
+                    "REDIS_PASSWORD": redis_secret,
+                    "REDIS_SSL": "true",
+                    "REDIS_KEY_PREFIX": "yifulu:prod:",
+                    "REDIS_TIMEOUT_MS": "300",
+                    "REDIS_POOL_MAX": "16",
+                }
+            )
+            errors_ok, warnings_ok = check_prod_env.validate(
+                _write_env(tmp_path / "app_redis_ok.env", ok_env), None, repo_root=repo
+            )
+            self.assertEqual(errors_ok, [])
+            self.assertEqual(warnings_ok, [])
+
+            # Non-TLS warns in production
+            no_tls_env = dict(ok_env)
+            no_tls_env["REDIS_SSL"] = "false"
+            errors_notls, warnings_notls = check_prod_env.validate(
+                _write_env(tmp_path / "app_redis_notls.env", no_tls_env), None, repo_root=repo
+            )
+            self.assertEqual(errors_notls, [])
+            self.assertTrue(any("REDIS_SSL" in w for w in warnings_notls), warnings_notls)
+
+            # Local host, missing password, bad port/db/timeout fail and never echo REDIS_PASSWORD
+            bad_env = _base_app_env()
+            bad_env.update(
+                {
+                    "REDIS_ENABLED": "true",
+                    "REDIS_HOST": "localhost",
+                    "REDIS_PORT": "99999",
+                    "REDIS_DATABASE": "99",
+                    "REDIS_PASSWORD": "",
+                    "REDIS_TIMEOUT_MS": "5",
+                    "REDIS_POOL_MAX": "1",
+                    "REDIS_KEY_PREFIX": "bad prefix!",
+                }
+            )
+            errors_bad, _ = check_prod_env.validate(
+                _write_env(tmp_path / "app_redis_bad.env", bad_env), None, repo_root=repo
+            )
+            for key in (
+                "REDIS_HOST",
+                "REDIS_PASSWORD",
+                "REDIS_PORT",
+                "REDIS_DATABASE",
+                "REDIS_TIMEOUT_MS",
+                "REDIS_POOL_MAX",
+                "REDIS_KEY_PREFIX",
+            ):
+                self.assertTrue(any(key in e for e in errors_bad), f"Expected error for {key}, got {errors_bad}")
+
+            # Verify CLI never leaks REDIS_PASSWORD even on invalid host failure
+            leak_env = dict(ok_env)
+            leak_env["REDIS_HOST"] = "127.0.0.1"
+            leak_file = _write_env(tmp_path / "app_redis_leak.env", leak_env)
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_prod_env.py"), "--app-env", str(leak_file)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn(redis_secret, proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

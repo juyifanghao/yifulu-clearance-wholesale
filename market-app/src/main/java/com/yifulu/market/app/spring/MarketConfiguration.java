@@ -17,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import org.redisson.api.RedissonClient;
+import org.redisson.api.redisnode.RedisNodes;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.actuate.health.Health;
@@ -87,12 +89,15 @@ public class MarketConfiguration {
             ReliabilityJobs reliabilityJobs,
             MarketHealthMonitor healthMonitor,
             SchedulerHeartbeat schedulerHeartbeat,
+            ObjectProvider<RedissonClient> redissonProvider,
             ObjectProvider<MeterRegistry> meterRegistryProvider) {
         return () -> {
             eventJournal.attachWechatShipping(wechatShippingSyncCases);
             eventJournal.attachWechatSubscriptionNotifier(wechatSubscriptionNotifyPort);
             reliabilityJobs.attachWechatShipping(wechatShippingSyncCases);
             healthMonitor.attachSchedulerHeartbeat(schedulerHeartbeat::healthy);
+            redissonProvider.ifAvailable(client -> healthMonitor.attachRedisHealthProbe(
+                    () -> client.getRedisNodes(RedisNodes.SINGLE).pingAll()));
             meterRegistryProvider.ifAvailable(healthMonitor::bindMetrics);
             MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identityCases);
         };
@@ -151,5 +156,18 @@ public class MarketConfiguration {
     @Bean
     HealthIndicator marketScheduler(SchedulerHeartbeat schedulerHeartbeat) {
         return () -> schedulerHeartbeat.healthy() ? Health.up().build() : Health.down().build();
+    }
+
+    @Bean
+    HealthIndicator marketCache(MarketHealthMonitor healthMonitor) {
+        return () -> {
+            if (!healthMonitor.redisCacheEnabled()) {
+                return Health.up().withDetail("mode", "disabled").build();
+            }
+            return Health.up()
+                    .withDetail("mode", "redisson")
+                    .withDetail("cacheState", healthMonitor.redisCacheHealthy() ? "UP" : "DEGRADED")
+                    .build();
+        };
     }
 }
