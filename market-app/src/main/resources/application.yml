@@ -22,6 +22,21 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+  data:
+    redis:
+      host: ${REDIS_HOST:}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:}
+      timeout: ${REDIS_TIMEOUT_MS:300}ms
+      ssl:
+        enabled: ${REDIS_SSL:false}
+market:
+  redis:
+    enabled: ${REDIS_ENABLED:false}
+    key-prefix: ${REDIS_KEY_PREFIX:yifulu:cache:}
+    pool-max: ${REDIS_POOL_MAX:16}
 logging:
   structured:
     format:

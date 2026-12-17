@@ -19,15 +19,32 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   app:
     build: .
     depends_on:
       mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
     environment:
       STORE_BACKEND: mysql-v2
       JDBC_URL: jdbc:mysql://mysql:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       DB_USER: market
       DB_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_ENABLED: "${REDIS_ENABLED:-true}"
+      REDIS_HOST: "${REDIS_HOST:-redis}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_DATABASE: "${REDIS_DATABASE:-0}"
+      REDIS_KEY_PREFIX: "${REDIS_KEY_PREFIX:-yifulu:dev:}"
+      REDIS_TIMEOUT_MS: "${REDIS_TIMEOUT_MS:-300}"
+      REDIS_POOL_MAX: "${REDIS_POOL_MAX:-16}"
       PICKUP_SECRET: ${PICKUP_SECRET:?Set a long random secret}
       BOOTSTRAP_ADMIN_LOGIN: ${BOOTSTRAP_ADMIN_LOGIN:-market_admin}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set bootstrap password}

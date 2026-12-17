@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** HTTP 查询入口；按读模型职责委派，不承载具体授权或组装逻辑。 */
@@ -115,6 +116,7 @@ public class QueryFacade {
         return identity.me(actor);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<Category> categories(String scene) {
         return catalog.categories(scene);
     }
@@ -128,14 +130,17 @@ public class QueryFacade {
         return catalog.evaluateReadiness(merchant);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CatalogQueryService.ShopView shop(String merchantId) {
         return catalog.shop(merchantId);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReadPage catalog(String scene, String search, String merchant, String cursor) {
         return catalog.catalog(scene, search, merchant, cursor);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReadPage catalog(
             String scene,
             String category,
@@ -147,6 +152,7 @@ public class QueryFacade {
         return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReadPage catalog(
             String scene,
             String category,
@@ -160,6 +166,7 @@ public class QueryFacade {
         return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor, sortBy, inStockOnly);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReadPage catalog(
             String scene,
             String category,
@@ -190,6 +197,7 @@ public class QueryFacade {
                 inspectionOnly);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CatalogItemView detail(String id) {
         return catalog.detail(id);
     }

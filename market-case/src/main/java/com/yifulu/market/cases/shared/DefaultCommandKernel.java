@@ -1,5 +1,6 @@
 package com.yifulu.market.cases.shared;
 
+import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -21,6 +22,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 
 /** 标准写命令执行内核：统一串联现时鉴权、幂等回执与回放复核、领域动作、审计留痕与事务结论归类。 */
@@ -51,6 +53,7 @@ public class DefaultCommandKernel implements CommandKernel {
     private final CaseRuntime runtime;
     private final ActorAuthorization authorization;
     private final AuditLogStore auditLogs;
+    private volatile CacheManager cacheManager;
 
     public DefaultCommandKernel(CaseRuntime runtime, ActorAuthorization authorization) {
         this(runtime, authorization, Objects.requireNonNull(runtime, "runtime").auditLogStore());
@@ -61,6 +64,11 @@ public class DefaultCommandKernel implements CommandKernel {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
+    }
+
+    @Autowired(required = false)
+    public void setCacheManager(CacheManager cacheManager) {
+        this.cacheManager = cacheManager;
     }
 
     public static KernelOutcomeScope openCommandOutcomeScope() {
@@ -213,6 +221,11 @@ public class DefaultCommandKernel implements CommandKernel {
                         tx, actor, command, auditKey, receipt, type, idExtractor, merchantIdExtractor, action);
             });
             recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
+            if (!replayedFlag[0]) {
+                MarketCacheNames.evictAfterCommand(
+                        cacheManager, command, value, safeExtract(idExtractor, value),
+                        safeExtract(merchantIdExtractor, value));
+            }
             return value;
         } catch (BusinessException ex) {
             if (mayRecover[0]
@@ -371,5 +384,16 @@ public class DefaultCommandKernel implements CommandKernel {
         require(prior.fingerprint().equals(fingerprint), CommonErrorCode.IDEMPOTENCY_CONFLICT);
         require(prior.resultType().equals(Aggregate.typeCode(type)), CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
         return runtime.codec().decodeReceipt(prior.resultJson(), type);
+    }
+
+    private static <T> String safeExtract(Function<T, String> extractor, T value) {
+        if (extractor == null || value == null) {
+            return null;
+        }
+        try {
+            return extractor.apply(value);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 }

@@ -32,7 +32,9 @@ import java.util.Objects;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 公共目录、店铺、商品详情和进货车读模型；详情组装与进货车投影委托给专用协作者。 */
@@ -187,6 +189,8 @@ public class CatalogQueryService {
         return MerchantReadinessEvaluator.evaluate(merchant, runtime.settings(), wechatPayPort);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.CATEGORIES, key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).categoriesKey(#scene)")
     public List<Category> categories(String scene) {
         CommandValidation validation = runtime.validation();
         String normalizedScene = blank(scene);
@@ -221,9 +225,12 @@ public class CatalogQueryService {
                 .toList();
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.SHOP, key = "#merchantId.strip()", condition = "#merchantId != null && !#merchantId.isBlank()")
     public ShopView shop(String merchantId) {
+        String normalizedMerchantId = merchantId == null ? null : merchantId.strip();
         return runtime.readOnly(tx -> {
-            Merchant merchant = tx.get(Merchant.class, merchantId);
+            Merchant merchant = tx.get(Merchant.class, normalizedMerchantId);
             require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
             CommandValidation validation = runtime.validation();
             validation.requireSellerTypeAllowed(merchant.sellerType());
@@ -256,10 +263,16 @@ public class CatalogQueryService {
         });
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.CATALOG_LIST, condition = "(#search == null || #search.isBlank()) && (#cursor == null || #cursor.isBlank())", unless = "#result == null || #result.items().isEmpty()", key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).catalogListKey("
+            + "#scene, null, null, null, #merchant, null, null, null, null, null, null, null)")
     public ReadPage catalog(String scene, String search, String merchant, String cursor) {
         return catalog(scene, null, null, null, search, merchant, cursor, null, null);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.CATALOG_LIST, condition = "(#search == null || #search.isBlank()) && (#cursor == null || #cursor.isBlank())", unless = "#result == null || #result.items().isEmpty()", key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).catalogListKey("
+            + "#scene, #category, #saleMode, #spuId, #merchant, null, null, null, null, null, null, null)")
     public ReadPage catalog(
             String scene,
             String category,
@@ -271,6 +284,10 @@ public class CatalogQueryService {
         return catalog(scene, category, saleMode, spuId, search, merchant, cursor, null, null);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.CATALOG_LIST, condition = "(#search == null || #search.isBlank()) && (#cursor == null || #cursor.isBlank())", unless = "#result == null || #result.items().isEmpty()", key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).catalogListKey("
+            + "#scene, #category, #saleMode, #spuId, #merchant, null, #sortBy, #inStockOnly, "
+            + "null, null, null, null)")
     public ReadPage catalog(
             String scene,
             String category,
@@ -286,6 +303,10 @@ public class CatalogQueryService {
                 null);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.CATALOG_LIST, condition = "(#search == null || #search.isBlank()) && (#cursor == null || #cursor.isBlank())", unless = "#result == null || #result.items().isEmpty()", key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).catalogListKey("
+            + "#scene, #category, #saleMode, #spuId, #merchant, null, #sortBy, #inStockOnly, "
+            + "#singleUnitOnly, #sampleOnly, #mixedBatchOnly, #inspectionOnly)")
     public ReadPage catalog(
             String scene,
             String category,
@@ -454,8 +475,11 @@ public class CatalogQueryService {
         return (currentIndex + 1) < batchSize || batchSize == CATALOG_PAGE_LIMIT;
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Cacheable(cacheNames = MarketCacheNames.CATALOG_DETAIL, key = "#id.strip()", condition = "#id != null && !#id.isBlank()")
     public CatalogItemView detail(String id) {
-        return catalogReads.readCatalog(tx -> detailHydrator.hydrateDetail(tx, id));
+        String normalizedId = id == null ? null : id.strip();
+        return catalogReads.readCatalog(tx -> detailHydrator.hydrateDetail(tx, normalizedId));
     }
 
     public Cart cart(Actor actor) {

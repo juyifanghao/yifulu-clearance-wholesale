@@ -85,9 +85,9 @@ class ArchitectureTest {
                     "com.yifulu.market.app..");
 
     /**
-     * 用例层（{@code market-case}）仅允许使用轻量级 Spring 声明式注解
-     * （{@code @Service} / {@code @Autowired} / {@code @Transactional}），严禁依赖 Web/Servlet、MyBatis、JDBC、
-     * 日志框架或任何外层模块。
+     * 用例层（{@code market-case}）仅允许使用轻量级 Spring 声明式注解与标准缓存抽象
+     * （{@code @Service} / {@code @Autowired} / {@code @Transactional} / {@code @Cacheable} / {@code CacheManager}），
+     * 严禁依赖 Web/Servlet、MyBatis、JDBC、具体 Redis/Redisson 实现、日志框架或任何外层模块。
      */
     @ArchTest
     static final ArchRule case_layer_does_not_depend_outward = noClasses()
@@ -101,6 +101,7 @@ class ArchitectureTest {
                             "javax.sql..",
                             "jakarta.servlet..",
                             "org.springframework.web..",
+                            "org.redisson..",
                             "org.slf4j..",
                             "ch.qos.logback..",
                             "org.flywaydb..",
@@ -111,7 +112,8 @@ class ArchitectureTest {
                                     .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
                                             "org.springframework.stereotype..",
                                             "org.springframework.beans.factory.annotation..",
-                                            "org.springframework.transaction.annotation..")))));
+                                            "org.springframework.transaction.annotation..",
+                                            "org.springframework.cache..")))));
 
     /** 用例层根包 {@code com.yifulu.market.cases} 下永久禁止平铺任何业务类，所有类必须归位到明确业务子域或 {@code shared} 包。 */
     @ArchTest

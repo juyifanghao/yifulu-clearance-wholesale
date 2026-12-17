@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.payment;
 import com.yifulu.market.api.dto.payment.NativePrepayResponseDTO;
 import com.yifulu.market.cases.aftersales.AfterSalesCases;
+import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseRuntime;
 import com.yifulu.market.cases.shared.CaseSupport;
@@ -44,6 +45,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import static com.yifulu.market.types.BusinessException.require;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 
 /** 先持久化支付/退款意图，再在事务外调用渠道；验签结果以原渠道号提交本地事务。 */
@@ -63,6 +65,7 @@ public class WechatPaymentCases {
     private final AuditLogStore auditLogs;
     private final JobLeaseCoordinator leaseCoordinator;
     private final Supplier<Map<String, Integer>> compensationSweep;
+    private volatile CacheManager cacheManager;
     private static final Actor SYSTEM = new Actor("system:wechat");
     private static final long INFLIGHT_PREPAY_GUARD_SECONDS = 120L;
 
@@ -293,7 +296,7 @@ public class WechatPaymentCases {
         return applyPayment(fact);
     }
     public PaymentOrder applyPayment(WechatPayPort.PaymentFact fact) {
-        return runtime.uow().transact(tx -> {
+        PaymentOrder committed = runtime.uow().transact(tx -> {
             String id = tx.findPaymentOrderIdByWxOutTradeNo(fact.outTradeNo())
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             PaymentOrder paymentPeek = tx.get(PaymentOrder.class, id);
@@ -322,6 +325,15 @@ public class WechatPaymentCases {
             }
             return paymentPeek;
         });
+        if ("SUCCESS".equals(fact.tradeState())) {
+            MarketCacheNames.evictCatalogProjections(cacheManager);
+        }
+        return committed;
+    }
+
+    @Autowired(required = false)
+    public void setCacheManager(CacheManager cacheManager) {
+        this.cacheManager = cacheManager;
     }
     private void validate(ReadRepository tx, PaymentOrder payment, WechatPayPort.PaymentFact fact) {
         WechatPaymentFactPolicy.requireMatchingOrder(payment, fact, channelOutNo(payment.id()));
@@ -431,7 +443,7 @@ public class WechatPaymentCases {
     }
 
     private TradeOrder commitWechatOrderClosed(PaymentOrder paymentOrder, WechatPayPort.PaymentFact closedFact) {
-        return runtime.uow().transact(tx -> {
+        TradeOrder committed = runtime.uow().transact(tx -> {
             var currentOrder = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
             var current = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
             validate(tx, current, closedFact);
@@ -443,9 +455,11 @@ public class WechatPaymentCases {
             audit(tx, AuditAction.WECHAT_ORDER_CLOSED, next);
             return next;
         });
+        MarketCacheNames.evictCatalogProjections(cacheManager);
+        return committed;
     }
     private TradeOrder closeUncreatedVerified(PaymentOrder paymentOrder) {
-        return runtime.uow().transact(tx -> {
+        TradeOrder committed = runtime.uow().transact(tx -> {
             var currentOrder = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
             var current = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
             if (currentOrder.stateEnum().isCancelled())
@@ -461,6 +475,8 @@ public class WechatPaymentCases {
             audit(tx, AuditAction.WECHAT_ORDER_CLOSED, next);
             return next;
         });
+        MarketCacheNames.evictCatalogProjections(cacheManager);
+        return committed;
     }
     public RefundOrder executeRefund(Actor refundApprover, String refundId) {
         // 1. 事务内校验独立财务审批权限，并将待审退款单授权转为 EXECUTING
@@ -620,7 +636,7 @@ public class WechatPaymentCases {
         }
     }
     private RefundOrder applyRefund(WechatPayPort.RefundFact refundFact) {
-        return runtime.uow().transact(tx -> {
+        RefundOrder committed = runtime.uow().transact(tx -> {
             String id = tx.findRefundOrderIdByWxOutRefundNo(refundFact.outRefundNo())
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             RefundOrder refundPeek = tx.get(RefundOrder.class, id);
@@ -669,6 +685,10 @@ public class WechatPaymentCases {
             }
             return refundOrder;
         });
+        if ("SUCCESS".equals(refundFact.status())) {
+            MarketCacheNames.evictCatalogProjections(cacheManager);
+        }
+        return committed;
     }
     private void reconcileRefund(RefundOrder refund, PaymentOrder payment) {
         String channelOutRefundNo = channelOutNo(refund.id());

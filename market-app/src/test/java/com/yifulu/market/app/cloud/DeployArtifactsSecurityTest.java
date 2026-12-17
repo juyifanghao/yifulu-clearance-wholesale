@@ -84,7 +84,14 @@ class DeployArtifactsSecurityTest {
             "BANK_DUAL_CHECK_THRESHOLD_CENTS",
             "WECHAT_PAY_ENABLED",
             "WECHAT_SHIPPING_UPLOAD_ENABLED",
-            "WECHAT_SUBSCRIBE_NOTIFY_ENABLED");
+            "WECHAT_SUBSCRIBE_NOTIFY_ENABLED",
+            "REDIS_ENABLED",
+            "REDIS_PORT",
+            "REDIS_DATABASE",
+            "REDIS_SSL",
+            "REDIS_KEY_PREFIX",
+            "REDIS_TIMEOUT_MS",
+            "REDIS_POOL_MAX");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");
     private static final String SENSITIVE_API_LOCATION_HEADER = "location ~ ^/api/(auth/|wechat/((native-)?prepay|query|close|refund)|commands/(payment|aftersales|refund)\\.) {";
 
@@ -130,19 +137,19 @@ class DeployArtifactsSecurityTest {
                     "compose.prod.yaml 必须强制校验必填环境变量: " + varName);
         }
 
-        // S3 凭据绝不允许出现在 ALLOWED_NON_SECRET_FALLBACK_VARS 中，且仅允许空回退 ${VAR:-}
-        for (String s3SecretVar : List.of("S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")) {
+        // S3 与 Redis 凭据绝不允许出现在 ALLOWED_NON_SECRET_FALLBACK_VARS 中，且仅允许空回退 ${VAR:-}
+        for (String secretVar : List.of("S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "REDIS_PASSWORD")) {
             assertFalse(
-                    ALLOWED_NON_SECRET_FALLBACK_VARS.contains(s3SecretVar),
-                    "S3 密钥变量严禁加入非密钥默认回退白名单: " + s3SecretVar);
+                    ALLOWED_NON_SECRET_FALLBACK_VARS.contains(secretVar),
+                    "密钥变量严禁加入非密钥默认回退白名单: " + secretVar);
             assertTrue(
-                    compose.contains(s3SecretVar + ": \"${" + s3SecretVar + ":-}\""),
-                    "compose.prod.yaml 对可选 S3 密钥只能声明空回退 ${" + s3SecretVar + ":-}");
-            Matcher nonEmptySecretFallback = FALLBACK_ENV_DEFAULT.matcher("${" + s3SecretVar + ":-plaintext-secret}");
+                    compose.contains(secretVar + ": \"${" + secretVar + ":-}\""),
+                    "compose.prod.yaml 对可选密钥只能声明空回退 ${" + secretVar + ":-}");
+            Matcher nonEmptySecretFallback = FALLBACK_ENV_DEFAULT.matcher("${" + secretVar + ":-plaintext-secret}");
             assertTrue(nonEmptySecretFallback.find(), "安全扫描正则必须能检出非空默认值");
             assertFalse(
                     ALLOWED_NON_SECRET_FALLBACK_VARS.contains(nonEmptySecretFallback.group(1)),
-                    "若配置非空 S3 密钥默认值必须被安全单测拦截");
+                    "若配置非空密钥默认值必须被安全单测拦截");
         }
 
         for (String expectedPassthrough : List.of(
@@ -165,7 +172,17 @@ class DeployArtifactsSecurityTest {
                 "BANK_RESERVATION_TTL_MINUTES: \"${BANK_RESERVATION_TTL_MINUTES:-4320}\"",
                 "BANK_VOUCHER_UPLOAD_TTL_MINUTES: \"${BANK_VOUCHER_UPLOAD_TTL_MINUTES:-1440}\"",
                 "WECHAT_SUBSCRIBE_NOTIFY_ENABLED: \"${WECHAT_SUBSCRIBE_NOTIFY_ENABLED:-false}\"",
-                "WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED: \"false\"")) {
+                "WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED: \"false\"",
+                "REDIS_ENABLED: \"${REDIS_ENABLED:-false}\"",
+                "REDIS_HOST: \"${REDIS_HOST:-}\"",
+                "REDIS_PORT: \"${REDIS_PORT:-6379}\"",
+                "REDIS_DATABASE: \"${REDIS_DATABASE:-0}\"",
+                "REDIS_USERNAME: \"${REDIS_USERNAME:-}\"",
+                "REDIS_PASSWORD: \"${REDIS_PASSWORD:-}\"",
+                "REDIS_SSL: \"${REDIS_SSL:-true}\"",
+                "REDIS_KEY_PREFIX: \"${REDIS_KEY_PREFIX:-yifulu:prod:}\"",
+                "REDIS_TIMEOUT_MS: \"${REDIS_TIMEOUT_MS:-300}\"",
+                "REDIS_POOL_MAX: \"${REDIS_POOL_MAX:-16}\"")) {
             assertTrue(
                     compose.contains(expectedPassthrough),
                     "compose.prod.yaml 缺少必需 S3/CDN 或运维透传环境变量: " + expectedPassthrough);
@@ -185,7 +202,11 @@ class DeployArtifactsSecurityTest {
                 "S3_PRIVATE_BUCKET=",
                 "S3_PUBLIC_CDN_BASE_URL=",
                 "CDN_PUBLIC_ORIGIN=",
-                "WECHAT_SUBSCRIBE_NOTIFY_ENABLED=false")) {
+                "WECHAT_SUBSCRIBE_NOTIFY_ENABLED=false",
+                "REDIS_ENABLED=false",
+                "REDIS_HOST=",
+                "REDIS_PASSWORD=",
+                "REDIS_KEY_PREFIX=")) {
             assertTrue(
                     prodEnvExample.contains(expectedKey),
                     ".env.prod.example 缺少必需生产配置项: " + expectedKey);

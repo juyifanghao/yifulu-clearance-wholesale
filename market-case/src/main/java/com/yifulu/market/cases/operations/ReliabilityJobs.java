@@ -1,5 +1,6 @@
 package com.yifulu.market.cases.operations;
 import com.yifulu.market.cases.aftersales.AfterSalesCases;
+import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.cases.fulfillment.FulfillmentCases;
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.cases.payment.PaymentCases;
@@ -31,6 +32,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 
 /** 可信调度器入口，不接受客户端操作者伪造。站内信与微信发货同步入队均在主业务事务内直写完成，本调度器基于复合索引直查到期主键执行超时关单与履约/售后自动推进。 */
@@ -46,9 +48,15 @@ public class ReliabilityJobs {
     private final PaymentCases payments;
     private final JobLeaseCoordinator leaseCoordinator;
     private final Duration leaseTtl;
+    private volatile CacheManager cacheManager;
 
     public void attachWechatShipping(WechatShippingSyncCases service) {
         eventJournal.attachWechatShipping(service);
+    }
+
+    @Autowired(required = false)
+    public void setCacheManager(CacheManager cacheManager) {
+        this.cacheManager = cacheManager;
     }
 
     private static final Actor SYSTEM = new Actor("system-scheduler");
@@ -90,15 +98,22 @@ public class ReliabilityJobs {
 
     public synchronized int expire() {
         var changed = new AtomicInteger();
+        int expired = 0;
         try {
-            return leaseCoordinator.tryRunWithLease(
+            expired = leaseCoordinator.tryRunWithLease(
                     LEASE_EXPIRE, leaseTtl, () -> expireUnderLease(changed), () -> 0);
+            return expired;
         } catch (LeaseLostException lost) {
+            expired = changed.get();
             runtime.log().warn("job.expire.lease_lost", Map.of(
                     "lease", lost.leaseName(),
                     "holder", lost.holderToken(),
-                    "changedBeforeLoss", changed.get()));
-            return changed.get();
+                    "changedBeforeLoss", expired));
+            return expired;
+        } finally {
+            if (expired > 0 || changed.get() > 0) {
+                MarketCacheNames.evictAfterBackgroundExpiry(cacheManager);
+            }
         }
     }
 

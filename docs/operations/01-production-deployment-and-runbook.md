@@ -190,7 +190,7 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 - **支付、证书与对账**：PC 端已支持微信 Native 扫码付（暂无 H5 支付）；财务对账已支持平台级跨商家汇总对账（`merchantId: ""`）与单商家对账，仍无 `tradebill` / `fundflowbill` 自动拉取；微信平台证书依赖静态 PEM 配置，无 `/v3/certificates` 自动轮换；无收付通/自动分账；
 - **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；小程序 `wx.getPhoneNumber` 尚未接入；
 - **物流与面单**：仅提供通用 `HTTP_JSON` 协议适配器（无顺丰/中通/菜鸟/快递100 等主流快递公司原生适配器）；
-- **单机内存状态与多实例拓扑**：`LruRateLimiter` 与 `WechatShippingAdapter` `access_token` 缓存均为单机 JVM 内存（无 Redis/Tair）；`@EnableScheduling` 共用单线程池；当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待多机改造及外部共享缓存落地后再行对齐。
+- **可选云托管 Redis 缓存与单机内存边界**：公开只读目录/店铺/详情/类目已支持通过 `REDIS_ENABLED=true` 接入云托管 Redis（Redisson `3.52.0` + Spring Cache，`MarketCacheConfig` 启用 `lazyInitialization=true`、有界 LRU 容量、严格白名单 JSON 编解码与 `CacheErrorHandler` Fail-Open 自动回源，并通过 Prometheus `market_health_cache` / `market_cache_degraded_total` 观测降级，不阻断 `readiness` 探针）；`LruRateLimiter` 与 `WechatShippingAdapter` `access_token` 缓存目前仍为单机 JVM 内存、`@EnableScheduling` 共用单线程池，当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待限流/Token 共享改造后再行对齐。
 
 ### 5.3 上线前外部待验收清单（诚实未验证边界）
 
