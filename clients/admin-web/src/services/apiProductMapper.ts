@@ -34,7 +34,9 @@ const statusOf = (state: string): ProductStatus =>
       ? "REJECTED"
       : state === "SUSPENDED"
         ? "SUSPENDED"
-        : "PENDING_REVIEW";
+        : state === "ARCHIVED"
+          ? "ARCHIVED"
+          : "PENDING_REVIEW";
 
 type ListingDetail = EnrichedLISTINGSStaff["_detail"];
 

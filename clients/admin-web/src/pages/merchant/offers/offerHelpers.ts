@@ -309,14 +309,15 @@ export const resolveOfferStatusBucket = (
 export const computeOfferStatusCounts = (
   items: ReadonlyArray<Pick<Product, "status">>,
 ): OfferStatusCounts => {
+  const activeItems = items.filter((item) => item.status !== "ARCHIVED");
   const counts: OfferStatusCounts = {
-    all: items.length,
+    all: activeItems.length,
     published: 0,
     suspended: 0,
     pending: 0,
     abnormal: 0,
   };
-  for (const item of items) {
+  for (const item of activeItems) {
     counts[resolveOfferStatusBucket(item)] += 1;
   }
   return counts;

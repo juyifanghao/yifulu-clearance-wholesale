@@ -23,6 +23,7 @@ import {
 } from "../queries/platform/platformCatalogQueries";
 import { flattenInfinitePages } from "../queries/supplierQueries";
 import type {
+  MarketScene,
   PlatformSection,
   Product,
   ProductMode,
@@ -85,9 +86,16 @@ export function ProductPage({
   const canReadProducts = canReadWorkspaceResource(access, "products");
   const canReadInventory = canReadWorkspaceResource(access, "inventory");
 
+  const requestedScene: MarketScene | undefined =
+    mode === "clearance"
+      ? "CLEARANCE"
+      : mode === "wholesale"
+        ? "WHOLESALE"
+        : undefined;
   const productsQuery = usePlatformProductsQuery(liveUserId, {
     enabled: isAutonomous && canReadProducts,
     canReadInventory,
+    scene: requestedScene,
   });
 
   const products = useMemo(
@@ -106,7 +114,8 @@ export function ProductPage({
         .filter(
           (product) =>
             product.mode === "clearance" &&
-            product.status === "PUBLISHED" &&
+            (product.status === "PUBLISHED" ||
+              product.status === "PENDING_REVIEW") &&
             !product.expired,
         )
         .map((product) => product.expiresAtIso ?? product.expiresAt),
@@ -279,19 +288,24 @@ export function ProductPage({
     },
   });
 
-  const handleSingleStatus = (
+  const handleSingleStatus = async (
     product: Product,
     nextStatus: Extract<ProductStatus, "PUBLISHED" | "SUSPENDED">,
-  ) => {
+  ): Promise<boolean> => {
     if (onStatus) {
-      void onStatus(product, nextStatus);
-      return;
+      const result = await onStatus(product, nextStatus);
+      return result !== false;
     }
-    moderateMutation.submit({
-      product,
-      status: nextStatus,
-      surface: isPlatform ? "platform" : "merchant",
-    });
+    try {
+      const outcome = await moderateMutation.submitAsync({
+        product,
+        status: nextStatus,
+        surface: isPlatform ? "platform" : "merchant",
+      });
+      return outcome.executed;
+    } catch {
+      return false;
+    }
   };
 
   const allFilteredSelected =
@@ -326,6 +340,7 @@ export function ProductPage({
     (p) =>
       isPlatform &&
       p.status === "PENDING_REVIEW" &&
+      !(p.mode === "clearance" && p.expired) &&
       canReviewProduct(p),
   );
   const batchSuspendable = selectedProducts.filter(
@@ -521,6 +536,7 @@ export function ProductPage({
         detailProduct={detailProduct}
         isPlatform={isPlatform}
         memberMerchantIds={memberMerchantIds}
+        approving={moderateMutation.isPending}
         canReviewProduct={canReviewProduct}
         canSuspendProduct={canSuspendProduct}
         onClose={() => setDetailId(null)}

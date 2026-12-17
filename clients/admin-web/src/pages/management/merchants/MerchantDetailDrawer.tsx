@@ -19,12 +19,14 @@ export type MerchantGovAction = "sellerType" | "suspend" | "restore";
 export function MerchantDetailDrawer({
   detailMerchant,
   canReviewMerchant,
+  canReadOrders = true,
   onClose,
   onOpenReview,
   onOpenGovernance,
 }: {
   detailMerchant: Merchant | null;
   canReviewMerchant: boolean;
+  canReadOrders?: boolean;
   onClose: () => void;
   onOpenReview: (merchant: Merchant) => void;
   onOpenGovernance: (merchant: Merchant, action: MerchantGovAction) => void;
@@ -151,8 +153,19 @@ export function MerchantDetailDrawer({
             <Descriptions.Item label="商品规模与已付成交">
               在售 {detailMerchant.publishedProducts ?? detailMerchant.products}{" "}
               / 共 {detailMerchant.products} 款 ·{" "}
-              {money(detailMerchant.paidAmount)}（
-              {detailMerchant.paidOrderCount ?? 0} 笔）
+              {canReadOrders ? (
+                <>
+                  {money(detailMerchant.paidAmount)}（
+                  {detailMerchant.paidOrderCount ?? 0} 笔）
+                </>
+              ) : (
+                <span
+                  className="text-ink-muted"
+                  title="当前角色无订单读取权限，成交额已脱敏隐藏"
+                >
+                  —（无订单读取权限）
+                </span>
+              )}
             </Descriptions.Item>
             <Descriptions.Item label="履约与自提网点">
               {formatMerchantFulfillmentSummary(detailMerchant).label}

@@ -179,7 +179,10 @@ export function getProductPageTitle(
 export function buildProductStatusTabs(
   modeProducts: readonly Pick<Product, "status">[],
 ): ProductStatusTab[] {
-  return [
+  const archivedCount = modeProducts.filter(
+    (p) => p.status === "ARCHIVED",
+  ).length;
+  const tabs: ProductStatusTab[] = [
     { key: "全部状态", label: "全部", count: modeProducts.length },
     {
       key: "待审核",
@@ -202,4 +205,8 @@ export function buildProductStatusTabs(
       count: modeProducts.filter((p) => p.status === "SUSPENDED").length,
     },
   ];
+  if (archivedCount > 0) {
+    tabs.push({ key: "已归档", label: "已归档", count: archivedCount });
+  }
+  return tabs;
 }

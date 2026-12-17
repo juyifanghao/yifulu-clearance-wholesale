@@ -10,6 +10,7 @@ export const productStatusLabel: Record<Product["status"], string> = {
   PENDING_REVIEW: "待审核",
   REJECTED: "需修改",
   SUSPENDED: "已下架",
+  ARCHIVED: "已归档",
 };
 
 export const PAYMENT_STATE_LABEL: Record<string, string> = {

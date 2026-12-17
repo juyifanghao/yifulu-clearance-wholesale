@@ -126,7 +126,22 @@ function buildConsoleMenuItems(
         const count = badgeMap[item.section] ?? 0;
         return {
           key: item.section,
-          icon: <Icon name={item.icon} size={16} />,
+          icon: (
+            <span className="relative inline-flex items-center justify-center">
+              <Icon name={item.icon} size={16} />
+              {isCollapsed && count > 0 && (
+                <span
+                  data-testid={`collapsed-badge-${item.section}`}
+                  aria-label={`待处理 ${count} 项`}
+                  className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-status-danger ring-2 ring-surface"
+                />
+              )}
+            </span>
+          ),
+          title:
+            isCollapsed && count > 0
+              ? `${item.label}（待处理 ${count} 项）`
+              : undefined,
           label: isCollapsed ? (
             item.label
           ) : (
@@ -532,22 +547,25 @@ export function ConsoleLayout({
             className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line shadow-2xs"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-              <Button
-                type="text"
-                className="shrink-0 lg:hidden"
-                icon={<MenuOutlined />}
-                onClick={() => setMobileOpen(true)}
-                aria-label="展开菜单"
-              />
-              <Button
-                type="text"
-                className="hidden shrink-0 text-ink-muted lg:inline-flex"
-                icon={
-                  collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />
-                }
-                onClick={() => setCollapsed((prev) => !prev)}
-                aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
-              />
+              <span className="inline-flex shrink-0 lg:hidden">
+                <Button
+                  type="text"
+                  icon={<MenuOutlined />}
+                  onClick={() => setMobileOpen(true)}
+                  aria-label="展开菜单"
+                />
+              </span>
+              <span className="hidden shrink-0 lg:inline-flex">
+                <Button
+                  type="text"
+                  className="text-ink-muted"
+                  icon={
+                    collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />
+                  }
+                  onClick={() => setCollapsed((prev) => !prev)}
+                  aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
+                />
+              </span>
               <Breadcrumb
                 className="min-w-0 overflow-hidden [&>ol]:flex-nowrap [&>ol]:items-center [&>ol>li:last-child]:min-w-0 [&>ol>li:last-child]:truncate"
                 items={[

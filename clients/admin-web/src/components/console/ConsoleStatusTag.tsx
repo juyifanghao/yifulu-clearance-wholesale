@@ -113,6 +113,7 @@ const PRODUCT_STATUS_MAP: Readonly<
   PENDING_REVIEW: { label: productStatusLabel.PENDING_REVIEW, color: "warning" },
   REJECTED: { label: productStatusLabel.REJECTED, color: "error" },
   SUSPENDED: { label: productStatusLabel.SUSPENDED, color: "default" },
+  ARCHIVED: { label: productStatusLabel.ARCHIVED, color: "default" },
   EXPIRED: { label: "已过期", color: "default" },
 };
 

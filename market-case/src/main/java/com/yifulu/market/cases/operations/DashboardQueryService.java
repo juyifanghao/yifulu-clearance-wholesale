@@ -314,16 +314,16 @@ public class DashboardQueryService {
         if (reconCounts.getOrDefault("", 0L) > 0L) {
             context.result().put(
                     "reconciliationMismatches",
-                    countLegacyAwareReconciliationMismatches(tx, context.windowStart(), context.now()));
+                    countLegacyAwareReconciliationMismatches(tx));
             return;
         }
         if (stateCount(reconCounts, ReconciliationStatus.MISMATCH_DETECTED) == 0L) {
             context.result().put("reconciliationMismatches", 0L);
             return;
         }
-        var openByScope = latestInWindowMismatches(tx, context.windowStart(), context.now());
+        var openByScope = latestUnresolvedMismatches(tx);
         if (!openByScope.isEmpty() && stateCount(reconCounts, ReconciliationStatus.MATCHED) > 0L) {
-            removeResolvedMismatches(tx, openByScope, context.windowStart(), context.now());
+            removeResolvedMismatches(tx, openByScope);
         }
         context.result().put("reconciliationMismatches", (long) openByScope.size());
     }
@@ -525,15 +525,12 @@ public class DashboardQueryService {
     private record StatementScope(String merchant, Instant start, Instant end, String channel, String payee,
             String legacySource) {}
 
-    private static long countLegacyAwareReconciliationMismatches(
-            ReadRepository tx,
-            Instant start,
-            Instant now) {
+    private static long countLegacyAwareReconciliationMismatches(ReadRepository tx) {
         var allReports = scanAll(tx, Reconciliation.class, null, null);
         var openByScope = new HashMap<StatementScope, Instant>();
         for (var report : allReports) {
             if (report.statusEnum() == ReconciliationStatus.MISMATCH_DETECTED
-                    && inWindow(report.createdAt(), start, now)) {
+                    && report.createdAt() != null) {
                 openByScope.merge(
                         statementScopeOf(report),
                         report.createdAt(),
@@ -542,7 +539,7 @@ public class DashboardQueryService {
         }
         for (var report : allReports) {
             if (report.statusEnum() == ReconciliationStatus.MATCHED
-                    && inWindow(report.createdAt(), start, now)) {
+                    && report.createdAt() != null) {
                 var scope = statementScopeOf(report);
                 Instant mismatchAt = openByScope.get(scope);
                 if (mismatchAt != null && report.createdAt().isAfter(mismatchAt)) {
@@ -553,14 +550,11 @@ public class DashboardQueryService {
         return openByScope.size();
     }
 
-    private static Map<StatementScope, Instant> latestInWindowMismatches(
-            ReadRepository tx,
-            Instant start,
-            Instant now) {
+    private static Map<StatementScope, Instant> latestUnresolvedMismatches(ReadRepository tx) {
         var openByScope = new HashMap<StatementScope, Instant>();
         var mismatches = scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MISMATCH_DETECTED.name());
         for (var report : mismatches) {
-            if (!inWindow(report.createdAt(), start, now)) {
+            if (report.createdAt() == null) {
                 continue;
             }
             // Random report IDs carry no chronology. At identical times keep an unresolved mismatch.
@@ -574,12 +568,10 @@ public class DashboardQueryService {
 
     private static void removeResolvedMismatches(
             ReadRepository tx,
-            Map<StatementScope, Instant> openByScope,
-            Instant start,
-            Instant now) {
+            Map<StatementScope, Instant> openByScope) {
         List<Reconciliation> matchedReports = loadCandidateMatchedReports(tx, openByScope);
         for (var matched : matchedReports) {
-            if (!inWindow(matched.createdAt(), start, now)) {
+            if (matched.createdAt() == null) {
                 continue;
             }
             var scope = statementScopeOf(matched);
@@ -622,10 +614,6 @@ public class DashboardQueryService {
                 report.channel(),
                 report.payeeRef(),
                 legacySource);
-    }
-
-    private static boolean inWindow(Instant fact, Instant start, Instant now) {
-        return fact != null && !fact.isBefore(start) && !fact.isAfter(now);
     }
 
     private static long stateCount(Map<String, Long> counts, Enum<?> state) {

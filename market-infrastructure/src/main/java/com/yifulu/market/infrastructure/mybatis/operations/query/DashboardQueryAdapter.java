@@ -120,7 +120,7 @@ public final class DashboardQueryAdapter {
         for (CatalogSceneStateRow row : rows) {
             if (MarketScene.CLEARANCE.name().equals(row.scene())) {
                 pendingClearance = addIfState(pendingClearance, row.state(), ListingState.PENDING_REVIEW,
-                        row.totalCount());
+                        row.activeCount());
                 publishedClearance = addIfState(publishedClearance, row.state(), ListingState.PUBLISHED,
                         row.activeCount());
                 suspendedClearance = addIfState(suspendedClearance, row.state(), ListingState.SUSPENDED,

@@ -16,6 +16,8 @@ import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.payment.PaymentCases;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -233,8 +235,15 @@ class DashboardFactsTest {
             f.reconciliation.reconcile(FINANCE, f.key(),
                     new ReconcileRequestDTO(shop, "later", problem, start, end, "BANK", "first"));
             f.time.add(86401);
-            assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "24h").get("reconciliationMismatches"));
+            // Unresolved reconciliation mismatches persist across trend windows (24h/7d/30d/all) until matched
+            assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "24h").get("reconciliationMismatches"));
+            assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "7d").get("reconciliationMismatches"));
             assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
+            f.time.add(1);
+            f.reconciliation.reconcile(FINANCE, f.key(),
+                    new ReconcileRequestDTO(shop, "later-resolved", List.of(), start, end, "BANK", "first"));
+            assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "24h").get("reconciliationMismatches"));
+            assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
         }
     }
 
@@ -294,6 +303,29 @@ class DashboardFactsTest {
             var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(claim.id()));
             assertEquals("EXECUTING", wx.executeRefund(FINANCE, refund.id()).state());
             assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "all").get("pendingRefunds"));
+        }
+    }
+
+    @Test
+    void expiredPendingClearanceLotIsExcludedFromPlatformPendingReviewCounts() {
+        try (var f = new MarketTestWorld()) {
+            var img = f.proof(SELLER, "PRODUCT");
+            var disclosure = new Disclosure("USED_EQUIPMENT", "外壳有划痕", 2020, "测试城市", List.of(img.id()),
+                    "自提装卸由双方确认", "依已发布售后规则处理", "test-policy-1");
+            var assets = List.of(new ClearanceLot.AssetLine(f.key(), "椅子", 5, "件"));
+            f.listings.clearance(SELLER, f.key(),
+                    new Commands.ClearanceCreate(f.merchant.id(), "即将过期待审清仓", "EQUIPMENT", "PIECE", assets, 10000,
+                            true, disclosure, Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 500,
+                            f.time.instant().plusSeconds(3600)));
+
+            var beforeExpiry = f.query.dashboard(REVIEWER, "platform", null, "all");
+            assertEquals(1L, beforeExpiry.get("pendingClearanceReviews"));
+            assertEquals(1L, beforeExpiry.get("pendingListingReviews"));
+
+            f.time.add(3601);
+            var afterExpiry = f.query.dashboard(REVIEWER, "platform", null, "all");
+            assertEquals(0L, afterExpiry.get("pendingClearanceReviews"));
+            assertEquals(0L, afterExpiry.get("pendingListingReviews"));
         }
     }
 }

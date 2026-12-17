@@ -180,14 +180,21 @@ export function ProductTable({
       title: "状态",
       key: "status",
       render: (_, product) => {
+        const clearanceValidity =
+          product.mode === "clearance"
+            ? resolveClearanceLotState({
+                listingState: product.status,
+                effectiveState: product.effectiveState,
+                expired: product.expired,
+                expiresAtIso: product.expiresAtIso,
+                expiresAt: product.expiresAt,
+              })
+            : null;
         const isExpiredClearance =
-          product.mode === "clearance" &&
-          resolveClearanceLotState({
-            listingState: product.status,
-            effectiveState: product.effectiveState,
-            expired: product.expired,
-            expiresAtIso: product.expiresAtIso,
-          }).effectiveState === "EXPIRED";
+          clearanceValidity?.effectiveState === "EXPIRED";
+        const isExpiredPendingClearance =
+          product.status === "PENDING_REVIEW" &&
+          Boolean(clearanceValidity?.expired);
 
         return (
           <div className="space-y-1">
@@ -196,7 +203,14 @@ export function ProductTable({
                 已过期
               </Tag>
             ) : (
-              <ConsoleStatusTag domain="product" code={product.status} />
+              <Space size={4} wrap>
+                <ConsoleStatusTag domain="product" code={product.status} />
+                {isExpiredPendingClearance && (
+                  <Tag color="error" className="m-0 font-medium">
+                    已过有效期
+                  </Tag>
+                )}
+              </Space>
             )}
             {product.reason && product.status !== "PUBLISHED" && (
               <div className="max-w-44 truncate text-caption text-status-warning">
@@ -222,6 +236,16 @@ export function ProductTable({
       render: (_, product) => {
         const reviewAllowed = canReviewProduct(product);
         const selfOwned = memberMerchantIds.includes(product.merchantId);
+        const isExpiredPendingClearance =
+          product.mode === "clearance" &&
+          product.status === "PENDING_REVIEW" &&
+          resolveClearanceLotState({
+            listingState: product.status,
+            effectiveState: product.effectiveState,
+            expired: product.expired,
+            expiresAtIso: product.expiresAtIso,
+            expiresAt: product.expiresAt,
+          }).expired;
         return (
           <Space size={4} wrap>
             <Button
@@ -238,6 +262,8 @@ export function ProductTable({
                     (product.images && product.images.length > 0) ||
                       product.imageUrl,
                   );
+                  const approveDisabled =
+                    !reviewAllowed || statusBusy || isExpiredPendingClearance;
                   return (
                     <Popconfirm
                       title={
@@ -253,21 +279,23 @@ export function ProductTable({
                       okText={hasImage ? "确认通过" : "已核验，仍通过"}
                       cancelText="取消"
                       okButtonProps={hasImage ? undefined : { danger: true }}
-                      disabled={!reviewAllowed || statusBusy}
+                      disabled={approveDisabled}
                       onConfirm={() => onStatus(product, "PUBLISHED")}
                     >
                       <Button
                         type="link"
                         size="small"
-                        disabled={!reviewAllowed || statusBusy}
+                        disabled={approveDisabled}
                         title={
-                          selfOwned
-                            ? "不能审核所属商家的商品"
-                            : !reviewAllowed
-                              ? "当前账号无对应板块商品审核权限"
-                              : !hasImage
-                                ? "该商品暂无实拍图，请先核验"
-                                : undefined
+                          isExpiredPendingClearance
+                            ? "该清仓批次已超过截止有效期，无法审核通过，请驳回"
+                            : selfOwned
+                              ? "不能审核所属商家的商品"
+                              : !reviewAllowed
+                                ? "当前账号无对应板块商品审核权限"
+                                : !hasImage
+                                  ? "该商品暂无实拍图，请先核验"
+                                  : undefined
                         }
                       >
                         通过

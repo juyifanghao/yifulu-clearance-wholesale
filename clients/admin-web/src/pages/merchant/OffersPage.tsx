@@ -787,16 +787,20 @@ export function OffersPage({
         align: "right",
         fixed: "right",
         width: 248,
-        render: (_, product) => (
+        render: (_, product) => {
+          const isArchived = product.status === "ARCHIVED";
+          return (
           <Space size={4} wrap>
             <Button
               size="small"
               title={
-                !canEdit
-                  ? "当前岗位无商品编辑权限，仅支持只读查看"
-                  : !isMerchantActive
-                    ? "当前店铺非营业状态，仅支持只读查看"
-                    : undefined
+                isArchived
+                  ? "商品已归档，仅支持只读查看"
+                  : !canEdit
+                    ? "当前岗位无商品编辑权限，仅支持只读查看"
+                    : !isMerchantActive
+                      ? "当前店铺非营业状态，仅支持只读查看"
+                      : undefined
               }
               onClick={() =>
                 setOverlay({
@@ -806,23 +810,25 @@ export function OffersPage({
                 })
               }
             >
-              {canEditEffective ? "编辑报价" : "查看报价"}
+              {canEditEffective && !isArchived ? "编辑报价" : "查看报价"}
             </Button>
-            <Button
-              size="small"
-              disabled={!canAdjustStockEffective}
-              title={
-                !canAdjustStock
-                  ? "当前岗位无库存调整权限"
-                  : !isMerchantActive
-                    ? inactiveShopReason
-                    : undefined
-              }
-              onClick={() => setOverlay({ kind: "stock", product })}
-            >
-              调库存
-            </Button>
-            {canCreateEffective && (
+            {!isArchived && (
+              <Button
+                size="small"
+                disabled={!canAdjustStockEffective}
+                title={
+                  !canAdjustStock
+                    ? "当前岗位无库存调整权限"
+                    : !isMerchantActive
+                      ? inactiveShopReason
+                      : undefined
+                }
+                onClick={() => setOverlay({ kind: "stock", product })}
+              >
+                调库存
+              </Button>
+            )}
+            {canCreateEffective && !isArchived && (
               <Button
                 size="small"
                 onClick={() => openCloneVariant(product)}
@@ -890,7 +896,8 @@ export function OffersPage({
               </>
             )}
           </Space>
-        ),
+          );
+        },
       },
     ],
     [

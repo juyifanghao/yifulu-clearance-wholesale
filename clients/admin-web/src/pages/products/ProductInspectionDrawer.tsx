@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CheckOutlined } from "@ant-design/icons";
 import {
   Button,
@@ -6,12 +7,14 @@ import {
   Image,
   Space,
   Table,
+  Tag,
   type TableProps,
 } from "antd";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { CopyId } from "../../components/primitives";
 import { ProductThumb } from "../../components/ProductThumb";
 import { SellerTypeBadge } from "../../components/ui/StatusBadges";
+import { resolveClearanceLotState } from "../../domain/clearanceValidity";
 import { formatMoneyFromCents } from "../../domain/money";
 import type { PriceTier, Product } from "../../types";
 import { formatCategory, modeLabel, money } from "../../utils/format";
@@ -21,6 +24,7 @@ export function ProductInspectionDrawer({
   detailProduct,
   isPlatform,
   memberMerchantIds,
+  approving = false,
   canReviewProduct,
   canSuspendProduct,
   onClose,
@@ -31,13 +35,43 @@ export function ProductInspectionDrawer({
   detailProduct: Product | null;
   isPlatform: boolean;
   memberMerchantIds: string[];
+  approving?: boolean;
   canReviewProduct: (product: Product) => boolean;
   canSuspendProduct: (product: Product) => boolean;
   onClose: () => void;
-  onApprove: (product: Product) => void;
+  onApprove: (product: Product) => boolean | void | Promise<boolean | void>;
   onOpenReject: (product: Product) => void;
   onOpenSuspend: (product: Product) => void;
 }) {
+  const [submittingApprove, setSubmittingApprove] = useState(false);
+  const approveBusy = approving || submittingApprove;
+  const isExpiredPendingClearance = Boolean(
+    detailProduct &&
+      detailProduct.mode === "clearance" &&
+      detailProduct.status === "PENDING_REVIEW" &&
+      resolveClearanceLotState({
+        listingState: detailProduct.status,
+        effectiveState: detailProduct.effectiveState,
+        expired: detailProduct.expired,
+        expiresAtIso: detailProduct.expiresAtIso,
+        expiresAt: detailProduct.expiresAt,
+      }).expired,
+  );
+  const sortedTiers =
+    detailProduct?.mode === "wholesale" &&
+    detailProduct.tiers &&
+    detailProduct.tiers.length > 0
+      ? [...detailProduct.tiers].sort((a, b) => a.threshold - b.threshold)
+      : [];
+  const firstTier = sortedTiers[0];
+  const lowestTierPrice =
+    sortedTiers.length > 0
+      ? Math.min(...sortedTiers.map((tier) => tier.unitPrice))
+      : null;
+  const hasTierSpread =
+    firstTier != null &&
+    lowestTierPrice != null &&
+    lowestTierPrice < firstTier.unitPrice;
   const tierColumns: TableProps<PriceTier>["columns"] = detailProduct
     ? [
         {
@@ -69,12 +103,22 @@ export function ProductInspectionDrawer({
       open={Boolean(detailProduct)}
       size="large"
       title={detailProduct?.title ?? "商品详情"}
+      closable={!approveBusy}
+      keyboard={!approveBusy}
+      mask={{ closable: !approveBusy }}
       extra={
         detailProduct ? (
-          <ConsoleStatusTag domain="product" code={detailProduct.status} />
+          <Space size={6}>
+            <ConsoleStatusTag domain="product" code={detailProduct.status} />
+            {isExpiredPendingClearance && (
+              <Tag color="error" className="m-0">
+                已过有效期
+              </Tag>
+            )}
+          </Space>
         ) : null
       }
-      onClose={onClose}
+      onClose={() => !approveBusy && onClose()}
       footer={
         detailProduct ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -84,24 +128,38 @@ export function ProductInspectionDrawer({
                   <Button
                     type="primary"
                     icon={<CheckOutlined />}
-                    disabled={!canReviewProduct(detailProduct)}
-                    title={
-                      memberMerchantIds.includes(detailProduct.merchantId)
-                        ? "不能审核所属商家的商品"
-                        : !canReviewProduct(detailProduct)
-                          ? "当前账号无对应板块商品审核权限"
-                          : undefined
+                    loading={approveBusy}
+                    disabled={
+                      !canReviewProduct(detailProduct) ||
+                      isExpiredPendingClearance ||
+                      approveBusy
                     }
-                    onClick={() => {
-                      onApprove(detailProduct);
-                      onClose();
+                    title={
+                      isExpiredPendingClearance
+                        ? "该清仓批次已超过截止有效期，无法审核通过，请驳回"
+                        : memberMerchantIds.includes(detailProduct.merchantId)
+                          ? "不能审核所属商家的商品"
+                          : !canReviewProduct(detailProduct)
+                            ? "当前账号无对应板块商品审核权限"
+                            : undefined
+                    }
+                    onClick={async () => {
+                      setSubmittingApprove(true);
+                      try {
+                        const result = await onApprove(detailProduct);
+                        if (result !== false) {
+                          onClose();
+                        }
+                      } finally {
+                        setSubmittingApprove(false);
+                      }
                     }}
                   >
                     审核通过并上架
                   </Button>
                   <Button
                     danger
-                    disabled={!canReviewProduct(detailProduct)}
+                    disabled={!canReviewProduct(detailProduct) || approveBusy}
                     title={
                       memberMerchantIds.includes(detailProduct.merchantId)
                         ? "不能驳回所属商家的商品"
@@ -122,7 +180,7 @@ export function ProductInspectionDrawer({
               {isPlatform && detailProduct.status === "PUBLISHED" && (
                 <Button
                   danger
-                  disabled={!canSuspendProduct(detailProduct)}
+                  disabled={!canSuspendProduct(detailProduct) || approveBusy}
                   title={
                     !canSuspendProduct(detailProduct)
                       ? "当前账号不可强制下架该商品"
@@ -138,7 +196,9 @@ export function ProductInspectionDrawer({
                 </Button>
               )}
             </Space>
-            <Button onClick={onClose}>关闭</Button>
+            <Button disabled={approveBusy} onClick={onClose}>
+              关闭
+            </Button>
           </div>
         ) : null
       }
@@ -169,16 +229,20 @@ export function ProductInspectionDrawer({
                 <span>{detailProduct.merchantName}</span>
                 <SellerTypeBadge sellerType={detailProduct.sellerType} />
               </div>
-              <div className="flex items-baseline gap-2 pt-1">
+              <div className="flex flex-wrap items-baseline gap-2 pt-1">
                 <strong className="text-lg font-bold text-brand-platform">
-                  {money(detailProduct.price)}
+                  {hasTierSpread && lowestTierPrice != null
+                    ? `${money(lowestTierPrice)} 起`
+                    : money(detailProduct.price)}
                 </strong>
                 <span className="text-caption text-ink-muted">
                   {detailProduct.mode === "clearance"
                     ? detailProduct.saleMode === "TAKE_ALL"
                       ? "整批买断总价"
                       : "按件清仓单价"
-                    : `${detailProduct.minOrderQty ?? 1}${detailProduct.unit ?? "件"}起批`}
+                    : hasTierSpread && firstTier
+                      ? `${detailProduct.minOrderQty ?? firstTier.threshold}${detailProduct.unit ?? "件"}起批 · 首档 ${money(firstTier.unitPrice)}/${detailProduct.unit ?? "件"}`
+                      : `${detailProduct.minOrderQty ?? 1}${detailProduct.unit ?? "件"}起批`}
                 </span>
               </div>
             </div>
@@ -212,6 +276,15 @@ export function ProductInspectionDrawer({
             <Descriptions.Item label="最近更新时间">
               {detailProduct.updatedAt}
             </Descriptions.Item>
+
+            {(detailProduct.baseUnit ||
+              (detailProduct.unitsPerPackage ?? 1) > 1) && (
+              <Descriptions.Item label="包装换算规格">
+                1 {detailProduct.unit ?? "件"} ={" "}
+                {detailProduct.unitsPerPackage ?? 1}{" "}
+                {detailProduct.baseUnit || detailProduct.unit || "件"}
+              </Descriptions.Item>
+            )}
 
             {detailProduct.mode === "clearance" ? (
               <>
@@ -251,6 +324,12 @@ export function ProductInspectionDrawer({
                   {detailProduct.unit ?? "件"}起批 · 每次递增{" "}
                   {detailProduct.purchaseStep ?? 1}
                   {detailProduct.unit ?? "件"}
+                </Descriptions.Item>
+                <Descriptions.Item label="拿样采购策略">
+                  {detailProduct.sampleUnitPriceCents != null &&
+                  detailProduct.sampleUnitPriceCents > 0
+                    ? `支持拿样 · ${formatMoneyFromCents(detailProduct.sampleUnitPriceCents)}/${detailProduct.baseUnit || detailProduct.unit || "件"}${detailProduct.maxSampleQty != null ? ` · 限购 ${detailProduct.maxSampleQty} ${detailProduct.baseUnit || detailProduct.unit || "件"}` : ""}`
+                    : "不支持拿样"}
                 </Descriptions.Item>
                 <Descriptions.Item label="商家货号与规格">
                   {detailProduct.skuCode || "标准统规"}
