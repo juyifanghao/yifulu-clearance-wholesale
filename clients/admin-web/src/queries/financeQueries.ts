@@ -297,6 +297,23 @@ export const useCloseUnpaidPaymentMutation = (
   options?: MutationCallbacks<unknown>,
 ) => useFinanceTypedCommand(userId, "payment.closeUnpaid", options);
 
+export function useCloseWechatOrderMutation(
+  userId: string | null | undefined,
+  options?: MutationCallbacks<{ id?: string; state?: string }>,
+) {
+  return useCommandMutation<{ paymentId: string }, { id?: string; state?: string }>({
+    mutationFn: ({ paymentId }) =>
+      httpClient.request<{ id?: string; state?: string }>(
+        "/api/wechat/close",
+        { method: "POST", body: JSON.stringify({ paymentId }) },
+        { surface: "platform" },
+      ),
+    invalidateKeys: [financeQueryKeys.prefix(userId)],
+    onSuccess: (res) => options?.onSuccess?.(res),
+    onError: (err) => options?.onError?.(err),
+  });
+}
+
 export const useReverseLatePaymentMutation = (
   userId: string | null | undefined,
   options?: MutationCallbacks<PlatformRefundItem>,

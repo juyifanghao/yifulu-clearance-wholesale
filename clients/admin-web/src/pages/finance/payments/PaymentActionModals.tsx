@@ -9,19 +9,24 @@ import {
 import { formatMoneyFromCents } from "../../../domain/money";
 import {
   useCloseUnpaidPaymentMutation,
+  useCloseWechatOrderMutation,
   useReverseLatePaymentMutation,
   useTestPaymentConfirmMutation,
 } from "../../../queries/financeQueries";
 import { formatClientError } from "../../../services/httpClient";
 import type { PlatformPaymentItem, ToastMessage } from "../../../types";
 
+const MAX_CLOSE_CHECK_REFERENCE_LENGTH = 200;
+
 export function PaymentActionModals({
   userId,
   testModal,
   closeModal,
+  wechatCloseModal,
   reverseModal,
   onCloseTest,
   onCloseUnpaid,
+  onCloseWechatClose,
   onCloseReverse,
   onFinanceMutated,
   onNotify,
@@ -29,9 +34,11 @@ export function PaymentActionModals({
   userId?: string;
   testModal: PlatformPaymentItem | null;
   closeModal: PlatformPaymentItem | null;
+  wechatCloseModal: PlatformPaymentItem | null;
   reverseModal: PlatformPaymentItem | null;
   onCloseTest: () => void;
   onCloseUnpaid: () => void;
+  onCloseWechatClose: () => void;
   onCloseReverse: () => void;
   onFinanceMutated?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -52,6 +59,11 @@ export function PaymentActionModals({
     setModalError("");
     setCloseReference(CLOSE_UNPAID_PRESETS[0]);
   }, [closeModal]);
+
+  useEffect(() => {
+    if (!wechatCloseModal) return;
+    setModalError("");
+  }, [wechatCloseModal]);
 
   useEffect(() => {
     if (!reverseModal) return;
@@ -77,6 +89,25 @@ export function PaymentActionModals({
     },
     onError: (cause) =>
       setModalError(formatClientError(cause, "platform", "关闭未付订单失败")),
+  });
+
+  const closeWechatMutation = useCloseWechatOrderMutation(userId, {
+    onSuccess: (closedOrder) => {
+      onFinanceMutated?.();
+      if (closedOrder?.state === "CANCELLED") {
+        onNotify("微信侧已确认未付并关单，订单锁定库存已释放", "success");
+      } else {
+        onNotify(
+          "已同步微信支付最新状态（买家已在微信侧付款），订单已更新",
+          "info",
+        );
+      }
+      onCloseWechatClose();
+    },
+    onError: (cause) =>
+      setModalError(
+        formatClientError(cause, "platform", "微信查单并关单失败"),
+      ),
   });
 
   const reverseLateMutation = useReverseLatePaymentMutation(userId, {
@@ -117,12 +148,25 @@ export function PaymentActionModals({
       setModalError("请填写未到账核实说明或网银流水核查凭据");
       return;
     }
+    if (refText.length > MAX_CLOSE_CHECK_REFERENCE_LENGTH) {
+      setModalError(
+        `未到账核实凭据最多 ${MAX_CLOSE_CHECK_REFERENCE_LENGTH} 个字符，请精简后重试`,
+      );
+      return;
+    }
     setModalError("");
     closeUnpaidMutation.submit({
       orderId: closeModal.orderId,
       paymentId: closeModal.id,
-      bankCheckReference: refText.slice(0, 200),
+      bankCheckReference: refText,
     });
+  };
+
+  const submitWechatClose = (event: FormEvent) => {
+    event.preventDefault();
+    if (!wechatCloseModal) return;
+    setModalError("");
+    closeWechatMutation.submit({ paymentId: wechatCloseModal.id });
   };
 
   const submitReverseLate = (event: FormEvent) => {
@@ -206,7 +250,10 @@ export function PaymentActionModals({
               </span>
               <Input
                 value={testTradeNo}
-                onChange={(e) => setTestTradeNo(e.target.value)}
+                onChange={(e) => {
+                  setTestTradeNo(e.target.value);
+                  setModalError("");
+                }}
                 placeholder="例如：TEST_FACT_20261124_01"
                 aria-label="模拟渠道流水号"
               />
@@ -278,7 +325,10 @@ export function PaymentActionModals({
                   key={preset}
                   size="small"
                   type={closeReference === preset ? "primary" : "default"}
-                  onClick={() => setCloseReference(preset)}
+                  onClick={() => {
+                    setCloseReference(preset);
+                    setModalError("");
+                  }}
                 >
                   {preset}
                 </Button>
@@ -286,17 +336,90 @@ export function PaymentActionModals({
             </div>
             <label className="block space-y-1">
               <span className="text-dense font-medium text-ink-secondary">
-                未到账核实凭据 / 说明{" "}
+                未到账核实凭据 / 说明（限 {MAX_CLOSE_CHECK_REFERENCE_LENGTH} 字）{" "}
                 <em className="not-italic text-status-danger">*</em>
               </span>
               <Input.TextArea
                 rows={3}
+                showCount={{
+                  formatter: ({ count }) =>
+                    `${count} / ${MAX_CLOSE_CHECK_REFERENCE_LENGTH}`,
+                }}
                 value={closeReference}
-                onChange={(e) => setCloseReference(e.target.value)}
+                onChange={(e) => {
+                  setCloseReference(e.target.value);
+                  setModalError("");
+                }}
                 placeholder="请记录网银流水核查时间与未到账核对结论"
                 aria-label="未到账核实凭据"
               />
             </label>
+            {modalError && <Alert type="error" showIcon title={modalError} />}
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(wechatCloseModal)}
+        destroyOnHidden
+        mask={{ closable: !closeWechatMutation.isPending }}
+        closable={!closeWechatMutation.isPending}
+        onCancel={() => !closeWechatMutation.isPending && onCloseWechatClose()}
+        title="微信待付订单查单并关单"
+        footer={
+          <Space>
+            <Button
+              disabled={closeWechatMutation.isPending}
+              onClick={onCloseWechatClose}
+            >
+              取消
+            </Button>
+            <Button
+              type="primary"
+              danger
+              htmlType="submit"
+              form="finance-wechat-close-form"
+              loading={closeWechatMutation.isPending}
+            >
+              {closeWechatMutation.isPending ? "查单关单中…" : "确认查单并关单"}
+            </Button>
+          </Space>
+        }
+      >
+        {wechatCloseModal && (
+          <form
+            id="finance-wechat-close-form"
+            onSubmit={submitWechatClose}
+            className="space-y-3.5 pt-1"
+          >
+            <Alert
+              type="info"
+              showIcon
+              title="将向微信支付实时查询该笔交易结果：确认未付时执行关单并释放锁定库存；若微信侧已付款成功则自动同步为已付款状态，绝不误关已付单。"
+            />
+            <Descriptions
+              size="small"
+              bordered
+              column={1}
+              items={[
+                {
+                  key: "ids",
+                  label: "收款单 / 关联订单",
+                  children: (
+                    <Space size={4}>
+                      <CopyId id={wechatCloseModal.id} />
+                      <span>/</span>
+                      <CopyId id={wechatCloseModal.orderId} />
+                    </Space>
+                  ),
+                },
+                {
+                  key: "amount",
+                  label: "核对金额与结算户",
+                  children: `${formatMoneyFromCents(wechatCloseModal.amountCents)} · ${formatPayeeAccount(wechatCloseModal.payeeRef)}`,
+                },
+              ]}
+            />
             {modalError && <Alert type="error" showIcon title={modalError} />}
           </form>
         )}
@@ -372,7 +495,10 @@ export function PaymentActionModals({
                   key={preset}
                   size="small"
                   type={reverseReason === preset ? "primary" : "default"}
-                  onClick={() => setReverseReason(preset)}
+                  onClick={() => {
+                    setReverseReason(preset);
+                    setModalError("");
+                  }}
                 >
                   {preset}
                 </Button>
@@ -385,7 +511,10 @@ export function PaymentActionModals({
               <Input.TextArea
                 rows={2}
                 value={reverseReason}
-                onChange={(e) => setReverseReason(e.target.value)}
+                onChange={(e) => {
+                  setReverseReason(e.target.value);
+                  setModalError("");
+                }}
                 placeholder="填写退款原因"
                 aria-label="退款原因"
               />

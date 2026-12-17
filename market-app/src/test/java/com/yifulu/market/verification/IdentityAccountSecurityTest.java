@@ -103,9 +103,9 @@ class IdentityAccountSecurityTest {
             assertEquals(200, api.get("/api/me", token1).status());
             assertEquals(200, api.get("/api/me", token2).status());
 
-            // 3. 弱密码与复用旧密码被拒绝
+            // 3. 弱密码与复用旧密码被拒绝（普通买家至少 8 位且需两种以上字符组合；7 位拒绝、单字符类拒绝）
             var tooShort = api.post("/api/auth/change-password", token1,
-                    codec.encode(Map.of("currentPassword", initialPass, "newPassword", "Abc12345!")));
+                    codec.encode(Map.of("currentPassword", initialPass, "newPassword", "Abc123!")));
             assertEquals(422, tooShort.status());
             assertEquals(GatewayErrorCode.PASSWORD_TOO_SHORT.code(), tooShort.code(codec));
 
@@ -157,6 +157,24 @@ class IdentityAccountSecurityTest {
             assertFalse(db.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all())).stream()
                     .anyMatch(r -> r.command().contains("changePassword")));
             assertNoPlaintextSecretInAuditsAndReceipts(db, initialPass, nextPass, "WrongOldPass#999");
+
+            // 8. #744 回归：普通买家支持 8~11 位双字符组合改密；平台角色仍严格要求 >= 12 位
+            var buyerNineChar = api.post("/api/auth/change-password", token3,
+                    codec.encode(Map.of("currentPassword", nextPass, "newPassword", "NewPass99")));
+            assertEquals(200, buyerNineChar.status());
+            String token4 = String.valueOf(buyerNineChar.dataMap(codec).get("token"));
+            assertEquals(200, api.post("/api/auth/login",
+                    codec.encode(Map.of("login", "sec_buyer_01", "password", "NewPass99"))).status());
+
+            // 赋予平台角色后，9 位密码被拒绝（仍保留 12 位门槛）
+            db.transact(tx -> {
+                db.userRoleStore().grant(userId, RoleScopeType.PLATFORM, "", PermissionCatalog.ROLE_SUPPORT);
+                return null;
+            });
+            var platformShort = api.post("/api/auth/change-password", token4,
+                    codec.encode(Map.of("currentPassword", "NewPass99", "newPassword", "Abc12345!")));
+            assertEquals(422, platformShort.status());
+            assertEquals(GatewayErrorCode.PASSWORD_TOO_SHORT.code(), platformShort.code(codec));
         }
     }
 
@@ -223,8 +241,8 @@ class IdentityAccountSecurityTest {
             assertEquals(422, dupLogin.status());
             assertEquals(IdentityErrorCode.LOGIN_ALREADY_EXISTS.code(), dupLogin.code(codec));
 
-            // 3. 成功绑定 PC 账号与强密码
-            String boundPass = "BridgeStrong#2026";
+            // 3. 成功绑定 PC 账号与合规买家密码（8~11 位双字符组合同样允许，与 register 策略一致）
+            String boundPass = "Bridge88ab";
             var boundRes = api.post("/api/auth/bind-credentials", wxToken,
                     codec.encode(Map.of("login", "Bridge_Buyer_01", "password", boundPass)));
             assertEquals(200, boundRes.status());

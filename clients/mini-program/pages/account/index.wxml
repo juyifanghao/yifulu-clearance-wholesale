@@ -190,7 +190,7 @@
       </view>
       <block wx:else="">
         <view wx:if="{{isWechatUnbound}}" class="account-security-tip">
-          当前账号通过微信快捷登录（{{accountLogin}}）。绑定永久账号名与 12 位以上强密码后，可在 PC 网页端与小程序端互通登录，历史订单与地址完整保留。
+          当前账号通过微信快捷登录（{{accountLogin}}）。绑定永久账号名与 8 位以上安全密码后，可在 PC 网页端与小程序端互通登录，历史订单与地址完整保留。
         </view>
         <view wx:else="" class="account-security-tip">
           当前登录账号：{{accountLogin || accountText}}。修改密码后，其它设备会话将立即下线，本机继续保持登录。
@@ -207,8 +207,8 @@
         </view>
 
         <view class="security-field">
-          <view class="security-label">{{isWechatUnbound ? '设置登录密码（12位以上，至少两种字符组合）' : '设置新密码（12位以上，至少两种字符组合）'}}</view>
-          <input class="security-input" password="{{true}}" data-field="newPassword" value="{{newPassword}}" bindinput="input" maxlength="200" placeholder="至少 12 位，含字母、数字或符号至少两种"/>
+          <view class="security-label">{{isWechatUnbound ? '设置登录密码（8位以上，至少两种字符组合）' : '设置新密码（8位以上，至少两种字符组合）'}}</view>
+          <input class="security-input" password="{{true}}" data-field="newPassword" value="{{newPassword}}" bindinput="input" maxlength="200" placeholder="至少 8 位，含字母、数字或符号至少两种"/>
         </view>
 
         <view class="security-field">

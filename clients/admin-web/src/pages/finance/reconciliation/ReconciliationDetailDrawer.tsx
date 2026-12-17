@@ -7,7 +7,9 @@ import {
   humanizeReconciliationMismatch,
 } from "../../../constants/domainLabels";
 import { resolveReconciliationMerchantName } from "../../../domain/financeMerchant";
+import { formatMoneyFromCents } from "../../../domain/money";
 import { fetchFinanceResource } from "../../../queries/financeQueries";
+import { formatClientError } from "../../../services/httpClient";
 import type {
   PlatformPaymentItem,
   PlatformReconciliationItem,
@@ -17,8 +19,8 @@ import { formatChannel, formatPeriodWindow } from "./reconcileStatementModel";
 
 function LedgerReference({ mismatch }: { mismatch: string }) {
   const separator = mismatch.indexOf(":");
-  const category = mismatch.slice(0, separator);
-  const id = mismatch.slice(separator + 1);
+  const category = separator >= 0 ? mismatch.slice(0, separator) : "";
+  const id = separator >= 0 ? mismatch.slice(separator + 1) : "";
   const isPayment =
     category === "AMOUNT_MISMATCH" || category === "EXTERNAL_MISSING";
   const isRefund =
@@ -26,6 +28,10 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
     category === "EXTERNAL_REFUND_MISSING";
   const [details, setDetails] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+
+  if (!id || (!isPayment && !isRefund)) {
+    return null;
+  }
 
   async function load() {
     setBusy(true);
@@ -36,10 +42,10 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
           id,
         );
         setDetails([
-          `订单 ${refund.orderId}`,
-          `支付单 ${refund.paymentId}`,
-          `退款流水 ${refund.providerRefundNo || "未登记"}`,
-          `本地退款金额 ${refund.amountCents} 分`,
+          `关联订单：${refund.orderId}`,
+          `原收款单：${refund.paymentId}`,
+          `渠道退款流水：${refund.providerRefundNo || "未登记"}`,
+          `本地退款金额：${formatMoneyFromCents(refund.amountCents)}`,
         ]);
       } else {
         const payment = await fetchFinanceResource<PlatformPaymentItem>(
@@ -47,14 +53,14 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
           id,
         );
         setDetails([
-          `订单 ${payment.orderId}`,
-          `支付流水 ${payment.providerTradeNo || "未登记"}`,
-          `本地支付金额 ${payment.amountCents} 分`,
-          `当前累计退款 ${payment.refundedCents} 分`,
+          `关联订单：${payment.orderId}`,
+          `渠道支付流水：${payment.providerTradeNo || "未登记"}`,
+          `本地支付金额：${formatMoneyFromCents(payment.amountCents)}`,
+          `当前累计退款：${formatMoneyFromCents(payment.refundedCents)}`,
         ]);
       }
     } catch (cause) {
-      setDetails([cause instanceof Error ? cause.message : "流水读取失败"]);
+      setDetails([formatClientError(cause, "platform", "流水读取失败")]);
     } finally {
       setBusy(false);
     }
@@ -63,19 +69,18 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
   return (
     <div className="space-y-1.5 text-dense">
       <div className="flex flex-wrap items-center gap-2">
-        <code className="rounded bg-canvas-muted px-1.5 py-0.5 text-ink-secondary">
-          {mismatch}
-        </code>
-        {(isPayment || isRefund) && (
-          <Button
-            size="small"
-            type="link"
-            loading={busy}
-            onClick={() => void load()}
-          >
-            查看当前账务流水
-          </Button>
-        )}
+        <span className="text-ink-muted">
+          {isRefund ? "关联退款单：" : "关联收款单："}
+        </span>
+        <CopyId id={id} />
+        <Button
+          size="small"
+          type="link"
+          loading={busy}
+          onClick={() => void load()}
+        >
+          查看当前账务流水
+        </Button>
       </div>
       {details.length > 0 && (
         <div className="rounded bg-surface px-2.5 py-1.5 text-ink-secondary space-y-0.5">

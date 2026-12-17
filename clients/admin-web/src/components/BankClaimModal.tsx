@@ -25,12 +25,16 @@ const EMPTY_FORM: BankClaimFormState = {
   note: "",
 };
 
+const MAX_BANK_CLAIM_REFERENCE_LENGTH = 160;
+const MAX_BANK_CLAIM_NOTE_LENGTH = 500;
+
 export function BankClaimModal({
   open,
   preset,
   dualCheckThresholdCents = 500000,
   busy = false,
   submitError = "",
+  onClearSubmitError,
   onClose,
   onSubmitClaim,
 }: {
@@ -39,6 +43,7 @@ export function BankClaimModal({
   dualCheckThresholdCents?: number;
   busy?: boolean;
   submitError?: string;
+  onClearSubmitError?: () => void;
   onClose: () => void;
   onSubmitClaim: (payload: BankClaimRequestDTO) => void;
 }) {
@@ -47,8 +52,15 @@ export function BankClaimModal({
   const [localError, setLocalError] = useState("");
   const lookupSeqRef = useRef(0);
 
-  const updateForm = (patch: Partial<BankClaimFormState>) =>
+  const updateForm = (patch: Partial<BankClaimFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
+    if (localError) {
+      setLocalError("");
+    }
+    if (submitError) {
+      onClearSubmitError?.();
+    }
+  };
 
   useEffect(() => {
     lookupSeqRef.current += 1;
@@ -110,6 +122,12 @@ export function BankClaimModal({
       setLocalError("请填写企业网银实际入账回单流水号");
       return;
     }
+    if (trimmedRef.length > MAX_BANK_CLAIM_REFERENCE_LENGTH) {
+      setLocalError(
+        `企业网银回单流水号最多 ${MAX_BANK_CLAIM_REFERENCE_LENGTH} 个字符，请核对后重试`,
+      );
+      return;
+    }
     if (!trimmedPayee) {
       setLocalError("请填写收款账户引用（payeeRef）");
       return;
@@ -122,14 +140,20 @@ export function BankClaimModal({
       setLocalError("请填写有效的企业网银实际到账时间");
       return;
     }
+    if (trimmedNote.length > MAX_BANK_CLAIM_NOTE_LENGTH) {
+      setLocalError(
+        `财务认领备注最多 ${MAX_BANK_CLAIM_NOTE_LENGTH} 个字符，请精简后重试`,
+      );
+      return;
+    }
     setLocalError("");
     onSubmitClaim({
       orderId: trimmedOrder,
-      bankReference: trimmedRef.slice(0, 160),
+      bankReference: trimmedRef,
       amountCents,
       payeeRef: trimmedPayee,
       receivedAt: new Date(receivedMs).toISOString(),
-      note: trimmedNote ? trimmedNote.slice(0, 500) : null,
+      note: trimmedNote || null,
     });
   };
 
@@ -229,10 +253,14 @@ export function BankClaimModal({
 
             <label className="block space-y-1">
               <span className="text-dense font-medium text-ink-secondary">
-                企业网银回单流水号{" "}
+                企业网银回单流水号（限 {MAX_BANK_CLAIM_REFERENCE_LENGTH} 字）{" "}
                 <em className="not-italic text-status-danger">*</em>
               </span>
               <Input
+                showCount={{
+                  formatter: ({ count }) =>
+                    `${count} / ${MAX_BANK_CLAIM_REFERENCE_LENGTH}`,
+                }}
                 value={form.bankRef}
                 onChange={(e) => updateForm({ bankRef: e.target.value })}
                 placeholder="请输入银行对公入账唯一流水号"

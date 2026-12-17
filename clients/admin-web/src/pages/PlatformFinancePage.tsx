@@ -204,6 +204,62 @@ export function PlatformFinancePage({
     [primaryErrorCause],
   );
 
+  const paymentsError = useMemo(() => {
+    if (
+      !canReadPayments ||
+      !paymentsQuery.error ||
+      isForbiddenQueryError(paymentsQuery.error)
+    ) {
+      return null;
+    }
+    return classifyQueryError(
+      paymentsQuery.error,
+      "读取收款核验列表失败，请稍后重试",
+    );
+  }, [canReadPayments, paymentsQuery.error]);
+
+  const refundsError = useMemo(() => {
+    if (
+      !canReadPayments ||
+      !refundsQuery.error ||
+      isForbiddenQueryError(refundsQuery.error)
+    ) {
+      return null;
+    }
+    return classifyQueryError(
+      refundsQuery.error,
+      "读取退款执行列表失败，请稍后重试",
+    );
+  }, [canReadPayments, refundsQuery.error]);
+
+  const reconciliationsError = useMemo(() => {
+    if (
+      !canReconcile ||
+      !reconciliationsQuery.error ||
+      isForbiddenQueryError(reconciliationsQuery.error)
+    ) {
+      return null;
+    }
+    return classifyQueryError(
+      reconciliationsQuery.error,
+      "读取渠道对账记录失败，请稍后重试",
+    );
+  }, [canReconcile, reconciliationsQuery.error]);
+
+  const invoicesError = useMemo(() => {
+    if (
+      !canReadPayments ||
+      !invoicesQuery.error ||
+      isForbiddenQueryError(invoicesQuery.error)
+    ) {
+      return null;
+    }
+    return classifyQueryError(
+      invoicesQuery.error,
+      "读取自营开票记录失败，请稍后重试",
+    );
+  }, [canReadPayments, invoicesQuery.error]);
+
   const wechatShippingError = useMemo(() => {
     if (
       !canReadWechatShipping ||
@@ -348,22 +404,41 @@ export function PlatformFinancePage({
     ],
   );
 
+  const channelFilterApplicable =
+    tab === "payments" || tab === "refunds" || tab === "reconciliation";
+
   const tabItems = [
     {
       key: "payments",
-      label: `收款核验 (${basePayments.length}${paymentsQuery.hasNextPage ? "+" : ""})`,
+      label: `收款核验 (${
+        paymentsError && basePayments.length === 0
+          ? "—"
+          : `${basePayments.length}${paymentsQuery.hasNextPage ? "+" : ""}`
+      })`,
     },
     {
       key: "refunds",
-      label: `退款执行 (${refunds.length}${refundsQuery.hasNextPage ? "+" : ""})`,
+      label: `退款执行 (${
+        refundsError && refunds.length === 0
+          ? "—"
+          : `${refunds.length}${refundsQuery.hasNextPage ? "+" : ""}`
+      })`,
     },
     {
       key: "reconciliation",
-      label: `对账记录 (${reconciliations.length}${reconciliationsQuery.hasNextPage ? "+" : ""})`,
+      label: `对账记录 (${
+        reconciliationsError && reconciliations.length === 0
+          ? "—"
+          : `${reconciliations.length}${reconciliationsQuery.hasNextPage ? "+" : ""}`
+      })`,
     },
     {
       key: "invoices",
-      label: `自营开票 (${selfOperatedInvoices.length}${invoicesQuery.hasNextPage ? "+" : ""})`,
+      label: `自营开票 (${
+        invoicesError && selfOperatedInvoices.length === 0
+          ? "—"
+          : `${selfOperatedInvoices.length}${invoicesQuery.hasNextPage ? "+" : ""}`
+      })`,
     },
     {
       key: "wechatShipping",
@@ -397,6 +472,7 @@ export function PlatformFinancePage({
         totals={totals}
         query={filter.query}
         channelFilter={filter.channel}
+        channelFilterApplicable={channelFilterApplicable}
         onReload={reloadAllFinanceQueries}
         onOpenReconcile={() => setReconcileOpen(true)}
         onQueryChange={(query) => setFilter((prev) => ({ ...prev, query }))}
@@ -423,6 +499,8 @@ export function PlatformFinancePage({
             health={healthQuery.data ?? null}
             canVerify={canVerify}
             loading={paymentsQuery.isLoading}
+            error={paymentsError}
+            onRetry={() => void paymentsQuery.refetch()}
             hasMore={Boolean(paymentsQuery.hasNextPage)}
             loadingMore={paymentsQuery.isFetchingNextPage}
             onLoadMore={() => void paymentsQuery.fetchNextPage()}
@@ -443,6 +521,8 @@ export function PlatformFinancePage({
             canVerify={canVerify}
             currentUserId={liveUserId}
             loading={refundsQuery.isLoading}
+            error={refundsError}
+            onRetry={() => void refundsQuery.refetch()}
             hasMore={Boolean(refundsQuery.hasNextPage)}
             loadingMore={refundsQuery.isFetchingNextPage}
             onLoadMore={() => void refundsQuery.fetchNextPage()}
@@ -458,6 +538,8 @@ export function PlatformFinancePage({
             merchantNames={merchantNames}
             canReconcile={canReconcile}
             loading={reconciliationsQuery.isLoading}
+            error={reconciliationsError}
+            onRetry={() => void reconciliationsQuery.refetch()}
             hasMore={Boolean(reconciliationsQuery.hasNextPage)}
             loadingMore={reconciliationsQuery.isFetchingNextPage}
             onLoadMore={() => void reconciliationsQuery.fetchNextPage()}
@@ -472,6 +554,8 @@ export function PlatformFinancePage({
             canReadPayments={canReadPayments}
             canVerify={canVerify}
             loading={invoicesQuery.isLoading}
+            error={invoicesError}
+            onRetry={() => void invoicesQuery.refetch()}
             hasMore={Boolean(invoicesQuery.hasNextPage)}
             loadingMore={invoicesQuery.isFetchingNextPage}
             onLoadMore={() => void invoicesQuery.fetchNextPage()}

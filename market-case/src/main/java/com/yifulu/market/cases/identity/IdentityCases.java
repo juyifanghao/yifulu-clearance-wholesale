@@ -305,7 +305,11 @@ public class IdentityCases {
             boolean currentMatched = runtime.security().verifyPassword(currentPassword, user.passwordHash());
             require(currentMatched, CommonErrorCode.INVALID_CREDENTIALS);
             require(!newPassword.equals(currentPassword), CommonErrorCode.INVALID_ARGUMENT);
-            String newHash = hashStrongPassword(newPassword);
+            boolean isPlatformAccount = !actorAuthorization.platformRolesForUser(tx, user.id()).isEmpty()
+                    || !user.platformRoles().isEmpty();
+            String newHash = isPlatformAccount
+                    ? hashStrongPassword(newPassword)
+                    : hashBuyerAccountPassword(newPassword);
             var updated = new UserAccount(
                     user.id(),
                     user.version() + 1,
@@ -337,7 +341,14 @@ public class IdentityCases {
         if (runtime.settings().liveMode() && isReservedLogin(normalized)) {
             throw new BusinessException(IdentityErrorCode.RESERVED_LOGIN);
         }
-        String hash = hashStrongPassword(password);
+        boolean isPlatformAccount = runtime.uow().readOnly(tx -> {
+            var existing = tx.get(UserAccount.class, actor.userId());
+            return !actorAuthorization.platformRolesForUser(tx, existing.id()).isEmpty()
+                    || !existing.platformRoles().isEmpty();
+        });
+        String hash = isPlatformAccount
+                ? hashStrongPassword(password)
+                : hashBuyerAccountPassword(password);
         try {
             return runtime.uow().transact(tx -> {
                 var user = actorAuthorization.lockActiveUser(tx, actor);
@@ -687,6 +698,18 @@ public class IdentityCases {
                     ErrorCodeRegistry.find(PASSWORD_TOO_WEAK_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
         }
         return runtime.security().hashPassword(rawPassword);
+    }
+    private String hashBuyerAccountPassword(String rawPassword) {
+        Checks.text(rawPassword, "PASSWORD", 200);
+        if (rawPassword.length() < 8) {
+            throw new BusinessException(
+                    ErrorCodeRegistry.find(PASSWORD_TOO_SHORT_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
+        }
+        if (charClassCount(rawPassword) < 2 || isWeakPassword(rawPassword)) {
+            throw new BusinessException(
+                    ErrorCodeRegistry.find(PASSWORD_TOO_WEAK_CODE).orElse(CommonErrorCode.INVALID_ARGUMENT));
+        }
+        return runtime.security().hashBuyerPassword(rawPassword);
     }
     private static boolean isWeakPassword(String raw) {
         if (raw == null || raw.isEmpty() || raw.chars().distinct().count() <= 1) {

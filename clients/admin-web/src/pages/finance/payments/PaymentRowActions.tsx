@@ -12,6 +12,7 @@ export function PaymentRowActions({
   lateException,
   lateRefund,
   verifyPermOrMakerReason,
+  wechatCloseDisabledReason,
   claimDisabledReason,
   testDisabledReason,
   showBankVerify,
@@ -19,6 +20,7 @@ export function PaymentRowActions({
   bankDisabledReason,
   bankTransferDisabledReason,
   onOpenCloseUnpaid,
+  onOpenWechatClose,
   onOpenTestConfirm,
   onOpenBankVerify,
   onOpenBankClaim,
@@ -31,6 +33,7 @@ export function PaymentRowActions({
   lateException: boolean;
   lateRefund?: PlatformRefundItem;
   verifyPermOrMakerReason?: string;
+  wechatCloseDisabledReason?: string;
   claimDisabledReason?: string;
   testDisabledReason?: string;
   showBankVerify: boolean;
@@ -38,6 +41,7 @@ export function PaymentRowActions({
   bankDisabledReason?: string;
   bankTransferDisabledReason?: string;
   onOpenCloseUnpaid: (payment: PlatformPaymentItem) => void;
+  onOpenWechatClose: (payment: PlatformPaymentItem) => void;
   onOpenTestConfirm: (payment: PlatformPaymentItem) => void;
   onOpenBankVerify: (
     payment: PlatformPaymentItem,
@@ -49,7 +53,7 @@ export function PaymentRowActions({
 }) {
   return (
     <Space wrap size={4}>
-      {closingOrder && (
+      {closingOrder && payment.channel !== "WECHAT" && (
         <Button
           size="small"
           danger
@@ -58,6 +62,17 @@ export function PaymentRowActions({
           onClick={() => onOpenCloseUnpaid(payment)}
         >
           关闭超时未付单
+        </Button>
+      )}
+      {closingOrder && payment.channel === "WECHAT" && (
+        <Button
+          size="small"
+          danger
+          disabled={Boolean(wechatCloseDisabledReason)}
+          title={wechatCloseDisabledReason}
+          onClick={() => onOpenWechatClose(payment)}
+        >
+          查单并关单
         </Button>
       )}
       {payment.channel === "TEST" && payment.state === "PENDING" && (
@@ -101,9 +116,11 @@ export function PaymentRowActions({
           {payment.claimMakerBy ? "复核无水单到账" : "登记无水单银行到账"}
         </Button>
       )}
-      {payment.channel === "WECHAT" && payment.state === "PENDING" && (
-        <span className="text-dense text-ink-muted">待买家付款</span>
-      )}
+      {payment.channel === "WECHAT" &&
+        payment.state === "PENDING" &&
+        !closingOrder && (
+          <span className="text-dense text-ink-muted">待买家付款</span>
+        )}
       {lateException && !lateRefund && (
         <Button
           size="small"

@@ -15,6 +15,7 @@ import type {
   PlatformRefundItem,
   ToastMessage,
 } from "../../types";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import { AbnormalRefundResolveModal } from "./refunds/AbnormalRefundResolveModal";
 import { ApprovedAfterSalesRefundDrawer } from "./refunds/ApprovedAfterSalesRefundDrawer";
 import { evaluateRefundRowActions } from "./refunds/refundActionRules";
@@ -32,6 +33,8 @@ export function RefundsSection({
   canVerify,
   currentUserId,
   loading = false,
+  error = null,
+  onRetry,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -47,6 +50,8 @@ export function RefundsSection({
   canVerify: boolean;
   currentUserId?: string;
   loading?: boolean;
+  error?: QueryErrorInfo | null;
+  onRetry?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -313,6 +318,15 @@ export function RefundsSection({
               待发起退款的已批售后单
             </Button>
           ) : undefined
+        }
+        error={
+          error
+            ? {
+                title: "读取退款执行列表失败",
+                message: error.message,
+                onRetry,
+              }
+            : null
         }
         columns={columns}
         dataSource={visibleRefunds}

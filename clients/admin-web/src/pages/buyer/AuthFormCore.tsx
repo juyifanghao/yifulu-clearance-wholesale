@@ -209,8 +209,8 @@ export function AuthFormCore({
         setError("密码不能全为空白字符");
         return;
       }
-      if (password.length < 12) {
-        setError("密码请至少设置 12 位字符（含字母、数字或符号至少两种组合）");
+      if (password.length < 8) {
+        setError("密码请至少设置 8 位字符（含字母、数字或符号至少两种组合）");
         return;
       }
       if (password.length > 200) {
@@ -218,7 +218,7 @@ export function AuthFormCore({
         return;
       }
       if (!hasAtLeastTwoCharClasses(password)) {
-        setError("12 位以上密码请至少包含字母、数字、符号中的两种组合");
+        setError("8 位以上密码请至少包含字母、数字、符号中的两种组合");
         return;
       }
       if (isWeakPassword(password)) {
@@ -332,7 +332,7 @@ export function AuthFormCore({
             name="password"
             label={
               effectiveMode === "register"
-                ? "设置登录密码（12位以上）"
+                ? "设置登录密码（8位以上，至少两种字符组合）"
                 : "登录密码"
             }
             required
@@ -347,7 +347,7 @@ export function AuthFormCore({
               aria-label="登录密码"
               placeholder={
                 effectiveMode === "register"
-                  ? "请输入至少 12 位密码"
+                  ? "请输入至少 8 位密码（字母、数字或符号至少两种）"
                   : "请输入登录密码"
               }
             />
