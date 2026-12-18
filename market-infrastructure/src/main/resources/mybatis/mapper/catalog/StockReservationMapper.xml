@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.catalog.mapper.StockReservationMapper">
+
+    <sql id="StockReservationColumns">
+        id, version, owner_id, merchant_id, expires_at, state
+    </sql>
+
+    <sql id="StockReservationLineColumns">
+        reservation_id, stock_id, quantity
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.StockReservationRow">
+        SELECT
+        <include refid="StockReservationColumns"/>
+        FROM stock_reservation
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.StockReservationRow">
+        SELECT
+        <include refid="StockReservationColumns"/>
+        FROM stock_reservation
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectLinesByReservationId"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.StockReservationLineRow">
+        SELECT
+        <include refid="StockReservationLineColumns"/>
+        FROM stock_reservation_line
+        WHERE reservation_id = #{reservationId}
+        ORDER BY stock_id ASC
+    </select>
+
+    <select id="selectLinesByReservationIdForUpdate"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.StockReservationLineRow">
+        SELECT
+        <include refid="StockReservationLineColumns"/>
+        FROM stock_reservation_line
+        WHERE reservation_id = #{reservationId}
+        ORDER BY stock_id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectLinesByReservationIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.StockReservationLineRow">
+        SELECT
+        <include refid="StockReservationLineColumns"/>
+        FROM stock_reservation_line
+        WHERE reservation_id IN
+        <foreach collection="reservationIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY reservation_id ASC, stock_id ASC
+    </select>
+
+    <select id="selectExpiredActiveReservations"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.StockReservationRow">
+        SELECT
+        <include refid="StockReservationColumns"/>
+        FROM stock_reservation
+        WHERE state = 'RESERVED'
+          AND expires_at &lt; #{now}
+        ORDER BY expires_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertReservation">
+        INSERT INTO stock_reservation (
+            <include refid="StockReservationColumns"/>,
+            created_at, updated_at
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId}, #{expiresAt}, #{state},
+            CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
+        )
+    </insert>
+
+    <insert id="insertLines">
+        INSERT INTO stock_reservation_line (
+            <include refid="StockReservationLineColumns"/>
+        ) VALUES
+        <foreach collection="lines" item="item" separator=",">
+            (#{item.reservationId}, #{item.stockId}, #{item.quantity})
+        </foreach>
+    </insert>
+
+    <update id="updateReservationOptimistic">
+        UPDATE stock_reservation
+        SET expires_at = #{expiresAt},
+            state = #{state},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND state = 'RESERVED'
+    </update>
+
+</mapper>

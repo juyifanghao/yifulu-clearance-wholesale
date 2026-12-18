@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.catalog.mapper.MixedBatchPolicyMapper">
+
+    <sql id="MixedBatchPolicyColumns">
+        id, version, merchant_id, threshold_type, minimum_value,
+        waive_sku_minimum, quantity_unit, enabled
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.MixedBatchPolicyRow">
+        SELECT
+        <include refid="MixedBatchPolicyColumns"/>
+        FROM mixed_batch_policy
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.MixedBatchPolicyRow">
+        SELECT
+        <include refid="MixedBatchPolicyColumns"/>
+        FROM mixed_batch_policy
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <insert id="insertPolicy">
+        INSERT INTO mixed_batch_policy (
+            <include refid="MixedBatchPolicyColumns"/>,
+            created_at, updated_at
+        ) VALUES (
+            #{id}, #{version}, #{merchantId}, #{thresholdType}, #{minimumValue},
+            #{waiveSkuMinimum}, #{quantityUnit}, #{enabled}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updatePolicyOptimistic">
+        UPDATE mixed_batch_policy
+        SET threshold_type = #{thresholdType},
+            minimum_value = #{minimumValue},
+            waive_sku_minimum = #{waiveSkuMinimum},
+            quantity_unit = #{quantityUnit},
+            enabled = #{enabled},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

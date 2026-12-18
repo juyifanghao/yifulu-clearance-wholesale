@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.trade.QuotationMapper">
+
+    <sql id="QuotationColumns">
+        id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
+        quantity, goods_total_cents, message, state, expires_at, order_id,
+        created_at, updated_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO quotation (
+            <include refid="QuotationColumns"/>
+        ) VALUES (
+            #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.lotId},
+            #{row.lotVersion}, #{row.saleMode}, #{row.quantity}, #{row.goodsTotalCents},
+            #{row.message}, #{row.state}, #{row.expiresAt}, #{row.orderId},
+            #{row.createdAt}, #{row.updatedAt}
+        )
+    </insert>
+
+    <update id="updateOptimistic">
+        UPDATE quotation
+        SET version = version + 1,
+            goods_total_cents = #{goodsTotalCents},
+            message = #{message},
+            state = #{state},
+            expires_at = #{expiresAt},
+            order_id = #{orderId},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND state &lt;&gt; 'CONSUMED'
+          AND order_id IS NULL
+    </update>
+
+    <update id="consumeOptimistic">
+        UPDATE quotation
+        SET version = version + 1,
+            goods_total_cents = #{goodsTotalCents},
+            message = #{message},
+            state = #{state},
+            expires_at = #{expiresAt},
+            order_id = #{orderId},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND state = 'ACCEPTED'
+          AND order_id IS NULL
+    </update>
+
+    <select id="selectByOwnerAndState"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwner" resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndState"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchant" resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE merchant_id = #{merchantId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByLotAndState"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE lot_id = #{lotId}
+          AND state = #{state}
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByLot" resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE lot_id = #{lotId}
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>
