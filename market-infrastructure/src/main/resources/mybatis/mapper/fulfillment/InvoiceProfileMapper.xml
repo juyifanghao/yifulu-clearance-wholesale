@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileMapper">
+
+    <sql id="InvoiceProfileColumns">
+        id, version, owner_id, invoice_type, buyer_kind,
+        title, tax_id, email, bank_name, bank_account_enc, bank_account_bidx,
+        register_address, register_phone, state, updated_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileRow">
+        SELECT
+        <include refid="InvoiceProfileColumns"/>
+        FROM invoice_profile
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileRow">
+        SELECT
+        <include refid="InvoiceProfileColumns"/>
+        FROM invoice_profile
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByTaxId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileRow">
+        SELECT
+        <include refid="InvoiceProfileColumns"/>
+        FROM invoice_profile USE INDEX (ix_invoice_profile_tax_id)
+        WHERE tax_id = #{taxId}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectActiveByOwnerFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileRow">
+        SELECT
+        <include refid="InvoiceProfileColumns"/>
+        FROM invoice_profile USE INDEX (ix_invoice_profile_owner_state)
+        WHERE owner_id = #{ownerId}
+          AND state = 'ACTIVE'
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectActiveByOwnerAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileRow">
+        SELECT
+        <include refid="InvoiceProfileColumns"/>
+        FROM invoice_profile USE INDEX (ix_invoice_profile_owner_state)
+        WHERE owner_id = #{ownerId}
+          AND state = 'ACTIVE'
+          AND updated_at &lt;= #{cursorUpdatedAt}
+          AND (updated_at &lt; #{cursorUpdatedAt} OR id &lt; #{cursorId})
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertProfile">
+        INSERT INTO invoice_profile (
+            <include refid="InvoiceProfileColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{invoiceType}, #{buyerKind},
+            #{title}, #{taxId}, #{email}, #{bankName}, #{bankAccountEnc}, #{bankAccountBidx},
+            #{registerAddress}, #{registerPhone}, #{state}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateProfileOptimistic">
+        UPDATE invoice_profile
+        SET version = version + 1,
+            invoice_type = #{invoiceType},
+            buyer_kind = #{buyerKind},
+            title = #{title},
+            tax_id = #{taxId},
+            email = #{email},
+            bank_name = #{bankName},
+            bank_account_enc = #{bankAccountEnc},
+            bank_account_bidx = #{bankAccountBidx},
+            register_address = #{registerAddress},
+            register_phone = #{registerPhone},
+            state = #{state},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+          AND version = #{expectedVersion}
+    </update>
+</mapper>

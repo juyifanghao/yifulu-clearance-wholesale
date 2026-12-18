@@ -1,0 +1,292 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestMapper">
+
+    <sql id="InvoiceRequestColumns">
+        id, version, owner_id, merchant_id, order_id, amount_cents,
+        invoice_type, buyer_kind, title, tax_id, email,
+        bank_name, bank_account_enc, register_address, register_phone,
+        state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
+        red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
+        red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
+    </sql>
+
+    <sql id="InvoiceDocumentInsertColumns">
+        invoice_request_id, document_no, blue_invoice_no, evidence_id,
+        file_sha256, amount_cents, registered_by, registered_at, verified_by, verified_at
+    </sql>
+
+    <sql id="InvoiceDocumentColumns">
+        id,
+        <include refid="InvoiceDocumentInsertColumns"/>
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByOrderId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request
+        WHERE order_id = #{orderId}
+    </select>
+
+    <select id="selectDocumentByNo" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document
+        WHERE document_no = #{documentNo}
+    </select>
+
+    <select id="selectRequestIdByDocumentNo" resultType="java.lang.String">
+        SELECT invoice_request_id
+        FROM invoice_document
+        WHERE document_no = #{documentNo}
+    </select>
+
+    <select id="selectDocumentByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectDocumentByNoForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document
+        WHERE document_no = #{documentNo}
+        FOR UPDATE
+    </select>
+
+    <select id="selectDocumentByEvidenceId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document
+        WHERE evidence_id = #{evidenceId}
+    </select>
+
+    <select id="selectRequestIdByDocumentEvidenceId" resultType="java.lang.String">
+        SELECT invoice_request_id
+        FROM invoice_document
+        WHERE evidence_id = #{evidenceId}
+    </select>
+
+    <select id="selectDocumentBySha256" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document
+        WHERE file_sha256 = #{fileSha256}
+    </select>
+
+    <select id="selectRequestIdByDocumentSha256" resultType="java.lang.String">
+        SELECT invoice_request_id
+        FROM invoice_document
+        WHERE file_sha256 = #{fileSha256}
+    </select>
+
+    <select id="selectByMerchantAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
+        WHERE merchant_id = #{merchantId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
+        WHERE merchant_id = #{merchantId}
+          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
+        WHERE owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT
+        <include refid="InvoiceRequestColumns"/>
+        FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
+        WHERE owner_id = #{ownerId}
+          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectDocumentsByRequestId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document USE INDEX (ix_invoice_doc_request)
+        WHERE invoice_request_id = #{invoiceRequestId}
+        ORDER BY registered_at ASC, id ASC
+    </select>
+
+    <select id="selectDocumentsByRequestIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document USE INDEX (ix_invoice_doc_request)
+        WHERE invoice_request_id = #{invoiceRequestId}
+        ORDER BY registered_at ASC, id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectDocumentsByRequestIds" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceDocumentRow">
+        SELECT
+        <include refid="InvoiceDocumentColumns"/>
+        FROM invoice_document USE INDEX (ix_invoice_doc_request)
+        WHERE invoice_request_id IN
+        <foreach collection="invoiceRequestIds" item="rid" open="(" separator="," close=")">
+            #{rid}
+        </foreach>
+        ORDER BY invoice_request_id ASC, registered_at ASC, id ASC
+    </select>
+
+    <insert id="insertRequest">
+        INSERT INTO invoice_request (
+            <include refid="InvoiceRequestColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{amountCents},
+            #{invoiceType}, #{buyerKind}, #{title}, #{taxId}, #{email},
+            #{bankName}, #{bankAccountEnc}, #{registerAddress}, #{registerPhone},
+            #{state}, #{invoiceNo}, #{evidenceId}, #{issuedBy}, #{issuedAt}, #{rejectReason},
+            #{redFlushReason}, #{redFlushInvoiceNo}, #{redFlushEvidenceId},
+            #{redFlushedBy}, #{redFlushedAt}, #{createdAt}, #{updatedAt}, #{issuerMode}
+        )
+    </insert>
+
+    <insert id="insertDocument">
+        INSERT INTO invoice_document (
+            <include refid="InvoiceDocumentInsertColumns"/>
+        ) VALUES (
+            #{invoiceRequestId}, #{documentNo}, #{blueInvoiceNo}, #{evidenceId}, #{fileSha256},
+            #{amountCents}, #{registeredBy}, #{registeredAt}, #{verifiedBy}, #{verifiedAt}
+        )
+    </insert>
+
+    <update id="updateRequestOptimistic">
+        UPDATE invoice_request
+        SET version = version + 1,
+            amount_cents = #{amountCents},
+            invoice_type = #{invoiceType},
+            buyer_kind = #{buyerKind},
+            title = #{title},
+            tax_id = #{taxId},
+            email = #{email},
+            bank_name = #{bankName},
+            bank_account_enc = #{bankAccountEnc},
+            register_address = #{registerAddress},
+            register_phone = #{registerPhone},
+            state = #{state},
+            invoice_no = #{invoiceNo},
+            evidence_id = #{evidenceId},
+            issued_by = #{issuedBy},
+            issued_at = #{issuedAt},
+            reject_reason = #{rejectReason},
+            red_flush_reason = #{redFlushReason},
+            red_flush_invoice_no = #{redFlushInvoiceNo},
+            red_flush_evidence_id = #{redFlushEvidenceId},
+            red_flushed_by = #{redFlushedBy},
+            red_flushed_at = #{redFlushedAt},
+            updated_at = #{updatedAt},
+            issuer_mode = #{issuerMode}
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="updateDocumentVerification">
+        UPDATE invoice_document
+        SET evidence_id = #{evidenceId},
+            file_sha256 = COALESCE(#{fileSha256}, file_sha256),
+            amount_cents = #{amountCents},
+            verified_by = #{verifiedBy},
+            verified_at = #{verifiedAt}
+        WHERE id = #{id}
+          AND invoice_request_id = #{invoiceRequestId}
+    </update>
+</mapper>
