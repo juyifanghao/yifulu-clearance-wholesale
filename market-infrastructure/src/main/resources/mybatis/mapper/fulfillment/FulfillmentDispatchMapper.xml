@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchMapper">
+
+    <sql id="FulfillmentDispatchColumns">
+        id, version, merchant_id, order_id, supplier_id, scene,
+        receiver, phone_enc, address, state, created_at, updated_at
+    </sql>
+
+    <sql id="FulfillmentDispatchLineColumns">
+        dispatch_id, line_id, listing_id, title, supplier_sku_code,
+        quantity, supplier_cost_cents, shipped_qty, refunded_qty
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndSupplierId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch
+        WHERE id = #{id}
+          AND supplier_id = #{supplierId}
+    </select>
+
+    <select id="selectByOrderIdAndSupplierId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch
+        WHERE order_id = #{orderId}
+          AND supplier_id = #{supplierId}
+    </select>
+
+    <select id="selectIdByOrderIdAndSupplierId" resultType="java.lang.String">
+        SELECT id
+        FROM fulfillment_dispatch
+        WHERE order_id = #{orderId}
+          AND supplier_id = #{supplierId}
+    </select>
+
+    <select id="selectBySupplierAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+          AND state = #{state}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectBySupplierAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+          AND state = #{state}
+          AND updated_at &lt;= #{cursorUpdatedAt}
+          AND (updated_at &lt; #{cursorUpdatedAt} OR id &lt; #{cursorId})
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectBySupplierAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectBySupplierAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+          AND (updated_at &lt; #{cursorUpdatedAt} OR (updated_at = #{cursorUpdatedAt} AND id &lt; #{cursorId}))
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT
+        <include refid="FulfillmentDispatchColumns"/>
+        FROM fulfillment_dispatch USE INDEX (ix_dispatch_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectLinesByDispatchId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchLineRow">
+        SELECT
+        <include refid="FulfillmentDispatchLineColumns"/>
+        FROM fulfillment_dispatch_line
+        WHERE dispatch_id = #{dispatchId}
+        ORDER BY line_id ASC
+    </select>
+
+    <select id="selectLinesByDispatchIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchLineRow">
+        SELECT
+        <include refid="FulfillmentDispatchLineColumns"/>
+        FROM fulfillment_dispatch_line
+        WHERE dispatch_id = #{dispatchId}
+        ORDER BY line_id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectLinesByDispatchIds" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchLineRow">
+        SELECT
+        <include refid="FulfillmentDispatchLineColumns"/>
+        FROM fulfillment_dispatch_line
+        WHERE dispatch_id IN
+        <foreach collection="dispatchIds" item="did" open="(" separator="," close=")">
+            #{did}
+        </foreach>
+        ORDER BY dispatch_id ASC, line_id ASC
+    </select>
+
+    <insert id="insertDispatch">
+        INSERT INTO fulfillment_dispatch (
+            <include refid="FulfillmentDispatchColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{merchantId}, #{orderId}, #{supplierId}, #{scene},
+            #{receiver}, #{phoneEnc}, #{address}, #{state}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <insert id="insertDispatchLine">
+        INSERT INTO fulfillment_dispatch_line (
+            <include refid="FulfillmentDispatchLineColumns"/>
+        ) VALUES (
+            #{dispatchId}, #{lineId}, #{listingId}, #{title}, #{supplierSkuCode},
+            #{quantity}, #{supplierCostCents}, #{shippedQty}, #{refundedQty}
+        )
+    </insert>
+
+    <update id="updateDispatchOptimistic">
+        UPDATE fulfillment_dispatch
+        SET version = version + 1,
+            receiver = #{receiver},
+            phone_enc = #{phoneEnc},
+            address = #{address},
+            state = #{state},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="updateDispatchLine">
+        UPDATE fulfillment_dispatch_line
+        SET listing_id = #{listingId},
+            title = #{title},
+            supplier_sku_code = #{supplierSkuCode},
+            quantity = #{quantity},
+            supplier_cost_cents = #{supplierCostCents},
+            shipped_qty = #{shippedQty},
+            refunded_qty = #{refundedQty}
+        WHERE dispatch_id = #{dispatchId}
+          AND line_id = #{lineId}
+    </update>
+
+    <delete id="deleteDispatchLine">
+        DELETE FROM fulfillment_dispatch_line
+        WHERE dispatch_id = #{dispatchId}
+          AND line_id = #{lineId}
+    </delete>
+</mapper>

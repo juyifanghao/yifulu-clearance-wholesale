@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper">
+
+    <sql id="ShipmentColumns">
+        id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
+        pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
+        supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
+        tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
+    </sql>
+
+    <sql id="ShipmentLineColumns">
+        shipment_id, line_id, quantity, received_qty, in_transit_refunded_qty
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByIdAndSupplierId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment
+        WHERE id = #{id}
+          AND supplier_id = #{supplierId}
+    </select>
+
+    <select id="selectReadyPickupByCodeHash" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_merchant_pickup)
+        WHERE merchant_id = #{merchantId}
+          AND state = 'READY'
+          AND pickup_code_hash = #{pickupCodeHash}
+        LIMIT 1
+    </select>
+
+    <select id="selectDueExpressAutoConfirmIds" resultType="java.lang.String">
+        SELECT id
+        FROM shipment USE INDEX (ix_shipment_state_method_created)
+        WHERE state = #{state}
+          AND method = 'SHIP'
+          AND created_at &lt;= #{shippedBefore}
+        ORDER BY created_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectDueReadyPickupIds" resultType="java.lang.String">
+        SELECT id
+        FROM shipment USE INDEX (ix_shipment_state_method_pickup_expires)
+        WHERE state = 'READY'
+          AND method = 'PICKUP'
+          AND pickup_expires_at IS NOT NULL
+          AND pickup_expires_at &lt;= #{now}
+        ORDER BY pickup_expires_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOrderId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_order_id)
+        WHERE order_id = #{orderId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="selectByDispatchId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_dispatch_id)
+        WHERE dispatch_id = #{dispatchId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="selectBySupplierAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+          AND state = #{state}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectBySupplierAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+          AND state = #{state}
+          AND updated_at &lt;= #{cursorUpdatedAt}
+          AND (updated_at &lt; #{cursorUpdatedAt} OR id &lt; #{cursorId})
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectBySupplierAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectBySupplierAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
+        WHERE supplier_id = #{supplierId}
+          AND (updated_at &lt; #{cursorUpdatedAt} OR (updated_at = #{cursorUpdatedAt} AND id &lt; #{cursorId}))
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_merchant_state_created)
+        WHERE merchant_id = #{merchantId}
+          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_owner_state_created)
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_owner_state_created)
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_owner_state_created)
+        WHERE owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_owner_state_created)
+        WHERE owner_id = #{ownerId}
+          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectLinesByShipmentId" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentLineRow">
+        SELECT
+        <include refid="ShipmentLineColumns"/>
+        FROM shipment_line
+        WHERE shipment_id = #{shipmentId}
+        ORDER BY line_id ASC
+    </select>
+
+    <select id="selectLinesByShipmentIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentLineRow">
+        SELECT
+        <include refid="ShipmentLineColumns"/>
+        FROM shipment_line
+        WHERE shipment_id = #{shipmentId}
+        ORDER BY line_id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectLinesByShipmentIds" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentLineRow">
+        SELECT
+        <include refid="ShipmentLineColumns"/>
+        FROM shipment_line
+        WHERE shipment_id IN
+        <foreach collection="shipmentIds" item="sid" open="(" separator="," close=")">
+            #{sid}
+        </foreach>
+        ORDER BY shipment_id ASC, line_id ASC
+    </select>
+
+    <insert id="insertShipment">
+        INSERT INTO shipment (
+            <include refid="ShipmentColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId}, #{orderId}, #{method}, #{carrier}, #{trackingNo},
+            #{pickupLocation}, #{pickupExpiresAt}, #{pickupCodeEnc}, #{pickupCodeHash}, #{state}, #{fulfillmentMode},
+            #{supplierId}, #{dispatchId}, #{trackingSource}, #{carrierCode}, #{externalShipmentNo},
+            #{trackingCorrectionCount}, #{previousCarrier}, #{previousTrackingNo},
+            COALESCE(#{createdAt}, UTC_TIMESTAMP(3)), UTC_TIMESTAMP(3)
+        )
+    </insert>
+
+    <insert id="insertShipmentLine">
+        INSERT INTO shipment_line (
+            <include refid="ShipmentLineColumns"/>
+        ) VALUES (
+            #{shipmentId}, #{lineId}, #{quantity}, #{receivedQty}, #{inTransitRefundedQty}
+        )
+    </insert>
+
+    <update id="updateShipmentOptimistic">
+        UPDATE shipment
+        SET version = version + 1,
+            carrier = #{carrier},
+            tracking_no = #{trackingNo},
+            pickup_location = #{pickupLocation},
+            pickup_expires_at = #{pickupExpiresAt},
+            pickup_code_enc = #{pickupCodeEnc},
+            pickup_code_hash = #{pickupCodeHash},
+            state = #{state},
+            carrier_code = #{carrierCode},
+            external_shipment_no = #{externalShipmentNo},
+            tracking_correction_count = #{trackingCorrectionCount},
+            previous_carrier = #{previousCarrier},
+            previous_tracking_no = #{previousTrackingNo},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="updateShipmentLine">
+        UPDATE shipment_line
+        SET quantity = #{quantity},
+            received_qty = #{receivedQty},
+            in_transit_refunded_qty = #{inTransitRefundedQty}
+        WHERE shipment_id = #{shipmentId}
+          AND line_id = #{lineId}
+    </update>
+
+    <delete id="deleteShipmentLine">
+        DELETE FROM shipment_line
+        WHERE shipment_id = #{shipmentId}
+          AND line_id = #{lineId}
+    </delete>
+</mapper>
