@@ -10,23 +10,28 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
+import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow;
 import com.yifulu.market.infrastructure.mybatis.tx.RelationalBatchMapper;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Proxy;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import javax.sql.DataSource;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.plugin.Invocation;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.LocalCacheScope;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /** MyBatis 安全配置守卫、显式字段加解密支撑与 EXPLAIN JSON 解析单元测试。 */
 class MyBatisGuardUnitTest {
@@ -249,6 +254,31 @@ class MyBatisGuardUnitTest {
             }
         }
         assertTrue(checkedStatements >= 17, "必须覆盖全部 TradeOrderRow 查询语句，实际=" + checkedStatements);
+    }
+
+    @Test
+    void configurationGuardLoadsRegisteredXmlAndSkipsUnregisteredDomains() {
+        DataSource stubDataSource = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> null);
+
+        List<SqlSessionFactory> factories = List.of(
+                MyBatisConfigurationGuard.buildGuardedSessionFactory(
+                        stubDataSource, List.of(CatalogQueryMapper.class)),
+                MyBatisConfigurationGuard.buildSpringSessionFactory(
+                        stubDataSource, List.of(CatalogQueryMapper.class)));
+
+        String registeredStmt = CatalogQueryMapper.class.getName() + ".searchClearanceCatalogIds";
+        String unregisteredStmt = "com.yifulu.market.infrastructure.mybatis.test.UnregisteredDummyMapper.findGhost";
+        for (SqlSessionFactory factory : factories) {
+            Configuration config = factory.getConfiguration();
+            assertFalse(config.isCacheEnabled());
+            assertEquals(LocalCacheScope.STATEMENT, config.getLocalCacheScope());
+            assertTrue(config.hasMapper(CatalogQueryMapper.class));
+            assertTrue(config.hasStatement(registeredStmt), "应加载已注册接口对应的 XML 语句: " + registeredStmt);
+            assertFalse(config.hasStatement(unregisteredStmt), "禁止误加载未注册域的 XML 语句: " + unregisteredStmt);
+        }
     }
 
     private static boolean returnsTradeOrderRow(Method method) {

@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper">
+
+    <sql id="clearanceJoins">
+        FROM clearance_lot cl
+        INNER JOIN merchant m ON m.id = cl.merchant_id
+        <if test="keywordLike != null or (keywordTerms != null and !keywordTerms.isEmpty())">
+            LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id
+        </if>
+        <if test="inStockOnly">
+            INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = cl.stock_id
+        </if>
+    </sql>
+
+    <sql id="wholesaleJoins">
+        FROM wholesale_offer wo
+        INNER JOIN merchant m ON m.id = wo.merchant_id
+        <if test="keywordLike != null or (keywordTerms != null and !keywordTerms.isEmpty())">
+            LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id
+        </if>
+        <if test="inStockOnly">
+            INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = wo.stock_id
+        </if>
+    </sql>
+
+    <sql id="clearanceFilters">
+        <if test="category != null">
+            AND cl.category_code = #{category}
+        </if>
+        <if test="merchantId != null">
+            AND cl.merchant_id = #{merchantId}
+        </if>
+        <if test="saleMode != null">
+            AND cl.sale_mode = #{saleMode}
+        </if>
+        <if test="singleUnitOnly">
+            AND cl.sale_mode = 'PIECE'
+        </if>
+        <choose>
+            <when test="keywordTerms != null and !keywordTerms.isEmpty()">
+                <foreach collection="keywordTerms" item="subGroups" index="tIdx" open="AND (" close=")">
+                    <if test="tIdx &gt; 0">
+                        <choose>
+                            <when test="matchAnyTerm">OR</when>
+                            <otherwise>AND</otherwise>
+                        </choose>
+                    </if>
+                    <foreach collection="subGroups" item="patterns" separator=" AND " open="(" close=")">
+                        <foreach collection="patterns" item="pat" separator=" OR " open="(" close=")">
+                            (cl.title LIKE #{pat} ESCAPE '!'
+                            OR cl.disclosure_defects LIKE #{pat} ESCAPE '!'
+                            OR cl.disclosure_public_location LIKE #{pat} ESCAPE '!'
+                            OR sf.shop_name LIKE #{pat} ESCAPE '!'
+                            OR m.legal_name LIKE #{pat} ESCAPE '!')
+                        </foreach>
+                    </foreach>
+                </foreach>
+            </when>
+            <when test="keywordLike != null">
+                AND (cl.title LIKE #{keywordLike} ESCAPE '!'
+                OR sf.shop_name LIKE #{keywordLike} ESCAPE '!'
+                OR m.legal_name LIKE #{keywordLike} ESCAPE '!')
+            </when>
+        </choose>
+    </sql>
+
+    <sql id="wholesaleFilters">
+        <if test="category != null">
+            AND wo.category_code = #{category}
+        </if>
+        <if test="merchantId != null">
+            AND wo.merchant_id = #{merchantId}
+        </if>
+        <if test="spuId != null">
+            AND wo.spu_id = #{spuId}
+        </if>
+        <if test="singleUnitOnly">
+            AND wo.min_order_qty = 1
+        </if>
+        <if test="sampleOnly">
+            AND wo.max_sample_qty &gt; 0 AND wo.sample_unit_price_cents IS NOT NULL
+        </if>
+        <if test="mixedBatchOnly">
+            AND wo.mixed_group_id IS NOT NULL
+        </if>
+        <choose>
+            <when test="keywordTerms != null and !keywordTerms.isEmpty()">
+                <foreach collection="keywordTerms" item="subGroups" index="tIdx" open="AND (" close=")">
+                    <if test="tIdx &gt; 0">
+                        <choose>
+                            <when test="matchAnyTerm">OR</when>
+                            <otherwise>AND</otherwise>
+                        </choose>
+                    </if>
+                    <foreach collection="subGroups" item="patterns" separator=" AND " open="(" close=")">
+                        <foreach collection="patterns" item="pat" separator=" OR " open="(" close=")">
+                            (wo.title LIKE #{pat} ESCAPE '!'
+                            OR wo.sku_code LIKE #{pat} ESCAPE '!'
+                            OR wo.description LIKE #{pat} ESCAPE '!'
+                            OR sf.shop_name LIKE #{pat} ESCAPE '!'
+                            OR m.legal_name LIKE #{pat} ESCAPE '!')
+                        </foreach>
+                    </foreach>
+                </foreach>
+            </when>
+            <when test="keywordLike != null">
+                AND (wo.title LIKE #{keywordLike} ESCAPE '!'
+                OR wo.sku_code LIKE #{keywordLike} ESCAPE '!'
+                OR sf.shop_name LIKE #{keywordLike} ESCAPE '!'
+                OR m.legal_name LIKE #{keywordLike} ESCAPE '!')
+            </when>
+        </choose>
+    </sql>
+
+    <select id="searchClearanceCatalogIds" resultType="java.lang.String">
+        SELECT cl.id
+        <include refid="clearanceJoins"/>
+        <where>
+            cl.state = 'PUBLISHED'
+            AND m.state = 'ACTIVE'
+            AND cl.expires_at &gt; #{activeAt}
+            AND cl.id &gt; #{afterId}
+            <if test="inStockOnly">
+                AND inv.on_hand &gt; inv.reserved
+            </if>
+            <include refid="clearanceFilters"/>
+        </where>
+        ORDER BY cl.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="searchWholesaleCatalogIds" resultType="java.lang.String">
+        SELECT wo.id
+        <include refid="wholesaleJoins"/>
+        <where>
+            wo.state = 'PUBLISHED'
+            AND m.state = 'ACTIVE'
+            AND wo.id &gt; #{afterId}
+            <if test="inStockOnly">
+                AND inv.on_hand &gt; inv.reserved
+                AND (wo.mixed_group_id IS NOT NULL OR (inv.on_hand - inv.reserved) &gt;= wo.min_order_qty)
+            </if>
+            <include refid="wholesaleFilters"/>
+        </where>
+        ORDER BY wo.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="searchClearanceCatalogByPrice"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogPriceIdRow">
+        SELECT cl.id AS id, cl.unit_or_lot_price_cents AS sort_price_cents
+        <include refid="clearanceJoins"/>
+        <where>
+            cl.state = 'PUBLISHED'
+            AND m.state = 'ACTIVE'
+            AND cl.expires_at &gt; #{activeAt}
+            <if test="inStockOnly">
+                AND inv.on_hand &gt; inv.reserved
+            </if>
+            <include refid="clearanceFilters"/>
+            <if test="hasCursor">
+                <choose>
+                    <when test="ascending">
+                        AND cl.unit_or_lot_price_cents &gt;= #{cursorPrice}
+                        AND (cl.unit_or_lot_price_cents &gt; #{cursorPrice}
+                            OR (cl.unit_or_lot_price_cents = #{cursorPrice} AND cl.id &gt; #{cursorId}))
+                    </when>
+                    <otherwise>
+                        AND cl.unit_or_lot_price_cents &lt;= #{cursorPrice}
+                        AND (cl.unit_or_lot_price_cents &lt; #{cursorPrice}
+                            OR (cl.unit_or_lot_price_cents = #{cursorPrice} AND cl.id &gt; #{cursorId}))
+                    </otherwise>
+                </choose>
+            </if>
+        </where>
+        ORDER BY cl.unit_or_lot_price_cents
+        <choose>
+            <when test="ascending">ASC</when>
+            <otherwise>DESC</otherwise>
+        </choose>,
+        cl.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="searchWholesaleCatalogByPrice"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogPriceIdRow">
+        SELECT wo.id AS id, wo.min_price_cents AS sort_price_cents
+        <include refid="wholesaleJoins"/>
+        <where>
+            wo.state = 'PUBLISHED'
+            AND m.state = 'ACTIVE'
+            <if test="inStockOnly">
+                AND inv.on_hand &gt; inv.reserved
+                AND (wo.mixed_group_id IS NOT NULL OR (inv.on_hand - inv.reserved) &gt;= wo.min_order_qty)
+            </if>
+            <include refid="wholesaleFilters"/>
+            <if test="hasCursor">
+                <choose>
+                    <when test="ascending">
+                        AND wo.min_price_cents &gt;= #{cursorPrice}
+                        AND (wo.min_price_cents &gt; #{cursorPrice}
+                            OR (wo.min_price_cents = #{cursorPrice} AND wo.id &gt; #{cursorId}))
+                    </when>
+                    <otherwise>
+                        AND wo.min_price_cents &lt;= #{cursorPrice}
+                        AND (wo.min_price_cents &lt; #{cursorPrice}
+                            OR (wo.min_price_cents = #{cursorPrice} AND wo.id &gt; #{cursorId}))
+                    </otherwise>
+                </choose>
+            </if>
+        </where>
+        ORDER BY wo.min_price_cents
+        <choose>
+            <when test="ascending">ASC</when>
+            <otherwise>DESC</otherwise>
+        </choose>,
+        wo.id ASC
+        LIMIT #{limit}
+    </select>
+</mapper>

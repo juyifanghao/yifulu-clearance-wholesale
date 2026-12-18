@@ -220,7 +220,8 @@ class ArchitectureTest {
                                     .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
                                             "org.springframework.stereotype..",
                                             "org.springframework.jdbc..",
-                                            "org.springframework.transaction..")))));
+                                            "org.springframework.transaction..",
+                                            "org.springframework.core.io..")))));
 
     @ArchTest
     static final ArchRule non_spring_packages_remain_pure_jdk = noClasses()
