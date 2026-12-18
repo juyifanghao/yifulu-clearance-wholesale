@@ -1,0 +1,311 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper">
+
+    <sql id="TradeOrderColumns">
+        id, version, owner_id, merchant_id, scene, seller_type,
+        goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
+        delivery_method, receiver, phone_enc, phone_bidx, address,
+        pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+        payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+        freight_mode, freight_settlement, freight_note, purchase_purpose,
+        disclosure_ack_digest, disclosure_ack_at,
+        tax_supported_invoice_types, tax_price_inclusive,
+        tax_freight_invoicable, tax_issue_lead_days, preview_id
+    </sql>
+
+    <sql id="TradeOrderLineColumns">
+        order_id, line_id, listing_id, stock_id, content_version, title,
+        quantity, goods_cents, price_basis, disclosure_snapshot, quotation_id,
+        fulfillment_mode, supplier_id, supplier_sku_code, supplier_cost_cents,
+        shipped_qty, received_qty, held_qty, paid_refund_qty, held_cents,
+        paid_refund_cents, unshipped_refunded_qty, in_transit_refunded_qty
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByPhoneBidx" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE phone_bidx = #{phoneBidx}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectLinesByOrderId" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineRow">
+        SELECT
+        <include refid="TradeOrderLineColumns"/>
+        FROM trade_order_line
+        WHERE order_id = #{orderId}
+        ORDER BY line_id ASC
+    </select>
+
+    <select id="selectLinesByOrderIds" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineRow">
+        SELECT
+        <include refid="TradeOrderLineColumns"/>
+        FROM trade_order_line
+        WHERE order_id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+        ORDER BY order_id ASC, line_id ASC
+    </select>
+
+    <insert id="insertOrder">
+        INSERT INTO trade_order (
+            <include refid="TradeOrderColumns"/>
+        ) VALUES (
+            #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.scene},
+            #{row.sellerType}, #{row.goodsCents}, #{row.freightCents},
+            #{row.totalCents}, #{row.freightHeldCents}, #{row.freightPaidCents},
+            #{row.deliveryMethod}, #{row.receiver}, #{row.phoneEnc}, #{row.phoneBidx},
+            #{row.address}, #{row.pickupPointId}, #{row.pickupPointName},
+            #{row.pickupPointPhone}, #{row.pickupPointHours}, #{row.payeeRef},
+            #{row.state}, #{row.paymentState}, #{row.paidAt}, #{row.createdAt},
+            #{row.expiresAt}, #{row.updatedAt}, #{row.freightMode},
+            #{row.freightSettlement}, #{row.freightNote}, #{row.purchasePurpose},
+            #{row.disclosureAckDigest}, #{row.disclosureAckAt},
+            #{row.taxSupportedInvoiceTypes}, #{row.taxPriceInclusive},
+            #{row.taxFreightInvoicable}, #{row.taxIssueLeadDays}, #{row.previewId}
+        )
+    </insert>
+
+    <insert id="insertOrderLines">
+        INSERT INTO trade_order_line (
+            <include refid="TradeOrderLineColumns"/>
+        ) VALUES
+        <foreach collection="lines" item="line" separator=",">
+            (#{line.orderId}, #{line.lineId}, #{line.listingId}, #{line.stockId},
+             #{line.contentVersion}, #{line.title}, #{line.quantity}, #{line.goodsCents},
+             #{line.priceBasis}, #{line.disclosureSnapshot}, #{line.quotationId},
+             #{line.fulfillmentMode}, #{line.supplierId}, #{line.supplierSkuCode},
+             #{line.supplierCostCents}, #{line.shippedQty}, #{line.receivedQty},
+             #{line.heldQty}, #{line.paidRefundQty}, #{line.heldCents},
+             #{line.paidRefundCents}, #{line.unshippedRefundedQty}, #{line.inTransitRefundedQty})
+        </foreach>
+    </insert>
+
+    <update id="updateOrderOptimistic">
+        UPDATE trade_order
+        SET version = version + 1,
+            receiver = #{receiver},
+            phone_enc = #{phoneEnc},
+            phone_bidx = #{phoneBidx},
+            address = #{address},
+            freight_cents = #{freightCents},
+            total_cents = #{totalCents},
+            freight_note = #{freightNote},
+            freight_held_cents = #{freightHeldCents},
+            freight_paid_cents = #{freightPaidCents},
+            state = #{state},
+            payment_state = #{paymentState},
+            paid_at = COALESCE(paid_at, #{paidAt}),
+            expires_at = #{expiresAt},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+    <select id="selectIdByOwnerAndPreviewId" resultType="java.lang.String">
+        SELECT id
+        FROM trade_order
+        WHERE owner_id = #{ownerId}
+          AND preview_id = #{previewId}
+        LIMIT 1
+    </select>
+
+    <select id="selectAnyOrderIdByListingId" resultType="java.lang.String">
+        SELECT order_id
+        FROM trade_order_line
+        WHERE listing_id = #{listingId}
+        LIMIT 1
+    </select>
+
+    <update id="updateOrderLineLedger">
+        UPDATE trade_order_line
+        SET shipped_qty = #{line.shippedQty},
+            received_qty = #{line.receivedQty},
+            held_qty = #{line.heldQty},
+            paid_refund_qty = #{line.paidRefundQty},
+            held_cents = #{line.heldCents},
+            paid_refund_cents = #{line.paidRefundCents},
+            unshipped_refunded_qty = #{line.unshippedRefundedQty},
+            in_transit_refunded_qty = #{line.inTransitRefundedQty}
+        WHERE order_id = #{line.orderId}
+          AND line_id = #{line.lineId}
+    </update>
+
+    <select id="selectByMerchantAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND (created_at &lt; #{beforeCreatedAt}
+               OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE merchant_id = #{merchantId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE merchant_id = #{merchantId}
+          AND (created_at &lt; #{beforeCreatedAt}
+               OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+          AND (created_at &lt; #{beforeCreatedAt}
+               OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE owner_id = #{ownerId}
+          AND (created_at &lt; #{beforeCreatedAt}
+               OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByStateAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE state = #{state}
+          AND (created_at &lt; #{beforeCreatedAt}
+               OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectExpiredPendingOrders" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT
+        <include refid="TradeOrderColumns"/>
+        FROM trade_order
+        WHERE state = #{state}
+          AND expires_at &lt; #{now}
+        ORDER BY expires_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectDueIdsByState" resultType="java.lang.String">
+        SELECT id
+        FROM trade_order USE INDEX (ix_trade_order_state_expires)
+        WHERE state = #{state}
+          AND expires_at &lt; #{now}
+        ORDER BY expires_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectMerchantPaidOrdersSummary" resultType="com.yifulu.market.infrastructure.mybatis.trade.PaidOrderSummaryRow">
+        SELECT COUNT(*) AS paid_order_count,
+               COALESCE(SUM(total_cents), 0) AS paid_gmv_cents
+        FROM trade_order
+        WHERE merchant_id = #{merchantId}
+          AND state IN ('ACTIVE', 'COMPLETED', 'CLOSED')
+          AND paid_at &gt;= #{fromInclusive}
+          AND paid_at &lt; #{toExclusive}
+    </select>
+
+    <select id="selectPlatformPaidOrdersSummary" resultType="com.yifulu.market.infrastructure.mybatis.trade.PaidOrderSummaryRow">
+        SELECT COUNT(*) AS paid_order_count,
+               COALESCE(SUM(total_cents), 0) AS paid_gmv_cents
+        FROM trade_order
+        WHERE state IN ('ACTIVE', 'COMPLETED', 'CLOSED')
+          AND paid_at &gt;= #{fromInclusive}
+          AND paid_at &lt; #{toExclusive}
+    </select>
+</mapper>

@@ -232,6 +232,14 @@ class MyBatisGuardUnitTest {
 
     @Test
     void tradeOrderRowSelectStatementsProjectEveryRecordComponent() {
+        DataSource stubDataSource = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> null);
+        Configuration config = MyBatisConfigurationGuard
+                .buildGuardedSessionFactory(stubDataSource,
+                        List.of(TradeOrderMapper.class, RelationalBatchMapper.class))
+                .getConfiguration();
         List<String> expectedColumns = java.util.Arrays.stream(TradeOrderRow.class.getRecordComponents())
                 .map(RecordComponent::getName)
                 .map(MyBatisGuardUnitTest::camelToSnake)
@@ -239,12 +247,20 @@ class MyBatisGuardUnitTest {
         int checkedStatements = 0;
         for (Class<?> mapper : List.of(TradeOrderMapper.class, RelationalBatchMapper.class)) {
             for (Method method : mapper.getDeclaredMethods()) {
-                Select select = method.getAnnotation(Select.class);
-                if (select == null || !returnsTradeOrderRow(method)) {
+                if (!returnsTradeOrderRow(method)) {
+                    continue;
+                }
+                String statementId = mapper.getName() + "." + method.getName();
+                if (!config.hasStatement(statementId)) {
                     continue;
                 }
                 checkedStatements++;
-                String sql = String.join("\n", select.value()).toLowerCase(Locale.ROOT);
+                var params = new java.util.HashMap<String, Object>();
+                params.put("ids", List.of("id_1"));
+                String sql = config.getMappedStatement(statementId)
+                        .getBoundSql(params)
+                        .getSql()
+                        .toLowerCase(Locale.ROOT);
                 for (String column : expectedColumns) {
                     assertTrue(
                             sql.contains(column),
