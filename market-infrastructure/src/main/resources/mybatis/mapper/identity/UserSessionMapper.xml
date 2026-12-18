@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.identity.UserSessionMapper">
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserSessionRow">
+        SELECT id, version, user_id, expires_at, revoked
+        FROM user_session
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO user_session (
+            id, version, user_id, expires_at, revoked, created_at, updated_at
+        ) VALUES (
+            #{id}, #{version}, #{userId}, #{expiresAt}, #{revoked}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="revokeById">
+        UPDATE user_session
+        SET revoked = 1,
+            version = version + 1,
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND revoked = 0
+    </update>
+
+    <update id="revokeAllActiveAndExpiredByUserId">
+        UPDATE user_session
+        SET revoked = 1,
+            version = version + 1,
+            updated_at = #{updatedAt}
+        WHERE user_id = #{userId}
+          AND revoked = 0
+    </update>
+
+    <delete id="deleteExpiredBefore">
+        DELETE FROM user_session
+        WHERE expires_at &lt; #{cutoff}
+        ORDER BY expires_at ASC
+        LIMIT #{limit}
+    </delete>
+
+</mapper>

@@ -36,16 +36,19 @@ import com.yifulu.market.domain.trade.model.valobj.FreightSettlement;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.trade.service.CheckoutFreight;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.apache.ibatis.annotations.Select;
+import javax.sql.DataSource;
+import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -357,33 +360,50 @@ class Lane3FreightDashboardAndPolicyFixesTest {
             assertEquals(1L, buyerDash.get("pendingAppointments"));
             assertEquals(1L, buyerDash.get("pendingAfterSales"));
 
-            // Verify MyBatis DashboardQueryMapper SQL statements directly (#652 + #642 + #643)
-            assertMapperSqlContains("countOrdersCreatedPlatform",
+            // Verify MyBatis DashboardQueryMapper SQL statements via MyBatisConfigurationGuard (#652 + #642 + #643)
+            DataSource stubDataSource = (DataSource) Proxy.newProxyInstance(
+                    DataSource.class.getClassLoader(),
+                    new Class<?>[]{DataSource.class},
+                    (proxy, method, args) -> null);
+            Configuration mybatisConfig = MyBatisConfigurationGuard
+                    .buildGuardedSessionFactory(stubDataSource, List.of(DashboardQueryMapper.class))
+                    .getConfiguration();
+            assertMapperSqlContains(mybatisConfig, "countOrdersCreatedPlatform",
                     new Class<?>[]{LocalDateTime.class, LocalDateTime.class},
                     "AWAITING_FREIGHT_QUOTE", "AWAITING_FREIGHT_CONFIRM");
-            assertMapperSqlContains("countOrdersCreatedByMerchant",
+            assertMapperSqlContains(mybatisConfig, "countOrdersCreatedByMerchant",
                     new Class<?>[]{String.class, LocalDateTime.class, LocalDateTime.class},
                     "AWAITING_FREIGHT_QUOTE", "AWAITING_FREIGHT_CONFIRM");
-            assertMapperSqlContains("countOrdersByStatePlatform",
+            assertMapperSqlContains(mybatisConfig, "countOrdersByStatePlatform",
                     new Class<?>[]{},
                     "AWAITING_FREIGHT_QUOTE", "AWAITING_FREIGHT_CONFIRM");
-            assertMapperSqlContains("countOrdersByStateByBuyer",
+            assertMapperSqlContains(mybatisConfig, "countOrdersByStateByBuyer",
                     new Class<?>[]{String.class, LocalDateTime.class, LocalDateTime.class},
                     "AWAITING_FREIGHT_QUOTE", "AWAITING_FREIGHT_CONFIRM");
-            assertMapperSqlContains("countBuyerPendingAppointments",
+            assertMapperSqlContains(mybatisConfig, "countBuyerPendingAppointments",
                     new Class<?>[]{String.class, LocalDateTime.class},
-                    "clearance_lot", "inventory_item", "requested_at > #{activeAt}");
+                    "clearance_lot", "inventory_item", "requested_at > ?");
             Method afterSalesMethod = DashboardQueryMapper.class.getMethod("countBuyerPendingAfterSales", String.class);
-            String afterSalesSql = String.join("\n", afterSalesMethod.getAnnotation(Select.class).value());
+            String afterSalesSql = mybatisConfig
+                    .getMappedStatement(DashboardQueryMapper.class.getName() + "." + afterSalesMethod.getName())
+                    .getBoundSql(null)
+                    .getSql();
             assertFalse(afterSalesSql.contains("'REJECTED'"),
                     "countBuyerPendingAfterSales must NOT exclude REJECTED: " + afterSalesSql);
         }
     }
 
-    private static void assertMapperSqlContains(String methodName, Class<?>[] paramTypes, String... tokens)
+    private static void assertMapperSqlContains(
+            Configuration mybatisConfig,
+            String methodName,
+            Class<?>[] paramTypes,
+            String... tokens)
             throws Exception {
         Method method = DashboardQueryMapper.class.getMethod(methodName, paramTypes);
-        String sql = String.join("\n", method.getAnnotation(Select.class).value());
+        String sql = mybatisConfig
+                .getMappedStatement(DashboardQueryMapper.class.getName() + "." + method.getName())
+                .getBoundSql(null)
+                .getSql();
         for (String token : tokens) {
             assertTrue(sql.contains(token), methodName + " SQL must contain " + token + ":\n" + sql);
         }

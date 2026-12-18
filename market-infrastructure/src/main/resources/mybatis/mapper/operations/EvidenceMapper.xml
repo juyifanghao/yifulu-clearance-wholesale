@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.EvidenceMapper">
+
+    <sql id="EvidenceColumns">
+        id, version, owner_id, media_type, sha256,
+        size_bytes, storage_key, purpose, created_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.EvidenceRow">
+        SELECT
+        <include refid="EvidenceColumns"/>
+        FROM evidence
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByStorageKey" resultType="com.yifulu.market.infrastructure.mybatis.operations.EvidenceRow">
+        SELECT
+        <include refid="EvidenceColumns"/>
+        FROM evidence
+        WHERE storage_key = #{storageKey}
+    </select>
+
+    <insert id="insertEvidence">
+        INSERT INTO evidence (
+            <include refid="EvidenceColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{mediaType}, #{sha256},
+            #{sizeBytes}, #{storageKey}, #{purpose}, #{createdAt}
+        )
+    </insert>
+
+</mapper>

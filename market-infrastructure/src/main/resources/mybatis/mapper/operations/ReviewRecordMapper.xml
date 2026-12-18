@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordMapper">
+
+    <sql id="ReviewRecordColumns">
+        id, version, owner_id, merchant_id, target_type,
+        target_id, target_version, decision, reason, snapshot_json,
+        reviewed_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordRow">
+        SELECT
+        <include refid="ReviewRecordColumns"/>
+        FROM review_record
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByMerchantFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordRow">
+        SELECT
+        <include refid="ReviewRecordColumns"/>
+        FROM review_record
+        WHERE merchant_id = #{merchantId}
+          AND (#{decision} IS NULL OR decision = #{decision})
+        ORDER BY reviewed_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantNextPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordRow">
+        SELECT
+        <include refid="ReviewRecordColumns"/>
+        FROM review_record
+        WHERE merchant_id = #{merchantId}
+          AND (#{decision} IS NULL OR decision = #{decision})
+          AND reviewed_at &lt;= #{cursorReviewedAt}
+          AND (reviewed_at &lt; #{cursorReviewedAt} OR id &lt; #{cursorId})
+        ORDER BY reviewed_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectAllKeyset" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordRow">
+        SELECT
+        <include refid="ReviewRecordColumns"/>
+        FROM review_record FORCE INDEX (PRIMARY)
+        WHERE id &gt; ''
+          AND (#{decision} IS NULL OR decision = #{decision})
+          AND reviewed_at &lt;= #{cursorReviewedAt}
+          AND (reviewed_at &lt; #{cursorReviewedAt} OR id &lt; #{cursorId})
+        ORDER BY reviewed_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertReviewRecord">
+        INSERT INTO review_record (
+            <include refid="ReviewRecordColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId}, #{targetType},
+            #{targetId}, #{targetVersion}, #{decision}, #{reason}, #{snapshotJson},
+            #{reviewedAt}
+        )
+    </insert>
+
+</mapper>

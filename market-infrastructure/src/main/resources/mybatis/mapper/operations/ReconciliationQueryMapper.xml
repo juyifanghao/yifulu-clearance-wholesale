@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.query.ReconciliationQueryMapper">
+
+    <select id="selectSucceededPaymentIdsInWindow" resultType="java.lang.String">
+        SELECT id
+        FROM payment_order
+        WHERE merchant_id = #{merchantId}
+          AND state = 'SUCCEEDED'
+          AND paid_at BETWEEN #{periodStart} AND #{periodEnd}
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectSucceededRefundIdsInWindow" resultType="java.lang.String">
+        SELECT id
+        FROM refund_order
+        WHERE merchant_id = #{merchantId}
+          AND state = 'SUCCEEDED'
+          AND COALESCE(provider_refunded_at, confirmed_at) BETWEEN #{periodStart} AND #{periodEnd}
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectSucceededRefundIdsByOrders" resultType="java.lang.String">
+        SELECT id
+        FROM refund_order
+        WHERE order_id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+          AND merchant_id = #{merchantId}
+          AND state = 'SUCCEEDED'
+          AND COALESCE(provider_refunded_at, confirmed_at) &lt;= #{periodEnd}
+        ORDER BY id ASC
+    </select>
+
+</mapper>

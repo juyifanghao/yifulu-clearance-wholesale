@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMapper">
+
+    <sql id="ReconciliationColumns">
+        id, version, owner_id, merchant_id, created_at,
+        source_reference, compared_rows, period_start, period_end,
+        channel, payee_ref, compared_payments, compared_refunds,
+        mismatches_json, status
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT
+        <include refid="ReconciliationColumns"/>
+        FROM reconciliation
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT
+        <include refid="ReconciliationColumns"/>
+        FROM reconciliation
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByStatusFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT
+        <include refid="ReconciliationColumns"/>
+        FROM reconciliation
+        WHERE status = #{status}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByStatusNextPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT
+        <include refid="ReconciliationColumns"/>
+        FROM reconciliation
+        WHERE status = #{status}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT
+        <include refid="ReconciliationColumns"/>
+        FROM reconciliation
+        WHERE merchant_id = #{merchantId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantNextPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT
+        <include refid="ReconciliationColumns"/>
+        FROM reconciliation
+        WHERE merchant_id = #{merchantId}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertReconciliation">
+        INSERT INTO reconciliation (
+            <include refid="ReconciliationColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId}, #{createdAt},
+            #{sourceReference}, #{comparedRows}, #{periodStart}, #{periodEnd},
+            #{channel}, #{payeeRef}, #{comparedPayments}, #{comparedRefunds},
+            #{mismatchesJson}, #{status}
+        )
+    </insert>
+
+</mapper>

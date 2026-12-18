@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.AuditLogMapper">
+
+    <sql id="AuditLogColumns">
+        id, version, owner_id, merchant_id, command,
+        target_type, target_id, request_key, occurred_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.AuditLogRow">
+        SELECT
+        <include refid="AuditLogColumns"/>
+        FROM audit_log
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectAllKeyset" resultType="com.yifulu.market.infrastructure.mybatis.operations.AuditLogRow">
+        SELECT
+        <include refid="AuditLogColumns"/>
+        FROM audit_log FORCE INDEX (ix_audit_log_time)
+        WHERE occurred_at &lt;= #{cursorOccurredAt}
+          AND (occurred_at &lt; #{cursorOccurredAt} OR id &lt; #{cursorId})
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertAuditLog">
+        INSERT INTO audit_log (
+            <include refid="AuditLogColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId}, #{command},
+            #{targetType}, #{targetId}, #{requestKey}, #{occurredAt}
+        )
+    </insert>
+
+</mapper>
