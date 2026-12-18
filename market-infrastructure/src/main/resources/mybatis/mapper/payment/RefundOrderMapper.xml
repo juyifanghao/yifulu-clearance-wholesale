@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderMapper">
+
+    <sql id="RefundOrderColumns">
+        id, version, owner_id, merchant_id, order_id, payment_id, after_sales_id,
+        amount_cents, state, provider_refund_no, provider_claim_key, wx_out_refund_no,
+        confirmed_at, requested_by, authorized_by, authorized_at,
+        provider_refunded_at, settlement_channel, provider_status, created_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" flushCache="true"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByOrderId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE order_id = #{orderId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="selectByPaymentIdAndState"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE payment_id = #{paymentId}
+          AND state = #{state}
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectByWxOutRefundNo"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE wx_out_refund_no = #{wxOutRefundNo}
+    </select>
+
+    <select id="selectIdByWxOutRefundNo" resultType="java.lang.String">
+        SELECT id
+        FROM refund_order
+        WHERE wx_out_refund_no = #{wxOutRefundNo}
+    </select>
+
+    <select id="selectByProviderClaimKey"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE provider_claim_key = #{providerClaimKey}
+    </select>
+
+    <select id="selectIdByProviderClaimKey" resultType="java.lang.String">
+        SELECT id
+        FROM refund_order
+        WHERE provider_claim_key = #{providerClaimKey}
+    </select>
+
+    <select id="selectByMerchantFirstPage"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAfterCursor"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND (created_at &lt; #{cursorCreatedAt}
+               OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerFirstPage"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAfterCursor"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT
+        <include refid="RefundOrderColumns"/>
+        FROM refund_order
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+          AND (created_at &lt; #{cursorCreatedAt}
+               OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="summarizeMerchantSucceededByWindow"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundWindowSummaryRow">
+        SELECT COUNT(*) AS record_count,
+               COALESCE(SUM(amount_cents), 0) AS total_amount_cents
+        FROM refund_order
+        WHERE merchant_id = #{merchantId}
+          AND CAST(merchant_id AS BINARY) = CAST(#{merchantId} AS BINARY)
+          AND state = #{state}
+          AND confirmed_at &gt;= #{fromInclusive}
+          AND confirmed_at &lt; #{toExclusive}
+    </select>
+
+    <select id="summarizePlatformSucceededByWindow"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundWindowSummaryRow">
+        SELECT COUNT(*) AS record_count,
+               COALESCE(SUM(amount_cents), 0) AS total_amount_cents
+        FROM refund_order
+        WHERE state = #{state}
+          AND confirmed_at &gt;= #{fromInclusive}
+          AND confirmed_at &lt; #{toExclusive}
+    </select>
+
+    <select id="selectIdsByPaymentChannelAndState" resultType="java.lang.String">
+        SELECT r.id
+        FROM refund_order r USE INDEX (ix_refund_order_state_id_payment)
+        STRAIGHT_JOIN payment_order p ON p.id = r.payment_id
+        WHERE r.state = #{state}
+          AND r.id &gt; #{afterId}
+          AND p.channel = #{channel}
+        ORDER BY r.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countByPaymentChannelAndState" resultType="int">
+        SELECT COUNT(*)
+        FROM refund_order r USE INDEX (ix_refund_order_state_id_payment)
+        STRAIGHT_JOIN payment_order p ON p.id = r.payment_id
+        WHERE r.state = #{state}
+          AND p.channel = #{channel}
+    </select>
+
+    <insert id="insertRefundOrder">
+        INSERT INTO refund_order (
+            <include refid="RefundOrderColumns"/>,
+            updated_at
+        ) VALUES (
+            #{id},
+            #{version},
+            #{ownerId},
+            #{merchantId},
+            #{orderId},
+            #{paymentId},
+            #{afterSalesId},
+            #{amountCents},
+            #{state},
+            #{providerRefundNo},
+            #{providerClaimKey},
+            #{wxOutRefundNo},
+            #{confirmedAt},
+            #{requestedBy},
+            #{authorizedBy},
+            #{authorizedAt},
+            #{providerRefundedAt},
+            #{settlementChannel},
+            #{providerStatus},
+            UTC_TIMESTAMP(3),
+            UTC_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updateRefundOrderOptimistic">
+        UPDATE refund_order
+        SET version = version + 1,
+            state = #{state},
+            provider_refund_no = #{providerRefundNo},
+            provider_claim_key = #{providerClaimKey},
+            confirmed_at = #{confirmedAt},
+            authorized_by = #{authorizedBy},
+            authorized_at = #{authorizedAt},
+            provider_refunded_at = #{providerRefundedAt},
+            settlement_channel = #{settlementChannel},
+            provider_status = #{providerStatus},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="updateRefundOrderOptimisticWithWxOutRefundNo">
+        UPDATE refund_order
+        SET version = version + 1,
+            state = #{state},
+            provider_refund_no = #{providerRefundNo},
+            provider_claim_key = #{providerClaimKey},
+            wx_out_refund_no = #{wxOutRefundNo},
+            confirmed_at = #{confirmedAt},
+            authorized_by = #{authorizedBy},
+            authorized_at = #{authorizedAt},
+            provider_refunded_at = #{providerRefundedAt},
+            settlement_channel = #{settlementChannel},
+            provider_status = #{providerStatus},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND version = #{expectedVersion}
+          AND ((wx_out_refund_no IS NULL AND state &lt;&gt; 'UNKNOWN' AND #{state} &lt;&gt; 'UNKNOWN')
+               OR CAST(wx_out_refund_no AS BINARY) = CAST(#{wxOutRefundNo} AS BINARY))
+    </update>
+
+</mapper>

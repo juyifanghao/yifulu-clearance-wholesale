@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherMapper">
+
+    <sql id="PaymentVoucherColumns">
+        id, version, owner_id, merchant_id, payment_id, evidence_ids_json,
+        payer_note, state, reviewed_by, bank_reference, submitted_at,
+        pre_verified_by, pre_verified_amount_cents, pre_verified_received_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" flushCache="true"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByPaymentId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE payment_id = #{paymentId}
+        ORDER BY submitted_at DESC, id DESC
+    </select>
+
+    <select id="selectByMerchantFirstPage"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY submitted_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAfterCursor"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND (submitted_at &lt; #{cursorSubmittedAt}
+               OR (submitted_at = #{cursorSubmittedAt} AND id &lt; #{cursorId}))
+        ORDER BY submitted_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByBankReference"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT
+        <include refid="PaymentVoucherColumns"/>
+        FROM payment_voucher
+        WHERE bank_reference = #{bankReference}
+        ORDER BY submitted_at DESC, id DESC
+    </select>
+
+    <insert id="insertVoucher">
+        INSERT INTO payment_voucher (
+            <include refid="PaymentVoucherColumns"/>,
+            updated_at
+        ) VALUES (
+            #{id},
+            #{version},
+            #{ownerId},
+            #{merchantId},
+            #{paymentId},
+            #{evidenceIdsJson},
+            #{payerNote},
+            #{state},
+            #{reviewedBy},
+            #{bankReference},
+            #{submittedAt},
+            #{preVerifiedBy},
+            #{preVerifiedAmountCents},
+            #{preVerifiedReceivedAt},
+            UTC_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updateVoucherOptimistic">
+        UPDATE payment_voucher
+        SET version = version + 1,
+            evidence_ids_json = #{evidenceIdsJson},
+            payer_note = #{payerNote},
+            state = #{state},
+            reviewed_by = #{reviewedBy},
+            bank_reference = #{bankReference},
+            pre_verified_by = #{preVerifiedBy},
+            pre_verified_amount_cents = #{preVerifiedAmountCents},
+            pre_verified_received_at = #{preVerifiedReceivedAt},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

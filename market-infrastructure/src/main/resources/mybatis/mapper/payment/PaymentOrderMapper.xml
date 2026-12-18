@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderMapper">
+
+    <sql id="PaymentOrderColumns">
+        id, version, owner_id, merchant_id, order_id, channel, payee_ref,
+        amount_cents, refunded_cents, state, provider_trade_no, provider_claim_key,
+        wx_out_trade_no, paid_at, voucher_deadline_at, verification_deadline_at,
+        prepay_requested_at, payer_open_id, created_at, claim_maker_by,
+        claim_maker_ref, claim_maker_received_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" flushCache="true"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByOrderId"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE order_id = #{orderId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectByProviderClaimKey"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE provider_claim_key = #{providerClaimKey}
+    </select>
+
+    <select id="selectIdByProviderClaimKey" resultType="java.lang.String">
+        SELECT id
+        FROM payment_order
+        WHERE provider_claim_key = #{providerClaimKey}
+    </select>
+
+    <select id="selectByWxOutTradeNo"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE wx_out_trade_no = #{wxOutTradeNo}
+    </select>
+
+    <select id="selectIdByWxOutTradeNo" resultType="java.lang.String">
+        SELECT id
+        FROM payment_order
+        WHERE wx_out_trade_no = #{wxOutTradeNo}
+    </select>
+
+    <select id="selectByMerchantFirstPage"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAfterCursor"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+          AND (created_at &lt; #{cursorCreatedAt}
+               OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerFirstPage"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAfterCursor"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT
+        <include refid="PaymentOrderColumns"/>
+        FROM payment_order
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+          AND (created_at &lt; #{cursorCreatedAt}
+               OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="summarizeMerchantSucceededByWindow"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentWindowSummaryRow">
+        SELECT COUNT(*) AS record_count,
+               COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
+               COALESCE(SUM(refunded_cents), 0) AS total_refunded_cents
+        FROM payment_order
+        WHERE merchant_id = #{merchantId}
+          AND CAST(merchant_id AS BINARY) = CAST(#{merchantId} AS BINARY)
+          AND state = #{state}
+          AND paid_at &gt;= #{fromInclusive}
+          AND paid_at &lt; #{toExclusive}
+    </select>
+
+    <select id="summarizePlatformSucceededByWindow"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentWindowSummaryRow">
+        SELECT COUNT(*) AS record_count,
+               COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
+               COALESCE(SUM(refunded_cents), 0) AS total_refunded_cents
+        FROM payment_order
+        WHERE state = #{state}
+          AND paid_at &gt;= #{fromInclusive}
+          AND paid_at &lt; #{toExclusive}
+    </select>
+
+    <select id="selectIdsByChannelAndState" resultType="java.lang.String">
+        SELECT id
+        FROM payment_order USE INDEX (ix_payment_order_channel_state_id)
+        WHERE channel = #{channel}
+          AND state = #{state}
+          AND id &gt; #{afterId}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertPaymentOrder">
+        INSERT INTO payment_order (
+            <include refid="PaymentOrderColumns"/>,
+            updated_at
+        ) VALUES (
+            #{id},
+            #{version},
+            #{ownerId},
+            #{merchantId},
+            #{orderId},
+            #{channel},
+            #{payeeRef},
+            #{amountCents},
+            #{refundedCents},
+            #{state},
+            #{providerTradeNo},
+            #{providerClaimKey},
+            #{wxOutTradeNo},
+            #{paidAt},
+            #{voucherDeadlineAt},
+            #{verificationDeadlineAt},
+            #{prepayRequestedAt},
+            #{payerOpenId},
+            UTC_TIMESTAMP(3),
+            #{claimMakerBy},
+            #{claimMakerRef},
+            #{claimMakerReceivedAt},
+            UTC_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updatePaymentOrderOptimistic">
+        UPDATE payment_order
+        SET version = version + 1,
+            channel = #{channel},
+            payee_ref = #{payeeRef},
+            refunded_cents = #{refundedCents},
+            state = #{state},
+            provider_trade_no = #{providerTradeNo},
+            provider_claim_key = #{providerClaimKey},
+            paid_at = #{paidAt},
+            voucher_deadline_at = #{voucherDeadlineAt},
+            verification_deadline_at = #{verificationDeadlineAt},
+            prepay_requested_at = #{prepayRequestedAt},
+            payer_open_id = #{payerOpenId},
+            claim_maker_by = #{claimMakerBy},
+            claim_maker_ref = #{claimMakerRef},
+            claim_maker_received_at = #{claimMakerReceivedAt},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="updatePaymentOrderOptimisticWithWxOutTradeNo">
+        UPDATE payment_order
+        SET version = version + 1,
+            channel = #{channel},
+            payee_ref = #{payeeRef},
+            refunded_cents = #{refundedCents},
+            state = #{state},
+            provider_trade_no = #{providerTradeNo},
+            provider_claim_key = #{providerClaimKey},
+            wx_out_trade_no = #{wxOutTradeNo},
+            paid_at = #{paidAt},
+            voucher_deadline_at = #{voucherDeadlineAt},
+            verification_deadline_at = #{verificationDeadlineAt},
+            prepay_requested_at = #{prepayRequestedAt},
+            payer_open_id = #{payerOpenId},
+            claim_maker_by = #{claimMakerBy},
+            claim_maker_ref = #{claimMakerRef},
+            claim_maker_received_at = #{claimMakerReceivedAt},
+            updated_at = UTC_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND version = #{expectedVersion}
+          AND (wx_out_trade_no IS NULL OR CAST(wx_out_trade_no AS BINARY) = CAST(#{wxOutTradeNo} AS BINARY))
+    </update>
+
+</mapper>
