@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper">
+
+    <sql id="WholesaleOfferColumns">
+        id, version, merchant_id, stock_id, spu_id, sku_code, title, category_code, unit,
+        min_order_qty, purchase_step, min_price_cents, tiers_json, images_json, specs_json,
+        mixed_group_id, supports_ship, supports_pickup,
+        delivery_fee_cents, description, fulfillment_mode, supplier_id,
+        supplier_sku_code, supplier_cost_cents,
+        state, review_reason, published_at,
+        base_unit, units_per_package, sample_unit_price_cents, max_sample_qty
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferRow">
+        SELECT
+        <include refid="WholesaleOfferColumns"/>
+        FROM wholesale_offer
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferRow">
+        SELECT
+        <include refid="WholesaleOfferColumns"/>
+        FROM wholesale_offer
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <insert id="insertOffer">
+        INSERT INTO wholesale_offer (
+            id, version, merchant_id, stock_id, spu_id, sku_code, sku_code_norm, title, category_code, unit,
+            min_order_qty, purchase_step, min_price_cents, tiers_json, images_json, specs_json,
+            mixed_group_id, supports_ship, supports_pickup,
+            delivery_fee_cents, description, fulfillment_mode, supplier_id,
+            supplier_sku_code, supplier_cost_cents,
+            state, review_reason, published_at,
+            base_unit, units_per_package, sample_unit_price_cents, max_sample_qty,
+            created_at, updated_at
+        ) VALUES (
+            #{id}, #{version}, #{merchantId}, #{stockId}, #{spuId}, #{skuCode}, #{skuCodeNorm}, #{title}, #{categoryCode}, #{unit},
+            #{minOrderQty}, #{purchaseStep}, #{minPriceCents}, #{tiersJson}, #{imagesJson}, #{specsJson},
+            #{mixedGroupId}, #{supportsShip}, #{supportsPickup},
+            #{deliveryFeeCents}, #{description}, #{fulfillmentMode}, #{supplierId},
+            #{supplierSkuCode}, #{supplierCostCents},
+            #{state}, #{reviewReason}, #{publishedAt},
+            #{baseUnit}, #{unitsPerPackage}, #{sampleUnitPriceCents}, #{maxSampleQty},
+            CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updateOfferOptimistic">
+        UPDATE wholesale_offer
+        SET stock_id = #{stockId},
+            spu_id = #{spuId},
+            sku_code = #{skuCode},
+            sku_code_norm = #{skuCodeNorm},
+            title = #{title},
+            category_code = #{categoryCode},
+            unit = #{unit},
+            min_order_qty = #{minOrderQty},
+            purchase_step = #{purchaseStep},
+            min_price_cents = #{minPriceCents},
+            tiers_json = #{tiersJson},
+            images_json = #{imagesJson},
+            specs_json = #{specsJson},
+            mixed_group_id = #{mixedGroupId},
+            supports_ship = #{supportsShip},
+            supports_pickup = #{supportsPickup},
+            delivery_fee_cents = #{deliveryFeeCents},
+            description = #{description},
+            fulfillment_mode = #{fulfillmentMode},
+            supplier_id = #{supplierId},
+            supplier_sku_code = #{supplierSkuCode},
+            supplier_cost_cents = #{supplierCostCents},
+            state = #{state},
+            review_reason = #{reviewReason},
+            published_at = #{publishedAt},
+            base_unit = #{baseUnit},
+            units_per_package = #{unitsPerPackage},
+            sample_unit_price_cents = #{sampleUnitPriceCents},
+            max_sample_qty = #{maxSampleQty},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

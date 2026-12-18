@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.catalog.mapper.CategoryMapper">
+
+    <sql id="CategoryColumns">
+        code, version, name, parent_code, scenes_json, sort_order, enabled
+    </sql>
+
+    <select id="selectByCode" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.CategoryRow">
+        SELECT
+        <include refid="CategoryColumns"/>
+        FROM category
+        WHERE code = #{code}
+    </select>
+
+    <select id="selectEnabled" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.CategoryRow">
+        SELECT
+        <include refid="CategoryColumns"/>
+        FROM category
+        WHERE enabled = 1
+        ORDER BY sort_order ASC, code ASC
+    </select>
+
+    <insert id="insertCategory">
+        INSERT INTO category (
+            <include refid="CategoryColumns"/>,
+            updated_at
+        ) VALUES (
+            #{code}, #{version}, #{name}, #{parentCode}, #{scenesJson}, #{sortOrder}, #{enabled}, CURRENT_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updateCategoryOptimistic">
+        UPDATE category
+        SET name = #{name},
+            parent_code = #{parentCode},
+            scenes_json = #{scenesJson},
+            sort_order = #{sortOrder},
+            enabled = #{enabled},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE code = #{code}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

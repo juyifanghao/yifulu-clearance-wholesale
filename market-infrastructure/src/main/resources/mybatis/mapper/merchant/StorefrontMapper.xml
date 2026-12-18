@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.merchant.StorefrontMapper">
+
+    <sql id="StorefrontColumns">
+        merchant_id,
+        version,
+        owner_id,
+        shop_name,
+        logo_ref,
+        intro,
+        service_phone,
+        pickup_address,
+        updated_at,
+        freight_config_json
+    </sql>
+
+    <select id="selectByMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.merchant.StorefrontRow">
+        SELECT
+        <include refid="StorefrontColumns"/>
+        FROM storefront
+        WHERE merchant_id = #{merchantId}
+    </select>
+
+    <insert id="insertStorefront">
+        INSERT INTO storefront (
+            <include refid="StorefrontColumns"/>
+        ) VALUES (
+            #{merchantId},
+            #{version},
+            #{ownerId},
+            #{shopName},
+            #{logoRef},
+            #{intro},
+            #{servicePhone},
+            #{pickupAddress},
+            #{updatedAt},
+            #{freightConfigJson}
+        )
+    </insert>
+
+    <update id="updateStorefrontOptimistic">
+        UPDATE storefront
+        SET version = version + 1,
+            shop_name = #{shopName},
+            logo_ref = #{logoRef},
+            intro = #{intro},
+            service_phone = #{servicePhone},
+            pickup_address = #{pickupAddress},
+            updated_at = #{updatedAt},
+            freight_config_json = #{freightConfigJson}
+        WHERE merchant_id = #{merchantId}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

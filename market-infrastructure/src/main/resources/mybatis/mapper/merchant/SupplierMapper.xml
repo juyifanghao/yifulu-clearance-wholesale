@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.merchant.SupplierMapper">
+
+    <sql id="SupplierColumns">
+        id,
+        version,
+        merchant_id,
+        name,
+        contact_name,
+        contact_phone,
+        state,
+        api_key_hash,
+        api_key_prefix,
+        note
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT
+        <include refid="SupplierColumns"/>
+        FROM supplier
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId" resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT
+        <include refid="SupplierColumns"/>
+        FROM supplier
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectActiveByApiKeyHash" resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT
+        <include refid="SupplierColumns"/>
+        FROM supplier
+        WHERE api_key_hash = #{apiKeyHash}
+          AND state = 'ACTIVE'
+    </select>
+
+    <select id="selectByMerchantAndState" resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT
+        <include refid="SupplierColumns"/>
+        FROM supplier
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchantAllStates" resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT
+        <include refid="SupplierColumns"/>
+        FROM supplier
+        WHERE merchant_id = #{merchantId}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectActiveByMemberUserId" resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT sup.id,
+               sup.version,
+               sup.merchant_id,
+               sup.name,
+               sup.contact_name,
+               sup.contact_phone,
+               sup.state,
+               sup.api_key_hash,
+               sup.api_key_prefix,
+               sup.note
+        FROM supplier_member sm
+        INNER JOIN supplier sup ON sup.id = sm.supplier_id
+        WHERE sm.user_id = #{userId}
+          AND sup.state = 'ACTIVE'
+        ORDER BY sm.supplier_id ASC
+    </select>
+
+    <select id="selectMemberUserIdsBySupplierId" resultType="java.lang.String">
+        SELECT user_id
+        FROM supplier_member
+        WHERE supplier_id = #{supplierId}
+        ORDER BY user_id ASC
+    </select>
+
+    <select id="selectMembersBySupplierIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierMemberRow">
+        SELECT supplier_id, user_id
+        FROM supplier_member
+        WHERE supplier_id IN
+        <foreach collection="supplierIds" item="sid" open="(" separator="," close=")">
+            #{sid}
+        </foreach>
+        ORDER BY supplier_id ASC, user_id ASC
+    </select>
+
+    <insert id="insertSupplier">
+        INSERT INTO supplier (
+            <include refid="SupplierColumns"/>
+        ) VALUES (
+            #{id},
+            #{version},
+            #{merchantId},
+            #{name},
+            #{contactName},
+            #{contactPhone},
+            #{state},
+            #{apiKeyHash},
+            #{apiKeyPrefix},
+            #{note}
+        )
+    </insert>
+
+    <update id="updateSupplierOptimistic">
+        UPDATE supplier
+        SET version = version + 1,
+            name = #{name},
+            contact_name = #{contactName},
+            contact_phone = #{contactPhone},
+            state = #{state},
+            api_key_hash = #{apiKeyHash},
+            api_key_prefix = #{apiKeyPrefix},
+            note = #{note}
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <insert id="insertMember">
+        INSERT INTO supplier_member (supplier_id, user_id)
+        VALUES (#{supplierId}, #{userId})
+    </insert>
+
+    <delete id="deleteMember">
+        DELETE FROM supplier_member
+        WHERE supplier_id = #{supplierId}
+          AND user_id = #{userId}
+    </delete>
+
+</mapper>

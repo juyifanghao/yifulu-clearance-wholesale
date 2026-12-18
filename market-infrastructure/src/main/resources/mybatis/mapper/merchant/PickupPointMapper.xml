@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.merchant.PickupPointMapper">
+
+    <sql id="PickupPointColumns">
+        id,
+        version,
+        merchant_id,
+        name,
+        address,
+        contact_phone,
+        business_hours,
+        enabled,
+        updated_at,
+        supports_heavy_clearance
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow">
+        SELECT
+        <include refid="PickupPointColumns"/>
+        FROM pickup_point
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow">
+        SELECT
+        <include refid="PickupPointColumns"/>
+        FROM pickup_point
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectEnabledByMerchantKeyset"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow">
+        SELECT
+        <include refid="PickupPointColumns"/>
+        FROM pickup_point USE INDEX (ix_pickup_point_merchant_enabled)
+        WHERE merchant_id = #{merchantId}
+          AND enabled = 1
+          AND id &gt; #{afterId}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countEnabledByMerchant" resultType="long">
+        SELECT COUNT(*)
+        FROM pickup_point
+        WHERE merchant_id = #{merchantId}
+          AND enabled = 1
+    </select>
+
+    <insert id="insertPickupPoint">
+        INSERT INTO pickup_point (
+            <include refid="PickupPointColumns"/>
+        ) VALUES (
+            #{id},
+            #{version},
+            #{merchantId},
+            #{name},
+            #{address},
+            #{contactPhone},
+            #{businessHours},
+            #{enabled},
+            #{updatedAt},
+            #{supportsHeavyClearance}
+        )
+    </insert>
+
+    <update id="updatePickupPointOptimistic">
+        UPDATE pickup_point
+        SET version = version + 1,
+            name = #{name},
+            address = #{address},
+            contact_phone = #{contactPhone},
+            business_hours = #{businessHours},
+            enabled = #{enabled},
+            updated_at = #{updatedAt},
+            supports_heavy_clearance = #{supportsHeavyClearance}
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

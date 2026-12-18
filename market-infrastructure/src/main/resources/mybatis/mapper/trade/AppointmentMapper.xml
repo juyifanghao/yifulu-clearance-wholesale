@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.trade.AppointmentMapper">
+
+    <sql id="AppointmentColumns">
+        id, version, owner_id, merchant_id, lot_id, requested_at,
+        message, state, reply, contact_phone, updated_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndMerchantId"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE id = #{id}
+          AND merchant_id = #{merchantId}
+    </select>
+
+    <select id="selectByIdAndOwnerId"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO appointment (
+            <include refid="AppointmentColumns"/>
+        ) VALUES (
+            #{row.id}, #{row.version}, #{row.ownerId}, #{row.merchantId}, #{row.lotId},
+            #{row.requestedAt}, #{row.message}, #{row.state}, #{row.reply}, #{row.contactPhone}, #{row.updatedAt}
+        )
+    </insert>
+
+    <update id="updateOptimistic">
+        UPDATE appointment
+        SET version = version + 1,
+            requested_at = #{requestedAt},
+            message = #{message},
+            state = #{state},
+            reply = #{reply},
+            contact_phone = #{contactPhone},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+    <select id="selectByMerchantAndState"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE merchant_id = #{merchantId}
+          AND state = #{state}
+        ORDER BY requested_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByMerchant" resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE merchant_id = #{merchantId}
+        ORDER BY requested_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerAndState"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE owner_id = #{ownerId}
+          AND state = #{state}
+        ORDER BY requested_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwner" resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE owner_id = #{ownerId}
+        ORDER BY requested_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

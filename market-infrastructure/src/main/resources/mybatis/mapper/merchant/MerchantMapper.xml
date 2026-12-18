@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.merchant.MerchantMapper">
+
+    <sql id="MerchantColumns">
+        id,
+        version,
+        owner_id,
+        legal_name,
+        qualification_ref,
+        categories_json,
+        state,
+        reason,
+        payee_ref,
+        seller_type,
+        supported_invoice_types,
+        price_tax_inclusive,
+        freight_invoicable,
+        invoice_lead_days
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
+        SELECT
+        <include refid="MerchantColumns"/>
+        FROM merchant
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
+        SELECT
+        <include refid="MerchantColumns"/>
+        FROM merchant
+        WHERE owner_id = #{ownerId}
+        LIMIT 1
+    </select>
+
+    <select id="selectByPayeeRef" resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
+        SELECT
+        <include refid="MerchantColumns"/>
+        FROM merchant
+        WHERE payee_ref = #{payeeRef}
+        LIMIT 1
+    </select>
+
+    <select id="selectByStateKeyset" resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
+        SELECT
+        <include refid="MerchantColumns"/>
+        FROM merchant
+        WHERE state = #{state}
+          AND id &gt; #{afterId}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertMerchant">
+        INSERT INTO merchant (
+            <include refid="MerchantColumns"/>
+        ) VALUES (
+            #{id},
+            #{version},
+            #{ownerId},
+            #{legalName},
+            #{qualificationRef},
+            #{categoriesJson},
+            #{state},
+            #{reason},
+            #{payeeRef},
+            #{sellerType},
+            #{supportedInvoiceTypes},
+            #{priceTaxInclusive},
+            #{freightInvoicable},
+            #{invoiceLeadDays}
+        )
+    </insert>
+
+    <update id="updateMerchantOptimistic">
+        UPDATE merchant
+        SET version = version + 1,
+            legal_name = #{legalName},
+            qualification_ref = #{qualificationRef},
+            categories_json = #{categoriesJson},
+            state = #{state},
+            reason = #{reason},
+            payee_ref = #{payeeRef},
+            seller_type = #{sellerType},
+            supported_invoice_types = #{supportedInvoiceTypes},
+            price_tax_inclusive = #{priceTaxInclusive},
+            freight_invoicable = #{freightInvoicable},
+            invoice_lead_days = #{invoiceLeadDays}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

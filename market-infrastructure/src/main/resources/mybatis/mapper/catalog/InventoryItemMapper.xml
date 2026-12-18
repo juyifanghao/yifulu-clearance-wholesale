@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapper">
+
+    <sql id="InventoryItemColumns">
+        id, version, merchant_id, on_hand, reserved, sold, replenishable, refund_restock_quota
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
+        SELECT
+        <include refid="InventoryItemColumns"/>
+        FROM inventory_item
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
+        SELECT
+        <include refid="InventoryItemColumns"/>
+        FROM inventory_item
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdsForUpdate"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
+        SELECT
+        <include refid="InventoryItemColumns"/>
+        FROM inventory_item
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY id ASC
+        FOR UPDATE
+    </select>
+
+    <insert id="insertItem">
+        INSERT INTO inventory_item (
+            <include refid="InventoryItemColumns"/>,
+            updated_at
+        ) VALUES (
+            #{id}, #{version}, #{merchantId}, #{onHand}, #{reserved}, #{sold},
+            #{replenishable}, #{refundRestockQuota}, CURRENT_TIMESTAMP(3)
+        )
+    </insert>
+
+    <update id="updateItemOptimistic">
+        UPDATE inventory_item
+        SET on_hand = #{onHand},
+            reserved = #{reserved},
+            sold = #{sold},
+            replenishable = #{replenishable},
+            refund_restock_quota = #{refundRestockQuota},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+    <select id="selectLowStockByMerchant"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
+        SELECT
+        <include refid="InventoryItemColumns"/>
+        FROM inventory_item
+        WHERE merchant_id = #{merchantId}
+          AND (on_hand - reserved) &lt;= #{threshold}
+        ORDER BY (on_hand - reserved) ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+</mapper>
