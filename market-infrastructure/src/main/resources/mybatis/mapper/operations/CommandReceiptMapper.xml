@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptMapper">
+
+    <sql id="CommandReceiptColumns">
+        id, version, owner_id, command, fingerprint,
+        result_type, result_json, created_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptRow">
+        SELECT
+        <include refid="CommandReceiptColumns"/>
+        FROM command_receipt
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdAndOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptRow">
+        SELECT
+        <include refid="CommandReceiptColumns"/>
+        FROM command_receipt
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="selectByOwnerFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptRow">
+        SELECT
+        <include refid="CommandReceiptColumns"/>
+        FROM command_receipt
+        WHERE owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerNextPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.CommandReceiptRow">
+        SELECT
+        <include refid="CommandReceiptColumns"/>
+        FROM command_receipt
+        WHERE owner_id = #{ownerId}
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertReceipt">
+        INSERT INTO command_receipt (
+            <include refid="CommandReceiptColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{command}, #{fingerprint},
+            #{resultType}, #{resultJson}, #{createdAt}
+        )
+    </insert>
+
+    <update id="updateOptimistic">
+        UPDATE command_receipt
+        SET version = version + 1,
+            result_type = #{resultType},
+            result_json = #{resultJson}
+        WHERE id = #{id}
+          AND id COLLATE utf8mb4_bin = #{id}
+          AND owner_id COLLATE utf8mb4_bin = #{ownerId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <delete id="deleteCreatedBefore">
+        DELETE FROM command_receipt
+        WHERE created_at &lt; #{cutoff}
+        ORDER BY created_at ASC, id ASC
+        LIMIT #{limit}
+    </delete>
+
+</mapper>

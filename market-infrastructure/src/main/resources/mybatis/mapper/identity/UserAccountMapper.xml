@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.identity.UserAccountMapper">
+
+    <sql id="UserAccountColumns">
+        id, version, login, password_hash, open_id, enabled
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
+        SELECT
+        <include refid="UserAccountColumns"/>
+        FROM user_account
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByLogin" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
+        SELECT
+        <include refid="UserAccountColumns"/>
+        FROM user_account
+        WHERE login = #{login}
+    </select>
+
+    <select id="selectIdByLogin" resultType="java.lang.String">
+        SELECT id
+        FROM user_account
+        WHERE login = #{login}
+    </select>
+
+    <select id="selectByOpenId" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
+        SELECT
+        <include refid="UserAccountColumns"/>
+        FROM user_account
+        WHERE open_id = #{openId}
+    </select>
+
+    <select id="selectIdByOpenId" resultType="java.lang.String">
+        SELECT id
+        FROM user_account
+        WHERE open_id = #{openId}
+    </select>
+
+    <select id="selectByEnabledPage" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
+        SELECT
+        <include refid="UserAccountColumns"/>
+        FROM user_account FORCE INDEX (ix_user_account_enabled_updated)
+        WHERE enabled = #{enabled}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO user_account (
+            id, version, login, password_hash,
+            open_id, enabled, created_at, updated_at
+        ) VALUES (
+            #{id}, #{version}, #{login}, #{passwordHash},
+            #{openId}, #{enabled}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateOptimistic">
+        UPDATE user_account
+        SET version = version + 1,
+            login = #{login},
+            password_hash = #{passwordHash},
+            open_id = #{openId},
+            enabled = #{enabled},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

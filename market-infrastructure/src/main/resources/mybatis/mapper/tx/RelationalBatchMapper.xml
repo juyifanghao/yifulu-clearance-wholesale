@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.tx.RelationalBatchMapper">
+
+    <sql id="ShipmentColumns">
+        id, version, owner_id, merchant_id, order_id, method, carrier, tracking_no,
+        pickup_location, pickup_expires_at, pickup_code_enc, pickup_code_hash, state, fulfillment_mode,
+        supplier_id, dispatch_id, tracking_source, carrier_code, external_shipment_no,
+        tracking_correction_count, previous_carrier, previous_tracking_no, created_at, updated_at
+    </sql>
+
+    <select id="selectTradeOrdersByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
+        SELECT id, version, owner_id, merchant_id, scene, seller_type,
+               goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
+               delivery_method, receiver, phone_enc, phone_bidx, address,
+               pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+               payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at,
+               freight_mode, freight_settlement, freight_note, purchase_purpose,
+               disclosure_ack_digest, disclosure_ack_at,
+               tax_supported_invoice_types, tax_price_inclusive,
+               tax_freight_invoicable, tax_issue_lead_days, preview_id
+        FROM trade_order
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectPaymentOrdersByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT id, version, owner_id, merchant_id, order_id, channel,
+               payee_ref, amount_cents, refunded_cents, state,
+               provider_trade_no, provider_claim_key, wx_out_trade_no, paid_at,
+               voucher_deadline_at, verification_deadline_at, prepay_requested_at,
+               payer_open_id, created_at,
+               claim_maker_by, claim_maker_ref, claim_maker_received_at
+        FROM payment_order
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectRefundOrdersByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow">
+        SELECT id, version, owner_id, merchant_id, order_id, payment_id, after_sales_id,
+               amount_cents, state, provider_refund_no, provider_claim_key, wx_out_refund_no,
+               confirmed_at, requested_by, authorized_by, authorized_at, provider_refunded_at,
+               settlement_channel, provider_status, created_at
+        FROM refund_order
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectPaymentVouchersByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT id, version, owner_id, merchant_id, payment_id, evidence_ids_json, payer_note,
+               state, reviewed_by, bank_reference, submitted_at,
+               pre_verified_by, pre_verified_amount_cents, pre_verified_received_at
+        FROM payment_voucher
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectAfterSalesCasesByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseRow">
+        SELECT id, version, owner_id, merchant_id, order_id, type,
+               freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json,
+               state, decision_reason, return_carrier, return_tracking, created_at, review_deadline, updated_at,
+               resolution_mode, counter_amounts_json, asset_claims_json
+        FROM after_sales_case
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectShipmentsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectDropshipShipmentsByOrderIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_order_id)
+        WHERE order_id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+          AND fulfillment_mode = 'SUPPLIER_DROPSHIP'
+        <if test="merchantId != null">
+          AND merchant_id = #{merchantId}
+        </if>
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectFulfillmentDispatchesByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow">
+        SELECT id, version, merchant_id, order_id, supplier_id, scene,
+               receiver, phone_enc, address, state, created_at, updated_at
+        FROM fulfillment_dispatch
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectPickupPointsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow">
+        SELECT id, version, merchant_id, name, address, contact_phone,
+               business_hours, enabled, supports_heavy_clearance, updated_at
+        FROM pickup_point
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectClearanceLotsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotRow">
+        SELECT id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+               negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
+               disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
+               disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
+               supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
+               supplier_id, supplier_sku_code, supplier_cost_cents,
+               state, review_reason, published_at,
+               base_unit, units_per_package, allowed_pickup_point_ids_json
+        FROM clearance_lot
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectClearanceLotAssetsByLotIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotAssetRow">
+        SELECT lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit
+        FROM clearance_lot_asset
+        WHERE lot_id IN
+        <foreach collection="lotIds" item="lotId" open="(" separator="," close=")">
+            #{lotId}
+        </foreach>
+        ORDER BY lot_id ASC, seq_no ASC
+    </select>
+
+    <select id="selectWholesaleOffersByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.WholesaleOfferRow">
+        SELECT id, version, merchant_id, stock_id, spu_id, sku_code, title, category_code, unit,
+               min_order_qty, purchase_step, min_price_cents, tiers_json, images_json, specs_json,
+               mixed_group_id, supports_ship, supports_pickup,
+               delivery_fee_cents, description, fulfillment_mode, supplier_id,
+               supplier_sku_code, supplier_cost_cents,
+               state, review_reason, published_at,
+               base_unit, units_per_package, sample_unit_price_cents, max_sample_qty
+        FROM wholesale_offer
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectInventoryItemsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
+        SELECT id, version, merchant_id, on_hand, reserved, sold, replenishable, refund_restock_quota
+        FROM inventory_item
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectCategoriesByCodes"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.CategoryRow">
+        SELECT code, version, name, parent_code, scenes_json, sort_order, enabled
+        FROM category
+        WHERE code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+    </select>
+
+    <select id="selectMixedBatchPoliciesByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.MixedBatchPolicyRow">
+        SELECT id, version, merchant_id, threshold_type, minimum_value,
+               waive_sku_minimum, quantity_unit, enabled
+        FROM mixed_batch_policy
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectMerchantsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
+        SELECT id, version, owner_id, legal_name, qualification_ref, categories_json,
+               state, reason, payee_ref, seller_type,
+               supported_invoice_types, price_tax_inclusive, freight_invoicable, invoice_lead_days
+        FROM merchant
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectStorefrontsByMerchantIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.StorefrontRow">
+        SELECT merchant_id, version, owner_id, shop_name, logo_ref, intro,
+               service_phone, pickup_address, updated_at, freight_config_json
+        FROM storefront
+        WHERE merchant_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectSuppliersByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.merchant.SupplierRow">
+        SELECT id, version, merchant_id, name, contact_name, contact_phone,
+               state, api_key_hash, api_key_prefix, note
+        FROM supplier
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectUserAccountsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
+        SELECT id, version, login, password_hash, open_id, enabled
+        FROM user_account
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectQuotationsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
+               quantity, goods_total_cents, message, state, expires_at, order_id,
+               created_at, updated_at
+        FROM quotation
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectAppointmentsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT id, version, owner_id, merchant_id, lot_id, requested_at,
+               message, state, reply, contact_phone, updated_at
+        FROM appointment
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectInvoiceRequestsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
+               invoice_type, buyer_kind, title, tax_id, email,
+               bank_name, bank_account_enc, register_address, register_phone,
+               state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
+               red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
+               red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
+        FROM invoice_request
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectReconciliationsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.ReconciliationRow">
+        SELECT id, version, owner_id, merchant_id, created_at, source_reference,
+               compared_rows, period_start, period_end, channel, payee_ref,
+               compared_payments, compared_refunds, mismatches_json, status
+        FROM reconciliation
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+</mapper>

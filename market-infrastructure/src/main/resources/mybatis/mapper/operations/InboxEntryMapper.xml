@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.InboxEntryMapper">
+
+    <sql id="InboxEntryColumns">
+        id, version, owner_id, merchant_id,
+        event_type, target_id, occurred_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.InboxEntryRow">
+        SELECT
+        <include refid="InboxEntryColumns"/>
+        FROM inbox_entry
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByOwnerFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.InboxEntryRow">
+        SELECT
+        <include refid="InboxEntryColumns"/>
+        FROM inbox_entry
+        WHERE owner_id = #{ownerId}
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByOwnerNextPage" resultType="com.yifulu.market.infrastructure.mybatis.operations.InboxEntryRow">
+        SELECT
+        <include refid="InboxEntryColumns"/>
+        FROM inbox_entry
+        WHERE owner_id = #{ownerId}
+          AND occurred_at &lt;= #{cursorOccurredAt}
+          AND (occurred_at &lt; #{cursorOccurredAt} OR id &lt; #{cursorId})
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO inbox_entry (
+            <include refid="InboxEntryColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{merchantId},
+            #{eventType}, #{targetId}, #{occurredAt}
+        )
+    </insert>
+
+</mapper>

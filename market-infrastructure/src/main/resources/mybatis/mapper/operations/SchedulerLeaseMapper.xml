@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.SchedulerLeaseMapper">
+
+    <sql id="SchedulerLeaseColumns">
+        id, version, holder_id, leased_until, updated_at
+    </sql>
+
+    <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.operations.SchedulerLeaseRow">
+        SELECT
+        <include refid="SchedulerLeaseColumns"/>
+        FROM scheduler_lease
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insertIgnoreLease">
+        INSERT IGNORE INTO scheduler_lease (
+            <include refid="SchedulerLeaseColumns"/>
+        ) VALUES (
+            #{id}, 0, #{holderId}, #{leasedUntil}, #{now}
+        )
+    </insert>
+
+    <update id="tryRenewOrTakeover">
+        UPDATE scheduler_lease
+        SET holder_id = #{holderId},
+            leased_until = #{leasedUntil},
+            updated_at = #{now},
+            version = version + 1
+        WHERE id = #{id}
+          AND id COLLATE utf8mb4_bin = #{id}
+          AND (holder_id COLLATE utf8mb4_bin = #{holderId} OR leased_until &lt;= #{now})
+    </update>
+
+    <insert id="insertSchedulerLease">
+        INSERT INTO scheduler_lease (
+            <include refid="SchedulerLeaseColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{holderId}, #{leasedUntil}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateSchedulerLeaseOptimistic">
+        UPDATE scheduler_lease
+        SET version = #{newVersion},
+            holder_id = #{holderId},
+            leased_until = #{leasedUntil},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="releaseOwnedLease">
+        UPDATE scheduler_lease
+        SET leased_until = #{now},
+            updated_at = #{now},
+            version = version + 1
+        WHERE id = #{id}
+          AND id COLLATE utf8mb4_bin = #{id}
+          AND holder_id COLLATE utf8mb4_bin = #{holderId}
+    </update>
+
+</mapper>
