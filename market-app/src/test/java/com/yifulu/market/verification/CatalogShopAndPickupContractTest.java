@@ -21,8 +21,10 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQuerySqlProvider;
+import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -30,10 +32,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.apache.ibatis.builder.SqlSourceBuilder;
+import javax.sql.DataSource;
 import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.ParameterMapping;
-import org.apache.ibatis.mapping.SqlSource;
 import org.apache.ibatis.reflection.MetaObject;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,7 @@ import org.junit.jupiter.api.Test;
 /**
  * 后端读模型契约回归测试（#584 / #588）：
  * 1) {@link CatalogQueryService#shop(String)} 过滤停用类目、父级停用类目与仅支持已关闭场景的类目并保持平台规范顺序；
- * 2) 公共目录按店铺名/法人名检索批发与清仓商品（内存仓储与 {@link CatalogQuerySqlProvider} 同构）；
+ * 2) 公共目录按店铺名/法人名检索批发与清仓商品（内存仓储与 {@link CatalogQueryMapper} XML 同构）；
  * 3) 自提门店统一自然排序（支持中文数字 一~九十九、阿拉伯数字 1~999 及无序号稳定兜底）。
  */
 class CatalogShopAndPickupContractTest {
@@ -154,46 +155,49 @@ class CatalogShopAndPickupContractTest {
     }
 
     @Test
-    void catalogQuerySqlProviderDynamicallyJoinsStorefrontOnlyWhenKeywordPresent() {
+    void catalogQueryMapperXmlDynamicallyJoinsStorefrontOnlyWhenKeywordPresent() {
+        Configuration config = catalogQueryConfiguration();
         var noKw = new HashMap<String, Object>();
         noKw.put("inStockOnly", false);
+        noKw.put("singleUnitOnly", false);
+        noKw.put("sampleOnly", false);
+        noKw.put("mixedBatchOnly", false);
         noKw.put("ascending", true);
         noKw.put("hasCursor", false);
 
-        assertFalse(CatalogQuerySqlProvider.searchClearanceCatalogIds(noKw).contains("LEFT JOIN storefront"));
-        assertFalse(CatalogQuerySqlProvider.searchWholesaleCatalogIds(noKw).contains("LEFT JOIN storefront"));
-        assertFalse(CatalogQuerySqlProvider.searchClearanceCatalogByPrice(noKw).contains("LEFT JOIN storefront"));
-        assertFalse(CatalogQuerySqlProvider.searchWholesaleCatalogByPrice(noKw).contains("LEFT JOIN storefront"));
+        assertFalse(boundSql(config, "searchClearanceCatalogIds", noKw).getSql().contains("LEFT JOIN storefront"));
+        assertFalse(boundSql(config, "searchWholesaleCatalogIds", noKw).getSql().contains("LEFT JOIN storefront"));
+        assertFalse(boundSql(config, "searchClearanceCatalogByPrice", noKw).getSql().contains("LEFT JOIN storefront"));
+        assertFalse(boundSql(config, "searchWholesaleCatalogByPrice", noKw).getSql().contains("LEFT JOIN storefront"));
 
         var withKw = new HashMap<String, Object>(noKw);
         withKw.put("keywordLike", "%星河%");
 
-        String clIdSql = CatalogQuerySqlProvider.searchClearanceCatalogIds(withKw);
+        String clIdSql = boundSql(config, "searchClearanceCatalogIds", withKw).getSql();
         assertTrue(clIdSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id"));
-        assertTrue(clIdSql.contains("cl.title LIKE #{keywordLike} ESCAPE '!'"));
-        assertTrue(clIdSql.contains("sf.shop_name LIKE #{keywordLike} ESCAPE '!'"));
-        assertTrue(clIdSql.contains("m.legal_name LIKE #{keywordLike} ESCAPE '!'"));
+        assertTrue(clIdSql.contains("cl.title LIKE ? ESCAPE '!'"));
+        assertTrue(clIdSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
+        assertTrue(clIdSql.contains("m.legal_name LIKE ? ESCAPE '!'"));
 
-        String woIdSql = CatalogQuerySqlProvider.searchWholesaleCatalogIds(withKw);
+        String woIdSql = boundSql(config, "searchWholesaleCatalogIds", withKw).getSql();
         assertTrue(woIdSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id"));
-        assertTrue(woIdSql.contains("wo.title LIKE #{keywordLike} ESCAPE '!'"));
-        assertTrue(woIdSql.contains("wo.sku_code LIKE #{keywordLike} ESCAPE '!'"));
-        assertTrue(woIdSql.contains("sf.shop_name LIKE #{keywordLike} ESCAPE '!'"));
-        assertTrue(woIdSql.contains("m.legal_name LIKE #{keywordLike} ESCAPE '!'"));
+        assertTrue(woIdSql.contains("wo.title LIKE ? ESCAPE '!'"));
+        assertTrue(woIdSql.contains("wo.sku_code LIKE ? ESCAPE '!'"));
+        assertTrue(woIdSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
+        assertTrue(woIdSql.contains("m.legal_name LIKE ? ESCAPE '!'"));
 
-        String clPriceSql = CatalogQuerySqlProvider.searchClearanceCatalogByPrice(withKw);
+        String clPriceSql = boundSql(config, "searchClearanceCatalogByPrice", withKw).getSql();
         assertTrue(clPriceSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id"));
-        assertTrue(clPriceSql.contains("sf.shop_name LIKE #{keywordLike} ESCAPE '!'"));
+        assertTrue(clPriceSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
 
-        String woPriceSql = CatalogQuerySqlProvider.searchWholesaleCatalogByPrice(withKw);
+        String woPriceSql = boundSql(config, "searchWholesaleCatalogByPrice", withKw).getSql();
         assertTrue(woPriceSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id"));
-        assertTrue(woPriceSql.contains("sf.shop_name LIKE #{keywordLike} ESCAPE '!'"));
+        assertTrue(woPriceSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
     }
 
     @Test
-    void catalogQuerySqlProviderBindsMultiTermKeywordPatternsThroughMyBatisMetaObject() {
-        var config = new Configuration();
-        var builder = new SqlSourceBuilder(config);
+    void catalogQueryMapperXmlBindsMultiTermKeywordPatternsThroughMyBatisForeach() {
+        Configuration config = catalogQueryConfiguration();
         for (String query : List.of("注塑杯", "塑料杯", "封箱胶带 纸杯")) {
             var plan = CatalogKeywordSearch.parse(query);
             List<List<List<String>>> keywordTerms = plan.toLikeTerms();
@@ -209,28 +213,34 @@ class CatalogShopAndPickupContractTest {
                 params.put("afterId", "");
                 params.put("limit", 20);
                 params.put("inStockOnly", false);
+                params.put("singleUnitOnly", false);
+                params.put("sampleOnly", false);
+                params.put("mixedBatchOnly", false);
                 params.put("ascending", true);
                 params.put("hasCursor", false);
                 params.put("keywordTerms", keywordTerms);
                 params.put("keywordPatterns", List.copyOf(flatPatterns));
                 params.put("matchAnyTerm", matchAny);
 
-                for (String sql : List.of(
-                        CatalogQuerySqlProvider.searchClearanceCatalogIds(params),
-                        CatalogQuerySqlProvider.searchWholesaleCatalogIds(params),
-                        CatalogQuerySqlProvider.searchClearanceCatalogByPrice(params),
-                        CatalogQuerySqlProvider.searchWholesaleCatalogByPrice(params))) {
+                for (String statementId : List.of(
+                        "searchClearanceCatalogIds",
+                        "searchWholesaleCatalogIds",
+                        "searchClearanceCatalogByPrice",
+                        "searchWholesaleCatalogByPrice")) {
+                    BoundSql bound = boundSql(config, statementId, params);
+                    String sql = bound.getSql();
                     assertFalse(sql.contains("]["), "Must not emit multi-dimensional MyBatis bracket syntax: " + sql);
-                    SqlSource source = builder.parse(sql, Map.class, params);
-                    BoundSql bound = source.getBoundSql(params);
                     MetaObject meta = config.newMetaObject(params);
                     int keywordBindings = 0;
                     for (ParameterMapping pm : bound.getParameterMappings()) {
-                        Object value = meta.getValue(pm.getProperty());
-                        if (pm.getProperty().startsWith("keywordPatterns[")) {
+                        String prop = pm.getProperty();
+                        Object value = bound.hasAdditionalParameter(prop)
+                                ? bound.getAdditionalParameter(prop)
+                                : meta.getValue(prop);
+                        if (prop.startsWith("__frch_pat_") || prop.startsWith("keywordPatterns[")) {
                             assertTrue(
                                     value instanceof String s && s.startsWith("%") && s.endsWith("%"),
-                                    "Unexpected bound keyword pattern for " + pm.getProperty() + ": " + value);
+                                    "Unexpected bound keyword pattern for " + prop + ": " + value);
                             keywordBindings++;
                         }
                     }
@@ -238,6 +248,21 @@ class CatalogShopAndPickupContractTest {
                 }
             }
         }
+    }
+
+    private static Configuration catalogQueryConfiguration() {
+        DataSource stubDataSource = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> null);
+        return MyBatisConfigurationGuard
+                .buildGuardedSessionFactory(stubDataSource, List.of(CatalogQueryMapper.class))
+                .getConfiguration();
+    }
+
+    private static BoundSql boundSql(Configuration config, String methodName, Map<String, Object> params) {
+        return config.getMappedStatement(CatalogQueryMapper.class.getName() + "." + methodName)
+                .getBoundSql(params);
     }
 
     @Test

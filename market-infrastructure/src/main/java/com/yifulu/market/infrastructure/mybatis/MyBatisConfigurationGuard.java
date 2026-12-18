@@ -1,12 +1,20 @@
 package com.yifulu.market.infrastructure.mybatis;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import javax.sql.DataSource;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.session.Configuration;
@@ -16,6 +24,8 @@ import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /**
  * 受控 MyBatis 配置守卫（落实总方案 §2.0 约束）。
@@ -30,6 +40,7 @@ import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
  * </ul>
  */
 public final class MyBatisConfigurationGuard {
+    private static final String MAPPER_XML_PATTERN = "classpath*:mybatis/mapper/**/*.xml";
     private static final List<String> FORBIDDEN_INTERCEPTOR_KEYWORDS = List.of(
             "tenant",
             "multitenant",
@@ -107,12 +118,8 @@ public final class MyBatisConfigurationGuard {
         Environment environment = new Environment("v2-relational", new JdbcTransactionFactory(), dataSource);
         Configuration configuration = new Configuration(environment);
         enforceDefaults(configuration);
-        if (mapperInterfaces != null) {
-            for (Class<?> mapperInterface : mapperInterfaces) {
-                configuration.addMapper(mapperInterface);
-            }
-        }
-        var allowedClasses = new java.util.HashSet<Class<? extends Interceptor>>();
+        registerMappersAndXml(configuration, mapperInterfaces);
+        var allowedClasses = new HashSet<Class<? extends Interceptor>>();
         if (explicitInterceptors != null) {
             for (Interceptor interceptor : explicitInterceptors) {
                 Objects.requireNonNull(interceptor, "interceptor");
@@ -135,11 +142,7 @@ public final class MyBatisConfigurationGuard {
         Objects.requireNonNull(dataSource, "dataSource");
         Configuration configuration = new Configuration();
         enforceDefaults(configuration);
-        if (mapperInterfaces != null) {
-            for (Class<?> mapperInterface : mapperInterfaces) {
-                configuration.addMapper(mapperInterface);
-            }
-        }
+        registerMappersAndXml(configuration, mapperInterfaces);
         var factoryBean = new SqlSessionFactoryBean();
         factoryBean.setDataSource(dataSource);
         factoryBean.setEnvironment("v2-relational");
@@ -178,5 +181,78 @@ public final class MyBatisConfigurationGuard {
         if (!allowlist.contains(interceptor.getClass())) {
             violations.add("检测到未在白名单登记的未知 MyBatis 插件: " + className);
         }
+    }
+
+    /**
+     * 先按传入的 {@code mapperInterfaces} 白名单过滤并加载 {@code classpath*:mybatis/mapper/**&#47;*.xml}，
+     * 再补注册纯注解 Mapper（避免子域装配被其他域 XML 污染或发生 {@code MappedStatement} 冲突）。
+     */
+    private static void registerMappersAndXml(
+            Configuration configuration,
+            Collection<Class<?>> mapperInterfaces) {
+        if (mapperInterfaces == null || mapperInterfaces.isEmpty()) {
+            return;
+        }
+        var allowedNamespaces = new HashSet<String>(mapperInterfaces.size());
+        for (Class<?> mapperInterface : mapperInterfaces) {
+            Objects.requireNonNull(mapperInterface, "mapperInterface");
+            allowedNamespaces.add(mapperInterface.getName());
+        }
+        Resource[] resources;
+        try {
+            resources = new PathMatchingResourcePatternResolver(
+                    MyBatisConfigurationGuard.class.getClassLoader())
+                    .getResources(MAPPER_XML_PATTERN);
+        } catch (IOException ex) {
+            throw new IllegalStateException("扫描 MyBatis XML 映射文件失败: " + MAPPER_XML_PATTERN, ex);
+        }
+        for (Resource resource : resources) {
+            String namespace = readMapperNamespace(resource);
+            if (namespace == null || !allowedNamespaces.contains(namespace)) {
+                continue;
+            }
+            try {
+                String resourceId = resource.getURI().toString();
+                if (!configuration.isResourceLoaded(resourceId)) {
+                    try (InputStream inputStream = resource.getInputStream()) {
+                        new XMLMapperBuilder(
+                                inputStream,
+                                configuration,
+                                resourceId,
+                                configuration.getSqlFragments())
+                                .parse();
+                    }
+                }
+            } catch (IOException ex) {
+                throw new IllegalStateException("加载 MyBatis XML 映射文件失败: " + resource.getDescription(), ex);
+            }
+        }
+        for (Class<?> mapperInterface : mapperInterfaces) {
+            if (!configuration.hasMapper(mapperInterface)) {
+                configuration.addMapper(mapperInterface);
+            }
+        }
+    }
+
+    private static String readMapperNamespace(Resource resource) {
+        XMLInputFactory factory = XMLInputFactory.newInstance();
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, Boolean.FALSE);
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
+        try (InputStream inputStream = resource.getInputStream()) {
+            XMLStreamReader reader = factory.createXMLStreamReader(inputStream);
+            try {
+                while (reader.hasNext()) {
+                    if (reader.next() == XMLStreamConstants.START_ELEMENT
+                            && "mapper".equals(reader.getLocalName())) {
+                        return reader.getAttributeValue(null, "namespace");
+                    }
+                }
+            } finally {
+                reader.close();
+            }
+        } catch (IOException | XMLStreamException ex) {
+            throw new IllegalStateException("解析 MyBatis XML namespace 失败: " + resource.getDescription(), ex);
+        }
+        return null;
     }
 }
