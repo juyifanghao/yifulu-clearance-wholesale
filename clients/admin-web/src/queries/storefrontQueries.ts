@@ -46,6 +46,7 @@ export const EMPTY_BUYER_STATS: BuyerLiveStats = {
   pendingPickup: 0,
   activeInquiries: 0,
   invoiceCount: 0,
+  pendingAfterSales: 0,
 };
 
 export function extractPrimaryCatalogImage(
@@ -347,6 +348,7 @@ export function useStorefrontBuyerStatsQuery(
           invoiceCount: dash.invoiceCount ?? null,
           pendingQuoteCount,
           pendingAppointmentCount,
+          pendingAfterSales: dash.pendingAfterSales ?? null,
           ordersError: dash.pendingPay == null,
           inquiriesError: clearanceEnabled && activeInquiries === null,
           invoicesError: dash.invoiceCount == null,

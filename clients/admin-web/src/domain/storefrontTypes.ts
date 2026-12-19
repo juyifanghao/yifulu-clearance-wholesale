@@ -112,6 +112,7 @@ export interface BuyerLiveStats {
   invoiceCount: number | null;
   pendingQuoteCount?: number | null;
   pendingAppointmentCount?: number | null;
+  pendingAfterSales?: number | null;
   ordersError?: boolean;
   inquiriesError?: boolean;
   invoicesError?: boolean;

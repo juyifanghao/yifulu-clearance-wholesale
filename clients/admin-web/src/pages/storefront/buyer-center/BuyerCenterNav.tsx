@@ -1,8 +1,6 @@
-import { useEffect, useState } from "react";
 import { FileText, Gavel, MapPin, Repeat, ShieldCheck, Truck } from "lucide-react";
 import { countPendingBuyerAfterSales } from "../../../domain/afterSalesTimeline";
-import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
-import type { BuyerAfterSales, BuyerCenterTab } from "../storefrontTypes";
+import type { BuyerCenterTab } from "../storefrontTypes";
 
 export { countPendingBuyerAfterSales };
 
@@ -15,52 +13,14 @@ interface BuyerCenterNavProps {
   onTabChange: (tab: BuyerCenterTab) => void;
 }
 
-function readCachedPendingAfterSalesCount(
-  queryClient: ReturnType<typeof useAppQueryClient>,
-): number {
-  const queries = queryClient.getQueryCache().findAll({
-    predicate: (query) =>
-      Array.isArray(query.queryKey) &&
-      query.queryKey[0] === "buyer" &&
-      query.queryKey[2] === "buyer-center",
-  });
-  for (let idx = queries.length - 1; idx >= 0; idx -= 1) {
-    const data = queries[idx]?.state.data as
-      | { afterSales?: BuyerAfterSales[] }
-      | undefined;
-    if (Array.isArray(data?.afterSales)) {
-      return countPendingBuyerAfterSales(data.afterSales);
-    }
-  }
-  return 0;
-}
-
 export function BuyerCenterNav({
   activeTab,
   clearanceEnabled = true,
   pendingOrdersCount,
   pendingInquiriesCount,
-  pendingAfterSalesCount,
+  pendingAfterSalesCount = 0,
   onTabChange,
 }: BuyerCenterNavProps) {
-  const queryClient = useAppQueryClient();
-  const [cachedAfterSalesCount, setCachedAfterSalesCount] = useState(() =>
-    pendingAfterSalesCount === undefined
-      ? readCachedPendingAfterSalesCount(queryClient)
-      : pendingAfterSalesCount,
-  );
-
-  useEffect(() => {
-    if (pendingAfterSalesCount !== undefined) return;
-    const sync = () => {
-      setCachedAfterSalesCount(readCachedPendingAfterSalesCount(queryClient));
-    };
-    sync();
-    return queryClient.getQueryCache().subscribe(sync);
-  }, [pendingAfterSalesCount, queryClient]);
-
-  const effectivePendingAfterSalesCount =
-    pendingAfterSalesCount ?? cachedAfterSalesCount;
 
   const navBtnClass = (active: boolean) =>
     `flex w-auto shrink-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-console font-semibold transition-colors lg:w-full ${
@@ -121,9 +81,9 @@ export function BuyerCenterNav({
         >
           <ShieldCheck size={17} className="shrink-0" />
           <span className="flex-1 whitespace-nowrap">售后与退款</span>
-          {effectivePendingAfterSalesCount > 0 && (
+          {pendingAfterSalesCount > 0 && (
             <em className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
-              {effectivePendingAfterSalesCount}
+              {pendingAfterSalesCount}
             </em>
           )}
         </button>

@@ -3,6 +3,7 @@ import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
 } from "../../../domain/listingAvailability";
+import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import {
   SF_ALERT_ERROR,
   SF_BTN_GHOST,
@@ -118,6 +119,7 @@ export function ProductInquiryDrawer({
   onUnavailable: (listingId: string, message: string) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
+  const queryClient = useAppQueryClient();
   const [bidPriceYuan, setBidPriceYuan] = useState("");
   const [bidNote, setBidNote] = useState("");
   const [visitDate, setVisitDate] = useState(defaultVisitDate);
@@ -197,6 +199,11 @@ export function ProductInquiryDrawer({
       setDrawerError("");
       try {
         await storefrontApi.requestQuotation(detail.id, qty, message);
+        void queryClient.invalidateQueries({
+          predicate: (q) =>
+            q.queryKey[0] === "buyer" &&
+            (q.queryKey[2] === "quotes" || q.queryKey[2] === "stats"),
+        });
         if (!activeRef.current) return;
         onNotify("议价单已提交，可在“议价与看货”跟踪商家报价", "success");
         resetDraft();
@@ -267,6 +274,11 @@ export function ProductInquiryDrawer({
           finalVisitNote,
           trimmedPhone,
         );
+        void queryClient.invalidateQueries({
+          predicate: (q) =>
+            q.queryKey[0] === "buyer" &&
+            (q.queryKey[2] === "appointments" || q.queryKey[2] === "stats"),
+        });
         if (!activeRef.current) return;
         onNotify("看货预约已提交，可在“议价与看货”查看接待回复", "success");
         resetDraft();

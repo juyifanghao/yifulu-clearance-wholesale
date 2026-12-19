@@ -304,6 +304,17 @@ describe("B06 #418 & #421: Query error banners, no false '待门店备货' on sh
         }
         return Response.json({ items: [enrichedReadyOrder], nextCursor: null });
       }
+      if (url.includes("/api/dashboard")) {
+        return Response.json({
+          pendingPay: 0,
+          pendingReceive: 0,
+          pendingPickup: 1,
+          pendingQuotes: 0,
+          pendingAppointments: 0,
+          pendingAfterSales: 2,
+          invoiceCount: 0,
+        });
+      }
       if (url.includes("/api/pickup-code/")) {
         return new Response(
           JSON.stringify({ message: "提货码服务临时异常" }),
@@ -350,6 +361,14 @@ describe("B06 #418 & #421: Query error banners, no false '待门店备货' on sh
         ),
       ),
     ).toBe(false);
+    await waitFor(() => {
+      const navAside = screen.getByText("买家采购中心").closest("aside");
+      const afterSalesBtn = within(navAside as HTMLElement).getByRole(
+        "button",
+        { name: /售后与退款/ },
+      );
+      expect(afterSalesBtn.querySelector("em")?.textContent).toBe("2");
+    });
 
     ordersShouldFail = false;
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));

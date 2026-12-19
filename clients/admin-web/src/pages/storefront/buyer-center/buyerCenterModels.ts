@@ -7,7 +7,6 @@ import {
   type BuyerQuoteDisplayValidity,
   type EnrichedBuyerAppointment,
 } from "../../../domain/buyerInquiryValidity";
-import type { QueryErrorInfo } from "../../../utils/queryError";
 import { formatYuan, orderStatusInfo } from "../storefrontFormat";
 import type {
   BuyerAfterSales,
@@ -26,15 +25,6 @@ export {
   type EnrichedBuyerAppointment,
 };
 
-export interface BuyerCenterQueryErrors {
-  orders: QueryErrorInfo | null;
-  quotes: QueryErrorInfo | null;
-  appointments: QueryErrorInfo | null;
-  afterSales: QueryErrorInfo | null;
-  invoices: QueryErrorInfo | null;
-  profiles: QueryErrorInfo | null;
-}
-
 export interface InvoiceModalTarget {
   order: BuyerOrder;
   existingInvoice?: InvoiceRequestItem | null;
@@ -51,15 +41,6 @@ export interface StandaloneInvoiceDraft {
   registerAddress: string;
   registerPhone: string;
 }
-
-export const INITIAL_QUERY_ERRORS: BuyerCenterQueryErrors = {
-  orders: null,
-  quotes: null,
-  appointments: null,
-  afterSales: null,
-  invoices: null,
-  profiles: null,
-};
 
 export const INITIAL_STANDALONE_INVOICE_DRAFT: StandaloneInvoiceDraft = {
   invoiceType: "NORMAL",

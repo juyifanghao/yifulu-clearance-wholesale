@@ -23,7 +23,10 @@ import {
 } from "./app/storefrontCatalogRules";
 import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
 import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
-import { BuyerCenterNav } from "./buyer-center/BuyerCenterNav";
+import {
+  BuyerCenterNav,
+  countPendingBuyerAfterSales,
+} from "./buyer-center/BuyerCenterNav";
 import { createKeyedActionGate } from "./buyer-center/buyerCenterGuards";
 import {
   computeOrderBucketCounts,
@@ -498,6 +501,12 @@ export function BuyerCenterView({
         .activeInquiries
     : (statsQuery.data?.activeInquiries ?? 0);
 
+  const afterSalesLoadedAll =
+    afterSalesQuery.isSuccess && !afterSalesQuery.hasNextPage;
+  const pendingAfterSalesCount = afterSalesLoadedAll
+    ? countPendingBuyerAfterSales(afterSales)
+    : (statsQuery.data?.pendingAfterSales ?? 0);
+
   const hasHistoricalInquiries = quotes.length > 0 || appointments.length > 0;
   const inquiriesSettled =
     !quotesQuery.isPending &&
@@ -571,10 +580,13 @@ export function BuyerCenterView({
         <BuyerCenterNav
           activeTab={activeTab}
           clearanceEnabled={
-            capabilities.clearanceEnabled || hasHistoricalInquiries
+            capabilities.clearanceEnabled ||
+            hasHistoricalInquiries ||
+            (statsQuery.data?.activeInquiries ?? 0) > 0
           }
           pendingOrdersCount={pendingOrdersCount}
           pendingInquiriesCount={pendingInquiriesCount}
+          pendingAfterSalesCount={pendingAfterSalesCount}
           onTabChange={onTabChange}
         />
 
