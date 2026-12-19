@@ -4,17 +4,11 @@ import {
 } from "../domain/accessControl";
 import { resolveSyncedHash } from "../domain/navigation";
 import {
-  isOrderAwaitingShipment,
-  isOrderMerchantPendingShipment,
-} from "../domain/orderModel";
-import {
   formatMerchantRole,
   formatPlatformRole,
 } from "../hooks/useConsoleSession";
 import type {
-  DashboardSummary,
   LiveUser,
-  Order,
   PlatformSection,
   SearchSeed,
   ShopInfo,
@@ -50,19 +44,6 @@ export interface WorkspaceRouteRedirectInput {
   readonly pcStorefrontEnabled: boolean;
   readonly liveUser: LiveUser | null;
   readonly availableWorkspaces: readonly Workspace[];
-}
-
-/** 计算工作区对应的标准 URL Hash，并在发生变化时通过回调写入路由 */
-export function syncHashForWorkspace(
-  targetWorkspace: Workspace,
-  currentHash: string,
-  replaceHash: (nextHash: string) => void,
-): string | null {
-  const nextHash = resolveSyncedHash(targetWorkspace, currentHash);
-  if (nextHash !== null) {
-    replaceHash(nextHash);
-  }
-  return nextHash;
 }
 
 /** 将 React Router Location 还原为既有无前导斜杠 Hash（如 #platform/orders、#market） */
@@ -321,26 +302,4 @@ export function resolveWorkspaceIdentity({
     userRoleLabel,
     memberMerchantIds,
   };
-}
-
-/** 计算待发货及待核定运费订单角标数（商家端优先采用服务端摘要字段，回退时同步排除纯代发与售后冻结单） */
-export function resolvePendingOrderCount({
-  isPlatform,
-  orderList,
-  dashboardSummary,
-}: {
-  isPlatform: boolean;
-  orderList: readonly Order[];
-  dashboardSummary: DashboardSummary | null;
-}): number {
-  return isPlatform
-    ? orderList.filter(isOrderAwaitingShipment).length
-    : dashboardSummary?.pendingShipments != null
-      ? Number(dashboardSummary.pendingShipments) +
-        Number(dashboardSummary.ordersByState?.AWAITING_FREIGHT_QUOTE ?? 0)
-      : orderList.filter(
-          (order) =>
-            isOrderMerchantPendingShipment(order) ||
-            order.state === "AWAITING_FREIGHT_QUOTE",
-        ).length;
 }

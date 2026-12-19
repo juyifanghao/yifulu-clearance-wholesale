@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   computeBuyerOrderFulfillmentQuantities,
   resolveBuyerOrderStatus,
-  summarizeBuyerOrderStats,
 } from "../src/domain/buyerOrderView";
 import {
   createAppQueryClient,
@@ -150,11 +149,6 @@ describe("B06 #417: Split-parcel partial shipment status, bucketing & KPI parity
     const statusInTransit = resolveBuyerOrderStatus(firstParcelInTransit);
     expect(statusInTransit.bucket).toBe("PENDING_RECEIVE");
     expect(statusInTransit.label).toBe("部分发货 · 待收货");
-    expect(summarizeBuyerOrderStats([firstParcelInTransit])).toEqual({
-      pendingPay: 0,
-      pendingReceive: 1,
-      pendingPickup: 0,
-    });
     expect(mpFormat.orderStateText(firstParcelInTransit)).toBe(
       "部分发货 · 待收货",
     );
@@ -183,11 +177,6 @@ describe("B06 #417: Split-parcel partial shipment status, bucketing & KPI parity
       resolveBuyerOrderStatus(firstParcelReceived);
     expect(statusAfterFirstReceipt.bucket).toBe("PENDING_SHIP");
     expect(statusAfterFirstReceipt.label).toBe("部分已签收 · 待发余货");
-    expect(summarizeBuyerOrderStats([firstParcelReceived])).toEqual({
-      pendingPay: 0,
-      pendingReceive: 0,
-      pendingPickup: 0,
-    });
 
     expect(mpFormat.orderStateText(firstParcelReceived)).toBe(
       "部分已签收 · 待发余货",

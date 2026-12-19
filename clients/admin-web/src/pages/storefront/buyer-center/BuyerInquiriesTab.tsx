@@ -26,7 +26,6 @@ import type {
   BuyerInquirySubTab,
   BuyerQuote,
   CheckoutSelection,
-  ShopDetail,
 } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import {
@@ -42,9 +41,6 @@ export function BuyerInquiriesTab({
   initialInquirySubTab,
   quotes,
   appointments,
-  shopsById = {},
-  listingImages = {},
-  listingMeta = {},
   quoteNowMs,
   quotesError,
   appointmentsError,
@@ -68,9 +64,6 @@ export function BuyerInquiriesTab({
   initialInquirySubTab: BuyerInquirySubTab;
   quotes: BuyerQuote[];
   appointments: EnrichedBuyerAppointment[];
-  shopsById?: Record<string, ShopDetail>;
-  listingImages?: Record<string, string>;
-  listingMeta?: Record<string, CachedListingSnapshot>;
   quoteNowMs: number;
   quotesError: QueryErrorInfo | null;
   appointmentsError: QueryErrorInfo | null;
@@ -107,10 +100,7 @@ export function BuyerInquiriesTab({
   }, []);
 
   const lookupMeta = (lotId: string): CachedListingSnapshot | undefined =>
-    listingMeta[lotId] ?? readListingSnapshotFromCache(queryClient, lotId);
-
-  const lookupImage = (lotId: string): string =>
-    listingImages[lotId] || lookupMeta(lotId)?.firstImage || "";
+    readListingSnapshotFromCache(queryClient, lotId);
 
   const handleOpenConsumedOrder = (orderId: string) => {
     const cleanId = orderId.trim();
@@ -276,7 +266,6 @@ export function BuyerInquiriesTab({
             <div className="space-y-3.5">
               {quotes.map((q) => {
                 const meta = lookupMeta(q.lotId);
-                const shop = shopsById[q.merchantId];
                 const validity = resolveBuyerQuoteValidity(q, quoteNowMs);
                 const hasPrice = Number(q.goodsTotalCents) > 0;
                 const canWithdrawQuote = validity.canWithdraw;
@@ -301,14 +290,11 @@ export function BuyerInquiriesTab({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5 text-dense">
                       <div className="flex flex-wrap items-center gap-2">
                         <SellerBadge
-                          sellerType={
-                            q._sellerType ?? shop?.sellerType ?? meta?.sellerType
-                          }
+                          sellerType={q._sellerType ?? meta?.sellerType}
                           short
                         />
                         <b className="font-bold text-ink-storefront">
                           {q._shopName?.trim() ||
-                            shop?.shopName ||
                             meta?.merchantName ||
                             "清仓卖家"}
                         </b>
@@ -334,7 +320,11 @@ export function BuyerInquiriesTab({
                       ) : (
                         <ProductPhoto
                           listingId={q.lotId}
-                          imageId={q._firstImage?.trim() || lookupImage(q.lotId)}
+                          imageId={
+                            q._firstImage?.trim() ||
+                            lookupMeta(q.lotId)?.firstImage ||
+                            ""
+                          }
                           title={lotTitle}
                           className="h-16 w-16 shrink-0 rounded-xl border border-line"
                         />
@@ -490,7 +480,6 @@ export function BuyerInquiriesTab({
             <div className="space-y-3.5">
               {appointments.map((apt) => {
                 const meta = lookupMeta(apt.lotId);
-                const shop = shopsById[apt.merchantId];
                 const aptValidity = resolveBuyerAppointmentValidity(
                   apt,
                   quoteNowMs,
@@ -507,16 +496,11 @@ export function BuyerInquiriesTab({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5 text-dense">
                       <div className="flex flex-wrap items-center gap-2">
                         <SellerBadge
-                          sellerType={
-                            apt._sellerType ??
-                            shop?.sellerType ??
-                            meta?.sellerType
-                          }
+                          sellerType={apt._sellerType ?? meta?.sellerType}
                           short
                         />
                         <b className="font-bold text-ink-storefront">
                           {apt._shopName?.trim() ||
-                            shop?.shopName ||
                             meta?.merchantName ||
                             "清仓卖家"}
                         </b>
@@ -543,7 +527,9 @@ export function BuyerInquiriesTab({
                         <ProductPhoto
                           listingId={apt.lotId}
                           imageId={
-                            apt._firstImage?.trim() || lookupImage(apt.lotId)
+                            apt._firstImage?.trim() ||
+                            lookupMeta(apt.lotId)?.firstImage ||
+                            ""
                           }
                           title={aptLotTitle}
                           className="h-16 w-16 shrink-0 rounded-xl border border-line"

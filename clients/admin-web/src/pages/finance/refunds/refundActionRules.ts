@@ -49,18 +49,6 @@ export function isStaleUnknownWechatRefund(
   return nowMs - parsedMs >= UNKNOWN_REFUND_OFFLINE_RESOLVE_WINDOW_MS;
 }
 
-/** 判断退款单是否应展示「登记线下退款收口」入口（ABNORMAL 或超 24h 的微信 UNKNOWN）。 */
-export function canShowOfflineResolveEntry(
-  refund: RefundOfflineCandidate,
-  isWechat: boolean,
-  nowMs = Date.now(),
-): boolean {
-  return (
-    refund.state === "ABNORMAL" ||
-    isStaleUnknownWechatRefund(refund, isWechat, nowMs)
-  );
-}
-
 export interface RefundRowActionPolicy {
   isAbnormal: boolean;
   isStaleUnknown: boolean;

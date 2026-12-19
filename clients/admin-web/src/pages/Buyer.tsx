@@ -1,5 +1,5 @@
 import { Suspense, lazy } from "react";
-import type { LiveUser, Product, ToastMessage, Workspace } from "../types";
+import type { LiveUser, ToastMessage } from "../types";
 
 /**
  * 零 Ant Design 静态依赖桥接壳：
@@ -24,11 +24,6 @@ const LiveLoginView = lazy(() =>
 const LiveOnboardingView = lazy(() =>
   import("./buyer/BuyerAntdViews").then((m) => ({
     default: m.LiveOnboardingView,
-  })),
-);
-const BuyerAppView = lazy(() =>
-  import("./buyer/BuyerAntdViews").then((m) => ({
-    default: m.BuyerAppView,
   })),
 );
 
@@ -84,18 +79,6 @@ export function LiveOnboarding(props: {
   return (
     <Suspense fallback={null}>
       <LiveOnboardingView {...props} />
-    </Suspense>
-  );
-}
-
-export function BuyerApp(props: {
-  products: Product[];
-  onWorkspaceChange: (workspace: Workspace) => void;
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
-  return (
-    <Suspense fallback={null}>
-      <BuyerAppView {...props} />
     </Suspense>
   );
 }

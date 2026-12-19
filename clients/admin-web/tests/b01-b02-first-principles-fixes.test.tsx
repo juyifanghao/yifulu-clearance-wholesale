@@ -1085,13 +1085,12 @@ describe("Issues #587, #588, #604 & #611: Responsive layout, ShopView retry/favo
               goodsTotalCents: 50000,
               state: "EXPIRED",
               _lotTitle: "已过期清仓批次",
+              _firstImage: "ev_lot_1",
               _expired: true,
               _actionable: false,
             },
           ]}
           appointments={[]}
-          shopsById={{}}
-          listingImages={{ lot_exp_1: "ev_lot_1" }}
           quoteNowMs={Date.now()}
           onReload={async () => undefined}
           onBackToMarket={() => undefined}

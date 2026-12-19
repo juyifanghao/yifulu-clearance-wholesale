@@ -93,8 +93,8 @@ class OperationsReconciliationRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(8, migrateResult.migrationsExecuted);
-                assertEquals("8", migrateResult.targetSchemaVersion);
+                assertEquals(9, migrateResult.migrationsExecuted);
+                assertEquals("9", migrateResult.targetSchemaVersion);
 
                 FieldCryptoSupport crypto = OperationsMysqlTestEnv.createCryptoSupport();
                 SqlSessionFactory sessionFactory = OperationsMyBatisMappers.buildGuardedSessionFactory(rawPool);

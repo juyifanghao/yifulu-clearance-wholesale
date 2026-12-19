@@ -114,8 +114,8 @@ class MerchantSupplierRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(8, migrateResult.migrationsExecuted);
-                assertEquals("8", migrateResult.targetSchemaVersion);
+                assertEquals(9, migrateResult.migrationsExecuted);
+                assertEquals("9", migrateResult.targetSchemaVersion);
 
                 // 2) 初始化字段级加密器、独立盲索引器与受控 MyBatis SqlSessionFactory
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(

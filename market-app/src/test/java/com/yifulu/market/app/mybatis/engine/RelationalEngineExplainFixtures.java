@@ -66,7 +66,10 @@ public final class RelationalEngineExplainFixtures {
                             + " VALUES (?, 0, ?, '', 1)");
                     PreparedStatement insertMerchant = conn.prepareStatement(
                             "INSERT INTO merchant (id, version, owner_id, legal_name, qualification_ref, categories_json, state, reason, seller_type)"
-                                    + " VALUES (?, 0, ?, 'Seed Merchant', 'QUAL-SEED', '[\"GENERAL\"]', 'ACTIVE', '', 'MERCHANT')");
+                                    + " VALUES (?, 0, ?, 'Seed Merchant', 'QUAL-SEED', '[\"GENERAL\"]', ?, '', 'MERCHANT')");
+                    PreparedStatement insertStorefront = conn.prepareStatement(
+                            "INSERT INTO storefront (merchant_id, version, owner_id, shop_name, logo_ref, intro, service_phone, pickup_address, updated_at)"
+                                    + " VALUES (?, 0, ?, ?, '', 'Seed intro', '400-000-0000', 'Seed Addr', ?)");
                     PreparedStatement insertInv = conn.prepareStatement(
                             "INSERT INTO inventory_item (id, version, merchant_id, on_hand, reserved, sold, replenishable, refund_restock_quota)"
                                     + " VALUES (?, 0, ?, 100, 0, 0, 1, 0)");
@@ -109,6 +112,7 @@ public final class RelationalEngineExplainFixtures {
                     PreparedStatement insertAfterSales = conn.prepareStatement(
                             "INSERT INTO after_sales_case (id, version, owner_id, merchant_id, order_id, type, freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json, state, decision_reason, created_at)"
                                     + " VALUES (?, 0, ?, ?, ?, 'REFUND_ONLY', 0, 500, 'Seed reason', '[\"ev_seed\"]', '[]', ?, '', ?)")) {
+                String[] merchantStates = {"ACTIVE", "APPLIED", "SUSPENDED", "REJECTED"};
                 String[] orderStates = {"PENDING_PAYMENT", "ACTIVE", "COMPLETED", "CANCELLED", "CLOSED"};
                 String[] listingStates = {"PENDING_REVIEW", "PUBLISHED", "REJECTED", "SUSPENDED"};
                 String[] afterSalesStates = {"APPLIED", "APPROVED", "DISPUTED", "REFUNDED", "CLOSED", "REJECTED"};
@@ -126,7 +130,14 @@ public final class RelationalEngineExplainFixtures {
 
                     insertMerchant.setString(1, otherMerchant);
                     insertMerchant.setString(2, otherUser);
+                    insertMerchant.setString(3, merchantStates[index % merchantStates.length]);
                     insertMerchant.addBatch();
+
+                    insertStorefront.setString(1, otherMerchant);
+                    insertStorefront.setString(2, otherUser);
+                    insertStorefront.setString(3, index % 10 == 0 ? "星河源头严选旗舰店" : "Seed Store " + index);
+                    insertStorefront.setObject(4, oldTime.minusHours(index));
+                    insertStorefront.addBatch();
 
                     String stockId = "stk_exp_" + index;
                     insertInv.setString(1, stockId);
@@ -246,6 +257,7 @@ public final class RelationalEngineExplainFixtures {
                 }
                 insertUser.executeBatch();
                 insertMerchant.executeBatch();
+                insertStorefront.executeBatch();
                 insertInv.executeBatch();
                 insertOffer.executeBatch();
                 insertOrder.executeBatch();
@@ -264,7 +276,7 @@ public final class RelationalEngineExplainFixtures {
             }
             try (Statement stmt = conn.createStatement()) {
                 for (String tbl : List.of(
-                        "user_account", "merchant", "inventory_item", "wholesale_offer",
+                        "user_account", "merchant", "storefront", "inventory_item", "wholesale_offer",
                         "trade_order", "trade_order_line", "payment_order", "payment_voucher", "refund_order",
                         "supplier", "fulfillment_dispatch", "shipment", "clearance_lot", "quotation",
                         "appointment", "invoice_request", "after_sales_case")) {
@@ -367,6 +379,12 @@ public final class RelationalEngineExplainFixtures {
                 "cursorPrice", 500L,
                 "cursorId", "",
                 "limit", 20));
+        params.put(CATALOG_QUERY_PREFIX + "findActiveMerchantIdsByShopNameFulltext", Map.of(
+                "ftQuery", "\"星河\""));
+        params.put(CATALOG_QUERY_PREFIX + "findActiveMerchantIdsByLegalNameFulltext", Map.of(
+                "ftQuery", "\"Seed\""));
+        params.put(CATALOG_QUERY_PREFIX + "findActiveMerchantIdsByNameLikeFallback", Map.of(
+                "pat", "%S%"));
 
         Map<String, Object> windowOnly = Map.of("windowStart", windowStart, "windowEnd", windowEnd);
         Map<String, Object> merchantWindow = Map.of(

@@ -251,7 +251,6 @@ export const isOrderAwaitingFreight = (order: StatusInput) => {
   const code = resolveOrderStatusCode(order);
   return code === "AWAITING_FREIGHT_QUOTE" || code === "AWAITING_FREIGHT_CONFIRM";
 };
-export const isOrderClosed = (order: StatusInput) => resolveOrderStatusCode(order) === "CLOSED";
 export const isOrderCompleted = (order: StatusInput) => resolveOrderStatusCode(order) === "COMPLETED";
 export const isOrderToShip = (order: StatusInput) => resolveOrderStatusCode(order) === "TO_SHIP";
 export const isOrderPartiallyShipped = (order: StatusInput) => resolveOrderStatusCode(order) === "PARTIALLY_SHIPPED";
@@ -274,7 +273,6 @@ export const isOrderMerchantPendingShipment = (order: StatusInput): boolean => {
         0,
   );
 };
-export const isOrderShippedOrInTransit = (order: StatusInput) => ["SHIPPED", "IN_TRANSIT"].includes(resolveOrderStatusCode(order));
 export const isOrderInFulfillment = (order: StatusInput) =>
   ["TO_SHIP", "PARTIALLY_SHIPPED", "SHIPPED", "IN_TRANSIT", "PENDING_RECEIPT"].includes(resolveOrderStatusCode(order));
 export const isOrderClosedOrIssue = (order: StatusInput) => {

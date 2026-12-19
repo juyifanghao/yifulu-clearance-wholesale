@@ -23,6 +23,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -67,15 +68,14 @@ public final class CatalogQueryAdapter {
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
         CatalogKeywordSearch.SearchPlan plan = CatalogKeywordSearch.parse(catalogQuery.keyword());
-        List<List<List<String>>> keywordTerms = plan.isEmpty() ? null : plan.toLikeTerms();
-        List<String> keywordPatterns = flattenLikeTerms(keywordTerms);
+        List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms = resolveKeywordTerms(mapper, plan);
         List<String> strictResult = runCatalogIdSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, false);
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, false);
         if (!strictResult.isEmpty() || !plan.supportsFallbackOr()) {
             return strictResult;
         }
         return runCatalogIdSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, true);
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, true);
     }
 
     private List<String> runCatalogIdSearch(
@@ -83,8 +83,7 @@ public final class CatalogQueryAdapter {
             CatalogQuery catalogQuery,
             boolean wantClearance,
             boolean wantWholesale,
-            List<List<List<String>>> keywordTerms,
-            List<String> keywordPatterns,
+            List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms,
             boolean matchAnyTerm) {
         String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
         boolean inStockOnly = catalogQuery.inStockOnly();
@@ -98,9 +97,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.saleMode(),
-                        null,
                         keywordTerms,
-                        keywordPatterns,
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -112,9 +109,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.spuId(),
-                        null,
                         keywordTerms,
-                        keywordPatterns,
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -156,15 +151,14 @@ public final class CatalogQueryAdapter {
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
         CatalogKeywordSearch.SearchPlan plan = CatalogKeywordSearch.parse(catalogQuery.keyword());
-        List<List<List<String>>> keywordTerms = plan.isEmpty() ? null : plan.toLikeTerms();
-        List<String> keywordPatterns = flattenLikeTerms(keywordTerms);
+        List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms = resolveKeywordTerms(mapper, plan);
         List<CatalogCandidate> strictResult = runCatalogPriceSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, false);
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, false);
         if (!strictResult.isEmpty() || !plan.supportsFallbackOr()) {
             return strictResult;
         }
         return runCatalogPriceSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, keywordPatterns, true);
+                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, true);
     }
 
     private List<CatalogCandidate> runCatalogPriceSearch(
@@ -172,8 +166,7 @@ public final class CatalogQueryAdapter {
             CatalogQuery catalogQuery,
             boolean wantClearance,
             boolean wantWholesale,
-            List<List<List<String>>> keywordTerms,
-            List<String> keywordPatterns,
+            List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms,
             boolean matchAnyTerm) {
         CatalogSort sortBy = catalogQuery.sortBy();
         boolean inStockOnly = catalogQuery.inStockOnly();
@@ -192,9 +185,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.saleMode(),
-                        null,
                         keywordTerms,
-                        keywordPatterns,
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -209,9 +200,7 @@ public final class CatalogQueryAdapter {
                         catalogQuery.category(),
                         catalogQuery.merchantId(),
                         catalogQuery.spuId(),
-                        null,
                         keywordTerms,
-                        keywordPatterns,
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -250,17 +239,38 @@ public final class CatalogQueryAdapter {
         return merged.size() <= limit ? List.copyOf(merged) : List.copyOf(merged.subList(0, limit));
     }
 
-    private static List<String> flattenLikeTerms(List<List<List<String>>> keywordTerms) {
-        if (keywordTerms == null || keywordTerms.isEmpty()) {
+    private static List<List<CatalogKeywordSearch.SubGroupClause>> resolveKeywordTerms(
+            CatalogQueryMapper mapper, CatalogKeywordSearch.SearchPlan plan) {
+        if (plan.isEmpty()) {
             return null;
         }
-        var flat = new ArrayList<String>();
-        for (List<List<String>> subGroups : keywordTerms) {
-            for (List<String> patterns : subGroups) {
-                flat.addAll(patterns);
+        List<List<CatalogKeywordSearch.SubGroupClause>> rawTerms = plan.toSubGroupClauses();
+        var resolvedTerms = new ArrayList<List<CatalogKeywordSearch.SubGroupClause>>(rawTerms.size());
+        for (List<CatalogKeywordSearch.SubGroupClause> subGroups : rawTerms) {
+            var resolvedGroups = new ArrayList<CatalogKeywordSearch.SubGroupClause>(subGroups.size());
+            for (CatalogKeywordSearch.SubGroupClause sg : subGroups) {
+                resolvedGroups.add(sg.withMatchedMerchantIds(resolveMatchedMerchantIds(mapper, sg)));
             }
+            resolvedTerms.add(List.copyOf(resolvedGroups));
         }
-        return List.copyOf(flat);
+        return List.copyOf(resolvedTerms);
+    }
+
+    private static List<String> resolveMatchedMerchantIds(
+            CatalogQueryMapper mapper, CatalogKeywordSearch.SubGroupClause sg) {
+        var matched = new LinkedHashSet<String>();
+        if (sg.mergedFulltextQuery() != null) {
+            matched.addAll(mapper.findActiveMerchantIdsByShopNameFulltext(sg.mergedFulltextQuery(), null));
+            matched.addAll(mapper.findActiveMerchantIdsByLegalNameFulltext(sg.mergedFulltextQuery(), null));
+        }
+        for (CatalogKeywordSearch.VariantPattern gv : sg.guardedVariants()) {
+            matched.addAll(mapper.findActiveMerchantIdsByShopNameFulltext(gv.fulltextExpr(), gv.likePattern()));
+            matched.addAll(mapper.findActiveMerchantIdsByLegalNameFulltext(gv.fulltextExpr(), gv.likePattern()));
+        }
+        for (String pat : sg.fallbackLikePatterns()) {
+            matched.addAll(mapper.findActiveMerchantIdsByNameLikeFallback(pat));
+        }
+        return matched.isEmpty() ? List.of() : List.copyOf(matched);
     }
 
     @SuppressWarnings("unchecked")
@@ -401,10 +411,6 @@ public final class CatalogQueryAdapter {
         return sortTime == null
                 ? Optional.empty()
                 : Optional.of(new CompositeCursor(toEpochMillis(sortTime), query.afterId()));
-    }
-
-    private static String escapeLikeKeyword(String keyword) {
-        return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
     public static LocalDateTime toUtcDateTime(Instant instant) {

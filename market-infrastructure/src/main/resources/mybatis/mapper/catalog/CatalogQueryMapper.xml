@@ -7,9 +7,6 @@
     <sql id="clearanceJoins">
         FROM clearance_lot cl
         INNER JOIN merchant m ON m.id = cl.merchant_id
-        <if test="keywordLike != null or (keywordTerms != null and !keywordTerms.isEmpty())">
-            LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id
-        </if>
         <if test="inStockOnly">
             INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = cl.stock_id
         </if>
@@ -18,12 +15,71 @@
     <sql id="wholesaleJoins">
         FROM wholesale_offer wo
         INNER JOIN merchant m ON m.id = wo.merchant_id
-        <if test="keywordLike != null or (keywordTerms != null and !keywordTerms.isEmpty())">
-            LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id
-        </if>
         <if test="inStockOnly">
             INNER JOIN inventory_item inv USE INDEX (PRIMARY) ON inv.id = wo.stock_id
         </if>
+    </sql>
+
+    <sql id="clearanceSubGroupExpr">
+        (
+            <trim prefixOverrides="OR ">
+                <if test="sg.mergedFulltextQuery != null">
+                    OR MATCH(cl.title, cl.disclosure_defects, cl.disclosure_public_location) AGAINST(#{sg.mergedFulltextQuery} IN BOOLEAN MODE)
+                </if>
+                <if test="sg.guardedVariants != null and !sg.guardedVariants.isEmpty()">
+                    <foreach collection="sg.guardedVariants" item="gv">
+                        OR (
+                            MATCH(cl.title, cl.disclosure_defects, cl.disclosure_public_location) AGAINST(#{gv.fulltextExpr} IN BOOLEAN MODE)
+                            AND (
+                                cl.title LIKE #{gv.likePattern} ESCAPE '!'
+                                OR cl.disclosure_defects LIKE #{gv.likePattern} ESCAPE '!'
+                                OR cl.disclosure_public_location LIKE #{gv.likePattern} ESCAPE '!'
+                            )
+                        )
+                    </foreach>
+                </if>
+                <if test="sg.fallbackLikePatterns != null and !sg.fallbackLikePatterns.isEmpty()">
+                    <foreach collection="sg.fallbackLikePatterns" item="pat">
+                        OR (
+                            cl.title LIKE #{pat} ESCAPE '!'
+                            OR cl.disclosure_defects LIKE #{pat} ESCAPE '!'
+                            OR cl.disclosure_public_location LIKE #{pat} ESCAPE '!'
+                        )
+                    </foreach>
+                </if>
+            </trim>
+        )
+    </sql>
+
+    <sql id="wholesaleSubGroupExpr">
+        (
+            <trim prefixOverrides="OR ">
+                <if test="sg.mergedFulltextQuery != null">
+                    OR MATCH(wo.title, wo.sku_code, wo.description) AGAINST(#{sg.mergedFulltextQuery} IN BOOLEAN MODE)
+                </if>
+                <if test="sg.guardedVariants != null and !sg.guardedVariants.isEmpty()">
+                    <foreach collection="sg.guardedVariants" item="gv">
+                        OR (
+                            MATCH(wo.title, wo.sku_code, wo.description) AGAINST(#{gv.fulltextExpr} IN BOOLEAN MODE)
+                            AND (
+                                wo.title LIKE #{gv.likePattern} ESCAPE '!'
+                                OR wo.sku_code LIKE #{gv.likePattern} ESCAPE '!'
+                                OR wo.description LIKE #{gv.likePattern} ESCAPE '!'
+                            )
+                        )
+                    </foreach>
+                </if>
+                <if test="sg.fallbackLikePatterns != null and !sg.fallbackLikePatterns.isEmpty()">
+                    <foreach collection="sg.fallbackLikePatterns" item="pat">
+                        OR (
+                            wo.title LIKE #{pat} ESCAPE '!'
+                            OR wo.sku_code LIKE #{pat} ESCAPE '!'
+                            OR wo.description LIKE #{pat} ESCAPE '!'
+                        )
+                    </foreach>
+                </if>
+            </trim>
+        )
     </sql>
 
     <sql id="clearanceFilters">
@@ -39,32 +95,32 @@
         <if test="singleUnitOnly">
             AND cl.sale_mode = 'PIECE'
         </if>
-        <choose>
-            <when test="keywordTerms != null and !keywordTerms.isEmpty()">
-                <foreach collection="keywordTerms" item="subGroups" index="tIdx" open="AND (" close=")">
-                    <if test="tIdx &gt; 0">
-                        <choose>
-                            <when test="matchAnyTerm">OR</when>
-                            <otherwise>AND</otherwise>
-                        </choose>
-                    </if>
-                    <foreach collection="subGroups" item="patterns" separator=" AND " open="(" close=")">
-                        <foreach collection="patterns" item="pat" separator=" OR " open="(" close=")">
-                            (cl.title LIKE #{pat} ESCAPE '!'
-                            OR cl.disclosure_defects LIKE #{pat} ESCAPE '!'
-                            OR cl.disclosure_public_location LIKE #{pat} ESCAPE '!'
-                            OR sf.shop_name LIKE #{pat} ESCAPE '!'
-                            OR m.legal_name LIKE #{pat} ESCAPE '!')
-                        </foreach>
-                    </foreach>
+        <if test="keywordTerms != null and !keywordTerms.isEmpty()">
+            <foreach collection="keywordTerms" item="subGroups" index="tIdx" open="AND (" close=")">
+                <if test="tIdx &gt; 0">
+                    <choose>
+                        <when test="matchAnyTerm">OR</when>
+                        <otherwise>AND</otherwise>
+                    </choose>
+                </if>
+                <foreach collection="subGroups" item="sg" separator=" AND " open="(" close=")">
+                    <choose>
+                        <when test="sg.matchedMerchantIds != null and !sg.matchedMerchantIds.isEmpty()">
+                            (
+                                <include refid="clearanceSubGroupExpr"/>
+                                OR cl.merchant_id IN
+                                <foreach collection="sg.matchedMerchantIds" item="mid" open="(" separator="," close=")">
+                                    #{mid}
+                                </foreach>
+                            )
+                        </when>
+                        <otherwise>
+                            <include refid="clearanceSubGroupExpr"/>
+                        </otherwise>
+                    </choose>
                 </foreach>
-            </when>
-            <when test="keywordLike != null">
-                AND (cl.title LIKE #{keywordLike} ESCAPE '!'
-                OR sf.shop_name LIKE #{keywordLike} ESCAPE '!'
-                OR m.legal_name LIKE #{keywordLike} ESCAPE '!')
-            </when>
-        </choose>
+            </foreach>
+        </if>
     </sql>
 
     <sql id="wholesaleFilters">
@@ -86,33 +142,32 @@
         <if test="mixedBatchOnly">
             AND wo.mixed_group_id IS NOT NULL
         </if>
-        <choose>
-            <when test="keywordTerms != null and !keywordTerms.isEmpty()">
-                <foreach collection="keywordTerms" item="subGroups" index="tIdx" open="AND (" close=")">
-                    <if test="tIdx &gt; 0">
-                        <choose>
-                            <when test="matchAnyTerm">OR</when>
-                            <otherwise>AND</otherwise>
-                        </choose>
-                    </if>
-                    <foreach collection="subGroups" item="patterns" separator=" AND " open="(" close=")">
-                        <foreach collection="patterns" item="pat" separator=" OR " open="(" close=")">
-                            (wo.title LIKE #{pat} ESCAPE '!'
-                            OR wo.sku_code LIKE #{pat} ESCAPE '!'
-                            OR wo.description LIKE #{pat} ESCAPE '!'
-                            OR sf.shop_name LIKE #{pat} ESCAPE '!'
-                            OR m.legal_name LIKE #{pat} ESCAPE '!')
-                        </foreach>
-                    </foreach>
+        <if test="keywordTerms != null and !keywordTerms.isEmpty()">
+            <foreach collection="keywordTerms" item="subGroups" index="tIdx" open="AND (" close=")">
+                <if test="tIdx &gt; 0">
+                    <choose>
+                        <when test="matchAnyTerm">OR</when>
+                        <otherwise>AND</otherwise>
+                    </choose>
+                </if>
+                <foreach collection="subGroups" item="sg" separator=" AND " open="(" close=")">
+                    <choose>
+                        <when test="sg.matchedMerchantIds != null and !sg.matchedMerchantIds.isEmpty()">
+                            (
+                                <include refid="wholesaleSubGroupExpr"/>
+                                OR wo.merchant_id IN
+                                <foreach collection="sg.matchedMerchantIds" item="mid" open="(" separator="," close=")">
+                                    #{mid}
+                                </foreach>
+                            )
+                        </when>
+                        <otherwise>
+                            <include refid="wholesaleSubGroupExpr"/>
+                        </otherwise>
+                    </choose>
                 </foreach>
-            </when>
-            <when test="keywordLike != null">
-                AND (wo.title LIKE #{keywordLike} ESCAPE '!'
-                OR wo.sku_code LIKE #{keywordLike} ESCAPE '!'
-                OR sf.shop_name LIKE #{keywordLike} ESCAPE '!'
-                OR m.legal_name LIKE #{keywordLike} ESCAPE '!')
-            </when>
-        </choose>
+            </foreach>
+        </if>
     </sql>
 
     <select id="searchClearanceCatalogIds" resultType="java.lang.String">
@@ -219,5 +274,34 @@
         </choose>,
         wo.id ASC
         LIMIT #{limit}
+    </select>
+
+    <select id="findActiveMerchantIdsByShopNameFulltext" resultType="java.lang.String">
+        SELECT sf.merchant_id
+        FROM storefront sf
+        INNER JOIN merchant m ON m.id = sf.merchant_id
+        WHERE m.state = 'ACTIVE'
+          AND MATCH(sf.shop_name) AGAINST(#{ftQuery} IN BOOLEAN MODE)
+        <if test="likePattern != null">
+          AND sf.shop_name LIKE #{likePattern} ESCAPE '!'
+        </if>
+    </select>
+
+    <select id="findActiveMerchantIdsByLegalNameFulltext" resultType="java.lang.String">
+        SELECT m.id
+        FROM merchant m
+        WHERE m.state = 'ACTIVE'
+          AND MATCH(m.legal_name) AGAINST(#{ftQuery} IN BOOLEAN MODE)
+        <if test="likePattern != null">
+          AND m.legal_name LIKE #{likePattern} ESCAPE '!'
+        </if>
+    </select>
+
+    <select id="findActiveMerchantIdsByNameLikeFallback" resultType="java.lang.String">
+        SELECT m.id
+        FROM merchant m USE INDEX (ix_merchant_state_updated)
+        LEFT JOIN storefront sf ON sf.merchant_id = m.id
+        WHERE m.state = 'ACTIVE'
+          AND (m.legal_name LIKE #{pat} ESCAPE '!' OR sf.shop_name LIKE #{pat} ESCAPE '!')
     </select>
 </mapper>

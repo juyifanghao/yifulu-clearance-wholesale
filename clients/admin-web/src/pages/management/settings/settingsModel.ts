@@ -38,24 +38,6 @@ export function filterAuditLogs(
   });
 }
 
-/**
- * 游标分页追加审计日志并按 id 去重（纯函数），保留原顺序且屏蔽重复记录。
- */
-export function appendUniqueAuditLogs(
-  prev: readonly AuditLogItem[],
-  nextItems: readonly AuditLogItem[],
-): AuditLogItem[] {
-  const seen = new Set(prev.map((item) => item.id));
-  const merged = [...prev];
-  for (const item of nextItems) {
-    if (!seen.has(item.id)) {
-      seen.add(item.id);
-      merged.push(item);
-    }
-  }
-  return merged;
-}
-
 export interface AccountSummaryInput {
   isPlatform: boolean;
   liveUser?: LiveUser | null;

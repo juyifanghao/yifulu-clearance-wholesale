@@ -19,7 +19,6 @@ import { RefundsSection } from "../src/pages/finance/RefundsSection";
 import { AbnormalRefundResolveModal } from "../src/pages/finance/refunds/AbnormalRefundResolveModal";
 import { RefundConfirmAndCancelModals } from "../src/pages/finance/refunds/RefundConfirmAndCancelModals";
 import {
-  canShowOfflineResolveEntry,
   evaluateRefundRowActions,
   isStaleUnknownWechatRefund,
   validateRefundReference,
@@ -165,7 +164,6 @@ describe("B08 #452 & #453 & #460: Finance refund offline resolve, stale UNKNOWN,
     };
 
     expect(isStaleUnknownWechatRefund(staleUnknown, true, nowMs)).toBe(true);
-    expect(canShowOfflineResolveEntry(staleUnknown, true, nowMs)).toBe(true);
     expect(isStaleUnknownWechatRefund(freshUnknown, true, nowMs)).toBe(false);
 
     // Independent finance when WeChat online channel is OFF: online disabled, offline ENABLED

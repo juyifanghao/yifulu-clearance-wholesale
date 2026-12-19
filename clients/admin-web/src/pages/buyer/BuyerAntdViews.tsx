@@ -5,7 +5,7 @@ import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvide
 import { backofficeWorkspacesForUser } from "../../domain/accessControl";
 import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import { api } from "../../services/api";
-import type { LiveUser, Product, ToastMessage, Workspace } from "../../types";
+import type { LiveUser, ToastMessage } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { translateStorefrontError } from "../storefront/storefrontApi";
 import { AuthFormCore } from "./AuthFormCore";
@@ -313,39 +313,6 @@ export function LiveOnboardingView({
                 </div>
               )}
             </div>
-          </div>
-        </Card>
-      </div>
-    </ConsoleThemeProvider>
-  );
-}
-
-export function BuyerAppView({
-  products,
-  onWorkspaceChange,
-}: {
-  products: Product[];
-  onWorkspaceChange: (workspace: Workspace) => void;
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
-  return (
-    <ConsoleThemeProvider surface="merchant">
-      <div className="p-6">
-        <Card className="border-line shadow-card">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="m-0 text-lg font-bold text-ink-primary">
-                易富路批发与清仓商城
-              </h1>
-              <p className="mt-1 mb-0 text-dense text-ink-muted">
-                当前展示{" "}
-                {products.filter((p) => p.status === "PUBLISHED").length}{" "}
-                款在售货源。
-              </p>
-            </div>
-            <Button onClick={() => onWorkspaceChange("merchant")}>
-              切换商家工作台
-            </Button>
           </div>
         </Card>
       </div>

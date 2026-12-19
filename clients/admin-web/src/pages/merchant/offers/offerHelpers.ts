@@ -355,19 +355,6 @@ export const resolveOfferDisplayReason = (
   return reason;
 };
 
-export const productTone = (product: Product) => {
-  if (product.status === "PUBLISHED") return "green";
-  if (product.status === "PENDING_REVIEW") return "orange";
-  if (
-    product.status === "SUSPENDED" ||
-    product.status === "REJECTED" ||
-    product.quoteStatus === "ABNORMAL"
-  ) {
-    return "red";
-  }
-  return "gray";
-};
-
 export const makeBatchRow = (
   baseSkuPrefix: string,
   index: number,

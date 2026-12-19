@@ -74,14 +74,6 @@ export const AFTERSALES_RESOLUTION_MODE_LABEL: Record<string, string> = {
   PARTIAL_ASSET_RETURN: "部分子资产退回赔付",
 };
 
-export const ACTOR_ROLE_LABEL: Record<string, string> = {
-  BUYER: "采购买家",
-  MERCHANT: "商家客服",
-  PLATFORM: "平台仲裁",
-  FINANCE: "平台财务",
-  SYSTEM: "系统",
-};
-
 export const ROLE_CODE_LABEL: Record<string, string> = {
   ADMIN: "系统管理员",
   REVIEWER: "商品与准入审核员",
@@ -99,9 +91,6 @@ export const MERCHANT_STATUS_LABEL: Record<Merchant["status"], string> = {
   SUSPENDED: "已暂停",
   REJECTED: "已驳回",
 };
-
-export const merchantStatusLabel = (status: Merchant["status"]): string =>
-  MERCHANT_STATUS_LABEL[status] ?? "已驳回";
 
 export const INVOICE_STATE_LABEL: Record<string, string> = {
   REQUESTED: "待开票",

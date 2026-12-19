@@ -26,7 +26,6 @@ import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -155,99 +154,150 @@ class CatalogShopAndPickupContractTest {
     }
 
     @Test
-    void catalogQueryMapperXmlDynamicallyJoinsStorefrontOnlyWhenKeywordPresent() {
+    void catalogQueryMapperXmlUsesNgramFulltextWithoutStorefrontJoinAndSafelyHandlesFallbacks() {
         Configuration config = catalogQueryConfiguration();
-        var noKw = new HashMap<String, Object>();
-        noKw.put("inStockOnly", false);
-        noKw.put("singleUnitOnly", false);
-        noKw.put("sampleOnly", false);
-        noKw.put("mixedBatchOnly", false);
-        noKw.put("ascending", true);
-        noKw.put("hasCursor", false);
+        var base = new HashMap<String, Object>();
+        base.put("activeAt", java.time.LocalDateTime.now());
+        base.put("afterId", "");
+        base.put("limit", 20);
+        base.put("inStockOnly", false);
+        base.put("singleUnitOnly", false);
+        base.put("sampleOnly", false);
+        base.put("mixedBatchOnly", false);
+        base.put("ascending", true);
+        base.put("hasCursor", false);
+        base.put("matchAnyTerm", false);
 
-        assertFalse(boundSql(config, "searchClearanceCatalogIds", noKw).getSql().contains("LEFT JOIN storefront"));
-        assertFalse(boundSql(config, "searchWholesaleCatalogIds", noKw).getSql().contains("LEFT JOIN storefront"));
-        assertFalse(boundSql(config, "searchClearanceCatalogByPrice", noKw).getSql().contains("LEFT JOIN storefront"));
-        assertFalse(boundSql(config, "searchWholesaleCatalogByPrice", noKw).getSql().contains("LEFT JOIN storefront"));
+        List<String> catalogStatements = List.of(
+                "searchClearanceCatalogIds",
+                "searchWholesaleCatalogIds",
+                "searchClearanceCatalogByPrice",
+                "searchWholesaleCatalogByPrice");
 
-        var withKw = new HashMap<String, Object>(noKw);
-        withKw.put("keywordLike", "%星河%");
+        // 1) 无关键词与有关键词都彻底移除 LEFT JOIN storefront sf
+        for (String stmt : catalogStatements) {
+            String noKwSql = boundSql(config, stmt, base).getSql();
+            assertFalse(noKwSql.contains("LEFT JOIN storefront"), stmt + " must not LEFT JOIN storefront");
+        }
 
-        String clIdSql = boundSql(config, "searchClearanceCatalogIds", withKw).getSql();
-        assertTrue(clIdSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id"));
-        assertTrue(clIdSql.contains("cl.title LIKE ? ESCAPE '!'"));
-        assertTrue(clIdSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
-        assertTrue(clIdSql.contains("m.legal_name LIKE ? ESCAPE '!'"));
+        // 2) 纯连续 >= 2 码点中文/英文词段合并为单条 ngram BOOLEAN MODE 短语，无多余 LIKE
+        var purePlan = CatalogKeywordSearch.parse("胶带");
+        var pureParams = new HashMap<String, Object>(base);
+        pureParams.put("keywordTerms", purePlan.toSubGroupClauses());
+        for (String stmt : catalogStatements) {
+            BoundSql bound = boundSql(config, stmt, pureParams);
+            String sql = bound.getSql();
+            assertFalse(sql.contains("LEFT JOIN storefront"), stmt + " must not LEFT JOIN storefront");
+            assertFalse(sql.contains("merchant_id IN"), stmt + " must omit merchant_id IN when no merchant matched");
+            assertTrue(sql.contains("AGAINST(? IN BOOLEAN MODE)"), stmt + " must use FULLTEXT BOOLEAN MODE: " + sql);
+            assertFalse(sql.contains("LIKE ?"), stmt + " pure phrase should not append redundant LIKE: " + sql);
+            List<Object> values = boundParameterValues(config, bound, pureParams);
+            assertTrue(values.stream().anyMatch(v -> "\"胶带\" \"封箱\" \"胶纸\" \"透明胶\" \"BOPP\"".equals(v)),
+                    stmt + " unexpected fulltext binding: " + values);
+        }
 
-        String woIdSql = boundSql(config, "searchWholesaleCatalogIds", withKw).getSql();
-        assertTrue(woIdSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id"));
-        assertTrue(woIdSql.contains("wo.title LIKE ? ESCAPE '!'"));
-        assertTrue(woIdSql.contains("wo.sku_code LIKE ? ESCAPE '!'"));
-        assertTrue(woIdSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
-        assertTrue(woIdSql.contains("m.legal_name LIKE ? ESCAPE '!'"));
+        // 2b) 整词命中同义词且含商品尾词（"封箱胶带" -> 词干同义短语组 AND 尾词 "带" LIKE 回退）
+        var compoundSynPlan = CatalogKeywordSearch.parse("封箱胶带");
+        var compoundSynParams = new HashMap<String, Object>(base);
+        compoundSynParams.put("keywordTerms", compoundSynPlan.toSubGroupClauses());
+        BoundSql compoundSynBound = boundSql(config, "searchWholesaleCatalogIds", compoundSynParams);
+        assertTrue(compoundSynBound.getSql().contains("AGAINST(? IN BOOLEAN MODE)"));
+        assertTrue(compoundSynBound.getSql().contains("LIKE ? ESCAPE '!'"));
+        List<Object> compoundSynValues = boundParameterValues(config, compoundSynBound, compoundSynParams);
+        assertTrue(compoundSynValues.contains("\"封箱胶\" \"胶带\" \"封箱\" \"透明胶\" \"BOPP\""),
+                compoundSynValues.toString());
+        assertTrue(compoundSynValues.contains("%带%"), compoundSynValues.toString());
 
-        String clPriceSql = boundSql(config, "searchClearanceCatalogByPrice", withKw).getSql();
-        assertTrue(clPriceSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = cl.merchant_id"));
-        assertTrue(clPriceSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
+        // 3) 复合尾词拆分 ("注塑杯" / "塑料杯") 与含单字同义词 ("纸杯")：单字绝不进入 MATCH，走 LIKE ESCAPE '!' 回退
+        var splitPlan = CatalogKeywordSearch.parse("注塑杯");
+        var splitParams = new HashMap<String, Object>(base);
+        splitParams.put("keywordTerms", splitPlan.toSubGroupClauses());
+        for (String stmt : catalogStatements) {
+            BoundSql bound = boundSql(config, stmt, splitParams);
+            String sql = bound.getSql();
+            assertTrue(sql.contains("AGAINST(? IN BOOLEAN MODE)"), sql);
+            assertTrue(sql.contains("LIKE ? ESCAPE '!'"), sql);
+            List<Object> values = boundParameterValues(config, bound, splitParams);
+            assertTrue(values.contains("\"注塑\""), values.toString());
+            assertTrue(values.contains("%杯%"), values.toString());
+            assertFalse(values.contains("\"杯\""), "Single-char token must never be passed into ngram MATCH: " + values);
+        }
 
-        String woPriceSql = boundSql(config, "searchWholesaleCatalogByPrice", withKw).getSql();
-        assertTrue(woPriceSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = wo.merchant_id"));
-        assertTrue(woPriceSql.contains("sf.shop_name LIKE ? ESCAPE '!'"));
-    }
+        var mixedSynPlan = CatalogKeywordSearch.parse("封箱胶带 纸杯");
+        var mixedSynParams = new HashMap<String, Object>(base);
+        mixedSynParams.put("keywordTerms", mixedSynPlan.toSubGroupClauses());
+        mixedSynParams.put("matchAnyTerm", true);
+        BoundSql mixedBound = boundSql(config, "searchWholesaleCatalogIds", mixedSynParams);
+        List<Object> mixedValues = boundParameterValues(config, mixedBound, mixedSynParams);
+        assertTrue(mixedValues.contains("\"纸杯\" \"咖啡杯\" \"热饮杯\""), mixedValues.toString());
+        assertTrue(mixedValues.contains("%纸%"), mixedValues.toString());
 
-    @Test
-    void catalogQueryMapperXmlBindsMultiTermKeywordPatternsThroughMyBatisForeach() {
-        Configuration config = catalogQueryConfiguration();
-        for (String query : List.of("注塑杯", "塑料杯", "封箱胶带 纸杯")) {
-            var plan = CatalogKeywordSearch.parse(query);
-            List<List<List<String>>> keywordTerms = plan.toLikeTerms();
-            var flatPatterns = new ArrayList<String>();
-            for (List<List<String>> groups : keywordTerms) {
-                for (List<String> patterns : groups) {
-                    flatPatterns.addAll(patterns);
+        // 4) 连字符 SKU 与布尔操作符注入防护 ("SKU-OTHER-01", "A+级 -01*(test)\"@")
+        var skuPlan = CatalogKeywordSearch.parse("SKU-OTHER-01");
+        var skuParams = new HashMap<String, Object>(base);
+        skuParams.put("keywordTerms", skuPlan.toSubGroupClauses());
+        BoundSql skuBound = boundSql(config, "searchWholesaleCatalogByPrice", skuParams);
+        assertTrue(skuBound.getSql().contains("AGAINST(? IN BOOLEAN MODE)"));
+        assertTrue(skuBound.getSql().contains("LIKE ? ESCAPE '!'"));
+        List<Object> skuValues = boundParameterValues(config, skuBound, skuParams);
+        assertTrue(skuValues.contains("+\"SKU\" +\"OTHER\" +\"01\""), skuValues.toString());
+        assertTrue(skuValues.contains("%SKU-OTHER-01%"), skuValues.toString());
+
+        var evilPlan = CatalogKeywordSearch.parse("A+级 -01*(test)\"@");
+        var evilClauses = evilPlan.toSubGroupClauses();
+        for (var subGroups : evilClauses) {
+            for (var sg : subGroups) {
+                if (sg.mergedFulltextQuery() != null) {
+                    assertFalse(sg.mergedFulltextQuery().matches(".*[+\\-><()~*@].*"), sg.mergedFulltextQuery());
                 }
-            }
-            for (boolean matchAny : new boolean[]{false, true}) {
-                var params = new HashMap<String, Object>();
-                params.put("activeAt", java.time.LocalDateTime.now());
-                params.put("afterId", "");
-                params.put("limit", 20);
-                params.put("inStockOnly", false);
-                params.put("singleUnitOnly", false);
-                params.put("sampleOnly", false);
-                params.put("mixedBatchOnly", false);
-                params.put("ascending", true);
-                params.put("hasCursor", false);
-                params.put("keywordTerms", keywordTerms);
-                params.put("keywordPatterns", List.copyOf(flatPatterns));
-                params.put("matchAnyTerm", matchAny);
-
-                for (String statementId : List.of(
-                        "searchClearanceCatalogIds",
-                        "searchWholesaleCatalogIds",
-                        "searchClearanceCatalogByPrice",
-                        "searchWholesaleCatalogByPrice")) {
-                    BoundSql bound = boundSql(config, statementId, params);
-                    String sql = bound.getSql();
-                    assertFalse(sql.contains("]["), "Must not emit multi-dimensional MyBatis bracket syntax: " + sql);
-                    MetaObject meta = config.newMetaObject(params);
-                    int keywordBindings = 0;
-                    for (ParameterMapping pm : bound.getParameterMappings()) {
-                        String prop = pm.getProperty();
-                        Object value = bound.hasAdditionalParameter(prop)
-                                ? bound.getAdditionalParameter(prop)
-                                : meta.getValue(prop);
-                        if (prop.startsWith("__frch_pat_") || prop.startsWith("keywordPatterns[")) {
-                            assertTrue(
-                                    value instanceof String s && s.startsWith("%") && s.endsWith("%"),
-                                    "Unexpected bound keyword pattern for " + prop + ": " + value);
-                            keywordBindings++;
-                        }
-                    }
-                    assertTrue(keywordBindings >= flatPatterns.size());
+                for (var gv : sg.guardedVariants()) {
+                    assertFalse(gv.fulltextExpr().matches(".*[\\-><()~*@].*"), gv.fulltextExpr());
                 }
             }
         }
+        var evilParams = new HashMap<String, Object>(base);
+        evilParams.put("keywordTerms", evilClauses);
+        BoundSql evilBound = boundSql(config, "searchWholesaleCatalogIds", evilParams);
+        assertTrue(evilBound.getSql().contains("AGAINST(? IN BOOLEAN MODE)"));
+        assertTrue(evilBound.getSql().contains("LIKE ? ESCAPE '!'"));
+
+        // 5) 命中店铺名/法人名商家 ID 后，主查询追加 OR merchant_id IN (...)（无需 LEFT JOIN storefront）
+        var shopTerm = CatalogKeywordSearch.parse("星河 注塑杯").toSubGroupClauses();
+        var enrichedShopTerm = List.of(
+                List.of(shopTerm.get(0).get(0).withMatchedMerchantIds(List.of("mch_star"))),
+                shopTerm.get(1));
+        var shopParams = new HashMap<String, Object>(base);
+        shopParams.put("keywordTerms", enrichedShopTerm);
+        String woShopSql = boundSql(config, "searchWholesaleCatalogIds", shopParams).getSql();
+        assertFalse(woShopSql.contains("LEFT JOIN storefront"));
+        assertTrue(woShopSql.contains("OR wo.merchant_id IN"), woShopSql);
+        String clShopSql = boundSql(config, "searchClearanceCatalogIds", shopParams).getSql();
+        assertTrue(clShopSql.contains("OR cl.merchant_id IN"), clShopSql);
+
+        // 6) 新增三条商家名检索语句契约（全文索引 + ix_merchant_state_updated 回退驱动）
+        var ftMerchantParams = Map.<String, Object>of("ftQuery", "\"星河\"");
+        String sfFtSql = boundSql(config, "findActiveMerchantIdsByShopNameFulltext", ftMerchantParams).getSql();
+        assertTrue(sfFtSql.contains("MATCH(sf.shop_name) AGAINST(? IN BOOLEAN MODE)"), sfFtSql);
+        assertTrue(sfFtSql.contains("INNER JOIN merchant m ON m.id = sf.merchant_id"), sfFtSql);
+
+        String mFtSql = boundSql(config, "findActiveMerchantIdsByLegalNameFulltext", ftMerchantParams).getSql();
+        assertTrue(mFtSql.contains("MATCH(m.legal_name) AGAINST(? IN BOOLEAN MODE)"), mFtSql);
+
+        var fbParams = Map.<String, Object>of("pat", "%星%");
+        String fbSql = boundSql(config, "findActiveMerchantIdsByNameLikeFallback", fbParams).getSql();
+        assertTrue(fbSql.contains("FROM merchant m USE INDEX (ix_merchant_state_updated)"), fbSql);
+        assertTrue(fbSql.contains("LEFT JOIN storefront sf ON sf.merchant_id = m.id"), fbSql);
+    }
+
+    private static List<Object> boundParameterValues(
+            Configuration config, BoundSql bound, Map<String, Object> params) {
+        MetaObject meta = config.newMetaObject(params);
+        var values = new java.util.ArrayList<Object>();
+        for (ParameterMapping pm : bound.getParameterMappings()) {
+            String prop = pm.getProperty();
+            values.add(bound.hasAdditionalParameter(prop) ? bound.getAdditionalParameter(prop) : meta.getValue(prop));
+        }
+        return values;
     }
 
     private static Configuration catalogQueryConfiguration() {

@@ -13,6 +13,7 @@ import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.verification.MockMvcApiDriver;
 import com.yifulu.market.app.MarketRuntimeConfig;
+import com.yifulu.market.domain.catalog.service.CatalogKeywordSearch;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
@@ -26,6 +27,7 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
+import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceProfileRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
@@ -35,6 +37,7 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -202,6 +205,313 @@ class RelationalEngineCutoverMySqlIT {
         }
     }
 
+    @Test
+    void catalogNgramFulltextSearchAndExplainOnRealMysql() throws Exception {
+        MysqlTarget target = resolveMysqlTarget();
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempDb = TEMP_DB_PREFIX + "ft_" + suffix + "_test";
+        String tempJdbcUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+                target.prefixUrl() + tempDb + target.querySuffix());
+
+        try (Connection admin = DriverManager.getConnection(target.adminJdbcUrl(), target.user(), target.password())) {
+            recreateTempDatabase(admin, tempDb);
+            try {
+                runCatalogFulltextSuite(tempJdbcUrl, target.user(), target.password());
+            } finally {
+                dropTempDatabaseQuietly(admin, tempDb);
+            }
+        }
+    }
+
+    private void runCatalogFulltextSuite(String jdbcUrl, String user, String password) throws Exception {
+        Path dataDir = Files.createDirectories(tempDir.resolve("fulltext-data"));
+        Map<String, String> env = buildBaseEnv(jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX, "k1");
+
+        try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
+            MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
+            assertNotNull(migrateResult);
+            assertEquals(9, migrateResult.migrationsExecuted);
+            assertEquals("9", migrateResult.targetSchemaVersion);
+
+            MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
+            try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {
+                String adminToken = login(runtime, ADMIN_LOGIN, ADMIN_PASSWORD);
+                postCommandOk(runtime, "category.save", adminToken, Map.of(
+                        "code", "GENERAL", "name", "日用百货", "parentCode", "",
+                        "scenes", List.of("CLEARANCE", "WHOLESALE"), "sortOrder", 1, "enabled", true));
+                postCommandOk(runtime, "category.save", adminToken, Map.of(
+                        "code", "PACKAGING", "name", "包装耗材", "parentCode", "",
+                        "scenes", List.of("CLEARANCE", "WHOLESALE"), "sortOrder", 2, "enabled", true));
+                postCommandOk(runtime, "category.save", adminToken, Map.of(
+                        "code", "EQUIPMENT", "name", "设备货架", "parentCode", "",
+                        "scenes", List.of("CLEARANCE", "WHOLESALE"), "sortOrder", 3, "enabled", true));
+                String seller1Token = register(runtime, "ft_seller_1", "MerchantPass!2026");
+                String seller2Token = register(runtime, "ft_seller_2", "MerchantPass!2026");
+
+                // 商家 1：含自定义店铺名
+                String qual1 = uploadEvidence(runtime, seller1Token, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                String mch1Id = str(postCommandOk(runtime, "merchant.apply", seller1Token, Map.of(
+                        "legalName", "星河供应链管理有限公司",
+                        "qualificationRef", qual1,
+                        "categories", List.of("GENERAL", "EQUIPMENT", "PACKAGING"))).get("id"));
+                postCommandOk(runtime, "merchant.review", adminToken, Map.of(
+                        "merchantId", mch1Id, "approve", true, "reason", "通过", "payeeRef", "payee-ft-1"));
+                String logo1 = uploadEvidence(runtime, seller1Token, "PRODUCT", "image/png", SAMPLE_PNG);
+                postCommandOk(runtime, "merchant.storefront", seller1Token, Map.of(
+                        "merchantId", mch1Id,
+                        "shopName", "星河源头严选旗舰店",
+                        "logoRef", logo1,
+                        "intro", "源头直供",
+                        "servicePhone", "400-111-2222",
+                        "pickupAddress", "萧山一号仓"));
+
+                String img1 = uploadEvidence(runtime, seller1Token, "PRODUCT", "image/png", SAMPLE_PNG);
+                String offerCupId = createAndPublishWholesale(
+                        runtime, seller1Token, adminToken, mch1Id, "SPU-FT-1", "SKU-CUP-01",
+                        "PP注塑奶茶杯", "PACKAGING", "餐饮厚壁", 1500, img1);
+                String offerTapeId = createAndPublishWholesale(
+                        runtime, seller1Token, adminToken, mch1Id, "SPU-FT-2", "SKU-TAPE-01",
+                        "透明封箱胶带", "PACKAGING", "高粘包装", 1200, img1);
+
+                Map<String, Object> lotCreated = postCommandOk(runtime, "clearance.create", seller1Token, Map.ofEntries(
+                        Map.entry("merchantId", mch1Id),
+                        Map.entry("title", "商超撤场重型货架"),
+                        Map.entry("category", "EQUIPMENT"),
+                        Map.entry("saleMode", "PIECE"),
+                        Map.entry("assets", List.of(
+                                Map.of("assetRef", "AST-FT-001", "name", "重型货架", "quantity", 10, "unit", "套"))),
+                        Map.entry("priceCents", 50000),
+                        Map.entry("negotiable", true),
+                        Map.entry("disclosure", Map.of(
+                                "condition", "NEW_OVERSTOCK",
+                                "defects", "轻微划痕不影响承重",
+                                "manufactureYear", 2024,
+                                "publicLocation", "杭州萧山",
+                                "handoverTerms", "仓内自提",
+                                "afterSalesTerms", "现场验货",
+                                "policyVersion", "v1",
+                                "ownershipDeclaration", "自有合法处置资产",
+                                "images", List.of(img1))),
+                        Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 0),
+                        Map.entry("expiresAt", Instant.now().plusSeconds(86400L * 30).toString()),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String lotShelfId = str(lotCreated.get("id"));
+                postCommandOk(runtime, "listing.review", adminToken, Map.of(
+                        "listingId", lotShelfId,
+                        "expectedContentVersion", 0,
+                        "approve", true,
+                        "reason", "通过"));
+
+                // 商家 2：故意不创建 storefront，验证法人名检索与无店名兜底
+                String qual2 = uploadEvidence(runtime, seller2Token, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                String mch2Id = str(postCommandOk(runtime, "merchant.apply", seller2Token, Map.of(
+                        "legalName", "钱塘精密机电制造有限公司",
+                        "qualificationRef", qual2,
+                        "categories", List.of("GENERAL", "PACKAGING"))).get("id"));
+                postCommandOk(runtime, "merchant.review", adminToken, Map.of(
+                        "merchantId", mch2Id, "approve", true, "reason", "通过", "payeeRef", "payee-ft-2"));
+                String img2 = uploadEvidence(runtime, seller2Token, "PRODUCT", "image/png", SAMPLE_PNG);
+                String offerSkuId = createAndPublishWholesale(
+                        runtime, seller2Token, adminToken, mch2Id, "SPU-FT-3", "SKU-OTHER-01",
+                        "标准不锈钢螺丝", "GENERAL", "A+级 60mm 工厂直发", 2500, img2);
+                String offerPaperCupId = createAndPublishWholesale(
+                        runtime, seller2Token, adminToken, mch2Id, "SPU-FT-4", "SKU-PAPER-02",
+                        "双层牛皮纸杯", "PACKAGING", "热饮防烫", 1800, img2);
+
+                // 写入多商家噪声数据并刷新统计信息，确保 MySQL 8.4 CBO 选择全文索引而非全表扫描
+                seedCatalogNoiseRows(pool);
+
+                // 1) EXPLAIN FORMAT=JSON 验证四条带关键词目录 SQL 均命中 ngram FULLTEXT 且零 ALL / 零 index
+                var ftTerms = CatalogKeywordSearch.parse("注塑").toSubGroupClauses();
+                var clearTerms = CatalogKeywordSearch.parse("重型").toSubGroupClauses();
+                LocalDateTime activeAt = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+                String mapperPrefix = CatalogQueryMapper.class.getName() + ".";
+                var explainChecks = List.<Map.Entry<String, Map<String, Object>>>of(
+                        Map.entry(mapperPrefix + "searchClearanceCatalogIds", Map.of(
+                                "activeAt", activeAt, "keywordTerms", clearTerms, "matchAnyTerm", false,
+                                "inStockOnly", false, "singleUnitOnly", false, "afterId", "", "limit", 20)),
+                        Map.entry(mapperPrefix + "searchWholesaleCatalogIds", Map.of(
+                                "keywordTerms", ftTerms, "matchAnyTerm", false,
+                                "inStockOnly", false, "singleUnitOnly", false,
+                                "sampleOnly", false, "mixedBatchOnly", false, "afterId", "", "limit", 20)),
+                        Map.entry(mapperPrefix + "searchClearanceCatalogByPrice", Map.of(
+                                "activeAt", activeAt, "keywordTerms", clearTerms, "matchAnyTerm", false,
+                                "inStockOnly", false, "singleUnitOnly", false,
+                                "ascending", true, "hasCursor", false, "cursorPrice", 0L, "cursorId", "", "limit", 20)),
+                        Map.entry(mapperPrefix + "searchWholesaleCatalogByPrice", Map.ofEntries(
+                                Map.entry("keywordTerms", ftTerms),
+                                Map.entry("matchAnyTerm", false),
+                                Map.entry("inStockOnly", false),
+                                Map.entry("singleUnitOnly", false),
+                                Map.entry("sampleOnly", false),
+                                Map.entry("mixedBatchOnly", false),
+                                Map.entry("ascending", true),
+                                Map.entry("hasCursor", false),
+                                Map.entry("cursorPrice", 0L),
+                                Map.entry("cursorId", ""),
+                                Map.entry("limit", 20))));
+
+                var cfg = uow.sessionFactory().getConfiguration();
+                try (Connection conn = pool.getConnection()) {
+                    for (var check : explainChecks) {
+                        var ms = cfg.getMappedStatement(check.getKey());
+                        var bound = ms.getBoundSql(check.getValue());
+                        try (PreparedStatement ps = conn.prepareStatement("EXPLAIN FORMAT=JSON " + bound.getSql())) {
+                            new org.apache.ibatis.scripting.defaults.DefaultParameterHandler(ms, check.getValue(),
+                                    bound)
+                                    .setParameters(ps);
+                            try (ResultSet rs = ps.executeQuery()) {
+                                assertTrue(rs.next());
+                                String json = rs.getString(1);
+                                var plans = MyBatisExplainGate.extractTablePlans(json);
+                                assertFalse(plans.isEmpty(), check.getKey() + " explain plans must not be empty");
+                                String expectedFtIndex = check.getKey().contains("Clearance")
+                                        ? "ft_clearance_lot_search"
+                                        : "ft_wholesale_offer_search";
+                                boolean hitExpectedFt = false;
+                                for (var plan : plans) {
+                                    String access = plan.accessType() == null
+                                            ? ""
+                                            : plan.accessType().toUpperCase(Locale.ROOT);
+                                    assertFalse("ALL".equals(access), check.getKey() + " forbidden ALL scan: " + json);
+                                    assertFalse("INDEX".equals(access),
+                                            check.getKey() + " forbidden index scan: " + json);
+                                    if (expectedFtIndex.equals(plan.key()) && "FULLTEXT".equals(access)) {
+                                        hitExpectedFt = true;
+                                    }
+                                }
+                                assertTrue(hitExpectedFt,
+                                        check.getKey() + " must hit " + expectedFtIndex + " (fulltext), actual="
+                                                + json);
+                            }
+                        }
+                    }
+                }
+
+                // 2) 真实 MySQL 8.4 全文召回精度断言
+                assertEquals(Set.of(offerCupId), catalogIdsByKeyword(runtime, null, "注塑杯"));
+                assertEquals(Set.of(offerCupId), catalogIdsByKeyword(runtime, null, "塑料杯"));
+                assertEquals(Set.of(offerTapeId, offerPaperCupId), catalogIdsByKeyword(runtime, null, "封箱胶带 纸杯"));
+                assertEquals(Set.of(offerSkuId), catalogIdsByKeyword(runtime, null, "SKU-OTHER-01"));
+                assertEquals(Set.of(offerCupId, offerPaperCupId), catalogIdsByKeyword(runtime, null, "杯"));
+                // 严格 AND 时 "-01*" 无字面匹配，自动降级为 OR 召回（"A" 命中 A+级 与 SKU-TAPE-01 / SKU-PAPER-02）
+                assertEquals(Set.of(offerSkuId, offerTapeId, offerPaperCupId),
+                        catalogIdsByKeyword(runtime, null, "A+级 -01*"));
+                assertEquals(Set.of(offerCupId, offerTapeId, lotShelfId), catalogIdsByKeyword(runtime, null, "星河源头严选"));
+                assertEquals(Set.of(offerSkuId, offerPaperCupId), catalogIdsByKeyword(runtime, "WHOLESALE", "钱塘精密机电"));
+                assertEquals(Set.of(offerCupId), catalogIdsByKeyword(runtime, null, "星河 注塑杯"));
+            }
+        }
+    }
+
+    private static String createAndPublishWholesale(
+            RuntimeWiring runtime, String sellerToken, String adminToken, String merchantId,
+            String spuId, String skuCode, String title, String category, String description,
+            long unitPriceCents, String imageId) {
+        Map<String, Object> created = postCommandOk(runtime, "wholesale.create", sellerToken, Map.ofEntries(
+                Map.entry("merchantId", merchantId),
+                Map.entry("spuId", spuId),
+                Map.entry("skuCode", skuCode),
+                Map.entry("title", title),
+                Map.entry("category", category),
+                Map.entry("unit", "箱"),
+                Map.entry("minOrderQty", 1),
+                Map.entry("purchaseStep", 1),
+                Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", unitPriceCents))),
+                Map.entry("mixedGroupId", ""),
+                Map.entry("specs", Map.of("规格", "标准")),
+                Map.entry("deliveryMethods", List.of("SHIP")),
+                Map.entry("deliveryFeeCents", 0),
+                Map.entry("description", description),
+                Map.entry("images", List.of(imageId)),
+                Map.entry("stock", 50),
+                Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+        String offerId = str(created.get("id"));
+        postCommandOk(runtime, "listing.review", adminToken, Map.of(
+                "listingId", offerId,
+                "expectedContentVersion", 0,
+                "approve", true,
+                "reason", "通过"));
+        return offerId;
+    }
+
+    private static Set<String> catalogIdsByKeyword(RuntimeWiring runtime, String scene, String keyword) {
+        String encoded = URLEncoder.encode(keyword, StandardCharsets.UTF_8);
+        String path = "/api/catalog?limit=50&q=" + encoded + (scene == null ? "" : "&scene=" + scene);
+        Map<String, Object> data = getOk(runtime, path, null);
+        var ids = new LinkedHashSet<String>();
+        for (Object rawItem : asList(data.get("items"))) {
+            ids.add(str(asMap(rawItem).get("id")));
+        }
+        return ids;
+    }
+
+    private static void seedCatalogNoiseRows(HikariDataSource pool) throws SQLException {
+        LocalDateTime now = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+        try (Connection conn = pool.getConnection()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement insertUser = conn.prepareStatement(
+                    "INSERT INTO user_account (id, version, login, password_hash, enabled) VALUES (?, 0, ?, '', 1)");
+                    PreparedStatement insertMerchant = conn.prepareStatement(
+                            "INSERT INTO merchant (id, version, owner_id, legal_name, qualification_ref, categories_json, state, reason, seller_type)"
+                                    + " VALUES (?, 0, ?, ?, 'QUAL-NOISE', '[\"GENERAL\"]', 'ACTIVE', '', 'MERCHANT')");
+                    PreparedStatement insertInv = conn.prepareStatement(
+                            "INSERT INTO inventory_item (id, version, merchant_id, on_hand, reserved, sold, replenishable, refund_restock_quota)"
+                                    + " VALUES (?, 0, ?, 100, 0, 0, 1, 0)");
+                    PreparedStatement insertOffer = conn.prepareStatement(
+                            "INSERT INTO wholesale_offer (id, version, merchant_id, stock_id, spu_id, sku_code, sku_code_norm, title, category_code, unit, min_order_qty, purchase_step, min_price_cents, tiers_json, images_json, specs_json, delivery_fee_cents, description, state, published_at)"
+                                    + " VALUES (?, 0, ?, ?, 'SPU-NOISE', ?, ?, ?, 'GENERAL', '件', 1, 1, 2000, '[{\"threshold\":1,\"unitPriceCents\":2000}]', '[]', '{}', 0, 'bopp noise', 'PUBLISHED', ?)");
+                    PreparedStatement insertLot = conn.prepareStatement(
+                            "INSERT INTO clearance_lot (id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents, negotiable, disclosure_condition, disclosure_defects, disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms, disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship, supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode, state, published_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, 'GENERAL', 'PIECE', 3000, 0, 'NEW', 'none', 'depot', 'hand', 'after', 'v1', 'own', '[]', 1, 0, 0, ?, 'COMPANY_WAREHOUSE', 'PUBLISHED', ?)")) {
+                for (int i = 0; i < 60; i++) {
+                    String uid = "usr_ftn_" + i;
+                    String mid = "mch_ftn_" + i;
+                    String sid = "stk_ftn_" + i;
+                    String sku = "NOISE-" + i;
+                    insertUser.setString(1, uid);
+                    insertUser.setString(2, "ftn_u_" + i);
+                    insertUser.addBatch();
+                    insertMerchant.setString(1, mid);
+                    insertMerchant.setString(2, uid);
+                    insertMerchant.setString(3, "Bopp Corp " + i);
+                    insertMerchant.addBatch();
+                    insertInv.setString(1, sid);
+                    insertInv.setString(2, mid);
+                    insertInv.addBatch();
+                    insertOffer.setString(1, "off_ftn_" + i);
+                    insertOffer.setString(2, mid);
+                    insertOffer.setString(3, sid);
+                    insertOffer.setString(4, sku);
+                    insertOffer.setString(5, sku);
+                    insertOffer.setString(6, "Bopp Item " + i);
+                    insertOffer.setObject(7, now.minusHours(i));
+                    insertOffer.addBatch();
+                    insertLot.setString(1, "lot_ftn_" + i);
+                    insertLot.setString(2, mid);
+                    insertLot.setString(3, sid);
+                    insertLot.setString(4, "Bopp Lot " + i);
+                    insertLot.setObject(5, now.plusDays(30));
+                    insertLot.setObject(6, now.minusHours(i));
+                    insertLot.addBatch();
+                }
+                insertUser.executeBatch();
+                insertMerchant.executeBatch();
+                insertInv.executeBatch();
+                insertOffer.executeBatch();
+                insertLot.executeBatch();
+                conn.commit();
+            }
+            try (Statement stmt = conn.createStatement()) {
+                for (String tbl : List.of("merchant", "storefront", "wholesale_offer", "clearance_lot",
+                        "inventory_item")) {
+                    stmt.execute("ANALYZE TABLE `" + tbl + "`");
+                }
+            }
+        }
+    }
+
     private void runCutoverSuite(String jdbcUrl, String user, String password) throws Exception {
         Path dataDir = Files.createDirectories(tempDir.resolve("cutover-data"));
         Map<String, String> envK1 = buildBaseEnv(jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX, "k1");
@@ -215,13 +525,13 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(8, migrateResult.migrationsExecuted);
-            assertEquals("8", migrateResult.targetSchemaVersion);
-            // 模拟应用重启：库已处于 V8 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
+            assertEquals(9, migrateResult.migrationsExecuted);
+            assertEquals("9", migrateResult.targetSchemaVersion);
+            // 模拟应用重启：库已处于 V9 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
             MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(repeatMigrate);
             assertEquals(0, repeatMigrate.migrationsExecuted);
-            assertEquals("8", repeatMigrate.initialSchemaVersion);
+            assertEquals("9", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
@@ -549,9 +859,9 @@ class RelationalEngineCutoverMySqlIT {
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
             assertEquals(
-                    72,
+                    75,
                     explainReport.statements().size(),
-                    "全部 72 条跨聚合游标/行锁、CQRS 读侧查询、批量水合与 PII 轮换语句必须逐一通过 EXPLAIN 门禁");
+                    "全部 75 条跨聚合游标/行锁、CQRS 读侧查询、批量水合与 PII 轮换语句必须逐一通过 EXPLAIN 门禁");
             assertPendingShipmentsExplainPlans(explainReport);
         }
     }
@@ -567,7 +877,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, baseEnv, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(8, migrateResult.migrationsExecuted);
+            assertEquals(9, migrateResult.migrationsExecuted);
 
             // 1) MUST-FIX #1A: LIVE_MODE=true 缺 PII_BLIND_INDEX_KEY / 全常量弱密钥 / 与 BACKUP_ENCRYPTION_KEY 重合必须 fail-closed
             Map<String, String> liveMissingBidx = new LinkedHashMap<>(baseEnv);
@@ -724,7 +1034,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(8, migrateResult.migrationsExecuted);
+            assertEquals(9, migrateResult.migrationsExecuted);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
             try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {
@@ -1043,7 +1353,7 @@ class RelationalEngineCutoverMySqlIT {
         assertFalse(tables.contains("listing"), "V1 透明基线严禁存在 listing 表");
         assertTrue(tables.contains("buyer_address"));
         assertTrue(tables.contains("buyer_favorite"));
-        assertEquals(45, tables.size(), "V8 透明基线应精确包含 44 张业务表 + 1 张 flyway_schema_history，实际=" + tables.size());
+        assertEquals(45, tables.size(), "V9 透明基线应精确包含 44 张业务表 + 1 张 flyway_schema_history，实际=" + tables.size());
     }
 
     private static void analyzeCutoverTables(HikariDataSource pool) throws SQLException {

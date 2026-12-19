@@ -69,23 +69,6 @@ export const APPOINTMENT_DECLINE_PRESETS = [
   "所约时段接待已满，请重新提交其他时段预约",
 ];
 
-export const APPOINTMENT_STATE_META: Record<
-  string,
-  {
-    label: string;
-    tone: "orange" | "green" | "red" | "gray";
-    tab: Exclude<AppointmentTab, "ALL">;
-  }
-> = {
-  REQUESTED: { label: "待确认接待", tone: "orange", tab: "REQUESTED" },
-  ACCEPTED: { label: "已确认接待", tone: "green", tab: "CONFIRMED" },
-  CONFIRMED: { label: "已确认接待", tone: "green", tab: "CONFIRMED" },
-  DECLINED: { label: "已婉拒改期", tone: "red", tab: "DECLINED" },
-  CANCELLED: { label: "已取消", tone: "gray", tab: "DECLINED" },
-  EXPIRED: { label: "预约已过期", tone: "gray", tab: "DECLINED" },
-  INVALIDATED: { label: "批次已失效", tone: "gray", tab: "DECLINED" },
-};
-
 function normalizeAppointmentInvalidReason(
   raw?: string | null,
 ): AppointmentInvalidReason | null {

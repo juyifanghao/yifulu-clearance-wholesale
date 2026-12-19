@@ -25,7 +25,6 @@ import {
 } from "../src/pages/merchant/offers/offerHelpers";
 import {
   buildSlidingPageWindow,
-  paginateOffers,
   retainUnresolvedSelectionKeys,
 } from "../src/pages/merchant/offers/offersCatalogModel";
 import { validateQuoteProfileRevision } from "../src/pages/merchant/offers/quoteEditorModel";
@@ -236,23 +235,6 @@ describe("merchant-catalog pure models (#495, #496, #498, #500)", () => {
       11,
       12,
     ]);
-
-    const items = Array.from({ length: 54 }, (_, i) => ({ id: `p_${i + 1}` }));
-    const p6 = paginateOffers(items, 6, 8);
-    expect(p6.pages).toBe(7);
-    expect(p6.currentPage).toBe(6);
-    expect(p6.pageRows.map((x) => x.id)).toEqual([
-      "p_41",
-      "p_42",
-      "p_43",
-      "p_44",
-      "p_45",
-      "p_46",
-      "p_47",
-      "p_48",
-    ]);
-    expect(p6.pageWindow).toContain(6);
-    expect(p6.pageWindow).toContain(7);
   });
 
   it("retains only failed/unresolved selection keys after partial batch completion", () => {

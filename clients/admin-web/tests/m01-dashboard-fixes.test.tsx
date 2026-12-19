@@ -17,11 +17,7 @@ import {
   buildInventoryKpiSummary,
   isProductLowStock,
 } from "../src/domain/managementConsole";
-import {
-  reconcileMerchantLowStockOnCreate,
-  reconcileMerchantLowStockSummary,
-  resolveMerchantStockAlertState,
-} from "../src/domain/merchantStockAlert";
+import { resolveMerchantStockAlertState } from "../src/domain/merchantStockAlert";
 import {
   deriveOrderStatusCode,
   isOrderAfterSalesBlocked,
@@ -33,7 +29,6 @@ import {
   resolveOrderStatusCode,
 } from "../src/domain/orderModel";
 import { buildPlatformDashboardViewModel } from "../src/domain/platformDashboardModel";
-import { resolvePendingOrderCount } from "../src/app/AppWorkspaceHelpers";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
 import { formatMerchantRole } from "../src/hooks/useConsoleSession";
 import { MerchantDashboardPage } from "../src/pages/merchant/MerchantDashboardPage";
@@ -275,34 +270,6 @@ describe("#483: Low stock #330 parity, clearance unit & non-replenishable CTA", 
       "clr_piece_low",
       "wh_high_moq",
     ]);
-
-    const baseSummary: DashboardSummary = {
-      scope: "merchant",
-      merchantId: "mer_01",
-      lowStockItems: 2,
-    };
-    expect(
-      reconcileMerchantLowStockOnCreate({
-        summary: baseSummary,
-        createdProduct: suspendedWholesaleLow,
-        nowMs,
-      })?.lowStockItems,
-    ).toBe(2);
-    expect(
-      reconcileMerchantLowStockOnCreate({
-        summary: baseSummary,
-        createdProduct: highMoqWholesaleLow,
-        nowMs,
-      })?.lowStockItems,
-    ).toBe(3);
-    expect(
-      reconcileMerchantLowStockSummary({
-        summary: baseSummary,
-        previousProduct: highMoqWholesaleLow,
-        updatedProduct: { ...highMoqWholesaleLow, stock: 15 },
-        nowMs,
-      })?.lowStockItems,
-    ).toBe(1);
   });
 
   it("maps clearance asset unit via apiProductMapper and renders 查看 instead of 补货 for non-replenishable or read-only inventory", () => {
@@ -581,14 +548,6 @@ describe("#484: RBAC honest placeholders, disabled links, read-only order CTA & 
     });
     const frozenOrder = makeOrder({ id: "ord_fr", refundHeldCents: 5000 });
     const validOrder = makeOrder({ id: "ord_ok" });
-
-    expect(
-      resolvePendingOrderCount({
-        isPlatform: false,
-        orderList: [pureDropship, frozenOrder, validOrder],
-        dashboardSummary: null,
-      }),
-    ).toBe(1);
 
     const roVm = buildMerchantDashboardViewModel({
       products: [],

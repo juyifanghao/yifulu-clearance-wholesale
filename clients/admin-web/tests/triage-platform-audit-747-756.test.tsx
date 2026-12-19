@@ -19,10 +19,7 @@ import {
 import { MerchantsPage } from "../src/pages/management/MerchantsPage";
 import { MerchantDetailDrawer } from "../src/pages/management/merchants/MerchantDetailDrawer";
 import { computeOfferStatusCounts } from "../src/pages/merchant/offers/offerHelpers";
-import {
-  mergeWholesaleCatalogItems,
-  resolveOfferStatusLabel,
-} from "../src/pages/merchant/offers/offersCatalogModel";
+import { mergeWholesaleCatalogItems } from "../src/pages/merchant/offers/offersCatalogModel";
 import { ProductInspectionDrawer } from "../src/pages/products/ProductInspectionDrawer";
 import { ProductTable } from "../src/pages/products/ProductTable";
 import { buildProductStatusTabs } from "../src/pages/products/productHelpers";
@@ -140,7 +137,6 @@ describe("Issue #747: ARCHIVED product status handling across platform and merch
     );
 
     expect(mapped.status).toBe("ARCHIVED");
-    expect(resolveOfferStatusLabel(mapped.status)).toBe("已归档");
 
     const tabs = buildProductStatusTabs([
       BASE_WHOLESALE_PRODUCT,

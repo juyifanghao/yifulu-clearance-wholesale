@@ -214,39 +214,3 @@ export function filterClearanceLots(
     return true;
   });
 }
-
-/** 按 lotId 去重追加游标分页返回的清仓批次。 */
-export function appendUniqueClearanceLots(
-  prev: readonly ClearanceLotRecord[],
-  incoming: readonly ClearanceLotRecord[],
-): ClearanceLotRecord[] {
-  const seen = new Set(prev.map((item) => item.lotId));
-  return [...prev, ...incoming.filter((item) => !seen.has(item.lotId))];
-}
-
-/** 生成清仓批次下架后的本地乐观快照。 */
-export function applyClearanceLotSuspendPatch(
-  lot: ClearanceLotRecord,
-  reason = "商家下架调整清仓信息",
-): ClearanceLotRecord {
-  return {
-    ...lot,
-    listingState: "SUSPENDED",
-    effectiveState: "SUSPENDED",
-    listingVersion: lot.listingVersion + 1,
-    reviewReason: reason,
-  };
-}
-
-/** 生成清仓批次重新提审后的本地乐观快照。 */
-export function applyClearanceLotResubmitPatch(
-  lot: ClearanceLotRecord,
-): ClearanceLotRecord {
-  return {
-    ...lot,
-    listingState: "PENDING_REVIEW",
-    effectiveState: "PENDING_REVIEW",
-    listingVersion: lot.listingVersion + 1,
-    reviewReason: "",
-  };
-}
