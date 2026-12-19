@@ -10,6 +10,8 @@ public record BuyerCheckoutContextResponseDTO(
         String merchantId,
         String shopName,
         String legalName,
+        String servicePhone,
+        String pickupAddress,
         String sellerType,
         MerchantTaxPolicyDTO taxPolicy,
         String scene,

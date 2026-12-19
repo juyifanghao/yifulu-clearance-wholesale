@@ -157,6 +157,7 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
   const reconciliations = new Map();
   const roleBindings = new Map();
   const favoritesByOwner = new Map();
+  const addressesByOwner = new Map();
 
   const adminUser = {
     id: "usr_admin_01",
@@ -538,6 +539,203 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
 
     if (method === "GET" && pathname === "/api/cart") {
       sendJson(res, 200, { id: "cart_01", version: 1, ownerId: actor?.id ?? "", items: [], merchantGroups: [] });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/buyer/addresses") {
+      if (!actor) {
+        sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+        return;
+      }
+      const list = [...(addressesByOwner.get(actor.id) ?? [])].sort(
+        (a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)),
+      );
+      sendJson(res, 200, list);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/buyer/checkout-context") {
+      if (!actor) {
+        sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+        return;
+      }
+      const sels = Array.isArray(body.selections) ? body.selections : [];
+      if (sels.length === 0) {
+        sendJson(res, 422, { code: "INVALID_SELECTIONS", message: "请选择结算商品" });
+        return;
+      }
+      const lines = [];
+      let allowShip = true;
+      let allowPickup = true;
+      let requiresDisclosureAck = false;
+      let blockedReason = "";
+      let firstLst = null;
+      let firstMer = null;
+      let firstLot = null;
+
+      for (const sel of sels) {
+        const lst = listings.get(sel.listingId);
+        const mer = lst ? merchants.get(lst.merchantId) : null;
+        if (!firstLst && lst) firstLst = lst;
+        if (!firstMer && mer) firstMer = mer;
+        if (!lst || lst.state !== "PUBLISHED" || (mer && mer.state !== "ACTIVE")) {
+          lines.push({
+            listingId: sel.listingId,
+            scene: lst?.scene ?? "WHOLESALE",
+            title: "商品已下架或暂不可售",
+            firstImage: "",
+            quantity: Number(sel.quantity ?? 1),
+            unit: "",
+            unitPriceCents: 0,
+            lineGoodsCents: 0,
+            availability: "UNAVAILABLE",
+            available: false,
+            disclosureSummary: "",
+          });
+          allowShip = false;
+          allowPickup = false;
+          if (!blockedReason) blockedReason = "商品已下架或暂不可售";
+          continue;
+        }
+        const inv = inventories.get(lst.stockId);
+        const availQty = Math.max(0, (inv?.onHand ?? 0) - (inv?.reserved ?? 0));
+        const qty = Number(sel.quantity ?? 1);
+        if (lst.scene === "CLEARANCE") {
+          const lot = lots.get(lst.targetId);
+          if (!firstLot) firstLot = lot;
+          const dMethods = lot?.deliveryMethods ?? ["SHIP"];
+          allowShip = allowShip && dMethods.includes("SHIP");
+          allowPickup = allowPickup && dMethods.includes("PICKUP");
+          const cond = String(lot?.disclosure?.condition ?? "NEW").toUpperCase();
+          const defects = String(lot?.disclosure?.defects ?? "").trim();
+          const needsAck =
+            !["NEW", "BRAND_NEW", "NEW_OVERSTOCK"].includes(cond) ||
+            (defects !== "" && !["无", "无瑕疵", "无缺陷", "none"].includes(defects.toLowerCase()));
+          requiresDisclosureAck = requiresDisclosureAck || needsAck;
+          const goodsCents =
+            lot?.saleMode === "TAKE_ALL"
+              ? Number(lot?.priceCents ?? 0)
+              : Number(lot?.priceCents ?? 0) * qty;
+          const available = availQty >= qty;
+          if (!available && !blockedReason) blockedReason = "库存不足";
+          lines.push({
+            listingId: lst.id,
+            scene: "CLEARANCE",
+            title: lot?.title ?? "",
+            firstImage: lot?.disclosure?.images?.[0] ?? "",
+            quantity: qty,
+            unit: lot?.assets?.[0]?.unit ?? "批",
+            unitPriceCents: qty > 0 ? Math.floor(goodsCents / qty) : Number(lot?.priceCents ?? 0),
+            lineGoodsCents: goodsCents,
+            availability: available ? "AVAILABLE" : "SOLD_OUT",
+            available,
+            disclosureSummary: defects ? `${lot?.disclosure?.condition ?? ""}｜${defects}` : (lot?.disclosure?.condition ?? ""),
+          });
+        } else {
+          const off = offers.get(lst.targetId);
+          const dMethods = off?.deliveryMethods ?? ["SHIP"];
+          allowShip = allowShip && dMethods.includes("SHIP");
+          allowPickup = allowPickup && dMethods.includes("PICKUP");
+          const unitPrice = computeTierUnitPrice(off, qty);
+          const goodsCents = unitPrice * qty;
+          const available = availQty >= qty;
+          if (!available && !blockedReason) blockedReason = "库存不足";
+          lines.push({
+            listingId: lst.id,
+            scene: "WHOLESALE",
+            title: off?.title ?? "",
+            firstImage: off?.images?.[0] ?? "",
+            quantity: qty,
+            unit: off?.unit ?? "件",
+            unitPriceCents: unitPrice,
+            lineGoodsCents: goodsCents,
+            availability: available ? "AVAILABLE" : "SOLD_OUT",
+            available,
+            disclosureSummary: "",
+          });
+        }
+      }
+
+      const merchantId = firstLst?.merchantId ?? "";
+      const shop = merchantId ? shops.get(merchantId) : null;
+      const servicePhone = String(shop?.servicePhone ?? "").trim();
+      const pickupAddress = String(shop?.pickupAddress ?? "").trim();
+      const merchantPoints = [...pickupPoints.values()].filter((p) => p.merchantId === merchantId);
+      const allPts = merchantPoints.filter((p) => p.enabled);
+      let filteredPts = allPts;
+      if (allowPickup && firstLot) {
+        if (Array.isArray(firstLot.allowedPickupPointIds) && firstLot.allowedPickupPointIds.length > 0) {
+          const allowSet = new Set(firstLot.allowedPickupPointIds);
+          filteredPts = allPts.filter((p) => allowSet.has(p.id));
+        } else if (firstLot.saleMode === "TAKE_ALL") {
+          filteredPts = allPts.filter((p) => Boolean(p.supportsHeavyClearance));
+        }
+      }
+      const availablePickupPoints = allowPickup
+        ? filteredPts.map((p) => ({
+            id: p.id,
+            merchantId: p.merchantId,
+            name: p.name,
+            address: p.address,
+            contactPhone: p.contactPhone ?? "",
+            businessHours: p.businessHours ?? "",
+            supportsHeavyClearance: Boolean(p.supportsHeavyClearance),
+          }))
+        : [];
+      let pickupUnavailableReason = "";
+      if (!allowPickup) {
+        pickupUnavailableReason = "所选商品不支持自提";
+      } else if (availablePickupPoints.length === 0) {
+        if (allPts.length > 0) {
+          pickupUnavailableReason =
+            firstLot?.saleMode === "TAKE_ALL"
+              ? "该整批重货暂无支持的自提网点"
+              : "当前商品暂无可用自提网点";
+        } else if (!pickupAddress && merchantPoints.length > 0) {
+          pickupUnavailableReason = "当前商家暂无可用自提网点";
+        }
+      }
+      const effectiveAllowPickup = allowPickup && !pickupUnavailableReason;
+      const hasUnavailableLine = lines.some((l) => l.availability === "UNAVAILABLE");
+      const deliveryConflict = !hasUnavailableLine && lines.length > 1 && !allowShip && !allowPickup;
+      if (!blockedReason && deliveryConflict) {
+        blockedReason = "所选商品配送方式冲突，请分开下单";
+      } else if (!blockedReason && !allowShip && !effectiveAllowPickup) {
+        blockedReason = pickupUnavailableReason;
+      }
+      const defaultMethod = allowShip
+        ? "SHIP"
+        : effectiveAllowPickup && (availablePickupPoints.length > 0 || !pickupUnavailableReason)
+          ? "PICKUP"
+          : "";
+      const savedAddresses = [...(addressesByOwner.get(actor.id) ?? [])].sort(
+        (a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)),
+      );
+      sendJson(res, 200, {
+        lines,
+        merchantId,
+        shopName: shop?.shopName || firstMer?.legalName || "",
+        legalName: firstMer?.legalName || shop?.shopName || "",
+        servicePhone,
+        pickupAddress,
+        sellerType: firstMer?.sellerType || "SELF_OPERATED",
+        taxPolicy: firstMer?.taxPolicy ?? {
+          supportedInvoiceTypes: ["NORMAL", "SPECIAL"],
+          priceTaxInclusive: true,
+          freightInvoicable: true,
+          issueLeadDays: 7,
+        },
+        scene: firstLst?.scene || "WHOLESALE",
+        requiresDisclosureAck,
+        allowShip,
+        allowPickup: effectiveAllowPickup,
+        deliveryConflict,
+        defaultMethod,
+        availablePickupPoints,
+        blockedReason,
+        pickupUnavailableReason,
+        savedAddresses,
+      });
       return;
     }
 
@@ -972,6 +1170,85 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
 
     if (method === "POST" && pathname.startsWith("/api/commands/")) {
       const cmd = pathname.slice("/api/commands/".length);
+      if (cmd === "buyer.addressSave") {
+        if (!actor) {
+          sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+          return;
+        }
+        const list = addressesByOwner.get(actor.id) ?? [];
+        const existingId = String(body.id ?? "").trim();
+        const receiver = String(body.receiver ?? "").trim();
+        const phone = String(body.phone ?? "").trim();
+        const address = String(body.address ?? "").trim();
+        const nowIso = new Date().toISOString();
+        let target;
+        if (existingId) {
+          const idx = list.findIndex((item) => item.id === existingId);
+          if (idx < 0) {
+            sendJson(res, 404, { code: "NOT_FOUND", message: "收货地址不存在" });
+            return;
+          }
+          const makeDefault = body.isDefault ?? list[idx].isDefault;
+          target = {
+            ...list[idx],
+            version: (list[idx].version ?? 1) + 1,
+            receiver,
+            phone,
+            address,
+            isDefault: Boolean(makeDefault),
+            updatedAt: nowIso,
+          };
+          const next = list.map((item, i) =>
+            i === idx ? target : makeDefault ? { ...item, isDefault: false } : item,
+          );
+          if (!next.some((item) => item.isDefault)) next[0].isDefault = true;
+          addressesByOwner.set(actor.id, next);
+        } else {
+          if (list.length >= 12) {
+            sendJson(res, 422, { code: "ADDRESS_LIMIT_REACHED", message: "最多保存 12 条常用收货地址，请先删除不再使用的地址" });
+            return;
+          }
+          const makeDefault = body.isDefault ?? list.length === 0;
+          target = {
+            id: nextId("addr"),
+            version: 1,
+            receiver,
+            phone,
+            address,
+            isDefault: Boolean(makeDefault || list.length === 0),
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          const next = target.isDefault
+            ? [target, ...list.map((item) => ({ ...item, isDefault: false }))]
+            : [...list, target];
+          addressesByOwner.set(actor.id, next);
+        }
+        sendJson(res, 200, target, true);
+        return;
+      }
+      if (cmd === "buyer.addressDelete") {
+        if (!actor) {
+          sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+          return;
+        }
+        const targetId = String(body.id ?? "").trim();
+        const list = addressesByOwner.get(actor.id) ?? [];
+        const target = list.find((item) => item.id === targetId);
+        if (!target) {
+          sendJson(res, 404, { code: "NOT_FOUND", message: "收货地址不存在" });
+          return;
+        }
+        const next = list.filter((item) => item.id !== targetId);
+        let promotedDefaultId = "";
+        if (target.isDefault && next.length > 0) {
+          next[0] = { ...next[0], isDefault: true };
+          promotedDefaultId = next[0].id;
+        }
+        addressesByOwner.set(actor.id, next);
+        sendJson(res, 200, { id: targetId, deleted: true, promotedDefaultId }, true);
+        return;
+      }
       if (cmd === "buyer.favoriteToggle") {
         if (!actor) {
           sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });

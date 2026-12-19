@@ -1,54 +1,66 @@
-import { useEffect, useMemo, useReducer, type FormEvent } from "react";
-import type { BuyerOrder, SavedBuyerAddress } from "../storefrontTypes";
-import {
-  deleteUserAddress,
-  mergeOrdersIntoAddresses,
-  readUserAddressBook,
-  setDefaultUserAddress,
-  tryPersistUserAddress,
-} from "../buyerAddressBook";
+import { useCallback, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
+import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
+import { queryKeys } from "../../../queries/queryKeys";
+import { useStorefrontAddressesQuery } from "../../../queries/storefrontQueries";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import type { SavedBuyerAddress } from "../storefrontTypes";
 import {
   addressBookReducer,
   createInitialAddressBookState,
+  MAX_SAVED_ADDRESSES,
+  MAX_SAVED_ADDRESSES_MESSAGE,
   validateAddressDraft,
   type AddressEditorTextField,
 } from "./addressBookFormModel";
 
 export interface UseBuyerAddressBookOptions {
   userId: string | undefined;
-  orders: BuyerOrder[];
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
 /**
- * 封装买家地址簿持久化、跨账号隔离同步、默认地址切换与表单 Reducer 状态管理。
+ * 封装云端加密收货地址簿查询、增删改默认切换与表单状态管理（唯一真源为 React Query 缓存）。
  */
 export function useBuyerAddressBook({
   userId,
-  orders,
   onNotify,
 }: UseBuyerAddressBookOptions) {
+  const queryClient = useAppQueryClient();
+  const addressesQuery = useStorefrontAddressesQuery(userId);
   const [state, dispatch] = useReducer(
     addressBookReducer,
-    userId,
-    (initialUserId) =>
-      createInitialAddressBookState(readUserAddressBook(initialUserId)),
+    undefined,
+    createInitialAddressBookState,
+  );
+  const [saving, setSaving] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const busyRef = useRef(false);
+
+  const addresses = useMemo<SavedBuyerAddress[]>(
+    () =>
+      (addressesQuery.data ?? []).map((item) => ({
+        id: item.id,
+        receiver: item.receiver,
+        phone: item.phone,
+        address: item.address,
+        isDefault: Boolean(item.isDefault),
+        source: "saved" as const,
+      })),
+    [addressesQuery.data],
   );
 
-  useEffect(() => {
-    dispatch({
-      type: "SYNC_USER_BOOK",
-      savedList: readUserAddressBook(userId),
+  const invalidateAddresses = useCallback(async () => {
+    const activeUserId = (userId ?? "").trim();
+    if (!activeUserId) return;
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.buyer.resource(activeUserId, "addresses"),
     });
-  }, [userId]);
+  }, [queryClient, userId]);
 
-  const mergedList = useMemo(
-    () => mergeOrdersIntoAddresses(state.savedList, orders),
-    [state.savedList, orders],
-  );
-
-  const openCreate = () => dispatch({ type: "OPEN_CREATE" });
-  const toggleCreateForm = () => dispatch({ type: "TOGGLE_CREATE" });
+  const openCreate = () =>
+    dispatch({ type: "OPEN_CREATE", makeDefault: addresses.length === 0 });
+  const toggleCreateForm = () =>
+    dispatch({ type: "TOGGLE_CREATE", makeDefault: addresses.length === 0 });
   const openEdit = (item: SavedBuyerAddress) =>
     dispatch({ type: "OPEN_EDIT", item });
   const closeEditor = () => dispatch({ type: "CLOSE_EDITOR" });
@@ -57,66 +69,90 @@ export function useBuyerAddressBook({
   const setMakeDefault = (value: boolean) =>
     dispatch({ type: "SET_MAKE_DEFAULT", value });
 
-  const handleSave = (event: FormEvent) => {
+  const handleSave = async (event: FormEvent) => {
     event.preventDefault();
+    if (busyRef.current) return;
     const validation = validateAddressDraft(state.editor);
     if (!validation.ok) {
       dispatch({ type: "SET_FORM_ERROR", error: validation.error });
       return;
     }
+    if (!userId) {
+      dispatch({ type: "SET_FORM_ERROR", error: "请先登录后再保存常用收货地址" });
+      return;
+    }
     const { editingId, makeDefault } = state.editor;
-    const result = tryPersistUserAddress(
-      userId,
-      {
-        id: editingId || undefined,
+    if (!editingId && addresses.length >= MAX_SAVED_ADDRESSES) {
+      dispatch({ type: "SET_FORM_ERROR", error: MAX_SAVED_ADDRESSES_MESSAGE });
+      return;
+    }
+
+    busyRef.current = true;
+    setSaving(true);
+    try {
+      await storefrontApi.saveBuyerAddress({
+        id: editingId || "",
         receiver: validation.value.receiver,
         phone: validation.value.phone,
         address: validation.value.address,
-        makeDefault,
-      },
-      state.savedList,
-    );
-    if (!result.ok) {
-      dispatch({ type: "SET_FORM_ERROR", error: result.error });
-      return;
+        isDefault: makeDefault,
+      });
+      await invalidateAddresses();
+      dispatch({ type: "CLOSE_EDITOR" });
+      onNotify(editingId ? "常用收货地址已更新" : "常用收货地址已保存", "success");
+    } catch (cause) {
+      dispatch({
+        type: "SET_FORM_ERROR",
+        error: translateStorefrontError(cause, "收货地址保存失败，请稍后重试"),
+      });
+    } finally {
+      busyRef.current = false;
+      setSaving(false);
     }
-    dispatch({
-      type: "SET_SAVED_LIST",
-      savedList: result.list,
-      closeEditor: true,
-    });
-    onNotify(editingId ? "常用收货地址已更新" : "常用收货地址已保存", "success");
   };
 
-  const handleSetDefault = (item: SavedBuyerAddress) => {
-    if (item.source === "history") {
-      const result = tryPersistUserAddress(
-        userId,
-        {
-          receiver: item.receiver,
-          phone: item.phone,
-          address: item.address,
-          makeDefault: true,
-        },
-        state.savedList,
+  const handleSetDefault = async (item: SavedBuyerAddress) => {
+    if (!userId || busyRef.current) return;
+    busyRef.current = true;
+    setMutating(true);
+    try {
+      await storefrontApi.saveBuyerAddress({
+        id: item.id,
+        receiver: item.receiver,
+        phone: item.phone,
+        address: item.address,
+        isDefault: true,
+      });
+      await invalidateAddresses();
+      onNotify("已设为默认收货地址", "success");
+    } catch (cause) {
+      onNotify(
+        translateStorefrontError(cause, "设置默认地址失败，请稍后重试"),
+        "warning",
       );
-      if (!result.ok) {
-        onNotify(result.error, "warning");
-        return;
-      }
-      dispatch({ type: "SET_SAVED_LIST", savedList: result.list });
-      onNotify("已保存为默认收货地址", "success");
-      return;
+    } finally {
+      busyRef.current = false;
+      setMutating(false);
     }
-    const next = setDefaultUserAddress(userId, item.id, state.savedList);
-    dispatch({ type: "SET_SAVED_LIST", savedList: next });
-    onNotify("已设为默认收货地址", "success");
   };
 
-  const handleDelete = (item: SavedBuyerAddress) => {
-    const next = deleteUserAddress(userId, item.id, state.savedList);
-    dispatch({ type: "SET_SAVED_LIST", savedList: next });
-    onNotify("收货地址已删除", "info");
+  const handleDelete = async (item: SavedBuyerAddress) => {
+    if (!userId || busyRef.current) return;
+    busyRef.current = true;
+    setMutating(true);
+    try {
+      await storefrontApi.deleteBuyerAddress(item.id);
+      await invalidateAddresses();
+      onNotify("收货地址已删除", "info");
+    } catch (cause) {
+      onNotify(
+        translateStorefrontError(cause, "删除收货地址失败，请稍后重试"),
+        "warning",
+      );
+    } finally {
+      busyRef.current = false;
+      setMutating(false);
+    }
   };
 
   const toggleDeleteAccount = () =>
@@ -133,8 +169,16 @@ export function useBuyerAddressBook({
     dispatch({ type: "DELETE_ACCOUNT_FAILED", error });
 
   return {
-    savedCount: state.savedList.length,
-    mergedList,
+    addresses,
+    savedCount: addresses.length,
+    isLoading: Boolean(userId) && addressesQuery.isPending,
+    isError: addressesQuery.isError,
+    errorMessage: addressesQuery.isError
+      ? translateStorefrontError(addressesQuery.error, "收货地址加载失败")
+      : "",
+    refetch: () => void addressesQuery.refetch(),
+    saving,
+    busy: saving || mutating,
     editor: state.editor,
     deleteAccount: state.deleteAccount,
     openCreate,

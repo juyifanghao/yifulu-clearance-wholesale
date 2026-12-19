@@ -8,23 +8,18 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
+import { BuyerAddressBookPanel } from "../src/pages/storefront/BuyerAddressBookPanel";
 import {
   isValidContactPhone,
   validateAddressDraft,
 } from "../src/pages/storefront/address-book/addressBookFormModel";
-import {
-  addressStorageKeyOf,
-  persistUserAddress,
-  readUserAddressBook,
-  tryPersistUserAddress,
-} from "../src/pages/storefront/buyerAddressBook";
 import { CheckoutPaymentStep } from "../src/pages/storefront/checkout/CheckoutPaymentStep";
 import { validateCheckoutDeliveryInput } from "../src/pages/storefront/checkout/checkoutQuotePricing";
 import { storefrontApi } from "../src/pages/storefront/storefrontApi";
+import { buyerClient } from "../src/services/buyerClient";
 import type {
   BuyerOrder,
   BuyerPayment,
-  SavedBuyerAddress,
   ShopDetail,
 } from "../src/pages/storefront/storefrontTypes";
 import type { HealthStatus, LiveUser } from "../src/types";
@@ -162,65 +157,73 @@ describe("B05 #554: PC Web unified phone validation & address book protection", 
     }
   });
 
-  it("blocks invalid phones in tryPersistUserAddress and persistUserAddress without polluting saved addresses", () => {
+  it("blocks invalid phones in BuyerAddressBookPanel before calling cloud saveBuyerAddress", async () => {
     const userId = "u_b05_addr_guard";
-    const initial: SavedBuyerAddress[] = [
+    vi.spyOn(buyerClient, "loadBuyerAddresses").mockResolvedValue([
       {
         id: "addr_existing",
+        version: 1,
         receiver: "老客户",
         phone: "13800138000",
         address: "浙江省杭州市上城区九堡街道 88 号",
         isDefault: true,
-        source: "saved",
+        createdAt: "2026-12-10T08:00:00Z",
+        updatedAt: "2026-12-10T08:00:00Z",
       },
-    ];
-    localStorage.setItem(addressStorageKeyOf(userId), JSON.stringify(initial));
-
-    for (const phone of INVALID_PHONES) {
-      const res = tryPersistUserAddress(
-        userId,
-        {
-          receiver: "异常手机号测试",
-          phone,
-          address: "浙江省杭州市西湖区文三路 100 号",
-        },
-        initial,
-      );
-      expect(res).toEqual({
-        ok: false,
-        reason: "INVALID",
-        error: "请填写有效的收货人联系电话",
-        list: initial,
+    ]);
+    const saveSpy = vi
+      .spyOn(storefrontApi, "saveBuyerAddress")
+      .mockResolvedValue({
+        id: "addr_new",
+        version: 1,
+        receiver: "合法联系人",
+        phone: "13800138000",
+        address: "浙江省杭州市西湖区文三路 100 号",
+        isDefault: false,
+        createdAt: "2026-12-10T08:00:00Z",
+        updatedAt: "2026-12-10T08:00:00Z",
       });
 
-      const afterPersist = persistUserAddress(
-        userId,
-        {
-          receiver: "异常手机号测试",
-          phone,
-          address: "浙江省杭州市西湖区文三路 100 号",
-        },
-        initial,
-      );
-      expect(afterPersist).toEqual(initial);
-      expect(readUserAddressBook(userId)).toEqual(initial);
+    const queryClient = createAppQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BuyerAddressBookPanel userId={userId} onNotify={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("老客户");
+    fireEvent.click(screen.getByRole("button", { name: "+ 新增收货地址" }));
+
+    const receiverInput = screen.getByPlaceholderText("如：王主管 / 采购仓管");
+    const phoneInput = screen.getByPlaceholderText("13800138000");
+    const addressInput = screen.getByPlaceholderText(
+      "如：浙江省杭州市上城区九堡四季青服装交易中心 A 区 208 室",
+    );
+
+    fireEvent.change(receiverInput, { target: { value: "异常手机号测试" } });
+    fireEvent.change(addressInput, {
+      target: { value: "浙江省杭州市西湖区文三路 100 号" },
+    });
+
+    for (const phone of INVALID_PHONES) {
+      fireEvent.change(phoneInput, { target: { value: phone } });
+      fireEvent.click(screen.getByRole("button", { name: "保存收货地址" }));
+      expect(screen.getByText("请填写有效的收货人联系电话")).toBeTruthy();
+      expect(saveSpy).not.toHaveBeenCalled();
     }
 
-    for (const phone of VALID_PHONES) {
-      const res = tryPersistUserAddress(
-        userId,
-        {
-          receiver: "合法联系人",
-          phone,
-          address: "浙江省杭州市西湖区文三路 100 号",
-        },
-        initial,
-      );
-      expect(res.ok).toBe(true);
-      if (res.ok) {
-        expect(res.list.some((item) => item.phone === phone.trim())).toBe(true);
-      }
-    }
+    fireEvent.change(phoneInput, { target: { value: VALID_PHONES[1] } });
+    fireEvent.click(screen.getByRole("button", { name: "保存收货地址" }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(saveSpy).toHaveBeenCalledWith({
+      id: "",
+      receiver: "异常手机号测试",
+      phone: VALID_PHONES[1],
+      address: "浙江省杭州市西湖区文三路 100 号",
+      isDefault: false,
+    });
   });
 });
 

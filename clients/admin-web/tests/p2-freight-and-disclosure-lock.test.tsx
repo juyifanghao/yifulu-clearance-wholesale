@@ -26,7 +26,6 @@ import { ShippingPage } from "../src/pages/merchant/ShippingPage";
 import { StoreSettingsPage } from "../src/pages/merchant/StoreSettingsPage";
 import { BuyerOrdersTab } from "../src/pages/storefront/buyer-center/BuyerOrdersTab";
 import { createKeyedActionGate } from "../src/pages/storefront/buyer-center/buyerCenterGuards";
-import { addressStorageKeyOf } from "../src/pages/storefront/buyerAddressBook";
 import { CheckoutModal } from "../src/pages/storefront/CheckoutModal";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
 import type { LiveUser, Order } from "../src/types";
@@ -307,18 +306,6 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
 
   it("enforces clearance disclosure ack checkbox, submits purchasePurpose, and enters locked state for NEGOTIATED_FREIGHT", async () => {
     const queryClient = createAppQueryClient();
-    localStorage.setItem(
-      addressStorageKeyOf(buyerUser.id),
-      JSON.stringify([
-        {
-          id: "addr_p2",
-          receiver: "李采购",
-          phone: "13957109988",
-          address: "浙江省杭州市滨江区江南大道100号",
-          isDefault: true,
-        },
-      ]),
-    );
 
     const placePayloads: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -331,32 +318,56 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
           wechatPaySimulator: true,
         });
       }
-      if (url.includes("/api/catalog/lot_clr_1")) {
+      if (url.endsWith("/api/buyer/checkout-context")) {
         return Response.json({
-          id: "lot_clr_1",
-          scene: "CLEARANCE",
-          merchantId: "mer_freight_01",
-          merchantName: "义乌重型设备仓",
-          sellerType: "FACTORY",
-          title: "二手商用双门冷柜",
-          category: "EQUIPMENT",
-          priceCents: 200000,
-          available: 3,
-          availability: "AVAILABLE",
-          deliveryMethods: ["SHIP"],
-          disclosure: {
-            condition: "USED_EQUIPMENT",
-            defects: "侧面有轻微划痕",
-            handoverTerms: "物流专车交接",
-            afterSalesTerms: "按现状清仓交付",
-          },
-        });
-      }
-      if (url.includes("/api/shops/mer_freight_01")) {
-        return Response.json({
+          lines: [
+            {
+              listingId: "lot_clr_1",
+              scene: "CLEARANCE",
+              title: "二手商用双门冷柜",
+              firstImage: "",
+              quantity: 1,
+              unit: "台",
+              unitPriceCents: 200000,
+              lineGoodsCents: 200000,
+              availability: "AVAILABLE",
+              available: true,
+              disclosureSummary: "USED_EQUIPMENT｜侧面有轻微划痕",
+            },
+          ],
           merchantId: "mer_freight_01",
           shopName: "义乌重型设备仓",
+          legalName: "义乌重型设备仓",
+          servicePhone: "0579-88881234",
+          pickupAddress: "义乌市国际陆港物流园8号",
           sellerType: "FACTORY",
+          taxPolicy: {
+            supportedInvoiceTypes: ["NORMAL"],
+            priceTaxInclusive: true,
+            freightInvoicable: true,
+            issueLeadDays: 7,
+          },
+          scene: "CLEARANCE",
+          requiresDisclosureAck: true,
+          allowShip: true,
+          allowPickup: false,
+          deliveryConflict: false,
+          defaultMethod: "SHIP",
+          availablePickupPoints: [],
+          blockedReason: "",
+          pickupUnavailableReason: "",
+          savedAddresses: [
+            {
+              id: "addr_p2",
+              version: 1,
+              receiver: "李采购",
+              phone: "13957109988",
+              address: "浙江省杭州市滨江区江南大道100号",
+              isDefault: true,
+              createdAt: "2026-12-10T08:00:00Z",
+              updatedAt: "2026-12-10T08:00:00Z",
+            },
+          ],
         });
       }
       if (url.includes("/api/commands/checkout.preview")) {
@@ -493,6 +504,188 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
     expect(
       await screen.findByText("锁单成功，已预占库存 · 等待商家核定运费"),
     ).toBeTruthy();
+  });
+
+  it("hides pickup tab when heavy clearance lacks pickup points (allowShip=true) and blocks checkout when pickup-only lacks points", async () => {
+    const baseCtx = {
+      lines: [
+        {
+          listingId: "lot_heavy_nopoint",
+          scene: "CLEARANCE",
+          title: "整批重型机床",
+          firstImage: "",
+          quantity: 1,
+          unit: "批",
+          unitPriceCents: 120000,
+          lineGoodsCents: 120000,
+          availability: "AVAILABLE",
+          available: true,
+          disclosureSummary: "USED_EQUIPMENT｜轻微磨损",
+        },
+      ],
+      merchantId: "mer_freight_01",
+      shopName: "义乌重型设备仓",
+      legalName: "义乌重型设备仓",
+      servicePhone: "0579-88881234",
+      pickupAddress: "义乌市国际陆港物流园8号",
+      sellerType: "FACTORY",
+      taxPolicy: {
+        supportedInvoiceTypes: ["NORMAL"],
+        priceTaxInclusive: true,
+        freightInvoicable: true,
+        issueLeadDays: 7,
+      },
+      scene: "CLEARANCE",
+      requiresDisclosureAck: false,
+      deliveryConflict: false,
+      availablePickupPoints: [],
+      pickupUnavailableReason: "该整批重货暂无支持的自提网点",
+      savedAddresses: [],
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/health")) {
+          return Response.json({ status: "UP", liveMode: false, pcStorefrontEnabled: true });
+        }
+        if (url.endsWith("/api/buyer/checkout-context")) {
+          return Response.json({
+            ...baseCtx,
+            allowShip: true,
+            allowPickup: false,
+            defaultMethod: "SHIP",
+            blockedReason: "",
+          });
+        }
+        return Response.json({});
+      });
+
+    const qc1 = createAppQueryClient();
+    const { unmount } = render(
+      <QueryClientProvider client={qc1}>
+        <CheckoutModal
+          user={buyerUser}
+          selections={[{ listingId: "lot_heavy_nopoint", quantity: 1 }]}
+          fromCart={false}
+          onClose={() => undefined}
+          onViewOrderInCenter={() => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("整批重型机床")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: /门店自提/ })).toBeNull();
+    expect(screen.getByText("客服电话：0579-88881234")).toBeTruthy();
+    unmount();
+
+    fetchSpy.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({ status: "UP", liveMode: false, pcStorefrontEnabled: true });
+      }
+      if (url.endsWith("/api/buyer/checkout-context")) {
+        return Response.json({
+          ...baseCtx,
+          allowShip: false,
+          allowPickup: false,
+          defaultMethod: "",
+          blockedReason: "该整批重货暂无支持的自提网点",
+        });
+      }
+      return Response.json({});
+    });
+
+    const qc2 = createAppQueryClient();
+    render(
+      <QueryClientProvider client={qc2}>
+        <CheckoutModal
+          user={buyerUser}
+          selections={[{ listingId: "lot_heavy_nopoint", quantity: 1 }]}
+          fromCart={false}
+          onClose={() => undefined}
+          onViewOrderInCenter={() => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    const blocked = await screen.findByTestId("checkout-unavailable-state");
+    expect(blocked.textContent).toContain("该整批重货暂无支持的自提网点");
+  });
+
+  it("shows checkout-unavailable-state and calls onListingUnavailable (not delivery conflict) for a single unavailable listing", async () => {
+    const onListingUnavailable = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({ status: "UP", liveMode: false, pcStorefrontEnabled: true });
+      }
+      if (url.endsWith("/api/buyer/checkout-context")) {
+        return Response.json({
+          lines: [
+            {
+              listingId: "lst_suspended_01",
+              scene: "WHOLESALE",
+              title: "商品已下架或暂不可售",
+              firstImage: "",
+              quantity: 1,
+              unit: "",
+              unitPriceCents: 0,
+              lineGoodsCents: 0,
+              availability: "UNAVAILABLE",
+              available: false,
+              disclosureSummary: "",
+            },
+          ],
+          merchantId: "mer_freight_01",
+          shopName: "义乌重型设备仓",
+          legalName: "义乌重型设备仓",
+          servicePhone: "0579-88881234",
+          pickupAddress: "义乌市国际陆港物流园8号",
+          sellerType: "FACTORY",
+          taxPolicy: {
+            supportedInvoiceTypes: ["NORMAL"],
+            priceTaxInclusive: true,
+            freightInvoicable: true,
+            issueLeadDays: 7,
+          },
+          scene: "WHOLESALE",
+          requiresDisclosureAck: false,
+          allowShip: false,
+          allowPickup: false,
+          deliveryConflict: false,
+          defaultMethod: "",
+          availablePickupPoints: [],
+          blockedReason: "商品已下架或暂不可售",
+          pickupUnavailableReason: "所选商品不支持自提",
+          savedAddresses: [],
+        });
+      }
+      return Response.json({});
+    });
+
+    const qc = createAppQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <CheckoutModal
+          user={buyerUser}
+          selections={[{ listingId: "lst_suspended_01", quantity: 1 }]}
+          fromCart={false}
+          onListingUnavailable={onListingUnavailable}
+          onClose={() => undefined}
+          onViewOrderInCenter={() => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    const unavailable = await screen.findByTestId("checkout-unavailable-state");
+    expect(unavailable.textContent).toContain("商品已下架或暂不可售");
+    expect(screen.queryByTestId("checkout-delivery-conflict")).toBeNull();
+    expect(onListingUnavailable).toHaveBeenCalledTimes(1);
   });
 
   it("submits merchant order.quoteFreight in ShippingPage and buyer order.confirmFreight in BuyerOrdersTab", async () => {

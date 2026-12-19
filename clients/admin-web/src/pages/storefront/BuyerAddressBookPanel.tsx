@@ -2,27 +2,38 @@ import { dispatchSessionCleared } from "../../services/sessionGuard";
 import { AccountDeleteSection } from "./address-book/AccountDeleteSection";
 import { AddressBookForm } from "./address-book/AddressBookForm";
 import { AddressBookList } from "./address-book/AddressBookList";
-import { validateDeleteAccountConfirmation } from "./address-book/addressBookFormModel";
+import {
+  MAX_SAVED_ADDRESSES,
+  validateDeleteAccountConfirmation,
+} from "./address-book/addressBookFormModel";
 import { useBuyerAddressBook } from "./address-book/useBuyerAddressBook";
-import { addressStorageKeyOf, MAX_SAVED_ADDRESSES } from "./buyerAddressBook";
-import { SF_BTN_PRIMARY_SM } from "./StorefrontPrimitives";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_OUTLINE_SM,
+  SF_BTN_PRIMARY_SM,
+  SF_SPINNER,
+  SF_STATE_BOX,
+} from "./StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
-import type { BuyerOrder } from "./storefrontTypes";
 
 export interface BuyerAddressBookPanelProps {
   userId: string | undefined;
-  orders: BuyerOrder[];
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
 export function BuyerAddressBookPanel({
   userId,
-  orders,
   onNotify,
 }: BuyerAddressBookPanelProps) {
   const {
+    addresses,
     savedCount,
-    mergedList,
+    isLoading,
+    isError,
+    errorMessage,
+    refetch,
+    saving,
+    busy,
     editor,
     deleteAccount,
     openCreate,
@@ -41,7 +52,7 @@ export function BuyerAddressBookPanel({
     beginDeleteAccount,
     completeDeleteAccount,
     failDeleteAccount,
-  } = useBuyerAddressBook({ userId, orders, onNotify });
+  } = useBuyerAddressBook({ userId, onNotify });
 
   const handleConfirmDeleteAccount = async () => {
     if (!userId) return;
@@ -55,11 +66,6 @@ export function BuyerAddressBookPanel({
     beginDeleteAccount();
     try {
       await storefrontApi.deleteAccount("DELETE");
-      try {
-        localStorage.removeItem(addressStorageKeyOf(userId));
-      } catch {
-        // Ignore storage cleanup errors.
-      }
       completeDeleteAccount();
       onNotify("账号已完成永久注销，会话与进货单已清除", "info");
       dispatchSessionCleared("account_deleted");
@@ -91,21 +97,37 @@ export function BuyerAddressBookPanel({
       {editor.open && (
         <AddressBookForm
           editor={editor}
+          saving={saving}
           onFieldChange={setEditorField}
           onMakeDefaultChange={setMakeDefault}
           onCancel={closeEditor}
-          onSubmit={handleSave}
+          onSubmit={(event) => void handleSave(event)}
         />
       )}
 
-      <AddressBookList
-        items={mergedList}
-        showEditor={editor.open}
-        onCreateFirst={openCreate}
-        onSetDefault={handleSetDefault}
-        onEdit={openEdit}
-        onDelete={handleDelete}
-      />
+      {isLoading ? (
+        <div className={SF_STATE_BOX}>
+          <div className={SF_SPINNER} />
+          <p className="text-console text-ink-muted">正在加载云端收货地址…</p>
+        </div>
+      ) : isError ? (
+        <div className={`${SF_ALERT_ERROR} flex flex-wrap items-center justify-between gap-2`}>
+          <span>{errorMessage}</span>
+          <button type="button" className={SF_BTN_OUTLINE_SM} onClick={refetch}>
+            重新加载
+          </button>
+        </div>
+      ) : (
+        <AddressBookList
+          items={addresses}
+          showEditor={editor.open}
+          busy={busy}
+          onCreateFirst={openCreate}
+          onSetDefault={(item) => void handleSetDefault(item)}
+          onEdit={openEdit}
+          onDelete={(item) => void handleDelete(item)}
+        />
+      )}
 
       {userId && (
         <AccountDeleteSection

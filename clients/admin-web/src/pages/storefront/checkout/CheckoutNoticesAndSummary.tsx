@@ -1,6 +1,7 @@
 import { ShieldCheck, Sparkles } from "lucide-react";
 import { resolveCheckoutLineLabel } from "../../../domain/checkoutQuoteFallback";
 import type { ResolvedCommercialDisclosures } from "../../../domain/listingAvailability";
+import type { BuyerCheckoutContextResponseDTOLineSummaryDTO } from "../../../generated/contracts";
 import type { TxRecoveryHandle } from "../../../services/txRecoveryStore";
 import {
   PriceDisplay,
@@ -11,9 +12,9 @@ import {
   SF_BTN_GHOST_SM,
   SellerBadge,
 } from "../StorefrontPrimitives";
-import { catalogImageIds, formatYuan } from "../storefrontFormat";
+import { isDirectPublicMediaUrl } from "../storefrontApi";
+import { formatYuan } from "../storefrontFormat";
 import type {
-  CatalogDetail,
   CheckoutCartChangeNotice,
   CheckoutLinePricing,
   CheckoutPriceDiffNotice,
@@ -21,10 +22,7 @@ import type {
   CheckoutSelection,
   ShopDetail,
 } from "../storefrontTypes";
-import {
-  computeCheckoutLineFallbackPricing,
-  type NegotiatedQuoteFailure,
-} from "./checkoutQuotePricing";
+import type { NegotiatedQuoteFailure } from "./checkoutQuotePricing";
 
 export interface CheckoutPrimaryActionView {
   mode: string;
@@ -33,7 +31,8 @@ export interface CheckoutPrimaryActionView {
 
 export interface CheckoutNoticesAndSummaryProps {
   shop: ShopDetail | null;
-  details: CatalogDetail[];
+  contextLines?: ReadonlyArray<BuyerCheckoutContextResponseDTOLineSummaryDTO>;
+  contextRequiresDisclosureAck?: boolean;
   activeSelections: CheckoutSelection[];
   quote: CheckoutQuoteView | null;
   pricingLines: CheckoutLinePricing[];
@@ -97,7 +96,8 @@ const PURCHASE_PURPOSE_OPTIONS: ReadonlyArray<{
 
 export function CheckoutNoticesAndSummary({
   shop,
-  details,
+  contextLines = [],
+  contextRequiresDisclosureAck = false,
   activeSelections,
   quote,
   pricingLines,
@@ -144,8 +144,12 @@ export function CheckoutNoticesAndSummary({
   const isNegotiatedFreight =
     Boolean(quote?.freightPendingConfirmation) ||
     quote?.freightMode === "NEGOTIATED_FREIGHT";
-  const requiresDisclosureAck = Boolean(quote?.requiresDisclosureAck);
-  const firstDisclosure = details[0]?.disclosure;
+  const requiresDisclosureAck = Boolean(
+    quote?.requiresDisclosureAck ?? contextRequiresDisclosureAck,
+  );
+  const disclosureSummaries = contextLines
+    .map((line) => line.disclosureSummary?.trim() ?? "")
+    .filter(Boolean);
   const freightCollectRange =
     typeof quote?.estimatedFreightMinCents === "number" &&
     typeof quote?.estimatedFreightMaxCents === "number"
@@ -158,12 +162,9 @@ export function CheckoutNoticesAndSummary({
       <div className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <SellerBadge
-              sellerType={shop?.sellerType ?? details[0]?.sellerType}
-              short
-            />
+            <SellerBadge sellerType={shop?.sellerType} short />
             <b className="text-console font-bold text-ink-storefront">
-              {shop?.shopName ?? details[0]?.merchantName ?? "源头店铺"}
+              {shop?.shopName ?? "源头店铺"}
             </b>
           </div>
           {shop?.servicePhone && (
@@ -175,20 +176,23 @@ export function CheckoutNoticesAndSummary({
 
         <div className="divide-y divide-line">
           {activeSelections.map((sel) => {
-            const d = details.find((item) => item.id === sel.listingId);
-            const imgs = catalogImageIds(d);
+            const ctxLine = contextLines.find(
+              (item) => item.listingId === sel.listingId,
+            );
             const quotedLine = quote?.lines.find(
               (l) => l.listingId === sel.listingId,
             );
             const breakdown = pricingLines.find(
               (p) => p.listingId === sel.listingId,
             );
-            const {
-              unitCents: fallbackUnit,
-              subtotalCents: fallbackSubtotal,
-            } = computeCheckoutLineFallbackPricing(d, sel.quantity);
-            const lineFulfillMode =
-              quotedLine?.fulfillmentMode ?? d?.fulfillmentMode;
+            const firstImage = ctxLine?.firstImage ?? "";
+            const isDirectUrl = isDirectPublicMediaUrl(firstImage);
+            const fallbackUnit = ctxLine?.unitPriceCents ?? 0;
+            const fallbackSubtotal = ctxLine?.lineGoodsCents ?? 0;
+            const lineFulfillMode = quotedLine?.fulfillmentMode;
+            const qtyLabel = ctxLine?.unit
+              ? `数量 × ${sel.quantity} ${ctxLine.unit}`
+              : `数量 × ${sel.quantity}`;
 
             return (
               <div
@@ -197,18 +201,17 @@ export function CheckoutNoticesAndSummary({
               >
                 <ProductPhoto
                   listingId={sel.listingId}
-                  publicUrl={d?.publicUrl ?? d?.imageUrls?.[0]}
-                  imageId={imgs[0]}
-                  category={d?.category}
-                  title={d?.title ?? "采购商品"}
+                  publicUrl={isDirectUrl ? firstImage : undefined}
+                  imageId={!isDirectUrl && firstImage ? firstImage : undefined}
+                  title={ctxLine?.title ?? quotedLine?.title ?? "采购商品"}
                   className="h-14 w-14 shrink-0 rounded-lg border border-line"
                 />
                 <div className="min-w-0 flex-1 space-y-1">
                   <b className="block truncate text-console font-semibold text-ink-storefront">
-                    {d?.title ?? quotedLine?.title ?? "采购商品"}
+                    {ctxLine?.title ?? quotedLine?.title ?? "采购商品"}
                   </b>
                   <small className="block text-caption text-ink-muted">
-                    数量 × {sel.quantity}
+                    {qtyLabel}
                     {resolveCheckoutLineLabel({
                       hasQuotationId: Boolean(sel.quotationId),
                       hasQuotedLine: Boolean(quotedLine),
@@ -217,7 +220,7 @@ export function CheckoutNoticesAndSummary({
                       breakdownUnitPriceCents: breakdown?.unitPriceCents,
                       fallbackUnitCents: fallbackUnit,
                     })}
-                    {method === "SHIP"
+                    {method === "SHIP" && lineFulfillMode
                       ? lineFulfillMode === "SUPPLIER_DROPSHIP"
                         ? " · 厂家直发"
                         : " · 自有仓直发"
@@ -390,17 +393,9 @@ export function CheckoutNoticesAndSummary({
           <strong className="block font-bold">
             清仓商品成色、瑕疵及交接售后披露（必读并勾选确认）
           </strong>
-          {firstDisclosure?.defects && (
-            <p className="text-caption">瑕疵说明：{firstDisclosure.defects}</p>
-          )}
-          {firstDisclosure?.handoverTerms && (
+          {disclosureSummaries.length > 0 && (
             <p className="text-caption">
-              交接说明：{firstDisclosure.handoverTerms}
-            </p>
-          )}
-          {firstDisclosure?.afterSalesTerms && (
-            <p className="text-caption">
-              售后/质保条款：{firstDisclosure.afterSalesTerms}
+              成色与瑕疵说明：{disclosureSummaries.join("；")}
             </p>
           )}
           <label className="mt-1 flex cursor-pointer items-start gap-2 text-dense font-semibold text-ink-storefront">

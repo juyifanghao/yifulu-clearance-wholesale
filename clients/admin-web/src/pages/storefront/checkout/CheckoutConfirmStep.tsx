@@ -8,8 +8,14 @@ import {
   resolveCommercialDisclosures,
   resolveListingUnavailableMessage,
 } from "../../../domain/listingAvailability";
+import type { BuyerCheckoutContextResponseDTOLineSummaryDTO } from "../../../generated/contracts";
+import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
+import { queryKeys } from "../../../queries/queryKeys";
 import type { HealthStatus, LiveUser } from "../../../types";
-import { persistUserAddress } from "../buyerAddressBook";
+import {
+  addressFingerprint,
+  MAX_SAVED_ADDRESSES,
+} from "../address-book/addressBookFormModel";
 import {
   SF_BTN_GHOST,
   SF_BTN_OUTLINE,
@@ -17,16 +23,10 @@ import {
   SF_SPINNER,
   SF_STATE_BOX,
 } from "../StorefrontPrimitives";
-import { translateStorefrontError } from "../storefrontApi";
-import {
-  sortPickupPoints,
-  supportsPickup,
-  supportsShipping,
-} from "../storefrontFormat";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import type {
   BuyerOrder,
   CartView,
-  CatalogDetail,
   CheckoutSelection,
   PickupPointItem,
   SavedBuyerAddress,
@@ -34,7 +34,10 @@ import type {
 } from "../storefrontTypes";
 import { CheckoutDeliverySection } from "./CheckoutDeliverySection";
 import { CheckoutNoticesAndSummary } from "./CheckoutNoticesAndSummary";
-import { loadCheckoutBootstrap } from "./checkoutBootstrap";
+import {
+  loadCheckoutBootstrap,
+  type CheckoutBootstrapResult,
+} from "./checkoutBootstrap";
 import {
   buildSelectionsDraftKey,
   clearCheckoutDeliveryDraft,
@@ -47,7 +50,12 @@ import { useCheckoutQuotePreview } from "./useCheckoutQuotePreview";
 
 interface CheckoutInitState {
   loading: boolean;
-  details: CatalogDetail[];
+  lines: BuyerCheckoutContextResponseDTOLineSummaryDTO[];
+  allowShip: boolean;
+  allowPickup: boolean;
+  deliveryConflict: boolean;
+  pickupPoints: PickupPointItem[];
+  requiresDisclosureAck: boolean;
   blockedUnavailableMessage: string;
   loadError: string;
 }
@@ -61,6 +69,30 @@ interface CheckoutDeliveryFormState {
   phone: string;
   address: string;
 }
+
+const UNAVAILABLE_REASON_PATTERN =
+  /(下架|不可售|不可交易|已过期|不存在|暂不可购买)/;
+
+function isCheckoutContextUnavailable(res: CheckoutBootstrapResult): boolean {
+  if (res.lines.length === 0) return true;
+  if (res.lines.some((line) => line.availability === "UNAVAILABLE")) return true;
+  if (res.lines.every((line) => !line.available)) return true;
+  if (Boolean(res.blockedReason) && UNAVAILABLE_REASON_PATTERN.test(res.blockedReason)) return true;
+  if (res.deliveryConflict) return false;
+  return !res.allowShip && !res.allowPickup;
+}
+
+const INITIAL_INIT_STATE: CheckoutInitState = {
+  loading: true,
+  lines: [],
+  allowShip: true,
+  allowPickup: false,
+  deliveryConflict: false,
+  pickupPoints: [],
+  requiresDisclosureAck: false,
+  blockedUnavailableMessage: "",
+  loadError: "",
+};
 
 export interface CheckoutConfirmStepProps {
   user: LiveUser | null;
@@ -101,15 +133,11 @@ export function CheckoutConfirmStep({
   onBusyChange,
   onNotify,
 }: CheckoutConfirmStepProps) {
+  const queryClient = useAppQueryClient();
   const [activeSelections, setActiveSelections] = useState<CheckoutSelection[]>(
     () => selections ?? [],
   );
-  const [initState, setInitState] = useState<CheckoutInitState>({
-    loading: true,
-    details: [],
-    blockedUnavailableMessage: "",
-    loadError: "",
-  });
+  const [initState, setInitState] = useState<CheckoutInitState>(INITIAL_INIT_STATE);
   const [delivery, setDelivery] = useState<CheckoutDeliveryFormState>({
     method: "SHIP",
     pickupPointId: "",
@@ -126,7 +154,7 @@ export function CheckoutConfirmStep({
   const [error, setError] = useState("");
 
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
-  const detailsRef = useRef<CatalogDetail[]>([]);
+  const contextLinesRef = useRef<BuyerCheckoutContextResponseDTOLineSummaryDTO[]>([]);
   const contactRef = useRef<CheckoutContactInput>({
     receiver: "",
     phone: "",
@@ -164,8 +192,8 @@ export function CheckoutConfirmStep({
     contactRef.current = contact;
   }, [contact]);
   useEffect(() => {
-    detailsRef.current = initState.details;
-  }, [initState.details]);
+    contextLinesRef.current = initState.lines;
+  }, [initState.lines]);
   useEffect(() => {
     addressBookRef.current = delivery.addressBook;
   }, [delivery.addressBook]);
@@ -176,62 +204,56 @@ export function CheckoutConfirmStep({
     callbacksRef.current.onListingUnavailable?.();
   }, []);
 
-  const activeDetails = useMemo(() => {
-    const activeIds = new Set(activeSelections.map((s) => s.listingId));
-    const filtered = initState.details.filter((d) => activeIds.has(d.id));
-    return filtered.length > 0 ? filtered : initState.details;
-  }, [activeSelections, initState.details]);
-
-  const canShip = useMemo(
-    () =>
-      activeDetails.length === 0 ||
-      activeDetails.every((d) => supportsShipping(d)),
-    [activeDetails],
-  );
-  const canPickup = useMemo(
-    () =>
-      activeDetails.length > 0 &&
-      activeDetails.every((d) => supportsPickup(d)),
-    [activeDetails],
-  );
-  const deliveryConflict = activeDetails.length > 0 && !canShip && !canPickup;
-  const pickupPoints: PickupPointItem[] = useMemo(() => {
-    if (!canPickup) return [];
-    return sortPickupPoints(
-      shop?.pickupPoints ?? activeDetails[0]?.pickupPoints,
-    );
-  }, [activeDetails, canPickup, shop]);
+  const canShip = initState.allowShip;
+  const canPickup = initState.allowPickup;
+  const deliveryConflict = initState.deliveryConflict;
+  const pickupPoints = initState.pickupPoints;
 
   useEffect(() => {
     if (!selections || selections.length === 0) return;
     let cancelled = false;
     activeSelectionsRef.current = selections;
     setActiveSelections(selections);
-    setInitState({
-      loading: true,
-      details: [],
-      blockedUnavailableMessage: "",
-      loadError: "",
-    });
+    setInitState(INITIAL_INIT_STATE);
     callbacksRef.current.onShopLoaded(null);
     callbacksRef.current.onFallbackSellerType(undefined);
     setError("");
     resetQuoteStateRef.current();
 
-    loadCheckoutBootstrap(selections, user)
+    loadCheckoutBootstrap(selections, fromCart)
       .then((res) => {
         if (cancelled) return;
-        callbacksRef.current.onFallbackSellerType(res.details[0]?.sellerType);
+        callbacksRef.current.onFallbackSellerType(res.shop.sellerType);
         callbacksRef.current.onShopLoaded(res.shop);
+
+        const unavailable = isCheckoutContextUnavailable(res);
+        const blockedUnavailableMessage = unavailable
+          ? res.blockedReason || res.pickupUnavailableReason || "商品已下架或暂不可售"
+          : "";
+        if (unavailable) {
+          setInitState({
+            loading: false,
+            lines: res.lines,
+            allowShip: res.allowShip,
+            allowPickup: res.allowPickup,
+            deliveryConflict: res.deliveryConflict,
+            pickupPoints: res.pickupPoints,
+            requiresDisclosureAck: res.requiresDisclosureAck,
+            blockedUnavailableMessage,
+            loadError: "",
+          });
+          setError(blockedUnavailableMessage);
+          callbacksRef.current.onListingUnavailable?.();
+          return;
+        }
+
         const draft = res.deliveryConflict
           ? null
           : readCheckoutDeliveryDraft(user?.id, selections);
-        const allShip = res.details.every((d) => supportsShipping(d));
-        const allPickup = res.details.every((d) => supportsPickup(d));
         const restoredMethod =
           draft &&
-          ((draft.method === "SHIP" && allShip) ||
-            (draft.method === "PICKUP" && allPickup))
+          ((draft.method === "SHIP" && res.allowShip) ||
+            (draft.method === "PICKUP" && res.allowPickup))
             ? draft.method
             : res.method;
         const restoredSelectedId = draft
@@ -244,14 +266,31 @@ export function CheckoutConfirmStep({
         const restoredPhone = draft ? draft.phone : res.phone;
         const restoredAddress = draft ? draft.address : res.address;
         const restoredPickupId =
-          draft && draft.pickupPointId ? draft.pickupPointId : res.pickupPointId;
+          draft &&
+          draft.pickupPointId &&
+          res.pickupPoints.some((p) => p.id === draft.pickupPointId)
+            ? draft.pickupPointId
+            : res.pickupPointId;
+
         contactRef.current = {
           receiver: restoredReceiver,
           phone: restoredPhone,
           address: restoredAddress,
         };
         addressBookRef.current = res.addressBook;
-        setInitState((prev) => ({ ...prev, details: res.details }));
+        contextLinesRef.current = res.lines;
+
+        setInitState({
+          loading: false,
+          lines: res.lines,
+          allowShip: res.allowShip,
+          allowPickup: res.allowPickup,
+          deliveryConflict: res.deliveryConflict,
+          pickupPoints: res.pickupPoints,
+          requiresDisclosureAck: res.requiresDisclosureAck,
+          blockedUnavailableMessage: "",
+          loadError: "",
+        });
         setDelivery({
           method: restoredMethod,
           pickupPointId: restoredPickupId,
@@ -261,27 +300,35 @@ export function CheckoutConfirmStep({
           phone: restoredPhone,
           address: restoredAddress,
         });
+        if (res.blockedReason && !res.deliveryConflict) {
+          setError(res.blockedReason);
+        }
       })
       .catch((cause) => {
         if (cancelled) return;
         if (isListingUnavailableError(cause)) {
           const msg = resolveListingUnavailableMessage(cause);
-          setInitState((prev) => ({ ...prev, blockedUnavailableMessage: msg }));
+          setInitState((prev) => ({
+            ...prev,
+            loading: false,
+            blockedUnavailableMessage: msg,
+          }));
           setError(msg);
           callbacksRef.current.onListingUnavailable?.();
         } else {
           const msg = translateStorefrontError(cause, "结算商品信息读取失败");
-          setInitState((prev) => ({ ...prev, loadError: msg }));
+          setInitState((prev) => ({
+            ...prev,
+            loading: false,
+            loadError: msg,
+          }));
           setError(msg);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setInitState((prev) => ({ ...prev, loading: false }));
       });
     return () => {
       cancelled = true;
     };
-  }, [selections, user]);
+  }, [fromCart, selections, user?.id]);
 
   const preview = useCheckoutQuotePreview({
     step: "confirm",
@@ -293,8 +340,8 @@ export function CheckoutConfirmStep({
     activeSelections,
     activeSelectionsRef,
     setActiveSelections,
-    details: initState.details,
-    detailsRef,
+    contextLines: initState.lines,
+    contextLinesRef,
     shopPickupAddress: shop?.pickupAddress,
     method: delivery.method,
     pickupPointId: delivery.pickupPointId,
@@ -314,10 +361,12 @@ export function CheckoutConfirmStep({
   }, [preview.resetQuoteState]);
 
   const quoteDisclosureDigest = preview.quote?.disclosureSummaryDigest ?? "";
-  const quoteRequiresDisclosureAck = Boolean(preview.quote?.requiresDisclosureAck);
+  const effectiveRequiresDisclosureAck = Boolean(
+    preview.quote?.requiresDisclosureAck ?? initState.requiresDisclosureAck,
+  );
   useEffect(() => {
     setDisclosureAcknowledged(false);
-  }, [quoteDisclosureDigest, quoteRequiresDisclosureAck]);
+  }, [quoteDisclosureDigest, effectiveRequiresDisclosureAck]);
 
   const { fallbackToListingPrice } = preview;
   const handleFallbackToListingPrice = useCallback(async () => {
@@ -338,15 +387,30 @@ export function CheckoutConfirmStep({
 
   const handlePersistShipAddress = useCallback(
     (cleanContact: CheckoutContactInput) => {
-      const nextBook = persistUserAddress(
-        user?.id,
-        cleanContact,
-        addressBookRef.current,
-      );
-      addressBookRef.current = nextBook;
-      setDelivery((prev) => ({ ...prev, addressBook: nextBook }));
+      const userId = user?.id?.trim();
+      if (!userId) return;
+      const current = addressBookRef.current;
+      if (current.length >= MAX_SAVED_ADDRESSES) return;
+      const fp = addressFingerprint(cleanContact);
+      if (current.some((item) => addressFingerprint(item) === fp)) return;
+
+      const isDefault = current.length === 0;
+      void storefrontApi
+        .saveBuyerAddress({
+          id: "",
+          receiver: cleanContact.receiver,
+          phone: cleanContact.phone,
+          address: cleanContact.address,
+          isDefault,
+        })
+        .then(() =>
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.buyer.resource(userId, "addresses"),
+          }),
+        )
+        .catch(() => undefined);
     },
-    [user?.id],
+    [queryClient, user?.id],
   );
 
   const handleOrderCommittedWithCleanup = useCallback(
@@ -461,13 +525,11 @@ export function CheckoutConfirmStep({
     const sourceModes =
       preview.quote && preview.quote.lines.length > 0
         ? preview.quote.lines.map((l) => l.fulfillmentMode)
-        : activeDetails.map((d) => d.fulfillmentMode);
+        : [];
     return resolveCommercialDisclosures({
       shopSellerType: shop?.sellerType,
-      detailSellerType: activeDetails[0]?.sellerType,
       shopLegalName: shop?.legalName,
       shopName: shop?.shopName,
-      detailMerchantName: activeDetails[0]?.merchantName,
       method: delivery.method,
       chosenPickupStoreName: chosenStore?.name,
       fulfillmentModes: sourceModes,
@@ -481,7 +543,6 @@ export function CheckoutConfirmStep({
       handlingTerms: preview.quote?.handlingTerms,
     });
   }, [
-    activeDetails,
     delivery.method,
     delivery.pickupPointId,
     preview.displayFreightCents,
@@ -516,7 +577,7 @@ export function CheckoutConfirmStep({
 
   if (
     initState.blockedUnavailableMessage ||
-    (initState.loadError && initState.details.length === 0)
+    (initState.loadError && initState.lines.length === 0)
   ) {
     return (
       <div className="flex-1 overflow-y-auto p-5">
@@ -619,7 +680,8 @@ export function CheckoutConfirmStep({
 
       <CheckoutNoticesAndSummary
         shop={shop}
-        details={initState.details}
+        contextLines={initState.lines}
+        contextRequiresDisclosureAck={initState.requiresDisclosureAck}
         activeSelections={activeSelections}
         quote={preview.quote}
         pricingLines={preview.pricingLines}

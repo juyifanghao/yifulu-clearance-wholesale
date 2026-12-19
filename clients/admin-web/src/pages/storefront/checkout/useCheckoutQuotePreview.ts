@@ -6,9 +6,9 @@ import {
   useState,
   type MutableRefObject,
 } from "react";
+import type { BuyerCheckoutContextResponseDTOLineSummaryDTO } from "../../../generated/contracts";
 import type {
   CartView,
-  CatalogDetail,
   CheckoutCartChangeNotice,
   CheckoutPriceDiffNotice,
   CheckoutPriceSnapshot,
@@ -30,7 +30,6 @@ import {
   buildCartListingTitleMap,
   buildCheckoutQuoteSignature,
   buildPreviewCheckoutPayload,
-  computeLocalCheckoutEstimate,
   detectCheckoutPriceDiff,
   hasNegotiatedQuotation,
   toCheckoutPriceSnapshot,
@@ -53,8 +52,8 @@ export interface UseCheckoutQuotePreviewParams {
   activeSelections: CheckoutSelection[];
   activeSelectionsRef: MutableRefObject<CheckoutSelection[]>;
   setActiveSelections: (next: CheckoutSelection[]) => void;
-  details: CatalogDetail[];
-  detailsRef: MutableRefObject<CatalogDetail[]>;
+  contextLines: BuyerCheckoutContextResponseDTOLineSummaryDTO[];
+  contextLinesRef: MutableRefObject<BuyerCheckoutContextResponseDTOLineSummaryDTO[]>;
   shopPickupAddress?: string;
   method: CheckoutDeliveryMethod;
   pickupPointId: string;
@@ -76,7 +75,7 @@ export interface UseCheckoutQuotePreviewParams {
 export function useCheckoutQuotePreview({
   step, fromCart, initLoading, blockedUnavailableMessage, initLoadError,
   deliveryConflict = false, activeSelections, activeSelectionsRef, setActiveSelections,
-  details, detailsRef, shopPickupAddress, method, pickupPointId, pickupPointCount,
+  contextLines, contextLinesRef, shopPickupAddress, method, pickupPointId, pickupPointCount,
   contact, contactRef, setError, onListingUnavailableBlocked, onCartSynced,
   onReturnToCart, onNotify, onClose,
 }: UseCheckoutQuotePreviewParams) {
@@ -126,8 +125,8 @@ export function useCheckoutQuotePreview({
   }, [contact, contactRef]);
 
   useEffect(() => {
-    detailsRef.current = details;
-  }, [details, detailsRef]);
+    contextLinesRef.current = contextLines;
+  }, [contextLines, contextLinesRef]);
 
   const currentSignature = useMemo(
     () =>
@@ -141,9 +140,13 @@ export function useCheckoutQuotePreview({
     [activeSelections, contact, fromCart, method, pickupPointId],
   );
 
-  const localEstimate = useMemo(
-    () => computeLocalCheckoutEstimate(activeSelections, details, method),
-    [activeSelections, details, method],
+  const estimatedGoodsCents = useMemo(
+    () =>
+      activeSelections.reduce((sum, sel) => {
+        const line = contextLines.find((item) => item.listingId === sel.listingId);
+        return sum + (line ? line.lineGoodsCents : 0);
+      }, 0),
+    [activeSelections, contextLines],
   );
 
   const runServerPreview = useCallback(
@@ -333,7 +336,7 @@ export function useCheckoutQuotePreview({
 
         callbacksRef.current.onCartSynced?.(latestCart);
         const titleById = buildCartListingTitleMap(
-          detailsRef.current,
+          contextLinesRef.current,
           latestCart,
         );
         const reconciled = reconcileCheckoutSelectionsWithCart(
@@ -422,7 +425,7 @@ export function useCheckoutQuotePreview({
         "购物车刚刚再次变更，请返回进货单核对后再结算",
       );
     },
-    [activeSelectionsRef, contactRef, detailsRef, runServerPreview],
+    [activeSelectionsRef, contactRef, contextLinesRef, runServerPreview],
   );
 
   const requestServerPreview = useCallback(
@@ -465,7 +468,7 @@ export function useCheckoutQuotePreview({
   useEffect(() => {
     if (
       step !== "confirm" || initLoading || blockedUnavailableMessage ||
-      initLoadError || deliveryConflict || details.length === 0
+      initLoadError || deliveryConflict || contextLines.length === 0
     ) {
       return;
     }
@@ -481,7 +484,7 @@ export function useCheckoutQuotePreview({
     void requestServerPreview(undefined, true, deliverySwitched ? false : "ifShown");
   }, [
     step, initLoading, blockedUnavailableMessage, initLoadError,
-    deliveryConflict, details.length, method, pickupPointId, requestServerPreview,
+    deliveryConflict, contextLines.length, method, pickupPointId, requestServerPreview,
   ]);
 
   const fallbackToListingPrice = useCallback(
@@ -541,13 +544,13 @@ export function useCheckoutQuotePreview({
   }, []);
 
   const pricingLines = quote?.pricingBreakdown ?? [];
-  const displayGoodsCents = quote ? quote.goodsCents : localEstimate.goodsCents;
-  const displayFreightCents = quote ? quote.freightCents : localEstimate.freightCents;
-  const displayTotalCents = quote ? quote.totalCents : localEstimate.totalCents;
+  const displayGoodsCents = quote ? quote.goodsCents : estimatedGoodsCents;
+  const displayFreightCents = quote ? quote.freightCents : 0;
+  const displayTotalCents = quote ? quote.totalCents : estimatedGoodsCents;
 
   return {
     quote, quotedSignature, currentSignature, priceDiffNotice, cartChangeNotice,
-    previewLoading, negotiatedQuoteFailure, localEstimate, pricingLines,
+    previewLoading, negotiatedQuoteFailure, pricingLines,
     displayGoodsCents, displayFreightCents, displayTotalCents,
     requestServerPreview, syncFromLatestCartAndRePreview, fallbackToListingPrice,
     triggerBlurPreview, clearQuote, clearDiffNotices, resetDeliveryComparison, resetQuoteState,

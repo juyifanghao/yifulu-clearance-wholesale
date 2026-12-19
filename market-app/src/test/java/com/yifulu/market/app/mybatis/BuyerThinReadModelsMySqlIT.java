@@ -311,6 +311,7 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(false, suspendedLine.get("available"));
                 assertEquals(false, suspendedCtx.get("allowShip"));
                 assertEquals(false, suspendedCtx.get("allowPickup"));
+                assertEquals(false, suspendedCtx.get("deliveryConflict"));
                 assertEquals("商品已下架或暂不可售", suspendedCtx.get("blockedReason"));
 
                 Map<String, Object> draftLotCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
@@ -324,6 +325,7 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(false, draftLotLine.get("available"));
                 assertEquals(false, draftLotCtx.get("allowShip"));
                 assertEquals(false, draftLotCtx.get("allowPickup"));
+                assertEquals(false, draftLotCtx.get("deliveryConflict"));
                 assertEquals("商品已下架或暂不可售", draftLotCtx.get("blockedReason"));
 
                 // 3.6) 批发混批免单品起订量豁免 & 单品不满足起订量降级（不抛 HTTP 422）
@@ -380,17 +382,124 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(false, moqFailLine.get("available"), "不满足起订量应降级为 available=false");
                 assertFalse(str(moqFailCtx.get("blockedReason")).isBlank(), "不满足起订量应给出 blockedReason");
 
-                // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses
+                // 2 款各 1 箱但混批总门槛要求 5 箱时返回 200 且 blockedReason 非空（不抛 HTTP 422）
+                Map<String, Object> highMixedPolicy = postCommandOk(rt, "wholesale.mixed", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "thresholdType", "QUANTITY",
+                        "minimum", 5,
+                        "waiveSkuMinimum", true,
+                        "quantityUnit", "箱"));
+                String highMixedGroupId = str(highMixedPolicy.get("id"));
+                Map<String, Object> hMix1 = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C4-HMIX"),
+                        Map.entry("skuCode", "SKU-C4-HMIX-1"), Map.entry("title", "高门槛混批款A"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 5), Map.entry("purchaseStep", 1),
+                        Map.entry("mixedGroupId", highMixedGroupId),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 4000))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String hMix1Id = str(hMix1.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", hMix1Id, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+                Map<String, Object> hMix2 = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C4-HMIX"),
+                        Map.entry("skuCode", "SKU-C4-HMIX-2"), Map.entry("title", "高门槛混批款B"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 5), Map.entry("purchaseStep", 1),
+                        Map.entry("mixedGroupId", highMixedGroupId),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 4500))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String hMix2Id = str(hMix2.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", hMix2Id, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> highMixedFailCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(
+                                Map.of("listingId", hMix1Id, "quantity", 1),
+                                Map.of("listingId", hMix2Id, "quantity", 1)),
+                                "fromCart", true));
+                assertFalse(str(highMixedFailCtx.get("blockedReason")).isBlank(),
+                        "2 款各 1 箱但混批总门槛要求 5 箱时应返回 200 且 blockedReason 非空");
+
+                // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses + servicePhone/pickupAddress
                 Map<String, Object> heavyCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null, Map.of(
                         "selections", List.of(Map.of("listingId", heavyLotId, "quantity", 1)),
                         "fromCart", false));
                 assertEquals(true, heavyCtx.get("requiresDisclosureAck"));
                 assertEquals(false, heavyCtx.get("allowShip"));
                 assertEquals(true, heavyCtx.get("allowPickup"));
+                assertEquals("13800138000", heavyCtx.get("servicePhone"));
+                assertEquals("杭州市仓前1号", heavyCtx.get("pickupAddress"));
                 List<Object> pts = asList(heavyCtx.get("availablePickupPoints"));
                 assertEquals(1, pts.size(), "整批重货只能返回 supportsHeavyClearance=true 的自提点");
                 assertEquals(heavyPointId, str(asMap(pts.get(0)).get("id")));
                 assertEquals(11, asList(heavyCtx.get("savedAddresses")).size());
+
+                // 4.1) 仅支持 PICKUP 的 TAKE_ALL 重货清仓，但商家只有普通自提点 -> allowPickup=false, deliveryConflict=false, blockedReason 非空
+                String lightMerchantToken = register(rt, "cut4_light_merchant", "Cut4Light!2026");
+                String lightQualEv = uploadEvidence(rt, lightMerchantToken, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                Map<String, Object> mLight = postCommandOk(rt, "merchant.apply", lightMerchantToken, Map.of(
+                        "legalName", "轻货自提测试商家",
+                        "qualificationRef", lightQualEv,
+                        "categories", List.of("GENERAL")));
+                String lightMerchantId = str(mLight.get("id"));
+                postCommandOk(rt, "merchant.review", adminToken, Map.of(
+                        "merchantId", lightMerchantId,
+                        "approve", true,
+                        "reason", "ok",
+                        "payeeRef", "PAYEE-CUT4-LIGHT",
+                        "sellerType", "SELF_OPERATED"));
+                postCommandOk(rt, "merchant.storefront", lightMerchantToken, Map.of(
+                        "merchantId", lightMerchantId,
+                        "shopName", "轻货仓",
+                        "logoRef", "",
+                        "intro", "仅有普通自提点",
+                        "servicePhone", "0571-88889999",
+                        "pickupAddress", "杭州市余杭区轻货路9号"));
+                postCommandOk(rt, "merchant.pickupPointCreate", lightMerchantToken, Map.of(
+                        "merchantId", lightMerchantId,
+                        "name", "仅轻货网点",
+                        "address", "杭州市余杭区轻货路10号",
+                        "contactPhone", "13800138201",
+                        "businessHours", "09:00-18:00",
+                        "supportsHeavyClearance", false));
+                String lightImgEv = uploadEvidence(rt, lightMerchantToken, "PRODUCT", "image/png", SAMPLE_PNG);
+                Map<String, Object> heavyNoPointLot = postCommandOk(rt, "clearance.create", lightMerchantToken,
+                        Map.ofEntries(
+                                Map.entry("merchantId", lightMerchantId), Map.entry("title", "无重货网点整批清仓"),
+                                Map.entry("category", "GENERAL"), Map.entry("saleMode", "TAKE_ALL"),
+                                Map.entry("assets", List.of(Map.of(
+                                        "assetRef", "HL-1", "name", "大型冲床", "quantity", 1, "unit", "台"))),
+                                Map.entry("priceCents", 120000), Map.entry("negotiable", false),
+                                Map.entry("disclosure", Map.of(
+                                        "condition", "USED_EQUIPMENT", "defects", "轻微磨损", "manufactureYear", 2022,
+                                        "publicLocation", "杭州", "handoverTerms", "自提吊装", "afterSalesTerms", "现场验货",
+                                        "policyVersion", "v1", "ownershipDeclaration", "合法自有",
+                                        "images", List.of(lightImgEv))),
+                                Map.entry("deliveryMethods", List.of("PICKUP")),
+                                Map.entry("deliveryFeeCents", 0),
+                                Map.entry("expiresAt", Instant.now().plusSeconds(86400 * 7).toString()),
+                                Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String heavyNoPointLotId = str(heavyNoPointLot.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", heavyNoPointLotId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> heavyNoPointCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(Map.of("listingId", heavyNoPointLotId, "quantity", 1)),
+                                "fromCart", false));
+                assertEquals(false, heavyNoPointCtx.get("allowShip"));
+                assertEquals(false, heavyNoPointCtx.get("allowPickup"));
+                assertEquals(false, heavyNoPointCtx.get("deliveryConflict"));
+                assertEquals("该整批重货暂无支持的自提网点", heavyNoPointCtx.get("pickupUnavailableReason"));
+                assertEquals("该整批重货暂无支持的自提网点", heavyNoPointCtx.get("blockedReason"));
+                assertEquals("0571-88889999", heavyNoPointCtx.get("servicePhone"));
+                assertEquals("杭州市余杭区轻货路9号", heavyNoPointCtx.get("pickupAddress"));
 
                 Map<String, Object> conflictCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
                         Map.of(

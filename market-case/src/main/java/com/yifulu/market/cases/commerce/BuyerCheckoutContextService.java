@@ -18,12 +18,14 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -86,7 +88,13 @@ public class BuyerCheckoutContextService {
                     })
                     .sorted(Comparator.comparing(SelectionRequestDTO::listingId))
                     .toList();
+            require(sorted.stream().map(SelectionRequestDTO::listingId).distinct().count() == sorted.size(),
+                    TradeErrorCode.DUPLICATE_SELECTION);
 
+            var quantityByListingId = new HashMap<String, Integer>(sorted.size());
+            for (SelectionRequestDTO sel : sorted) {
+                quantityByListingId.put(sel.listingId(), sel.quantity());
+            }
             List<String> listingIds = sorted.stream().map(SelectionRequestDTO::listingId).toList();
             CatalogDetailHydrator.PageFacts facts = hydrator.prefetchCatalogPage(tx, listingIds);
 
@@ -121,12 +129,12 @@ public class BuyerCheckoutContextService {
                 blockedReason = "清仓批次仅支持直接下单，不支持从进货车结算";
             }
 
-            Map<String, Boolean> skuWaivedByOfferId = resolveSkuMinimumWaived(tx, merchantId, targets, facts);
+            MixedBatchResolution mixed = resolveMixedBatch(tx, merchantId, targets, quantityByListingId, facts);
             ClearanceLot clearanceLot = scene == MarketScene.CLEARANCE ? (ClearanceLot) targets.get(0) : null;
             for (int i = 0; i < sorted.size(); i++) {
                 SelectionRequestDTO sel = sorted.get(i);
                 Aggregate target = targets.get(i);
-                boolean skuMinimumWaived = Boolean.TRUE.equals(skuWaivedByOfferId.get(target.id()));
+                boolean skuMinimumWaived = Boolean.TRUE.equals(mixed.skuMinimumWaived().get(target.id()));
                 LineResolution resolved = buildLineSummary(tx, facts, actor, sel, target, skuMinimumWaived);
                 lines.add(resolved.dto());
                 allowShip = allowShip && resolved.supportsShip();
@@ -136,6 +144,12 @@ public class BuyerCheckoutContextService {
                     blockedReason = resolved.lineBlocked();
                 }
             }
+            if (blockedReason.isEmpty() && !mixed.blockedReason().isEmpty()) {
+                blockedReason = mixed.blockedReason();
+            }
+
+            String servicePhone = storefront != null ? storefront.servicePhone() : "";
+            String pickupAddress = storefront != null ? storefront.pickupAddress() : "";
 
             List<PickupPointOptionDTO> pickupPoints = List.of();
             String pickupUnavailableReason = "";
@@ -147,20 +161,31 @@ public class BuyerCheckoutContextService {
                                 p.id(), p.merchantId(), p.name(), p.address(),
                                 p.contactPhone(), p.businessHours(), p.supportsHeavyClearance()))
                         .toList();
-                if (pickupPoints.isEmpty() && !allPoints.isEmpty()) {
-                    pickupUnavailableReason = clearanceLot != null && clearanceLot.isTakeAll()
-                            ? "该整批重货暂无支持的自提网点"
-                            : "当前商品暂无可用自提网点";
+                if (pickupPoints.isEmpty()) {
+                    if (!allPoints.isEmpty()) {
+                        pickupUnavailableReason = clearanceLot != null && clearanceLot.isTakeAll()
+                                ? "该整批重货暂无支持的自提网点"
+                                : "当前商品暂无可用自提网点";
+                    } else if (pickupAddress.isBlank()
+                            && !tx.query(PickupPoint.class,
+                                    new Repository.Query(null, merchantId, null, null, 1)).isEmpty()) {
+                        pickupUnavailableReason = "当前商家暂无可用自提网点";
+                    }
                 }
             } else {
                 pickupUnavailableReason = "所选商品不支持自提";
             }
 
-            boolean deliveryConflict = !allowShip && !allowPickup;
+            boolean effectiveAllowPickup = allowPickup && pickupUnavailableReason.isEmpty();
+            boolean hasUnavailableLine = lines.stream().anyMatch(l -> "UNAVAILABLE".equals(l.availability()));
+            boolean deliveryConflict = !hasUnavailableLine && lines.size() > 1 && !allowShip && !allowPickup;
             if (blockedReason.isEmpty() && deliveryConflict) {
                 blockedReason = "所选商品配送方式冲突，请分开下单";
+            } else if (blockedReason.isEmpty() && !allowShip && !effectiveAllowPickup) {
+                blockedReason = pickupUnavailableReason;
             }
-            String defaultMethod = resolveDefaultMethod(allowShip, allowPickup, pickupPoints, pickupUnavailableReason);
+            String defaultMethod = resolveDefaultMethod(
+                    allowShip, effectiveAllowPickup, pickupPoints, pickupUnavailableReason);
             List<BuyerAddressResponseDTO> savedAddresses = addressStore.listByOwner(actor.userId()).stream()
                     .map(BuyerPreferenceCases::toAddressDto)
                     .toList();
@@ -179,12 +204,14 @@ public class BuyerCheckoutContextService {
                     merchantId,
                     shopName,
                     merchant.legalName(),
+                    servicePhone,
+                    pickupAddress,
                     merchant.sellerType().name(),
                     taxDto,
                     scene.name(),
                     requiresDisclosureAck,
                     allowShip,
-                    allowPickup,
+                    effectiveAllowPickup,
                     deliveryConflict,
                     defaultMethod,
                     pickupPoints,
@@ -198,10 +225,13 @@ public class BuyerCheckoutContextService {
             LineSummaryDTO dto, boolean supportsShip, boolean supportsPickup, boolean requiresAck,
             String lineBlocked) {}
 
-    private Map<String, Boolean> resolveSkuMinimumWaived(
+    private record MixedBatchResolution(Map<String, Boolean> skuMinimumWaived, String blockedReason) {}
+
+    private MixedBatchResolution resolveMixedBatch(
             ReadRepository tx,
             String merchantId,
             List<Aggregate> targets,
+            Map<String, Integer> quantityByOfferId,
             CatalogDetailHydrator.PageFacts facts) {
         var offersByGroupId = new HashMap<String, List<WholesaleOffer>>();
         for (Aggregate target : targets) {
@@ -214,20 +244,33 @@ public class BuyerCheckoutContextService {
             offersByGroupId.computeIfAbsent(offer.mixedGroupId(), ignored -> new ArrayList<>()).add(offer);
         }
         if (offersByGroupId.isEmpty()) {
-            return Map.of();
+            return new MixedBatchResolution(Map.of(), "");
         }
         Map<String, MixedBatchPolicy> policies = tx.findAll(MixedBatchPolicy.class, offersByGroupId.keySet());
         var waived = new HashMap<String, Boolean>();
+        String blockedReason = "";
         for (var entry : offersByGroupId.entrySet()) {
             MixedBatchPolicy policy = policies.get(entry.getKey());
-            if (policy != null && policy.enabled() && merchantId.equals(policy.merchantId())
-                    && policy.waivesSkuMinimumFor(entry.getValue().size())) {
-                for (WholesaleOffer offer : entry.getValue()) {
+            if (policy == null || !policy.enabled() || !merchantId.equals(policy.merchantId())) {
+                continue;
+            }
+            List<WholesaleOffer> groupOffers = entry.getValue();
+            if (policy.waivesSkuMinimumFor(groupOffers.size())) {
+                for (WholesaleOffer offer : groupOffers) {
                     waived.put(offer.id(), true);
                 }
             }
+            if (blockedReason.isEmpty()) {
+                try {
+                    policy.validate(groupOffers, quantityByOfferId);
+                } catch (BusinessException ex) {
+                    blockedReason = ex.getMessage() != null && !ex.getMessage().isBlank()
+                            ? ex.getMessage()
+                            : "未满足混批起订门槛";
+                }
+            }
         }
-        return waived;
+        return new MixedBatchResolution(waived, blockedReason);
     }
 
     private LineResolution buildLineSummary(
