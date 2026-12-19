@@ -885,11 +885,6 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
             ],
           },
         ]}
-        shipments={[]}
-        shopsById={{}}
-        paymentByOrderId={new Map()}
-        latestVoucherByOrderId={new Map()}
-        invoicesByOrder={new Map()}
         bucketCounts={{
           ALL: 1,
           PENDING_PAY: 1,

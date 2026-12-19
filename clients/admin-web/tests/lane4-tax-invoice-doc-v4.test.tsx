@@ -537,8 +537,7 @@ describe("Lane 4 V4 PC regressions (#649, #656, #668, #669, #673, #674, #675)", 
       <BuyerInvoicesTab
         actionGateRef={gateRef}
         profiles={[]}
-        invoices={[merchantInv]}
-        ordersById={new Map([[BASE_BUYER_ORDER.id, BASE_BUYER_ORDER]])}
+        invoices={[{ ...merchantInv, _order: BASE_BUYER_ORDER }]}
         invoicesError={null}
         profilesError={null}
         onOpenInvoiceModal={vi.fn()}
@@ -563,22 +562,18 @@ describe("Lane 4 V4 PC regressions (#649, #656, #668, #669, #673, #674, #675)", 
     };
     renderWithQuery(
       <BuyerOrderCard
-        order={mixedFreightOrder}
-        orderPayment={undefined}
-        latestVoucher={undefined}
-        shop={{
-          merchantId: "mer_factory_1",
-          sellerType: "FACTORY",
-          shopName: "源头工厂店",
-          taxPolicy: {
+        order={{
+          ...mixedFreightOrder,
+          _shopName: "源头工厂店",
+          _sellerType: "FACTORY",
+          _taxPolicy: {
             supportedInvoiceTypes: ["NORMAL"],
             priceTaxInclusive: true,
             freightInvoicable: false,
             issueLeadDays: 5,
           },
+          _latestInvoice: merchantInv,
         }}
-        orderShipments={[]}
-        existingInv={merchantInv}
         highlighted={false}
         pickupCodes={{}}
         quoteNowMs={Date.now()}

@@ -265,12 +265,14 @@ export function OrderPhoto({
   orderId,
   listingId,
   disclosureSnapshot,
+  fallbackImageId,
   title,
   className = "h-14 w-14 shrink-0 rounded-lg border border-line",
 }: {
   orderId: string;
   listingId: string;
   disclosureSnapshot?: string;
+  fallbackImageId?: string;
   title: string;
   className?: string;
 }) {
@@ -278,6 +280,7 @@ export function OrderPhoto({
   const snapshotImageId =
     extractSnapshotFirstImage(disclosureSnapshot) ||
     readListingSnapshotFromCache(queryClient, listingId)?.firstImage ||
+    fallbackImageId?.trim() ||
     "";
   const directPublic = isDirectPublicMediaUrl(snapshotImageId);
   const useOrderMedia = Boolean(orderId && snapshotImageId && !directPublic);

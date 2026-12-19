@@ -407,8 +407,7 @@ describe("B09 #632: Synchronous in-flight double-click guards on invoice PDF dow
       <BuyerInvoicesTab
         actionGateRef={gateRef}
         profiles={[makeInvoiceProfile()]}
-        invoices={[issuedInv]}
-        ordersById={new Map([[issuedInv.orderId, makeOrder()]])}
+        invoices={[{ ...issuedInv, _order: makeOrder() }]}
         invoicesError={null}
         profilesError={null}
         onOpenInvoiceModal={vi.fn()}
@@ -552,12 +551,7 @@ describe("B09 #632: Synchronous in-flight double-click guards on invoice PDF dow
     render(
       <QueryClientProvider client={qc}>
         <BuyerOrderCard
-          order={order}
-          orderPayment={undefined}
-          latestVoucher={undefined}
-          shop={undefined}
-          orderShipments={[]}
-          existingInv={existingInv}
+          order={{ ...order, _latestInvoice: existingInv }}
           highlighted={false}
           pickupCodes={{}}
           quoteNowMs={Date.parse("2026-12-12T12:00:00Z")}

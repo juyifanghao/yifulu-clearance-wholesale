@@ -265,67 +265,61 @@ describe("B06 #418 & #421: Query error banners, no false '待门店备货' on sh
     ],
   };
 
-  it("surfaces shipmentsError banner & fulfillment retry strip, passes enrich=true for appointments, and never mislabels ready pickup orders as '待门店备货'", async () => {
+  it("retries single orders enrich=true query without calling shipments/payments/vouchers/appointments/aftersales/invoices, and toasts pickup errors across tabs", async () => {
     const qc = createRegisteredQueryClient();
-    let shipmentsShouldFail = true;
+    let ordersShouldFail = true;
     const queriedUrls: string[] = [];
+
+    const enrichedReadyOrder: BuyerOrder = {
+      ...readyPickupOrder,
+      _shopName: "易富路自营总仓",
+      _sellerType: "SELF_OPERATED",
+      _shipments: [
+        {
+          id: "shp_pickup_1",
+          version: 1,
+          ownerId: "usr_buyer_418",
+          merchantId: "mer_self_01",
+          orderId: readyPickupOrder.id,
+          method: "PICKUP",
+          state: "READY",
+          fulfillmentMode: "COMPANY_WAREHOUSE",
+          quantities: { ln_1: 4 },
+          received: {},
+          pickupLocation: "义乌国际商贸城自提点",
+          pickupExpiresAt: "2099-12-31T10:00:00Z",
+        } satisfies BuyerShipment,
+      ],
+    };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       queriedUrls.push(url);
       if (url.includes("view=orders")) {
-        return Response.json({ items: [readyPickupOrder], nextCursor: null });
-      }
-      if (url.includes("view=shipments")) {
-        if (shipmentsShouldFail) {
+        if (ordersShouldFail) {
           return new Response(
             JSON.stringify({ code: "INTERNAL_ERROR", message: "db down" }),
             { status: 500, headers: { "Content-Type": "application/json" } },
           );
         }
+        return Response.json({ items: [enrichedReadyOrder], nextCursor: null });
+      }
+      if (url.includes("/api/dashboard")) {
         return Response.json({
-          items: [
-            {
-              id: "shp_pickup_1",
-              version: 1,
-              ownerId: "usr_buyer_418",
-              merchantId: "mer_self_01",
-              orderId: readyPickupOrder.id,
-              method: "PICKUP",
-              state: "READY",
-              quantities: { ln_1: 4 },
-              received: {},
-              pickupLocation: "义乌国际商贸城自提点",
-              pickupExpiresAt: "2099-12-31T10:00:00Z",
-            } satisfies BuyerShipment,
-          ],
-          nextCursor: null,
+          pendingPay: 0,
+          pendingReceive: 0,
+          pendingPickup: 1,
+          pendingQuotes: 0,
+          pendingAppointments: 0,
+          pendingAfterSales: 2,
+          invoiceCount: 0,
         });
-      }
-      if (url.includes("view=payments") && shipmentsShouldFail) {
-        return new Response(
-          JSON.stringify({ code: "INTERNAL_ERROR", message: "payments down" }),
-          { status: 500, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.includes("view=vouchers") && shipmentsShouldFail) {
-        return new Response(
-          JSON.stringify({ code: "INTERNAL_ERROR", message: "vouchers down" }),
-          { status: 500, headers: { "Content-Type": "application/json" } },
-        );
       }
       if (url.includes("/api/pickup-code/")) {
         return new Response(
           JSON.stringify({ message: "提货码服务临时异常" }),
           { status: 500, headers: { "Content-Type": "application/json" } },
         );
-      }
-      if (url.includes("/api/shops/")) {
-        return Response.json({
-          merchantId: "mer_self_01",
-          shopName: "易富路自营总仓",
-          sellerType: "SELF_OPERATED",
-        });
       }
       if (url.includes("/api/query")) {
         return Response.json({ items: [], nextCursor: null });
@@ -351,28 +345,38 @@ describe("B06 #418 & #421: Query error banners, no false '待门店备货' on sh
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText(/物流与履约信息加载失败：/)).toBeTruthy();
-    expect(screen.getByText(/支付记录加载失败：/)).toBeTruthy();
-    expect(screen.getByText(/对公转账水单加载失败：/)).toBeTruthy();
-    expect(screen.getByText(/物流\/履约信息加载失败：/)).toBeTruthy();
+    expect(await screen.findByText(/采购订单加载失败/)).toBeTruthy();
     expect(
       screen.queryByText("待门店备货，完成后显示提货码"),
     ).toBeNull();
     expect(
       queriedUrls.some(
-        (u) => u.includes("view=appointments") && u.includes("enrich=true"),
+        (u) => u.includes("view=orders") && u.includes("enrich=true"),
       ),
     ).toBe(true);
+    expect(
+      queriedUrls.some((u) =>
+        /view=(shipments|payments|vouchers|appointments|aftersales|invoices)\b/.test(
+          u,
+        ),
+      ),
+    ).toBe(false);
+    await waitFor(() => {
+      const navAside = screen.getByText("买家采购中心").closest("aside");
+      const afterSalesBtn = within(navAside as HTMLElement).getByRole(
+        "button",
+        { name: /售后与退款/ },
+      );
+      expect(afterSalesBtn.querySelector("em")?.textContent).toBe("2");
+    });
 
-    shipmentsShouldFail = false;
-    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    ordersShouldFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
 
     const viewCodeBtn = await screen.findByRole("button", {
       name: "查看自提码",
     });
-    expect(screen.queryByText(/物流与履约信息加载失败：/)).toBeNull();
-    expect(screen.queryByText(/支付记录加载失败：/)).toBeNull();
-    expect(screen.queryByText(/对公转账水单加载失败：/)).toBeNull();
+    expect(screen.queryByText(/采购订单加载失败/)).toBeNull();
 
     // #421: Clicking 查看自提码 when endpoint fails notifies via Toast and does not leave a lingering banner across tabs
     fireEvent.click(viewCodeBtn);
@@ -443,23 +447,26 @@ describe("B06 #419, #420, #422, #461 & #477: Freeze display, multi-parcel detail
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("view=orders")) {
-        return Response.json({ items: [frozenPickupOrder], nextCursor: null });
-      }
-      if (url.includes("view=shipments")) {
         return Response.json({
           items: [
             {
-              id: "shp_frozen_1",
-              version: 1,
-              ownerId: "usr_buyer_419",
-              merchantId: "mer_self_01",
-              orderId: frozenPickupOrder.id,
-              method: "PICKUP",
-              state: "READY",
-              quantities: { ln_1: 4 },
-              received: {},
-              pickupLocation: "杭州城北自提仓",
-              pickupExpiresAt: "2099-12-31T10:00:00Z",
+              ...frozenPickupOrder,
+              _shipments: [
+                {
+                  id: "shp_frozen_1",
+                  version: 1,
+                  ownerId: "usr_buyer_419",
+                  merchantId: "mer_self_01",
+                  orderId: frozenPickupOrder.id,
+                  method: "PICKUP",
+                  state: "READY",
+                  fulfillmentMode: "COMPANY_WAREHOUSE",
+                  quantities: { ln_1: 4 },
+                  received: {},
+                  pickupLocation: "杭州城北自提仓",
+                  pickupExpiresAt: "2099-12-31T10:00:00Z",
+                },
+              ],
             },
           ],
           nextCursor: null,
@@ -583,24 +590,25 @@ describe("B06 #419, #420, #422, #461 & #477: Freeze display, multi-parcel detail
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("view=orders")) {
-        return Response.json({ items: [mixedOrder], nextCursor: null });
-      }
-      if (url.includes("view=shipments")) {
-        return Response.json({ items: rawShipments, nextCursor: null });
-      }
-      if (url.includes("view=invoices")) {
         return Response.json({
           items: [
             {
-              id: "inv_477",
-              version: 1,
-              orderId: mixedOrder.id,
-              state: "ISSUED",
-              invoiceType: "NORMAL",
-              title: "宁波集采供应链有限公司",
-              amountCents: 22000,
-              invoiceNo: "INV477001",
-              evidenceId: "evi_broken_pdf",
+              ...mixedOrder,
+              _shipments: rawShipments,
+              _latestInvoice: {
+                id: "inv_477",
+                version: 1,
+                ownerId: "usr_buyer_420",
+                merchantId: "mer_self_01",
+                orderId: mixedOrder.id,
+                state: "ISSUED",
+                invoiceType: "NORMAL",
+                buyerKind: "ENTERPRISE",
+                title: "宁波集采供应链有限公司",
+                amountCents: 22000,
+                invoiceNo: "INV477001",
+                evidenceId: "evi_broken_pdf",
+              },
             },
           ],
           nextCursor: null,

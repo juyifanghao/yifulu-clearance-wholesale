@@ -149,9 +149,10 @@ describe("B04 #566: Cart 500 error state & retry + buyerStats error awareness", 
       items: [],
       nextCursor: null,
     });
-    vi.spyOn(buyerClient, "loadBuyerOrders").mockResolvedValue([]);
-    vi.spyOn(buyerClient, "loadBuyerQuotes").mockResolvedValue([]);
-    vi.spyOn(buyerClient, "loadBuyerAppointments").mockResolvedValue([]);
+    vi.spyOn(buyerClient, "loadBuyerPage").mockResolvedValue({
+      items: [],
+      nextCursor: null,
+    });
     vi.spyOn(buyerClient, "loadCart").mockImplementation(async () => {
       cartCalls += 1;
       if (cartCalls <= 2) {

@@ -143,9 +143,19 @@ export function useStorefrontCatalogAndBuyerData({
   const bumpBuyerCenterRefresh = useCallback(() => {
     setBuyerCenterRefreshKey((n) => n + 1);
     if (user?.id) {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.buyer.resourcePrefix(user.id, "buyer-center"),
-      });
+      for (const resource of [
+        "orders",
+        "quotes",
+        "appointments",
+        "aftersales",
+        "invoices",
+        "frequent-items",
+        "stats",
+      ]) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.buyer.resourcePrefix(user.id, resource),
+        });
+      }
     }
   }, [queryClient, user?.id]);
 

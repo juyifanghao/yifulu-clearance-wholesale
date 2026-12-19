@@ -303,17 +303,17 @@ describe("Slice-2C: Merchant readiness, tax policy, direct invoicing & procureme
       readinessMissingItems: [],
     };
     const onOpenInvoiceModal = vi.fn();
+    const enrichedOrder = {
+      ...order,
+      _shopName: shop.shopName,
+      _sellerType: shop.sellerType,
+      _taxPolicy: shop.taxPolicy,
+    };
 
     renderWithQuery(
       <BuyerOrderCard
-        order={order}
+        order={enrichedOrder}
         highlighted={false}
-        shop={shop}
-        orderPayment={null}
-        latestVoucher={null}
-        orderShipments={[]}
-        shipmentsError={null}
-        existingInv={null}
         pickupCodes={{}}
         actionBusyId=""
         onOpenShop={vi.fn()}
@@ -334,7 +334,7 @@ describe("Slice-2C: Merchant readiness, tax policy, direct invoicing & procureme
     const invoiceBtn = screen.getByRole("button", { name: "申请开票" });
     fireEvent.click(invoiceBtn);
     expect(onOpenInvoiceModal).toHaveBeenCalledWith({
-      order,
+      order: enrichedOrder,
       existingInvoice: null,
     });
   });

@@ -515,11 +515,12 @@ class BuyerThinReadModelsMySqlIT {
                         "selections", List.of(Map.of("listingId", wsShipId, "quantity", 1)),
                         "delivery",
                         Map.of("method", "SHIP", "receiver", "张三", "phone", "13800138001", "address", "杭州")));
-                postCommandOk(rt, "order.place", buyerToken, Map.of(
+                Map<String, Object> ordShip = postCommandOk(rt, "order.place", buyerToken, Map.of(
                         "fromCart", false,
                         "selections", List.of(Map.of("listingId", wsShipId, "quantity", 1)),
                         "delivery", Map.of("method", "SHIP", "receiver", "张三", "phone", "13800138001", "address", "杭州"),
                         "expectedTotalCents", ((Number) p1.get("totalCents")).longValue()));
+                String ordShipId = str(ordShip.get("id"));
 
                 Map<String, Object> p2 = postCommandOk(rt, "checkout.preview", buyerToken, Map.of(
                         "fromCart", false,
@@ -562,34 +563,133 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(1L, ((Number) dash.get("pendingPickup")).longValue());
                 assertEquals(0L, ((Number) dash.get("invoiceCount")).longValue());
 
+                // 5.1) 补齐银行水单（待付订单）与已开票申请（已完成快递订单）以锁死 enrich=true 完整契约
+                Map<String, Object> bankPay = postCommandOk(rt, "payment.create", buyerToken, Map.of(
+                        "orderId", ordShipId, "channel", "BANK"));
+                String voucherEv = uploadEvidence(rt, buyerToken, "PAYMENT", "image/png", SAMPLE_PNG);
+                Map<String, Object> submittedVoucher = postCommandOk(rt, "payment.voucher", buyerToken, Map.of(
+                        "paymentId", str(bankPay.get("id")),
+                        "evidenceIds", List.of(voucherEv),
+                        "payerNote", "cut5 test bank voucher"));
+
+                Map<String, Object> p3 = postCommandOk(rt, "checkout.preview", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", wsShipId, "quantity", 1)),
+                        "delivery",
+                        Map.of("method", "SHIP", "receiver", "张三", "phone", "13800138001", "address", "杭州")));
+                Map<String, Object> ordInvoice = postCommandOk(rt, "order.place", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", wsShipId, "quantity", 1)),
+                        "delivery", Map.of("method", "SHIP", "receiver", "张三", "phone", "13800138001", "address", "杭州"),
+                        "expectedTotalCents", ((Number) p3.get("totalCents")).longValue()));
+                String ordInvoiceId = str(ordInvoice.get("id"));
+                String invLineId = str(asMap(asList(ordInvoice.get("lines")).get(0)).get("lineId"));
+                Map<String, Object> payInv = postCommandOk(rt, "payment.create", buyerToken, Map.of(
+                        "orderId", ordInvoiceId, "channel", "TEST"));
+                postCommandOk(rt, "payment.testConfirm", adminToken, Map.of(
+                        "paymentId", str(payInv.get("id")),
+                        "amountCents", ((Number) p3.get("totalCents")).longValue(),
+                        "payeeRef", "PAYEE-CUT2-01",
+                        "providerTradeNo", "TX-CUT5-INV"));
+                Map<String, Object> shipInv = postCommandOk(rt, "shipment.create", merchantToken, Map.of(
+                        "orderId", ordInvoiceId,
+                        "quantities", Map.of(invLineId, 1),
+                        "carrier", "顺丰速运",
+                        "trackingNo", "SF-CUT5-001"));
+                postCommandOk(rt, "shipment.receive", buyerToken, Map.of(
+                        "shipmentId", str(shipInv.get("id")),
+                        "cumulative", Map.of(invLineId, 1)));
+                Map<String, Object> invProfile = postCommandOk(rt, "invoice.profileSave", buyerToken, Map.of(
+                        "invoiceType", "NORMAL",
+                        "buyerKind", "ENTERPRISE",
+                        "title", "易富路第五刀测试公司",
+                        "taxId", "91310115MA1K998855",
+                        "email", "cut5@example.com"));
+                Map<String, Object> invReq = postCommandOk(rt, "invoice.request", buyerToken, Map.of(
+                        "orderId", ordInvoiceId,
+                        "profileId", str(invProfile.get("id"))));
+                String invReqId = str(invReq.get("id"));
+
                 Map<String, Object> enrichedOrders = getOk(rt, "/api/query?scope=buyer&view=orders&enrich=true",
                         buyerToken);
                 List<Object> orderItems = asList(enrichedOrders.get("items"));
-                assertEquals(2, orderItems.size());
+                assertEquals(3, orderItems.size());
                 Map<String, Object> sampleEnriched = asMap(orderItems.get(0));
                 assertEquals("易富路极速仓", sampleEnriched.get("_shopName"));
+                assertEquals("SELF_OPERATED", sampleEnriched.get("_sellerType"));
+                assertNotNull(sampleEnriched.get("_taxPolicy"));
                 assertNotNull(sampleEnriched.get("_lineImages"));
                 assertNotNull(sampleEnriched.get("_allowedActions"));
                 assertFalse(sampleEnriched.containsKey("_sourceOrder"), "内部 _sourceOrder 不得泄露至响应");
+
+                Map<String, Object> shipEnriched = orderItems.stream()
+                        .map(BuyerThinReadModelsMySqlIT::asMap)
+                        .filter(o -> ordShipId.equals(str(o.get("id"))))
+                        .findFirst()
+                        .orElseThrow();
+                assertEquals(str(bankPay.get("id")), str(asMap(shipEnriched.get("_latestPayment")).get("id")));
+                assertEquals(str(submittedVoucher.get("id")), str(asMap(shipEnriched.get("_latestVoucher")).get("id")));
 
                 Map<String, Object> pickupEnriched = orderItems.stream()
                         .map(BuyerThinReadModelsMySqlIT::asMap)
                         .filter(o -> ordPickupId.equals(str(o.get("id"))))
                         .findFirst()
                         .orElseThrow();
+                assertEquals("SUCCEEDED", str(asMap(pickupEnriched.get("_latestPayment")).get("state")));
                 List<Object> pickupShipments = asList(pickupEnriched.get("_shipments"));
                 assertEquals(1, pickupShipments.size());
                 Map<String, Object> pickupShip = asMap(pickupShipments.get(0));
+                assertEquals(ordPickupId, str(pickupShip.get("orderId")));
+                assertEquals(merchantId, str(pickupShip.get("merchantId")));
+                assertEquals("COMPANY_WAREHOUSE", str(pickupShip.get("fulfillmentMode")));
+                assertEquals(0, ((Number) pickupShip.get("trackingCorrectionCount")).intValue());
+                assertEquals("", str(pickupShip.get("previousCarrier")));
+                assertEquals("", str(pickupShip.get("previousTrackingNo")));
                 assertEquals(1, ((Number) asMap(pickupShip.get("quantities")).get(wsPickupId)).intValue());
                 assertTrue(asMap(pickupShip.get("received")).isEmpty());
+                assertTrue(asMap(pickupShip.get("inTransitRefunded")).isEmpty());
                 List<Object> pickupActions = asList(pickupEnriched.get("_allowedActions"));
                 assertTrue(pickupActions.contains("VIEW_PICKUP_CODE"));
                 assertTrue(pickupActions.contains("OPEN_AFTERSALES"));
 
+                Map<String, Object> invoiceOrderEnriched = orderItems.stream()
+                        .map(BuyerThinReadModelsMySqlIT::asMap)
+                        .filter(o -> ordInvoiceId.equals(str(o.get("id"))))
+                        .findFirst()
+                        .orElseThrow();
+                assertEquals("REQUESTED", str(invoiceOrderEnriched.get("_invoiceState")));
+                Map<String, Object> latestInv = asMap(invoiceOrderEnriched.get("_latestInvoice"));
+                assertEquals(invReqId, str(latestInv.get("id")));
+                assertTrue(latestInv.containsKey("issuerMode"));
+                assertTrue(latestInv.containsKey("redAmountVerificationRequired"));
+
+                Map<String, Object> enrichedInvoices = getOk(rt, "/api/query?scope=buyer&view=invoices&enrich=true",
+                        buyerToken);
+                List<Object> invoiceItems = asList(enrichedInvoices.get("items"));
+                assertEquals(1, invoiceItems.size());
+                Map<String, Object> invRow = asMap(invoiceItems.get(0));
+                assertEquals(invReqId, str(invRow.get("id")));
+                assertEquals("易富路极速仓", invRow.get("_shopName"));
+                assertEquals("SELF_OPERATED", invRow.get("_sellerType"));
+                assertNotNull(invRow.get("_taxPolicy"));
+                Map<String, Object> invOrder = asMap(invRow.get("_order"));
+                assertEquals(ordInvoiceId, str(invOrder.get("id")));
+                assertFalse(asMap(asList(invOrder.get("lines")).get(0)).containsKey("supplierCostCents"),
+                        "发票 _order 必须经过 buyerOrder 脱敏投影");
+
                 Map<String, Object> rawOrders = getOk(rt, "/api/query?scope=buyer&view=orders", buyerToken);
                 Map<String, Object> sampleRaw = asMap(asList(rawOrders.get("items")).get(0));
                 assertFalse(sampleRaw.containsKey("_shopName"), "enrich=false 必须保持原响应契约不变");
+                assertFalse(sampleRaw.containsKey("_sellerType"), "enrich=false 必须保持原响应契约不变");
+                assertFalse(sampleRaw.containsKey("_taxPolicy"), "enrich=false 必须保持原响应契约不变");
+                assertFalse(sampleRaw.containsKey("_latestInvoice"), "enrich=false 必须保持原响应契约不变");
                 assertFalse(sampleRaw.containsKey("_allowedActions"), "enrich=false 必须保持原响应契约不变");
+
+                Map<String, Object> rawInvoices = getOk(rt, "/api/query?scope=buyer&view=invoices", buyerToken);
+                Map<String, Object> sampleRawInv = asMap(asList(rawInvoices.get("items")).get(0));
+                assertFalse(sampleRawInv.containsKey("_order"), "enrich=false 必须保持原响应契约不变");
+                assertFalse(sampleRawInv.containsKey("_taxPolicy"), "enrich=false 必须保持原响应契约不变");
+                assertFalse(sampleRawInv.containsKey("_sellerType"), "enrich=false 必须保持原响应契约不变");
             }
         }
 

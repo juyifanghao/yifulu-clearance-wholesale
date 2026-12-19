@@ -112,6 +112,7 @@ export interface BuyerLiveStats {
   invoiceCount: number | null;
   pendingQuoteCount?: number | null;
   pendingAppointmentCount?: number | null;
+  pendingAfterSales?: number | null;
   ordersError?: boolean;
   inquiriesError?: boolean;
   invoicesError?: boolean;
@@ -489,12 +490,22 @@ export interface BuyerOrder {
   disclosureAckDigest?: string;
   disclosureAckAt?: string | null;
   taxPolicySnapshot?: MerchantTaxPolicyDTO | null;
+  _shopName?: string;
+  _sellerType?: string | null;
+  _taxPolicy?: MerchantTaxPolicyDTO | null;
+  _lineImages?: Record<string, string>;
+  _shipments?: BuyerShipment[];
+  _latestPayment?: BuyerPayment | null;
+  _latestVoucher?: BuyerVoucher | null;
+  _invoiceState?: string | null;
+  _latestInvoice?: InvoiceRequestItem | null;
+  _allowedActions?: string[];
 }
 
 export interface BuyerShipment {
   id: string;
-  version: number;
-  ownerId: string;
+  version?: number;
+  ownerId?: string;
   merchantId: string;
   orderId: string;
   method: "SHIP" | "PICKUP" | (string & {});
@@ -504,8 +515,12 @@ export interface BuyerShipment {
   carrier?: string;
   carrierCode?: string;
   trackingNo?: string;
+  previousCarrier?: string;
+  previousTrackingNo?: string;
+  trackingCorrectionCount?: number;
   pickupLocation?: string;
-  pickupExpiresAt?: string;
+  pickupExpiresAt?: string | null;
+  shippedAt?: string | null;
   state: "SHIPPED" | "READY" | "RECEIVED" | (string & {});
   fulfillmentMode?: string;
 }
@@ -563,6 +578,9 @@ export interface BuyerQuote {
   _expired?: boolean;
   _invalidReason?: string | null;
   _actionable?: boolean;
+  _shopName?: string;
+  _sellerType?: string | null;
+  _firstImage?: string;
   _lot?: {
     id?: string;
     version?: number;
@@ -598,6 +616,9 @@ export interface BuyerAppointment {
   _expired?: boolean | null;
   _invalidReason?: string | null;
   _actionable?: boolean | null;
+  _shopName?: string | null;
+  _sellerType?: string | null;
+  _firstImage?: string | null;
   _lot?: BuyerAppointmentLotSnapshot | null;
 }
 
@@ -642,6 +663,9 @@ export interface BuyerAfterSales {
   createdAt?: string;
   reviewDeadline?: string;
   timeline?: BuyerAfterSalesTimelineItem[];
+  _shopName?: string;
+  _sellerType?: string | null;
+  _order?: BuyerOrder | null;
 }
 
 export interface InvoiceProfileItem {
@@ -690,6 +714,10 @@ export interface InvoiceRequestItem {
   issuedAt?: string;
   createdAt?: string;
   issuerMode?: string;
+  _shopName?: string;
+  _sellerType?: string | null;
+  _taxPolicy?: MerchantTaxPolicyDTO | null;
+  _order?: BuyerOrder | null;
 }
 
 export interface TrackingEventView {

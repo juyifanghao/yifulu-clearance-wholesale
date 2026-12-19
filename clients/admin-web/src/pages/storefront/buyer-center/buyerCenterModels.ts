@@ -7,21 +7,12 @@ import {
   type BuyerQuoteDisplayValidity,
   type EnrichedBuyerAppointment,
 } from "../../../domain/buyerInquiryValidity";
-import { shouldPreferVoucher } from "../../../domain/voucherSelection";
-import type { QueryErrorInfo } from "../../../utils/queryError";
 import { formatYuan, orderStatusInfo } from "../storefrontFormat";
 import type {
   BuyerAfterSales,
-  BuyerAppointment,
   BuyerOrder,
   BuyerOrderBucket,
-  BuyerPayment,
-  BuyerQuote,
-  BuyerShipment,
-  BuyerVoucher,
-  InvoiceProfileItem,
   InvoiceRequestItem,
-  ShopDetail,
 } from "../storefrontTypes";
 
 export {
@@ -33,28 +24,6 @@ export {
   type BuyerQuoteDisplayValidity,
   type EnrichedBuyerAppointment,
 };
-
-export interface BuyerCenterDatasets {
-  orders: BuyerOrder[];
-  shipments: BuyerShipment[];
-  payments: BuyerPayment[];
-  vouchers: BuyerVoucher[];
-  quotes: BuyerQuote[];
-  appointments: BuyerAppointment[];
-  afterSales: BuyerAfterSales[];
-  profiles: InvoiceProfileItem[];
-  invoices: InvoiceRequestItem[];
-  shopsById: Record<string, ShopDetail>;
-}
-
-export interface BuyerCenterQueryErrors {
-  orders: QueryErrorInfo | null;
-  quotes: QueryErrorInfo | null;
-  appointments: QueryErrorInfo | null;
-  afterSales: QueryErrorInfo | null;
-  invoices: QueryErrorInfo | null;
-  profiles: QueryErrorInfo | null;
-}
 
 export interface InvoiceModalTarget {
   order: BuyerOrder;
@@ -72,28 +41,6 @@ export interface StandaloneInvoiceDraft {
   registerAddress: string;
   registerPhone: string;
 }
-
-export const INITIAL_DATASETS: BuyerCenterDatasets = {
-  orders: [],
-  shipments: [],
-  payments: [],
-  vouchers: [],
-  quotes: [],
-  appointments: [],
-  afterSales: [],
-  profiles: [],
-  invoices: [],
-  shopsById: {},
-};
-
-export const INITIAL_QUERY_ERRORS: BuyerCenterQueryErrors = {
-  orders: null,
-  quotes: null,
-  appointments: null,
-  afterSales: null,
-  invoices: null,
-  profiles: null,
-};
 
 export const INITIAL_STANDALONE_INVOICE_DRAFT: StandaloneInvoiceDraft = {
   invoiceType: "NORMAL",
@@ -142,44 +89,10 @@ export function allocationYuan(af: BuyerAfterSales): string {
   return formatYuan(total);
 }
 
-export function buildPaymentByOrderMap(
-  payments: BuyerPayment[],
-): Map<string, BuyerPayment> {
-  const map = new Map<string, BuyerPayment>();
-  for (const p of payments) {
-    const prev = map.get(p.orderId);
-    if (!prev || (p.state === "SUCCEEDED" && prev.state !== "SUCCEEDED")) {
-      map.set(p.orderId, p);
-    }
-  }
-  return map;
-}
-
-export function buildLatestVoucherByOrderMap(
-  payments: BuyerPayment[],
-  vouchers: BuyerVoucher[],
-): Map<string, BuyerVoucher> {
-  const latestByPayment = new Map<string, BuyerVoucher>();
-  for (const v of vouchers) {
-    if (shouldPreferVoucher(v, latestByPayment.get(v.paymentId))) {
-      latestByPayment.set(v.paymentId, v);
-    }
-  }
-  const orderMap = new Map<string, BuyerVoucher>();
-  for (const p of payments) {
-    const matched = latestByPayment.get(p.id);
-    if (matched && shouldPreferVoucher(matched, orderMap.get(p.orderId))) {
-      orderMap.set(p.orderId, matched);
-    }
-  }
-  return orderMap;
-}
-
 export type OrderBucketCounts = Record<BuyerOrderBucket, number>;
 
 export function computeOrderBucketCounts(
   orders: BuyerOrder[],
-  paymentByOrderId: Map<string, BuyerPayment>,
 ): OrderBucketCounts {
   const counts: OrderBucketCounts = {
     ALL: orders.length,
@@ -191,7 +104,7 @@ export function computeOrderBucketCounts(
     DONE: 0,
   };
   for (const order of orders) {
-    const bucket = orderStatusInfo(order, paymentByOrderId.get(order.id)).bucket;
+    const bucket = orderStatusInfo(order, order._latestPayment ?? undefined).bucket;
     counts[bucket] += 1;
   }
   return counts;

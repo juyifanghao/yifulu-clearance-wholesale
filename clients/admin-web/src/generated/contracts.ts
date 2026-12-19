@@ -880,6 +880,7 @@ export interface DispatchShipRequestDTO {
 export interface EnrichedAFTER_SALESBuyer {
   _order?: TradeOrderResponseDTO | null;
   _refund?: RefundOrderResponseDTO | null;
+  _sellerType?: string | null;
   _shopName?: string;
   allocation?: AllocationResponseDTO;
   assetClaims?: Array<DamagedAssetClaimDTO>;
@@ -933,6 +934,7 @@ export interface EnrichedAPPOINTMENTSBuyer {
   _firstImage?: string;
   _invalidReason?: string | null;
   _lotTitle?: string;
+  _sellerType?: string | null;
   _shopName?: string;
   contactPhone?: string;
   id?: string;
@@ -965,7 +967,10 @@ export interface EnrichedAPPOINTMENTSStaff {
 }
 
 export interface EnrichedINVOICESBuyer {
+  _order?: TradeOrderResponseDTO | null;
+  _sellerType?: string | null;
   _shopName?: string;
+  _taxPolicy?: MerchantTaxPolicyDTO | null;
   amountCents?: number;
   bankAccount?: string;
   bankName?: string;
@@ -1159,6 +1164,7 @@ export interface EnrichedQUOTESBuyer {
   _lot?: { "assets"?: Array<AssetLineResponseDTO>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: DisclosureResponseDTO; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
   _lotUnit?: string;
+  _sellerType?: string | null;
   _shopName?: string;
   createdAt?: string;
   expiresAt: string | null;

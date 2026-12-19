@@ -183,17 +183,25 @@ test("storefront catalog and buyer queries normalize every page before following
     assert.deepEqual(cursors, [null]);
   }
   for (const lastPage of [[{ id: "b" }], { items: [{ id: "b" }], nextCursor: 42 }]) {
-    const cursors = [];
+    const requestedUrls = [];
     fetch.mock.mockImplementation(async path => {
-      cursors.push(new URL(path, "http://localhost").searchParams.get("cursor"));
-      return Response.json({ data: cursors.length === 1 ? { items: [{ id: "a" }], nextCursor: "next" } : lastPage });
+      requestedUrls.push(new URL(path, "http://localhost"));
+      return Response.json({
+        data: requestedUrls.length === 1 ? { items: [{ id: "a" }], nextCursor: "next" } : lastPage,
+      });
     });
-    assert.deepEqual(await storefrontApi.loadBuyerView("orders"), [{ id: "a" }, { id: "b" }]);
-    assert.deepEqual(cursors, [null, "next"]);
+    const first = await storefrontApi.loadBuyerPage("orders", { enrich: true });
+    assert.deepEqual(first, { items: [{ id: "a" }], nextCursor: "next" });
+    const second = await storefrontApi.loadBuyerPage("orders", { enrich: true, cursor: first.nextCursor });
+    assert.deepEqual(second, { items: [{ id: "b" }], nextCursor: null });
+    assert.equal(requestedUrls[0].searchParams.get("view"), "orders");
+    assert.equal(requestedUrls[0].searchParams.get("enrich"), "true");
+    assert.equal(requestedUrls[0].searchParams.get("cursor"), null);
+    assert.equal(requestedUrls[1].searchParams.get("cursor"), "next");
   }
 });
 
-test("storefront buyer queries paginate past 5 pages and break on cyclic cursors", async t => {
+test("storefront buyer and catalog queries return a single page with nextCursor and remove 50-page collector", async t => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => null } });
   t.after(() => {
@@ -202,21 +210,29 @@ test("storefront buyer queries paginate past 5 pages and break on cyclic cursors
   });
   const modulePath = new URL("../pages/storefront/storefrontApi.ts", source);
   const { module: { storefrontApi } } = await runnerImport(fileURLToPath(modulePath), { configFile: false });
+  assert.equal("loadBuyerView" in storefrontApi, false);
   const fetch = t.mock.method(globalThis, "fetch");
 
   let calls = 0;
-  fetch.mock.mockImplementation(async () => {
+  let capturedUrl = null;
+  fetch.mock.mockImplementation(async path => {
     calls += 1;
+    capturedUrl = new URL(path, "http://localhost");
     return Response.json({
       data: {
         items: [{ id: `row_${calls}`, title: `T${calls}`, merchantName: "M" }],
-        nextCursor: calls < 7 ? `cur_${calls}` : null,
+        nextCursor: "cur_1",
       },
     });
   });
-  const rows = await storefrontApi.loadBuyerView("orders");
-  assert.equal(rows.length, 7);
-  assert.equal(calls, 7);
+  const page = await storefrontApi.loadBuyerPage("orders", { enrich: true, cursor: "cur_0" });
+  assert.equal(calls, 1);
+  assert.equal(page.items.length, 1);
+  assert.equal(page.nextCursor, "cur_1");
+  assert.equal(capturedUrl.searchParams.get("scope"), "buyer");
+  assert.equal(capturedUrl.searchParams.get("view"), "orders");
+  assert.equal(capturedUrl.searchParams.get("enrich"), "true");
+  assert.equal(capturedUrl.searchParams.get("cursor"), "cur_0");
 
   let catalogCalls = 0;
   fetch.mock.mockImplementation(async () => {
@@ -232,18 +248,4 @@ test("storefront buyer queries paginate past 5 pages and break on cyclic cursors
   assert.equal(catalogCalls, 1);
   assert.equal(firstCatalogPage.items.length, 1);
   assert.equal(firstCatalogPage.nextCursor, "cur_next_page");
-
-  let cycleCalls = 0;
-  fetch.mock.mockImplementation(async () => {
-    cycleCalls += 1;
-    return Response.json({
-      data: {
-        items: [{ id: `cyc_${cycleCalls}`, title: "T", merchantName: "M" }],
-        nextCursor: "same_cursor",
-      },
-    });
-  });
-  const cycleRows = await storefrontApi.loadBuyerView("orders");
-  assert.equal(cycleCalls, 2);
-  assert.equal(cycleRows.length, 2);
 });

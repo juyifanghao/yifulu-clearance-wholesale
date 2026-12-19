@@ -23,12 +23,7 @@ import {
   orderHeldRefundCents,
   shortDocNo,
 } from "../storefrontFormat";
-import type {
-  BuyerOrder,
-  InvoiceProfileItem,
-  InvoiceRequestItem,
-  ShopDetail,
-} from "../storefrontTypes";
+import type { InvoiceProfileItem, InvoiceRequestItem } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { BuyerInvoiceProfileForm } from "./BuyerInvoiceProfileForm";
 import {
@@ -40,10 +35,11 @@ export function BuyerInvoicesTab({
   actionGateRef,
   profiles,
   invoices,
-  ordersById,
-  shopsById,
   invoicesError,
   profilesError,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   onOpenInvoiceModal,
   onReload,
   onNotify,
@@ -51,10 +47,11 @@ export function BuyerInvoicesTab({
   actionGateRef: MutableRefObject<KeyedActionGate>;
   profiles: InvoiceProfileItem[];
   invoices: InvoiceRequestItem[];
-  ordersById: Map<string, BuyerOrder>;
-  shopsById?: Record<string, ShopDetail>;
   invoicesError: QueryErrorInfo | null;
   profilesError: QueryErrorInfo | null;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onOpenInvoiceModal: (target: InvoiceModalTarget) => void;
   onReload: () => Promise<void>;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
@@ -264,10 +261,9 @@ export function BuyerInvoicesTab({
             {invoices.map((inv) => {
               const st = invoiceStateLabelOf(inv.state, inv.issuerMode);
               const issuerBadge = invoiceIssuerModeLabelOf(inv.issuerMode);
-              const linkedOrder = ordersById.get(inv.orderId) ?? null;
-              const linkedShopTaxPolicy = linkedOrder
-                ? shopsById?.[linkedOrder.merchantId]?.taxPolicy
-                : undefined;
+              const linkedOrder = inv._order ?? null;
+              const linkedShopTaxPolicy =
+                linkedOrder?.taxPolicySnapshot ?? inv._taxPolicy ?? undefined;
               const linkedHeld = linkedOrder
                 ? orderHeldRefundCents(linkedOrder)
                 : 0;
@@ -333,6 +329,7 @@ export function BuyerInvoicesTab({
                         </span>
                       </div>
                       <p className="text-dense text-ink-secondary">
+                        {inv._shopName?.trim() ? `${inv._shopName.trim()} · ` : ""}
                         关联订单{" "}
                         <span className="font-mono">
                           {shortDocNo(inv.orderId)}
@@ -437,6 +434,18 @@ export function BuyerInvoicesTab({
                 </div>
               );
             })}
+            {hasMore && onLoadMore && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  className={SF_BTN_OUTLINE_SM}
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  {loadingMore ? "正在加载更多…" : "加载更多开票记录"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       ) : !invoicesError ? (
