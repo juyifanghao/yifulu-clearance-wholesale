@@ -308,11 +308,13 @@ export interface BuyerCheckoutContextResponseDTO {
   legalName: string;
   lines: Array<BuyerCheckoutContextResponseDTOLineSummaryDTO>;
   merchantId: string;
+  pickupAddress: string;
   pickupUnavailableReason: string;
   requiresDisclosureAck: boolean;
   savedAddresses: Array<BuyerAddressResponseDTO>;
   scene: string;
   sellerType: string;
+  servicePhone: string;
   shopName: string;
   taxPolicy: MerchantTaxPolicyDTO;
 }

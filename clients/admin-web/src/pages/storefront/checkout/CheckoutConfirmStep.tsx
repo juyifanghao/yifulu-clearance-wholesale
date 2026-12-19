@@ -75,6 +75,7 @@ const UNAVAILABLE_REASON_PATTERN =
 
 function isCheckoutContextUnavailable(res: CheckoutBootstrapResult): boolean {
   if (res.deliveryConflict) return false;
+  if (!res.allowShip && !res.allowPickup) return true;
   if (res.lines.length === 0) return true;
   if (res.lines.every((line) => !line.available)) return true;
   if (res.lines.some((line) => line.availability === "UNAVAILABLE")) return true;
@@ -227,7 +228,7 @@ export function CheckoutConfirmStep({
 
         const unavailable = isCheckoutContextUnavailable(res);
         const blockedUnavailableMessage = unavailable
-          ? res.blockedReason || "商品已下架或暂不可售"
+          ? res.blockedReason || res.pickupUnavailableReason || "商品已下架或暂不可售"
           : "";
         if (unavailable) {
           setInitState({

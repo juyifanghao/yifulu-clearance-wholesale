@@ -18,12 +18,14 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -146,6 +148,9 @@ public class BuyerCheckoutContextService {
                 blockedReason = mixed.blockedReason();
             }
 
+            String servicePhone = storefront != null ? storefront.servicePhone() : "";
+            String pickupAddress = storefront != null ? storefront.pickupAddress() : "";
+
             List<PickupPointOptionDTO> pickupPoints = List.of();
             String pickupUnavailableReason = "";
             if (allowPickup) {
@@ -156,20 +161,30 @@ public class BuyerCheckoutContextService {
                                 p.id(), p.merchantId(), p.name(), p.address(),
                                 p.contactPhone(), p.businessHours(), p.supportsHeavyClearance()))
                         .toList();
-                if (pickupPoints.isEmpty() && !allPoints.isEmpty()) {
-                    pickupUnavailableReason = clearanceLot != null && clearanceLot.isTakeAll()
-                            ? "该整批重货暂无支持的自提网点"
-                            : "当前商品暂无可用自提网点";
+                if (pickupPoints.isEmpty()) {
+                    if (!allPoints.isEmpty()) {
+                        pickupUnavailableReason = clearanceLot != null && clearanceLot.isTakeAll()
+                                ? "该整批重货暂无支持的自提网点"
+                                : "当前商品暂无可用自提网点";
+                    } else if (pickupAddress.isBlank()
+                            && !tx.query(PickupPoint.class,
+                                    new Repository.Query(null, merchantId, null, null, 1)).isEmpty()) {
+                        pickupUnavailableReason = "当前商家暂无可用自提网点";
+                    }
                 }
             } else {
                 pickupUnavailableReason = "所选商品不支持自提";
             }
 
+            boolean effectiveAllowPickup = allowPickup && pickupUnavailableReason.isEmpty();
             boolean deliveryConflict = !allowShip && !allowPickup;
             if (blockedReason.isEmpty() && deliveryConflict) {
                 blockedReason = "所选商品配送方式冲突，请分开下单";
+            } else if (blockedReason.isEmpty() && !allowShip && !effectiveAllowPickup) {
+                blockedReason = pickupUnavailableReason;
             }
-            String defaultMethod = resolveDefaultMethod(allowShip, allowPickup, pickupPoints, pickupUnavailableReason);
+            String defaultMethod = resolveDefaultMethod(
+                    allowShip, effectiveAllowPickup, pickupPoints, pickupUnavailableReason);
             List<BuyerAddressResponseDTO> savedAddresses = addressStore.listByOwner(actor.userId()).stream()
                     .map(BuyerPreferenceCases::toAddressDto)
                     .toList();
@@ -188,12 +203,14 @@ public class BuyerCheckoutContextService {
                     merchantId,
                     shopName,
                     merchant.legalName(),
+                    servicePhone,
+                    pickupAddress,
                     merchant.sellerType().name(),
                     taxDto,
                     scene.name(),
                     requiresDisclosureAck,
                     allowShip,
-                    allowPickup,
+                    effectiveAllowPickup,
                     deliveryConflict,
                     defaultMethod,
                     pickupPoints,

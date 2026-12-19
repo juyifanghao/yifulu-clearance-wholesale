@@ -338,6 +338,8 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
           merchantId: "mer_freight_01",
           shopName: "义乌重型设备仓",
           legalName: "义乌重型设备仓",
+          servicePhone: "0579-88881234",
+          pickupAddress: "义乌市国际陆港物流园8号",
           sellerType: "FACTORY",
           taxPolicy: {
             supportedInvoiceTypes: ["NORMAL"],
@@ -502,6 +504,116 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
     expect(
       await screen.findByText("锁单成功，已预占库存 · 等待商家核定运费"),
     ).toBeTruthy();
+  });
+
+  it("hides pickup tab when heavy clearance lacks pickup points (allowShip=true) and blocks checkout when pickup-only lacks points", async () => {
+    const baseCtx = {
+      lines: [
+        {
+          listingId: "lot_heavy_nopoint",
+          scene: "CLEARANCE",
+          title: "整批重型机床",
+          firstImage: "",
+          quantity: 1,
+          unit: "批",
+          unitPriceCents: 120000,
+          lineGoodsCents: 120000,
+          availability: "AVAILABLE",
+          available: true,
+          disclosureSummary: "USED_EQUIPMENT｜轻微磨损",
+        },
+      ],
+      merchantId: "mer_freight_01",
+      shopName: "义乌重型设备仓",
+      legalName: "义乌重型设备仓",
+      servicePhone: "0579-88881234",
+      pickupAddress: "义乌市国际陆港物流园8号",
+      sellerType: "FACTORY",
+      taxPolicy: {
+        supportedInvoiceTypes: ["NORMAL"],
+        priceTaxInclusive: true,
+        freightInvoicable: true,
+        issueLeadDays: 7,
+      },
+      scene: "CLEARANCE",
+      requiresDisclosureAck: false,
+      deliveryConflict: false,
+      availablePickupPoints: [],
+      pickupUnavailableReason: "该整批重货暂无支持的自提网点",
+      savedAddresses: [],
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/health")) {
+          return Response.json({ status: "UP", liveMode: false, pcStorefrontEnabled: true });
+        }
+        if (url.endsWith("/api/buyer/checkout-context")) {
+          return Response.json({
+            ...baseCtx,
+            allowShip: true,
+            allowPickup: false,
+            defaultMethod: "SHIP",
+            blockedReason: "",
+          });
+        }
+        return Response.json({});
+      });
+
+    const qc1 = createAppQueryClient();
+    const { unmount } = render(
+      <QueryClientProvider client={qc1}>
+        <CheckoutModal
+          user={buyerUser}
+          selections={[{ listingId: "lot_heavy_nopoint", quantity: 1 }]}
+          fromCart={false}
+          onClose={() => undefined}
+          onViewOrderInCenter={() => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("整批重型机床")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: /门店自提/ })).toBeNull();
+    expect(screen.getByText("客服电话：0579-88881234")).toBeTruthy();
+    unmount();
+
+    fetchSpy.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({ status: "UP", liveMode: false, pcStorefrontEnabled: true });
+      }
+      if (url.endsWith("/api/buyer/checkout-context")) {
+        return Response.json({
+          ...baseCtx,
+          allowShip: false,
+          allowPickup: false,
+          defaultMethod: "",
+          blockedReason: "该整批重货暂无支持的自提网点",
+        });
+      }
+      return Response.json({});
+    });
+
+    const qc2 = createAppQueryClient();
+    render(
+      <QueryClientProvider client={qc2}>
+        <CheckoutModal
+          user={buyerUser}
+          selections={[{ listingId: "lot_heavy_nopoint", quantity: 1 }]}
+          fromCart={false}
+          onClose={() => undefined}
+          onViewOrderInCenter={() => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    const blocked = await screen.findByTestId("checkout-unavailable-state");
+    expect(blocked.textContent).toContain("该整批重货暂无支持的自提网点");
   });
 
   it("submits merchant order.quoteFreight in ShippingPage and buyer order.confirmFreight in BuyerOrdersTab", async () => {

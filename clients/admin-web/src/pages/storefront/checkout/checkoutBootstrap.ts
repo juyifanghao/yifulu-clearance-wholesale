@@ -63,6 +63,8 @@ export async function loadCheckoutBootstrap(
     merchantId: ctx.merchantId,
     shopName: ctx.shopName,
     legalName: ctx.legalName,
+    servicePhone: ctx.servicePhone || undefined,
+    pickupAddress: ctx.pickupAddress || undefined,
     sellerType: ctx.sellerType,
     taxPolicy: ctx.taxPolicy,
     pickupPoints,
@@ -81,12 +83,13 @@ export async function loadCheckoutBootstrap(
   const primary =
     addressBook.find((item) => item.isDefault) ?? addressBook[0] ?? null;
 
+  const allowPickup = Boolean(ctx.allowPickup) && !ctx.pickupUnavailableReason;
   const method: "SHIP" | "PICKUP" =
-    ctx.defaultMethod === "PICKUP"
+    ctx.defaultMethod === "PICKUP" && allowPickup
       ? "PICKUP"
       : ctx.defaultMethod === "SHIP"
         ? "SHIP"
-        : !ctx.allowShip && ctx.allowPickup
+        : !ctx.allowShip && allowPickup
           ? "PICKUP"
           : "SHIP";
 
@@ -96,7 +99,7 @@ export async function loadCheckoutBootstrap(
     shop,
     pickupPoints,
     allowShip: Boolean(ctx.allowShip),
-    allowPickup: Boolean(ctx.allowPickup),
+    allowPickup,
     deliveryConflict: Boolean(ctx.deliveryConflict),
     requiresDisclosureAck: Boolean(ctx.requiresDisclosureAck),
     blockedReason: ctx.blockedReason ?? "",

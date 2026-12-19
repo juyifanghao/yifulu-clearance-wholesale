@@ -346,6 +346,8 @@ describe("Lane 3 regressions (#649, #653, #655, #657, #658)", () => {
           merchantId: "mer_l3_01",
           shopName: "重工大宗批采仓",
           legalName: "重工大宗批采仓",
+          servicePhone: "400-800-0655",
+          pickupAddress: "杭州市萧山区工业园1号",
           sellerType: "FACTORY",
           taxPolicy: {
             supportedInvoiceTypes: ["NORMAL"],

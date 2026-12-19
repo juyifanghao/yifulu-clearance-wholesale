@@ -658,9 +658,10 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
 
       const merchantId = firstLst?.merchantId ?? "";
       const shop = merchantId ? shops.get(merchantId) : null;
-      const allPts = [...pickupPoints.values()].filter(
-        (p) => p.merchantId === merchantId && p.enabled,
-      );
+      const servicePhone = String(shop?.servicePhone ?? "").trim();
+      const pickupAddress = String(shop?.pickupAddress ?? "").trim();
+      const merchantPoints = [...pickupPoints.values()].filter((p) => p.merchantId === merchantId);
+      const allPts = merchantPoints.filter((p) => p.enabled);
       let filteredPts = allPts;
       if (allowPickup && firstLot) {
         if (Array.isArray(firstLot.allowedPickupPointIds) && firstLot.allowedPickupPointIds.length > 0) {
@@ -681,22 +682,29 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
             supportsHeavyClearance: Boolean(p.supportsHeavyClearance),
           }))
         : [];
-      const deliveryConflict = !allowShip && !allowPickup;
-      if (!blockedReason && deliveryConflict) {
-        blockedReason = "所选商品配送方式冲突，请分开下单";
-      }
       let pickupUnavailableReason = "";
       if (!allowPickup) {
         pickupUnavailableReason = "所选商品不支持自提";
-      } else if (availablePickupPoints.length === 0 && allPts.length > 0) {
-        pickupUnavailableReason =
-          firstLot?.saleMode === "TAKE_ALL"
-            ? "该整批重货暂无支持的自提网点"
-            : "当前商品暂无可用自提网点";
+      } else if (availablePickupPoints.length === 0) {
+        if (allPts.length > 0) {
+          pickupUnavailableReason =
+            firstLot?.saleMode === "TAKE_ALL"
+              ? "该整批重货暂无支持的自提网点"
+              : "当前商品暂无可用自提网点";
+        } else if (!pickupAddress && merchantPoints.length > 0) {
+          pickupUnavailableReason = "当前商家暂无可用自提网点";
+        }
+      }
+      const effectiveAllowPickup = allowPickup && !pickupUnavailableReason;
+      const deliveryConflict = !allowShip && !allowPickup;
+      if (!blockedReason && deliveryConflict) {
+        blockedReason = "所选商品配送方式冲突，请分开下单";
+      } else if (!blockedReason && !allowShip && !effectiveAllowPickup) {
+        blockedReason = pickupUnavailableReason;
       }
       const defaultMethod = allowShip
         ? "SHIP"
-        : allowPickup && (availablePickupPoints.length > 0 || !pickupUnavailableReason)
+        : effectiveAllowPickup && (availablePickupPoints.length > 0 || !pickupUnavailableReason)
           ? "PICKUP"
           : "";
       const savedAddresses = [...(addressesByOwner.get(actor.id) ?? [])].sort(
@@ -707,6 +715,8 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
         merchantId,
         shopName: shop?.shopName || firstMer?.legalName || "",
         legalName: firstMer?.legalName || shop?.shopName || "",
+        servicePhone,
+        pickupAddress,
         sellerType: firstMer?.sellerType || "SELF_OPERATED",
         taxPolicy: firstMer?.taxPolicy ?? {
           supportedInvoiceTypes: ["NORMAL", "SPECIAL"],
@@ -717,7 +727,7 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
         scene: firstLst?.scene || "WHOLESALE",
         requiresDisclosureAck,
         allowShip,
-        allowPickup,
+        allowPickup: effectiveAllowPickup,
         deliveryConflict,
         defaultMethod,
         availablePickupPoints,

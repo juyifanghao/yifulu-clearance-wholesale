@@ -396,6 +396,8 @@ describe("Phase E-2: CheckoutModal expectedTotalCents & PRICE_CHANGED Auto-Refre
           merchantId: "mer_self_01",
           shopName: "易富路自营总仓",
           legalName: "杭州易富路商贸有限公司",
+          servicePhone: "400-800-0001",
+          pickupAddress: "杭州市滨江区江南大道588号",
           sellerType: "SELF_OPERATED",
           taxPolicy: {
             supportedInvoiceTypes: ["NORMAL", "SPECIAL"],

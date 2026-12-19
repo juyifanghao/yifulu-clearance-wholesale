@@ -425,17 +425,79 @@ class BuyerThinReadModelsMySqlIT {
                 assertFalse(str(highMixedFailCtx.get("blockedReason")).isBlank(),
                         "2 款各 1 箱但混批总门槛要求 5 箱时应返回 200 且 blockedReason 非空");
 
-                // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses
+                // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses + servicePhone/pickupAddress
                 Map<String, Object> heavyCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null, Map.of(
                         "selections", List.of(Map.of("listingId", heavyLotId, "quantity", 1)),
                         "fromCart", false));
                 assertEquals(true, heavyCtx.get("requiresDisclosureAck"));
                 assertEquals(false, heavyCtx.get("allowShip"));
                 assertEquals(true, heavyCtx.get("allowPickup"));
+                assertEquals("13800138000", heavyCtx.get("servicePhone"));
+                assertEquals("杭州市仓前1号", heavyCtx.get("pickupAddress"));
                 List<Object> pts = asList(heavyCtx.get("availablePickupPoints"));
                 assertEquals(1, pts.size(), "整批重货只能返回 supportsHeavyClearance=true 的自提点");
                 assertEquals(heavyPointId, str(asMap(pts.get(0)).get("id")));
                 assertEquals(11, asList(heavyCtx.get("savedAddresses")).size());
+
+                // 4.1) 仅支持 PICKUP 的 TAKE_ALL 重货清仓，但商家只有普通自提点 -> allowPickup=false, deliveryConflict=false, blockedReason 非空
+                String lightMerchantToken = register(rt, "cut4_light_merchant", "Cut4Light!2026");
+                String lightQualEv = uploadEvidence(rt, lightMerchantToken, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                Map<String, Object> mLight = postCommandOk(rt, "merchant.apply", lightMerchantToken, Map.of(
+                        "legalName", "轻货自提测试商家",
+                        "qualificationRef", lightQualEv,
+                        "categories", List.of("GENERAL")));
+                String lightMerchantId = str(mLight.get("id"));
+                postCommandOk(rt, "merchant.review", adminToken, Map.of(
+                        "merchantId", lightMerchantId,
+                        "approve", true,
+                        "reason", "ok",
+                        "payeeRef", "PAYEE-CUT4-LIGHT",
+                        "sellerType", "SELF_OPERATED"));
+                postCommandOk(rt, "merchant.storefront", lightMerchantToken, Map.of(
+                        "merchantId", lightMerchantId,
+                        "shopName", "轻货仓",
+                        "logoRef", "",
+                        "intro", "仅有普通自提点",
+                        "servicePhone", "0571-88889999",
+                        "pickupAddress", "杭州市余杭区轻货路9号"));
+                postCommandOk(rt, "merchant.pickupPointCreate", lightMerchantToken, Map.of(
+                        "merchantId", lightMerchantId,
+                        "name", "仅轻货网点",
+                        "address", "杭州市余杭区轻货路10号",
+                        "contactPhone", "13800138201",
+                        "businessHours", "09:00-18:00",
+                        "supportsHeavyClearance", false));
+                String lightImgEv = uploadEvidence(rt, lightMerchantToken, "PRODUCT", "image/png", SAMPLE_PNG);
+                Map<String, Object> heavyNoPointLot = postCommandOk(rt, "clearance.create", lightMerchantToken,
+                        Map.ofEntries(
+                                Map.entry("merchantId", lightMerchantId), Map.entry("title", "无重货网点整批清仓"),
+                                Map.entry("category", "GENERAL"), Map.entry("saleMode", "TAKE_ALL"),
+                                Map.entry("assets", List.of(Map.of(
+                                        "assetRef", "HL-1", "name", "大型冲床", "quantity", 1, "unit", "台"))),
+                                Map.entry("priceCents", 120000), Map.entry("negotiable", false),
+                                Map.entry("disclosure", Map.of(
+                                        "condition", "USED_EQUIPMENT", "defects", "轻微磨损", "manufactureYear", 2022,
+                                        "publicLocation", "杭州", "handoverTerms", "自提吊装", "afterSalesTerms", "现场验货",
+                                        "policyVersion", "v1", "ownershipDeclaration", "合法自有",
+                                        "images", List.of(lightImgEv))),
+                                Map.entry("deliveryMethods", List.of("PICKUP")),
+                                Map.entry("deliveryFeeCents", 0),
+                                Map.entry("expiresAt", Instant.now().plusSeconds(86400 * 7).toString()),
+                                Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String heavyNoPointLotId = str(heavyNoPointLot.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", heavyNoPointLotId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> heavyNoPointCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(Map.of("listingId", heavyNoPointLotId, "quantity", 1)),
+                                "fromCart", false));
+                assertEquals(false, heavyNoPointCtx.get("allowShip"));
+                assertEquals(false, heavyNoPointCtx.get("allowPickup"));
+                assertEquals(false, heavyNoPointCtx.get("deliveryConflict"));
+                assertEquals("该整批重货暂无支持的自提网点", heavyNoPointCtx.get("pickupUnavailableReason"));
+                assertEquals("该整批重货暂无支持的自提网点", heavyNoPointCtx.get("blockedReason"));
+                assertEquals("0571-88889999", heavyNoPointCtx.get("servicePhone"));
+                assertEquals("杭州市余杭区轻货路9号", heavyNoPointCtx.get("pickupAddress"));
 
                 Map<String, Object> conflictCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
                         Map.of(
