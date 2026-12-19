@@ -26,6 +26,10 @@ public final class CatalogKeywordSearch {
     private static final int MAX_TERMS = 5;
     private static final int MAX_SYNONYMS_PER_GROUP = 6;
 
+    /** MySQL 8.x/8.4 默认 {@code innodb_ft_default_stopword} 中会被 ngram(token_size=2) 整词剔除的双字母停用词。 */
+    private static final Set<String> DEFAULT_TWO_CHAR_STOPWORDS = Set.of("be", "by", "de", "en", "of", "on", "or",
+            "to");
+
     /** 常见 B2B 商品尾词（单字名词），用于将「注塑杯」「塑料杯」「铁货架」拆为「修饰词 + 品类名」。 */
     private static final Set<Character> COMMON_PRODUCT_SUFFIXES = Set.of(
             '杯', '箱', '架', '袋', '笔', '纸', '带', '膜', '柜', '机', '桌', '椅',
@@ -190,20 +194,51 @@ public final class CatalogKeywordSearch {
         return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
-    /** 将单个词段变体安全分类为纯短语 FULLTEXT、混合词段 FULLTEXT+LIKE 或单字/纯符号 LIKE 回退。 */
+    /** 判定 2 码点 ngram 是否会被 MySQL 默认 {@code innodb_ft_enable_stopword=ON} 停用词表剔除。 */
+    private static boolean isDefaultNgramStopwordBigram(String twoCodePointBigram) {
+        String lower = twoCodePointBigram.toLowerCase(Locale.ROOT);
+        if (lower.indexOf('a') >= 0 || lower.indexOf('i') >= 0) {
+            return true;
+        }
+        return DEFAULT_TWO_CHAR_STOPWORDS.contains(lower);
+    }
+
+    /** 将单个词段变体安全分类为纯短语 FULLTEXT、停用词感知 FULLTEXT+LIKE 或单字/纯停用词 LIKE 回退。 */
     public static VariantPattern buildVariantPattern(String rawVariant) {
         String likePattern = escapeLike(rawVariant);
         List<String> runs = extractWordRuns(rawVariant);
-        if (runs.size() == 1
-                && runs.get(0).equals(rawVariant)
-                && rawVariant.codePointCount(0, rawVariant.length()) >= 2) {
-            return new VariantPattern(rawVariant, "\"" + rawVariant + "\"", null, likePattern);
-        }
         var ftTokens = new ArrayList<String>();
+        boolean singleExactRun = runs.size() == 1 && runs.get(0).equals(rawVariant);
+        boolean allBigramsSurvived = singleExactRun && rawVariant.codePointCount(0, rawVariant.length()) >= 2;
         for (String run : runs) {
-            if (run.codePointCount(0, run.length()) >= 2) {
-                ftTokens.add("+\"" + run + "\"");
+            int[] codePoints = run.codePoints().toArray();
+            if (codePoints.length < 2) {
+                continue;
             }
+            int segStart = -1;
+            int segEnd = -1;
+            for (int j = 0; j < codePoints.length - 1; j++) {
+                String bigram = new String(codePoints, j, 2);
+                if (isDefaultNgramStopwordBigram(bigram)) {
+                    allBigramsSurvived = false;
+                    if (segStart >= 0) {
+                        ftTokens.add("+\"" + new String(codePoints, segStart, segEnd - segStart) + "\"");
+                        segStart = -1;
+                        segEnd = -1;
+                    }
+                } else {
+                    if (segStart < 0) {
+                        segStart = j;
+                    }
+                    segEnd = j + 2;
+                }
+            }
+            if (segStart >= 0) {
+                ftTokens.add("+\"" + new String(codePoints, segStart, segEnd - segStart) + "\"");
+            }
+        }
+        if (allBigramsSurvived) {
+            return new VariantPattern(rawVariant, "\"" + rawVariant + "\"", null, likePattern);
         }
         if (!ftTokens.isEmpty()) {
             return new VariantPattern(rawVariant, null, String.join(" ", ftTokens), likePattern);

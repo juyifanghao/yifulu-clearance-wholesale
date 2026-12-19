@@ -261,6 +261,24 @@ class CatalogShopAndPickupContractTest {
         assertTrue(evilBound.getSql().contains("AGAINST(? IN BOOLEAN MODE)"));
         assertTrue(evilBound.getSql().contains("LIKE ? ESCAPE '!'"));
 
+        // 4b) MySQL ngram 默认停用词感知（innodb_ft_enable_stopword=ON：含 a/i 或双字母停用词的 2-gram 会被剔除）
+        var a4Clause = CatalogKeywordSearch.parse("A4").toSubGroupClauses().get(0).get(0);
+        assertEquals(null, a4Clause.mergedFulltextQuery());
+        assertTrue(a4Clause.guardedVariants().isEmpty());
+        assertEquals(List.of("%A4%"), a4Clause.fallbackLikePatterns());
+
+        var skuA4Clause = CatalogKeywordSearch.parse("SKU-A4-01").toSubGroupClauses().get(0).get(0);
+        assertEquals(null, skuA4Clause.mergedFulltextQuery());
+        assertEquals(1, skuA4Clause.guardedVariants().size());
+        assertEquals("+\"SKU\" +\"01\"", skuA4Clause.guardedVariants().get(0).fulltextExpr());
+        assertEquals("%SKU-A4-01%", skuA4Clause.guardedVariants().get(0).likePattern());
+
+        var tapeClause = CatalogKeywordSearch.parse("TAPE").toSubGroupClauses().get(0).get(0);
+        assertEquals(null, tapeClause.mergedFulltextQuery());
+        assertEquals(1, tapeClause.guardedVariants().size());
+        assertEquals("+\"PE\"", tapeClause.guardedVariants().get(0).fulltextExpr());
+        assertEquals("%TAPE%", tapeClause.guardedVariants().get(0).likePattern());
+
         // 5) 命中店铺名/法人名商家 ID 后，主查询追加 OR merchant_id IN (...)（无需 LEFT JOIN storefront）
         var shopTerm = CatalogKeywordSearch.parse("星河 注塑杯").toSubGroupClauses();
         var enrichedShopTerm = List.of(

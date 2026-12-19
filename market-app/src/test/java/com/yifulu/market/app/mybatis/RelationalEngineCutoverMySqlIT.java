@@ -318,6 +318,12 @@ class RelationalEngineCutoverMySqlIT {
                 String offerPaperCupId = createAndPublishWholesale(
                         runtime, seller2Token, adminToken, mch2Id, "SPU-FT-4", "SKU-PAPER-02",
                         "双层牛皮纸杯", "PACKAGING", "热饮防烫", 1800, img2);
+                String offerA4Id = createAndPublishWholesale(
+                        runtime, seller2Token, adminToken, mch2Id, "SPU-FT-5", "SKU-A4-01",
+                        "得力 A4 高白复印纸", "GENERAL", "办公打印纸 80g", 2200, img2);
+                String offerFilmId = createAndPublishWholesale(
+                        runtime, seller2Token, adminToken, mch2Id, "SPU-FT-6", "SKU-FILM-01",
+                        "PE加厚缠绕膜", "PACKAGING", "物流打包拉伸膜", 3500, img2);
 
                 // 写入多商家噪声数据并刷新统计信息，确保 MySQL 8.4 CBO 选择全文索引而非全表扫描
                 seedCatalogNoiseRows(pool);
@@ -392,14 +398,23 @@ class RelationalEngineCutoverMySqlIT {
                 // 2) 真实 MySQL 8.4 全文召回精度断言
                 assertEquals(Set.of(offerCupId), catalogIdsByKeyword(runtime, null, "注塑杯"));
                 assertEquals(Set.of(offerCupId), catalogIdsByKeyword(runtime, null, "塑料杯"));
-                assertEquals(Set.of(offerTapeId, offerPaperCupId), catalogIdsByKeyword(runtime, null, "封箱胶带 纸杯"));
+                // "纸杯" 同义词包含单字 "纸"，OR 降级会同时命中双层牛皮纸杯与得力 A4 高白复印纸
+                assertEquals(Set.of(offerTapeId, offerPaperCupId, offerA4Id),
+                        catalogIdsByKeyword(runtime, null, "封箱胶带 纸杯"));
                 assertEquals(Set.of(offerSkuId), catalogIdsByKeyword(runtime, null, "SKU-OTHER-01"));
                 assertEquals(Set.of(offerCupId, offerPaperCupId), catalogIdsByKeyword(runtime, null, "杯"));
-                // 严格 AND 时 "-01*" 无字面匹配，自动降级为 OR 召回（"A" 命中 A+级 与 SKU-TAPE-01 / SKU-PAPER-02）
-                assertEquals(Set.of(offerSkuId, offerTapeId, offerPaperCupId),
+                // 严格 AND 时 "-01*" 无字面匹配，自动降级为 OR 召回（"A" 命中 A+级 与 SKU-TAPE-01 / SKU-PAPER-02 / SKU-A4-01）
+                assertEquals(Set.of(offerSkuId, offerTapeId, offerPaperCupId, offerA4Id),
                         catalogIdsByKeyword(runtime, null, "A+级 -01*"));
+                // ngram 默认停用词回归："A4" / "SKU-A4-01" / "a4纸" 不被停用词毒化，"TAPE" 不误召回 PE加厚缠绕膜
+                assertEquals(Set.of(offerA4Id), catalogIdsByKeyword(runtime, null, "A4"));
+                assertEquals(Set.of(offerA4Id), catalogIdsByKeyword(runtime, null, "SKU-A4-01"));
+                assertEquals(Set.of(offerTapeId), catalogIdsByKeyword(runtime, null, "TAPE"));
+                assertFalse(catalogIdsByKeyword(runtime, null, "TAPE").contains(offerFilmId));
+                assertEquals(Set.of(offerA4Id), catalogIdsByKeyword(runtime, null, "a4纸"));
                 assertEquals(Set.of(offerCupId, offerTapeId, lotShelfId), catalogIdsByKeyword(runtime, null, "星河源头严选"));
-                assertEquals(Set.of(offerSkuId, offerPaperCupId), catalogIdsByKeyword(runtime, "WHOLESALE", "钱塘精密机电"));
+                assertEquals(Set.of(offerSkuId, offerPaperCupId, offerA4Id, offerFilmId),
+                        catalogIdsByKeyword(runtime, "WHOLESALE", "钱塘精密机电"));
                 assertEquals(Set.of(offerCupId), catalogIdsByKeyword(runtime, null, "星河 注塑杯"));
             }
         }
