@@ -211,7 +211,8 @@ class FinanceMerchantEnrichmentTest {
             assertDenied(f, router, financeOnly.token(), "/api/query",
                     Map.of("view", "refunds", "scope", "platform", "enrich", "true"), 403, "FORBIDDEN");
 
-            // Buyer scope with enrich=true stays on plain buyer projection (omits staff-only enrichment fields)
+            // Buyer scope with enrich=true omits staff-only _merchantName/_sellerType on payment/refund views,
+            // while buyer invoices expose public badge _sellerType alongside _shopName/_taxPolicy/_order.
             var selfBuyerLogin = selfSeed.buyerLogin();
             for (String buyerView : List.of("payments", "vouchers", "refunds", "invoices")) {
                 var buyerPage = okData(f, router, selfBuyerLogin.token(), "/api/query",
@@ -223,8 +224,13 @@ class FinanceMerchantEnrichmentTest {
                     assertEquals(selfBuyerLogin.userId(), row.get("ownerId"), "buyer scope owner isolation");
                     assertFalse(row.containsKey("_merchantName"),
                             "buyer scope " + buyerView + " must omit staff _merchantName");
-                    assertFalse(row.containsKey("_sellerType"),
-                            "buyer scope " + buyerView + " must omit staff _sellerType");
+                    if ("invoices".equals(buyerView)) {
+                        assertEquals("SELF_OPERATED", row.get("_sellerType"),
+                                "buyer scope invoices expose public _sellerType");
+                    } else {
+                        assertFalse(row.containsKey("_sellerType"),
+                                "buyer scope " + buyerView + " must omit staff _sellerType");
+                    }
                 }
             }
 

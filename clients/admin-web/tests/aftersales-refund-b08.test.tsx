@@ -726,8 +726,7 @@ describe("B08 #456, #458, #461: Storefront AfterSalesOpenModal, BuyerAfterSalesT
         />
         <BuyerAfterSalesTab
           actionGateRef={gateRef}
-          afterSales={cases}
-          shopsById={{ mer_1: { merchantId: "mer_1", shopName: "测试旗舰店" } }}
+          afterSales={cases.map((c) => ({ ...c, _shopName: "测试旗舰店" }))}
           afterSalesError={null}
           onReload={async () => {}}
           onOpenOrder={onOpenOrder}

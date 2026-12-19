@@ -466,7 +466,6 @@ describe("Issues #628 & #629: BuyerAfterSalesTab inline dispute/return form stat
         <BuyerAfterSalesTab
           actionGateRef={gate}
           afterSales={records}
-          shopsById={sampleShops}
           afterSalesError={null}
           onReload={async () => {
             setRecords((prev) =>
@@ -555,7 +554,6 @@ describe("Issues #628 & #629: BuyerAfterSalesTab inline dispute/return form stat
       <BuyerAfterSalesTab
         actionGateRef={gateRef}
         afterSales={records}
-        shopsById={sampleShops}
         afterSalesError={null}
         onReload={async () => undefined}
         onNotify={() => undefined}

@@ -42,12 +42,18 @@ export function BuyerInquiriesTab({
   initialInquirySubTab,
   quotes,
   appointments,
-  shopsById,
+  shopsById = {},
   listingImages = {},
   listingMeta = {},
   quoteNowMs,
   quotesError,
   appointmentsError,
+  hasMoreQuotes = false,
+  loadingMoreQuotes = false,
+  onLoadMoreQuotes,
+  hasMoreAppointments = false,
+  loadingMoreAppointments = false,
+  onLoadMoreAppointments,
   onSyncQuoteNow,
   onReload,
   onBackToMarket,
@@ -62,12 +68,18 @@ export function BuyerInquiriesTab({
   initialInquirySubTab: BuyerInquirySubTab;
   quotes: BuyerQuote[];
   appointments: EnrichedBuyerAppointment[];
-  shopsById: Record<string, ShopDetail>;
+  shopsById?: Record<string, ShopDetail>;
   listingImages?: Record<string, string>;
   listingMeta?: Record<string, CachedListingSnapshot>;
   quoteNowMs: number;
   quotesError: QueryErrorInfo | null;
   appointmentsError: QueryErrorInfo | null;
+  hasMoreQuotes?: boolean;
+  loadingMoreQuotes?: boolean;
+  onLoadMoreQuotes?: () => void;
+  hasMoreAppointments?: boolean;
+  loadingMoreAppointments?: boolean;
+  onLoadMoreAppointments?: () => void;
   onSyncQuoteNow: () => void;
   onReload: () => Promise<void>;
   onBackToMarket: () => void;
@@ -289,11 +301,16 @@ export function BuyerInquiriesTab({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5 text-dense">
                       <div className="flex flex-wrap items-center gap-2">
                         <SellerBadge
-                          sellerType={shop?.sellerType ?? meta?.sellerType}
+                          sellerType={
+                            q._sellerType ?? shop?.sellerType ?? meta?.sellerType
+                          }
                           short
                         />
                         <b className="font-bold text-ink-storefront">
-                          {shop?.shopName ?? meta?.merchantName ?? "清仓卖家"}
+                          {q._shopName?.trim() ||
+                            shop?.shopName ||
+                            meta?.merchantName ||
+                            "清仓卖家"}
                         </b>
                         <span className="font-mono text-caption text-ink-muted">
                           议价单 {shortDocNo(q.id)}
@@ -317,7 +334,7 @@ export function BuyerInquiriesTab({
                       ) : (
                         <ProductPhoto
                           listingId={q.lotId}
-                          imageId={lookupImage(q.lotId)}
+                          imageId={q._firstImage?.trim() || lookupImage(q.lotId)}
                           title={lotTitle}
                           className="h-16 w-16 shrink-0 rounded-xl border border-line"
                         />
@@ -426,6 +443,18 @@ export function BuyerInquiriesTab({
                   </article>
                 );
               })}
+              {hasMoreQuotes && onLoadMoreQuotes && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    className={SF_BTN_OUTLINE_SM}
+                    disabled={loadingMoreQuotes}
+                    onClick={onLoadMoreQuotes}
+                  >
+                    {loadingMoreQuotes ? "正在加载更多…" : "加载更多议价单"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </>
@@ -478,11 +507,18 @@ export function BuyerInquiriesTab({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5 text-dense">
                       <div className="flex flex-wrap items-center gap-2">
                         <SellerBadge
-                          sellerType={shop?.sellerType ?? meta?.sellerType}
+                          sellerType={
+                            apt._sellerType ??
+                            shop?.sellerType ??
+                            meta?.sellerType
+                          }
                           short
                         />
                         <b className="font-bold text-ink-storefront">
-                          {shop?.shopName ?? meta?.merchantName ?? "清仓卖家"}
+                          {apt._shopName?.trim() ||
+                            shop?.shopName ||
+                            meta?.merchantName ||
+                            "清仓卖家"}
                         </b>
                         <span className="font-mono text-caption text-ink-muted">
                           预约号 {shortDocNo(apt.id)}
@@ -506,7 +542,9 @@ export function BuyerInquiriesTab({
                       ) : (
                         <ProductPhoto
                           listingId={apt.lotId}
-                          imageId={lookupImage(apt.lotId)}
+                          imageId={
+                            apt._firstImage?.trim() || lookupImage(apt.lotId)
+                          }
                           title={aptLotTitle}
                           className="h-16 w-16 shrink-0 rounded-xl border border-line"
                         />
@@ -565,6 +603,20 @@ export function BuyerInquiriesTab({
                   </article>
                 );
               })}
+              {hasMoreAppointments && onLoadMoreAppointments && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    className={SF_BTN_OUTLINE_SM}
+                    disabled={loadingMoreAppointments}
+                    onClick={onLoadMoreAppointments}
+                  >
+                    {loadingMoreAppointments
+                      ? "正在加载更多…"
+                      : "加载更多预约记录"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </>

@@ -301,17 +301,22 @@ public final class ReadContracts {
             .add(INTEGER, "version")
             .add(FLAG, "enabled").build();
     private static final ResponseShape BUYER_SHIPMENT_SUMMARY = fields()
-            .add(TEXT, "id method state carrier trackingNo pickupLocation")
-            .add(dictionary(INTEGER), "quantities received")
+            .add(TEXT,
+                    "id orderId merchantId method state fulfillmentMode carrier trackingNo previousCarrier previousTrackingNo pickupLocation")
+            .add(INTEGER, "trackingCorrectionCount")
+            .add(dictionary(INTEGER), "quantities received inTransitRefunded")
             .add(TIME.nullable(), "pickupExpiresAt shippedAt")
             .build();
     private static final ResponseShape ENRICHED_BUYER_ORDER_EXTRAS = fields()
             .add(TEXT, "_shopName")
+            .add(TEXT.nullable(), "_sellerType")
+            .add(MERCHANT_TAX_POLICY.nullable(), "_taxPolicy")
             .add(dictionary(TEXT), "_lineImages")
             .add(list(BUYER_SHIPMENT_SUMMARY), "_shipments")
             .add(PAYMENT_ORDER.nullable(), "_latestPayment")
             .add(PAYMENT_VOUCHER.nullable(), "_latestVoucher")
             .add(TEXT.nullable(), "_invoiceState")
+            .add(INVOICE_REQUEST.nullable(), "_latestInvoice")
             .add(TEXTS, "_allowedActions")
             .build();
     private static final ResponseShape ENRICHED_APPOINTMENT = fields()
@@ -323,23 +328,29 @@ public final class ReadContracts {
     private static final ResponseShape ENRICHED_BUYER_APPOINTMENT = fields()
             .add(TEXT,
                     "id ownerId merchantId lotId message state contactPhone _lotTitle _effectiveState _shopName _firstImage")
-            .add(TEXT.nullable(), "reply _invalidReason")
+            .add(TEXT.nullable(), "reply _invalidReason _sellerType")
             .add(INTEGER, "version")
             .add(TIME, "requestedAt")
             .add(FLAG, "_expired _actionable").build();
-    private static final ResponseShape ENRICHED_BUYER_INVOICE = fields()
-            .add(TEXT,
-                    "id ownerId merchantId orderId invoiceType buyerKind title taxId email bankName bankAccount registerAddress registerPhone state invoiceNo evidenceId issuedBy rejectReason redFlushReason redFlushInvoiceNo redFlushEvidenceId redFlushedBy issuerMode _shopName")
-            .add(INTEGER, "version amountCents").add(FLAG, "redAmountVerificationRequired")
-            .add(list(INVOICE_DOCUMENT), "history")
-            .add(TIME, "createdAt updatedAt").add(TIME.nullable(), "issuedAt redFlushedAt").build();
+
+    private ResponseShape enrichedBuyerInvoice() {
+        return fields()
+                .add(TEXT,
+                        "id ownerId merchantId orderId invoiceType buyerKind title taxId email bankName bankAccount registerAddress registerPhone state invoiceNo evidenceId issuedBy rejectReason redFlushReason redFlushInvoiceNo redFlushEvidenceId redFlushedBy issuerMode _shopName")
+                .add(TEXT.nullable(), "_sellerType")
+                .add(MERCHANT_TAX_POLICY.nullable(), "_taxPolicy")
+                .add(buyerOrder.nullable(), "_order")
+                .add(INTEGER, "version amountCents").add(FLAG, "redAmountVerificationRequired")
+                .add(list(INVOICE_DOCUMENT), "history")
+                .add(TIME, "createdAt updatedAt").add(TIME.nullable(), "issuedAt redFlushedAt").build();
+    }
 
     private static ResponseShape enrichedQuote(boolean buyer) {
         var b = fields()
                 .add(TEXT, buyer
                         ? "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState _shopName _firstImage"
                         : "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState")
-                .add(TEXT.nullable(), "orderId _invalidReason")
+                .add(TEXT.nullable(), buyer ? "orderId _invalidReason _sellerType" : "orderId _invalidReason")
                 .add(INTEGER, "version lotVersion quantity goodsTotalCents")
                 .add(TIME, "createdAt")
                 .add(TIME.nullable(), "expiresAt")
@@ -353,7 +364,7 @@ public final class ReadContracts {
         var b = fields().add(TEXT, buyer
                 ? "id ownerId merchantId orderId type reason state decisionReason resolutionMode _shopName"
                 : "id ownerId merchantId orderId type reason state decisionReason resolutionMode")
-                .add(TEXT.nullable(), "returnCarrier returnTracking")
+                .add(TEXT.nullable(), buyer ? "returnCarrier returnTracking _sellerType" : "returnCarrier returnTracking")
                 .add(INTEGER, "version").add(ALLOCATION, "allocation")
                 .add(dictionary(INTEGER), "counterLineAmountsCents")
                 .add(list(DAMAGED_ASSET_CLAIM), "assetClaims")
@@ -409,7 +420,7 @@ public final class ReadContracts {
             case VOUCHERS -> buyer ? PAYMENT_VOUCHER : ENRICHED_VOUCHER;
             case REFUNDS -> buyer ? REFUND_ORDER : ENRICHED_REFUND;
             case RECONCILIATION -> buyer ? RECONCILIATION : ENRICHED_RECONCILIATION;
-            case INVOICES -> buyer ? ENRICHED_BUYER_INVOICE : ENRICHED_INVOICE;
+            case INVOICES -> buyer ? enrichedBuyerInvoice() : ENRICHED_INVOICE;
             case ROLE_BINDINGS -> buyer ? ROLE_BINDING : ENRICHED_ROLE_BINDING;
             default -> resource(view, buyer);
         };

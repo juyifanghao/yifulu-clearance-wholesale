@@ -23,11 +23,7 @@ import { orderStatusInfo, shortDocNo } from "../storefrontFormat";
 import type {
   BuyerOrder,
   BuyerOrderBucket,
-  BuyerPayment,
   BuyerShipment,
-  BuyerVoucher,
-  InvoiceRequestItem,
-  ShopDetail,
 } from "../storefrontTypes";
 import { BuyerOrderCard } from "./BuyerOrderCard";
 import type { KeyedActionGate } from "./buyerCenterGuards";
@@ -41,19 +37,14 @@ export function BuyerOrdersTab({
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   initialOrderBucket,
   orders,
-  shipments,
-  shopsById,
-  paymentByOrderId,
-  latestVoucherByOrderId,
-  invoicesByOrder,
   bucketCounts,
   highlightOrderId,
   pickupCodes,
   quoteNowMs,
   ordersError,
-  shipmentsError = null,
-  paymentsError = null,
-  vouchersError = null,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   onReload,
   onBackToMarket,
   onOpenShop,
@@ -73,19 +64,14 @@ export function BuyerOrdersTab({
   capabilities?: StorefrontCapabilities;
   initialOrderBucket: BuyerOrderBucket;
   orders: BuyerOrder[];
-  shipments: BuyerShipment[];
-  shopsById: Record<string, ShopDetail>;
-  paymentByOrderId: Map<string, BuyerPayment>;
-  latestVoucherByOrderId: Map<string, BuyerVoucher>;
-  invoicesByOrder: Map<string, InvoiceRequestItem>;
   bucketCounts: OrderBucketCounts;
   highlightOrderId?: string;
   pickupCodes: Record<string, string>;
   quoteNowMs: number;
   ordersError: QueryErrorInfo | null;
-  shipmentsError?: QueryErrorInfo | null;
-  paymentsError?: QueryErrorInfo | null;
-  vouchersError?: QueryErrorInfo | null;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onReload: () => Promise<void>;
   onBackToMarket: () => void;
   onOpenShop: (merchantId: string) => void;
@@ -134,21 +120,6 @@ export function BuyerOrdersTab({
     };
   }, []);
 
-  const shipmentsByOrderId = useMemo(() => {
-    type ShipmentWithHistory = BuyerShipment & {
-      trackingCorrectionCount?: number;
-      previousCarrier?: string;
-      previousTrackingNo?: string;
-    };
-    const map = new Map<string, ShipmentWithHistory[]>();
-    for (const shipment of shipments as ShipmentWithHistory[]) {
-      const list = map.get(shipment.orderId);
-      if (list) list.push(shipment);
-      else map.set(shipment.orderId, [shipment]);
-    }
-    return map;
-  }, [shipments]);
-
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     const sorted = [...orders].sort((a, b) =>
@@ -157,15 +128,15 @@ export function BuyerOrdersTab({
     return sorted.filter((o) => {
       if (
         orderBucket !== "ALL" &&
-        orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket !== orderBucket
+        orderStatusInfo(o, o._latestPayment ?? undefined).bucket !== orderBucket
       ) {
         return false;
       }
       if (q) {
-        const shopName = shopsById[o.merchantId]?.shopName ?? "";
+        const shopName = o._shopName ?? "";
         const lineTitles = o.lines.map((l) => l.title).join(" ");
         const docShort = shortDocNo(o.id).toLowerCase();
-        const trackingTokens = (shipmentsByOrderId.get(o.id) ?? [])
+        const trackingTokens = (o._shipments ?? [])
           .flatMap((s) => [
             s.trackingNo ?? "",
             s.previousTrackingNo ?? "",
@@ -179,14 +150,7 @@ export function BuyerOrdersTab({
       }
       return true;
     });
-  }, [
-    orders,
-    orderBucket,
-    orderSearch,
-    paymentByOrderId,
-    shopsById,
-    shipmentsByOrderId,
-  ]);
+  }, [orders, orderBucket, orderSearch]);
 
   const targetOrderVisible = useMemo(
     () =>
@@ -406,27 +370,6 @@ export function BuyerOrdersTab({
           onRetry={() => void onReload()}
         />
       )}
-      {shipmentsError && (
-        <QueryErrorBanner
-          error={shipmentsError}
-          title="物流与履约信息加载失败"
-          onRetry={() => void onReload()}
-        />
-      )}
-      {paymentsError && (
-        <QueryErrorBanner
-          error={paymentsError}
-          title="支付记录加载失败"
-          onRetry={() => void onReload()}
-        />
-      )}
-      {vouchersError && (
-        <QueryErrorBanner
-          error={vouchersError}
-          title="对公转账水单加载失败"
-          onRetry={() => void onReload()}
-        />
-      )}
 
       {ordersError && filteredOrders.length === 0 ? null : filteredOrders.length ===
         0 ? (
@@ -482,19 +425,12 @@ export function BuyerOrdersTab({
             >
               <BuyerOrderCard
                 order={order}
-                orderPayment={paymentByOrderId.get(order.id)}
-                latestVoucher={latestVoucherByOrderId.get(order.id)}
-                shop={shopsById[order.merchantId]}
-                orderShipments={shipmentsByOrderId.get(order.id) ?? []}
-                shipmentsError={shipmentsError}
-                existingInv={invoicesByOrder.get(order.id)}
                 highlighted={
                   cleanHighlightId !== "" && cleanHighlightId === order.id
                 }
                 pickupCodes={pickupCodes}
                 quoteNowMs={quoteNowMs}
                 actionBusyId={actionBusyId}
-                onReload={() => void onReload()}
                 onNotify={onNotify}
                 onOpenShop={onOpenShop}
                 onOpenProductById={onOpenProductById}
@@ -514,6 +450,18 @@ export function BuyerOrdersTab({
               />
             </div>
           ))}
+          {hasMore && onLoadMore && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                className={SF_BTN_OUTLINE}
+                disabled={loadingMore}
+                onClick={onLoadMore}
+              >
+                {loadingMore ? "正在加载更多…" : "加载更多订单"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -6,7 +6,6 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import type { AfterSalesPoolsSnapshot } from "../domain/afterSalesPoolCap";
-import { selectPrefetchablePickupShipments } from "../domain/pickupCodeValidity";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   resolveStorefrontCapabilities,
@@ -14,10 +13,7 @@ import {
   type BuyerAppointment,
   type BuyerLiveStats,
   type BuyerOrder,
-  type BuyerPayment,
   type BuyerQuote,
-  type BuyerShipment,
-  type BuyerVoucher,
   type CartView,
   type CatalogDetail,
   type CatalogItem,
@@ -34,7 +30,6 @@ import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQuer
 import { buyerClient, type CatalogQueryParams } from "../services/buyerClient";
 import { httpClient, type PagedResponse } from "../services/httpClient";
 import type { CategoryOption, HealthStatus, LiveUser } from "../types";
-import { classifyQueryError, type QueryErrorInfo } from "../utils/queryError";
 import { queryKeys } from "./queryKeys";
 import { useCommandMutation } from "./useCommandMutation";
 
@@ -43,33 +38,6 @@ export interface CachedListingSnapshot {
   merchantName: string;
   sellerType?: string;
   firstImage: string;
-}
-
-export interface BuyerCenterQuerySnapshot {
-  orders: BuyerOrder[];
-  shipments: BuyerShipment[];
-  payments: BuyerPayment[];
-  vouchers: BuyerVoucher[];
-  quotes: BuyerQuote[];
-  appointments: BuyerAppointment[];
-  afterSales: BuyerAfterSales[];
-  profiles: InvoiceProfileItem[];
-  invoices: InvoiceRequestItem[];
-  shopsById: Record<string, ShopDetail>;
-  pickupCodes: Record<string, string>;
-  listingImages: Record<string, string>;
-  listingMeta: Record<string, CachedListingSnapshot>;
-  errors: {
-    orders: QueryErrorInfo | null;
-    shipments: QueryErrorInfo | null;
-    payments: QueryErrorInfo | null;
-    vouchers: QueryErrorInfo | null;
-    quotes: QueryErrorInfo | null;
-    appointments: QueryErrorInfo | null;
-    afterSales: QueryErrorInfo | null;
-    profiles: QueryErrorInfo | null;
-    invoices: QueryErrorInfo | null;
-  };
 }
 
 export const EMPTY_BUYER_STATS: BuyerLiveStats = {
@@ -182,20 +150,41 @@ export function useStorefrontCategoriesQuery(scene?: string) {
   );
 }
 
-export function flattenCatalogPages(
-  data: InfiniteData<PagedResponse<CatalogItem>> | undefined,
-): CatalogItem[] {
+function getNextCursorPageParam<T>(
+  lastPage: PagedResponse<T>,
+  allPages: PagedResponse<T>[],
+): string | undefined {
+  const next = lastPage.nextCursor ? lastPage.nextCursor.trim() : "";
+  if (!next) return undefined;
+  for (let i = 0; i < allPages.length - 1; i += 1) {
+    if ((allPages[i]?.nextCursor ?? "").trim() === next) {
+      return undefined;
+    }
+  }
+  return next;
+}
+
+export function flattenPagedItems<T extends { id?: string | null }>(
+  data: InfiniteData<PagedResponse<T>> | undefined,
+): T[] {
   if (!data?.pages?.length) return [];
   const seen = new Set<string>();
-  const merged: CatalogItem[] = [];
+  const merged: T[] = [];
   for (const page of data.pages) {
     for (const item of page.items) {
-      if (!item?.id || seen.has(item.id)) continue;
-      seen.add(item.id);
+      const id = item?.id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
       merged.push(item);
     }
   }
   return merged;
+}
+
+export function flattenCatalogPages(
+  data: InfiniteData<PagedResponse<CatalogItem>> | undefined,
+): CatalogItem[] {
+  return flattenPagedItems(data);
 }
 
 export function buildStorefrontCatalogQueryKey(
@@ -235,16 +224,7 @@ export function useStorefrontCatalogQuery(
         seedListingSnapshotsInCache(queryClient, page.items);
         return page;
       },
-      getNextPageParam: (lastPage, allPages) => {
-        const next = lastPage.nextCursor ? lastPage.nextCursor.trim() : "";
-        if (!next) return undefined;
-        for (let i = 0; i < allPages.length - 1; i += 1) {
-          if ((allPages[i]?.nextCursor ?? "").trim() === next) {
-            return undefined;
-          }
-        }
-        return next;
-      },
+      getNextPageParam: getNextCursorPageParam,
     },
     queryClient,
   );
@@ -530,205 +510,93 @@ export function useStorefrontSubmitOnboardingMutation(userId?: string | null) {
   });
 }
 
-export function useStorefrontBuyerCenterQuery(
+function useBuyerEnrichedPageQuery<T>(
   userId: string | null | undefined,
+  view: "orders" | "quotes" | "appointments" | "aftersales" | "invoices",
+  enabled: boolean,
 ) {
   const queryClient = useAppQueryClient();
   const activeUserId = (userId ?? "").trim();
-  return useQuery<BuyerCenterQuerySnapshot>(
+  return useInfiniteQuery<PagedResponse<T>>(
     {
-      queryKey: queryKeys.buyer.resource(activeUserId || null, "buyer-center"),
-      enabled: Boolean(activeUserId),
-      queryFn: async ({ signal }) => {
-        const [
-          ordRes,
-          shipRes,
-          payRes,
-          vouRes,
-          quoRes,
-          aptRes,
-          afRes,
-          profRes,
-          invRes,
-        ] = await Promise.allSettled([
-          buyerClient.loadBuyerOrders(undefined, signal),
-          buyerClient.loadBuyerShipments(signal),
-          buyerClient.loadBuyerPayments(signal),
-          buyerClient.loadBuyerVouchers(signal),
-          buyerClient.loadBuyerQuotes(signal),
-          buyerClient.loadBuyerAppointments(signal),
-          buyerClient.loadBuyerAfterSales(signal),
-          buyerClient.loadInvoiceProfiles(signal),
-          buyerClient.loadBuyerInvoices(signal),
-        ]);
+      queryKey: queryKeys.buyer.resource(activeUserId || null, view, {
+        enrich: true,
+      }),
+      enabled: Boolean(activeUserId) && enabled,
+      initialPageParam: null as string | null,
+      queryFn: ({ pageParam, signal }) =>
+        buyerClient.loadBuyerPage<T>(view, {
+          enrich: true,
+          cursor: typeof pageParam === "string" ? pageParam : undefined,
+          signal,
+        }),
+      getNextPageParam: getNextCursorPageParam,
+    },
+    queryClient,
+  );
+}
 
-        const orders = ordRes.status === "fulfilled" ? ordRes.value : [];
-        const shipments = shipRes.status === "fulfilled" ? shipRes.value : [];
-        const payments = payRes.status === "fulfilled" ? payRes.value : [];
-        const vouchers = vouRes.status === "fulfilled" ? vouRes.value : [];
-        const quotes = quoRes.status === "fulfilled" ? quoRes.value : [];
-        const appointments = aptRes.status === "fulfilled" ? aptRes.value : [];
-        const afterSales = afRes.status === "fulfilled" ? afRes.value : [];
-        const profiles = profRes.status === "fulfilled" ? profRes.value : [];
-        const invoices = invRes.status === "fulfilled" ? invRes.value : [];
+export function useStorefrontBuyerOrdersQuery(
+  userId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useBuyerEnrichedPageQuery<BuyerOrder>(userId, "orders", enabled);
+}
 
-        const merchantIds = Array.from(
-          new Set([
-            ...orders.map((o) => o.merchantId),
-            ...quotes.map((q) => q.merchantId),
-            ...appointments.map((a) => a.merchantId),
-            ...afterSales.map((a) => a.merchantId),
-          ]),
-        ).filter(Boolean);
+export function useStorefrontBuyerQuotesQuery(
+  userId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useBuyerEnrichedPageQuery<BuyerQuote>(userId, "quotes", enabled);
+}
 
-        const shopsById: Record<string, ShopDetail> = {};
-        if (merchantIds.length > 0) {
-          const shopEntries = await Promise.allSettled(
-            merchantIds.map(
-              async (id) => [id, await buyerClient.loadShop(id, signal)] as const,
-            ),
-          );
-          for (const entry of shopEntries) {
-            if (entry.status === "fulfilled") {
-              shopsById[entry.value[0]] = entry.value[1];
-            }
-          }
-        }
+export function useStorefrontBuyerAppointmentsQuery(
+  userId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useBuyerEnrichedPageQuery<BuyerAppointment>(
+    userId,
+    "appointments",
+    enabled,
+  );
+}
 
-        const lotIds = Array.from(
-          new Set([
-            ...quotes.map((q) => q.lotId),
-            ...appointments.map((a) => a.lotId),
-          ]),
-        ).filter(Boolean);
-        const missingLotIds = lotIds.filter(
-          (id) => !readListingSnapshotFromCache(queryClient, id)?.firstImage,
-        );
-        if (missingLotIds.length > 0) {
-          const settledDetails = await Promise.allSettled(
-            missingLotIds.map((id) =>
-              buyerClient.loadCatalogDetail(id, signal),
-            ),
-          );
-          seedListingSnapshotsInCache(
-            queryClient,
-            settledDetails.flatMap((entry) =>
-              entry.status === "fulfilled" ? [entry.value] : [],
-            ),
-          );
-        }
+export function useStorefrontBuyerAfterSalesQuery(
+  userId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useBuyerEnrichedPageQuery<BuyerAfterSales>(
+    userId,
+    "aftersales",
+    enabled,
+  );
+}
 
-        const listingImages: Record<string, string> = {};
-        const listingMeta: Record<string, CachedListingSnapshot> = {};
-        for (const id of lotIds) {
-          const snap = readListingSnapshotFromCache(queryClient, id);
-          if (snap) {
-            listingMeta[id] = snap;
-            if (snap.firstImage) listingImages[id] = snap.firstImage;
-          }
-        }
+export function useStorefrontBuyerInvoicesQuery(
+  userId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useBuyerEnrichedPageQuery<InvoiceRequestItem>(
+    userId,
+    "invoices",
+    enabled,
+  );
+}
 
-        const pickupCodes: Record<string, string> = {};
-        const readyPickupShipments = selectPrefetchablePickupShipments(
-          shipments,
-          orders,
-          Date.now(),
-        );
-        if (readyPickupShipments.length > 0) {
-          const codeEntries = await Promise.allSettled(
-            readyPickupShipments.map(
-              async (s) =>
-                [s.id, await buyerClient.loadPickupCode(s.id)] as const,
-            ),
-          );
-          for (const entry of codeEntries) {
-            if (entry.status === "fulfilled" && entry.value[1]) {
-              pickupCodes[entry.value[0]] = entry.value[1];
-            }
-          }
-        }
-
-        return {
-          orders,
-          shipments,
-          payments,
-          vouchers,
-          quotes,
-          appointments,
-          afterSales,
-          profiles,
-          invoices,
-          shopsById,
-          pickupCodes,
-          listingImages,
-          listingMeta,
-          errors: {
-            orders:
-              ordRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    ordRes.reason,
-                    "采购订单加载失败，请稍后重试",
-                  ),
-            shipments:
-              shipRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    shipRes.reason,
-                    "物流与履约信息加载失败，请稍后重试",
-                  ),
-            payments:
-              payRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    payRes.reason,
-                    "支付记录加载失败，请稍后重试",
-                  ),
-            vouchers:
-              vouRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    vouRes.reason,
-                    "对公转账水单加载失败，请稍后重试",
-                  ),
-            quotes:
-              quoRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    quoRes.reason,
-                    "清仓议价单加载失败，请稍后重试",
-                  ),
-            appointments:
-              aptRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    aptRes.reason,
-                    "预约看货记录加载失败，请稍后重试",
-                  ),
-            afterSales:
-              afRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    afRes.reason,
-                    "售后与退款单加载失败，请稍后重试",
-                  ),
-            profiles:
-              profRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    profRes.reason,
-                    "开票抬头加载失败，请稍后重试",
-                  ),
-            invoices:
-              invRes.status === "fulfilled"
-                ? null
-                : classifyQueryError(
-                    invRes.reason,
-                    "开票记录加载失败，请稍后重试",
-                  ),
-          },
-        };
-      },
+export function useStorefrontInvoiceProfilesQuery(
+  userId: string | null | undefined,
+  enabled: boolean,
+) {
+  const queryClient = useAppQueryClient();
+  const activeUserId = (userId ?? "").trim();
+  return useQuery<InvoiceProfileItem[]>(
+    {
+      queryKey: queryKeys.buyer.resource(
+        activeUserId || null,
+        "invoiceProfiles",
+      ),
+      enabled: Boolean(activeUserId) && enabled,
+      queryFn: ({ signal }) => buyerClient.loadInvoiceProfiles(signal),
     },
     queryClient,
   );

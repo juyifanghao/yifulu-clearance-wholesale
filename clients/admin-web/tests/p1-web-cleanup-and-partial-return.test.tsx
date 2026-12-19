@@ -382,11 +382,6 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
     renderWithQuery(
       <BuyerOrderCard
         order={order}
-        orderPayment={undefined}
-        latestVoucher={undefined}
-        shop={undefined}
-        orderShipments={[]}
-        existingInv={undefined}
         highlighted={false}
         pickupCodes={{}}
         quoteNowMs={Date.now()}

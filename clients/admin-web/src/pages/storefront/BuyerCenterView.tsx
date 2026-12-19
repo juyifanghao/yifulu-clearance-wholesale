@@ -4,8 +4,18 @@ import { ChevronLeft, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import { useExpiryClock } from "../../hooks/useExpiryClock";
 import { queryKeys } from "../../queries/queryKeys";
-import { useStorefrontBuyerCenterQuery } from "../../queries/storefrontQueries";
+import {
+  flattenPagedItems,
+  useStorefrontBuyerAfterSalesQuery,
+  useStorefrontBuyerAppointmentsQuery,
+  useStorefrontBuyerInvoicesQuery,
+  useStorefrontBuyerOrdersQuery,
+  useStorefrontBuyerQuotesQuery,
+  useStorefrontBuyerStatsQuery,
+  useStorefrontInvoiceProfilesQuery,
+} from "../../queries/storefrontQueries";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { classifyQueryError } from "../../utils/queryError";
 import { AfterSalesOpenModal } from "./AfterSalesOpenModal";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -16,9 +26,6 @@ import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
 import { BuyerCenterNav } from "./buyer-center/BuyerCenterNav";
 import { createKeyedActionGate } from "./buyer-center/buyerCenterGuards";
 import {
-  INITIAL_QUERY_ERRORS,
-  buildLatestVoucherByOrderMap,
-  buildPaymentByOrderMap,
   computeOrderBucketCounts,
   summarizeBuyerInquiryStats,
   type InvoiceModalTarget,
@@ -91,7 +98,6 @@ export function BuyerCenterView({
 }) {
   const queryClient = useAppQueryClient();
   const tabInstanceKey = userId ?? "buyer-center";
-  const buyerCenterQuery = useStorefrontBuyerCenterQuery(tabInstanceKey);
 
   const [actionError, setActionError] = useState("");
   const [localHighlightOrderId, setLocalHighlightOrderId] = useState("");
@@ -107,62 +113,177 @@ export function BuyerCenterView({
   }>({ invoice: null, afOrder: null });
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
 
-  const snapshot = buyerCenterQuery.data;
-  const orders = useMemo(() => snapshot?.orders ?? [], [snapshot?.orders]);
-  const shipments = useMemo(
-    () => snapshot?.shipments ?? [],
-    [snapshot?.shipments],
+  const isOrdersTab = activeTab === "orders";
+  const isQuotesTab = activeTab === "quotes";
+  const isAfterSalesTab = activeTab === "aftersales";
+  const isInvoicesTab = activeTab === "invoices";
+
+  const statsQuery = useStorefrontBuyerStatsQuery(tabInstanceKey, {
+    clearanceEnabled: capabilities.clearanceEnabled,
+  });
+  const ordersQuery = useStorefrontBuyerOrdersQuery(tabInstanceKey, isOrdersTab);
+  const quotesQuery = useStorefrontBuyerQuotesQuery(tabInstanceKey, isQuotesTab);
+  const appointmentsQuery = useStorefrontBuyerAppointmentsQuery(
+    tabInstanceKey,
+    isQuotesTab,
   );
-  const payments = useMemo(
-    () => snapshot?.payments ?? [],
-    [snapshot?.payments],
+  const afterSalesQuery = useStorefrontBuyerAfterSalesQuery(
+    tabInstanceKey,
+    isAfterSalesTab,
   );
-  const vouchers = useMemo(
-    () => snapshot?.vouchers ?? [],
-    [snapshot?.vouchers],
+  const invoicesQuery = useStorefrontBuyerInvoicesQuery(
+    tabInstanceKey,
+    isInvoicesTab,
   );
-  const quotes = useMemo(() => snapshot?.quotes ?? [], [snapshot?.quotes]);
+  const invoiceProfilesQuery = useStorefrontInvoiceProfilesQuery(
+    tabInstanceKey,
+    isInvoicesTab || Boolean(modalTargets.invoice),
+  );
+
+  const pagedOrders = useMemo(
+    () => flattenPagedItems(ordersQuery.data),
+    [ordersQuery.data],
+  );
+  const quotes = useMemo(
+    () => flattenPagedItems(quotesQuery.data),
+    [quotesQuery.data],
+  );
   const appointments = useMemo(
-    () => snapshot?.appointments ?? [],
-    [snapshot?.appointments],
+    () => flattenPagedItems(appointmentsQuery.data),
+    [appointmentsQuery.data],
   );
   const afterSales = useMemo(
-    () => snapshot?.afterSales ?? [],
-    [snapshot?.afterSales],
-  );
-  const profiles = useMemo(
-    () => snapshot?.profiles ?? [],
-    [snapshot?.profiles],
+    () => flattenPagedItems(afterSalesQuery.data),
+    [afterSalesQuery.data],
   );
   const invoices = useMemo(
-    () => snapshot?.invoices ?? [],
-    [snapshot?.invoices],
+    () => flattenPagedItems(invoicesQuery.data),
+    [invoicesQuery.data],
   );
-  const shopsById = useMemo(
-    () => snapshot?.shopsById ?? {},
-    [snapshot?.shopsById],
-  );
-  const listingImages = useMemo(
-    () => snapshot?.listingImages ?? {},
-    [snapshot?.listingImages],
-  );
-  const listingMeta = useMemo(
-    () => snapshot?.listingMeta ?? {},
-    [snapshot?.listingMeta],
-  );
-  const queryErrors = snapshot?.errors ?? INITIAL_QUERY_ERRORS;
-
-  const pickupCodes = useMemo(
-    () => ({ ...(snapshot?.pickupCodes ?? {}), ...localPickupCodes }),
-    [localPickupCodes, snapshot?.pickupCodes],
+  const profiles = useMemo(
+    () => invoiceProfilesQuery.data ?? [],
+    [invoiceProfilesQuery.data],
   );
 
-  const loading = buyerCenterQuery.isPending;
-  const topError =
-    actionError ||
-    (buyerCenterQuery.error
-      ? translateStorefrontError(buyerCenterQuery.error, "采购单据加载失败")
-      : "");
+  const effectiveHighlightOrderId =
+    highlightOrderId?.trim() || localHighlightOrderId;
+
+  const highlightMissingFromOrders =
+    isOrdersTab &&
+    Boolean(effectiveHighlightOrderId) &&
+    !ordersQuery.isPending &&
+    !pagedOrders.some((o) => o.id === effectiveHighlightOrderId);
+
+  const highlightOrderQuery = useQuery<BuyerOrder | null>(
+    {
+      queryKey: queryKeys.buyer.resource(tabInstanceKey, "orders", {
+        orderId: effectiveHighlightOrderId,
+        enrich: true,
+      }),
+      enabled: highlightMissingFromOrders,
+      queryFn: async ({ signal }) => {
+        const page = await storefrontApi.loadBuyerPage<BuyerOrder>("orders", {
+          orderId: effectiveHighlightOrderId,
+          enrich: true,
+          signal,
+        });
+        return (
+          page.items.find((item) => item.id === effectiveHighlightOrderId) ??
+          page.items[0] ??
+          null
+        );
+      },
+    },
+    queryClient,
+  );
+
+  const orders = useMemo(() => {
+    const extra = highlightOrderQuery.data;
+    if (!extra || pagedOrders.some((o) => o.id === extra.id)) {
+      return pagedOrders;
+    }
+    return [extra, ...pagedOrders];
+  }, [highlightOrderQuery.data, pagedOrders]);
+
+  const ordersError = useMemo(
+    () =>
+      ordersQuery.error
+        ? classifyQueryError(ordersQuery.error, "采购订单加载失败，请稍后重试")
+        : null,
+    [ordersQuery.error],
+  );
+  const quotesError = useMemo(
+    () =>
+      quotesQuery.error
+        ? classifyQueryError(
+            quotesQuery.error,
+            "清仓议价单加载失败，请稍后重试",
+          )
+        : null,
+    [quotesQuery.error],
+  );
+  const appointmentsError = useMemo(
+    () =>
+      appointmentsQuery.error
+        ? classifyQueryError(
+            appointmentsQuery.error,
+            "预约看货记录加载失败，请稍后重试",
+          )
+        : null,
+    [appointmentsQuery.error],
+  );
+  const afterSalesError = useMemo(
+    () =>
+      afterSalesQuery.error
+        ? classifyQueryError(
+            afterSalesQuery.error,
+            "售后与退款单加载失败，请稍后重试",
+          )
+        : null,
+    [afterSalesQuery.error],
+  );
+  const invoicesError = useMemo(
+    () =>
+      invoicesQuery.error
+        ? classifyQueryError(
+            invoicesQuery.error,
+            "开票记录加载失败，请稍后重试",
+          )
+        : null,
+    [invoicesQuery.error],
+  );
+  const profilesError = useMemo(
+    () =>
+      invoiceProfilesQuery.error
+        ? classifyQueryError(
+            invoiceProfilesQuery.error,
+            "开票抬头加载失败，请稍后重试",
+          )
+        : null,
+    [invoiceProfilesQuery.error],
+  );
+
+  const loading = isOrdersTab
+    ? ordersQuery.isPending
+    : isQuotesTab
+      ? quotesQuery.isPending || appointmentsQuery.isPending
+      : isAfterSalesTab
+        ? afterSalesQuery.isPending
+        : isInvoicesTab
+          ? invoicesQuery.isPending || invoiceProfilesQuery.isPending
+          : false;
+
+  const isRefreshing =
+    statsQuery.isFetching ||
+    (isOrdersTab
+      ? ordersQuery.isFetching || highlightOrderQuery.isFetching
+      : isQuotesTab
+        ? quotesQuery.isFetching || appointmentsQuery.isFetching
+        : isAfterSalesTab
+          ? afterSalesQuery.isFetching
+          : isInvoicesTab
+            ? invoicesQuery.isFetching || invoiceProfilesQuery.isFetching
+            : false);
 
   const trackingQuery = useQuery<TrackingResultView>(
     {
@@ -235,9 +356,6 @@ export function BuyerCenterView({
     }
   }, [activeTab, userId, closeTrackingModal]);
 
-  const effectiveHighlightOrderId =
-    highlightOrderId?.trim() || localHighlightOrderId;
-
   const handleOpenOrder = useCallback(
     (orderId: string) => {
       const cleanId = orderId.trim();
@@ -255,10 +373,54 @@ export function BuyerCenterView({
     [onOpenOrder, onTabChange],
   );
 
-  const loadAll = useCallback(async () => {
+  const refreshActiveTab = useCallback(async () => {
     setActionError("");
-    await buyerCenterQuery.refetch();
-  }, [buyerCenterQuery]);
+    const tasks: Array<Promise<unknown>> = [statsQuery.refetch()];
+    if (isOrdersTab) {
+      tasks.push(ordersQuery.refetch());
+      if (highlightMissingFromOrders) {
+        tasks.push(highlightOrderQuery.refetch());
+      }
+      if (modalTargets.invoice) {
+        tasks.push(invoiceProfilesQuery.refetch());
+      }
+    } else if (isQuotesTab) {
+      tasks.push(quotesQuery.refetch(), appointmentsQuery.refetch());
+    } else if (isAfterSalesTab) {
+      tasks.push(afterSalesQuery.refetch());
+    } else if (isInvoicesTab) {
+      tasks.push(invoicesQuery.refetch(), invoiceProfilesQuery.refetch());
+    }
+    await Promise.allSettled(tasks);
+  }, [
+    appointmentsQuery,
+    afterSalesQuery,
+    highlightMissingFromOrders,
+    highlightOrderQuery,
+    invoiceProfilesQuery,
+    invoicesQuery,
+    isAfterSalesTab,
+    isInvoicesTab,
+    isOrdersTab,
+    isQuotesTab,
+    modalTargets.invoice,
+    ordersQuery,
+    quotesQuery,
+    statsQuery,
+  ]);
+
+  const invalidateAfterModalSubmit = useCallback(
+    async (resources: ReadonlyArray<string>) => {
+      await Promise.allSettled(
+        resources.map((resource) =>
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.buyer.resourcePrefix(tabInstanceKey, resource),
+          }),
+        ),
+      );
+    },
+    [queryClient, tabInstanceKey],
+  );
 
   const copyText = useCallback(
     (value: string, label: string) => {
@@ -274,25 +436,9 @@ export function BuyerCenterView({
     [onNotify],
   );
 
-  const paymentByOrderId = useMemo(
-    () => buildPaymentByOrderMap(payments),
-    [payments],
-  );
-  const latestVoucherByOrderId = useMemo(
-    () => buildLatestVoucherByOrderMap(payments, vouchers),
-    [payments, vouchers],
-  );
   const bucketCounts = useMemo(
-    () => computeOrderBucketCounts(orders, paymentByOrderId),
-    [orders, paymentByOrderId],
-  );
-  const ordersById = useMemo(
-    () => new Map(orders.map((order) => [order.id, order])),
+    () => computeOrderBucketCounts(orders),
     [orders],
-  );
-  const invoicesByOrder = useMemo(
-    () => new Map(invoices.map((inv) => [inv.orderId, inv])),
-    [invoices],
   );
 
   const expiryTimestamps = useMemo(() => {
@@ -306,16 +452,7 @@ export function BuyerCenterView({
         timestamps.push(q.expiresAt, q._lot?.expiresAt);
       }
     }
-    for (const s of shipments) {
-      if (s.method === "PICKUP" && s.state === "READY") {
-        timestamps.push(s.pickupExpiresAt);
-      }
-    }
-    for (const apt of appointments as ReadonlyArray<
-      (typeof appointments)[number] & {
-        _lot?: { expiresAt?: string | null } | null;
-      }
-    >) {
+    for (const apt of appointments) {
       const st = String(apt.state ?? "REQUESTED").trim().toUpperCase();
       if (st === "REQUESTED" || st === "ACCEPTED" || st === "CONFIRMED") {
         timestamps.push(apt.requestedAt, apt._lot?.expiresAt);
@@ -329,35 +466,60 @@ export function BuyerCenterView({
       ) {
         timestamps.push(order.expiresAt);
       }
+      for (const s of order._shipments ?? []) {
+        if (s.method === "PICKUP" && s.state === "READY") {
+          timestamps.push(s.pickupExpiresAt);
+        }
+      }
     }
     return timestamps;
-  }, [appointments, orders, quotes, shipments]);
+  }, [appointments, orders, quotes]);
 
   const [quoteNowMs, refreshQuoteNow] = useExpiryClock(expiryTimestamps);
 
-  const { activeInquiries: pendingInquiriesCount } = summarizeBuyerInquiryStats(
-    quotes,
-    appointments,
-    quoteNowMs,
-  );
+  const ordersLoadedAll = ordersQuery.isSuccess && !ordersQuery.hasNextPage;
+  const inquiriesLoadedAll =
+    quotesQuery.isSuccess &&
+    appointmentsQuery.isSuccess &&
+    !quotesQuery.hasNextPage &&
+    !appointmentsQuery.hasNextPage;
+
+  const pendingOrdersCount = ordersLoadedAll
+    ? bucketCounts.PENDING_PAY +
+      bucketCounts.PENDING_RECEIVE +
+      bucketCounts.PENDING_PICKUP +
+      bucketCounts.EXCEPTION
+    : (statsQuery.data?.pendingPay ?? 0) +
+      (statsQuery.data?.pendingReceive ?? 0) +
+      (statsQuery.data?.pendingPickup ?? 0);
+
+  const pendingInquiriesCount = inquiriesLoadedAll
+    ? summarizeBuyerInquiryStats(quotes, appointments, quoteNowMs)
+        .activeInquiries
+    : (statsQuery.data?.activeInquiries ?? 0);
+
   const hasHistoricalInquiries = quotes.length > 0 || appointments.length > 0;
-  const readyForCurrentUser = Boolean(!loading && buyerCenterQuery.isSuccess);
+  const inquiriesSettled =
+    !quotesQuery.isPending &&
+    !appointmentsQuery.isPending &&
+    quotesQuery.isSuccess &&
+    appointmentsQuery.isSuccess;
 
   useEffect(() => {
     if (
       !capabilities.clearanceEnabled &&
-      readyForCurrentUser &&
-      activeTab === "quotes" &&
+      isQuotesTab &&
+      inquiriesSettled &&
       !hasHistoricalInquiries
     ) {
       onTabChange("orders");
     }
   }, [
-    activeTab,
     capabilities.clearanceEnabled,
     hasHistoricalInquiries,
+    inquiriesSettled,
+    isQuotesTab,
     onTabChange,
-    readyForCurrentUser,
   ]);
 
   const handleSecurityCompleted = useCallback(() => {
@@ -393,12 +555,12 @@ export function BuyerCenterView({
           <button
             type="button"
             className={SF_BTN_GHOST_SM}
-            disabled={buyerCenterQuery.isFetching}
-            onClick={() => void loadAll()}
+            disabled={isRefreshing}
+            onClick={() => void refreshActiveTab()}
           >
             <RefreshCw
               size={14}
-              className={buyerCenterQuery.isFetching ? "animate-spin" : ""}
+              className={isRefreshing ? "animate-spin" : ""}
             />
             刷新状态
           </button>
@@ -411,33 +573,26 @@ export function BuyerCenterView({
           clearanceEnabled={
             capabilities.clearanceEnabled || hasHistoricalInquiries
           }
-          pendingOrdersCount={
-            bucketCounts.PENDING_PAY +
-            bucketCounts.PENDING_RECEIVE +
-            bucketCounts.PENDING_PICKUP +
-            bucketCounts.EXCEPTION
-          }
+          pendingOrdersCount={pendingOrdersCount}
           pendingInquiriesCount={pendingInquiriesCount}
           onTabChange={onTabChange}
         />
 
         <div className="min-w-0 space-y-4">
-          {topError && (
+          {actionError && (
             <div
               className={`${SF_ALERT_ERROR} flex items-center justify-between gap-2`}
               role="alert"
             >
-              <span>{topError}</span>
-              {actionError && (
-                <button
-                  type="button"
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-status-danger/80 hover:bg-red-200/50 hover:text-status-danger"
-                  onClick={() => setActionError("")}
-                  aria-label="关闭错误提示"
-                >
-                  <X size={14} />
-                </button>
-              )}
+              <span>{actionError}</span>
+              <button
+                type="button"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-status-danger/80 hover:bg-red-200/50 hover:text-status-danger"
+                onClick={() => setActionError("")}
+                aria-label="关闭错误提示"
+              >
+                <X size={14} />
+              </button>
             </div>
           )}
 
@@ -451,27 +606,22 @@ export function BuyerCenterView({
           )}
 
           <div hidden={loading}>
-            {activeTab === "orders" ? (
+            {isOrdersTab ? (
               <BuyerOrdersTab
                 key={tabInstanceKey}
                 actionGateRef={actionGateRef}
                 capabilities={capabilities}
                 initialOrderBucket={initialOrderBucket}
                 orders={orders}
-                shipments={shipments}
-                shopsById={shopsById}
-                paymentByOrderId={paymentByOrderId}
-                latestVoucherByOrderId={latestVoucherByOrderId}
-                invoicesByOrder={invoicesByOrder}
                 bucketCounts={bucketCounts}
                 highlightOrderId={effectiveHighlightOrderId}
-                pickupCodes={pickupCodes}
+                pickupCodes={localPickupCodes}
                 quoteNowMs={quoteNowMs}
-                ordersError={queryErrors.orders}
-                shipmentsError={snapshot?.errors.shipments ?? null}
-                paymentsError={snapshot?.errors.payments ?? null}
-                vouchersError={snapshot?.errors.vouchers ?? null}
-                onReload={loadAll}
+                ordersError={ordersError}
+                hasMore={Boolean(ordersQuery.hasNextPage)}
+                loadingMore={ordersQuery.isFetchingNextPage}
+                onLoadMore={() => void ordersQuery.fetchNextPage()}
+                onReload={refreshActiveTab}
                 onBackToMarket={onBackToMarket}
                 onOpenShop={onOpenShop}
                 onOpenProductById={onOpenProductById}
@@ -495,7 +645,7 @@ export function BuyerCenterView({
                 onReorder={onReorder}
                 onNotify={onNotify}
               />
-            ) : activeTab === "quotes" ? (
+            ) : isQuotesTab ? (
               <BuyerInquiriesTab
                 key={tabInstanceKey}
                 actionGateRef={actionGateRef}
@@ -503,14 +653,19 @@ export function BuyerCenterView({
                 initialInquirySubTab={initialInquirySubTab}
                 quotes={quotes}
                 appointments={appointments}
-                shopsById={shopsById}
-                listingImages={listingImages}
-                listingMeta={listingMeta}
                 quoteNowMs={quoteNowMs}
-                quotesError={queryErrors.quotes}
-                appointmentsError={queryErrors.appointments}
+                quotesError={quotesError}
+                appointmentsError={appointmentsError}
+                hasMoreQuotes={Boolean(quotesQuery.hasNextPage)}
+                loadingMoreQuotes={quotesQuery.isFetchingNextPage}
+                onLoadMoreQuotes={() => void quotesQuery.fetchNextPage()}
+                hasMoreAppointments={Boolean(appointmentsQuery.hasNextPage)}
+                loadingMoreAppointments={appointmentsQuery.isFetchingNextPage}
+                onLoadMoreAppointments={() =>
+                  void appointmentsQuery.fetchNextPage()
+                }
                 onSyncQuoteNow={refreshQuoteNow}
-                onReload={loadAll}
+                onReload={refreshActiveTab}
                 onBackToMarket={onBackToMarket}
                 onOpenProductById={onOpenProductById}
                 onCheckoutWithQuote={onCheckoutWithQuote}
@@ -518,14 +673,16 @@ export function BuyerCenterView({
                 onDataChanged={onDataChanged}
                 onNotify={onNotify}
               />
-            ) : activeTab === "aftersales" ? (
+            ) : isAfterSalesTab ? (
               <BuyerAfterSalesTab
                 key={tabInstanceKey}
                 actionGateRef={actionGateRef}
                 afterSales={afterSales}
-                shopsById={shopsById}
-                afterSalesError={queryErrors.afterSales}
-                onReload={loadAll}
+                afterSalesError={afterSalesError}
+                hasMore={Boolean(afterSalesQuery.hasNextPage)}
+                loadingMore={afterSalesQuery.isFetchingNextPage}
+                onLoadMore={() => void afterSalesQuery.fetchNextPage()}
+                onReload={refreshActiveTab}
                 onOpenOrder={handleOpenOrder}
                 onNotify={onNotify}
               />
@@ -540,12 +697,13 @@ export function BuyerCenterView({
                 actionGateRef={actionGateRef}
                 profiles={profiles}
                 invoices={invoices}
-                ordersById={ordersById}
-                shopsById={shopsById}
-                invoicesError={queryErrors.invoices}
-                profilesError={queryErrors.profiles}
+                invoicesError={invoicesError}
+                profilesError={profilesError}
+                hasMore={Boolean(invoicesQuery.hasNextPage)}
+                loadingMore={invoicesQuery.isFetchingNextPage}
+                onLoadMore={() => void invoicesQuery.fetchNextPage()}
                 onOpenInvoiceModal={setInvoiceModalTarget}
-                onReload={loadAll}
+                onReload={refreshActiveTab}
                 onNotify={onNotify}
               />
             )}
@@ -567,24 +725,28 @@ export function BuyerCenterView({
         existingInvoice={modalTargets.invoice?.existingInvoice ?? null}
         shopTaxPolicy={
           modalTargets.invoice?.order
-            ? (shopsById[modalTargets.invoice.order.merchantId]?.taxPolicy ??
+            ? (modalTargets.invoice.order.taxPolicySnapshot ??
+              modalTargets.invoice.order._taxPolicy ??
+              modalTargets.invoice.existingInvoice?._taxPolicy ??
               null)
             : null
         }
         profiles={profiles}
         onClose={() => setInvoiceModalTarget(null)}
-        onSubmitted={loadAll}
+        onSubmitted={async () => {
+          await invalidateAfterModalSubmit(["orders", "invoices", "stats"]);
+        }}
         onNotify={onNotify}
       />
 
       <AfterSalesOpenModal
         userId={userId}
         order={modalTargets.afOrder}
-        shipments={shipments}
+        shipments={modalTargets.afOrder?._shipments ?? []}
         onClose={() => setAfOrder(null)}
         onSubmitted={async () => {
+          await invalidateAfterModalSubmit(["orders", "aftersales", "stats"]);
           onTabChange("aftersales");
-          await loadAll();
         }}
         onNotify={onNotify}
       />

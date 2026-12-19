@@ -1,6 +1,5 @@
 import { api } from "../../services/api";
 import {
-  MAX_STOREFRONT_CURSOR_PAGES,
   buyerClient,
   fallbackMediaProxyUrlOf,
   isDirectPublicMediaUrl,
@@ -11,7 +10,6 @@ import {
 } from "../../services/buyerClient";
 
 export {
-  MAX_STOREFRONT_CURSOR_PAGES,
   fallbackMediaProxyUrlOf,
   isDirectPublicMediaUrl,
   mediaUrlOf,

@@ -9,7 +9,6 @@ import {
   type BuyerPayment,
   type BuyerQuote,
   type BuyerShipment,
-  type BuyerVoucher,
   type CartView,
   type CatalogDetail,
   type CatalogItem,
@@ -47,8 +46,6 @@ import { httpClient, type PagedResponse } from "./httpClient";
 import { captureSessionSnapshot, getSessionEpoch } from "./sessionGuard";
 import type { CommandReceiptResult } from "./txRecoveryStore";
 import { configuredApiBase } from "./webTransport";
-
-export const MAX_STOREFRONT_CURSOR_PAGES = 50;
 
 export interface CatalogQueryParams {
   scene?: string;
@@ -113,25 +110,6 @@ export function translateBuyerError(
   fallback = "操作未能完成，请稍后重试",
 ): string {
   return formatSurfaceError(cause, "buyer", fallback);
-}
-
-export async function collectBuyerCursorPages<T>(
-  fetchPage: (cursor: string) => Promise<PagedResponse<T>>,
-  maxPages = MAX_STOREFRONT_CURSOR_PAGES,
-): Promise<T[]> {
-  const items: T[] = [];
-  let cursor = "";
-  const seenCursors = new Set<string>();
-  const pageCap = Number.isFinite(maxPages) ? Math.max(1, Math.floor(maxPages)) : 1;
-  for (let pageIdx = 0; pageIdx < pageCap; pageIdx += 1) {
-    const page = await fetchPage(cursor);
-    items.push(...page.items);
-    const next = page.nextCursor ? page.nextCursor.trim() : "";
-    if (!next || seenCursors.has(next)) break;
-    seenCursors.add(next);
-    cursor = next;
-  }
-  return items;
 }
 
 export function buyerRequest<P extends KnownApiPath>(
@@ -343,32 +321,6 @@ export const buyerClient = {
     });
   },
 
-  loadBuyerView<T>(
-    view: string,
-    state?: string,
-    options?: {
-      orderId?: string;
-      enrich?: boolean;
-      maxPages?: number;
-      signal?: AbortSignal;
-    },
-  ): Promise<T[]> {
-    return collectBuyerCursorPages<T>(
-      (cursor) =>
-        this.loadBuyerPage<T>(view, {
-          state,
-          orderId: options?.orderId,
-          enrich: options?.enrich,
-          cursor,
-          signal: options?.signal,
-        }),
-      options?.maxPages,
-    );
-  },
-
-  loadBuyerOrders(state?: string, signal?: AbortSignal): Promise<BuyerOrder[]> {
-    return this.loadBuyerView<BuyerOrder>("orders", state, { signal });
-  },
   loadOrderDetail(orderId: string, signal?: AbortSignal): Promise<BuyerOrder> {
     return buyerRequest<BuyerOrder>(
       `/api/resources/orders/${encodeURIComponent(orderId)}`,
@@ -384,46 +336,23 @@ export const buyerClient = {
       { signal },
     );
   },
-  loadBuyerShipments(signal?: AbortSignal): Promise<BuyerShipment[]> {
-    return this.loadBuyerView<BuyerShipment>("shipments", undefined, { signal });
-  },
-  loadBuyerPayments(
+  async loadBuyerPayments(
     signal?: AbortSignal,
     options?: { orderId?: string },
   ): Promise<BuyerPayment[]> {
-    return this.loadBuyerView<BuyerPayment>("payments", undefined, {
-      orderId: options?.orderId,
-      maxPages: options?.orderId ? 1 : undefined,
-      signal,
-    });
-  },
-  loadBuyerVouchers(signal?: AbortSignal): Promise<BuyerVoucher[]> {
-    return this.loadBuyerView<BuyerVoucher>("vouchers", undefined, { signal });
-  },
-  loadBuyerQuotes(signal?: AbortSignal): Promise<BuyerQuote[]> {
-    return this.loadBuyerView<BuyerQuote>("quotes", undefined, {
-      enrich: true,
-      signal,
-    });
-  },
-  loadBuyerAppointments(signal?: AbortSignal): Promise<BuyerAppointment[]> {
-    return this.loadBuyerView<BuyerAppointment>("appointments", undefined, {
-      enrich: true,
-      signal,
-    });
-  },
-  loadBuyerAfterSales(signal?: AbortSignal): Promise<BuyerAfterSales[]> {
-    return this.loadBuyerView<BuyerAfterSales>("aftersales", undefined, {
-      signal,
-    });
+    return (
+      await this.loadBuyerPage<BuyerPayment>("payments", {
+        orderId: options?.orderId,
+        signal,
+      })
+    ).items;
   },
   async loadInvoiceProfiles(signal?: AbortSignal): Promise<InvoiceProfileItem[]> {
-    const all = await this.loadBuyerView<InvoiceProfileItem>(
+    const page = await this.loadBuyerPage<InvoiceProfileItem>(
       "invoiceProfiles",
-      undefined,
       { signal },
     );
-    return all.filter((item) => item.state === "ACTIVE");
+    return page.items.filter((item) => item.state === "ACTIVE");
   },
   loadInvoiceDetail(
     id: string,
@@ -433,11 +362,6 @@ export const buyerClient = {
       `/api/resources/invoices/${encodeURIComponent(id)}`,
       { signal },
     );
-  },
-  loadBuyerInvoices(signal?: AbortSignal): Promise<InvoiceRequestItem[]> {
-    return this.loadBuyerView<InvoiceRequestItem>("invoices", undefined, {
-      signal,
-    });
   },
 
   async changeCart(

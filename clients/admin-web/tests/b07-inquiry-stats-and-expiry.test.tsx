@@ -95,13 +95,12 @@ function BuyerStatsProbe({ userId }: { userId: string }) {
 }
 
 function mockBuyerCenterEmptySurfaces() {
-  vi.spyOn(buyerClient, "loadBuyerOrders").mockResolvedValue([]);
-  vi.spyOn(buyerClient, "loadBuyerShipments").mockResolvedValue([]);
+  vi.spyOn(buyerClient, "loadBuyerPage").mockResolvedValue({
+    items: [],
+    nextCursor: null,
+  });
   vi.spyOn(buyerClient, "loadBuyerPayments").mockResolvedValue([]);
-  vi.spyOn(buyerClient, "loadBuyerVouchers").mockResolvedValue([]);
-  vi.spyOn(buyerClient, "loadBuyerAfterSales").mockResolvedValue([]);
   vi.spyOn(buyerClient, "loadInvoiceProfiles").mockResolvedValue([]);
-  vi.spyOn(buyerClient, "loadBuyerInvoices").mockResolvedValue([]);
   vi.spyOn(buyerClient, "loadShop").mockImplementation(
     async (merchantId): Promise<ShopDetail> => ({
       merchantId,
@@ -330,10 +329,11 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     ];
 
     mockBuyerCenterEmptySurfaces();
-    vi.spyOn(buyerClient, "loadBuyerQuotes").mockResolvedValue(mixedQuotes);
-    vi.spyOn(buyerClient, "loadBuyerAppointments").mockResolvedValue(
-      mixedAppointments,
-    );
+    vi.spyOn(buyerClient, "loadBuyerPage").mockImplementation(async (view) => {
+      if (view === "quotes") return { items: mixedQuotes as never[], nextCursor: null };
+      if (view === "appointments") return { items: mixedAppointments as never[], nextCursor: null };
+      return { items: [], nextCursor: null };
+    });
     const dashboardSpy = vi
       .spyOn(buyerClient, "loadBuyerDashboardStats")
       .mockResolvedValue({
@@ -475,12 +475,13 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     ];
 
     mockBuyerCenterEmptySurfaces();
-    const loadAptsSpy = vi
-      .spyOn(buyerClient, "loadBuyerAppointments")
-      .mockResolvedValue(appointments);
-    const loadQuotesSpy = vi
-      .spyOn(buyerClient, "loadBuyerQuotes")
-      .mockResolvedValue(quotes);
+    const loadPageSpy = vi
+      .spyOn(buyerClient, "loadBuyerPage")
+      .mockImplementation(async (view) => {
+        if (view === "quotes") return { items: quotes as never[], nextCursor: null };
+        if (view === "appointments") return { items: appointments as never[], nextCursor: null };
+        return { items: [], nextCursor: null };
+      });
 
     const queryClient = createAppQueryClient();
     registerAppQueryClient(queryClient);
@@ -507,8 +508,8 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
       await vi.advanceTimersByTimeAsync(50);
     });
 
-    const initialQuoteCalls = loadQuotesSpy.mock.calls.length;
-    const initialAptCalls = loadAptsSpy.mock.calls.length;
+    const initialQuoteCalls = loadPageSpy.mock.calls.filter(([v]) => v === "quotes").length;
+    const initialAptCalls = loadPageSpy.mock.calls.filter(([v]) => v === "appointments").length;
     expect(initialAptCalls).toBe(1);
 
     // Initially: 1 actionable quote + 1 actionable appointment => sidebar badge = 2
@@ -529,8 +530,8 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
       await vi.advanceTimersByTimeAsync(11_000);
     });
 
-    expect(loadQuotesSpy.mock.calls.length).toBe(initialQuoteCalls);
-    expect(loadAptsSpy.mock.calls.length).toBe(initialAptCalls);
+    expect(loadPageSpy.mock.calls.filter(([v]) => v === "quotes").length).toBe(initialQuoteCalls);
+    expect(loadPageSpy.mock.calls.filter(([v]) => v === "appointments").length).toBe(initialAptCalls);
 
     expect(screen.queryByText("待商家确认")).toBeNull();
     expect(screen.getByText("预约已过期")).toBeTruthy();
@@ -609,7 +610,6 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
           initialInquirySubTab="appointments"
           quotes={[]}
           appointments={[reqAptWithExpiringLot, accAptWithExpiringLot]}
-          shopsById={{}}
           quoteNowMs={baseMs}
           quotesError={null}
           appointmentsError={null}
@@ -670,7 +670,6 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
           initialInquirySubTab="appointments"
           quotes={[]}
           appointments={[reqAptWithExpiringLot, accAptWithExpiringLot]}
-          shopsById={{}}
           quoteNowMs={afterLotExpiredMs}
           quotesError={null}
           appointmentsError={null}

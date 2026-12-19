@@ -1091,6 +1091,41 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
       const view = parsedUrl.searchParams.get("view") ?? "";
       const scope = parsedUrl.searchParams.get("scope") ?? "";
       const merchantId = parsedUrl.searchParams.get("merchantId") ?? "";
+      const enrich = parsedUrl.searchParams.get("enrich") === "true";
+      const orderIdFilter = parsedUrl.searchParams.get("orderId") ?? "";
+      const shopNameOf = (mid) =>
+        shops.get(mid)?.shopName || merchants.get(mid)?.legalName || "";
+      const sellerTypeOf = (mid) => merchants.get(mid)?.sellerType ?? null;
+      const taxPolicyOf = (mid) => merchants.get(mid)?.taxPolicy ?? null;
+      const firstListingImage = (listingId, scene) => {
+        const listing = listings.get(listingId);
+        const detail =
+          scene === "CLEARANCE"
+            ? lots.get(listing?.targetId ?? listingId)
+            : offers.get(listing?.targetId ?? listingId);
+        const imgs =
+          scene === "CLEARANCE" ? detail?.disclosure?.images : detail?.images;
+        return Array.isArray(imgs) && imgs[0] ? String(imgs[0]) : "";
+      };
+      const toBuyerShipmentSummary = (s) => ({
+        id: s.id,
+        orderId: s.orderId ?? "",
+        merchantId: s.merchantId ?? "",
+        method: s.method ?? "SHIP",
+        state: s.state ?? "SHIPPED",
+        fulfillmentMode: s.fulfillmentMode ?? "COMPANY_WAREHOUSE",
+        carrier: s.carrier ?? "",
+        trackingNo: s.trackingNo ?? "",
+        previousCarrier: s.previousCarrier ?? "",
+        previousTrackingNo: s.previousTrackingNo ?? "",
+        trackingCorrectionCount: Number(s.trackingCorrectionCount ?? 0),
+        pickupLocation: s.pickupLocation ?? "",
+        quantities: s.quantities ?? {},
+        received: s.received ?? {},
+        inTransitRefunded: s.inTransitRefunded ?? {},
+        pickupExpiresAt: s.pickupExpiresAt ?? null,
+        shippedAt: s.shippedAt ?? null,
+      });
       if (view === "listings") {
         const items = [...listings.values()]
           .filter((l) => !merchantId || l.merchantId === merchantId)
@@ -1110,10 +1145,72 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
         return;
       }
       if (view === "orders") {
-        const items = [...orders.values()].filter((o) =>
-          scope === "buyer" ? o.ownerId === actor?.id : !merchantId || o.merchantId === merchantId,
+        const baseOrders = [...orders.values()].filter((o) =>
+          (scope === "buyer" ? o.ownerId === actor?.id : !merchantId || o.merchantId === merchantId) &&
+          (!orderIdFilter || o.id === orderIdFilter),
         );
-        sendJson(res, 200, { items, nextCursor: null });
+        if (scope === "buyer" && enrich) {
+          const allPayments = [...payments.values()].filter((p) => p.ownerId === actor?.id);
+          const allShipments = [...shipments.values()].filter((s) => s.ownerId === actor?.id);
+          const nowMs = Date.now();
+          const items = baseOrders.map((o) => {
+            const oShipments = allShipments.filter((s) => s.orderId === o.id);
+            const oPayments = allPayments
+              .filter((p) => p.orderId === o.id)
+              .sort((a, b) => String(b.paidAt ?? b.id).localeCompare(String(a.paidAt ?? a.id)));
+            const latestPayment =
+              oPayments.find((p) => p.state === "SUCCEEDED") ?? oPayments[0] ?? null;
+            const lineImages = {};
+            for (const line of o.lines ?? []) {
+              const first = firstListingImage(line.listingId, o.scene);
+              if (first && !lineImages[line.listingId]) lineImages[line.listingId] = first;
+            }
+            const actions = [];
+            if (o.state === "AWAITING_FREIGHT_CONFIRM") actions.push("CONFIRM_FREIGHT");
+            if (o.paymentState === "UNPAID" && o.state === "PENDING_PAYMENT") actions.push("PAY");
+            if (o.paymentState === "UNPAID" && (o.state === "PENDING_PAYMENT" || o.state === "AWAITING_FREIGHT_QUOTE")) {
+              actions.push("CANCEL");
+            }
+            if (oShipments.some((s) => s.state === "SHIPPED" && s.method === "SHIP")) actions.push("CONFIRM_RECEIPT");
+            if (
+              o.state === "ACTIVE" &&
+              Number(o.refundBudget?.held ?? 0) === 0 &&
+              oShipments.some(
+                (s) =>
+                  s.state === "READY" &&
+                  s.method === "PICKUP" &&
+                  s.pickupExpiresAt &&
+                  Date.parse(s.pickupExpiresAt) > nowMs,
+              )
+            ) {
+              actions.push("VIEW_PICKUP_CODE");
+            }
+            const remaining =
+              Number(o.totalCents ?? 0) -
+              Number(o.refundBudget?.held ?? 0) -
+              Number(o.refundBudget?.refunded ?? 0);
+            if (o.paymentState === "PAID" && (o.state === "ACTIVE" || o.state === "COMPLETED") && remaining > 0) {
+              actions.push("OPEN_AFTERSALES");
+            }
+            if (o.paymentState === "PAID" && o.state === "COMPLETED") actions.push("APPLY_INVOICE");
+            return {
+              ...o,
+              _shopName: shopNameOf(o.merchantId),
+              _sellerType: sellerTypeOf(o.merchantId),
+              _taxPolicy: taxPolicyOf(o.merchantId),
+              _lineImages: lineImages,
+              _shipments: oShipments.map(toBuyerShipmentSummary),
+              _latestPayment: latestPayment,
+              _latestVoucher: null,
+              _invoiceState: null,
+              _latestInvoice: null,
+              _allowedActions: actions,
+            };
+          });
+          sendJson(res, 200, { items, nextCursor: null });
+          return;
+        }
+        sendJson(res, 200, { items: baseOrders, nextCursor: null });
         return;
       }
       if (view === "shipments") {
@@ -1126,12 +1223,26 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
       if (view === "aftersales") {
         const items = [...afterSales.values()]
           .filter((a) => (scope === "buyer" ? a.ownerId === actor?.id : !merchantId || a.merchantId === merchantId))
-          .map((a) => ({ ...a, _order: orders.get(a.orderId) }));
+          .map((a) => ({
+            ...a,
+            _order: orders.get(a.orderId) ?? null,
+            ...(scope === "buyer" && enrich
+              ? {
+                  _shopName: shopNameOf(a.merchantId),
+                  _sellerType: sellerTypeOf(a.merchantId),
+                }
+              : {}),
+          }));
         sendJson(res, 200, { items, nextCursor: null });
         return;
       }
+      if (scope === "buyer" && (view === "quotes" || view === "appointments" || view === "invoices" || view === "invoiceProfiles")) {
+        sendJson(res, 200, { items: [], nextCursor: null });
+        return;
+      }
       if (view === "payments") {
-        sendJson(res, 200, { items: [...payments.values()], nextCursor: null });
+        const items = [...payments.values()].filter((p) => !orderIdFilter || p.orderId === orderIdFilter);
+        sendJson(res, 200, { items, nextCursor: null });
         return;
       }
       if (view === "refunds") {

@@ -600,8 +600,7 @@ describe("B09 #472 #473 #477 #479: 买家发票抬头清洗、编辑、下载错
       <BuyerInvoicesTab
         actionGateRef={gateRef}
         profiles={[prof]}
-        invoices={[issuedInvoice]}
-        ordersById={new Map([[issuedInvoice.orderId, makeOrder()]])}
+        invoices={[{ ...issuedInvoice, _order: makeOrder() }]}
         invoicesError={null}
         profilesError={null}
         onOpenInvoiceModal={vi.fn()}

@@ -247,7 +247,6 @@ describe("Slice-2A partial compensation and counter-offer frontend contracts", (
       <BuyerAfterSalesTab
         actionGateRef={{ current: createKeyedActionGate() }}
         afterSales={[counterCase]}
-        shopsById={{}}
         afterSalesError={null}
         onReload={onReload}
         onNotify={onNotify}
@@ -311,7 +310,6 @@ describe("Slice-2A partial compensation and counter-offer frontend contracts", (
       <BuyerAfterSalesTab
         actionGateRef={{ current: createKeyedActionGate() }}
         afterSales={[refundedBuyerCase]}
-        shopsById={{}}
         afterSalesError={null}
         onReload={vi.fn().mockResolvedValue(undefined)}
         onNotify={vi.fn()}

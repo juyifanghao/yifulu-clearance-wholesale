@@ -1,6 +1,5 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import {
-  AlertTriangle,
   Clock,
   Copy,
   FileText,
@@ -10,7 +9,6 @@ import {
 } from "lucide-react";
 import { computeBuyerOrderFulfillmentQuantities } from "../../../domain/buyerOrderView";
 import { PURCHASE_PURPOSE_LABEL } from "../../../constants/domainLabels";
-import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
   OrderPhoto,
   PriceDisplay,
@@ -35,14 +33,7 @@ import {
   orderStatusInfo,
   shortDocNo,
 } from "../storefrontFormat";
-import type {
-  BuyerOrder,
-  BuyerPayment,
-  BuyerShipment,
-  BuyerVoucher,
-  InvoiceRequestItem,
-  ShopDetail,
-} from "../storefrontTypes";
+import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
 import { BuyerOrderShipmentStrip } from "./BuyerOrderShipmentStrip";
 import {
   storefrontToneBadgeClass,
@@ -57,17 +48,10 @@ const LazyOrderProcurementDocumentModal = lazy(() =>
 
 export function BuyerOrderCard({
   order,
-  orderPayment,
-  latestVoucher,
-  shop,
-  orderShipments,
-  shipmentsError = null,
-  existingInv,
   highlighted,
   pickupCodes,
   quoteNowMs,
   actionBusyId,
-  onReload,
   onNotify,
   onOpenShop,
   onOpenProductById,
@@ -84,17 +68,10 @@ export function BuyerOrderCard({
   onOpenAfterSales,
 }: {
   order: BuyerOrder;
-  orderPayment: BuyerPayment | undefined;
-  latestVoucher: BuyerVoucher | undefined;
-  shop: ShopDetail | undefined;
-  orderShipments: BuyerShipment[];
-  shipmentsError?: QueryErrorInfo | null;
-  existingInv: InvoiceRequestItem | undefined;
   highlighted: boolean;
   pickupCodes: Record<string, string>;
   quoteNowMs: number;
   actionBusyId: string;
-  onReload?: () => void;
   onNotify?: (text: string, tone?: "success" | "info" | "warning") => void;
   onOpenShop: (merchantId: string) => void;
   onOpenProductById: (listingId: string) => void;
@@ -116,12 +93,16 @@ export function BuyerOrderCard({
   const [docOrderId, setDocOrderId] = useState<string | null>(null);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
   const downloadingInvoiceRef = useRef(false);
+  const orderPayment = order._latestPayment ?? undefined;
+  const latestVoucher = order._latestVoucher ?? undefined;
+  const orderShipments = order._shipments ?? [];
+  const existingInv = order._latestInvoice ?? undefined;
   const status = orderStatusInfo(order, orderPayment);
   const fulfillment = computeBuyerOrderFulfillmentQuantities(order);
-  const shopName = shop?.shopName || "认证源头商家";
-  const isSelfOperated =
-    (order.sellerType || shop?.sellerType) === "SELF_OPERATED";
-  const effectiveTaxPolicy = order.taxPolicySnapshot ?? shop?.taxPolicy ?? null;
+  const shopName = order._shopName || "认证源头商家";
+  const resolvedSellerType = order._sellerType ?? order.sellerType ?? undefined;
+  const isSelfOperated = resolvedSellerType === "SELF_OPERATED";
+  const effectiveTaxPolicy = order.taxPolicySnapshot ?? order._taxPolicy ?? null;
   const supportedInvoiceTypes = effectiveTaxPolicy?.supportedInvoiceTypes ?? [];
   const supportsOnlineInvoice =
     isSelfOperated || supportedInvoiceTypes.length > 0;
@@ -161,7 +142,7 @@ export function BuyerOrderCard({
     fulfillment.shippedQty > 0;
   const { invoiceableCents } = computeBuyerOrderInvoiceableCents(
     order,
-    shop?.taxPolicy,
+    order._taxPolicy ?? undefined,
   );
   const canResubmitRedFlushed =
     existingInv?.state === "RED_FLUSHED" &&
@@ -216,10 +197,7 @@ export function BuyerOrderCard({
             className="inline-flex items-center gap-1.5 font-bold text-ink-storefront hover:text-brand-storefront"
             onClick={() => onOpenShop(order.merchantId)}
           >
-            <SellerBadge
-              sellerType={shop?.sellerType ?? order.sellerType}
-              short
-            />
+            <SellerBadge sellerType={resolvedSellerType} short />
             <b>{shopName}</b>
             <span className="text-ink-muted">&gt;</span>
           </button>
@@ -370,6 +348,7 @@ export function BuyerOrderCard({
                   orderId={order.id}
                   listingId={line.listingId}
                   disclosureSnapshot={line.disclosureSnapshot}
+                  fallbackImageId={order._lineImages?.[line.listingId]}
                   title={line.title}
                 />
                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -491,38 +470,10 @@ export function BuyerOrderCard({
         />
       ))}
 
-      {shipmentsError &&
-        order.paymentState === "PAID" &&
-        order.state !== "CANCELLED" &&
-        order.state !== "CLOSED" &&
-        (fulfillment.shippedQty > 0 ||
-          order.state === "ACTIVE" ||
-          order.state === "COMPLETED") && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-status-danger-soft/60 px-4 py-2.5 text-dense text-status-danger"
-            role="alert"
-          >
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <AlertTriangle size={14} className="shrink-0" />
-              <span>物流/履约信息加载失败：{shipmentsError.message}</span>
-            </span>
-            {onReload && (
-              <button
-                type="button"
-                className={SF_BTN_OUTLINE_SM}
-                onClick={onReload}
-              >
-                重试加载
-              </button>
-            )}
-          </div>
-        )}
-
       {isPickup &&
         order.paymentState === "PAID" &&
         orderShipments.length === 0 &&
         fulfillment.shippedQty === 0 &&
-        !shipmentsError &&
         order.state === "ACTIVE" && (
           <div className="flex items-center gap-2 border-t border-line bg-status-warning-soft/60 px-4 py-2 text-dense text-status-warning-ink">
             <Clock size={14} className="shrink-0" />

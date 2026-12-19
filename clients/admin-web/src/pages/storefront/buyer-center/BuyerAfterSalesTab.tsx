@@ -32,7 +32,7 @@ import {
   shortDocNo,
 } from "../storefrontFormat";
 import { buildBuyerOrderHash } from "../storefrontRouting";
-import type { BuyerAfterSales, ShopDetail } from "../storefrontTypes";
+import type { BuyerAfterSales } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { allocationYuan, storefrontToneBadgeClass } from "./buyerCenterModels";
 
@@ -127,16 +127,20 @@ function BuyerAfterSalesEvidenceStrip({
 export function BuyerAfterSalesTab({
   actionGateRef,
   afterSales,
-  shopsById,
   afterSalesError,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   onReload,
   onOpenOrder,
   onNotify,
 }: {
   actionGateRef: MutableRefObject<KeyedActionGate>;
   afterSales: BuyerAfterSales[];
-  shopsById: Record<string, ShopDetail>;
   afterSalesError: QueryErrorInfo | null;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onReload: () => Promise<void>;
   onOpenOrder?: (orderId: string) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
@@ -431,7 +435,6 @@ export function BuyerAfterSalesTab({
       ) : (
         <div className="space-y-3.5">
           {afterSales.map((af) => {
-            const shop = shopsById[af.merchantId];
             const st = afterSalesStateInfo(af.state);
             const timeline = af.timeline ?? [];
             const returnDeadlineIso = deriveReturnShipmentDeadlineIso(
@@ -472,7 +475,7 @@ export function BuyerAfterSalesTab({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-4 py-2.5 text-dense">
                   <div className="flex flex-wrap items-center gap-2">
                     <b className="font-bold text-ink-storefront">
-                      {shop?.shopName ?? "交易店铺"}
+                      {af._shopName?.trim() || "交易店铺"}
                     </b>
                     <span className="font-mono text-caption text-ink-muted">
                       售后单 {shortDocNo(af.id)} ·{" "}
@@ -816,6 +819,18 @@ export function BuyerAfterSalesTab({
               </article>
             );
           })}
+          {hasMore && onLoadMore && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                className={SF_BTN_OUTLINE_SM}
+                disabled={loadingMore}
+                onClick={onLoadMore}
+              >
+                {loadingMore ? "正在加载更多…" : "加载更多售后单"}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
