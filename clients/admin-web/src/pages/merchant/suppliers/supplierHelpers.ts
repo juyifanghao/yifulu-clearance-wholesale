@@ -65,12 +65,6 @@ export function parseTrackingSummaryEntries(
     });
 }
 
-export function formatTrackingSummary(raw?: string | null): string {
-  return parseTrackingSummaryEntries(raw)
-    .map((entry) => entry.displayText)
-    .join("；");
-}
-
 export const dispatchStateText: Record<string, string> = {
   PENDING: "待代发",
   PARTIALLY_SHIPPED: "部分发货",

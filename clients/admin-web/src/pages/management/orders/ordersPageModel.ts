@@ -14,7 +14,7 @@ import {
   type PlatformOrderTab,
 } from "../../../domain/orderModel";
 import type { Order, OrderLineItem, Product } from "../../../types";
-import { buildSafeCsv, downloadCsvFile } from "../../../utils/csv";
+import { downloadCsvFile } from "../../../utils/csv";
 
 /** 订单 CSV 导出列头 */
 export const ORDER_CSV_HEADERS: string[] = [
@@ -60,11 +60,6 @@ export function buildOrderExportRows(
     order.status,
     order.createdAt,
   ]);
-}
-
-/** 生成含防公式注入转义的安全订单 CSV 文本 */
-export function buildOrderExportCsv(orders: readonly Order[]): string {
-  return buildSafeCsv(ORDER_CSV_HEADERS, buildOrderExportRows(orders));
 }
 
 /** 导出当前可见订单为安全 CSV 文件 */

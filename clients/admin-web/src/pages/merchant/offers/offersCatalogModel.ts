@@ -207,34 +207,6 @@ export function buildSlidingPageWindow(
   return tokens;
 }
 
-/** 计算当前分页元信息及当前页切片行。 */
-export function paginateOffers<T extends { id: string }>(
-  filtered: ReadonlyArray<T>,
-  page: number,
-  pageSize: number = OFFERS_PAGE_SIZE,
-): {
-  pages: number;
-  currentPage: number;
-  pageRows: T[];
-  visibleIds: string[];
-  pageWindow: SlidingPageToken[];
-} {
-  const safeSize = Math.max(1, pageSize);
-  const pages = Math.max(1, Math.ceil(filtered.length / safeSize));
-  const currentPage = Math.min(Math.max(1, page), pages);
-  const pageRows = filtered.slice(
-    (currentPage - 1) * safeSize,
-    currentPage * safeSize,
-  );
-  return {
-    pages,
-    currentPage,
-    pageRows,
-    visibleIds: pageRows.map((item) => item.id),
-    pageWindow: buildSlidingPageWindow(currentPage, pages),
-  };
-}
-
 /** 根据现有批发商品与详情构造“发同款新规格”克隆种子。 */
 export function buildWholesaleCloneSeed(
   product: Product,
@@ -354,32 +326,4 @@ export function retainUnresolvedSelectionKeys(
       .map((item) => item.id),
   );
   return selectedKeys.filter((key) => !succeededProductIds.has(key));
-}
-
-/** 将批发商品状态映射为列表展示文案。 */
-export function resolveOfferStatusLabel(status: ProductStatus): string {
-  if (status === "PUBLISHED") return "在售";
-  if (status === "SUSPENDED") return "已下架";
-  if (status === "PENDING_REVIEW") return "待审核";
-  if (status === "ARCHIVED") return "已归档";
-  return "已驳回";
-}
-
-/** 尾部追加去重商品（用于游标加载更多）。 */
-export function appendUniqueOffers(
-  existing: ReadonlyArray<Product>,
-  incoming: ReadonlyArray<Product>,
-): Product[] {
-  const seen = new Set(existing.map((item) => item.id));
-  return [...existing, ...incoming.filter((item) => !seen.has(item.id))];
-}
-
-/** 头部前置去重商品（用于新建商品即时回显）。 */
-export function prependUniqueOffers(
-  existing: ReadonlyArray<Product>,
-  incoming: ReadonlyArray<Product>,
-): Product[] {
-  const seen = new Set(existing.map((item) => item.id));
-  const uniqueNew = incoming.filter((item) => !seen.has(item.id));
-  return uniqueNew.length > 0 ? [...uniqueNew, ...existing] : [...existing];
 }

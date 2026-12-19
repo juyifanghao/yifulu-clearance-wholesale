@@ -3,38 +3,6 @@
  * Pure TypeScript (no React dependency) so Tab subcomponents and tests share one contract.
  */
 
-export interface LatestRequestGate {
-  activate: () => void;
-  begin: () => number;
-  isCurrent: (seq: number) => boolean;
-  invalidate: () => void;
-  dispose: () => void;
-}
-
-export function createLatestRequestGate(): LatestRequestGate {
-  let seq = 0;
-  let active = true;
-  return {
-    activate() {
-      active = true;
-    },
-    begin() {
-      seq += 1;
-      return seq;
-    },
-    isCurrent(token: number) {
-      return active && seq === token;
-    },
-    invalidate() {
-      seq += 1;
-    },
-    dispose() {
-      active = false;
-      seq += 1;
-    },
-  };
-}
-
 export interface KeyedActionGate {
   activate: () => void;
   isCurrent: (epoch: number) => boolean;

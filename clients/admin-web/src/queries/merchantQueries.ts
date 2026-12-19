@@ -1732,18 +1732,6 @@ export function useMerchantClearanceLotsQuery(
   );
 }
 
-export function useMerchantClearanceDetailQuery(
-  userId: string | null | undefined,
-  merchantId: string | null | undefined,
-  lotId: string,
-  enabled = true,
-) {
-  return useQuery(
-    merchantClearanceDetailQueryOptions(userId, merchantId, lotId, enabled),
-    useAppQueryClient(),
-  );
-}
-
 export function useMerchantInventoryItemQuery(
   userId: string | null | undefined,
   merchantId: string | null | undefined,
@@ -1820,16 +1808,6 @@ export function useMerchantSceneCategoriesQuery(
 /* ==========================================================================
    Command Mutations (useCommandMutation with synchronous mutex + targeted invalidation)
    ========================================================================== */
-
-export async function createWholesaleOfferWithKey(
-  payload: CommandPayloads["wholesale.create"],
-  idempotencyKey: string,
-): Promise<WholesaleOfferResponseDTO> {
-  return httpClient.command("wholesale.create", payload, {
-    surface: "merchant",
-    idempotencyKey,
-  });
-}
 
 export function useCreateWholesaleOfferMutation(
   userId: string | null | undefined,

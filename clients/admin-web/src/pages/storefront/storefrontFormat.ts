@@ -609,16 +609,6 @@ export function shipmentStatusLabelOf(
   return isPickup ? "待备货" : "待发货";
 }
 
-export function appointmentStateInfo(state: string | undefined | null): {
-  label: string;
-  tone: "orange" | "green" | "muted";
-} {
-  if (state === "ACCEPTED") return { label: "已确认接待", tone: "green" };
-  if (state === "DECLINED") return { label: "已婉拒", tone: "muted" };
-  if (state === "CANCELLED") return { label: "已取消", tone: "muted" };
-  return { label: "待商家确认", tone: "orange" };
-}
-
 export function afterSalesStateLabelOf(state: string | undefined | null): string {
   if (!state) return "处理中";
   return AFTERSALES_STATE_LABELS[state] ?? "售后处理中";

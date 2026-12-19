@@ -6,5 +6,6 @@
   "V5__packaging_and_sample_filters.sql": "eee909883dd9cde4dae9fb8369c6de3e59ed72dffa6a9bfd393cffb9e5aec71c",
   "V6__trade_order_tax_policy_snapshot.sql": "82f04e8433c0fabb62d6d8e09c891775c546db2250733162433ce37c91aae957",
   "V7__commercial_round2_top10.sql": "355514295e6c9d8702786be5fa58307aa9665f33e29930940b8b64a68a49daf3",
-  "V8__buyer_addresses_and_favorites.sql": "8a0d5bd412985090c7246fefb48d658b2b26a334e1a876783bb2c1628713d780"
+  "V8__buyer_addresses_and_favorites.sql": "8a0d5bd412985090c7246fefb48d658b2b26a334e1a876783bb2c1628713d780",
+  "V9__catalog_ngram_fulltext_search.sql": "8951542188f2c95c2217307911f8437c1ccbef4b0afbc7b8672598655a94f238"
 }

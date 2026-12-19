@@ -15,7 +15,6 @@ import {
   type BuyerOrder,
   type BuyerQuote,
   type CartView,
-  type CatalogDetail,
   type CatalogItem,
   type InvoiceProfileItem,
   type InvoiceRequestItem,
@@ -226,28 +225,6 @@ export function useStorefrontCatalogQuery(
         return page;
       },
       getNextPageParam: getNextCursorPageParam,
-    },
-    queryClient,
-  );
-}
-
-export function useStorefrontCatalogDetailQuery(
-  listingId: string | null | undefined,
-  enabled = true,
-) {
-  const queryClient = useAppQueryClient();
-  const targetId = (listingId ?? "").trim();
-  return useQuery<CatalogDetail>(
-    {
-      queryKey: queryKeys.buyer.resource(null, "catalog-detail", {
-        listingId: targetId,
-      }),
-      enabled: Boolean(enabled && targetId),
-      queryFn: async ({ signal }) => {
-        const detail = await buyerClient.loadCatalogDetail(targetId, signal);
-        seedListingSnapshotsInCache(queryClient, [detail]);
-        return detail;
-      },
     },
     queryClient,
   );

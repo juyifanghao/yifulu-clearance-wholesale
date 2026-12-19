@@ -9,7 +9,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolvePendingOrderCount } from "../src/app/AppWorkspaceHelpers";
 import { resolveConsoleSectionBadges } from "../src/components/console/ConsoleLayout";
 import { ConsoleThemeProvider } from "../src/components/theme/ConsoleThemeProvider";
 import { resolveAccessContext } from "../src/domain/accessControl";
@@ -585,16 +584,9 @@ describe("Lane 3 regressions (#649, #653, #655, #657, #658)", () => {
     expect(byLabel["待确认运费"]).toBe(2);
     expect(byLabel["其他状态"]).toBe(0);
 
-    // 2. Sidebar orders badge & AppWorkspaceHelpers include AWAITING_FREIGHT_QUOTE
+    // 2. Sidebar orders badge includes AWAITING_FREIGHT_QUOTE
     const badges = resolveConsoleSectionBadges("merchant", summary);
     expect(badges.orders).toBe(5);
-    expect(
-      resolvePendingOrderCount({
-        isPlatform: false,
-        orderList: [],
-        dashboardSummary: summary,
-      }),
-    ).toBe(5);
 
     // 3. Dashboard view model + todo reminder alert with one-click navigation to orders
     const vm = buildMerchantDashboardViewModel({

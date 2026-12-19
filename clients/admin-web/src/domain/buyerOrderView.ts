@@ -490,30 +490,3 @@ export function resolveBuyerOrderStatus(
     amountTag: "订单总额",
   };
 }
-
-export interface BuyerOrderKpiSummary {
-  pendingPay: number;
-  pendingReceive: number;
-  pendingPickup: number;
-}
-
-/**
- * Single source of truth for homepage buyer KPI counters, aligned 1:1 with BuyerOrderBucket:
- * - pendingPay     === PENDING_PAY
- * - pendingReceive === PENDING_RECEIVE (express shipped awaiting receipt only)
- * - pendingPickup  === PENDING_PICKUP  (store pickup prepared & ready only; excludes PENDING_SHIP)
- */
-export function summarizeBuyerOrderStats(
-  orders: readonly BuyerOrderLike[],
-): BuyerOrderKpiSummary {
-  let pendingPay = 0;
-  let pendingReceive = 0;
-  let pendingPickup = 0;
-  for (const order of orders) {
-    const { bucket } = resolveBuyerOrderStatus(order);
-    if (bucket === "PENDING_PAY") pendingPay += 1;
-    else if (bucket === "PENDING_RECEIVE") pendingReceive += 1;
-    else if (bucket === "PENDING_PICKUP") pendingPickup += 1;
-  }
-  return { pendingPay, pendingReceive, pendingPickup };
-}

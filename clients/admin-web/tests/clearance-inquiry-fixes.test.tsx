@@ -310,7 +310,6 @@ describe("Clearance Inquiry & Viewing Appointments Fixes (#436-#447)", () => {
           initialInquirySubTab="quotes"
           quotes={quotes}
           appointments={appointments}
-          shopsById={{}}
           quoteNowMs={nowMs}
           quotesError={null}
           appointmentsError={null}

@@ -26,6 +26,10 @@ public final class CatalogKeywordSearch {
     private static final int MAX_TERMS = 5;
     private static final int MAX_SYNONYMS_PER_GROUP = 6;
 
+    /** MySQL 8.x/8.4 默认 {@code innodb_ft_default_stopword} 中会被 ngram(token_size=2) 整词剔除的双字母停用词。 */
+    private static final Set<String> DEFAULT_TWO_CHAR_STOPWORDS = Set.of("be", "by", "de", "en", "of", "on", "or",
+            "to");
+
     /** 常见 B2B 商品尾词（单字名词），用于将「注塑杯」「塑料杯」「铁货架」拆为「修饰词 + 品类名」。 */
     private static final Set<Character> COMMON_PRODUCT_SUFFIXES = Set.of(
             '杯', '箱', '架', '袋', '笔', '纸', '带', '膜', '柜', '机', '桌', '椅',
@@ -42,6 +46,43 @@ public final class CatalogKeywordSearch {
     /** 一个查询短语由 1..N 个子组组成，子组之间为 AND，每个子组内为同义词 OR。 */
     public record TermGroup(List<List<String>> subGroups) {}
 
+    /**
+     * 单个变体的安全检索表示（严格隔离 MySQL boolean operators {@code + - > < ( ) ~ * " @}）：
+     * <ul>
+     *   <li>{@code pureFulltextPhrase}: 非空表示纯连续 {@code [CJK | ASCII字母数字]} 且码点数 {@code >= 2}，
+     *       可直接以 {@code "词段"} 走 {@code ngram FULLTEXT} 精确短语匹配（无需额外 {@code LIKE}）；</li>
+     *   <li>{@code fulltextExpr}: 非空表示含分隔符/符号但存在至少一个码点数 {@code >= 2} 的词段，
+     *       先以 {@code +"词段1" +"词段2"} 过滤倒排索引，再辅以 {@code likePattern} 校验原始顺序与单字；</li>
+     *   <li>{@code likePattern}: 已转义的 {@code LIKE '%...%' ESCAPE '!'} 模式。</li>
+     * </ul>
+     */
+    public record VariantPattern(String raw, String pureFulltextPhrase, String fulltextExpr, String likePattern) {
+        public boolean isPureFulltext() {
+            return pureFulltextPhrase != null;
+        }
+
+        public boolean hasFulltextGuard() {
+            return fulltextExpr != null;
+        }
+    }
+
+    /**
+     * 单个同义词子组（subGroup）面向 MyBatis {@code CatalogQueryMapper} 的安全全文与回退子句。
+     */
+    public record SubGroupClause(
+            String mergedFulltextQuery,
+            List<VariantPattern> guardedVariants,
+            List<String> fallbackLikePatterns,
+            List<String> matchedMerchantIds) {
+        public SubGroupClause withMatchedMerchantIds(List<String> merchantIds) {
+            return new SubGroupClause(
+                    mergedFulltextQuery,
+                    guardedVariants,
+                    fallbackLikePatterns,
+                    merchantIds == null || merchantIds.isEmpty() ? List.of() : List.copyOf(merchantIds));
+        }
+    }
+
     public record SearchPlan(String rawKeyword, List<TermGroup> terms) {
         public boolean isEmpty() {
             return terms.isEmpty();
@@ -51,17 +92,31 @@ public final class CatalogKeywordSearch {
             return terms.size() >= 2;
         }
 
-        /** 构造用于 MyBatis 预编译绑定的嵌套 LIKE 模式列表：terms -> subGroups -> likePatterns。 */
-        public List<List<List<String>>> toLikeTerms() {
-            var out = new ArrayList<List<List<String>>>(terms.size());
+        /** 构造面向 MySQL 8.4 {@code ngram FULLTEXT} + 单字/符号 {@code LIKE} 安全回退的嵌套检索子句。 */
+        public List<List<SubGroupClause>> toSubGroupClauses() {
+            var out = new ArrayList<List<SubGroupClause>>(terms.size());
             for (TermGroup term : terms) {
-                var groups = new ArrayList<List<String>>(term.subGroups().size());
+                var groups = new ArrayList<SubGroupClause>(term.subGroups().size());
                 for (List<String> variants : term.subGroups()) {
-                    var likes = new ArrayList<String>(variants.size());
+                    var purePhrases = new ArrayList<String>();
+                    var guarded = new ArrayList<VariantPattern>();
+                    var fallbackLikes = new ArrayList<String>();
                     for (String variant : variants) {
-                        likes.add(escapeLike(variant));
+                        VariantPattern vp = buildVariantPattern(variant);
+                        if (vp.isPureFulltext()) {
+                            purePhrases.add(vp.pureFulltextPhrase());
+                        } else if (vp.hasFulltextGuard()) {
+                            guarded.add(vp);
+                        } else {
+                            fallbackLikes.add(vp.likePattern());
+                        }
                     }
-                    groups.add(List.copyOf(likes));
+                    String mergedFt = purePhrases.isEmpty() ? null : String.join(" ", purePhrases);
+                    groups.add(new SubGroupClause(
+                            mergedFt,
+                            List.copyOf(guarded),
+                            List.copyOf(fallbackLikes),
+                            List.of()));
                 }
                 out.add(List.copyOf(groups));
             }
@@ -137,6 +192,92 @@ public final class CatalogKeywordSearch {
 
     public static String escapeLike(String keyword) {
         return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    /** 判定 2 码点 ngram 是否会被 MySQL 默认 {@code innodb_ft_enable_stopword=ON} 停用词表剔除。 */
+    private static boolean isDefaultNgramStopwordBigram(String twoCodePointBigram) {
+        String lower = twoCodePointBigram.toLowerCase(Locale.ROOT);
+        if (lower.indexOf('a') >= 0 || lower.indexOf('i') >= 0) {
+            return true;
+        }
+        return DEFAULT_TWO_CHAR_STOPWORDS.contains(lower);
+    }
+
+    /** 将单个词段变体安全分类为纯短语 FULLTEXT、停用词感知 FULLTEXT+LIKE 或单字/纯停用词 LIKE 回退。 */
+    public static VariantPattern buildVariantPattern(String rawVariant) {
+        String likePattern = escapeLike(rawVariant);
+        List<String> runs = extractWordRuns(rawVariant);
+        var ftTokens = new ArrayList<String>();
+        boolean singleExactRun = runs.size() == 1 && runs.get(0).equals(rawVariant);
+        boolean allBigramsSurvived = singleExactRun && rawVariant.codePointCount(0, rawVariant.length()) >= 2;
+        for (String run : runs) {
+            int[] codePoints = run.codePoints().toArray();
+            if (codePoints.length < 2) {
+                continue;
+            }
+            int segStart = -1;
+            int segEnd = -1;
+            for (int j = 0; j < codePoints.length - 1; j++) {
+                String bigram = new String(codePoints, j, 2);
+                if (isDefaultNgramStopwordBigram(bigram)) {
+                    allBigramsSurvived = false;
+                    if (segStart >= 0) {
+                        ftTokens.add("+\"" + new String(codePoints, segStart, segEnd - segStart) + "\"");
+                        segStart = -1;
+                        segEnd = -1;
+                    }
+                } else {
+                    if (segStart < 0) {
+                        segStart = j;
+                    }
+                    segEnd = j + 2;
+                }
+            }
+            if (segStart >= 0) {
+                ftTokens.add("+\"" + new String(codePoints, segStart, segEnd - segStart) + "\"");
+            }
+        }
+        if (allBigramsSurvived) {
+            return new VariantPattern(rawVariant, "\"" + rawVariant + "\"", null, likePattern);
+        }
+        if (!ftTokens.isEmpty()) {
+            return new VariantPattern(rawVariant, null, String.join(" ", ftTokens), likePattern);
+        }
+        return new VariantPattern(rawVariant, null, null, likePattern);
+    }
+
+    private static List<String> extractWordRuns(String text) {
+        var runs = new ArrayList<String>();
+        int n = text.length();
+        int i = 0;
+        while (i < n) {
+            int cp = text.codePointAt(i);
+            if (!isSearchWordCodePoint(cp)) {
+                i += Character.charCount(cp);
+                continue;
+            }
+            int start = i;
+            while (i < n) {
+                int nextCp = text.codePointAt(i);
+                if (!isSearchWordCodePoint(nextCp)) {
+                    break;
+                }
+                i += Character.charCount(nextCp);
+            }
+            runs.add(text.substring(start, i));
+        }
+        return runs;
+    }
+
+    private static boolean isSearchWordCodePoint(int cp) {
+        if ((cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) {
+            return true;
+        }
+        Character.UnicodeBlock block = Character.UnicodeBlock.of(cp);
+        return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
+                || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A
+                || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B
+                || block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS;
     }
 
     private static TermGroup expandTerm(String token) {

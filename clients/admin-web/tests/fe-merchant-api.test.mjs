@@ -134,35 +134,6 @@ test("merchant wholesale API: catalog hides stock without inventory permission a
   assert.equal(page.items[0].status, "SUSPENDED");
   assert.equal(page.items[0].quoteStatus, "NORMAL");
   assert.equal(page.items[0].imageUrl, undefined);
-
-  const created = await queries.createWholesaleOfferWithKey(
-    {
-      merchantId: "mer_1",
-      spuId: "SPU-1",
-      skuCode: "SKU-2",
-      title: "保温箱2",
-      category: "PACKAGING",
-      unit: "箱",
-      minOrderQty: 10,
-      purchaseStep: 5,
-      tiers: [{ threshold: 10, unitPriceCents: 2500 }],
-      mixedGroupId: "",
-      specs: {},
-      deliveryMethods: ["SHIP"],
-      deliveryFeeCents: 0,
-      stock: 50,
-      description: "",
-      images: ["ev_img_1"],
-      fulfillmentMode: "COMPANY_WAREHOUSE",
-      supplierId: "",
-      supplierSkuCode: "",
-      supplierCostCents: null,
-    },
-    "idem-fixed-key-01",
-  );
-  assert.equal(created.id, "off_created");
-  assert.equal(seen[1].url, "/api/commands/wholesale.create");
-  assert.equal(seen[1].idem, "idem-fixed-key-01");
 });
 
 test("merchant clearance & appointments API: expired lots omit public media and appointments hydrate lot title + mask phone", async (t) => {
@@ -246,7 +217,9 @@ test("merchant clearance & appointments API: expired lots omit public media and 
   assert.equal(lotsPage.items[0].onHand, 0);
   assert.equal(lotsPage.items[0].imageUrl, undefined);
 
-  const apts = await queries.loadMerchantAppointments("mer_1");
+  const apts = await queries.fetchMerchantAppointmentsPage({
+    merchantId: "mer_1",
+  });
   assert.equal(apts.items.length, 1);
   assert.equal(apts.items[0].lotTitle, "撤场冷柜批次");
   assert.match(apts.items[0].buyerDisplay, /138\*\*\*\*5678/);
@@ -444,7 +417,9 @@ test("merchant supplier & after-sales API: dispatchQuantity deducts refunded qty
     throw new Error(`Unexpected URL: ${u}`);
   });
 
-  const page = await ops.loadMerchantAfterSales("mer_1");
+  const page = await ops.fetchMerchantAfterSalesCasesPage({
+    merchantId: "mer_1",
+  });
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].totalRefundCents, 4500);
   assert.equal(page.items[0].orderLinesSummary, "保温箱 × 2");

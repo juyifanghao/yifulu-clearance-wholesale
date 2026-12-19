@@ -541,22 +541,6 @@ export async function fetchMerchantAppointmentsPage(options: {
   };
 }
 
-export async function loadMerchantAppointments(
-  merchantId: string,
-  options?: {
-    cursor?: string | null;
-    lotTitleMap?: ReadonlyMap<string, string>;
-    signal?: AbortSignal;
-  },
-): Promise<PagedResponse<MerchantAppointmentItem>> {
-  return fetchMerchantAppointmentsPage({
-    merchantId,
-    cursor: options?.cursor,
-    lotTitleMap: options?.lotTitleMap,
-    signal: options?.signal,
-  });
-}
-
 function mapEnrichedAfterSales(
   raw: EnrichedAFTER_SALESStaff,
   fallbackMerchantId: string,
@@ -703,20 +687,6 @@ export async function fetchMerchantAfterSalesCasesPage(options: {
     ),
     nextCursor: page.nextCursor ?? null,
   };
-}
-
-export async function loadMerchantAfterSales(
-  merchantId: string,
-  options?: {
-    cursor?: string | null;
-    signal?: AbortSignal;
-  },
-): Promise<PagedResponse<MerchantAfterSalesDetail>> {
-  return fetchMerchantAfterSalesCasesPage({
-    merchantId,
-    cursor: options?.cursor,
-    signal: options?.signal,
-  });
 }
 
 export async function fetchMerchantDispatchesPage(options: {
@@ -927,23 +897,6 @@ export function merchantAppointmentsInfiniteQueryOptions(
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
-}
-
-export function useMerchantAppointmentsQuery(
-  userId: string | null | undefined,
-  merchantId: string | null | undefined,
-  lotTitleMap?: ReadonlyMap<string, string>,
-  enabled = true,
-) {
-  return useInfiniteQuery(
-    merchantAppointmentsInfiniteQueryOptions(
-      userId,
-      merchantId,
-      lotTitleMap,
-      enabled,
-    ),
-    useAppQueryClient(),
-  );
 }
 
 export function merchantAfterSalesCasesInfiniteQueryOptions(

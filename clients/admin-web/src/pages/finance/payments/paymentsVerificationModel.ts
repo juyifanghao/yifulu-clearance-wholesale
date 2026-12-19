@@ -64,17 +64,6 @@ export function createInitialBankVerificationDraft({
   };
 }
 
-export function isBankVerificationDraftDirty(
-  draft: BankVerificationDraft,
-): boolean {
-  return Boolean(
-    draft.bankReference.trim() ||
-      draft.bankNote.trim() ||
-      draft.bankReceivedAt !== draft.initialBankReceivedAt ||
-      draft.bankAmountYuan.trim() !== "",
-  );
-}
-
 export function resolveBankTransferDisabledReason(
   health: HealthStatus | null,
 ): string | undefined {
