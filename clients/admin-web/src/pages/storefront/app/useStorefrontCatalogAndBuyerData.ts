@@ -101,13 +101,17 @@ export function useStorefrontCatalogAndBuyerData({
       buildStorefrontCatalogQueryKey({}),
     );
   }, [catalogQuery.data, hasServerCapabilityFilter, queryClient]);
-  const baseCatalogItems = useMemo(
-    () =>
-      hasServerCapabilityFilter && cachedBaseCatalogData
-        ? flattenCatalogPages(cachedBaseCatalogData)
-        : allItems,
-    [allItems, cachedBaseCatalogData, hasServerCapabilityFilter],
-  );
+  const baseCatalogItems = useMemo(() => {
+    if (!hasServerCapabilityFilter || !cachedBaseCatalogData) return allItems;
+    const merged = new Map<string, CatalogItem>();
+    for (const item of flattenCatalogPages(cachedBaseCatalogData)) {
+      merged.set(item.id, item);
+    }
+    for (const item of allItems) {
+      merged.set(item.id, item);
+    }
+    return Array.from(merged.values());
+  }, [allItems, cachedBaseCatalogData, hasServerCapabilityFilter]);
   const baseCatalogReady =
     !hasServerCapabilityFilter &&
     !catalogQuery.hasNextPage &&

@@ -312,6 +312,7 @@ export const buyerClient = {
   ): Promise<BuyerPayment[]> {
     return this.loadBuyerView<BuyerPayment>("payments", undefined, {
       orderId: options?.orderId,
+      maxPages: options?.orderId ? 1 : undefined,
       signal,
     });
   },
