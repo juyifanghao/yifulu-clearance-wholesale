@@ -267,7 +267,7 @@ class BuyerThinReadModelsMySqlIT {
                                 List.of(Map.of("assetRef", "D-1", "name", "电机", "quantity", 2, "unit", "台"))),
                         Map.entry("priceCents", 8888), Map.entry("negotiable", false),
                         Map.entry("disclosure", Map.of(
-                                "condition", "DAMAGED", "defects", "私密内部瑕疵不可外泄", "manufactureYear", 2022,
+                                "condition", "USED_EQUIPMENT", "defects", "私密内部瑕疵不可外泄", "manufactureYear", 2022,
                                 "publicLocation", "杭州", "handoverTerms", "自提", "afterSalesTerms", "现场验货",
                                 "policyVersion", "v1", "ownershipDeclaration", "合法自有",
                                 "images", List.of(imgEv))),

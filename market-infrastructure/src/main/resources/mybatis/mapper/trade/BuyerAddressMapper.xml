@@ -77,7 +77,7 @@
     </delete>
 
     <delete id="deleteAllByOwner">
-        DELETE FROM buyer_address FORCE INDEX (ix_buyer_address_owner_sort)
+        DELETE FROM buyer_address
         WHERE owner_id = #{ownerId}
     </delete>
 </mapper>

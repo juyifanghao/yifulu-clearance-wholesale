@@ -113,8 +113,8 @@ public final class RelationalEngineExplainFixtures {
                 String[] listingStates = {"PENDING_REVIEW", "PUBLISHED", "REJECTED", "SUSPENDED"};
                 String[] afterSalesStates = {"APPLIED", "APPROVED", "DISPUTED", "REFUNDED", "CLOSED", "REJECTED"};
                 String[] invoiceStates = {
-                    "REQUESTED", "ISSUED", "REJECTED", "RED_FLUSH_REQUIRED",
-                    "RED_FLUSH_PENDING_VERIFICATION", "RED_FLUSHED"
+                        "REQUESTED", "ISSUED", "REJECTED", "RED_FLUSH_REQUIRED",
+                        "RED_FLUSH_PENDING_VERIFICATION", "RED_FLUSHED"
                 };
                 for (int index = 0; index < 80; index++) {
                     String otherUser = "usr_exp_" + index;
