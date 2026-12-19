@@ -420,7 +420,9 @@ def build_plan(
         )
 
     if is_l3:
-        http_deps = tuple(d for d in ("verify-contracts", "fe-build") if d in scheduled)
+        http_deps = tuple(
+            d for d in ("verify-contracts", "fe-build", "maven-verify") if d in scheduled
+        )
         add(
             GateStep(
                 name="http-acceptance",

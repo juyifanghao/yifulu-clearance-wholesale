@@ -75,6 +75,11 @@ def run():
   except Exception:return body
   return value.get('data',value)
  def cmd(name,payload,token,key=None,expected=200):return request('POST','/api/commands/'+name,payload,token,key or uuid.uuid4().hex,expected)
+ def place_payload(preview,selections,dlv,pickup_point_id=None,disclosure_ack=None):
+  p={'selections':selections,'delivery':dlv,'expectedTotalCents':preview['totalCents'],'expectedPreviewId':preview['id']}
+  if pickup_point_id is not None:p['pickupPointId']=pickup_point_id
+  if disclosure_ack is not None:p['disclosureAcknowledged']=disclosure_ack
+  return p
  def evidence(token,purpose):return cmd('evidence.upload',{'mediaType':'image/png','base64':PNG,'purpose':purpose},token)['id']
  def query(kind,token,scope='buyer',merchantId='',state=''):
   from urllib.parse import urlencode
@@ -114,12 +119,14 @@ def run():
   raw=request('GET',f'/api/media/{lot["id"]}/{img}');record('仅审核后的产品图片可公开读取',raw.startswith(b'\x89PNG'))
   request('GET',f'/api/media/{lot["id"]}/{proof}',expected=404);record('营业资质不能当商品图片公开')
   delivery={'method':'SHIP','receiver':'验收买家','phone':'13800000000','address':'仅用于本地测试的收货地址'}
-  preview=cmd('checkout.preview',{'selections':[{'listingId':lot['id'],'quantity':1,'quotationId':''}],'delivery':delivery},buyer)
-  otherpreview=cmd('checkout.preview',{'selections':[{'listingId':lot['id'],'quantity':1,'quotationId':''}],'delivery':delivery},other)
-  orderkey=uuid.uuid4().hex;order=cmd('order.place',{'checkoutQuoteId':preview['id']},buyer,orderkey);repeat=cmd('order.place',{'checkoutQuoteId':preview['id']},buyer,orderkey);record('同键相同请求返回原订单',repeat['id']==order['id'])
+  lot_sel=[{'listingId':lot['id'],'quantity':1,'quotationId':''}]
+  preview=cmd('checkout.preview',{'selections':lot_sel,'delivery':delivery},buyer)
+  otherpreview=cmd('checkout.preview',{'selections':lot_sel,'delivery':delivery},other)
+  lot_order_payload=place_payload(preview,lot_sel,delivery,disclosure_ack=True)
+  orderkey=uuid.uuid4().hex;order=cmd('order.place',lot_order_payload,buyer,orderkey);repeat=cmd('order.place',lot_order_payload,buyer,orderkey);record('同键相同请求返回原订单',repeat['id']==order['id'])
   record('整批总价未乘资产数量',order['goodsCents']==3000000 and order['totalCents']==3010000)
   request('GET','/api/resources/orders/'+order['id'],token=other,expected=404);record('其他买家不可查看订单')
-  cmd('order.place',{'checkoutQuoteId':otherpreview['id']},other,expected=409);record('已被预占整批不能再生成第二笔订单')
+  cmd('order.place',place_payload(otherpreview,lot_sel,delivery,disclosure_ack=True),other,expected=409);record('已被预占整批不能再生成第二笔订单')
   p=cmd('payment.create',{'orderId':order['id'],'channel':'TEST'},buyer)
   fact={'paymentId':p['id'],'amountCents':p['amountCents'],'payeeRef':p['payeeRef'],'providerTradeNo':'TEST-HTTP-NO-REAL-MONEY'}
   cmd('payment.testConfirm',fact,buyer,expected=403);record('买家不能自行标记付款')
@@ -139,7 +146,8 @@ def run():
   cmd('merchant.sellerType',{'merchantId':merchant['id'],'sellerType':'SELF_OPERATED','reason':'商家自封被拒'},seller,expected=403)
   updated_merchant=cmd('merchant.sellerType',{'merchantId':merchant['id'],'sellerType':'SELF_OPERATED','reason':'核定为公司自营主体'},reviewer)
   record('独立审核员设定卖家类型为自营且同步公开读模型',updated_merchant['sellerType']=='SELF_OPERATED' and updated_merchant['selfOperated'] is True and request('GET','/api/shops/'+merchant['id'])['sellerType']=='SELF_OPERATED' and request('GET','/api/catalog?scene=WHOLESALE')['items'][0]['sellerType']=='SELF_OPERATED')
-  bulkpreview=cmd('checkout.preview',{'selections':[{'listingId':offer['id'],'quantity':20,'quotationId':''}],'delivery':delivery},buyer);bulk=cmd('order.place',{'checkoutQuoteId':bulkpreview['id']},buyer)
+  bulk_sel=[{'listingId':offer['id'],'quantity':20,'quotationId':''}]
+  bulkpreview=cmd('checkout.preview',{'selections':bulk_sel,'delivery':delivery},buyer);bulk=cmd('order.place',place_payload(bulkpreview,bulk_sel,delivery),buyer)
   bank=cmd('payment.create',{'orderId':bulk['id'],'channel':'BANK'},buyer);voucher=cmd('payment.voucher',{'paymentId':bank['id'],'evidenceIds':[evidence(buyer,'PAYMENT')],'payerNote':'SCREENSHOT-ONLY'},buyer);record('上传银行水单不等于收款',request('GET','/api/resources/payments/'+bank['id'],token=buyer)['state']=='PENDING')
   cmd('order.cancel',{'orderId':bulk['id']},buyer);record('银行付款事实不明时进入CLOSING而非放库存',request('GET','/api/resources/orders/'+bulk['id'],token=buyer)['state']=='CLOSING')
   cmd('payment.closeUnpaid',{'orderId':bulk['id'],'paymentId':bank['id'],'bankCheckReference':'TEST-STATEMENT-CONFIRMED-NO-PAYMENT'},finance);record('核实未收款后才取消释放',request('GET','/api/resources/orders/'+bulk['id'],token=buyer)['state']=='CANCELLED')
@@ -155,11 +163,14 @@ def run():
   cmd('listing.review',{'listingId':pickup_offer['id'],'expectedContentVersion':pickup_offer['version'],'approve':True,'reason':'自提商品审核通过'},reviewer)
   cmd('checkout.preview',{'selections':[{'listingId':pickup_offer['id'],'quantity':2,'quotationId':''}],'delivery':{'method':'SHIP','receiver':'买家','phone':'13800000000','address':''}},buyer,expected=422)
   cmd('checkout.preview',{'selections':[{'listingId':pickup_offer['id'],'quantity':2,'quotationId':''}],'delivery':{'method':'PICKUP','receiver':'买家','phone':'13800000000','address':'','pickupPointId':other_pp['id']}},buyer,expected=422);record('空收货地址SHIP与跨商家自提网点均被422拒绝')
-  stale_pickup_preview=cmd('checkout.preview',{'selections':[{'listingId':pickup_offer['id'],'quantity':2,'quotationId':''}],'delivery':{'method':'PICKUP','receiver':'买家','phone':'13800000000','address':'','pickupPointId':pp_temp['id']}},buyer)
+  pickup_sel=[{'listingId':pickup_offer['id'],'quantity':2,'quotationId':''}]
+  stale_dlv={'method':'PICKUP','receiver':'买家','phone':'13800000000','address':'','pickupPointId':pp_temp['id']}
+  stale_pickup_preview=cmd('checkout.preview',{'selections':pickup_sel,'delivery':stale_dlv},buyer)
   cmd('merchant.pickupPointUpdate',{'pickupPointId':pp_temp['id'],'name':pp_temp['name'],'address':pp_temp['address'],'contactPhone':pp_temp['contactPhone'],'businessHours':pp_temp['businessHours'],'enabled':False},seller)
-  cmd('order.place',{'checkoutQuoteId':stale_pickup_preview['id']},buyer,expected=422);record('预览后停用自提网点在下单阶段被拦截且公开接口隐藏停用网点',len(request('GET','/api/shops/'+merchant['id'])['pickupPoints'])==1 and len(request('GET','/api/catalog/'+pickup_offer['id'])['pickupPoints'])==1 and len(query('pickupPoints',seller,scope='merchant',merchantId=merchant['id'])['items'])==2)
-  ok_pickup_preview=cmd('checkout.preview',{'selections':[{'listingId':pickup_offer['id'],'quantity':2,'quotationId':''}],'delivery':{'method':'PICKUP','receiver':'门店提货人','phone':'13811112222','address':''},'pickupPointId':pp_active['id']},buyer)
-  pickup_order=cmd('order.place',{'checkoutQuoteId':ok_pickup_preview['id']},buyer)
+  cmd('order.place',place_payload(stale_pickup_preview,pickup_sel,stale_dlv,pickup_point_id=pp_temp['id']),buyer,expected=422);record('预览后停用自提网点在下单阶段被拦截且公开接口隐藏停用网点',len(request('GET','/api/shops/'+merchant['id'])['pickupPoints'])==1 and len(request('GET','/api/catalog/'+pickup_offer['id'])['pickupPoints'])==1 and len(query('pickupPoints',seller,scope='merchant',merchantId=merchant['id'])['items'])==2)
+  ok_dlv={'method':'PICKUP','receiver':'门店提货人','phone':'13811112222','address':''}
+  ok_pickup_preview=cmd('checkout.preview',{'selections':pickup_sel,'delivery':ok_dlv,'pickupPointId':pp_active['id']},buyer)
+  pickup_order=cmd('order.place',place_payload(ok_pickup_preview,pickup_sel,ok_dlv,pickup_point_id=pp_active['id']),buyer)
   cmd('merchant.pickupPointUpdate',{'pickupPointId':pp_active['id'],'name':'城东直营一店(迁址)','address':'杭州市上城区新址999号','contactPhone':'0571-99999999','businessHours':'10:00-16:00','enabled':True},seller)
   pickup_pay=cmd('payment.create',{'orderId':pickup_order['id'],'channel':'TEST'},buyer)
   cmd('payment.testConfirm',{'paymentId':pickup_pay['id'],'amountCents':pickup_pay['amountCents'],'payeeRef':pickup_pay['payeeRef'],'providerTradeNo':'TEST-HTTP-PICKUP-NO-REAL-MONEY'},finance)
@@ -179,7 +190,7 @@ def run():
   reloaded_pickup_order=request('GET','/api/resources/orders/'+pickup_order['id'],token=buyer);record('重启后自提订单网点快照与商家自营身份持久保留',reloaded_pickup_order['delivery']['address']=='杭州市上城区九堡100号' and reloaded_pickup_order['delivery']['pickupPointName']=='城东直营一店' and request('GET','/api/shops/'+merchant['id'])['sellerType']=='SELF_OPERATED')
   cart_reload=request('GET','/api/cart',token=buyer);record('新进程从文件数据库重载购物车',cart_reload['items'][0]['quantity']==20)
   persisted=request('GET','/api/resources/orders/'+order['id'],token=buyer);record('新进程重载原订单与退款预算',persisted['refundBudget']['paidCents'][order['lines'][0]['lineId']]==3000000)
-  replay=cmd('order.place',{'checkoutQuoteId':preview['id']},buyer,orderkey);record('重启后仍返回原幂等结果',replay['id']==order['id'])
+  replay=cmd('order.place',lot_order_payload,buyer,orderkey);record('重启后仍返回原幂等结果',replay['id']==order['id'])
   sup_a=cmd('supplier.create',{'merchantId':merchant['id'],'name':'HTTP直发A厂','contactName':'王厂','contactPhone':'13988880001','note':'月结'},seller)
   sup_b=cmd('supplier.create',{'merchantId':merchant['id'],'name':'HTTP直发B厂','contactName':'李厂','contactPhone':'13988880002','note':'现结'},seller)
   cmd('supplier.setMembers',{'supplierId':sup_a['id'],'memberUserIds':[users['other']['userId']]},seller)
@@ -188,8 +199,9 @@ def run():
   drop_b=cmd('wholesale.create',{'merchantId':merchant['id'],'spuId':'SPU-HTTP-DROP-B','skuCode':'SKU-HTTP-DROP-B','title':'HTTP直发B品','category':'GENERAL','unit':'箱','minOrderQty':1,'purchaseStep':1,'tiers':[{'threshold':1,'unitPriceCents':2200}],'mixedGroupId':'','deliveryMethods':['SHIP'],'deliveryFeeCents':0,'description':'直发说明','images':[img],'stock':20,'fulfillmentMode':'SUPPLIER_DROPSHIP','supplierId':sup_b['id'],'supplierSkuCode':'EXT-B1','supplierCostCents':1300},seller)
   cmd('listing.review',{'listingId':drop_a['id'],'expectedContentVersion':drop_a['version'],'approve':True,'reason':'通过'},reviewer)
   cmd('listing.review',{'listingId':drop_b['id'],'expectedContentVersion':drop_b['version'],'approve':True,'reason':'通过'},reviewer)
-  mix_drop_prev=cmd('checkout.preview',{'selections':[{'listingId':drop_a['id'],'quantity':2,'quotationId':''},{'listingId':drop_b['id'],'quantity':3,'quotationId':''}],'delivery':delivery},buyer)
-  mix_drop_ord=cmd('order.place',{'checkoutQuoteId':mix_drop_prev['id']},buyer)
+  mix_drop_sel=[{'listingId':drop_a['id'],'quantity':2,'quotationId':''},{'listingId':drop_b['id'],'quantity':3,'quotationId':''}]
+  mix_drop_prev=cmd('checkout.preview',{'selections':mix_drop_sel,'delivery':delivery},buyer)
+  mix_drop_ord=cmd('order.place',place_payload(mix_drop_prev,mix_drop_sel,delivery),buyer)
   mix_drop_pay=cmd('payment.create',{'orderId':mix_drop_ord['id'],'channel':'TEST'},buyer)
   cmd('payment.testConfirm',{'paymentId':mix_drop_pay['id'],'amountCents':mix_drop_pay['amountCents'],'payeeRef':mix_drop_pay['payeeRef'],'providerTradeNo':'TEST-HTTP-DROPSHIP-NO-REAL-MONEY'},finance)
   sup_a_disps=request('GET','/api/query?view=dispatches&scope=supplier',token=other)['items']
@@ -218,7 +230,7 @@ def run():
   request('GET',f'/api/order-media/{order["id"]}/{proof}',token=buyer,expected=404);record('历史图片接口不能读取无关营业资质')
   server.stop();server.env['WECHAT_PAY_SIMULATOR_ENABLED']='true';server.env['WECHAT_SHIPPING_SIMULATOR_ENABLED']='true';server.env['LOGISTICS_TRACKING_PROVIDER']='SIMULATOR';server.env['WAYBILL_PROVIDER']='SIMULATOR';server.start()
   hsim=request('GET','/api/health');record('开启演示模拟支付与模拟物流沙箱时health明确暴露SIMULATOR且保持真实支付关闭',hsim['wechatPaySimulator'] and hsim['wechatPayMode']=='SIMULATOR' and not hsim['wechatPayments'] and hsim['wechatShippingMode']=='SIMULATOR' and hsim['logisticsTrackingProvider']=='SIMULATOR' and hsim['waybillProvider']=='SIMULATOR')
-  simpreview=cmd('checkout.preview',{'selections':[{'listingId':offer['id'],'quantity':20,'quotationId':''}],'delivery':delivery},buyer);simorder=cmd('order.place',{'checkoutQuoteId':simpreview['id']},buyer)
+  simpreview=cmd('checkout.preview',{'selections':bulk_sel,'delivery':delivery},buyer);simorder=cmd('order.place',place_payload(simpreview,bulk_sel,delivery),buyer)
   simp=cmd('payment.create',{'orderId':simorder['id'],'channel':'WECHAT'},buyer);simpre=request('POST','/api/wechat/prepay',{'paymentId':simp['id']},token=buyer)
   record('模拟预支付返回SIMULATED且不直接置订单已付',simpre['signType']=='SIMULATED' and request('GET','/api/resources/orders/'+simorder['id'],token=buyer)['state']=='PENDING_PAYMENT')
   request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=other,expected=404);record('非订单归属人不可触发模拟支付')
@@ -260,7 +272,8 @@ def run():
   simrefdone=request('POST','/api/wechat/refund',{'refundId':simref['id']},token=finance);record('模拟微信原路退款经渠道适配器核验完成',simrefdone['state']=='SUCCEEDED' and simrefdone['providerRefundNo'].startswith('SIMULATED_'))
   inv_after_refund=request('GET','/api/resources/invoices/'+inv_req['id'],token=buyer)
   record('已开发票订单退款成功后自动标记为待红冲',inv_after_refund['state']=='RED_FLUSH_REQUIRED' and simref['id'] in inv_after_refund['redFlushReason'])
-  red_pdf=cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'INVOICE'},finance)['id']
+  red_pdf_b64=base64.b64encode(b'%PDF-1.4\n%HTTP-RED-FLUSH\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').decode()
+  red_pdf=cmd('evidence.upload',{'mediaType':'application/pdf','base64':red_pdf_b64,'purpose':'INVOICE'},finance)['id']
   red_registration={'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf}
   pending_red=cmd('invoice.markRedFlushed',red_registration,finance)
   record('旧格式红冲登记等候财务核实金额',pending_red['state']=='RED_FLUSH_PENDING_VERIFICATION')
@@ -284,8 +297,9 @@ def run():
   record('cart.batchChange原子多SKU加购、幂等重放不翻倍且单SKU失效整批0写入回滚',batch_res['version']==batch_replay['version'] and {x['listingId']:x['quantity'] for x in cart_after_b1['items']}[offer['id']]==30 and {x['listingId']:x['quantity'] for x in cart_after_b1['items']}[b1_sku2['id']]==15)
   enrich_page=request('GET',f'/api/query?view=listings&scope=merchant&merchantId={merchant["id"]}&enrich=true',token=seller)
   record('/api/query支持enrich=true单次批量返回商品详情、库存与店铺摘要',len(enrich_page['items'])>=2 and all('_detail' in x and '_inventory' in x and '_merchantName' in x and x['_sellerType']=='SELF_OPERATED' for x in enrich_page['items']))
-  lk_prev=cmd('checkout.preview',{'selections':[{'listingId':pickup_offer['id'],'quantity':2,'quotationId':''}],'delivery':{'method':'PICKUP','receiver':'核销预览买家','phone':'13866667777','address':''},'pickupPointId':pp_active['id']},buyer)
-  lk_ord=cmd('order.place',{'checkoutQuoteId':lk_prev['id']},buyer)
+  lk_dlv={'method':'PICKUP','receiver':'核销预览买家','phone':'13866667777','address':''}
+  lk_prev=cmd('checkout.preview',{'selections':pickup_sel,'delivery':lk_dlv,'pickupPointId':pp_active['id']},buyer)
+  lk_ord=cmd('order.place',place_payload(lk_prev,pickup_sel,lk_dlv,pickup_point_id=pp_active['id']),buyer)
   lk_pay=cmd('payment.create',{'orderId':lk_ord['id'],'channel':'TEST'},buyer)
   cmd('payment.testConfirm',{'paymentId':lk_pay['id'],'amountCents':lk_pay['amountCents'],'payeeRef':lk_pay['payeeRef'],'providerTradeNo':'TEST-HTTP-LOOKUP-NO-REAL-MONEY'},finance)
   lk_ship=cmd('shipment.create',{'orderId':lk_ord['id'],'quantities':{lk_ord['lines'][0]['lineId']:2},'carrier':'','trackingNo':'','pickupLocation':'','pickupExpiresAt':future},seller)

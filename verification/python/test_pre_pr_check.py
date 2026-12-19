@@ -181,6 +181,7 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertIn("http-acceptance", by_name)
         self.assertIn("verify-contracts", by_name["generated-zero-drift"].depends_on)
         self.assertIn("spotless-check", by_name["maven-verify"].depends_on)
+        self.assertIn("maven-verify", by_name["http-acceptance"].depends_on)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
