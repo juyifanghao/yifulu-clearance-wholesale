@@ -272,7 +272,6 @@ describe("B05 Checkout recovery (#552, #553, #557)", () => {
       return (
         <CheckoutNoticesAndSummary
           shop={null}
-          details={[]}
           activeSelections={TEST_SELECTIONS}
           quote={TEST_QUOTE}
           pricingLines={[]}
@@ -421,7 +420,6 @@ describe("B05 Checkout recovery (#552, #553, #557)", () => {
       return (
         <CheckoutNoticesAndSummary
           shop={null}
-          details={[]}
           activeSelections={TEST_SELECTIONS}
           quote={TEST_QUOTE}
           pricingLines={[]}

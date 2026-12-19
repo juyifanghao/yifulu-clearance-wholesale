@@ -21,6 +21,8 @@ import {
 import { BuyerAddressBookPanel } from "../src/pages/storefront/BuyerAddressBookPanel";
 import { InvoiceRequestModal } from "../src/pages/storefront/BuyerCenterModals";
 import {
+  MAX_SAVED_ADDRESSES,
+  MAX_SAVED_ADDRESSES_MESSAGE,
   addressBookReducer,
   createInitialAddressBookState,
   validateAddressDraft,
@@ -33,16 +35,9 @@ import {
 import { BuyerInvoicesTab } from "../src/pages/storefront/buyer-center/BuyerInvoicesTab";
 import { createKeyedActionGate } from "../src/pages/storefront/buyer-center/buyerCenterGuards";
 import { INITIAL_STANDALONE_INVOICE_DRAFT } from "../src/pages/storefront/buyer-center/buyerCenterModels";
-import {
-  MAX_SAVED_ADDRESSES,
-  MAX_SAVED_ADDRESSES_MESSAGE,
-  addressStorageKeyOf,
-  persistUserAddress,
-  readUserAddressBook,
-  tryPersistUserAddress,
-} from "../src/pages/storefront/buyerAddressBook";
 import { CheckoutDeliverySection } from "../src/pages/storefront/checkout/CheckoutDeliverySection";
 import { storefrontApi } from "../src/pages/storefront/storefrontApi";
+import type { BuyerAddressResponseDTO } from "../src/generated/contracts";
 import type {
   BuyerOrder,
   InvoiceProfileItem,
@@ -84,14 +79,16 @@ function ensureDomObservers() {
   }
 }
 
-function makeSavedAddresses(count: number): SavedBuyerAddress[] {
+function makeCloudAddresses(count: number): BuyerAddressResponseDTO[] {
   return Array.from({ length: count }, (_, idx) => ({
     id: `addr_${idx + 1}`,
+    version: 1,
     receiver: `收货人${idx + 1}`,
     phone: `138001380${String(idx).padStart(2, "0")}`,
     address: `浙江省杭州市上城区四季青市场 ${idx + 1} 号档口`,
     isDefault: idx === 0,
-    source: "saved" as const,
+    createdAt: "2026-12-10T08:00:00Z",
+    updatedAt: "2026-12-10T08:00:00Z",
   }));
 }
 
@@ -189,77 +186,69 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-describe("B09 #471 #474 #481: 收货地址簿容量拦截、电话与长度校验及注销按钮防折行", () => {
-  it("blocks adding a 13th address (default or non-default) while allowing edits to existing saved IDs", () => {
-    const userId = "u_addr_limit";
-    const twelve = makeSavedAddresses(MAX_SAVED_ADDRESSES);
-    localStorage.setItem(addressStorageKeyOf(userId), JSON.stringify(twelve));
+describe("B09 #471 #474 #481: 云端收货地址簿容量拦截、电话与长度校验、默认切换与注销按钮防折行", () => {
+  it("supports cloud set-default and delete via buyer.addressSave / buyer.addressDelete and refreshes cache", async () => {
+    const userId = "u_addr_cloud_ops";
+    let serverRows = makeCloudAddresses(2);
+    const saveCalls: Array<Record<string, unknown>> = [];
+    const deleteCalls: Array<Record<string, unknown>> = [];
 
-    const nonDefaultAdd = tryPersistUserAddress(
-      userId,
-      {
-        receiver: "第十三位",
-        phone: "13900139099",
-        address: "浙江省杭州市滨江区江南大道 13 号",
-        makeDefault: false,
-      },
-      twelve,
-    );
-    expect(nonDefaultAdd.ok).toBe(false);
-    if (!nonDefaultAdd.ok) {
-      expect(nonDefaultAdd.reason).toBe("LIMIT_REACHED");
-      expect(nonDefaultAdd.error).toBe(MAX_SAVED_ADDRESSES_MESSAGE);
-    }
-    expect(readUserAddressBook(userId)).toHaveLength(12);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/buyer/addresses")) {
+        return Response.json(serverRows);
+      }
+      if (url.endsWith("/api/commands/buyer.addressSave")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        saveCalls.push(body);
+        const targetId = String(body.id ?? "");
+        serverRows = serverRows.map((row) => ({
+          ...row,
+          isDefault: row.id === targetId ? Boolean(body.isDefault) : body.isDefault ? false : row.isDefault,
+        }));
+        const hit = serverRows.find((r) => r.id === targetId) ?? serverRows[0];
+        return Response.json({ txOutcome: "COMMITTED", data: hit });
+      }
+      if (url.endsWith("/api/commands/buyer.addressDelete")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        deleteCalls.push(body);
+        const targetId = String(body.id ?? "");
+        serverRows = serverRows.filter((row) => row.id !== targetId);
+        return Response.json({
+          txOutcome: "COMMITTED",
+          data: { id: targetId, deleted: true, promotedDefaultId: serverRows[0]?.id ?? "" },
+        });
+      }
+      return Response.json({});
+    });
 
-    const defaultAdd = tryPersistUserAddress(
-      userId,
-      {
-        receiver: "第十三位默认",
-        phone: "13900139098",
-        address: "浙江省杭州市滨江区江南大道 14 号",
-        makeDefault: true,
-      },
-      twelve,
-    );
-    expect(defaultAdd.ok).toBe(false);
-    expect(readUserAddressBook(userId).map((x) => x.id)).toEqual(
-      twelve.map((x) => x.id),
+    const onNotify = vi.fn();
+    const queryClient = createAppQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BuyerAddressBookPanel userId={userId} onNotify={onNotify} />
+      </QueryClientProvider>,
     );
 
-    // persistUserAddress also preserves existing list without silent eviction
-    const unchanged = persistUserAddress(
-      userId,
-      {
-        receiver: "第十三位静默测试",
-        phone: "13900139097",
-        address: "浙江省杭州市滨江区江南大道 15 号",
-        makeDefault: true,
-      },
-      twelve,
-    );
-    expect(unchanged).toHaveLength(12);
-    expect(unchanged.some((x) => x.receiver === "第十三位静默测试")).toBe(false);
+    expect(await screen.findByText("已保存 2 / 12 条")).toBeTruthy();
 
-    // Editing existing ID succeeds at 12/12 capacity
-    const editExisting = tryPersistUserAddress(
-      userId,
-      {
-        id: "addr_3",
-        receiver: "收货人3修改版",
-        phone: "13800138002",
-        address: "浙江省杭州市上城区四季青市场 3 号新档口",
-        makeDefault: false,
-      },
-      twelve,
-    );
-    expect(editExisting.ok).toBe(true);
-    if (editExisting.ok) {
-      expect(editExisting.list).toHaveLength(12);
-      expect(
-        editExisting.list.find((x) => x.id === "addr_3")?.receiver,
-      ).toBe("收货人3修改版");
-    }
+    fireEvent.click(screen.getByRole("button", { name: "设为默认" }));
+    await waitFor(() => {
+      expect(saveCalls).toHaveLength(1);
+    });
+    expect(saveCalls[0]).toMatchObject({ id: "addr_2", isDefault: true });
+    await waitFor(() => {
+      expect(onNotify).toHaveBeenCalledWith("已设为默认收货地址", "success");
+    });
+
+    const deleteButtons = screen.getAllByRole("button", { name: "删除" });
+    fireEvent.click(deleteButtons[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
+    await waitFor(() => {
+      expect(deleteCalls).toHaveLength(1);
+    });
+    expect(deleteCalls[0]).toEqual({ id: "addr_1" });
+    expect(await screen.findByText("已保存 1 / 12 条")).toBeTruthy();
   });
 
   it("validates phone digits, field max lengths, and clears reducer errors on input change", () => {
@@ -311,7 +300,7 @@ describe("B09 #471 #474 #481: 收货地址簿容量拦截、电话与长度校�
       }).ok,
     ).toBe(true);
 
-    let state = createInitialAddressBookState([]);
+    let state = createInitialAddressBookState();
     state = addressBookReducer(state, {
       type: "SET_FORM_ERROR",
       error: "旧错误",
@@ -336,17 +325,36 @@ describe("B09 #471 #474 #481: 收货地址簿容量拦截、电话与长度校�
     expect(state.deleteAccount.error).toBe("");
   });
 
-  it("renders capacity status, blocks 13th address in UI without success toast, sets maxLength & nowrap delete button", () => {
+  it("renders capacity status, blocks 13th address in UI without calling save API, allows editing existing ID, and keeps nowrap delete button", async () => {
     const userId = "u_addr_ui";
-    const twelve = makeSavedAddresses(MAX_SAVED_ADDRESSES);
-    localStorage.setItem(addressStorageKeyOf(userId), JSON.stringify(twelve));
-    const onNotify = vi.fn();
+    const twelve = makeCloudAddresses(MAX_SAVED_ADDRESSES);
+    const saveCalls: Array<Record<string, unknown>> = [];
 
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/buyer/addresses")) {
+        return Response.json(twelve);
+      }
+      if (url.endsWith("/api/commands/buyer.addressSave")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        saveCalls.push(body);
+        return Response.json({
+          txOutcome: "COMMITTED",
+          data: { ...twelve[2], ...body, version: 2 },
+        });
+      }
+      return Response.json({});
+    });
+
+    const onNotify = vi.fn();
+    const queryClient = createAppQueryClient();
     render(
-      <BuyerAddressBookPanel userId={userId} orders={[]} onNotify={onNotify} />,
+      <QueryClientProvider client={queryClient}>
+        <BuyerAddressBookPanel userId={userId} onNotify={onNotify} />
+      </QueryClientProvider>,
     );
 
-    expect(screen.getByText("已保存 12 / 12 条")).toBeTruthy();
+    expect(await screen.findByText("已保存 12 / 12 条")).toBeTruthy();
 
     const deleteBtn = screen.getByRole("button", { name: "申请注销账号" });
     expect(deleteBtn.className).toContain("whitespace-nowrap");
@@ -378,7 +386,22 @@ describe("B09 #471 #474 #481: 收货地址簿容量拦截、电话与长度校�
 
     expect(screen.getByText(MAX_SAVED_ADDRESSES_MESSAGE)).toBeTruthy();
     expect(onNotify).not.toHaveBeenCalled();
-    expect(readUserAddressBook(userId)).toHaveLength(12);
+    expect(saveCalls).toHaveLength(0);
+
+    // Editing an existing address succeeds at 12/12 capacity
+    const editButtons = screen.getAllByRole("button", { name: "编辑" });
+    fireEvent.click(editButtons[2]);
+    fireEvent.change(screen.getByPlaceholderText("如：王主管 / 采购仓管"), {
+      target: { value: "收货人3修改版" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => {
+      expect(saveCalls).toHaveLength(1);
+    });
+    expect(saveCalls[0]).toMatchObject({
+      id: "addr_3",
+      receiver: "收货人3修改版",
+    });
   });
 
   it("clamps and breaks long address text in CheckoutDeliverySection saved cards", () => {

@@ -18,7 +18,6 @@ export interface DeleteAccountState {
 }
 
 export interface AddressBookPanelState {
-  savedList: SavedBuyerAddress[];
   editor: AddressEditorState;
   deleteAccount: DeleteAccountState;
 }
@@ -26,10 +25,8 @@ export interface AddressBookPanelState {
 export type AddressEditorTextField = "receiver" | "phone" | "address";
 
 export type AddressBookAction =
-  | { type: "SYNC_USER_BOOK"; savedList: SavedBuyerAddress[] }
-  | { type: "SET_SAVED_LIST"; savedList: SavedBuyerAddress[]; closeEditor?: boolean }
-  | { type: "OPEN_CREATE" }
-  | { type: "TOGGLE_CREATE" }
+  | { type: "OPEN_CREATE"; makeDefault: boolean }
+  | { type: "TOGGLE_CREATE"; makeDefault: boolean }
   | { type: "OPEN_EDIT"; item: SavedBuyerAddress }
   | { type: "CLOSE_EDITOR" }
   | { type: "SET_EDITOR_FIELD"; field: AddressEditorTextField; value: string }
@@ -70,6 +67,10 @@ const INITIAL_DELETE_ACCOUNT_STATE: DeleteAccountState = {
   error: "",
 };
 
+export const MAX_SAVED_ADDRESSES = 12;
+export const MAX_SAVED_ADDRESSES_MESSAGE =
+  "最多保存 12 条常用收货地址，请先删除不再使用的地址";
+
 export const ADDRESS_RECEIVER_MAX_LENGTH = 80;
 export const ADDRESS_PHONE_MAX_LENGTH = 40;
 export const ADDRESS_DETAIL_MAX_LENGTH = 500;
@@ -89,14 +90,16 @@ export function isValidContactPhone(rawPhone: string): boolean {
   return phoneDigits.length >= 7;
 }
 
-/**
- * 构造地址簿面板的初始结构化状态（收敛原 12 个分散 useState）。
- */
-export function createInitialAddressBookState(
-  savedList: SavedBuyerAddress[],
-): AddressBookPanelState {
+export function addressFingerprint(a: {
+  receiver: string;
+  phone: string;
+  address: string;
+}): string {
+  return `${a.receiver.trim()}|${a.phone.trim()}|${a.address.trim()}`;
+}
+
+export function createInitialAddressBookState(): AddressBookPanelState {
   return {
-    savedList,
     editor: { ...INITIAL_EDITOR_STATE },
     deleteAccount: { ...INITIAL_DELETE_ACCOUNT_STATE },
   };
@@ -164,25 +167,13 @@ export function validateDeleteAccountConfirmation(
 }
 
 /**
- * 地址簿与账号注销面板的结构化状态机 Reducer。
+ * 地址簿与账号注销面板的结构化状态机 Reducer（地址列表唯一真源为云端 Query 缓存）。
  */
 export function addressBookReducer(
   state: AddressBookPanelState,
   action: AddressBookAction,
 ): AddressBookPanelState {
   switch (action.type) {
-    case "SYNC_USER_BOOK":
-      return createInitialAddressBookState(action.savedList);
-
-    case "SET_SAVED_LIST":
-      return {
-        ...state,
-        savedList: action.savedList,
-        editor: action.closeEditor
-          ? { ...state.editor, open: false, editingId: "", formError: "" }
-          : state.editor,
-      };
-
     case "OPEN_CREATE":
       return {
         ...state,
@@ -192,7 +183,7 @@ export function addressBookReducer(
           receiver: "",
           phone: "",
           address: "",
-          makeDefault: state.savedList.length === 0,
+          makeDefault: action.makeDefault,
           formError: "",
         },
       };
@@ -201,7 +192,7 @@ export function addressBookReducer(
       if (state.editor.open && !state.editor.editingId) {
         return {
           ...state,
-          editor: { ...state.editor, open: false },
+          editor: { ...state.editor, open: false, formError: "" },
         };
       }
       return {
@@ -212,7 +203,7 @@ export function addressBookReducer(
           receiver: "",
           phone: "",
           address: "",
-          makeDefault: state.savedList.length === 0,
+          makeDefault: action.makeDefault,
           formError: "",
         },
       };
@@ -222,7 +213,7 @@ export function addressBookReducer(
         ...state,
         editor: {
           open: true,
-          editingId: action.item.source === "history" ? "" : action.item.id,
+          editingId: action.item.id,
           receiver: action.item.receiver,
           phone: action.item.phone,
           address: action.item.address,
@@ -234,7 +225,7 @@ export function addressBookReducer(
     case "CLOSE_EDITOR":
       return {
         ...state,
-        editor: { ...state.editor, open: false, editingId: "" },
+        editor: { ...state.editor, open: false, editingId: "", formError: "" },
       };
 
     case "SET_EDITOR_FIELD":
@@ -313,10 +304,7 @@ export function addressBookReducer(
     case "DELETE_ACCOUNT_SUCCEEDED":
       return {
         ...state,
-        savedList: [],
-        deleteAccount: {
-          ...INITIAL_DELETE_ACCOUNT_STATE,
-        },
+        deleteAccount: { ...INITIAL_DELETE_ACCOUNT_STATE },
       };
 
     case "DELETE_ACCOUNT_FAILED":

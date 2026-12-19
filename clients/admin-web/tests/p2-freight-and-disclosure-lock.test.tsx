@@ -26,7 +26,6 @@ import { ShippingPage } from "../src/pages/merchant/ShippingPage";
 import { StoreSettingsPage } from "../src/pages/merchant/StoreSettingsPage";
 import { BuyerOrdersTab } from "../src/pages/storefront/buyer-center/BuyerOrdersTab";
 import { createKeyedActionGate } from "../src/pages/storefront/buyer-center/buyerCenterGuards";
-import { addressStorageKeyOf } from "../src/pages/storefront/buyerAddressBook";
 import { CheckoutModal } from "../src/pages/storefront/CheckoutModal";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
 import type { LiveUser, Order } from "../src/types";
@@ -307,18 +306,6 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
 
   it("enforces clearance disclosure ack checkbox, submits purchasePurpose, and enters locked state for NEGOTIATED_FREIGHT", async () => {
     const queryClient = createAppQueryClient();
-    localStorage.setItem(
-      addressStorageKeyOf(buyerUser.id),
-      JSON.stringify([
-        {
-          id: "addr_p2",
-          receiver: "李采购",
-          phone: "13957109988",
-          address: "浙江省杭州市滨江区江南大道100号",
-          isDefault: true,
-        },
-      ]),
-    );
 
     const placePayloads: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -331,32 +318,54 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
           wechatPaySimulator: true,
         });
       }
-      if (url.includes("/api/catalog/lot_clr_1")) {
+      if (url.endsWith("/api/buyer/checkout-context")) {
         return Response.json({
-          id: "lot_clr_1",
-          scene: "CLEARANCE",
-          merchantId: "mer_freight_01",
-          merchantName: "义乌重型设备仓",
-          sellerType: "FACTORY",
-          title: "二手商用双门冷柜",
-          category: "EQUIPMENT",
-          priceCents: 200000,
-          available: 3,
-          availability: "AVAILABLE",
-          deliveryMethods: ["SHIP"],
-          disclosure: {
-            condition: "USED_EQUIPMENT",
-            defects: "侧面有轻微划痕",
-            handoverTerms: "物流专车交接",
-            afterSalesTerms: "按现状清仓交付",
-          },
-        });
-      }
-      if (url.includes("/api/shops/mer_freight_01")) {
-        return Response.json({
+          lines: [
+            {
+              listingId: "lot_clr_1",
+              scene: "CLEARANCE",
+              title: "二手商用双门冷柜",
+              firstImage: "",
+              quantity: 1,
+              unit: "台",
+              unitPriceCents: 200000,
+              lineGoodsCents: 200000,
+              availability: "AVAILABLE",
+              available: true,
+              disclosureSummary: "USED_EQUIPMENT｜侧面有轻微划痕",
+            },
+          ],
           merchantId: "mer_freight_01",
           shopName: "义乌重型设备仓",
+          legalName: "义乌重型设备仓",
           sellerType: "FACTORY",
+          taxPolicy: {
+            supportedInvoiceTypes: ["NORMAL"],
+            priceTaxInclusive: true,
+            freightInvoicable: true,
+            issueLeadDays: 7,
+          },
+          scene: "CLEARANCE",
+          requiresDisclosureAck: true,
+          allowShip: true,
+          allowPickup: false,
+          deliveryConflict: false,
+          defaultMethod: "SHIP",
+          availablePickupPoints: [],
+          blockedReason: "",
+          pickupUnavailableReason: "",
+          savedAddresses: [
+            {
+              id: "addr_p2",
+              version: 1,
+              receiver: "李采购",
+              phone: "13957109988",
+              address: "浙江省杭州市滨江区江南大道100号",
+              isDefault: true,
+              createdAt: "2026-12-10T08:00:00Z",
+              updatedAt: "2026-12-10T08:00:00Z",
+            },
+          ],
         });
       }
       if (url.includes("/api/commands/checkout.preview")) {

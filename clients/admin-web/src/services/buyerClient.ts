@@ -21,6 +21,11 @@ import {
   type TrackingResultView,
 } from "../domain/storefrontTypes";
 import type {
+  BuyerAddressDeleteResponseDTO,
+  BuyerAddressResponseDTO,
+  BuyerAddressSaveRequestDTO,
+  BuyerCheckoutContextRequestDTO,
+  BuyerCheckoutContextResponseDTO,
   BuyerFavoriteClearStaleResponseDTO,
   BuyerFavoriteListResponseDTO,
   BuyerFavoriteToggleResponseDTO,
@@ -250,6 +255,42 @@ export const buyerClient = {
       "buyer.favoriteClearStale",
       { dryRun: false },
       idempotencyKey,
+    );
+  },
+
+  loadBuyerAddresses(
+    signal?: AbortSignal,
+  ): Promise<BuyerAddressResponseDTO[]> {
+    return buyerRequest<BuyerAddressResponseDTO[]>("/api/buyer/addresses", {
+      signal,
+    });
+  },
+
+  saveBuyerAddress(
+    payload: BuyerAddressSaveRequestDTO,
+    idempotencyKey?: string,
+  ): Promise<BuyerAddressResponseDTO> {
+    return buyerCommand("buyer.addressSave", payload, idempotencyKey);
+  },
+
+  deleteBuyerAddress(
+    id: string,
+    idempotencyKey?: string,
+  ): Promise<BuyerAddressDeleteResponseDTO> {
+    return buyerCommand("buyer.addressDelete", { id }, idempotencyKey);
+  },
+
+  loadBuyerCheckoutContext(
+    payload: BuyerCheckoutContextRequestDTO,
+    signal?: AbortSignal,
+  ): Promise<BuyerCheckoutContextResponseDTO> {
+    return buyerRequest<BuyerCheckoutContextResponseDTO>(
+      "/api/buyer/checkout-context",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
     );
   },
 

@@ -16,6 +16,7 @@ import {
 
 export interface AddressBookFormProps {
   editor: AddressEditorState;
+  saving?: boolean;
   onFieldChange: (field: AddressEditorTextField, value: string) => void;
   onMakeDefaultChange: (checked: boolean) => void;
   onCancel: () => void;
@@ -24,6 +25,7 @@ export interface AddressBookFormProps {
 
 export function AddressBookForm({
   editor,
+  saving = false,
   onFieldChange,
   onMakeDefaultChange,
   onCancel,
@@ -94,11 +96,20 @@ export function AddressBookForm({
       )}
 
       <div className="flex justify-end gap-2">
-        <button type="button" className={SF_BTN_GHOST_SM} onClick={onCancel}>
+        <button
+          type="button"
+          className={SF_BTN_GHOST_SM}
+          disabled={saving}
+          onClick={onCancel}
+        >
           取消
         </button>
-        <button type="submit" className={SF_BTN_PRIMARY_SM}>
-          {editor.editingId ? "保存修改" : "保存收货地址"}
+        <button
+          type="submit"
+          className={SF_BTN_PRIMARY_SM}
+          disabled={saving}
+        >
+          {saving ? "保存中…" : editor.editingId ? "保存修改" : "保存收货地址"}
         </button>
       </div>
     </form>

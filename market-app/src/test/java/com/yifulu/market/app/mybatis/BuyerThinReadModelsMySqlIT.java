@@ -380,6 +380,51 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(false, moqFailLine.get("available"), "不满足起订量应降级为 available=false");
                 assertFalse(str(moqFailCtx.get("blockedReason")).isBlank(), "不满足起订量应给出 blockedReason");
 
+                // 2 款各 1 箱但混批总门槛要求 5 箱时返回 200 且 blockedReason 非空（不抛 HTTP 422）
+                Map<String, Object> highMixedPolicy = postCommandOk(rt, "wholesale.mixed", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "thresholdType", "QUANTITY",
+                        "minimum", 5,
+                        "waiveSkuMinimum", true,
+                        "quantityUnit", "箱"));
+                String highMixedGroupId = str(highMixedPolicy.get("id"));
+                Map<String, Object> hMix1 = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C4-HMIX"),
+                        Map.entry("skuCode", "SKU-C4-HMIX-1"), Map.entry("title", "高门槛混批款A"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 5), Map.entry("purchaseStep", 1),
+                        Map.entry("mixedGroupId", highMixedGroupId),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 4000))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String hMix1Id = str(hMix1.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", hMix1Id, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+                Map<String, Object> hMix2 = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C4-HMIX"),
+                        Map.entry("skuCode", "SKU-C4-HMIX-2"), Map.entry("title", "高门槛混批款B"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 5), Map.entry("purchaseStep", 1),
+                        Map.entry("mixedGroupId", highMixedGroupId),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 4500))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String hMix2Id = str(hMix2.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", hMix2Id, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> highMixedFailCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(
+                                Map.of("listingId", hMix1Id, "quantity", 1),
+                                Map.of("listingId", hMix2Id, "quantity", 1)),
+                                "fromCart", true));
+                assertFalse(str(highMixedFailCtx.get("blockedReason")).isBlank(),
+                        "2 款各 1 箱但混批总门槛要求 5 箱时应返回 200 且 blockedReason 非空");
+
                 // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses
                 Map<String, Object> heavyCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null, Map.of(
                         "selections", List.of(Map.of("listingId", heavyLotId, "quantity", 1)),

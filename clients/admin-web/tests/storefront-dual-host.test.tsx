@@ -14,7 +14,6 @@ import {
   createAppQueryClient,
   registerAppQueryClient,
 } from "../src/hooks/useAppQueryClient";
-import { addressStorageKeyOf } from "../src/pages/storefront/buyerAddressBook";
 import { BuyerCenterView } from "../src/pages/storefront/BuyerCenterView";
 import { CheckoutModal } from "../src/pages/storefront/CheckoutModal";
 import { ProductDetailModal } from "../src/pages/storefront/ProductDetailModal";
@@ -362,18 +361,6 @@ describe("Phase E-2: Storefront Browsing, Scene/Category Filtering & SKU Matrix 
 describe("Phase E-2: CheckoutModal expectedTotalCents & PRICE_CHANGED Auto-Refresh", () => {
   it("previews quote, catches PRICE_CHANGED on order.place, auto-refreshes quote with diff banner, and retries with updated expectedTotalCents", async () => {
     const qc = createRegisteredQueryClient();
-    localStorage.setItem(
-      addressStorageKeyOf(buyerUser.id),
-      JSON.stringify([
-        {
-          id: "addr_1",
-          receiver: "王采购",
-          phone: "13957106688",
-          address: "杭州市滨江区江南大道588号",
-          isDefault: true,
-        },
-      ]),
-    );
 
     let previewCalls = 0;
     const placePayloads: Array<Record<string, unknown>> = [];
@@ -389,15 +376,54 @@ describe("Phase E-2: CheckoutModal expectedTotalCents & PRICE_CHANGED Auto-Refre
           wechatPayMode: "SIMULATOR",
         });
       }
-      if (url.includes("/api/catalog/lst_wh_red")) {
-        return Response.json(sampleWholesaleItemA);
-      }
-      if (url.includes("/api/shops/mer_self_01")) {
+      if (url.endsWith("/api/buyer/checkout-context")) {
         return Response.json({
+          lines: [
+            {
+              listingId: "lst_wh_red",
+              scene: "WHOLESALE",
+              title: "加厚周转收纳箱",
+              firstImage: "",
+              quantity: 10,
+              unit: "个",
+              unitPriceCents: 1200,
+              lineGoodsCents: 12000,
+              availability: "AVAILABLE",
+              available: true,
+              disclosureSummary: "",
+            },
+          ],
           merchantId: "mer_self_01",
           shopName: "易富路自营总仓",
           legalName: "杭州易富路商贸有限公司",
           sellerType: "SELF_OPERATED",
+          taxPolicy: {
+            supportedInvoiceTypes: ["NORMAL", "SPECIAL"],
+            priceTaxInclusive: true,
+            freightInvoicable: true,
+            issueLeadDays: 7,
+          },
+          scene: "WHOLESALE",
+          requiresDisclosureAck: false,
+          allowShip: true,
+          allowPickup: false,
+          deliveryConflict: false,
+          defaultMethod: "SHIP",
+          availablePickupPoints: [],
+          blockedReason: "",
+          pickupUnavailableReason: "",
+          savedAddresses: [
+            {
+              id: "addr_1",
+              version: 1,
+              receiver: "王采购",
+              phone: "13957106688",
+              address: "杭州市滨江区江南大道588号",
+              isDefault: true,
+              createdAt: "2026-12-10T08:00:00Z",
+              updatedAt: "2026-12-10T08:00:00Z",
+            },
+          ],
         });
       }
       if (url.includes("/api/commands/checkout.preview")) {

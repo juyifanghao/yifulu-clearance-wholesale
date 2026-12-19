@@ -11,6 +11,7 @@ import type { SavedBuyerAddress } from "../storefrontTypes";
 export interface AddressBookListProps {
   items: SavedBuyerAddress[];
   showEditor: boolean;
+  busy?: boolean;
   onCreateFirst: () => void;
   onSetDefault: (item: SavedBuyerAddress) => void;
   onEdit: (item: SavedBuyerAddress) => void;
@@ -20,6 +21,7 @@ export interface AddressBookListProps {
 export function AddressBookList({
   items,
   showEditor,
+  busy = false,
   onCreateFirst,
   onSetDefault,
   onEdit,
@@ -69,11 +71,6 @@ export function AddressBookList({
                   默认收货地址
                 </span>
               )}
-              {item.source === "history" && (
-                <span className="shrink-0 rounded bg-canvas-storefront px-1.5 py-0.5 text-2xs font-medium text-ink-muted">
-                  最近订单收货地址
-                </span>
-              )}
             </div>
             <p className="flex min-w-0 items-start gap-1.5 text-dense text-ink-secondary">
               <MapPin
@@ -84,32 +81,34 @@ export function AddressBookList({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-2.5">
-            {(!item.isDefault || item.source === "history") && (
+            {!item.isDefault && (
               <button
                 type="button"
                 className={SF_BTN_OUTLINE_SM}
+                disabled={busy}
                 onClick={() => onSetDefault(item)}
               >
-                {item.source === "history" ? "存入并设为默认" : "设为默认"}
+                设为默认
               </button>
             )}
             <button
               type="button"
               className={SF_BTN_GHOST_SM}
+              disabled={busy}
               onClick={() => onEdit(item)}
             >
-              {item.source === "history" ? "编辑并保存" : "编辑"}
+              编辑
             </button>
-            {item.source !== "history" && (
-              <InlinePopconfirm
-                prompt="确认删除该地址？"
-                triggerClassName="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-caption font-medium text-ink-muted transition-colors hover:bg-status-danger-soft hover:text-status-danger"
-                onConfirm={() => onDelete(item)}
-              >
-                <Trash2 size={13} />
-                删除
-              </InlinePopconfirm>
-            )}
+            <InlinePopconfirm
+              prompt="确认删除该地址？"
+              triggerClassName="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-caption font-medium text-ink-muted transition-colors hover:bg-status-danger-soft hover:text-status-danger disabled:opacity-50"
+              onConfirm={() => {
+                if (!busy) onDelete(item);
+              }}
+            >
+              <Trash2 size={13} />
+              删除
+            </InlinePopconfirm>
           </div>
         </article>
       ))}

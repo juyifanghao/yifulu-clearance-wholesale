@@ -1,6 +1,6 @@
+import type { BuyerCheckoutContextResponseDTOLineSummaryDTO } from "../../../generated/contracts";
 import type {
   CartView,
-  CatalogDetail,
   CheckoutCartChangeNotice,
   CheckoutPriceDiffNotice,
   CheckoutPriceSnapshot,
@@ -8,7 +8,6 @@ import type {
   CheckoutSelection,
 } from "../storefrontTypes";
 import { isValidContactPhone } from "../address-book/addressBookFormModel";
-import { matchWholesaleTier } from "../storefrontFormat";
 
 export type CheckoutDeliveryMethod = "SHIP" | "PICKUP";
 
@@ -16,17 +15,6 @@ export interface CheckoutContactInput {
   receiver: string;
   phone: string;
   address: string;
-}
-
-export interface CheckoutLocalEstimate {
-  goodsCents: number;
-  freightCents: number;
-  totalCents: number;
-}
-
-export interface CheckoutLineFallbackPricing {
-  unitCents: number;
-  subtotalCents: number;
 }
 
 export interface NegotiatedQuoteFailure {
@@ -123,64 +111,6 @@ export function validateCheckoutDeliveryInput(params: {
       phone: cleanPhone,
       address: cleanAddress,
     },
-  };
-}
-
-export function computeCheckoutLineFallbackPricing(
-  detail: CatalogDetail | undefined,
-  quantity: number,
-): CheckoutLineFallbackPricing {
-  const fallbackTier =
-    detail && detail.scene === "WHOLESALE"
-      ? matchWholesaleTier(detail.tiers, quantity)
-      : null;
-  const unitCents = fallbackTier
-    ? fallbackTier.unitPriceCents
-    : (detail?.priceCents ?? 0);
-  const subtotalCents =
-    detail?.scene === "CLEARANCE" && detail.saleMode === "TAKE_ALL"
-      ? (detail.priceCents ?? 0)
-      : unitCents * quantity;
-  return { unitCents, subtotalCents };
-}
-
-export function computeLocalCheckoutEstimate(
-  selections: ReadonlyArray<CheckoutSelection>,
-  details: ReadonlyArray<CatalogDetail>,
-  method: CheckoutDeliveryMethod,
-): CheckoutLocalEstimate {
-  let goodsCents = 0;
-  const feeBySpu = new Map<string, number>();
-
-  for (const sel of selections) {
-    const d = details.find((item) => item.id === sel.listingId);
-    if (!d) continue;
-    if (d.scene === "CLEARANCE") {
-      const lineGoods =
-        d.saleMode === "TAKE_ALL" ? d.priceCents : d.priceCents * sel.quantity;
-      goodsCents += lineGoods;
-      feeBySpu.set(d.id, d.deliveryFeeCents ?? 0);
-    } else {
-      const tier = matchWholesaleTier(d.tiers, sel.quantity);
-      const unitCents = tier ? tier.unitPriceCents : d.priceCents;
-      goodsCents += unitCents * sel.quantity;
-      const spuKey = d.spuId || d.id;
-      feeBySpu.set(
-        spuKey,
-        Math.max(feeBySpu.get(spuKey) ?? 0, d.deliveryFeeCents ?? 0),
-      );
-    }
-  }
-
-  const freightCents =
-    method === "PICKUP"
-      ? 0
-      : Array.from(feeBySpu.values()).reduce((sum, fee) => sum + fee, 0);
-
-  return {
-    goodsCents,
-    freightCents,
-    totalCents: goodsCents + freightCents,
   };
 }
 
@@ -281,12 +211,12 @@ export function hasNegotiatedQuotation(
 }
 
 export function buildCartListingTitleMap(
-  details: ReadonlyArray<CatalogDetail>,
+  contextLines: ReadonlyArray<BuyerCheckoutContextResponseDTOLineSummaryDTO>,
   cart: CartView,
 ): Map<string, string> {
   const titleById = new Map<string, string>();
-  for (const d of details) {
-    titleById.set(d.id, d.title);
+  for (const line of contextLines) {
+    titleById.set(line.listingId, line.title);
   }
   for (const g of cart.merchantGroups ?? []) {
     for (const line of g.lines ?? []) {

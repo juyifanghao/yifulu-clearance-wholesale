@@ -532,7 +532,6 @@ export function BuyerCenterView({
             ) : activeTab === "addresses" ? (
               <BuyerAddressBookPanel
                 userId={userId}
-                orders={orders}
                 onNotify={onNotify}
               />
             ) : (

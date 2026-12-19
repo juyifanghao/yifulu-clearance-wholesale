@@ -25,7 +25,6 @@ import {
   splitFreightQuoteNote,
 } from "../src/pages/merchant/shipping/OrderFreightQuoteCard";
 import { StorefrontFreightPolicyCard } from "../src/pages/merchant/store-settings/StorefrontFreightPolicyCard";
-import { addressStorageKeyOf } from "../src/pages/storefront/buyerAddressBook";
 import { CheckoutNoticesAndSummary } from "../src/pages/storefront/checkout/CheckoutNoticesAndSummary";
 import { CheckoutModal } from "../src/pages/storefront/CheckoutModal";
 import type { DashboardSummary, LiveUser, Order } from "../src/types";
@@ -101,7 +100,6 @@ describe("Lane 3 regressions (#649, #653, #655, #657, #658)", () => {
   it("#649: displays exact online freight + partial freight-collect copy in CheckoutNoticesAndSummary without hardcoding ¥0.00", () => {
     const baseProps = {
       shop: null,
-      details: [],
       activeSelections: [{ listingId: "off_1", quantity: 1 }],
       pricingLines: [],
       method: "SHIP" as const,
@@ -317,18 +315,6 @@ describe("Lane 3 regressions (#649, #653, #655, #657, #658)", () => {
       platformRoles: [],
       merchants: [],
     };
-    localStorage.setItem(
-      addressStorageKeyOf(buyerUser.id),
-      JSON.stringify([
-        {
-          id: "addr_655",
-          receiver: "陈工",
-          phone: "13900001111",
-          address: "杭州市萧山区工业园1号",
-          isDefault: true,
-        },
-      ]),
-    );
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -340,28 +326,54 @@ describe("Lane 3 regressions (#649, #653, #655, #657, #658)", () => {
           wechatPaySimulator: true,
         });
       }
-      if (url.includes("/api/catalog/off_neg_655")) {
+      if (url.endsWith("/api/buyer/checkout-context")) {
         return Response.json({
-          id: "off_neg_655",
-          scene: "WHOLESALE",
-          merchantId: "mer_l3_01",
-          merchantName: "重工大宗批采仓",
-          sellerType: "FACTORY",
-          title: "龙门加工中心",
-          unit: "台",
-          minOrderQty: 1,
-          purchaseStep: 1,
-          tiers: [{ minQuantity: 1, unitPriceCents: 200000 }],
-          deliveryMethods: ["SHIP"],
-          deliveryFeeCents: 0,
-          available: 5,
-        });
-      }
-      if (url.includes("/api/shops/mer_l3_01")) {
-        return Response.json({
+          lines: [
+            {
+              listingId: "off_neg_655",
+              scene: "WHOLESALE",
+              title: "龙门加工中心",
+              firstImage: "",
+              quantity: 1,
+              unit: "台",
+              unitPriceCents: 200000,
+              lineGoodsCents: 200000,
+              availability: "AVAILABLE",
+              available: true,
+              disclosureSummary: "",
+            },
+          ],
           merchantId: "mer_l3_01",
           shopName: "重工大宗批采仓",
+          legalName: "重工大宗批采仓",
           sellerType: "FACTORY",
+          taxPolicy: {
+            supportedInvoiceTypes: ["NORMAL"],
+            priceTaxInclusive: true,
+            freightInvoicable: true,
+            issueLeadDays: 7,
+          },
+          scene: "WHOLESALE",
+          requiresDisclosureAck: false,
+          allowShip: true,
+          allowPickup: false,
+          deliveryConflict: false,
+          defaultMethod: "SHIP",
+          availablePickupPoints: [],
+          blockedReason: "",
+          pickupUnavailableReason: "",
+          savedAddresses: [
+            {
+              id: "addr_655",
+              version: 1,
+              receiver: "陈工",
+              phone: "13900001111",
+              address: "杭州市萧山区工业园1号",
+              isDefault: true,
+              createdAt: "2026-12-10T08:00:00Z",
+              updatedAt: "2026-12-10T08:00:00Z",
+            },
+          ],
         });
       }
       if (url.endsWith("/api/commands/checkout.preview")) {

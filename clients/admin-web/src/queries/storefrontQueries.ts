@@ -26,7 +26,10 @@ import {
   type ShopDetail,
   type StorefrontCapabilities,
 } from "../domain/storefrontTypes";
-import type { BuyerFavoriteListResponseDTO } from "../generated/contracts";
+import type {
+  BuyerAddressResponseDTO,
+  BuyerFavoriteListResponseDTO,
+} from "../generated/contracts";
 import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQueryClient";
 import { buyerClient, type CatalogQueryParams } from "../services/buyerClient";
 import { httpClient, type PagedResponse } from "../services/httpClient";
@@ -309,6 +312,20 @@ export function useStorefrontFavoritesQuery(userId: string | null | undefined) {
       queryKey: queryKeys.buyer.resource(activeUserId || null, "favorites"),
       enabled: Boolean(activeUserId),
       queryFn: ({ signal }) => buyerClient.loadBuyerFavorites(signal),
+      retry: false,
+    },
+    queryClient,
+  );
+}
+
+export function useStorefrontAddressesQuery(userId: string | null | undefined) {
+  const queryClient = useAppQueryClient();
+  const activeUserId = (userId ?? "").trim();
+  return useQuery<BuyerAddressResponseDTO[]>(
+    {
+      queryKey: queryKeys.buyer.resource(activeUserId || null, "addresses"),
+      enabled: Boolean(activeUserId),
+      queryFn: ({ signal }) => buyerClient.loadBuyerAddresses(signal),
       retry: false,
     },
     queryClient,
