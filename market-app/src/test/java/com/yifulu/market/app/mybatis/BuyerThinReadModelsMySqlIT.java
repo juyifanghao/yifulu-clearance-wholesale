@@ -566,7 +566,7 @@ class BuyerThinReadModelsMySqlIT {
                 // 5.1) 补齐银行水单（待付订单）与已开票申请（已完成快递订单）以锁死 enrich=true 完整契约
                 Map<String, Object> bankPay = postCommandOk(rt, "payment.create", buyerToken, Map.of(
                         "orderId", ordShipId, "channel", "BANK"));
-                String voucherEv = uploadEvidence(rt, buyerToken, "PAYMENT_VOUCHER", "image/png", SAMPLE_PNG);
+                String voucherEv = uploadEvidence(rt, buyerToken, "PAYMENT", "image/png", SAMPLE_PNG);
                 Map<String, Object> submittedVoucher = postCommandOk(rt, "payment.voucher", buyerToken, Map.of(
                         "paymentId", str(bankPay.get("id")),
                         "evidenceIds", List.of(voucherEv),
