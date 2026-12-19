@@ -136,6 +136,7 @@ class TradeCartCheckoutRelationalMySqlIT {
                 TradeMysqlTestSupport.HighCardinalityAnchor anchor = TradeMysqlTestSupport
                         .seedHighCardinalityTradeData(
                                 cartRepo, quotationRepo, appointmentRepo, orderRepo, baseNow);
+                TradeMysqlTestSupport.seedBuyerPreferenceRows(rawPool, crypto, anchor, baseNow);
                 TradeMysqlTestSupport.analyzeTradeTables(rawPool);
                 verifyDashboardSummaryAndKeysetPagination(
                         orderRepo, countingDataSource, rawPool, anchor, baseNow);

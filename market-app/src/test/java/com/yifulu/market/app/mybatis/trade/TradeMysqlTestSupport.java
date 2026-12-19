@@ -380,7 +380,41 @@ public final class TradeMysqlTestSupport {
                 platformPaidGmv);
     }
 
-    /** 刷新本切片全部 9 张关系表的 InnoDB 统计信息。 */
+    /** 为 EXPLAIN 门禁补种买家云端收货地址与收藏样例行（匹配 TradeExplainSampleFactory 参数）。 */
+    public static void seedBuyerPreferenceRows(
+            DataSource dataSource,
+            FieldCryptoSupport crypto,
+            HighCardinalityAnchor anchor,
+            Instant baseNow) throws SQLException {
+        LocalDateTime nowUtc = TradeMyBatisSupport.toUtcDateTime(baseNow);
+        String phoneEnc = crypto.encryptField("buyer_address", "addr_seed_001", "phone_enc", anchor.receiverPhone());
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO buyer_address "
+                            + "(id, version, owner_id, receiver, phone_enc, address, is_default, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                ps.setString(1, "addr_seed_001");
+                ps.setLong(2, 0L);
+                ps.setString(3, anchor.ownerId());
+                ps.setString(4, "张三");
+                ps.setString(5, phoneEnc);
+                ps.setString(6, "杭州市西湖区文三路1号");
+                ps.setInt(7, 1);
+                ps.setObject(8, nowUtc);
+                ps.setObject(9, nowUtc);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO buyer_favorite (owner_id, listing_id, created_at) VALUES (?, ?, ?)")) {
+                ps.setString(1, anchor.ownerId());
+                ps.setString(2, anchor.lotId());
+                ps.setObject(3, nowUtc);
+                ps.executeUpdate();
+            }
+        }
+    }
+
+    /** 刷新本切片全部 8 张关系表的 InnoDB 统计信息。 */
     public static void analyzeTradeTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
                 "cart",
@@ -388,7 +422,9 @@ public final class TradeMysqlTestSupport {
                 "quotation",
                 "appointment",
                 "trade_order",
-                "trade_order_line");
+                "trade_order_line",
+                "buyer_address",
+                "buyer_favorite");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {
                 stmt.execute("ANALYZE TABLE " + table);
