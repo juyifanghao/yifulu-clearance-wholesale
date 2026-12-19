@@ -42,4 +42,6 @@ public interface BuyerAddressMapper {
             @Param("updatedAt") LocalDateTime updatedAt);
 
     int deleteByIdAndOwner(@Param("id") String id, @Param("ownerId") String ownerId);
+
+    int deleteAllByOwner(@Param("ownerId") String ownerId);
 }

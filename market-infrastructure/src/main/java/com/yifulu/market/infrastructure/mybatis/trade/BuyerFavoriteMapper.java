@@ -24,4 +24,6 @@ public interface BuyerFavoriteMapper {
     int deleteByListingIds(
             @Param("ownerId") String ownerId,
             @Param("listingIds") Collection<String> listingIds);
+
+    int deleteAllByOwner(@Param("ownerId") String ownerId);
 }

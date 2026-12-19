@@ -70,6 +70,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "markDefaultByIdAndOwner", Map.of(
                 "id", "addr_seed_001", "ownerId", anchor.ownerId(), "updatedAt", nowUtc));
         params.put(p + "deleteByIdAndOwner", Map.of("id", "addr_seed_001", "ownerId", anchor.ownerId()));
+        params.put(p + "deleteAllByOwner", Map.of("ownerId", anchor.ownerId()));
     }
 
     private static void putBuyerFavoriteSamples(
@@ -82,6 +83,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "deleteFavorite", Map.of("ownerId", anchor.ownerId(), "listingId", anchor.lotId()));
         params.put(p + "deleteByListingIds", Map.of(
                 "ownerId", anchor.ownerId(), "listingIds", List.of(anchor.lotId(), "lot_seed_002")));
+        params.put(p + "deleteAllByOwner", Map.of("ownerId", anchor.ownerId()));
     }
 
     private static void putCartSamples(

@@ -507,6 +507,8 @@ public class IdentityCases {
             revokeAllUserSessions(tx, user.id());
             softDeleteUserInvoiceProfiles(tx, user.id());
             closeStaleUserQuotationsAndAppointments(tx, user.id());
+            runtime.buyerAddressStore().deleteAllByOwner(user.id());
+            runtime.buyerFavoriteStore().deleteAllByOwner(user.id());
             var cartOpt = tx.findForUpdate(Cart.class, user.id());
             if (cartOpt.isPresent() && !cartOpt.get().items().isEmpty()) {
                 var oldCart = cartOpt.get();

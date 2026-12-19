@@ -75,4 +75,9 @@
         WHERE id = #{id}
           AND owner_id = #{ownerId}
     </delete>
+
+    <delete id="deleteAllByOwner">
+        DELETE FROM buyer_address FORCE INDEX (ix_buyer_address_owner_sort)
+        WHERE owner_id = #{ownerId}
+    </delete>
 </mapper>

@@ -80,4 +80,12 @@ public final class MyBatisBuyerFavoriteStore implements BuyerFavoriteStore {
         }
         return sqlSession.getMapper(BuyerFavoriteMapper.class).deleteByListingIds(ownerId.strip(), cleaned);
     }
+
+    @Override
+    public int deleteAllByOwner(String ownerId) {
+        if (ownerId == null || ownerId.isBlank()) {
+            return 0;
+        }
+        return sqlSession.getMapper(BuyerFavoriteMapper.class).deleteAllByOwner(ownerId.strip());
+    }
 }

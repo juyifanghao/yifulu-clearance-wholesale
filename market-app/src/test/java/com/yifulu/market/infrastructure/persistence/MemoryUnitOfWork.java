@@ -1589,15 +1589,21 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                             && !BUYER_INACTIVE_AFTERSALES_STATES.contains(c.state()))
                     .count();
             long pendingPay = Math.addExact(
-                    ordersByState.getOrDefault("PENDING_PAYMENT", 0L),
-                    ordersByState.getOrDefault("AWAITING_FREIGHT_CONFIRM", 0L));
+                    Math.addExact(
+                            ordersByState.getOrDefault("PENDING_PAYMENT", 0L),
+                            ordersByState.getOrDefault("AWAITING_FREIGHT_CONFIRM", 0L)),
+                    ordersByState.getOrDefault("AWAITING_FREIGHT_QUOTE", 0L));
             long pendingReceive = allOf(TradeOrder.class).stream()
                     .filter(o -> buyerId.equals(o.ownerId()) && "ACTIVE".equals(o.state())
-                            && o.delivery().method().name().equals("SHIP"))
+                            && "PAID".equals(o.paymentState())
+                            && o.delivery().method().name().equals("SHIP")
+                            && hasInTransitUnreceivedLine(o))
                     .count();
             long pendingPickup = allOf(TradeOrder.class).stream()
                     .filter(o -> buyerId.equals(o.ownerId()) && "ACTIVE".equals(o.state())
-                            && o.delivery().method().name().equals("PICKUP"))
+                            && "PAID".equals(o.paymentState())
+                            && o.delivery().method().name().equals("PICKUP")
+                            && hasInTransitUnreceivedLine(o))
                     .count();
             long invoiceCount = allOf(InvoiceRequest.class).stream()
                     .filter(inv -> buyerId.equals(inv.ownerId()) && !"REJECTED".equals(inv.state()))
@@ -1612,6 +1618,16 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     pendingReceive,
                     pendingPickup,
                     invoiceCount));
+        }
+
+        private static boolean hasInTransitUnreceivedLine(TradeOrder order) {
+            return order.lines().stream().anyMatch(line -> {
+                String lineId = line.lineId();
+                int shipped = order.shipped().getOrDefault(lineId, 0);
+                int received = order.received().getOrDefault(lineId, 0);
+                int inTransitRefunded = order.refundBudget().inTransitRefundedQty().getOrDefault(lineId, 0);
+                return shipped > received + inTransitRefunded;
+            });
         }
 
         @Override
@@ -2075,6 +2091,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                 return false;
             }
         }
+
+        @Override
+        public int deleteAllByOwner(String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                int before = buyerAddresses.size();
+                buyerAddresses.values().removeIf(a -> ownerId.equals(a.ownerId()));
+                return before - buyerAddresses.size();
+            }
+        }
     }
 
     private final class InMemoryBuyerFavoriteStore implements BuyerFavoriteStore {
@@ -2131,6 +2156,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     }
                 }
                 return removed;
+            }
+        }
+
+        @Override
+        public int deleteAllByOwner(String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                int before = buyerFavorites.size();
+                buyerFavorites.values().removeIf(f -> ownerId.equals(f.ownerId()));
+                return before - buyerFavorites.size();
             }
         }
     }

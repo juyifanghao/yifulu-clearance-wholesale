@@ -302,6 +302,7 @@ public final class ReadContracts {
             .add(FLAG, "enabled").build();
     private static final ResponseShape BUYER_SHIPMENT_SUMMARY = fields()
             .add(TEXT, "id method state carrier trackingNo pickupLocation")
+            .add(dictionary(INTEGER), "quantities received")
             .add(TIME.nullable(), "pickupExpiresAt shippedAt")
             .build();
     private static final ResponseShape ENRICHED_BUYER_ORDER_EXTRAS = fields()

@@ -29,6 +29,7 @@ import com.yifulu.market.domain.trade.model.valobj.BuyerFavorite;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -233,6 +234,7 @@ public class BuyerPreferenceCases {
                         return new BuyerFavoriteToggleReceipt(
                                 listingId, false, favoriteStore.countByOwner(actor.userId()));
                     }
+                    require(safePublicView(tx, listingId) != null, CommonErrorCode.NOT_FOUND);
                     int currentCount = favoriteStore.countByOwner(actor.userId());
                     require(currentCount < BuyerFavorite.MAX_FAVORITES_PER_BUYER,
                             TradeErrorCode.BUYER_FAVORITE_LIMIT_EXCEEDED);
@@ -350,6 +352,14 @@ public class BuyerPreferenceCases {
     private CatalogItemView safePublicView(CatalogDetailHydrator.PageFacts facts, String listingId) {
         try {
             return hydrator.publicView(facts, listingId);
+        } catch (BusinessException ex) {
+            return null;
+        }
+    }
+
+    private CatalogItemView safePublicView(ReadRepository tx, String listingId) {
+        try {
+            return hydrator.publicView(tx, listingId);
         } catch (BusinessException ex) {
             return null;
         }

@@ -43,4 +43,9 @@
             #{listingId}
         </foreach>
     </delete>
+
+    <delete id="deleteAllByOwner">
+        DELETE FROM buyer_favorite FORCE INDEX (ix_buyer_favorite_owner_created)
+        WHERE owner_id = #{ownerId}
+    </delete>
 </mapper>

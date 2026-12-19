@@ -245,17 +245,140 @@ class BuyerThinReadModelsMySqlIT {
                 postCommandOk(rt, "listing.review", adminToken, Map.of(
                         "listingId", heavyLotId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
 
-                // 3) 收藏切换、实时水合与一键清理失效收藏
+                // 3) 收藏切换：仅允许新增公开可见商品；先收藏已上架商品 -> listing.suspend 下架 -> 一键清理失效收藏
+                Map<String, Object> wsStaleFav = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C2-STALE"),
+                        Map.entry("skuCode", "SKU-C2-STALE"), Map.entry("title", "私密待下架商品标题"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 1), Map.entry("purchaseStep", 1),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 7777))),
+                        Map.entry("stock", 20), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "private-desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String wsStaleFavId = str(wsStaleFav.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", wsStaleFavId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> draftLot = postCommandOk(rt, "clearance.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("title", "私密未上架清仓标题"),
+                        Map.entry("category", "GENERAL"), Map.entry("saleMode", "PIECE"),
+                        Map.entry("assets",
+                                List.of(Map.of("assetRef", "D-1", "name", "电机", "quantity", 2, "unit", "台"))),
+                        Map.entry("priceCents", 8888), Map.entry("negotiable", false),
+                        Map.entry("disclosure", Map.of(
+                                "condition", "DAMAGED", "defects", "私密内部瑕疵不可外泄", "manufactureYear", 2022,
+                                "publicLocation", "杭州", "handoverTerms", "自提", "afterSalesTerms", "现场验货",
+                                "policyVersion", "v1", "ownershipDeclaration", "合法自有",
+                                "images", List.of(imgEv))),
+                        Map.entry("deliveryMethods", List.of("PICKUP")),
+                        Map.entry("deliveryFeeCents", 0),
+                        Map.entry("expiresAt", Instant.now().plusSeconds(86400 * 7).toString()),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String draftLotId = str(draftLot.get("id"));
+
                 Map<String, Object> favOn = postCommandOk(rt, "buyer.favoriteToggle", buyerToken, Map.of(
                         "listingId", wsShipId));
                 assertEquals(true, favOn.get("favorited"));
-                postCommandOk(rt, "buyer.favoriteToggle", buyerToken, Map.of("listingId", "lst_missing_stale"));
+                Map<String, Object> favStaleOn = postCommandOk(rt, "buyer.favoriteToggle", buyerToken, Map.of(
+                        "listingId", wsStaleFavId));
+                assertEquals(true, favStaleOn.get("favorited"));
+                var missingFavRes = postCommandRaw(rt, "buyer.favoriteToggle", buyerToken, Map.of(
+                        "listingId", "lst_missing_stale"));
+                assertEquals(404, missingFavRes.status(), "新增收藏不存在或未公开商品必须被拒绝");
+                var draftFavRes = postCommandRaw(rt, "buyer.favoriteToggle", buyerToken, Map.of(
+                        "listingId", draftLotId));
+                assertEquals(404, draftFavRes.status(), "新增收藏未上架商品必须被拒绝");
+
+                postCommandOk(rt, "listing.suspend", merchantToken, Map.of(
+                        "listingId", wsStaleFavId, "reason", "测试下架失效收藏"));
                 Map<String, Object> favList = getOk(rt, "/api/buyer/favorites", buyerToken);
                 assertEquals(2, asList(favList.get("items")).size());
-                assertEquals(List.of("lst_missing_stale"), asList(favList.get("staleListingIds")));
+                assertEquals(List.of(wsStaleFavId), asList(favList.get("staleListingIds")));
                 Map<String, Object> cleared = postCommandOk(rt, "buyer.favoriteClearStale", buyerToken, Map.of());
                 assertEquals(1, ((Number) cleared.get("removedCount")).intValue());
                 assertEquals(1, ((Number) cleared.get("totalCount")).intValue());
+
+                // 3.5) 结算上下文未公开商品脱敏隔离（严禁泄露私有标题、单价与瑕疵摘要）
+                Map<String, Object> suspendedCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(Map.of("listingId", wsStaleFavId, "quantity", 1)),
+                                "fromCart", false));
+                Map<String, Object> suspendedLine = asMap(asList(suspendedCtx.get("lines")).get(0));
+                assertEquals("商品已下架或暂不可售", suspendedLine.get("title"));
+                assertEquals(0L, ((Number) suspendedLine.get("unitPriceCents")).longValue());
+                assertEquals(0L, ((Number) suspendedLine.get("lineGoodsCents")).longValue());
+                assertEquals("", suspendedLine.get("disclosureSummary"));
+                assertEquals(false, suspendedLine.get("available"));
+                assertEquals(false, suspendedCtx.get("allowShip"));
+                assertEquals(false, suspendedCtx.get("allowPickup"));
+                assertEquals("商品已下架或暂不可售", suspendedCtx.get("blockedReason"));
+
+                Map<String, Object> draftLotCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(Map.of("listingId", draftLotId, "quantity", 1)),
+                                "fromCart", false));
+                Map<String, Object> draftLotLine = asMap(asList(draftLotCtx.get("lines")).get(0));
+                assertEquals("商品已下架或暂不可售", draftLotLine.get("title"));
+                assertEquals(0L, ((Number) draftLotLine.get("unitPriceCents")).longValue());
+                assertEquals(0L, ((Number) draftLotLine.get("lineGoodsCents")).longValue());
+                assertEquals("", draftLotLine.get("disclosureSummary"));
+                assertEquals(false, draftLotLine.get("available"));
+                assertEquals(false, draftLotCtx.get("allowShip"));
+                assertEquals(false, draftLotCtx.get("allowPickup"));
+                assertEquals("商品已下架或暂不可售", draftLotCtx.get("blockedReason"));
+
+                // 3.6) 批发混批免单品起订量豁免 & 单品不满足起订量降级（不抛 HTTP 422）
+                Map<String, Object> mixedPolicy = postCommandOk(rt, "wholesale.mixed", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "thresholdType", "QUANTITY",
+                        "minimum", 2,
+                        "waiveSkuMinimum", true,
+                        "quantityUnit", "箱"));
+                String mixedGroupId = str(mixedPolicy.get("id"));
+                Map<String, Object> mix1 = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C2-MIX"),
+                        Map.entry("skuCode", "SKU-C2-MIX-1"), Map.entry("title", "混批款A"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 5), Map.entry("purchaseStep", 1),
+                        Map.entry("mixedGroupId", mixedGroupId),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 4000))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String mix1Id = str(mix1.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", mix1Id, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+                Map<String, Object> mix2 = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C2-MIX"),
+                        Map.entry("skuCode", "SKU-C2-MIX-2"), Map.entry("title", "混批款B"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 5), Map.entry("purchaseStep", 1),
+                        Map.entry("mixedGroupId", mixedGroupId),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 4500))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 500), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String mix2Id = str(mix2.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", mix2Id, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> mixedOkCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(
+                                Map.of("listingId", mix1Id, "quantity", 1),
+                                Map.of("listingId", mix2Id, "quantity", 1)),
+                                "fromCart", true));
+                assertEquals("", mixedOkCtx.get("blockedReason"));
+                for (Object rawLine : asList(mixedOkCtx.get("lines"))) {
+                    assertEquals(true, asMap(rawLine).get("available"), "混批豁免后 qty=1 应可用");
+                }
+
+                Map<String, Object> moqFailCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of("selections", List.of(Map.of("listingId", mix1Id, "quantity", 1)),
+                                "fromCart", true));
+                Map<String, Object> moqFailLine = asMap(asList(moqFailCtx.get("lines")).get(0));
+                assertEquals(false, moqFailLine.get("available"), "不满足起订量应降级为 available=false");
+                assertFalse(str(moqFailCtx.get("blockedReason")).isBlank(), "不满足起订量应给出 blockedReason");
 
                 // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses
                 Map<String, Object> heavyCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null, Map.of(
@@ -311,6 +434,19 @@ class BuyerThinReadModelsMySqlIT {
                         "payeeRef", "PAYEE-CUT2-01",
                         "providerTradeNo", "TX-CUT2-PICKUP"));
 
+                // 支付后、商家备货就绪前，pendingPickup 必须为 0（仅统计在途/待提货）
+                Map<String, Object> dashBeforeReady = getOk(rt, "/api/dashboard?scope=buyer&window=all", buyerToken);
+                assertEquals(1L, ((Number) dashBeforeReady.get("pendingPay")).longValue());
+                assertEquals(0L, ((Number) dashBeforeReady.get("pendingReceive")).longValue());
+                assertEquals(0L, ((Number) dashBeforeReady.get("pendingPickup")).longValue());
+                assertEquals(0L, ((Number) dashBeforeReady.get("invoiceCount")).longValue());
+
+                postCommandOk(rt, "shipment.create", merchantToken, Map.of(
+                        "orderId", ordPickupId,
+                        "quantities", Map.of(wsPickupId, 1),
+                        "pickupLocation", "杭州市重货路2号",
+                        "pickupExpiresAt", Instant.now().plusSeconds(86400 * 3).toString()));
+
                 Map<String, Object> dash = getOk(rt, "/api/dashboard?scope=buyer&window=all", buyerToken);
                 assertEquals(1L, ((Number) dash.get("pendingPay")).longValue());
                 assertEquals(0L, ((Number) dash.get("pendingReceive")).longValue());
@@ -326,6 +462,20 @@ class BuyerThinReadModelsMySqlIT {
                 assertNotNull(sampleEnriched.get("_lineImages"));
                 assertNotNull(sampleEnriched.get("_allowedActions"));
                 assertFalse(sampleEnriched.containsKey("_sourceOrder"), "内部 _sourceOrder 不得泄露至响应");
+
+                Map<String, Object> pickupEnriched = orderItems.stream()
+                        .map(BuyerThinReadModelsMySqlIT::asMap)
+                        .filter(o -> ordPickupId.equals(str(o.get("id"))))
+                        .findFirst()
+                        .orElseThrow();
+                List<Object> pickupShipments = asList(pickupEnriched.get("_shipments"));
+                assertEquals(1, pickupShipments.size());
+                Map<String, Object> pickupShip = asMap(pickupShipments.get(0));
+                assertEquals(1, ((Number) asMap(pickupShip.get("quantities")).get(wsPickupId)).intValue());
+                assertTrue(asMap(pickupShip.get("received")).isEmpty());
+                List<Object> pickupActions = asList(pickupEnriched.get("_allowedActions"));
+                assertTrue(pickupActions.contains("VIEW_PICKUP_CODE"));
+                assertTrue(pickupActions.contains("OPEN_AFTERSALES"));
 
                 Map<String, Object> rawOrders = getOk(rt, "/api/query?scope=buyer&view=orders", buyerToken);
                 Map<String, Object> sampleRaw = asMap(asList(rawOrders.get("items")).get(0));

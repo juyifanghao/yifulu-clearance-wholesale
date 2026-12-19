@@ -192,8 +192,10 @@ public final class DashboardQueryAdapter {
         long pendingAppointments = mapper.countBuyerPendingAppointments(buyerId, activeAtUtc);
         long pendingAfterSales = mapper.countBuyerPendingAfterSales(buyerId);
         long pendingPay = Math.addExact(
-                ordersByState.getOrDefault("PENDING_PAYMENT", 0L),
-                ordersByState.getOrDefault("AWAITING_FREIGHT_CONFIRM", 0L));
+                Math.addExact(
+                        ordersByState.getOrDefault("PENDING_PAYMENT", 0L),
+                        ordersByState.getOrDefault("AWAITING_FREIGHT_CONFIRM", 0L)),
+                ordersByState.getOrDefault("AWAITING_FREIGHT_QUOTE", 0L));
         long pendingReceive = 0L;
         long pendingPickup = 0L;
         for (StateCountRow row : mapper.countBuyerActiveOrdersByDelivery(buyerId)) {

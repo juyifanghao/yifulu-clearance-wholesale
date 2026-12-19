@@ -16,6 +16,8 @@ import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.BuyerAddressSaveRequestDTO;
+import com.yifulu.market.api.dto.trade.BuyerFavoriteToggleRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
@@ -416,6 +418,23 @@ class AccountDeletionConcurrencyIT {
                             assertEquals(200, pairCartB.deleteOutcome.status());
                             assertEquals(0, rt.support.uow.readOnly(
                                     tx -> tx.get(Cart.class, buyerCartB.userId())).items().size());
+
+                            // buyer_address & buyer_favorite PII erasure on deleteAccount
+                            var buyerPref = rt.identity.register("pr57_pref_" + suffix, USER_PASS);
+                            invokeRaw(rt, buyerPref.token(), "buyer.addressSave",
+                                    new BuyerAddressSaveRequestDTO(null, "注销测试收货人", "13800138999",
+                                            "浙江省杭州市注销测试路1号", true));
+                            invokeRaw(rt, buyerPref.token(), "buyer.favoriteToggle",
+                                    new BuyerFavoriteToggleRequestDTO(offer.id()));
+                            assertEquals(1, rt.support.buyerAddressStore().countByOwner(buyerPref.userId()));
+                            assertEquals(1, rt.support.buyerFavoriteStore().countByOwner(buyerPref.userId()));
+                            var delPref = invokeRaw(rt, buyerPref.token(), "identity.deleteAccount",
+                                    new AccountDeleteRequestDTO("DELETE"));
+                            assertEquals(200, delPref.status(), delPref.body());
+                            assertEquals(0, rt.support.buyerAddressStore().countByOwner(buyerPref.userId()),
+                                    "Deleted user must have 0 buyer_address rows");
+                            assertEquals(0, rt.support.buyerFavoriteStore().countByOwner(buyerPref.userId()),
+                                    "Deleted user must have 0 buyer_favorite rows");
                         }
 
                         // =========================================================================

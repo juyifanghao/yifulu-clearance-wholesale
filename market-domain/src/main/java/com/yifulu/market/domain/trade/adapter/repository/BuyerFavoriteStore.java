@@ -24,4 +24,7 @@ public interface BuyerFavoriteStore {
 
     /** 批量删除指定商品 ID 集合的失效收藏，返回实际删除条数。 */
     int deleteByListingIds(String ownerId, Collection<String> listingIds);
+
+    /** 清空指定买家的全部收藏记录（账号注销清理），返回实际删除条数。 */
+    int deleteAllByOwner(String ownerId);
 }

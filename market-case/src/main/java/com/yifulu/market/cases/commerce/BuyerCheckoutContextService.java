@@ -29,13 +29,16 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -118,11 +121,13 @@ public class BuyerCheckoutContextService {
                 blockedReason = "清仓批次仅支持直接下单，不支持从进货车结算";
             }
 
+            Map<String, Boolean> skuWaivedByOfferId = resolveSkuMinimumWaived(tx, merchantId, targets, facts);
             ClearanceLot clearanceLot = scene == MarketScene.CLEARANCE ? (ClearanceLot) targets.get(0) : null;
             for (int i = 0; i < sorted.size(); i++) {
                 SelectionRequestDTO sel = sorted.get(i);
                 Aggregate target = targets.get(i);
-                LineResolution resolved = buildLineSummary(tx, facts, actor, sel, target);
+                boolean skuMinimumWaived = Boolean.TRUE.equals(skuWaivedByOfferId.get(target.id()));
+                LineResolution resolved = buildLineSummary(tx, facts, actor, sel, target, skuMinimumWaived);
                 lines.add(resolved.dto());
                 allowShip = allowShip && resolved.supportsShip();
                 allowPickup = allowPickup && resolved.supportsPickup();
@@ -193,19 +198,60 @@ public class BuyerCheckoutContextService {
             LineSummaryDTO dto, boolean supportsShip, boolean supportsPickup, boolean requiresAck,
             String lineBlocked) {}
 
+    private Map<String, Boolean> resolveSkuMinimumWaived(
+            ReadRepository tx,
+            String merchantId,
+            List<Aggregate> targets,
+            CatalogDetailHydrator.PageFacts facts) {
+        var offersByGroupId = new HashMap<String, List<WholesaleOffer>>();
+        for (Aggregate target : targets) {
+            if (!(target instanceof WholesaleOffer offer)
+                    || !merchantId.equals(offer.merchantId())
+                    || offer.mixedGroupId().isBlank()
+                    || safeView(facts, offer) == null) {
+                continue;
+            }
+            offersByGroupId.computeIfAbsent(offer.mixedGroupId(), ignored -> new ArrayList<>()).add(offer);
+        }
+        if (offersByGroupId.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, MixedBatchPolicy> policies = tx.findAll(MixedBatchPolicy.class, offersByGroupId.keySet());
+        var waived = new HashMap<String, Boolean>();
+        for (var entry : offersByGroupId.entrySet()) {
+            MixedBatchPolicy policy = policies.get(entry.getKey());
+            if (policy != null && policy.enabled() && merchantId.equals(policy.merchantId())
+                    && policy.waivesSkuMinimumFor(entry.getValue().size())) {
+                for (WholesaleOffer offer : entry.getValue()) {
+                    waived.put(offer.id(), true);
+                }
+            }
+        }
+        return waived;
+    }
+
     private LineResolution buildLineSummary(
             ReadRepository tx,
             CatalogDetailHydrator.PageFacts facts,
             Actor actor,
             SelectionRequestDTO sel,
-            Aggregate target) {
+            Aggregate target,
+            boolean skuMinimumWaived) {
         CatalogItemView view = safeView(facts, target);
-        String firstImage = view != null ? BuyerPreferenceCases.extractFirstImage(view) : "";
-        String availability = view != null ? view.availability() : "UNAVAILABLE";
+        if (view == null) {
+            String scene = target instanceof ClearanceLot ? MarketScene.CLEARANCE.name() : MarketScene.WHOLESALE.name();
+            String blocked = "商品已下架或暂不可售";
+            var dto = new LineSummaryDTO(
+                    target.id(), scene, blocked, "", sel.quantity(),
+                    "", 0L, 0L, "UNAVAILABLE", false, "");
+            return new LineResolution(dto, false, false, false, blocked);
+        }
+        String firstImage = BuyerPreferenceCases.extractFirstImage(view);
+        String availability = view.availability();
         if (target instanceof ClearanceLot lot) {
             return resolveClearanceLine(tx, actor, sel, lot, firstImage, availability);
         }
-        return resolveWholesaleLine(tx, sel, (WholesaleOffer) target, firstImage, availability);
+        return resolveWholesaleLine(tx, sel, (WholesaleOffer) target, firstImage, availability, skuMinimumWaived);
     }
 
     private LineResolution resolveClearanceLine(
@@ -249,14 +295,28 @@ public class BuyerCheckoutContextService {
             SelectionRequestDTO sel,
             WholesaleOffer offer,
             String firstImage,
-            String availability) {
+            String availability,
+            boolean skuMinimumWaived) {
         boolean supportsShip = offer.deliveryMethods().contains(DeliveryMethod.SHIP);
         boolean supportsPickup = offer.deliveryMethods().contains(DeliveryMethod.PICKUP);
-        long unitPrice = offer.unitPrice(sel.quantity(), false);
-        long goodsCents = Math.multiplyExact(unitPrice, sel.quantity());
-        InventoryItem stock = tx.find(InventoryItem.class, offer.stockId()).orElse(null);
-        boolean available = stock != null && stock.available() >= sel.quantity();
-        String lineBlocked = available ? "" : "库存不足";
+        long unitPrice;
+        long goodsCents;
+        boolean available;
+        String lineBlocked;
+        try {
+            unitPrice = offer.unitPrice(sel.quantity(), skuMinimumWaived);
+            goodsCents = Math.multiplyExact(unitPrice, sel.quantity());
+            InventoryItem stock = tx.find(InventoryItem.class, offer.stockId()).orElse(null);
+            available = stock != null && stock.available() >= sel.quantity();
+            lineBlocked = available ? "" : "库存不足";
+        } catch (BusinessException ex) {
+            unitPrice = offer.matchedTier(sel.quantity()).unitPriceCents();
+            goodsCents = Math.multiplyExact(unitPrice, sel.quantity());
+            available = false;
+            lineBlocked = ex.getMessage() != null && !ex.getMessage().isBlank()
+                    ? ex.getMessage()
+                    : "购买数量不满足起订量或采购步长要求";
+        }
         var dto = new LineSummaryDTO(
                 offer.id(), MarketScene.WHOLESALE.name(), offer.title(), firstImage, sel.quantity(),
                 offer.unit(), unitPrice, goodsCents, availability, available, "");

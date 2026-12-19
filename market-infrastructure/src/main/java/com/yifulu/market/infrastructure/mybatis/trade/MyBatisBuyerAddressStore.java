@@ -122,6 +122,14 @@ public final class MyBatisBuyerAddressStore implements BuyerAddressStore {
                 .deleteByIdAndOwner(id.strip(), ownerId.strip()) == 1;
     }
 
+    @Override
+    public int deleteAllByOwner(String ownerId) {
+        if (ownerId == null || ownerId.isBlank()) {
+            return 0;
+        }
+        return sqlSession.getMapper(BuyerAddressMapper.class).deleteAllByOwner(ownerId.strip());
+    }
+
     private BuyerAddress toDomain(BuyerAddressRow row) {
         String phone = crypto.decryptField(TABLE_NAME, row.id(), PHONE_COLUMN, row.phoneEnc());
         return new BuyerAddress(

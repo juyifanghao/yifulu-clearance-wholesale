@@ -349,6 +349,7 @@ public final class ResourceListEnricher {
             invoiceStateByOrder.putIfAbsent(inv.orderId(), inv.state());
         }
 
+        Instant now = runtime.now();
         var enriched = new ArrayList<Object>(orders.size());
         for (TradeOrder order : orders) {
             var row = recordToMap(order);
@@ -366,7 +367,8 @@ public final class ResourceListEnricher {
             row.put("_latestVoucher", latestVoucher);
             String invoiceState = invoiceStateByOrder.get(order.id());
             row.put("_invoiceState", invoiceState);
-            row.put("_allowedActions", computeBuyerAllowedActions(order, orderShipments, latestPayment, invoiceState));
+            row.put("_allowedActions",
+                    computeBuyerAllowedActions(order, orderShipments, latestPayment, invoiceState, now));
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
@@ -395,6 +397,8 @@ public final class ResourceListEnricher {
         map.put("carrier", s.carrier() == null ? "" : s.carrier());
         map.put("trackingNo", s.trackingNo() == null ? "" : s.trackingNo());
         map.put("pickupLocation", s.pickupLocation() == null ? "" : s.pickupLocation());
+        map.put("quantities", s.quantities() == null ? Map.of() : s.quantities());
+        map.put("received", s.received() == null ? Map.of() : s.received());
         map.put("pickupExpiresAt", s.pickupExpiresAt());
         map.put("shippedAt", s.shippedAt());
         return map;
@@ -404,7 +408,8 @@ public final class ResourceListEnricher {
             TradeOrder order,
             List<Shipment> shipments,
             PaymentOrder latestPayment,
-            String invoiceState) {
+            String invoiceState,
+            Instant now) {
         var actions = new ArrayList<String>();
         TradeOrderState state = order.stateEnum();
         OrderPaymentState payState = order.paymentStateEnum();
@@ -423,10 +428,17 @@ public final class ResourceListEnricher {
         if (shipments.stream().anyMatch(s -> "SHIPPED".equals(s.state()) && s.method() == DeliveryMethod.SHIP)) {
             actions.add("CONFIRM_RECEIPT");
         }
-        if (shipments.stream().anyMatch(s -> "READY".equals(s.state()) && s.method() == DeliveryMethod.PICKUP)) {
+        if (state == TradeOrderState.ACTIVE
+                && order.refundBudget().held() == 0L
+                && shipments.stream().anyMatch(s -> "READY".equals(s.state())
+                        && s.method() == DeliveryMethod.PICKUP
+                        && s.pickupExpiresAt() != null
+                        && now.isBefore(s.pickupExpiresAt()))) {
             actions.add("VIEW_PICKUP_CODE");
         }
-        if (payState == OrderPaymentState.PAID && (state.isActive() || state.isCompleted())) {
+        long remainingRefundable = order.totalCents() - order.refundBudget().held() - order.refundBudget().refunded();
+        if (payState == OrderPaymentState.PAID && (state.isActive() || state.isCompleted())
+                && remainingRefundable > 0L) {
             actions.add("OPEN_AFTERSALES");
         }
         if (payState == OrderPaymentState.PAID && state.isCompleted()

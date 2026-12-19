@@ -31,4 +31,7 @@ public interface BuyerAddressStore {
 
     /** 删除指定买家的收货地址，实际删除返回 {@code true}。 */
     boolean deleteByIdAndOwner(String id, String ownerId);
+
+    /** 清空指定买家的全部收货地址（账号注销 PII 擦除），返回实际删除条数。 */
+    int deleteAllByOwner(String ownerId);
 }

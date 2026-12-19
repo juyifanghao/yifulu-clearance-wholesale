@@ -304,7 +304,7 @@
             resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_order_id)
+        FROM shipment FORCE INDEX (ix_shipment_order_id)
         WHERE order_id IN
         <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
             #{orderId}
@@ -321,7 +321,7 @@
                voucher_deadline_at, verification_deadline_at, prepay_requested_at,
                payer_open_id, created_at,
                claim_maker_by, claim_maker_ref, claim_maker_received_at
-        FROM payment_order USE INDEX (ix_payment_order_order_id)
+        FROM payment_order FORCE INDEX (ix_payment_order_order_id)
         WHERE order_id IN
         <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
             #{orderId}
@@ -335,7 +335,7 @@
         SELECT id, version, owner_id, merchant_id, payment_id, evidence_ids_json, payer_note,
                state, reviewed_by, bank_reference, submitted_at,
                pre_verified_by, pre_verified_amount_cents, pre_verified_received_at
-        FROM payment_voucher USE INDEX (ix_payment_voucher_payment)
+        FROM payment_voucher FORCE INDEX (ix_payment_voucher_payment)
         WHERE payment_id IN
         <foreach collection="paymentIds" item="paymentId" open="(" separator="," close=")">
             #{paymentId}
@@ -352,7 +352,7 @@
                state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
                red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
                red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
-        FROM invoice_request USE INDEX (uk_invoice_request_order)
+        FROM invoice_request FORCE INDEX (uk_invoice_request_order)
         WHERE order_id IN
         <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
             #{orderId}

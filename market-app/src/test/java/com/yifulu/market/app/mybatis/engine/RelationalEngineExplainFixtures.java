@@ -100,12 +100,22 @@ public final class RelationalEngineExplainFixtures {
                     PreparedStatement insertAppointment = conn.prepareStatement(
                             "INSERT INTO appointment (id, version, owner_id, merchant_id, lot_id, requested_at, message, state, reply)"
                                     + " VALUES (?, 0, ?, ?, ?, ?, 'Seed apt', ?, '')");
+                    PreparedStatement insertVoucher = conn.prepareStatement(
+                            "INSERT INTO payment_voucher (id, version, owner_id, merchant_id, payment_id, evidence_ids_json, payer_note, state, submitted_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, '[\"ev_seed\"]', 'Seed voucher', ?, ?)");
+                    PreparedStatement insertInvoice = conn.prepareStatement(
+                            "INSERT INTO invoice_request (id, version, owner_id, merchant_id, order_id, amount_cents, invoice_type, buyer_kind, title, tax_id, email, state, created_at, updated_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, 1000, 'NORMAL', 'ENTERPRISE', 'Seed Title', ?, 'seed@example.com', ?, ?, ?)");
                     PreparedStatement insertAfterSales = conn.prepareStatement(
                             "INSERT INTO after_sales_case (id, version, owner_id, merchant_id, order_id, type, freight_cents, total_refund_cents, reason, evidence_ids_json, timeline_json, state, decision_reason, created_at)"
                                     + " VALUES (?, 0, ?, ?, ?, 'REFUND_ONLY', 0, 500, 'Seed reason', '[\"ev_seed\"]', '[]', ?, '', ?)")) {
                 String[] orderStates = {"PENDING_PAYMENT", "ACTIVE", "COMPLETED", "CANCELLED", "CLOSED"};
                 String[] listingStates = {"PENDING_REVIEW", "PUBLISHED", "REJECTED", "SUSPENDED"};
                 String[] afterSalesStates = {"APPLIED", "APPROVED", "DISPUTED", "REFUNDED", "CLOSED", "REJECTED"};
+                String[] invoiceStates = {
+                    "REQUESTED", "ISSUED", "REJECTED", "RED_FLUSH_REQUIRED",
+                    "RED_FLUSH_PENDING_VERIFICATION", "RED_FLUSHED"
+                };
                 for (int index = 0; index < 80; index++) {
                     String otherUser = "usr_exp_" + index;
                     String otherMerchant = "mch_exp_" + index;
@@ -208,6 +218,24 @@ public final class RelationalEngineExplainFixtures {
                     insertAppointment.setString(6, index % 2 == 0 ? "REQUESTED" : "ACCEPTED");
                     insertAppointment.addBatch();
 
+                    insertVoucher.setString(1, "vch_exp_" + index);
+                    insertVoucher.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
+                    insertVoucher.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertVoucher.setString(4, "pay_exp_" + index);
+                    insertVoucher.setString(5, index % 2 == 0 ? "SUBMITTED" : "VERIFIED");
+                    insertVoucher.setObject(6, oldTime.minusHours(index));
+                    insertVoucher.addBatch();
+
+                    insertInvoice.setString(1, "inv_exp_" + index);
+                    insertInvoice.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
+                    insertInvoice.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertInvoice.setString(4, orderId);
+                    insertInvoice.setString(5, String.format("91330100MA27EXP%03d", index));
+                    insertInvoice.setString(6, invoiceStates[index % invoiceStates.length]);
+                    insertInvoice.setObject(7, oldTime.minusHours(index));
+                    insertInvoice.setObject(8, oldTime.minusHours(index));
+                    insertInvoice.addBatch();
+
                     insertAfterSales.setString(1, "as_exp_" + index);
                     insertAfterSales.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
                     insertAfterSales.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
@@ -223,21 +251,23 @@ public final class RelationalEngineExplainFixtures {
                 insertOrder.executeBatch();
                 insertOrderLine.executeBatch();
                 insertPay.executeBatch();
+                insertVoucher.executeBatch();
                 insertSupplier.executeBatch();
                 insertDispatch.executeBatch();
                 insertShipment.executeBatch();
                 insertLot.executeBatch();
                 insertQuote.executeBatch();
                 insertAppointment.executeBatch();
+                insertInvoice.executeBatch();
                 insertAfterSales.executeBatch();
                 conn.commit();
             }
             try (Statement stmt = conn.createStatement()) {
                 for (String tbl : List.of(
                         "user_account", "merchant", "inventory_item", "wholesale_offer",
-                        "trade_order", "trade_order_line", "payment_order", "refund_order",
+                        "trade_order", "trade_order_line", "payment_order", "payment_voucher", "refund_order",
                         "supplier", "fulfillment_dispatch", "shipment", "clearance_lot", "quotation",
-                        "appointment", "after_sales_case")) {
+                        "appointment", "invoice_request", "after_sales_case")) {
                     stmt.execute("ANALYZE TABLE `" + tbl + "`");
                 }
             }
