@@ -364,7 +364,8 @@ public final class ReadContracts {
         var b = fields().add(TEXT, buyer
                 ? "id ownerId merchantId orderId type reason state decisionReason resolutionMode _shopName"
                 : "id ownerId merchantId orderId type reason state decisionReason resolutionMode")
-                .add(TEXT.nullable(), buyer ? "returnCarrier returnTracking _sellerType" : "returnCarrier returnTracking")
+                .add(TEXT.nullable(),
+                        buyer ? "returnCarrier returnTracking _sellerType" : "returnCarrier returnTracking")
                 .add(INTEGER, "version").add(ALLOCATION, "allocation")
                 .add(dictionary(INTEGER), "counterLineAmountsCents")
                 .add(list(DAMAGED_ASSET_CLAIM), "assetClaims")
