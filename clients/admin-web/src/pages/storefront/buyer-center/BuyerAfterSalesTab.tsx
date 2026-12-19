@@ -31,7 +31,7 @@ import {
   formatYuan,
   shortDocNo,
 } from "../storefrontFormat";
-import { buildBuyerOrderHash, pushStorefrontHash } from "../storefrontRouting";
+import { buildBuyerOrderHash } from "../storefrontRouting";
 import type { BuyerAfterSales, ShopDetail } from "../storefrontTypes";
 import type { KeyedActionGate } from "./buyerCenterGuards";
 import { allocationYuan, storefrontToneBadgeClass } from "./buyerCenterModels";
@@ -255,9 +255,8 @@ export function BuyerAfterSalesTab({
       onOpenOrder(cleanId);
       return;
     }
-    pushStorefrontHash(buildBuyerOrderHash(cleanId));
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("hashchange"));
+      window.location.hash = buildBuyerOrderHash(cleanId);
     }
   };
 

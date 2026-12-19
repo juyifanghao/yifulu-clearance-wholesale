@@ -41,7 +41,7 @@ import {
   SF_STATE_BOX,
 } from "./StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
-import { buildBuyerOrderHash, pushStorefrontHash } from "./storefrontRouting";
+import { buildBuyerOrderHash } from "./storefrontRouting";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
@@ -248,7 +248,9 @@ export function BuyerCenterView({
       }
       setLocalHighlightOrderId(cleanId);
       onTabChange("orders");
-      pushStorefrontHash(buildBuyerOrderHash(cleanId));
+      if (typeof window !== "undefined") {
+        window.location.hash = buildBuyerOrderHash(cleanId);
+      }
     },
     [onOpenOrder, onTabChange],
   );

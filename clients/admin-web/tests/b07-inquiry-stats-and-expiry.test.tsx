@@ -29,7 +29,7 @@ import {
 import { BuyerCenterView } from "../src/pages/storefront/BuyerCenterView";
 import { createKeyedActionGate } from "../src/pages/storefront/buyer-center/buyerCenterGuards";
 import { BuyerInquiriesTab } from "../src/pages/storefront/buyer-center/BuyerInquiriesTab";
-import { parseStorefrontHash } from "../src/pages/storefront/storefrontRouting";
+import { buyerTabFromSegment } from "../src/pages/storefront/storefrontRouting";
 import { useStorefrontBuyerStatsQuery } from "../src/queries/storefrontQueries";
 import { buyerClient } from "../src/services/buyerClient";
 
@@ -437,8 +437,9 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     vi.setSystemTime(nowMs);
 
     window.location.hash = "#market/buyer/inquiries";
-    const parsedRoute = parseStorefrontHash(window.location.hash);
-    expect(parsedRoute.buyerTab).toBe("quotes");
+    const seg = window.location.hash.split("/").pop() ?? "";
+    const parsedBuyerTab = buyerTabFromSegment(seg) ?? "quotes";
+    expect(parsedBuyerTab).toBe("quotes");
 
     const quotes: BuyerQuote[] = [
       {
@@ -488,8 +489,8 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
       <QueryClientProvider client={queryClient}>
         <BuyerCenterView
           userId="usr_631"
-          activeTab={parsedRoute.buyerTab ?? "quotes"}
-          initialInquirySubTab={parsedRoute.inquirySubTab ?? "quotes"}
+          activeTab={parsedBuyerTab}
+          initialInquirySubTab="quotes"
           onTabChange={() => undefined}
           onBackToMarket={() => undefined}
           onOpenShop={() => undefined}

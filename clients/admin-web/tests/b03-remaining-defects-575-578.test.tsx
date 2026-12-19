@@ -14,13 +14,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
 import { ProductDetailModal } from "../src/pages/storefront/ProductDetailModal";
-import { StorefrontMainView } from "../src/pages/storefront/app/StorefrontMainView";
-import { INITIAL_STOREFRONT_FILTER_STATE } from "../src/pages/storefront/app/storefrontFilterReducer";
-import {
-  EMPTY_BUYER_STATS,
-  useStorefrontCatalogAndBuyerData,
-} from "../src/pages/storefront/app/useStorefrontCatalogAndBuyerData";
-import { useStorefrontNavigation } from "../src/pages/storefront/app/useStorefrontNavigation";
+import { StorefrontApp } from "../src/pages/storefront/StorefrontApp";
+import { useStorefrontCatalogAndBuyerData } from "../src/pages/storefront/app/useStorefrontCatalogAndBuyerData";
 import { resolveInquiryPieceUnit } from "../src/pages/storefront/product-detail/ProductInquiryDrawer";
 import {
   computeSteppedMatrixQty,
@@ -470,6 +465,26 @@ describe("B03 #578: HTTP 500 fault tolerance for deep-link detail, retry button,
       title: "重试后恢复的清仓设备",
     });
 
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({
+          status: "UP",
+          liveMode: false,
+          pcStorefrontEnabled: true,
+          enabledScenes: ["WHOLESALE", "CLEARANCE"],
+          allowedSellerTypes: ["SELF_OPERATED", "FACTORY", "MERCHANT"],
+        });
+      }
+      if (url.includes("/api/categories")) {
+        return Response.json([{ code: "EQUIPMENT", name: "商用设备", enabled: true }]);
+      }
+      if (url.includes("/api/catalog")) {
+        return Response.json({ items: [], nextCursor: null });
+      }
+      return Response.json({ items: [], nextCursor: null });
+    });
+
     vi.spyOn(storefrontApi, "loadCatalogDetail").mockImplementation(async () => {
       attempt += 1;
       if (attempt === 1) {
@@ -482,79 +497,15 @@ describe("B03 #578: HTTP 500 fault tolerance for deep-link detail, retry button,
       return loadedItem;
     });
 
-    const emptyItems: CatalogItem[] = [];
-    const emptyCategories = [{ code: "EQUIPMENT", name: "商用设备" }];
-    const emptyFavorites = new Set<string>();
-    const noop = () => undefined;
-    const asyncNoop = async () => undefined;
-    const recordNotice = (msg: string) => {
-      notices.push(msg);
-    };
-
-    function DeepLinkHarness() {
-      const suppressRef = useRef(false);
-      const nav = useStorefrontNavigation({
-        user: null,
-        allItems: emptyItems,
-        suppressMountResetRef: suppressRef,
-        requireLogin: noop,
-        onCloseCart: noop,
-        onNotify: recordNotice,
-      });
-      return (
-        <StorefrontMainView
-          user={null}
-          effectiveSessionChecking={false}
-          route={nav.route}
-          filters={INITIAL_STOREFRONT_FILTER_STATE}
-          categories={emptyCategories}
-          allItems={emptyItems}
-          filteredItems={emptyItems}
-          catalogLoading={false}
-          catalogError=""
-          buyerStats={EMPTY_BUYER_STATS}
-          buyerCenterRefreshKey={0}
-          cartItemCount={0}
-          favoriteIds={emptyFavorites}
-          footprintCount={0}
-          onCloseProductDetail={nav.handleCloseProductDetail}
-          onRetryColdProduct={nav.retryColdProduct}
-          onGoHome={nav.navigateToMarketHome}
-          onNavigateToMarket={nav.navigateToMarketHome}
-          onBackToCatalogFromShop={nav.backToCatalogFromShop}
-          dispatchFilter={noop}
-          onOpenShop={nav.openShopPage}
-          onOpenShopFromCatalog={nav.openShopFromCatalog}
-          onSelectProduct={nav.openProductDetailPage}
-          onBuyNow={noop}
-          onAddBatchToCart={asyncNoop}
-          onActiveListingChange={nav.handleActiveListingChange}
-          onListingUnavailable={noop}
-          onRequireLogin={noop}
-          onOpenBuyerCenter={nav.handleOpenBuyerCenter}
-          onBuyerTabChange={nav.handleBuyerTabChange}
-          onOpenProductById={(id) => void nav.handleOpenProductById(id)}
-          onPayOrder={noop}
-          onCheckoutWithQuote={noop}
-          onReorder={asyncNoop}
-          onBuyerDataChanged={noop}
-          onOpenAuth={noop}
-          onOpenShopApply={noop}
-          onSwitchMerchant={noop}
-          onOpenCart={noop}
-          onQuickAddToCart={asyncNoop}
-          onToggleFavorite={noop}
-          onOpenFavorites={noop}
-          onOpenFootprints={noop}
-          onRetryCatalog={noop}
-          onNotify={recordNotice}
-        />
-      );
-    }
-
     render(
       <QueryClientProvider client={qc}>
-        <DeepLinkHarness />
+        <StorefrontApp
+          user={null}
+          onUserChange={() => undefined}
+          onSwitchWorkspace={() => undefined}
+          onLogout={async () => undefined}
+          onNotify={(msg) => notices.push(msg)}
+        />
       </QueryClientProvider>,
     );
 
@@ -656,5 +607,92 @@ describe("B03 #578: HTTP 500 fault tolerance for deep-link detail, retry button,
     const blackBtn = screen.getByRole("button", { name: /^经典黑/ });
     expect(ivoryBtn.textContent).toContain("当前");
     expect(blackBtn.textContent).not.toContain("当前");
+  });
+
+  it("keeps ProductDetailModal mounted without duplicate route fetch when cold deep-link switches to an uncached sibling SKU", async () => {
+    window.location.hash = "#market/product/sku_low_5";
+    const qc = createAppQueryClient();
+    const lowDetail = makeMultiSkuOddLowStockDetail();
+    const highSibling = lowDetail.siblingSkus!.find(
+      (s) => s.listingId === "sku_high_40",
+    )!;
+    const highDetail: CatalogDetail = {
+      ...lowDetail,
+      id: highSibling.listingId,
+      skuCode: highSibling.skuCode,
+      specs: highSibling.specs,
+      available: highSibling.available,
+      minOrderQty: highSibling.minOrderQty,
+      purchaseStep: highSibling.purchaseStep,
+      tiers: highSibling.tiers,
+    };
+
+    const loadCalls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({
+          status: "UP",
+          liveMode: false,
+          pcStorefrontEnabled: true,
+          enabledScenes: ["WHOLESALE", "CLEARANCE"],
+          allowedSellerTypes: ["SELF_OPERATED", "FACTORY", "MERCHANT"],
+        });
+      }
+      if (url.includes("/api/categories")) {
+        return Response.json([{ code: "PACKAGING", name: "包装耗材", enabled: true }]);
+      }
+      if (url.includes("/api/catalog?")) {
+        return Response.json({ items: [], nextCursor: null });
+      }
+      if (url.includes("/api/shops/mer_b03")) {
+        return Response.json({
+          merchantId: "mer_b03",
+          shopName: "易富路自营仓",
+          sellerType: "SELF_OPERATED",
+        });
+      }
+      return Response.json({ items: [], nextCursor: null });
+    });
+
+    vi.spyOn(storefrontApi, "loadCatalogDetail").mockImplementation(async (id) => {
+      loadCalls.push(id);
+      if (id === "sku_low_5") return lowDetail;
+      if (id === "sku_high_40") return highDetail;
+      throw new Error(`unexpected listing ${id}`);
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StorefrontApp
+          user={null}
+          onUserChange={() => undefined}
+          onSwitchWorkspace={() => undefined}
+          onLogout={async () => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    const blackBtn = await screen.findByRole("button", { name: /^经典黑/ });
+    const qtyInputBefore = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+    fireEvent.change(qtyInputBefore, { target: { value: "4" } });
+    expect(qtyInputBefore.value).toBe("4");
+    const callsBeforeSwitch = loadCalls.length;
+
+    fireEvent.click(blackBtn);
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#market/product/sku_high_40");
+      expect(
+        screen.getByRole("button", { name: /^经典黑/ }).textContent,
+      ).toContain("当前");
+    });
+
+    // ProductDetailModal instance stayed mounted (same input DOM node & matrix qty preserved)
+    expect(qtyInputBefore.isConnected).toBe(true);
+    expect(qtyInputBefore.value).toBe("4");
+    // Only the sibling fetch triggered by ProductDetailModal occurred (no extra route-level refetch)
+    expect(loadCalls.slice(callsBeforeSwitch)).toEqual(["sku_high_40"]);
   });
 });

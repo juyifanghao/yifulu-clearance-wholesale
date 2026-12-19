@@ -21,7 +21,7 @@ import {
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import { formatDateTime, shortDocNo } from "../storefrontFormat";
-import { buildBuyerOrderHash, pushStorefrontHash } from "../storefrontRouting";
+import { buildBuyerOrderHash } from "../storefrontRouting";
 import type {
   BuyerInquirySubTab,
   BuyerQuote,
@@ -107,9 +107,8 @@ export function BuyerInquiriesTab({
       onOpenOrder(cleanId);
       return;
     }
-    pushStorefrontHash(buildBuyerOrderHash(cleanId));
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("hashchange"));
+      window.location.hash = buildBuyerOrderHash(cleanId);
     }
   };
 

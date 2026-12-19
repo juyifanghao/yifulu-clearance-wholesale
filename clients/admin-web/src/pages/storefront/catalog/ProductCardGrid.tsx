@@ -2,7 +2,12 @@ import { useMemo, useState } from "react";
 import { Handshake, ShoppingCart, Star, Store } from "lucide-react";
 import { formatStorefrontYuan } from "../../../domain/money";
 import { resolveCatalogItemSellability } from "../app/storefrontCatalogRules";
+import { StorefrontLink } from "../StorefrontLink";
 import { PriceDisplay, ProductPhoto } from "../StorefrontPrimitives";
+import {
+  buildStorefrontProductPath,
+  buildStorefrontShopPath,
+} from "../storefrontRouting";
 import {
   catalogImageIds,
   conditionLabelOf,
@@ -115,6 +120,7 @@ export function ProductCardGrid({
         const cornerBadge = resolveCompactCornerBadge(item);
         const isFavorited = Boolean(favoriteIds?.has(item.id));
         const imageId = catalogImageIds(item)[0];
+        const productPath = buildStorefrontProductPath(item.id);
 
         const subHighlight = isWholesale
           ? moq > 1
@@ -143,11 +149,11 @@ export function ProductCardGrid({
           >
             {/* ⑥ 明亮干净主图区 + 克制小角标 + 收藏星标 */}
             <div className="relative aspect-square w-full overflow-hidden border-b border-[#f3f4f6] bg-[#f8f9fb]">
-              <button
-                type="button"
+              <StorefrontLink
+                to={productPath}
                 aria-label={`查看 ${item.title}`}
                 className="block h-full w-full text-left"
-                onClick={() => onSelectProduct(item)}
+                onPlainClick={() => onSelectProduct(item)}
               >
                 <ProductPhoto
                   listingId={item.id}
@@ -157,7 +163,7 @@ export function ProductCardGrid({
                   title={item.title}
                   className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
-              </button>
+              </StorefrontLink>
 
               {/* 左上角克制小角标（不遮挡主体） */}
               <span
@@ -197,14 +203,14 @@ export function ProductCardGrid({
             {/* 底部清晰层级：完整品名 + 醒目批价 + 起批量/自提轻标签 */}
             <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
               <div className="space-y-1.5">
-                <button
-                  type="button"
+                <StorefrontLink
+                  to={productPath}
                   title={item.title}
                   className="line-clamp-2 min-h-[36px] w-full text-left text-[13px] leading-[18px] font-medium text-ink-storefront transition-colors group-hover:text-brand-storefront"
-                  onClick={() => onSelectProduct(item)}
+                  onPlainClick={() => onSelectProduct(item)}
                 >
                   {item.title}
-                </button>
+                </StorefrontLink>
 
                 <div className="flex items-baseline justify-between gap-1">
                   <PriceDisplay
@@ -263,15 +269,15 @@ export function ProductCardGrid({
               {/* 商家入口 + 轻量快捷操作 */}
               <div className="flex items-center justify-between gap-1.5 border-t border-[#f3f4f6] pt-2">
                 {onOpenShop ? (
-                  <button
-                    type="button"
+                  <StorefrontLink
+                    to={buildStorefrontShopPath(item.merchantId)}
                     title={item.merchantName}
                     className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] text-ink-muted transition-colors hover:text-brand-storefront"
-                    onClick={() => onOpenShop(item.merchantId)}
+                    onPlainClick={() => onOpenShop(item.merchantId)}
                   >
                     <Store size={11} className="shrink-0" />
                     <span className="truncate">{item.merchantName}</span>
-                  </button>
+                  </StorefrontLink>
                 ) : (
                   <span
                     title={item.merchantName}
