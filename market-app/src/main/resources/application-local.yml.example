@@ -1,0 +1,27 @@
+# 本地开发专用配置模板（Active profiles: local）。
+# 推荐直接运行 `python tools/dev_init.py` 自动生成本机 `.env` 与 `application-local.yml`（口令随机且自动对齐）。
+# 手工复制为同目录 `application-local.yml` 时，请将占位密码替换为 `.env` 中的对应值（已被 .gitignore / .dockerignore 忽略）。
+STORE_BACKEND: mysql-v2
+LIVE_MODE: false
+JDBC_URL: "jdbc:mysql://127.0.0.1:3307/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC"
+DB_USER: market
+DB_PASSWORD: "replace-with-local-db-password"
+PICKUP_SECRET: "replace-with-at-least-32-random-characters"
+BOOTSTRAP_ADMIN_LOGIN: market_admin
+BOOTSTRAP_ADMIN_PASSWORD: "replace-with-12-char-admin-password"
+TEST_PAYMENTS_ENABLED: true
+BANK_TRANSFER_ENABLED: false
+
+spring:
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      database: 0
+      timeout: 300ms
+
+market:
+  redis:
+    enabled: true
+    key-prefix: "yifulu:dev:"
+    pool-max: 16

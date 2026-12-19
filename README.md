@@ -46,18 +46,21 @@ verification/python      Python 工程协作、CI 分片、容器冒烟与演示
 
 环境要求：JDK 17、Maven 3.8+、MySQL 8.4（或 Docker）、Node.js 20+（推荐 22）、Python 3.11+。
 
-### 一键启动本地演示或开发栈
+### 本地启动（日常开发首选 + 演示/沙箱备用）
 
 ```bash
-# 方式 A：一键启动混合 B2B 全角色本地演示环境（Spring Boot + mysql-v2 + 非生产沙箱灌数）
+# 首选（日常开发）：Docker 跑依赖（MySQL 8.4:3307 + Redis 7.4:6379），IDEA 跑 `MarketApplication (local)`，Vite 跑前端热更新
+python tools/dev_init.py
+npm --prefix clients/admin-web run dev
+
+# 备用 A：一键启动混合 B2B 全角色本地演示环境（Spring Boot + mysql-v2 + 非生产沙箱灌数）
 python tools/run_demo.py
 
-# 方式 B：构建前端静态资源后连接本地隔离 MySQL 8.4 启动（环境变量配置见开发文档）
-python tools/build_console.py
-python tools/run_local.py
+# 备用 B：无 IDEA 命令行启动（先构建前端静态资源再连本地隔离 MySQL 8.4）
+python tools/build_console.py && python tools/run_local.py
 
-# 方式 C：本地开发/沙箱 Docker Compose（compose.yaml，强制 LIVE_MODE=false）
-cp .env.example .env && docker compose up --build -d
+# 备用 C：全容器本地沙箱冒烟（compose.yaml，强制 LIVE_MODE=false）
+python tools/dev_init.py --no-docker && docker compose up --build -d
 ```
 
 ### 三层测试金字塔标准命令
