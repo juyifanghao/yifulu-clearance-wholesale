@@ -19,13 +19,15 @@ public final class TradeMyBatisSupport {
     private TradeMyBatisSupport() {
     }
 
-    /** 返回本业务域全部 4 个受控原生 MyBatis Mapper 接口清单，便于构造受控 SqlSessionFactory。 */
+    /** 返回本业务域全部 6 个受控原生 MyBatis Mapper 接口清单，便于构造受控 SqlSessionFactory。 */
     public static List<Class<?>> allMappers() {
         return List.of(
                 CartMapper.class,
                 QuotationMapper.class,
                 AppointmentMapper.class,
-                TradeOrderMapper.class);
+                TradeOrderMapper.class,
+                BuyerAddressMapper.class,
+                BuyerFavoriteMapper.class);
     }
 
     static <T> T inReadSnapshot(SpringMyBatisTx tx, Function<SqlSession, T> work) {

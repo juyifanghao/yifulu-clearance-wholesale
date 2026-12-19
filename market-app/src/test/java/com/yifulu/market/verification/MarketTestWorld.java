@@ -21,6 +21,8 @@ import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
 import com.yifulu.market.cases.catalog.InventoryCases;
 import com.yifulu.market.cases.invoice.InvoiceCases;
 import com.yifulu.market.cases.catalog.ListingLifecycleCases;
+import com.yifulu.market.cases.commerce.BuyerCheckoutContextService;
+import com.yifulu.market.cases.commerce.BuyerPreferenceCases;
 import com.yifulu.market.cases.commerce.FrequentPurchaseQueryService;
 import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
 import com.yifulu.market.cases.merchant.MerchantOnboardingCases;
@@ -144,6 +146,8 @@ public final class MarketTestWorld implements AutoCloseable {
     public final QuotationCases quotations;
     public final AppointmentCases appointments;
     public final CheckoutCases checkout;
+    public final BuyerPreferenceCases buyerPreferences;
+    public final BuyerCheckoutContextService buyerCheckoutContext;
     public final FrequentPurchaseQueryService frequentPurchases;
     public final PaymentCases pay;
     public final SupplierCases suppliers;
@@ -192,6 +196,8 @@ public final class MarketTestWorld implements AutoCloseable {
         quotations = new QuotationCases(s);
         appointments = new AppointmentCases(s);
         checkout = new CheckoutCases(s, wechatPay, TransactionalCheckoutStockRepository::new);
+        buyerPreferences = new BuyerPreferenceCases(s);
+        buyerCheckoutContext = new BuyerCheckoutContextService(s);
         frequentPurchases = new FrequentPurchaseQueryService(s);
         pay = new PaymentCases(s, wechatPay, TransactionalPaymentReservationRepository::new);
         suppliers = new SupplierCases(s);

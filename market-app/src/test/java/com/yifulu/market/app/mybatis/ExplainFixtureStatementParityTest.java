@@ -55,7 +55,7 @@ class ExplainFixtureStatementParityTest {
         Map<String, MappedStatement> coreStmts = explainableStatements(coreFactory);
         Map<String, Object> coreParams = RelationalEngineExplainFixtures.buildSampleParameters(
                 "m_1", "ord_1", "off_1", "u_1", NOW_UTC.minusHours(1), NOW_UTC.plusHours(1));
-        assertEquals(66, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 66 explainable SQLs");
+        assertEquals(72, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 72 explainable SQLs");
         assertExactKeysAndBoundSql(coreStmts, coreParams);
         assertBuyerDashboardSqlForcesOwnerIndexes(coreStmts, coreParams);
 
@@ -109,7 +109,9 @@ class ExplainFixtureStatementParityTest {
                 prefix + "countOrdersByStateByBuyer", "ix_trade_order_owner_state_created",
                 prefix + "countBuyerPendingQuotes", "ix_quotation_owner_state",
                 prefix + "countBuyerPendingAppointments", "ix_appointment_owner_state",
-                prefix + "countBuyerPendingAfterSales", "ix_after_sales_owner_state_created");
+                prefix + "countBuyerPendingAfterSales", "ix_after_sales_owner_state_created",
+                prefix + "countBuyerActiveOrdersByDelivery", "ix_trade_order_owner_state_created",
+                prefix + "countBuyerValidInvoices", "ix_invoice_request_owner_state");
         for (Map.Entry<String, String> entry : expectedIndexes.entrySet()) {
             MappedStatement stmt = coreStmts.get(entry.getKey());
             assertNotNull(stmt, "Missing buyer dashboard MappedStatement: " + entry.getKey());

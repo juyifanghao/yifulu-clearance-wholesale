@@ -136,6 +136,10 @@ public class DashboardQueryService {
         result.put("pendingQuotes", summary.pendingQuotes());
         result.put("pendingAppointments", summary.pendingAppointments());
         result.put("pendingAfterSales", summary.pendingAfterSales());
+        result.put("pendingPay", summary.pendingPay());
+        result.put("pendingReceive", summary.pendingReceive());
+        result.put("pendingPickup", summary.pendingPickup());
+        result.put("invoiceCount", summary.invoiceCount());
         return result;
     }
 

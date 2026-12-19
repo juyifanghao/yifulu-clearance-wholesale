@@ -6,12 +6,6 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import type { AfterSalesPoolsSnapshot } from "../domain/afterSalesPoolCap";
-import {
-  resolveBuyerAppointmentValidity,
-  resolveBuyerQuoteValidity,
-  summarizeBuyerInquiryStats,
-} from "../domain/buyerInquiryValidity";
-import { summarizeBuyerOrderStats } from "../domain/buyerOrderView";
 import { selectPrefetchablePickupShipments } from "../domain/pickupCodeValidity";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -321,93 +315,29 @@ export function useStorefrontBuyerStatsQuery(
       }),
       enabled: queryEnabled,
       queryFn: async ({ signal }) => {
-        if (!clearanceEnabled) {
-          const [ordRes, invRes] = await Promise.allSettled([
-            buyerClient.loadBuyerOrders(undefined, signal),
-            buyerClient.loadBuyerInvoices(signal),
-          ]);
-          if (ordRes.status === "rejected" && invRes.status === "rejected") {
-            throw ordRes.reason;
-          }
-          const orderSummary =
-            ordRes.status === "fulfilled"
-              ? summarizeBuyerOrderStats(ordRes.value)
-              : null;
-          const invoiceCount =
-            invRes.status === "fulfilled" ? invRes.value.length : null;
-          return {
-            pendingPay: orderSummary ? orderSummary.pendingPay : null,
-            pendingReceive: orderSummary ? orderSummary.pendingReceive : null,
-            pendingPickup: orderSummary ? orderSummary.pendingPickup : null,
-            activeInquiries: 0,
-            invoiceCount,
-            pendingQuoteCount: 0,
-            pendingAppointmentCount: 0,
-            ordersError: ordRes.status === "rejected",
-            inquiriesError: false,
-            invoicesError: invRes.status === "rejected",
-          };
-        }
-
-        const [ordRes, quoRes, aptRes] = await Promise.allSettled([
-          buyerClient.loadBuyerOrders(undefined, signal),
-          buyerClient.loadBuyerQuotes(signal),
-          buyerClient.loadBuyerAppointments(signal),
-        ]);
-        if (
-          ordRes.status === "rejected" &&
-          quoRes.status === "rejected" &&
-          aptRes.status === "rejected"
-        ) {
-          throw ordRes.reason;
-        }
-        const orderSummary =
-          ordRes.status === "fulfilled"
-            ? summarizeBuyerOrderStats(ordRes.value)
-            : null;
-        const nowMs = Date.now();
-        const inquiriesError =
-          quoRes.status === "rejected" || aptRes.status === "rejected";
-        let pendingQuoteCount: number | null = null;
-        let pendingAppointmentCount: number | null = null;
-        let activeInquiries: number | null = null;
-        if (quoRes.status === "fulfilled" && aptRes.status === "fulfilled") {
-          const inquirySummary = summarizeBuyerInquiryStats(
-            quoRes.value,
-            aptRes.value,
-            nowMs,
-          );
-          pendingQuoteCount = inquirySummary.pendingQuoteCount;
-          pendingAppointmentCount = inquirySummary.pendingAppointmentCount;
-          activeInquiries = inquirySummary.activeInquiries;
-        } else {
-          pendingQuoteCount =
-            quoRes.status === "fulfilled"
-              ? quoRes.value.filter(
-                  (q) =>
-                    resolveBuyerQuoteValidity(q, nowMs).countsAsPendingInquiry,
-                ).length
-              : null;
-          pendingAppointmentCount =
-            aptRes.status === "fulfilled"
-              ? aptRes.value.filter(
-                  (a) =>
-                    resolveBuyerAppointmentValidity(a, nowMs)
-                      .countsAsPendingAppointment,
-                ).length
-              : null;
-        }
+        const dash = await buyerClient.loadBuyerDashboardStats(signal);
+        const pendingQuoteCount = clearanceEnabled
+          ? (dash.pendingQuotes ?? null)
+          : 0;
+        const pendingAppointmentCount = clearanceEnabled
+          ? (dash.pendingAppointments ?? null)
+          : 0;
+        const activeInquiries = clearanceEnabled
+          ? pendingQuoteCount !== null && pendingAppointmentCount !== null
+            ? pendingQuoteCount + pendingAppointmentCount
+            : null
+          : 0;
         return {
-          pendingPay: orderSummary ? orderSummary.pendingPay : null,
-          pendingReceive: orderSummary ? orderSummary.pendingReceive : null,
-          pendingPickup: orderSummary ? orderSummary.pendingPickup : null,
+          pendingPay: dash.pendingPay ?? null,
+          pendingReceive: dash.pendingReceive ?? null,
+          pendingPickup: dash.pendingPickup ?? null,
           activeInquiries,
-          invoiceCount: null,
+          invoiceCount: dash.invoiceCount ?? null,
           pendingQuoteCount,
           pendingAppointmentCount,
-          ordersError: ordRes.status === "rejected",
-          inquiriesError,
-          invoicesError: false,
+          ordersError: dash.pendingPay == null,
+          inquiriesError: clearanceEnabled && activeInquiries === null,
+          invoicesError: dash.invoiceCount == null,
         };
       },
     },

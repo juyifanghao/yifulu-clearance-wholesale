@@ -14,6 +14,7 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -23,12 +24,17 @@ import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -83,12 +89,14 @@ public final class ResourceListEnricher {
         }
         boolean staffScope = STAFF_SCOPES.contains(scope);
         return switch (view) {
+            case "orders" -> staffScope ? page : enrichBuyerOrders(tx, actor, page);
             case "listings" -> enrichListings(tx, actor, page, "platform".equals(scope));
             case "merchants" -> enrichMerchants(tx, page);
             case "quotes" -> enrichQuotes(tx, scope, page);
-            case "appointments" -> enrichAppointments(tx, page);
-            case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
-            case "payments", "vouchers", "refunds", "reconciliation", "invoices" ->
+            case "appointments" -> enrichAppointments(tx, scope, page);
+            case "aftersales" -> enrichAfterSales(tx, actor, scope, page);
+            case "invoices" -> staffScope ? enrichFinanceMerchants(tx, page) : enrichBuyerInvoices(tx, page);
+            case "payments", "vouchers", "refunds", "reconciliation" ->
                 staffScope ? enrichFinanceMerchants(tx, page) : page;
             case "roleBindings" -> staffScope ? enrichRoleBindings(tx, page) : page;
             default -> page;
@@ -290,13 +298,189 @@ public final class ResourceListEnricher {
         return new ReadPage(enriched, page.nextCursor());
     }
 
+    public ReadPage enrichBuyerOrders(ReadRepository tx, Actor actor, ReadPage page) {
+        var orders = new ArrayList<TradeOrder>(page.items().size());
+        var orderIds = new ArrayList<String>(page.items().size());
+        var merchantIds = new LinkedHashSet<String>();
+        var wholesaleIds = new LinkedHashSet<String>();
+        var clearanceIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            var order = (TradeOrder) raw;
+            orders.add(order);
+            orderIds.add(order.id());
+            merchantIds.add(order.merchantId());
+            boolean clearance = MarketScene.CLEARANCE.name().equals(order.scene());
+            for (OrderLine line : order.lines()) {
+                if (clearance) {
+                    clearanceIds.add(line.listingId());
+                } else {
+                    wholesaleIds.add(line.listingId());
+                }
+            }
+        }
+        var merchants = merchantIds.isEmpty() ? Map.<String, Merchant>of() : tx.findAll(Merchant.class, merchantIds);
+        var storefronts = merchantIds.isEmpty()
+                ? Map.<String, Storefront>of()
+                : tx.findAll(Storefront.class, merchantIds);
+        var offers = wholesaleIds.isEmpty()
+                ? Map.<String, WholesaleOffer>of()
+                : tx.findAll(WholesaleOffer.class, wholesaleIds);
+        var lots = clearanceIds.isEmpty()
+                ? Map.<String, ClearanceLot>of()
+                : tx.findAll(ClearanceLot.class, clearanceIds);
+
+        var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+        for (Shipment s : tx.findShipmentsByOrderIds(actor.userId(), orderIds)) {
+            shipmentsByOrder.computeIfAbsent(s.orderId(), ignored -> new ArrayList<>()).add(s);
+        }
+        var latestPaymentByOrder = new HashMap<String, PaymentOrder>();
+        for (PaymentOrder p : tx.findPaymentOrdersByOrderIds(actor.userId(), orderIds)) {
+            latestPaymentByOrder.putIfAbsent(p.orderId(), p);
+        }
+        var paymentIds = latestPaymentByOrder.values().stream().map(PaymentOrder::id).distinct().toList();
+        var latestVoucherByPayment = new HashMap<String, PaymentVoucher>();
+        if (!paymentIds.isEmpty()) {
+            for (PaymentVoucher v : tx.findPaymentVouchersByPaymentIds(actor.userId(), paymentIds)) {
+                latestVoucherByPayment.putIfAbsent(v.paymentId(), v);
+            }
+        }
+        var invoiceStateByOrder = new HashMap<String, String>();
+        for (InvoiceRequest inv : tx.findInvoiceRequestsByOrderIds(actor.userId(), orderIds)) {
+            invoiceStateByOrder.putIfAbsent(inv.orderId(), inv.state());
+        }
+
+        Instant now = runtime.now();
+        var enriched = new ArrayList<Object>(orders.size());
+        for (TradeOrder order : orders) {
+            var row = recordToMap(order);
+            row.put("_sourceOrder", order);
+            row.put("_shopName", resolveMerchantDisplayName(
+                    merchants.get(order.merchantId()), storefronts.get(order.merchantId())));
+            row.put("_lineImages", resolveOrderLineImages(order, offers, lots));
+            List<Shipment> orderShipments = shipmentsByOrder.getOrDefault(order.id(), List.of());
+            row.put("_shipments", orderShipments.stream().map(ResourceListEnricher::toShipmentSummaryMap).toList());
+            PaymentOrder latestPayment = latestPaymentByOrder.get(order.id());
+            row.put("_latestPayment", latestPayment);
+            PaymentVoucher latestVoucher = latestPayment != null
+                    ? latestVoucherByPayment.get(latestPayment.id())
+                    : null;
+            row.put("_latestVoucher", latestVoucher);
+            String invoiceState = invoiceStateByOrder.get(order.id());
+            row.put("_invoiceState", invoiceState);
+            row.put("_allowedActions",
+                    computeBuyerAllowedActions(order, orderShipments, latestPayment, invoiceState, now));
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private static Map<String, String> resolveOrderLineImages(
+            TradeOrder order, Map<String, WholesaleOffer> offers, Map<String, ClearanceLot> lots) {
+        var images = new LinkedHashMap<String, String>();
+        boolean clearance = MarketScene.CLEARANCE.name().equals(order.scene());
+        for (OrderLine line : order.lines()) {
+            String first = clearance
+                    ? firstLotImage(lots.get(line.listingId()))
+                    : firstOfferImage(offers.get(line.listingId()));
+            if (!first.isEmpty()) {
+                images.putIfAbsent(line.listingId(), first);
+            }
+        }
+        return images;
+    }
+
+    private static Map<String, Object> toShipmentSummaryMap(Shipment s) {
+        var map = new LinkedHashMap<String, Object>();
+        map.put("id", s.id());
+        map.put("method", s.method().name());
+        map.put("state", s.state());
+        map.put("carrier", s.carrier() == null ? "" : s.carrier());
+        map.put("trackingNo", s.trackingNo() == null ? "" : s.trackingNo());
+        map.put("pickupLocation", s.pickupLocation() == null ? "" : s.pickupLocation());
+        map.put("quantities", s.quantities() == null ? Map.of() : s.quantities());
+        map.put("received", s.received() == null ? Map.of() : s.received());
+        map.put("pickupExpiresAt", s.pickupExpiresAt());
+        map.put("shippedAt", s.shippedAt());
+        return map;
+    }
+
+    private static List<String> computeBuyerAllowedActions(
+            TradeOrder order,
+            List<Shipment> shipments,
+            PaymentOrder latestPayment,
+            String invoiceState,
+            Instant now) {
+        var actions = new ArrayList<String>();
+        TradeOrderState state = order.stateEnum();
+        OrderPaymentState payState = order.paymentStateEnum();
+        if (state == TradeOrderState.AWAITING_FREIGHT_CONFIRM) {
+            actions.add("CONFIRM_FREIGHT");
+        }
+        if (payState == OrderPaymentState.UNPAID && state.isPayableWindow()) {
+            actions.add("PAY");
+            if (latestPayment != null && "BANK".equals(latestPayment.channel()) && latestPayment.isPending()) {
+                actions.add("UPLOAD_VOUCHER");
+            }
+        }
+        if (payState == OrderPaymentState.UNPAID && state.isCancellableUnpaidWindow()) {
+            actions.add("CANCEL");
+        }
+        if (shipments.stream().anyMatch(s -> "SHIPPED".equals(s.state()) && s.method() == DeliveryMethod.SHIP)) {
+            actions.add("CONFIRM_RECEIPT");
+        }
+        if (state == TradeOrderState.ACTIVE
+                && order.refundBudget().held() == 0L
+                && shipments.stream().anyMatch(s -> "READY".equals(s.state())
+                        && s.method() == DeliveryMethod.PICKUP
+                        && s.pickupExpiresAt() != null
+                        && now.isBefore(s.pickupExpiresAt()))) {
+            actions.add("VIEW_PICKUP_CODE");
+        }
+        long remainingRefundable = order.totalCents() - order.refundBudget().held() - order.refundBudget().refunded();
+        if (payState == OrderPaymentState.PAID && (state.isActive() || state.isCompleted())
+                && remainingRefundable > 0L) {
+            actions.add("OPEN_AFTERSALES");
+        }
+        if (payState == OrderPaymentState.PAID && state.isCompleted()
+                && (invoiceState == null || "REJECTED".equals(invoiceState))) {
+            actions.add("APPLY_INVOICE");
+        }
+        return actions;
+    }
+
+    public ReadPage enrichBuyerInvoices(ReadRepository tx, ReadPage page) {
+        var merchantIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            if (raw instanceof InvoiceRequest inv && inv.merchantId() != null && !inv.merchantId().isBlank()) {
+                merchantIds.add(inv.merchantId());
+            }
+        }
+        var merchants = merchantIds.isEmpty() ? Map.<String, Merchant>of() : tx.findAll(Merchant.class, merchantIds);
+        var storefronts = merchantIds.isEmpty()
+                ? Map.<String, Storefront>of()
+                : tx.findAll(Storefront.class, merchantIds);
+        var enriched = new ArrayList<Object>(page.items().size());
+        for (Object raw : page.items()) {
+            var inv = (InvoiceRequest) raw;
+            var row = recordToMap(inv);
+            row.remove("tracksDocumentsFromCreation");
+            row.put("redAmountVerificationRequired", inv.requiresRedAmountVerification());
+            row.put("_shopName", resolveMerchantDisplayName(
+                    merchants.get(inv.merchantId()), storefronts.get(inv.merchantId())));
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
     public ReadPage enrichQuotes(ReadRepository tx, String scope, ReadPage page) {
         var quotes = new ArrayList<Quotation>(page.items().size());
         var lotIds = new LinkedHashSet<String>();
+        var merchantIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
             var quotation = (Quotation) raw;
             quotes.add(quotation);
             lotIds.add(quotation.lotId());
+            merchantIds.add(quotation.merchantId());
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
         var stockIds = new LinkedHashSet<String>();
@@ -308,6 +492,12 @@ public final class ResourceListEnricher {
                 : tx.findAll(InventoryItem.class, stockIds);
         Instant now = runtime.now();
         boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
+        var merchants = buyerScope && !merchantIds.isEmpty()
+                ? tx.findAll(Merchant.class, merchantIds)
+                : Map.<String, Merchant>of();
+        var storefronts = buyerScope && !merchantIds.isEmpty()
+                ? tx.findAll(Storefront.class, merchantIds)
+                : Map.<String, Storefront>of();
         var enriched = new ArrayList<Object>(quotes.size());
         for (var quotation : quotes) {
             var row = recordToMap(quotation);
@@ -331,18 +521,29 @@ public final class ResourceListEnricher {
             row.put("_expired", validity.expired());
             row.put("_invalidReason", validity.invalidReason());
             row.put("_actionable", validity.actionable());
+            if (buyerScope) {
+                row.put("_shopName", resolveMerchantDisplayName(
+                        merchants.get(quotation.merchantId()), storefronts.get(quotation.merchantId())));
+                row.put("_firstImage", firstLotImage(lot));
+            }
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
     }
 
     public ReadPage enrichAppointments(ReadRepository tx, ReadPage page) {
+        return enrichAppointments(tx, "merchant", page);
+    }
+
+    public ReadPage enrichAppointments(ReadRepository tx, String scope, ReadPage page) {
         var appointments = new ArrayList<Appointment>(page.items().size());
         var lotIds = new LinkedHashSet<String>();
+        var merchantIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
             var appointment = (Appointment) raw;
             appointments.add(appointment);
             lotIds.add(appointment.lotId());
+            merchantIds.add(appointment.merchantId());
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
         var stockIds = new LinkedHashSet<String>();
@@ -352,6 +553,13 @@ public final class ResourceListEnricher {
         var inventories = stockIds.isEmpty()
                 ? Map.<String, InventoryItem>of()
                 : tx.findAll(InventoryItem.class, stockIds);
+        boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
+        var merchants = buyerScope && !merchantIds.isEmpty()
+                ? tx.findAll(Merchant.class, merchantIds)
+                : Map.<String, Merchant>of();
+        var storefronts = buyerScope && !merchantIds.isEmpty()
+                ? tx.findAll(Storefront.class, merchantIds)
+                : Map.<String, Storefront>of();
         Instant now = runtime.now();
         var enriched = new ArrayList<Object>(appointments.size());
         for (var appointment : appointments) {
@@ -370,23 +578,41 @@ public final class ResourceListEnricher {
             row.put("_expired", validity.expired());
             row.put("_invalidReason", validity.invalidReason());
             row.put("_actionable", validity.actionable());
+            if (buyerScope) {
+                row.put("_shopName", resolveMerchantDisplayName(
+                        merchants.get(appointment.merchantId()), storefronts.get(appointment.merchantId())));
+                row.put("_firstImage", firstLotImage(lot));
+            }
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
     }
 
     public ReadPage enrichAfterSales(ReadRepository tx, Actor actor, ReadPage page, boolean platform) {
+        return enrichAfterSales(tx, actor, platform ? "platform" : "merchant", page);
+    }
+
+    public ReadPage enrichAfterSales(ReadRepository tx, Actor actor, String scope, ReadPage page) {
         var cases = new ArrayList<AfterSalesCase>(page.items().size());
         var orderIds = new LinkedHashSet<String>();
         var refundIds = new LinkedHashSet<String>();
+        var merchantIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
             var afterSales = (AfterSalesCase) raw;
             cases.add(afterSales);
             orderIds.add(afterSales.orderId());
             refundIds.add("refund_" + afterSales.id());
+            merchantIds.add(afterSales.merchantId());
         }
         var orders = tx.findAll(TradeOrder.class, orderIds);
         var refunds = tx.findAll(RefundOrder.class, refundIds);
+        boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
+        var merchants = buyerScope && !merchantIds.isEmpty()
+                ? tx.findAll(Merchant.class, merchantIds)
+                : Map.<String, Merchant>of();
+        var storefronts = buyerScope && !merchantIds.isEmpty()
+                ? tx.findAll(Storefront.class, merchantIds)
+                : Map.<String, Storefront>of();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
         var enriched = new ArrayList<Object>(cases.size());
         for (var afterSales : cases) {
@@ -401,9 +627,30 @@ public final class ResourceListEnricher {
             }
             row.put("_order", visibleOrder);
             row.put("_refund", refunds.get("refund_" + afterSales.id()));
+            if (buyerScope) {
+                row.put("_shopName", resolveMerchantDisplayName(
+                        merchants.get(afterSales.merchantId()), storefronts.get(afterSales.merchantId())));
+            }
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private static String firstLotImage(ClearanceLot lot) {
+        if (lot == null || lot.disclosure() == null || lot.disclosure().images() == null
+                || lot.disclosure().images().isEmpty()) {
+            return "";
+        }
+        String first = lot.disclosure().images().get(0);
+        return first == null ? "" : first;
+    }
+
+    private static String firstOfferImage(WholesaleOffer offer) {
+        if (offer == null || offer.images() == null || offer.images().isEmpty()) {
+            return "";
+        }
+        String first = offer.images().get(0);
+        return first == null ? "" : first;
     }
 
     public static String resolveMerchantDisplayName(Merchant merchant, Storefront storefront) {

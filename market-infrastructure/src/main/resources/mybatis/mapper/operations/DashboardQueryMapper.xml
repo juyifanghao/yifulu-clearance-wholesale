@@ -354,4 +354,25 @@
           AND state NOT IN ('REFUNDED', 'CLOSED', 'WITHDRAWN')
     </select>
 
+    <select id="countBuyerActiveOrdersByDelivery"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.StateCountRow">
+        SELECT o.delivery_method AS state_key, COUNT(DISTINCT o.id) AS row_count
+        FROM trade_order o FORCE INDEX (ix_trade_order_owner_state_created)
+        STRAIGHT_JOIN trade_order_line l ON l.order_id = o.id
+        WHERE o.owner_id = #{buyerId}
+          AND o.state = 'ACTIVE'
+          AND o.payment_state = 'PAID'
+          AND l.shipped_qty &gt; l.received_qty + l.in_transit_refunded_qty
+        GROUP BY o.delivery_method
+    </select>
+
+    <select id="countBuyerValidInvoices" resultType="long">
+        SELECT COUNT(*)
+        FROM invoice_request FORCE INDEX (ix_invoice_request_owner_state)
+        WHERE owner_id = #{buyerId}
+          AND state IN (
+              'REQUESTED', 'ISSUED', 'RED_FLUSH_REQUIRED', 'RED_FLUSH_PENDING_VERIFICATION', 'RED_FLUSHED'
+          )
+    </select>
+
 </mapper>

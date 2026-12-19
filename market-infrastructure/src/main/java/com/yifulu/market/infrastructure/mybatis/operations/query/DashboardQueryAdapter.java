@@ -191,12 +191,31 @@ public final class DashboardQueryAdapter {
         long pendingQuotes = mapper.countBuyerPendingQuotes(buyerId, activeAtUtc);
         long pendingAppointments = mapper.countBuyerPendingAppointments(buyerId, activeAtUtc);
         long pendingAfterSales = mapper.countBuyerPendingAfterSales(buyerId);
+        long pendingPay = Math.addExact(
+                Math.addExact(
+                        ordersByState.getOrDefault("PENDING_PAYMENT", 0L),
+                        ordersByState.getOrDefault("AWAITING_FREIGHT_CONFIRM", 0L)),
+                ordersByState.getOrDefault("AWAITING_FREIGHT_QUOTE", 0L));
+        long pendingReceive = 0L;
+        long pendingPickup = 0L;
+        for (StateCountRow row : mapper.countBuyerActiveOrdersByDelivery(buyerId)) {
+            if ("PICKUP".equals(row.stateKey())) {
+                pendingPickup = Math.addExact(pendingPickup, row.rowCount());
+            } else if ("SHIP".equals(row.stateKey())) {
+                pendingReceive = Math.addExact(pendingReceive, row.rowCount());
+            }
+        }
+        long invoiceCount = mapper.countBuyerValidInvoices(buyerId);
         return Optional.of(new BuyerDashboardSummary(
                 ordersCreated,
                 Map.copyOf(ordersByState),
                 pendingQuotes,
                 pendingAppointments,
-                pendingAfterSales));
+                pendingAfterSales,
+                pendingPay,
+                pendingReceive,
+                pendingPickup,
+                invoiceCount));
     }
 
     private TradeDashboardSummary buildTradeDashboardSummary(

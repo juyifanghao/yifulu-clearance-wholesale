@@ -105,7 +105,11 @@ class DashboardBuyerScopeHttpTest {
                             "ordersByState",
                             "pendingQuotes",
                             "pendingAppointments",
-                            "pendingAfterSales"),
+                            "pendingAfterSales",
+                            "pendingPay",
+                            "pendingReceive",
+                            "pendingPickup",
+                            "invoiceCount"),
                     dataA.keySet());
             assertEquals("buyer", dataA.get("scope"));
             assertEquals("", dataA.get("merchantId"));

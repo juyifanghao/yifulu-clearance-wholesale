@@ -14,6 +14,8 @@ import com.yifulu.market.infrastructure.mybatis.operations.query.ReconciliationQ
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.pii.PiiRotationMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.AppointmentMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.BuyerAddressMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.BuyerFavoriteMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.CartMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.QuotationMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
@@ -79,6 +81,8 @@ public final class MyBatisMapperRegistry {
         list.add(QuotationMapper.class);
         list.add(TradeOrderMapper.class);
         list.add(AppointmentMapper.class);
+        list.add(BuyerAddressMapper.class);
+        list.add(BuyerFavoriteMapper.class);
         list.addAll(PaymentMyBatisMappers.allMappers());
         list.addAll(FulfillmentMyBatisMappers.allMappers());
         list.addAll(OperationsMyBatisMappers.allMappers());

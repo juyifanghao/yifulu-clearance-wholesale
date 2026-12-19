@@ -38,12 +38,15 @@ import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
+import com.yifulu.market.cases.commerce.BuyerCheckoutContextService;
+import com.yifulu.market.cases.commerce.BuyerPreferenceCases;
 import com.yifulu.market.cases.commerce.FrequentPurchaseQueryService;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
 import com.yifulu.market.trigger.http.AuthController;
 import com.yifulu.market.trigger.http.BulkCatalogImportController;
 import com.yifulu.market.trigger.http.BuyerFrequentItemsController;
+import com.yifulu.market.trigger.http.BuyerPreferenceController;
 import com.yifulu.market.trigger.http.CommerceCommandController;
 import com.yifulu.market.trigger.http.FulfillmentCommandController;
 import com.yifulu.market.trigger.http.GlobalApiExceptionHandler;
@@ -142,6 +145,10 @@ public final class MockMvcApiDriver {
                 kernel, authorization, journal, runtime, rt.wechatPayPort(),
                 TransactionalCheckoutStockRepository::new);
         var frequentPurchases = new FrequentPurchaseQueryService(authorization, runtime);
+        var buyerPreferences = new BuyerPreferenceCases(
+                kernel, authorization, runtime, runtime.buyerAddressStore(), runtime.buyerFavoriteStore());
+        var buyerCheckoutContext = new BuyerCheckoutContextService(
+                authorization, runtime, runtime.buyerAddressStore());
         var payments = new PaymentCases(
                 kernel, authorization, journal, runtime, rt.wechatPayPort(),
                 TransactionalPaymentReservationRepository::new);
@@ -170,6 +177,8 @@ public final class MockMvcApiDriver {
                 quotations,
                 appointments,
                 checkout,
+                buyerPreferences,
+                buyerCheckoutContext,
                 frequentPurchases,
                 payments,
                 suppliers,
@@ -202,6 +211,8 @@ public final class MockMvcApiDriver {
         private QuotationCases quotations;
         private AppointmentCases appointments;
         private CheckoutCases checkout;
+        private BuyerPreferenceCases buyerPreferences;
+        private BuyerCheckoutContextService buyerCheckoutContext;
         private FrequentPurchaseQueryService frequentPurchases;
         private PaymentCases payments;
         private SupplierCases suppliers;
@@ -233,6 +244,8 @@ public final class MockMvcApiDriver {
             this.quotations = world.quotations;
             this.appointments = world.appointments;
             this.checkout = world.checkout;
+            this.buyerPreferences = world.buyerPreferences;
+            this.buyerCheckoutContext = world.buyerCheckoutContext;
             this.frequentPurchases = world.frequentPurchases;
             this.payments = world.pay;
             this.suppliers = world.suppliers;
@@ -322,6 +335,8 @@ public final class MockMvcApiDriver {
                     quotations,
                     appointments,
                     checkout,
+                    buyerPreferences,
+                    buyerCheckoutContext,
                     frequentPurchases,
                     payments,
                     suppliers,
@@ -355,6 +370,8 @@ public final class MockMvcApiDriver {
             QuotationCases quotations,
             AppointmentCases appointments,
             CheckoutCases checkout,
+            BuyerPreferenceCases buyerPreferences,
+            BuyerCheckoutContextService buyerCheckoutContext,
             FrequentPurchaseQueryService frequentPurchases,
             PaymentCases payments,
             SupplierCases suppliers,
@@ -379,6 +396,7 @@ public final class MockMvcApiDriver {
         Object[] controllers = new Object[]{
                 new AuthController(runtime, identity, rateLimiters),
                 new BuyerFrequentItemsController(frequentPurchases),
+                new BuyerPreferenceController(buyerPreferences, buyerCheckoutContext),
                 new PublicCatalogController(
                         runtime,
                         identity,

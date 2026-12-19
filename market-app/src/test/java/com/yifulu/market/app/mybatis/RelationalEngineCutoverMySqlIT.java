@@ -215,13 +215,13 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(7, migrateResult.migrationsExecuted);
-            assertEquals("7", migrateResult.targetSchemaVersion);
-            // 模拟应用重启：库已处于 V7 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
+            assertEquals(8, migrateResult.migrationsExecuted);
+            assertEquals("8", migrateResult.targetSchemaVersion);
+            // 模拟应用重启：库已处于 V8 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
             MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(repeatMigrate);
             assertEquals(0, repeatMigrate.migrationsExecuted);
-            assertEquals("7", repeatMigrate.initialSchemaVersion);
+            assertEquals("8", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
@@ -549,9 +549,9 @@ class RelationalEngineCutoverMySqlIT {
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
             assertEquals(
-                    66,
+                    72,
                     explainReport.statements().size(),
-                    "全部 66 条跨聚合游标/行锁、CQRS 读侧查询、批量水合与 PII 轮换语句必须逐一通过 EXPLAIN 门禁");
+                    "全部 72 条跨聚合游标/行锁、CQRS 读侧查询、批量水合与 PII 轮换语句必须逐一通过 EXPLAIN 门禁");
             assertPendingShipmentsExplainPlans(explainReport);
         }
     }
@@ -567,7 +567,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, baseEnv, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(7, migrateResult.migrationsExecuted);
+            assertEquals(8, migrateResult.migrationsExecuted);
 
             // 1) MUST-FIX #1A: LIVE_MODE=true 缺 PII_BLIND_INDEX_KEY / 全常量弱密钥 / 与 BACKUP_ENCRYPTION_KEY 重合必须 fail-closed
             Map<String, String> liveMissingBidx = new LinkedHashMap<>(baseEnv);
@@ -724,7 +724,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(7, migrateResult.migrationsExecuted);
+            assertEquals(8, migrateResult.migrationsExecuted);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
             try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {
@@ -1041,7 +1041,9 @@ class RelationalEngineCutoverMySqlIT {
         assertFalse(tables.contains("permission_revision"), "V1 透明基线严禁存在 permission_revision 表");
         assertFalse(tables.contains("checkout_quote"), "V1 透明基线严禁存在 checkout_quote 表");
         assertFalse(tables.contains("listing"), "V1 透明基线严禁存在 listing 表");
-        assertEquals(43, tables.size(), "V1 透明基线应精确包含 42 张业务表 + 1 张 flyway_schema_history，实际=" + tables.size());
+        assertTrue(tables.contains("buyer_address"));
+        assertTrue(tables.contains("buyer_favorite"));
+        assertEquals(45, tables.size(), "V8 透明基线应精确包含 44 张业务表 + 1 张 flyway_schema_history，实际=" + tables.size());
     }
 
     private static void analyzeCutoverTables(HikariDataSource pool) throws SQLException {

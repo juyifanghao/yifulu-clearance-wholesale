@@ -225,6 +225,18 @@ export const buyerClient = {
     return buyerRequest<CartView>("/api/cart", { signal });
   },
 
+  loadBuyerDashboardStats(signal?: AbortSignal): Promise<{
+    pendingPay?: number | null;
+    pendingReceive?: number | null;
+    pendingPickup?: number | null;
+    pendingQuotes?: number | null;
+    pendingAppointments?: number | null;
+    pendingAfterSales?: number | null;
+    invoiceCount?: number | null;
+  }> {
+    return buyerRequest("/api/dashboard?scope=buyer&window=all", { signal });
+  },
+
   loadFrequentItems(params?: {
     scene?: string;
     limit?: number;

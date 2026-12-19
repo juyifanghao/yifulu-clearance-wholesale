@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.operations;
 
 import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
+import com.yifulu.market.cases.commerce.BuyerPreferenceCases;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.CommandId;
@@ -157,7 +158,7 @@ public class CommandReceiptQueryService {
             Object committed = runtime.codec().decodeReceipt(prior.resultJson(), entry.resultType());
             verifyCommittedAuthority(tx, actor, entry, committed);
 
-            String resultId = extractResultId(committed);
+            String resultId = extractResultId(committed, prior.ownerId());
             String state = committed instanceof Aggregate agg
                     ? agg.state()
                     : (committed instanceof UserRoleBinding binding
@@ -247,6 +248,9 @@ public class CommandReceiptQueryService {
             authorization.merchantAny(tx, actor, merchantId, entry.merchantPermissions());
             return;
         }
+        if (entry.authMode() == AuthMode.SELF && isBuyerPreferenceReceipt(committed)) {
+            return;
+        }
         if (!(committed instanceof Aggregate aggregate)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
@@ -267,7 +271,14 @@ public class CommandReceiptQueryService {
         }
     }
 
-    private static String extractResultId(Object committed) {
+    private static boolean isBuyerPreferenceReceipt(Object committed) {
+        return committed instanceof BuyerPreferenceCases.BuyerAddressReceipt
+                || committed instanceof BuyerPreferenceCases.BuyerAddressDeleteReceipt
+                || committed instanceof BuyerPreferenceCases.BuyerFavoriteToggleReceipt
+                || committed instanceof BuyerPreferenceCases.BuyerFavoriteClearStaleReceipt;
+    }
+
+    private static String extractResultId(Object committed, String ownerId) {
         if (committed instanceof Aggregate aggregate) {
             return aggregate.id();
         }
@@ -279,6 +290,18 @@ public class CommandReceiptQueryService {
         }
         if (committed instanceof BulkCatalogImportCases.BulkListingImportResult bulk) {
             return bulk.id();
+        }
+        if (committed instanceof BuyerPreferenceCases.BuyerAddressReceipt addr) {
+            return addr.id();
+        }
+        if (committed instanceof BuyerPreferenceCases.BuyerAddressDeleteReceipt deleted) {
+            return deleted.id();
+        }
+        if (committed instanceof BuyerPreferenceCases.BuyerFavoriteToggleReceipt fav) {
+            return fav.listingId();
+        }
+        if (committed instanceof BuyerPreferenceCases.BuyerFavoriteClearStaleReceipt) {
+            return ownerId;
         }
         throw new BusinessException(CommonErrorCode.FORBIDDEN);
     }
@@ -471,7 +494,7 @@ public class CommandReceiptQueryService {
         }
     }
 
-    private static void registerSelf(Map<String, Entry> map, CommandId cmd, Class<? extends Aggregate> type) {
+    private static void registerSelf(Map<String, Entry> map, CommandId cmd, Class<?> type) {
         register(map, cmd, new Entry(cmd.receiptAction(), type, AuthMode.SELF, Set.of(), Set.of()));
     }
 
@@ -579,6 +602,11 @@ public class CommandReceiptQueryService {
                 TradeOrder.class,
                 Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
                 Set.of(PermissionCatalog.MERCHANT_ORDER_SHIP, PermissionCatalog.MERCHANT_QUOTE_REPLY));
+        registerSelf(map, CommandId.BUYER_ADDRESS_SAVE, BuyerPreferenceCases.BuyerAddressReceipt.class);
+        registerSelf(map, CommandId.BUYER_ADDRESS_DELETE, BuyerPreferenceCases.BuyerAddressDeleteReceipt.class);
+        registerSelf(map, CommandId.BUYER_FAVORITE_TOGGLE, BuyerPreferenceCases.BuyerFavoriteToggleReceipt.class);
+        registerSelf(
+                map, CommandId.BUYER_FAVORITE_CLEAR_STALE, BuyerPreferenceCases.BuyerFavoriteClearStaleReceipt.class);
     }
 
     private static void registerPaymentEntries(Map<String, Entry> map) {

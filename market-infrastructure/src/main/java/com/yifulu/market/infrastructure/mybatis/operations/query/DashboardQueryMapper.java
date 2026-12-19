@@ -123,4 +123,10 @@ public interface DashboardQueryMapper {
 
     /** 买家个人中心看板：统计买家进行中售后工单数（覆盖索引 ix_after_sales_owner_state_created，含待买家申诉的 REJECTED，排除 REFUNDED/CLOSED/WITHDRAWN）。 */
     long countBuyerPendingAfterSales(@Param("buyerId") String buyerId);
+
+    /** 买家个人中心看板：按交付方式统计买家进行中（ACTIVE）订单数（命中 ix_trade_order_owner_state_created）。 */
+    List<StateCountRow> countBuyerActiveOrdersByDelivery(@Param("buyerId") String buyerId);
+
+    /** 买家个人中心看板：统计买家有效开票申请数（排除 REJECTED，覆盖索引 ix_invoice_request_owner_state）。 */
+    long countBuyerValidInvoices(@Param("buyerId") String buyerId);
 }

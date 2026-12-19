@@ -1,6 +1,9 @@
 package com.yifulu.market.infrastructure.mybatis.tx;
 
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.catalog.MyBatisCategoryRelationalRepository;
@@ -245,6 +248,90 @@ final class RelationalBatchHydrator {
                     MyBatisReconciliationRelationalRepository::toDomain, sink);
             default -> loadIndividuallyFallback(session, type, ids, sink, fallback);
         }
+    }
+
+    List<Shipment> findShipmentsByOrderIds(SqlSession session, String ownerId, Collection<String> orderIds) {
+        List<String> ids = normalizeDistinctIds(orderIds);
+        if (ownerId == null || ownerId.isBlank() || ids.isEmpty()) {
+            return List.of();
+        }
+        RelationalBatchMapper batch = session.getMapper(RelationalBatchMapper.class);
+        ShipmentMapper lineMapper = session.getMapper(ShipmentMapper.class);
+        var out = new ArrayList<Shipment>();
+        for (int start = 0; start < ids.size(); start += MAX_IN_CHUNK_SIZE) {
+            List<String> chunk = ids.subList(start, Math.min(start + MAX_IN_CHUNK_SIZE, ids.size()));
+            List<ShipmentRow> rows = batch.selectShipmentsByOrderIds(ownerId.strip(), chunk);
+            if (rows.isEmpty()) {
+                continue;
+            }
+            List<String> foundIds = rows.stream().map(ShipmentRow::id).toList();
+            Map<String, List<ShipmentLineRow>> lines = groupBy(
+                    lineMapper.selectLinesByShipmentIds(foundIds), ShipmentLineRow::shipmentId);
+            for (ShipmentRow row : rows) {
+                out.add(MyBatisShipmentRelationalRepository.toDomain(
+                        crypto, row, lines.getOrDefault(row.id(), List.of())));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    List<PaymentOrder> findPaymentOrdersByOrderIds(SqlSession session, String ownerId, Collection<String> orderIds) {
+        List<String> ids = normalizeDistinctIds(orderIds);
+        if (ownerId == null || ownerId.isBlank() || ids.isEmpty()) {
+            return List.of();
+        }
+        RelationalBatchMapper batch = session.getMapper(RelationalBatchMapper.class);
+        var out = new ArrayList<PaymentOrder>();
+        for (int start = 0; start < ids.size(); start += MAX_IN_CHUNK_SIZE) {
+            List<String> chunk = ids.subList(start, Math.min(start + MAX_IN_CHUNK_SIZE, ids.size()));
+            for (var row : batch.selectPaymentOrdersByOrderIds(ownerId.strip(), chunk)) {
+                out.add(MyBatisPaymentOrderRelationalRepository.toDomain(row));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    List<PaymentVoucher> findPaymentVouchersByPaymentIds(
+            SqlSession session, String ownerId, Collection<String> paymentIds) {
+        List<String> ids = normalizeDistinctIds(paymentIds);
+        if (ownerId == null || ownerId.isBlank() || ids.isEmpty()) {
+            return List.of();
+        }
+        RelationalBatchMapper batch = session.getMapper(RelationalBatchMapper.class);
+        var out = new ArrayList<PaymentVoucher>();
+        for (int start = 0; start < ids.size(); start += MAX_IN_CHUNK_SIZE) {
+            List<String> chunk = ids.subList(start, Math.min(start + MAX_IN_CHUNK_SIZE, ids.size()));
+            for (var row : batch.selectPaymentVouchersByPaymentIds(ownerId.strip(), chunk)) {
+                out.add(MyBatisPaymentVoucherRelationalRepository.toDomain(row));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    List<InvoiceRequest> findInvoiceRequestsByOrderIds(
+            SqlSession session, String ownerId, Collection<String> orderIds) {
+        List<String> ids = normalizeDistinctIds(orderIds);
+        if (ownerId == null || ownerId.isBlank() || ids.isEmpty()) {
+            return List.of();
+        }
+        RelationalBatchMapper batch = session.getMapper(RelationalBatchMapper.class);
+        InvoiceRequestMapper docMapper = session.getMapper(InvoiceRequestMapper.class);
+        var out = new ArrayList<InvoiceRequest>();
+        for (int start = 0; start < ids.size(); start += MAX_IN_CHUNK_SIZE) {
+            List<String> chunk = ids.subList(start, Math.min(start + MAX_IN_CHUNK_SIZE, ids.size()));
+            List<InvoiceRequestRow> rows = batch.selectInvoiceRequestsByOrderIds(ownerId.strip(), chunk);
+            if (rows.isEmpty()) {
+                continue;
+            }
+            List<String> foundIds = rows.stream().map(InvoiceRequestRow::id).toList();
+            Map<String, List<InvoiceDocumentRow>> docs = groupBy(
+                    docMapper.selectDocumentsByRequestIds(foundIds), InvoiceDocumentRow::invoiceRequestId);
+            for (InvoiceRequestRow row : rows) {
+                out.add(MyBatisInvoiceRequestRelationalRepository.toDomain(
+                        crypto, row, docs.getOrDefault(row.id(), List.of())));
+            }
+        }
+        return List.copyOf(out);
     }
 
     private void loadTradeOrders(

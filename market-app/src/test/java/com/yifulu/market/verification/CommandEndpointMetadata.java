@@ -15,6 +15,7 @@ import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.AuthController;
 import com.yifulu.market.trigger.http.BulkCatalogImportController;
 import com.yifulu.market.trigger.http.BuyerFrequentItemsController;
+import com.yifulu.market.trigger.http.BuyerPreferenceController;
 import com.yifulu.market.trigger.http.CommandEndpoint;
 import com.yifulu.market.trigger.http.CommerceCommandController;
 import com.yifulu.market.trigger.http.FulfillmentCommandController;
@@ -47,6 +48,7 @@ public final class CommandEndpointMetadata {
     public static final List<Class<?>> COMMAND_CONTROLLERS = List.of(
             AfterSalesCommandController.class,
             BulkCatalogImportController.class,
+            BuyerPreferenceController.class,
             CommerceCommandController.class,
             FulfillmentCommandController.class,
             GovernanceCommandController.class,
@@ -59,6 +61,7 @@ public final class CommandEndpointMetadata {
     public static final List<Class<?>> DEDICATED_CONTROLLERS = List.of(
             AuthController.class,
             BuyerFrequentItemsController.class,
+            BuyerPreferenceController.class,
             PublicCatalogController.class,
             QueryResourceController.class,
             OrderDocumentController.class,
@@ -150,7 +153,7 @@ public final class CommandEndpointMetadata {
             String prefix = classMapping != null && classMapping.value().length > 0 ? classMapping.value()[0] : "";
             for (Method method : controller.getDeclaredMethods()) {
                 PostMapping post = method.getAnnotation(PostMapping.class);
-                if (post == null) {
+                if (post == null || method.isAnnotationPresent(CommandEndpoint.class)) {
                     continue;
                 }
                 String[] rawPaths = post.value().length > 0 ? post.value() : post.path();

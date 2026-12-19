@@ -17,7 +17,8 @@ public enum PiiEncryptedColumn {
     ORDER_PHONE("trade_order", "id", "phone_enc", true), DISPATCH_PHONE("fulfillment_dispatch", "id", "phone_enc",
             true), SHIPMENT_PICKUP_CODE("shipment", "id", "pickup_code_enc", true), INVOICE_PROFILE_BANK_ACCOUNT(
                     "invoice_profile", "id", "bank_account_enc",
-                    false), INVOICE_REQ_BANK_ACCOUNT("invoice_request", "id", "bank_account_enc", false);
+                    false), INVOICE_REQ_BANK_ACCOUNT("invoice_request", "id", "bank_account_enc",
+                            false), BUYER_ADDRESS_PHONE("buyer_address", "id", "phone_enc", true);
 
     private final String tableName;
     private final String pkColumn;

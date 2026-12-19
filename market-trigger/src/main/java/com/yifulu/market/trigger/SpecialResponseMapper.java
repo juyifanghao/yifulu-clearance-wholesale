@@ -310,7 +310,11 @@ public final class SpecialResponseMapper {
                 optionalLong(raw, "pendingShipments"),
                 optionalLong(raw, "pendingQuotes"),
                 optionalLong(raw, "pendingAppointments"),
-                optionalLong(raw, "pendingAfterSales"));
+                optionalLong(raw, "pendingAfterSales"),
+                optionalLong(raw, "pendingPay"),
+                optionalLong(raw, "pendingReceive"),
+                optionalLong(raw, "pendingPickup"),
+                optionalLong(raw, "invoiceCount"));
     }
 
     public static CartViewResponseDTO toCartView(CatalogQueryService.CartView view) {

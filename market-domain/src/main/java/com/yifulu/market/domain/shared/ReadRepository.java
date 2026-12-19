@@ -1,6 +1,9 @@
 package com.yifulu.market.domain.shared;
 
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
@@ -53,7 +56,11 @@ public interface ReadRepository {
             Map<String, Long> ordersByState,
             long pendingQuotes,
             long pendingAppointments,
-            long pendingAfterSales) {}
+            long pendingAfterSales,
+            long pendingPay,
+            long pendingReceive,
+            long pendingPickup,
+            long invoiceCount) {}
     <T extends Aggregate> Optional<T> find(Class<T> type, String id);
 
     default <T extends Aggregate> T get(Class<T> type, String id) {
@@ -230,6 +237,26 @@ public interface ReadRepository {
             Instant windowStart,
             Instant activeAt) {
         return Optional.empty();
+    }
+
+    /** 按订单 ID 集合批量读取买家关联发运单（命中 ix_shipment_order_id，零 N+1）。 */
+    default List<Shipment> findShipmentsByOrderIds(String ownerId, Collection<String> orderIds) {
+        return List.of();
+    }
+
+    /** 按订单 ID 集合批量读取买家关联支付单（命中 ix_payment_order_order_id，零 N+1）。 */
+    default List<PaymentOrder> findPaymentOrdersByOrderIds(String ownerId, Collection<String> orderIds) {
+        return List.of();
+    }
+
+    /** 按支付单 ID 集合批量读取买家关联转账水单（命中 ix_payment_voucher_payment，零 N+1）。 */
+    default List<PaymentVoucher> findPaymentVouchersByPaymentIds(String ownerId, Collection<String> paymentIds) {
+        return List.of();
+    }
+
+    /** 按订单 ID 集合批量读取买家关联开票申请（命中 uk_invoice_request_order，零 N+1）。 */
+    default List<InvoiceRequest> findInvoiceRequestsByOrderIds(String ownerId, Collection<String> orderIds) {
+        return List.of();
     }
 
     /**

@@ -264,6 +264,124 @@ export interface BulkListingImportRowResultDTO {
   valid: boolean;
 }
 
+export interface BuyerAddressDeleteRequestDTO {
+  id: string;
+}
+
+export interface BuyerAddressDeleteResponseDTO {
+  deleted: boolean;
+  id: string;
+  promotedDefaultId: string;
+}
+
+export interface BuyerAddressResponseDTO {
+  address: string;
+  createdAt: string;
+  id: string;
+  isDefault: boolean;
+  phone: string;
+  receiver: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface BuyerAddressSaveRequestDTO {
+  address: string;
+  id: string;
+  isDefault: boolean | null;
+  phone: string;
+  receiver: string;
+}
+
+export interface BuyerCheckoutContextRequestDTO {
+  fromCart: boolean | null;
+  selections: Array<SelectionRequestDTO>;
+}
+
+export interface BuyerCheckoutContextResponseDTO {
+  allowPickup: boolean;
+  allowShip: boolean;
+  availablePickupPoints: Array<BuyerCheckoutContextResponseDTOPickupPointOptionDTO>;
+  blockedReason: string;
+  defaultMethod: string;
+  deliveryConflict: boolean;
+  legalName: string;
+  lines: Array<BuyerCheckoutContextResponseDTOLineSummaryDTO>;
+  merchantId: string;
+  pickupUnavailableReason: string;
+  requiresDisclosureAck: boolean;
+  savedAddresses: Array<BuyerAddressResponseDTO>;
+  scene: string;
+  sellerType: string;
+  shopName: string;
+  taxPolicy: MerchantTaxPolicyDTO;
+}
+
+export interface BuyerCheckoutContextResponseDTOLineSummaryDTO {
+  availability: string;
+  available: boolean;
+  disclosureSummary: string;
+  firstImage: string;
+  lineGoodsCents: number;
+  listingId: string;
+  quantity: number;
+  scene: string;
+  title: string;
+  unit: string;
+  unitPriceCents: number;
+}
+
+export interface BuyerCheckoutContextResponseDTOPickupPointOptionDTO {
+  address: string;
+  businessHours: string;
+  contactPhone: string;
+  id: string;
+  merchantId: string;
+  name: string;
+  supportsHeavyClearance: boolean;
+}
+
+export interface BuyerFavoriteClearStaleRequestDTO {
+  dryRun: boolean | null;
+}
+
+export interface BuyerFavoriteClearStaleResponseDTO {
+  removedCount: number;
+  removedListingIds: Array<string>;
+  totalCount: number;
+}
+
+export interface BuyerFavoriteItemResponseDTO {
+  availability: string;
+  available: boolean;
+  createdAt: string;
+  firstImage: string;
+  listingId: string;
+  merchantId: string;
+  scene: string;
+  sellerType: string;
+  shopName: string;
+  status: string;
+  title: string;
+  unit: string;
+  unitPriceCents: number | null;
+}
+
+export interface BuyerFavoriteListResponseDTO {
+  items: Array<BuyerFavoriteItemResponseDTO>;
+  staleListingIds: Array<string>;
+}
+
+export interface BuyerFavoriteToggleRequestDTO {
+  listingId: string;
+}
+
+export interface BuyerFavoriteToggleResponseDTO {
+  favorited: boolean;
+  listingId: string;
+  totalCount: number;
+}
+
 export interface BuyerOrderLineResponseDTO {
   contentVersion: number;
   disclosureSnapshot: string;
@@ -637,6 +755,7 @@ export interface DashboardResponseDTO {
   confirmedPaymentCents: number | null;
   disputedAfterSales: number | null;
   generatedAt: string;
+  invoiceCount: number | null;
   lowStockItems: number | null;
   merchantId: string;
   metricDefinitions: DashboardResponseDTOMetricDefinitionsDTO;
@@ -655,9 +774,12 @@ export interface DashboardResponseDTO {
   pendingListingReviews: number | null;
   pendingListings: number | null;
   pendingMerchantReviews: number | null;
+  pendingPay: number | null;
   pendingPaymentOrders: number | null;
   pendingPayments: number | null;
+  pendingPickup: number | null;
   pendingQuotes: number | null;
+  pendingReceive: number | null;
   pendingRedFlushVerifications: number | null;
   pendingRefunds: number | null;
   pendingShipments: number | null;
@@ -756,6 +878,7 @@ export interface DispatchShipRequestDTO {
 export interface EnrichedAFTER_SALESBuyer {
   _order?: TradeOrderResponseDTO | null;
   _refund?: RefundOrderResponseDTO | null;
+  _shopName?: string;
   allocation?: AllocationResponseDTO;
   assetClaims?: Array<DamagedAssetClaimDTO>;
   counterLineAmountsCents?: Record<string, number>;
@@ -805,8 +928,10 @@ export interface EnrichedAPPOINTMENTSBuyer {
   _actionable?: boolean;
   _effectiveState?: string;
   _expired?: boolean;
+  _firstImage?: string;
   _invalidReason?: string | null;
   _lotTitle?: string;
+  _shopName?: string;
   contactPhone?: string;
   id?: string;
   lotId?: string;
@@ -834,6 +959,41 @@ export interface EnrichedAPPOINTMENTSStaff {
   reply?: string | null;
   requestedAt?: string;
   state?: string;
+  version?: number;
+}
+
+export interface EnrichedINVOICESBuyer {
+  _shopName?: string;
+  amountCents?: number;
+  bankAccount?: string;
+  bankName?: string;
+  buyerKind?: string;
+  createdAt?: string;
+  email?: string;
+  evidenceId?: string;
+  history?: Array<InvoiceDocumentResponseDTO>;
+  id?: string;
+  invoiceNo?: string;
+  invoiceType?: string;
+  issuedAt?: string | null;
+  issuedBy?: string;
+  issuerMode?: string;
+  merchantId?: string;
+  orderId?: string;
+  ownerId?: string;
+  redAmountVerificationRequired?: boolean;
+  redFlushEvidenceId?: string;
+  redFlushInvoiceNo?: string;
+  redFlushReason?: string;
+  redFlushedAt?: string | null;
+  redFlushedBy?: string;
+  registerAddress?: string;
+  registerPhone?: string;
+  rejectReason?: string;
+  state?: string;
+  taxId?: string;
+  title?: string;
+  updatedAt?: string;
   version?: number;
 }
 
@@ -992,10 +1152,12 @@ export interface EnrichedQUOTESBuyer {
   _actionable?: boolean;
   _effectiveState?: string;
   _expired?: boolean;
+  _firstImage?: string;
   _invalidReason?: string | null;
   _lot?: { "assets"?: Array<AssetLineResponseDTO>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: DisclosureResponseDTO; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
   _lotUnit?: string;
+  _shopName?: string;
   createdAt?: string;
   expiresAt: string | null;
   goodsTotalCents?: number;
@@ -2511,6 +2673,10 @@ export const COMMAND_NAMES = [
   "appointment.cancel",
   "appointment.reply",
   "appointment.request",
+  "buyer.addressDelete",
+  "buyer.addressSave",
+  "buyer.favoriteClearStale",
+  "buyer.favoriteToggle",
   "cart.batchChange",
   "cart.change",
   "category.save",
@@ -2600,6 +2766,10 @@ export interface CommandPayloads {
   "appointment.cancel": AppointmentIdRequestDTO;
   "appointment.reply": AppointmentReplyRequestDTO;
   "appointment.request": AppointmentCreateRequestDTO;
+  "buyer.addressDelete": BuyerAddressDeleteRequestDTO;
+  "buyer.addressSave": BuyerAddressSaveRequestDTO;
+  "buyer.favoriteClearStale": BuyerFavoriteClearStaleRequestDTO;
+  "buyer.favoriteToggle": BuyerFavoriteToggleRequestDTO;
   "cart.batchChange": CartBatchChangeRequestDTO;
   "cart.change": CartChangeRequestDTO;
   "category.save": CategorySaveRequestDTO;
@@ -2687,6 +2857,10 @@ export interface CommandResultMap {
   "appointment.cancel": AppointmentResponseDTO;
   "appointment.reply": AppointmentResponseDTO;
   "appointment.request": AppointmentResponseDTO;
+  "buyer.addressDelete": BuyerAddressDeleteResponseDTO;
+  "buyer.addressSave": BuyerAddressResponseDTO;
+  "buyer.favoriteClearStale": BuyerFavoriteClearStaleResponseDTO;
+  "buyer.favoriteToggle": BuyerFavoriteToggleResponseDTO;
   "cart.batchChange": CartResponseDTO;
   "cart.change": CartResponseDTO;
   "category.save": CategoryResponseDTO;
@@ -2775,6 +2949,9 @@ export interface ApiPathResponses {
   "/api/auth/logout": LogoutResponseDTO;
   "/api/auth/register": LoginResultResponseDTO;
   "/api/auth/wechat": LoginResultResponseDTO;
+  "/api/buyer/addresses": Array<BuyerAddressResponseDTO>;
+  "/api/buyer/checkout-context": BuyerCheckoutContextResponseDTO;
+  "/api/buyer/favorites": BuyerFavoriteListResponseDTO;
   "/api/cart": CartViewResponseDTO;
   "/api/catalog": PageResponseDTOCatalogItemResponseDTO;
   "/api/catalog/{listingId}": CatalogItemResponseDTO;
@@ -2791,6 +2968,10 @@ export interface ApiPathResponses {
   "/api/commands/appointment.cancel": AppointmentResponseDTO;
   "/api/commands/appointment.reply": AppointmentResponseDTO;
   "/api/commands/appointment.request": AppointmentResponseDTO;
+  "/api/commands/buyer.addressDelete": BuyerAddressDeleteResponseDTO;
+  "/api/commands/buyer.addressSave": BuyerAddressResponseDTO;
+  "/api/commands/buyer.favoriteClearStale": BuyerFavoriteClearStaleResponseDTO;
+  "/api/commands/buyer.favoriteToggle": BuyerFavoriteToggleResponseDTO;
   "/api/commands/cart.batchChange": CartResponseDTO;
   "/api/commands/cart.change": CartResponseDTO;
   "/api/commands/category.save": CategoryResponseDTO;
@@ -2897,6 +3078,7 @@ export interface ApiPostPathRequests {
   "/api/auth/login": CredentialsRequestDTO;
   "/api/auth/register": CredentialsRequestDTO;
   "/api/auth/wechat": WechatCodeRequestDTO;
+  "/api/buyer/checkout-context": BuyerCheckoutContextRequestDTO;
   "/api/pickup-code/lookup": PickupLookupRequestDTO;
   "/api/supplier-api/shipments": SupplierApiShipRequestDTO;
   "/api/waybills/issue": WaybillIssueRequestDTO;

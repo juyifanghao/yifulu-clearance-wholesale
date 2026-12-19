@@ -13,6 +13,8 @@ import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerFavoriteStore;
 import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
@@ -22,6 +24,8 @@ import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
 import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
+import com.yifulu.market.infrastructure.mybatis.trade.MyBatisBuyerAddressStore;
+import com.yifulu.market.infrastructure.mybatis.trade.MyBatisBuyerFavoriteStore;
 import com.yifulu.market.types.Codec;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -206,6 +210,34 @@ class MarketDefaultPortsConfig {
             return new MyBatisUserRoleStore(template, clock);
         }
         return requireInfraStoreProvider(uowProvider).userRoleStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(BuyerAddressStore.class)
+    BuyerAddressStore buyerAddressStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<RelationalEngineFactory.CryptoComponents> cryptoProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider,
+            MarketEnvironment marketEnv) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            RelationalEngineFactory.CryptoComponents crypto = cryptoProvider.getIfAvailable(
+                    () -> RelationalEngineFactory.createCryptoComponents(marketEnv.env()));
+            return new MyBatisBuyerAddressStore(template, crypto.cryptoSupport());
+        }
+        return requireInfraStoreProvider(uowProvider).buyerAddressStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(BuyerFavoriteStore.class)
+    BuyerFavoriteStore buyerFavoriteStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            return new MyBatisBuyerFavoriteStore(template);
+        }
+        return requireInfraStoreProvider(uowProvider).buyerFavoriteStore();
     }
 
     private static InfraStoreProvider requireInfraStoreProvider(ObjectProvider<CatalogUnitOfWork> uowProvider) {

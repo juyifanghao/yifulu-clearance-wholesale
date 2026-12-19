@@ -150,8 +150,8 @@ public final class TradeMysqlTestSupport {
                 .locations("classpath:db/migration-v2")
                 .load()
                 .migrate();
-        assertEquals(7, result.migrationsExecuted, "应完整执行 V1-V7 迁移脚本");
-        assertEquals("7", result.targetSchemaVersion);
+        assertEquals(8, result.migrationsExecuted, "应完整执行 V1-V8 迁移脚本");
+        assertEquals("8", result.targetSchemaVersion);
     }
 
     /** 灌入外键依赖主数据（用户、商家、清仓批次），全程使用 JDBC 4.2 setObject 写 UTC 时间。 */
@@ -380,7 +380,65 @@ public final class TradeMysqlTestSupport {
                 platformPaidGmv);
     }
 
-    /** 刷新本切片全部 9 张关系表的 InnoDB 统计信息。 */
+    /** 为 EXPLAIN 门禁补种多买家收货地址与收藏样例行（匹配 TradeExplainSampleFactory 参数并避免低基数退化）。 */
+    public static void seedBuyerPreferenceRows(
+            DataSource dataSource,
+            FieldCryptoSupport crypto,
+            HighCardinalityAnchor anchor,
+            Instant baseNow) throws SQLException {
+        LocalDateTime nowUtc = TradeMyBatisSupport.toUtcDateTime(baseNow);
+        try (Connection conn = dataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO buyer_address "
+                                + "(id, version, owner_id, receiver, phone_enc, address, is_default, created_at, updated_at) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    for (int i = 1; i <= 12; i++) {
+                        String id = "addr_seed_" + pad(i);
+                        String owner = i == 1 ? anchor.ownerId() : userId(i);
+                        String phone = i == 1 ? anchor.receiverPhone() : "13800138" + pad(i);
+                        String phoneEnc = crypto.encryptField("buyer_address", id, "phone_enc", phone);
+                        ps.setString(1, id);
+                        ps.setLong(2, 0L);
+                        ps.setString(3, owner);
+                        ps.setString(4, i == 1 ? "张三" : "测试收货人" + i);
+                        ps.setString(5, phoneEnc);
+                        ps.setString(6, "杭州市西湖区文三路" + i + "号");
+                        ps.setInt(7, 1);
+                        ps.setObject(8, nowUtc.minusMinutes(i));
+                        ps.setObject(9, nowUtc.minusMinutes(i));
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO buyer_favorite (owner_id, listing_id, created_at) VALUES (?, ?, ?)")) {
+                    ps.setString(1, anchor.ownerId());
+                    ps.setString(2, anchor.lotId());
+                    ps.setObject(3, nowUtc);
+                    ps.addBatch();
+                    ps.setString(1, anchor.ownerId());
+                    ps.setString(2, "lot_seed_002");
+                    ps.setObject(3, nowUtc.minusMinutes(1));
+                    ps.addBatch();
+                    for (int i = 2; i <= 12; i++) {
+                        ps.setString(1, userId(i));
+                        ps.setString(2, lotId(i));
+                        ps.setObject(3, nowUtc.minusMinutes(i));
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+                conn.commit();
+            } catch (SQLException ex) {
+                conn.rollback();
+                throw ex;
+            }
+        }
+    }
+
+    /** 刷新本切片全部 8 张关系表的 InnoDB 统计信息。 */
     public static void analyzeTradeTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
                 "cart",
@@ -388,7 +446,9 @@ public final class TradeMysqlTestSupport {
                 "quotation",
                 "appointment",
                 "trade_order",
-                "trade_order_line");
+                "trade_order_line",
+                "buyer_address",
+                "buyer_favorite");
         try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {
                 stmt.execute("ANALYZE TABLE " + table);
