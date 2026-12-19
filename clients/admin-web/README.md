@@ -9,20 +9,17 @@
 
 ## 本地运行与一键演示
 
-若需连接本地真实后端与完整混合 B2B 多角色演示数据，推荐直接在仓库根目录执行：
+### 日常开发（推荐：Docker 依赖 + IDEA 后端 + Vite 热更新）
+
+1. 在仓库根目录执行 `python tools/dev_init.py`（自动生成本地 `.env` 与 `application-local.yml`，并启动 Docker `mysql:8.4` + `redis:7.4`）；
+2. 在 IDEA 中运行共享配置 `MarketApplication (local)`（监听 `http://127.0.0.1:8080`）；
+3. 启动前端开发服务器（监听 `http://127.0.0.1:4173`，自动将 `/api` 代理至 `http://127.0.0.1:8080`）：
 
 ```powershell
-python tools/run_demo.py
+npm --prefix clients/admin-web run dev
 ```
 
-如需单独启动 Vite 前端开发服务器（在 `clients/admin-web/` 目录）：
-
-```bash
-npm ci
-VITE_LIVE_MODE=true npm run dev -- --host 127.0.0.1
-```
-
-默认打开 `/`（自动进入 PC 买家商城 `#market`），可通过 `#merchant`、`#supplier`、`#platform` 切换对应后台工作空间。
+默认打开 `/`（自动进入 PC 买家商城 `#market`），可通过 `#merchant`、`#supplier`、`#platform` 切换对应后台工作空间。如需演示多角色完整业务数据，可在后端启动后执行 `python tools/seed_demo.py`，或改用 `python tools/run_demo.py` 一键起演示宿主。
 
 ## 静态检查、构建与浏览器 E2E
 
@@ -39,7 +36,7 @@ npm run build    # tsc -b && vite build
 python tools/build_console.py
 ```
 
-`dist/`、`static/console/` 与 `src/generated/contracts.ts` 均为生成物（`contracts.ts` 由 `python tools/verify.py` / `tools/generate_client_contracts.py` 从 OpenAPI 导出，切勿手改）。
+`dist/`、`static/console/` 与 `src/generated/contracts.ts` 均为生成物（`contracts.ts` 由 `python tools/generate_client_contracts.py` 从 OpenAPI 导出，切勿手改）。
 
 运行针对多角色核心主链路的无头浏览器 Playwright 黄金冒烟套件（指向已启动的 `BASE_URL` 实盘服务或使用 `--simulate` 契约沙箱）：
 

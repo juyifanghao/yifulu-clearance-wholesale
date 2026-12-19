@@ -36,3 +36,5 @@ FILE_MANIFEST.json
 **/demo-bootstrap.json
 **/wechat-accounts.json
 !**/wechat-accounts.example.json
+**/application-local.yml
+!**/application-local.yml.example

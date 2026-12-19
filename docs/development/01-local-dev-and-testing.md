@@ -27,21 +27,48 @@
 
 ---
 
-## 2. 一键本地启动与演示
+## 2. 本地开发启动流程（人类标准工作流 + 演示/脚本入口）
 
-### 2.1 一键启动本地混合 B2B 演示环境（`tools/run_demo.py` + `#621` 二期种子）
+### 2.1 日常开发首选：Docker 跑依赖 + IDEA / Vite 跑业务
 
-`tools/run_demo.py` 当前以 **真实 Spring Boot 宿主（`MarketApplication`）+ `STORE_BACKEND=mysql-v2` + `LIVE_MODE=false`** 启动，自动构建前端（或复用 `static/console`）与后端 fat-jar，并调用 `tools/seed_demo.py` 通过真实 HTTP API 幂等灌入 `#621` 第二阶段演示数据（双层包装、拿样、六模运费与大宗协商运费锁单、清仓定额折价还价、多主体税票、常购/代发/对公待核水单及 `#703` 样单）。
-
-启动前须先准备隔离 MySQL 8.4（可使用根目录 `compose.yaml` 仅启动数据库服务，或连接本地已运行的隔离测试库）：
+**推荐所有人类开发者统一走这条路径**：MySQL 8.4 与 Redis 7.4 由 Docker Desktop 托管（隔离端口 `3307` / `6379`，与 CI/生产对齐，绝不依赖个人本机 `3306`）；后端用 IntelliJ IDEA 原生运行/断点调试；前端用 Vite 热更新。
 
 ```powershell
-# 1. 启动本地沙箱 MySQL 8.4（若尚未启动；仅需执行一次初始化 .env）
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# 在 .env 中填入隔离测试库口令后启动 MySQL：
-docker compose up -d mysql
+# 1. 一键初始化本地 .env 与 application-local.yml（随机强口令自动对齐，零密钥入库），
+#    并拉起 Docker Desktop 的 mysql:8.4 (3307) + redis:7.4 (6379) 等待健康就绪
+python tools/dev_init.py
+```
 
-# 2. 注入隔离测试库连接参数并启动一键演示（端口默认 8080，数据目录默认 runtime-data/demo）
+2. **启动后端（`8080`）**：用 IntelliJ IDEA 打开仓库，直接运行已入库的共享配置 **`MarketApplication (local)`**（位于 `.run/MarketApplication (local).run.xml`，自动启用 `-Dspring.profiles.active=local`，Community 与 Ultimate 版均可用）。启动时 Flyway 自动执行 `V1–V7` 迁移建好 42 张业务表。
+   - 若手动复制模板 [application-local.yml.example](../../market-app/src/main/resources/application-local.yml.example) 为同目录 `application-local.yml`，请确保其中口令与 `.env` 一致；该文件已被 `.gitignore` 与 `.dockerignore` 忽略。
+3. **启动前端热更新（`4173`）**：
+
+```powershell
+npm --prefix clients/admin-web run dev
+```
+
+打开 `http://127.0.0.1:4173`（Vite 自动将 `/api` 代理至 `http://127.0.0.1:8080`；开发期**无需**构建 `market-app/src/main/resources/static/console/`，该目录仅用于打包发布 / `run_demo.py` / Docker 镜像构建）。
+4. **（可选）灌入演示业务数据**：后端启动后，如需多角色/多商品测试数据，可执行：
+
+```powershell
+# 口令见本机 .env 中的 BOOTSTRAP_ADMIN_PASSWORD
+python tools/seed_demo.py --base-url http://127.0.0.1:8080 --admin-login market_admin --admin-password <管理员密码>
+```
+
+> **开发期三条隐性铁律（改代码前必看）**：
+> - 改了 `market-api` DTO 或 `market-trigger` HTTP 路由 → 必须重新导出 OpenAPI 并同步客户端契约（见 §4）；
+> - 改了数据库结构 → 只允许在 `db/migration-v2/` 新增更高版本脚本并执行 `python tools/lock_migrations.py`，严禁修改已应用迁移；
+> - 提 PR 前 → 在独立 worktree 运行 `python tools/pre_pr_check.py`。
+
+> **架构注记**：当前 `MarketApplication` 显式排除了 `DataSourceAutoConfiguration`、`FlywayAutoConfiguration`、`RedisAutoConfiguration`、`RedissonAutoConfigurationV2` 等官方自动配置，因此**暂不引入** `spring-boot-docker-compose` 黑盒托管；后续若专门立项收敛配置体系，再统一回标准 `spring.datasource.*` / `spring.data.redis.*`。
+
+### 2.2 备用：一键启动本地混合 B2B 演示环境（`tools/run_demo.py` + `#621` 二期种子）
+
+`tools/run_demo.py` 主要用于**老板/业务方演示与端到端脚本自检**（并非日常改代码主入口）：它以 **真实 Spring Boot 宿主（`MarketApplication`）+ `STORE_BACKEND=mysql-v2` + `LIVE_MODE=false`** 启动，自动构建前端（或复用 `static/console`）与后端 fat-jar，并调用 `tools/seed_demo.py` 通过真实 HTTP API 幂等灌入 `#621` 第二阶段演示数据（双层包装、拿样、六模运费与大宗协商运费锁单、清仓定额折价还价、多主体税票、常购/代发/对公待核水单及 `#703` 样单）。
+
+启动前须先准备隔离 MySQL 8.4（推荐先执行 `python tools/dev_init.py` 或 `docker compose up -d mysql`）：
+
+```powershell
 $env:JDBC_URL = 'jdbc:mysql://127.0.0.1:3307/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC'
 $env:DB_USER = 'market'
 $env:DB_PASSWORD = Read-Host '输入本地隔离测试数据库密码'
@@ -55,7 +82,7 @@ python tools/run_demo.py
 
 > **边界提示**：演示模式启用 `WECHAT_PAY_SIMULATOR_ENABLED=true`、`WECHAT_SHIPPING_SIMULATOR_ENABLED=true`、`LOGISTICS_TRACKING_PROVIDER=SIMULATOR`、`WAYBILL_PROVIDER=SIMULATOR` 与 `TEST_PAYMENTS_ENABLED=true`，仅用于非生产演示，不等同于真实微信支付、真实物流网关或生产验收。
 
-### 2.2 构建前端静态资源并连接本地隔离 MySQL 8.4 启动
+### 2.3 备用：无 IDEA 命令行启动后端 / 构建同源静态产物
 
 1. 构建 `clients/admin-web` 并同步至非入库目录 `market-app/src/main/resources/static/console/`（若 `node_modules` 已齐全且无锁文件漂移，可加 `--skip-install` 跳过 `npm ci`）：
 
@@ -63,7 +90,7 @@ python tools/run_demo.py
 python tools/build_console.py
 ```
 
-2. 配置本地隔离测试库环境变量并启动后端（PowerShell 示例；`.env` 仅由 Docker Compose 读取，Python / JDK / Maven 不会自动加载 `.env`）：
+2. 配置本地隔离测试库环境变量并启动后端（PowerShell 示例；`.env` 仅由 Docker Compose 与 `dev_init.py` 读取，Python / JDK / Maven 不会自动加载 `.env`）：
 
 ```powershell
 $env:STORE_BACKEND = 'mysql-v2'
@@ -79,23 +106,24 @@ $env:BANK_TRANSFER_ENABLED = 'false'
 python tools/run_local.py
 ```
 
-启动后浏览器访问 `http://127.0.0.1:8080/console/`（PC 买家商城默认位于 `/` / `#market`，后台入口为 `#merchant`、`#supplier`、`#platform`）。前端热更新联调可在后端运行的同时执行：
+启动后浏览器访问 `http://127.0.0.1:8080/console/`（PC 买家商城默认位于 `/` / `#market`，后台入口为 `#merchant`、`#supplier`、`#platform`）。
+
+### 2.4 备用：全容器 Docker Compose 沙箱冒烟（`compose.yaml`）
+
+根目录 [compose.yaml](../../compose.yaml) 仅供本地依赖编排与容器冒烟使用（内置 `mysql:8.4` 暴露 `127.0.0.1:3307` 与 `redis:7.4-alpine` 暴露 `127.0.0.1:6379`，`app` 服务强制 `LIVE_MODE=false`、`STORE_BACKEND=mysql-v2`）：
 
 ```bash
-npm --prefix clients/admin-web run dev
-```
-
-（Vite 开发服务默认监听 `http://127.0.0.1:4173`，自动将 `/api` 代理至 `http://127.0.0.1:8080`。）
-
-### 2.3 本地 Docker Compose 沙箱栈（`compose.yaml`）
-
-根目录 [compose.yaml](../../compose.yaml) 仅供本地开发联调使用（内置 `mysql:8.4` 暴露 `127.0.0.1:3307`，强制 `LIVE_MODE=false`、`STORE_BACKEND=mysql-v2`）：
-
-```bash
-cp .env.example .env
-# 按需填入强随机口令后启动：
+python tools/dev_init.py --no-docker
 docker compose up --build -d
 ```
+
+### 2.5 `tools/` 脚本职责速查（避免新手迷路）
+
+| 分类 | 脚本 | 用途 |
+|---|---|---|
+| **日常开发** | `dev_init.py`、`worktree.py`、`generate_client_contracts.py`、`lock_migrations.py`、`build_console.py` | 初始化 Docker 依赖与 `application-local.yml`、建/查隔离 worktree、同步契约、锁定迁移 SHA-256、构建同源静态资源 |
+| **PR 门禁与验证** | `pre_pr_check.py`、`check_delivery.py`、`run_python_tests_parallel.py`、`ci_scope.py`、`git_policy.py`、`http_acceptance.py`、`docker_smoke.py` | 推前门禁、静态安全交付检查、Python 并发单测、CI 范围判定、分支/提交校验、HTTP 与容器冒烟 |
+| **演示与生产运维** | `run_demo.py`、`seed_demo.py`、`run_local.py`、`check_prod_env.py`、`backup_market.py`、`restore_verify.py` | 老板/业务演示启动与灌数、命令行启动、生产环境变量预检、加密备份与恢复核验 |
 
 ---
 
