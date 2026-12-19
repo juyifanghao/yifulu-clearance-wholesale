@@ -139,6 +139,11 @@ export function StorefrontApp({
 
   const serverCatalogParams = useMemo(
     () => ({
+      scene: filters.scene !== "ALL" ? filters.scene : undefined,
+      category:
+        filters.selectedCategory !== "ALL"
+          ? filters.selectedCategory
+          : undefined,
       q: filters.appliedKeyword.trim() || undefined,
       singleUnitOnly: filters.singleUnitOnly,
       sampleOnly: filters.sampleOnly,
@@ -150,6 +155,8 @@ export function StorefrontApp({
       filters.inspectionOnly,
       filters.mixedBatchOnly,
       filters.sampleOnly,
+      filters.scene,
+      filters.selectedCategory,
       filters.singleUnitOnly,
     ],
   );
@@ -638,6 +645,10 @@ export function StorefrontApp({
         filteredItems={filteredItems}
         catalogLoading={data.catalogLoading}
         catalogError={data.catalogError}
+        catalogHasMore={data.catalogHasMore}
+        catalogLoadingMore={data.catalogLoadingMore}
+        catalogLoadMoreError={data.catalogLoadMoreError}
+        onLoadMoreCatalog={data.loadMoreCatalog}
         buyerStats={data.buyerStats}
         buyerStatsError={data.buyerStatsError}
         onRetryBuyerStats={() => void data.refreshBuyerStats()}

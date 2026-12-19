@@ -6,11 +6,14 @@ import {
   useState,
   type MutableRefObject,
 } from "react";
+import type { InfiniteData } from "@tanstack/react-query";
 import { isListingUnavailableError } from "../../../domain/listingAvailability";
 import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import { queryKeys } from "../../../queries/queryKeys";
 import {
   EMPTY_BUYER_STATS,
+  buildStorefrontCatalogQueryKey,
+  flattenCatalogPages,
   useStorefrontBuyerStatsQuery,
   useStorefrontCapabilitiesQuery,
   useStorefrontCartQuery,
@@ -18,6 +21,7 @@ import {
   useStorefrontCategoriesQuery,
 } from "../../../queries/storefrontQueries";
 import type { CatalogQueryParams } from "../../../services/buyerClient";
+import type { PagedResponse } from "../../../services/httpClient";
 import type { LiveUser, ToastMessage } from "../../../types";
 import {
   planBatchCartAddMutations,
@@ -36,7 +40,13 @@ export interface UseStorefrontCatalogAndBuyerDataParams {
   activeUserIdRef: MutableRefObject<string | null>;
   catalogParams?: Pick<
     CatalogQueryParams,
-    "q" | "singleUnitOnly" | "sampleOnly" | "mixedBatchOnly" | "inspectionOnly"
+    | "scene"
+    | "category"
+    | "q"
+    | "singleUnitOnly"
+    | "sampleOnly"
+    | "mixedBatchOnly"
+    | "inspectionOnly"
   >;
   requireLogin: (
     action: (loggedUser: LiveUser) => void,
@@ -60,7 +70,9 @@ export function useStorefrontCatalogAndBuyerData({
   const { capabilities, isLoading: capabilitiesLoading } =
     useStorefrontCapabilitiesQuery();
   const hasServerCapabilityFilter = Boolean(
-    catalogParams?.q?.trim() ||
+    (catalogParams?.scene && catalogParams.scene !== "ALL") ||
+      (catalogParams?.category && catalogParams.category !== "ALL") ||
+      catalogParams?.q?.trim() ||
       catalogParams?.singleUnitOnly ||
       catalogParams?.sampleOnly ||
       catalogParams?.mixedBatchOnly ||
@@ -68,10 +80,6 @@ export function useStorefrontCatalogAndBuyerData({
   );
   const categoriesQuery = useStorefrontCategoriesQuery();
   const catalogQuery = useStorefrontCatalogQuery(catalogParams);
-  const baseCatalogQuery = useStorefrontCatalogQuery(
-    {},
-    hasServerCapabilityFilter,
-  );
   const cartQuery = useStorefrontCartQuery(user?.id);
   const statsQuery = useStorefrontBuyerStatsQuery(user?.id, {
     clearanceEnabled: capabilities.clearanceEnabled,
@@ -82,18 +90,30 @@ export function useStorefrontCatalogAndBuyerData({
   const latestCatalogRef = useRef<CatalogItem[]>([]);
 
   const allItems = useMemo(
-    () => catalogQuery.data ?? [],
+    () => flattenCatalogPages(catalogQuery.data),
     [catalogQuery.data],
   );
+  // Reuse already-cached unfiltered catalog pages (zero extra HTTP request)
+  // so favorites/footprints don't evaporate while a server capability filter is active.
+  const cachedBaseCatalogData = useMemo(() => {
+    if (!hasServerCapabilityFilter) return catalogQuery.data;
+    return queryClient.getQueryData<InfiniteData<PagedResponse<CatalogItem>>>(
+      buildStorefrontCatalogQueryKey({}),
+    );
+  }, [catalogQuery.data, hasServerCapabilityFilter, queryClient]);
   const baseCatalogItems = useMemo(
-    () => (hasServerCapabilityFilter ? (baseCatalogQuery.data ?? []) : allItems),
-    [allItems, baseCatalogQuery.data, hasServerCapabilityFilter],
+    () =>
+      hasServerCapabilityFilter && cachedBaseCatalogData
+        ? flattenCatalogPages(cachedBaseCatalogData)
+        : allItems,
+    [allItems, cachedBaseCatalogData, hasServerCapabilityFilter],
   );
-  const baseCatalogReady = hasServerCapabilityFilter
-    ? !baseCatalogQuery.isPending &&
-      !baseCatalogQuery.isError &&
-      baseCatalogQuery.isSuccess
-    : !catalogQuery.isPending && !catalogQuery.isError && catalogQuery.isSuccess;
+  const baseCatalogReady =
+    !hasServerCapabilityFilter &&
+    !catalogQuery.hasNextPage &&
+    !catalogQuery.isPending &&
+    !catalogQuery.isError &&
+    catalogQuery.isSuccess;
   const categories = useMemo(
     () => categoriesQuery.data ?? [],
     [categoriesQuery.data],
@@ -133,22 +153,15 @@ export function useStorefrontCatalogAndBuyerData({
 
   const refreshCatalog = useCallback(
     async (_showSpinner = false) => {
-      const tasks: Array<Promise<unknown>> = [
-        categoriesQuery.refetch(),
-        catalogQuery.refetch(),
-      ];
-      if (hasServerCapabilityFilter) {
-        tasks.push(baseCatalogQuery.refetch());
-      }
-      await Promise.all(tasks);
+      await Promise.all([categoriesQuery.refetch(), catalogQuery.refetch()]);
     },
-    [
-      baseCatalogQuery,
-      catalogQuery,
-      categoriesQuery,
-      hasServerCapabilityFilter,
-    ],
+    [catalogQuery, categoriesQuery],
   );
+
+  const loadMoreCatalog = useCallback(() => {
+    if (!catalogQuery.hasNextPage || catalogQuery.isFetchingNextPage) return;
+    void catalogQuery.fetchNextPage();
+  }, [catalogQuery]);
 
   const refreshCart = useCallback(async () => {
     if (!user?.id) return;
@@ -175,9 +188,18 @@ export function useStorefrontCatalogAndBuyerData({
   const handleListingUnavailable = useCallback(
     (listingId?: string) => {
       if (listingId) {
-        queryClient.setQueriesData<CatalogItem[]>(
+        queryClient.setQueriesData<InfiniteData<PagedResponse<CatalogItem>>>(
           { queryKey: queryKeys.buyer.resourcePrefix(null, "catalog") },
-          (prev) => (prev ? prev.filter((item) => item.id !== listingId) : prev),
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  pages: prev.pages.map((page) => ({
+                    ...page,
+                    items: page.items.filter((item) => item.id !== listingId),
+                  })),
+                }
+              : prev,
         );
       }
       void refreshCatalog(false);
@@ -405,8 +427,12 @@ export function useStorefrontCatalogAndBuyerData({
     ],
   );
 
-  const catalogError = catalogQuery.error
-    ? translateStorefrontError(catalogQuery.error, "货源目录读取失败")
+  const catalogError =
+    catalogQuery.error && !catalogQuery.isFetchNextPageError
+      ? translateStorefrontError(catalogQuery.error, "货源目录读取失败")
+      : "";
+  const catalogLoadMoreError = catalogQuery.isFetchNextPageError
+    ? translateStorefrontError(catalogQuery.error, "更多货源加载失败")
     : "";
   const cartError =
     user && cartQuery.isError
@@ -427,6 +453,10 @@ export function useStorefrontCatalogAndBuyerData({
     baseCatalogReady,
     catalogLoading: catalogQuery.isPending,
     catalogError,
+    catalogHasMore: Boolean(catalogQuery.hasNextPage),
+    catalogLoadingMore: catalogQuery.isFetchingNextPage,
+    catalogLoadMoreError,
+    loadMoreCatalog,
     cart,
     cartLoading: Boolean(user?.id) && cartQuery.isPending,
     cartFetching: Boolean(user?.id) && cartQuery.isFetching,

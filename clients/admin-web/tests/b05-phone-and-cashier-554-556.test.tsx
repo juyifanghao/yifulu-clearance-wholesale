@@ -281,6 +281,12 @@ describe("B05 #556 & #555: CheckoutPaymentStep lookup failure tolerance and WebP
     });
 
     expect(loadSpy).toHaveBeenCalledTimes(2);
+    expect(loadSpy).toHaveBeenNthCalledWith(1, expect.any(AbortSignal), {
+      orderId: order.id,
+    });
+    expect(loadSpy).toHaveBeenNthCalledWith(2, expect.any(AbortSignal), {
+      orderId: order.id,
+    });
     expect(screen.queryByText("微信支付收银")).toBeNull();
     expect(
       screen.getByText("支持 JPG / PNG / WebP，不超过 2MB"),

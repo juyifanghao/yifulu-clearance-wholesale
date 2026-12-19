@@ -204,13 +204,6 @@ export const buyerClient = {
     return normalizePageResponse<CatalogItem>(raw);
   },
 
-  loadCatalog(params: CatalogQueryParams = {}): Promise<CatalogItem[]> {
-    return collectBuyerCursorPages<CatalogItem>(
-      (cursor) => this.loadCatalogPage({ ...params, cursor }),
-      params.maxPages,
-    );
-  },
-
   loadCatalogDetail(
     listingId: string,
     signal?: AbortSignal,
@@ -251,6 +244,7 @@ export const buyerClient = {
     view: string,
     options?: {
       state?: string;
+      orderId?: string;
       enrich?: boolean;
       cursor?: string;
       signal?: AbortSignal;
@@ -261,6 +255,7 @@ export const buyerClient = {
       scope: "buyer",
       surface: "buyer",
       state: options?.state,
+      orderId: options?.orderId,
       enrich: options?.enrich,
       cursor: options?.cursor || null,
       signal: options?.signal,
@@ -270,12 +265,18 @@ export const buyerClient = {
   loadBuyerView<T>(
     view: string,
     state?: string,
-    options?: { enrich?: boolean; maxPages?: number; signal?: AbortSignal },
+    options?: {
+      orderId?: string;
+      enrich?: boolean;
+      maxPages?: number;
+      signal?: AbortSignal;
+    },
   ): Promise<T[]> {
     return collectBuyerCursorPages<T>(
       (cursor) =>
         this.loadBuyerPage<T>(view, {
           state,
+          orderId: options?.orderId,
           enrich: options?.enrich,
           cursor,
           signal: options?.signal,
@@ -305,8 +306,14 @@ export const buyerClient = {
   loadBuyerShipments(signal?: AbortSignal): Promise<BuyerShipment[]> {
     return this.loadBuyerView<BuyerShipment>("shipments", undefined, { signal });
   },
-  loadBuyerPayments(signal?: AbortSignal): Promise<BuyerPayment[]> {
-    return this.loadBuyerView<BuyerPayment>("payments", undefined, { signal });
+  loadBuyerPayments(
+    signal?: AbortSignal,
+    options?: { orderId?: string },
+  ): Promise<BuyerPayment[]> {
+    return this.loadBuyerView<BuyerPayment>("payments", undefined, {
+      orderId: options?.orderId,
+      signal,
+    });
   },
   loadBuyerVouchers(signal?: AbortSignal): Promise<BuyerVoucher[]> {
     return this.loadBuyerView<BuyerVoucher>("vouchers", undefined, { signal });

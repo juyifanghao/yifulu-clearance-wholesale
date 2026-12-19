@@ -170,20 +170,30 @@ test("storefront catalog and buyer queries normalize every page before following
   const modulePath = new URL("../pages/storefront/storefrontApi.ts", source);
   const { module: { storefrontApi } } = await runnerImport(fileURLToPath(modulePath), { configFile: false });
   const fetch = t.mock.method(globalThis, "fetch");
-  for (const load of [() => storefrontApi.loadCatalog(), () => storefrontApi.loadBuyerView("orders")]) {
-    for (const lastPage of [[{ id: "b" }], { items: [{ id: "b" }], nextCursor: 42 }]) {
-      const cursors = [];
-      fetch.mock.mockImplementation(async path => {
-        cursors.push(new URL(path, "http://localhost").searchParams.get("cursor"));
-        return Response.json({ data: cursors.length === 1 ? { items: [{ id: "a" }], nextCursor: "next" } : lastPage });
-      });
-      assert.deepEqual(await load(), [{ id: "a" }, { id: "b" }]);
-      assert.deepEqual(cursors, [null, "next"]);
-    }
+  const loadCatalogPage = () => storefrontApi.loadCatalogPage();
+  for (const lastPage of [[{ id: "b" }], { items: [{ id: "b" }], nextCursor: 42 }]) {
+    const cursors = [];
+    fetch.mock.mockImplementation(async path => {
+      cursors.push(new URL(path, "http://localhost").searchParams.get("cursor"));
+      return Response.json({ data: lastPage });
+    });
+    const page = await loadCatalogPage();
+    assert.deepEqual(page.items, [{ id: "b" }]);
+    assert.equal(page.nextCursor, null);
+    assert.deepEqual(cursors, [null]);
+  }
+  for (const lastPage of [[{ id: "b" }], { items: [{ id: "b" }], nextCursor: 42 }]) {
+    const cursors = [];
+    fetch.mock.mockImplementation(async path => {
+      cursors.push(new URL(path, "http://localhost").searchParams.get("cursor"));
+      return Response.json({ data: cursors.length === 1 ? { items: [{ id: "a" }], nextCursor: "next" } : lastPage });
+    });
+    assert.deepEqual(await storefrontApi.loadBuyerView("orders"), [{ id: "a" }, { id: "b" }]);
+    assert.deepEqual(cursors, [null, "next"]);
   }
 });
 
-test("storefront catalog and buyer queries paginate past 5 pages and break on cyclic cursors", async t => {
+test("storefront buyer queries paginate past 5 pages and break on cyclic cursors", async t => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => null } });
   t.after(() => {
@@ -194,21 +204,34 @@ test("storefront catalog and buyer queries paginate past 5 pages and break on cy
   const { module: { storefrontApi } } = await runnerImport(fileURLToPath(modulePath), { configFile: false });
   const fetch = t.mock.method(globalThis, "fetch");
 
-  for (const load of [() => storefrontApi.loadCatalog(), () => storefrontApi.loadBuyerView("orders")]) {
-    let calls = 0;
-    fetch.mock.mockImplementation(async () => {
-      calls += 1;
-      return Response.json({
-        data: {
-          items: [{ id: `row_${calls}`, title: `T${calls}`, merchantName: "M" }],
-          nextCursor: calls < 7 ? `cur_${calls}` : null,
-        },
-      });
+  let calls = 0;
+  fetch.mock.mockImplementation(async () => {
+    calls += 1;
+    return Response.json({
+      data: {
+        items: [{ id: `row_${calls}`, title: `T${calls}`, merchantName: "M" }],
+        nextCursor: calls < 7 ? `cur_${calls}` : null,
+      },
     });
-    const rows = await load();
-    assert.equal(rows.length, 7);
-    assert.equal(calls, 7);
-  }
+  });
+  const rows = await storefrontApi.loadBuyerView("orders");
+  assert.equal(rows.length, 7);
+  assert.equal(calls, 7);
+
+  let catalogCalls = 0;
+  fetch.mock.mockImplementation(async () => {
+    catalogCalls += 1;
+    return Response.json({
+      data: {
+        items: [{ id: `cat_${catalogCalls}`, title: `C${catalogCalls}`, merchantName: "M" }],
+        nextCursor: "cur_next_page",
+      },
+    });
+  });
+  const firstCatalogPage = await storefrontApi.loadCatalogPage();
+  assert.equal(catalogCalls, 1);
+  assert.equal(firstCatalogPage.items.length, 1);
+  assert.equal(firstCatalogPage.nextCursor, "cur_next_page");
 
   let cycleCalls = 0;
   fetch.mock.mockImplementation(async () => {
