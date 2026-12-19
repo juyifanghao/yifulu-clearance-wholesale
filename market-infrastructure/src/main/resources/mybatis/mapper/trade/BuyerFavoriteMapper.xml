@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.trade.BuyerFavoriteMapper">
+
+    <select id="selectByOwner" resultType="com.yifulu.market.infrastructure.mybatis.trade.BuyerFavoriteRow">
+        SELECT owner_id, listing_id, created_at
+        FROM buyer_favorite FORCE INDEX (ix_buyer_favorite_owner_created)
+        WHERE owner_id = #{ownerId}
+        ORDER BY created_at DESC, listing_id DESC
+    </select>
+
+    <select id="selectExists" resultType="string">
+        SELECT listing_id
+        FROM buyer_favorite
+        WHERE owner_id = #{ownerId}
+          AND listing_id = #{listingId}
+    </select>
+
+    <select id="countByOwner" resultType="int">
+        SELECT COUNT(*)
+        FROM buyer_favorite FORCE INDEX (ix_buyer_favorite_owner_created)
+        WHERE owner_id = #{ownerId}
+    </select>
+
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO buyer_favorite (owner_id, listing_id, created_at)
+        VALUES (#{ownerId}, #{listingId}, #{createdAt})
+    </insert>
+
+    <delete id="deleteFavorite">
+        DELETE FROM buyer_favorite
+        WHERE owner_id = #{ownerId}
+          AND listing_id = #{listingId}
+    </delete>
+
+    <delete id="deleteByListingIds">
+        DELETE FROM buyer_favorite
+        WHERE owner_id = #{ownerId}
+          AND listing_id IN
+        <foreach collection="listingIds" item="listingId" open="(" separator="," close=")">
+            #{listingId}
+        </foreach>
+    </delete>
+</mapper>

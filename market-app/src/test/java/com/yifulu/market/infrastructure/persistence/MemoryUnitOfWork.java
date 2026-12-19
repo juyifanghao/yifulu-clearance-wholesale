@@ -23,6 +23,10 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerFavoriteStore;
+import com.yifulu.market.domain.trade.model.valobj.BuyerAddress;
+import com.yifulu.market.domain.trade.model.valobj.BuyerFavorite;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
@@ -59,6 +63,7 @@ import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -103,6 +108,10 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private final ReviewRecordStore reviewRecordStore = new InMemoryReviewRecordStore();
     private final UserSessionStore userSessionStore = new InMemoryUserSessionStore();
     private final UserRoleStore userRoleStore = new InMemoryUserRoleStore();
+    private final Map<String, BuyerAddress> buyerAddresses = new HashMap<>();
+    private final Map<String, BuyerFavorite> buyerFavorites = new HashMap<>();
+    private final BuyerAddressStore buyerAddressStore = new InMemoryBuyerAddressStore();
+    private final BuyerFavoriteStore buyerFavoriteStore = new InMemoryBuyerFavoriteStore();
 
     private record InfraTxFrame(
             Map<String, AuditEntry> auditLogs,
@@ -189,6 +198,16 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     @Override
     public UserRoleStore userRoleStore() {
         return userRoleStore;
+    }
+
+    @Override
+    public BuyerAddressStore buyerAddressStore() {
+        return buyerAddressStore;
+    }
+
+    @Override
+    public BuyerFavoriteStore buyerFavoriteStore() {
+        return buyerFavoriteStore;
     }
 
     /** Test-only helper returning all committed inbox entries for assertion parity with historical full scans. */
@@ -1569,12 +1588,84 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     .filter(c -> buyerId.equals(c.ownerId())
                             && !BUYER_INACTIVE_AFTERSALES_STATES.contains(c.state()))
                     .count();
+            long pendingPay = Math.addExact(
+                    ordersByState.getOrDefault("PENDING_PAYMENT", 0L),
+                    ordersByState.getOrDefault("AWAITING_FREIGHT_CONFIRM", 0L));
+            long pendingReceive = allOf(TradeOrder.class).stream()
+                    .filter(o -> buyerId.equals(o.ownerId()) && "ACTIVE".equals(o.state())
+                            && o.delivery().method().name().equals("SHIP"))
+                    .count();
+            long pendingPickup = allOf(TradeOrder.class).stream()
+                    .filter(o -> buyerId.equals(o.ownerId()) && "ACTIVE".equals(o.state())
+                            && o.delivery().method().name().equals("PICKUP"))
+                    .count();
+            long invoiceCount = allOf(InvoiceRequest.class).stream()
+                    .filter(inv -> buyerId.equals(inv.ownerId()) && !"REJECTED".equals(inv.state()))
+                    .count();
             return Optional.of(new BuyerDashboardSummary(
                     ordersCreated,
                     Map.copyOf(ordersByState),
                     pendingQuotes,
                     pendingAppointments,
-                    pendingAfterSales));
+                    pendingAfterSales,
+                    pendingPay,
+                    pendingReceive,
+                    pendingPickup,
+                    invoiceCount));
+        }
+
+        @Override
+        public List<Shipment> findShipmentsByOrderIds(String ownerId, Collection<String> orderIds) {
+            if (ownerId == null || orderIds == null || orderIds.isEmpty()) {
+                return List.of();
+            }
+            var set = Set.copyOf(orderIds);
+            return allOf(Shipment.class).stream()
+                    .filter(s -> ownerId.equals(s.ownerId()) && set.contains(s.orderId()))
+                    .sorted(Comparator.comparing(Shipment::shippedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                            .thenComparing(Shipment::id, Comparator.reverseOrder()))
+                    .toList();
+        }
+
+        @Override
+        public List<com.yifulu.market.domain.payment.model.aggregate.PaymentOrder> findPaymentOrdersByOrderIds(
+                String ownerId, Collection<String> orderIds) {
+            if (ownerId == null || orderIds == null || orderIds.isEmpty()) {
+                return List.of();
+            }
+            var set = Set.copyOf(orderIds);
+            return allOf(com.yifulu.market.domain.payment.model.aggregate.PaymentOrder.class).stream()
+                    .filter(p -> ownerId.equals(p.ownerId()) && set.contains(p.orderId()))
+                    .sorted(Comparator.comparing(com.yifulu.market.domain.payment.model.aggregate.PaymentOrder::id)
+                            .reversed())
+                    .toList();
+        }
+
+        @Override
+        public List<com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher> findPaymentVouchersByPaymentIds(
+                String ownerId, Collection<String> paymentIds) {
+            if (ownerId == null || paymentIds == null || paymentIds.isEmpty()) {
+                return List.of();
+            }
+            var set = Set.copyOf(paymentIds);
+            return allOf(com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher.class).stream()
+                    .filter(v -> ownerId.equals(v.ownerId()) && set.contains(v.paymentId()))
+                    .sorted(Comparator.comparing(
+                            com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher::submittedAt).reversed()
+                            .thenComparing(com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher::id,
+                                    Comparator.reverseOrder()))
+                    .toList();
+        }
+
+        @Override
+        public List<InvoiceRequest> findInvoiceRequestsByOrderIds(String ownerId, Collection<String> orderIds) {
+            if (ownerId == null || orderIds == null || orderIds.isEmpty()) {
+                return List.of();
+            }
+            var set = Set.copyOf(orderIds);
+            return allOf(InvoiceRequest.class).stream()
+                    .filter(inv -> ownerId.equals(inv.ownerId()) && set.contains(inv.orderId()))
+                    .toList();
         }
 
         @Override
@@ -1888,6 +1979,159 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         @Override
         public UserRoleStore userRoleStore() {
             return infraDelegate().userRoleStore();
+        }
+
+        @Override
+        public BuyerAddressStore buyerAddressStore() {
+            return infraDelegate().buyerAddressStore();
+        }
+
+        @Override
+        public BuyerFavoriteStore buyerFavoriteStore() {
+            return infraDelegate().buyerFavoriteStore();
+        }
+    }
+
+    private final class InMemoryBuyerAddressStore implements BuyerAddressStore {
+        @Override
+        public List<BuyerAddress> listByOwner(String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                return buyerAddresses.values().stream()
+                        .filter(a -> ownerId.equals(a.ownerId()))
+                        .sorted(Comparator.comparing(BuyerAddress::isDefault).reversed()
+                                .thenComparing(BuyerAddress::updatedAt, Comparator.reverseOrder())
+                                .thenComparing(BuyerAddress::id, Comparator.reverseOrder()))
+                        .toList();
+            }
+        }
+
+        @Override
+        public Optional<BuyerAddress> findByIdAndOwner(String id, String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                BuyerAddress found = buyerAddresses.get(id);
+                return found != null && ownerId.equals(found.ownerId()) ? Optional.of(found) : Optional.empty();
+            }
+        }
+
+        @Override
+        public int countByOwner(String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                return (int) buyerAddresses.values().stream().filter(a -> ownerId.equals(a.ownerId())).count();
+            }
+        }
+
+        @Override
+        public void insert(BuyerAddress address) {
+            synchronized (MemoryUnitOfWork.this) {
+                buyerAddresses.put(address.id(), address);
+            }
+        }
+
+        @Override
+        public boolean updateOptimistic(BuyerAddress address, long expectedVersion) {
+            synchronized (MemoryUnitOfWork.this) {
+                BuyerAddress existing = buyerAddresses.get(address.id());
+                if (existing == null || !existing.ownerId().equals(address.ownerId())
+                        || existing.version() != expectedVersion) {
+                    return false;
+                }
+                buyerAddresses.put(address.id(), address);
+                return true;
+            }
+        }
+
+        @Override
+        public void clearDefaultByOwner(String ownerId, String excludeId) {
+            synchronized (MemoryUnitOfWork.this) {
+                buyerAddresses.replaceAll((k, v) -> {
+                    if (ownerId.equals(v.ownerId()) && v.isDefault() && !k.equals(excludeId)) {
+                        return new BuyerAddress(v.id(), v.version(), v.ownerId(), v.receiver(), v.phone(),
+                                v.address(), false, v.createdAt(), v.updatedAt());
+                    }
+                    return v;
+                });
+            }
+        }
+
+        @Override
+        public void markDefaultByIdAndOwner(String id, String ownerId, Instant updatedAt) {
+            synchronized (MemoryUnitOfWork.this) {
+                BuyerAddress v = buyerAddresses.get(id);
+                if (v != null && ownerId.equals(v.ownerId())) {
+                    buyerAddresses.put(id, new BuyerAddress(v.id(), v.version() + 1L, v.ownerId(), v.receiver(),
+                            v.phone(), v.address(), true, v.createdAt(), updatedAt));
+                }
+            }
+        }
+
+        @Override
+        public boolean deleteByIdAndOwner(String id, String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                BuyerAddress v = buyerAddresses.get(id);
+                if (v != null && ownerId.equals(v.ownerId())) {
+                    buyerAddresses.remove(id);
+                    return true;
+                }
+                return false;
+            }
+        }
+    }
+
+    private final class InMemoryBuyerFavoriteStore implements BuyerFavoriteStore {
+        private static String key(String ownerId, String listingId) {
+            return ownerId + "::" + listingId;
+        }
+
+        @Override
+        public List<BuyerFavorite> listByOwner(String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                return buyerFavorites.values().stream()
+                        .filter(f -> ownerId.equals(f.ownerId()))
+                        .sorted(Comparator.comparing(BuyerFavorite::createdAt, Comparator.reverseOrder())
+                                .thenComparing(BuyerFavorite::listingId, Comparator.reverseOrder()))
+                        .toList();
+            }
+        }
+
+        @Override
+        public boolean exists(String ownerId, String listingId) {
+            synchronized (MemoryUnitOfWork.this) {
+                return buyerFavorites.containsKey(key(ownerId, listingId));
+            }
+        }
+
+        @Override
+        public int countByOwner(String ownerId) {
+            synchronized (MemoryUnitOfWork.this) {
+                return (int) buyerFavorites.values().stream().filter(f -> ownerId.equals(f.ownerId())).count();
+            }
+        }
+
+        @Override
+        public void insertIgnore(BuyerFavorite favorite) {
+            synchronized (MemoryUnitOfWork.this) {
+                buyerFavorites.putIfAbsent(key(favorite.ownerId(), favorite.listingId()), favorite);
+            }
+        }
+
+        @Override
+        public boolean delete(String ownerId, String listingId) {
+            synchronized (MemoryUnitOfWork.this) {
+                return buyerFavorites.remove(key(ownerId, listingId)) != null;
+            }
+        }
+
+        @Override
+        public int deleteByListingIds(String ownerId, Collection<String> listingIds) {
+            synchronized (MemoryUnitOfWork.this) {
+                int removed = 0;
+                for (String listingId : listingIds) {
+                    if (buyerFavorites.remove(key(ownerId, listingId)) != null) {
+                        removed++;
+                    }
+                }
+                return removed;
+            }
         }
     }
 }

@@ -317,7 +317,7 @@ public class StrictRecordJsonHttpMessageConverterTest {
                         Map.of("2026-04-02", new DashboardResponseDTO.DailyPaidSummaryDTO(2L, 5000L)),
                         Map.of("ACTIVE", 2L),
                         2L, 2L, 5000L, 0L, 5000L, 5000L, 0L, 0L, 0L, 0L, 0L, 1L, 0L, 0L, 0L, 0L, 1L, 1L, 0L,
-                        0L, 0L, 0L, 0L, 0L, 0L, null, null, null, null, null, null, null));
+                        0L, 0L, 0L, 0L, 0L, 0L, null, null, null, null, null, null, null, null, null, null, null));
 
         for (Object dto : samples) {
             var out = new InMemoryOutputMessage();

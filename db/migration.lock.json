@@ -5,5 +5,6 @@
   "V4__merchant_tax_and_invoice_routing.sql": "999657ff9a54caf017d0ddc21f52229aaacecbc2b3e4016d53345d2cb27acd2d",
   "V5__packaging_and_sample_filters.sql": "eee909883dd9cde4dae9fb8369c6de3e59ed72dffa6a9bfd393cffb9e5aec71c",
   "V6__trade_order_tax_policy_snapshot.sql": "82f04e8433c0fabb62d6d8e09c891775c546db2250733162433ce37c91aae957",
-  "V7__commercial_round2_top10.sql": "355514295e6c9d8702786be5fa58307aa9665f33e29930940b8b64a68a49daf3"
+  "V7__commercial_round2_top10.sql": "355514295e6c9d8702786be5fa58307aa9665f33e29930940b8b64a68a49daf3",
+  "V8__buyer_addresses_and_favorites.sql": "8a0d5bd412985090c7246fefb48d658b2b26a334e1a876783bb2c1628713d780"
 }

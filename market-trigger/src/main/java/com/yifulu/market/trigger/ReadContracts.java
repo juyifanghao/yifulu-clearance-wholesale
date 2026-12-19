@@ -135,8 +135,28 @@ public final class ReadContracts {
 
     public java.util.List<Object> projectPageItems(
             ReadView view, boolean buyer, boolean enrich, java.util.List<?> items) {
+        if (view == ReadView.ORDERS && buyer && enrich) {
+            return items.stream().map(this::projectEnrichedBuyerOrder).toList();
+        }
         var shape = row(view, buyer, enrich);
         return items.stream().map(shape::apply).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object projectEnrichedBuyerOrder(Object raw) {
+        var source = (java.util.Map<String, Object>) raw;
+        var baseDto = trade.from((TradeOrder) source.get("_sourceOrder"));
+        var out = new java.util.LinkedHashMap<String, Object>();
+        try {
+            for (var component : baseDto.getClass().getRecordComponents()) {
+                out.put(component.getName(), component.getAccessor().invoke(baseDto));
+            }
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+        var extras = (java.util.Map<String, Object>) ENRICHED_BUYER_ORDER_EXTRAS.apply(source);
+        out.putAll(extras);
+        return out;
     }
 
     static final ResponseShape MERCHANT_TAX_POLICY = model(MerchantTaxPolicy.class, MerchantTaxPolicyDTO.class,
@@ -280,35 +300,66 @@ public final class ReadContracts {
             .add(TEXT.nullable(), "_ownerLogin _ownerStatus")
             .add(INTEGER, "version")
             .add(FLAG, "enabled").build();
+    private static final ResponseShape BUYER_SHIPMENT_SUMMARY = fields()
+            .add(TEXT, "id method state carrier trackingNo pickupLocation")
+            .add(TIME.nullable(), "pickupExpiresAt shippedAt")
+            .build();
+    private static final ResponseShape ENRICHED_BUYER_ORDER_EXTRAS = fields()
+            .add(TEXT, "_shopName")
+            .add(dictionary(TEXT), "_lineImages")
+            .add(list(BUYER_SHIPMENT_SUMMARY), "_shipments")
+            .add(PAYMENT_ORDER.nullable(), "_latestPayment")
+            .add(PAYMENT_VOUCHER.nullable(), "_latestVoucher")
+            .add(TEXT.nullable(), "_invoiceState")
+            .add(TEXTS, "_allowedActions")
+            .build();
     private static final ResponseShape ENRICHED_APPOINTMENT = fields()
             .add(TEXT, "id ownerId merchantId lotId message state contactPhone _lotTitle _effectiveState")
             .add(TEXT.nullable(), "reply _invalidReason")
             .add(INTEGER, "version")
             .add(TIME, "requestedAt")
             .add(FLAG, "_expired _actionable").build();
+    private static final ResponseShape ENRICHED_BUYER_APPOINTMENT = fields()
+            .add(TEXT,
+                    "id ownerId merchantId lotId message state contactPhone _lotTitle _effectiveState _shopName _firstImage")
+            .add(TEXT.nullable(), "reply _invalidReason")
+            .add(INTEGER, "version")
+            .add(TIME, "requestedAt")
+            .add(FLAG, "_expired _actionable").build();
+    private static final ResponseShape ENRICHED_BUYER_INVOICE = fields()
+            .add(TEXT,
+                    "id ownerId merchantId orderId invoiceType buyerKind title taxId email bankName bankAccount registerAddress registerPhone state invoiceNo evidenceId issuedBy rejectReason redFlushReason redFlushInvoiceNo redFlushEvidenceId redFlushedBy issuerMode _shopName")
+            .add(INTEGER, "version amountCents").add(FLAG, "redAmountVerificationRequired")
+            .add(list(INVOICE_DOCUMENT), "history")
+            .add(TIME, "createdAt updatedAt").add(TIME.nullable(), "issuedAt redFlushedAt").build();
 
     private static ResponseShape enrichedQuote(boolean buyer) {
-        return fields()
-                .add(TEXT, "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState")
+        var b = fields()
+                .add(TEXT, buyer
+                        ? "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState _shopName _firstImage"
+                        : "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState")
                 .add(TEXT.nullable(), "orderId _invalidReason")
                 .add(INTEGER, "version lotVersion quantity goodsTotalCents")
                 .add(TIME, "createdAt")
                 .add(TIME.nullable(), "expiresAt")
                 .add(FLAG, "_expired _actionable")
                 .require("expiresAt")
-                .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot").build();
+                .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot");
+        return b.build();
     }
 
     private ResponseShape enrichedAfterSales(boolean buyer) {
-        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason resolutionMode")
+        var b = fields().add(TEXT, buyer
+                ? "id ownerId merchantId orderId type reason state decisionReason resolutionMode _shopName"
+                : "id ownerId merchantId orderId type reason state decisionReason resolutionMode")
                 .add(TEXT.nullable(), "returnCarrier returnTracking")
                 .add(INTEGER, "version").add(ALLOCATION, "allocation")
                 .add(dictionary(INTEGER), "counterLineAmountsCents")
                 .add(list(DAMAGED_ASSET_CLAIM), "assetClaims")
                 .add(TEXTS, "evidenceIds")
                 .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline")
-                .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
-                .build();
+                .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund");
+        return b.build();
     }
 
     public ResponseShape resource(ReadView view, boolean buyer) {
@@ -351,13 +402,13 @@ public final class ReadContracts {
             case LISTINGS -> ENRICHED_LISTING;
             case MERCHANTS -> ENRICHED_MERCHANT;
             case QUOTES -> enrichedQuote(buyer);
-            case APPOINTMENTS -> ENRICHED_APPOINTMENT;
+            case APPOINTMENTS -> buyer ? ENRICHED_BUYER_APPOINTMENT : ENRICHED_APPOINTMENT;
             case AFTER_SALES -> enrichedAfterSales(buyer);
             case PAYMENTS -> buyer ? PAYMENT_ORDER : ENRICHED_PAYMENT;
             case VOUCHERS -> buyer ? PAYMENT_VOUCHER : ENRICHED_VOUCHER;
             case REFUNDS -> buyer ? REFUND_ORDER : ENRICHED_REFUND;
             case RECONCILIATION -> buyer ? RECONCILIATION : ENRICHED_RECONCILIATION;
-            case INVOICES -> buyer ? INVOICE_REQUEST : ENRICHED_INVOICE;
+            case INVOICES -> buyer ? ENRICHED_BUYER_INVOICE : ENRICHED_INVOICE;
             case ROLE_BINDINGS -> buyer ? ROLE_BINDING : ENRICHED_ROLE_BINDING;
             default -> resource(view, buyer);
         };

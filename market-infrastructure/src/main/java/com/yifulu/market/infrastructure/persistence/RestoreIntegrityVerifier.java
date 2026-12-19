@@ -95,7 +95,9 @@ public final class RestoreIntegrityVerifier {
             "command_receipt",
             "inbox_entry",
             "audit_log",
-            "scheduler_lease");
+            "scheduler_lease",
+            "buyer_address",
+            "buyer_favorite");
 
     private static final Set<String> RETIRED_V1_TABLES = Set.of(
             "aggregate_snapshot",

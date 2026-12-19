@@ -209,7 +209,11 @@ class DashboardQueryServiceScalabilityTest {
                             "ordersByState",
                             "pendingQuotes",
                             "pendingAppointments",
-                            "pendingAfterSales"),
+                            "pendingAfterSales",
+                            "pendingPay",
+                            "pendingReceive",
+                            "pendingPickup",
+                            "invoiceCount"),
                     buyerAll.keySet(),
                     "Buyer dashboard must expose only buyer summary keys and omit all platform/merchant financial keys");
             assertEquals("buyer", buyerAll.get("scope"));

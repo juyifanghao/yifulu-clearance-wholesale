@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.trade.BuyerAddressMapper">
+
+    <sql id="BuyerAddressColumns">
+        id, version, owner_id, receiver, phone_enc, address, is_default, created_at, updated_at
+    </sql>
+
+    <select id="selectByOwner" resultType="com.yifulu.market.infrastructure.mybatis.trade.BuyerAddressRow">
+        SELECT
+        <include refid="BuyerAddressColumns"/>
+        FROM buyer_address FORCE INDEX (ix_buyer_address_owner_sort)
+        WHERE owner_id = #{ownerId}
+        ORDER BY is_default DESC, updated_at DESC, id DESC
+    </select>
+
+    <select id="selectByIdAndOwner" resultType="com.yifulu.market.infrastructure.mybatis.trade.BuyerAddressRow">
+        SELECT
+        <include refid="BuyerAddressColumns"/>
+        FROM buyer_address
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </select>
+
+    <select id="countByOwner" resultType="int">
+        SELECT COUNT(*)
+        FROM buyer_address FORCE INDEX (ix_buyer_address_owner_sort)
+        WHERE owner_id = #{ownerId}
+    </select>
+
+    <insert id="insertAddress">
+        INSERT INTO buyer_address (
+            <include refid="BuyerAddressColumns"/>
+        ) VALUES (
+            #{id}, #{version}, #{ownerId}, #{receiver}, #{phoneEnc}, #{address}, #{isDefault}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateAddressOptimistic">
+        UPDATE buyer_address
+        SET version = version + 1,
+            receiver = #{receiver},
+            phone_enc = #{phoneEnc},
+            address = #{address},
+            is_default = #{isDefault},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="clearDefaultByOwner">
+        UPDATE buyer_address FORCE INDEX (ix_buyer_address_owner_sort)
+        SET is_default = 0
+        WHERE owner_id = #{ownerId}
+          AND is_default = 1
+        <if test="excludeId != null and excludeId != ''">
+          AND id &lt;&gt; #{excludeId}
+        </if>
+    </update>
+
+    <update id="markDefaultByIdAndOwner">
+        UPDATE buyer_address
+        SET is_default = 1,
+            version = version + 1,
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </update>
+
+    <delete id="deleteByIdAndOwner">
+        DELETE FROM buyer_address
+        WHERE id = #{id}
+          AND owner_id = #{ownerId}
+    </delete>
+</mapper>

@@ -1,0 +1,547 @@
+package com.yifulu.market.app.mybatis;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
+import com.yifulu.market.domain.shared.UnitOfWork.PiiEncryptionStatus;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.verification.MockMvcApiDriver;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.flywaydb.core.api.output.MigrateResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Cut-2 买家薄读模型 + 云端地址簿/收藏 + 首屏统计 + 单页批量富化真实 MySQL 8.0 / MockMvc 集成测试。
+ */
+class BuyerThinReadModelsMySqlIT {
+    private static final Pattern JDBC_BASE_PATTERN = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]*)(\\?.*)?$");
+    private static final String TEMP_DB_PREFIX = "yifulu_cut2_buyer_";
+    private static final String KEY_1_HEX = "11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";
+    private static final String KEY_2_HEX = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+    private static final String HMAC_KEY_HEX = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a1234567890abcdef1234567890abcdef";
+    private static final String PICKUP_SECRET = "cut2-buyer-thin-read-models-secret-0123456789abcdef";
+    private static final String ADMIN_LOGIN = "cut2_admin";
+    private static final String ADMIN_PASSWORD = "Cut2Admin!2026";
+    private static final byte[] SAMPLE_PNG = new byte[]{
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, (byte) 0x90, 0x77, 0x53, (byte) 0xDE
+    };
+    private static final StrictJacksonJsonCodec CODEC = new StrictJacksonJsonCodec();
+    private static final DiagnosticLogPort SILENT_LOG = new DiagnosticLogPort() {
+        @Override
+        public void info(String event, Map<String, Object> fields) {
+        }
+
+        @Override
+        public void warn(String event, Map<String, Object> fields) {
+            System.err.println("[WARN] " + event + " " + fields);
+        }
+
+        @Override
+        public void warn(String event, Map<String, Object> fields, Throwable error) {
+            System.err.println("[WARN] " + event + " " + fields + (error == null ? "" : " " + error));
+        }
+
+        @Override
+        public void error(String event, Map<String, Object> fields, Throwable error) {
+            System.err.println("[ERROR] " + event + " " + fields + (error == null ? "" : " " + error));
+        }
+    };
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void buyerAddressesFavoritesCheckoutContextDashboardAndEnrichedQueriesOnRealMysql() throws Exception {
+        MysqlTarget target = resolveMysqlTarget();
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempDb = TEMP_DB_PREFIX + suffix + "_test";
+        String tempJdbcUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+                target.prefixUrl() + tempDb + target.querySuffix());
+
+        try (Connection admin = DriverManager.getConnection(target.adminJdbcUrl(), target.user(), target.password())) {
+            recreateTempDatabase(admin, tempDb);
+            try {
+                runSuite(tempJdbcUrl, target.user(), target.password());
+            } finally {
+                dropTempDatabaseQuietly(admin, tempDb);
+            }
+        }
+    }
+
+    private void runSuite(String jdbcUrl, String user, String password) throws Exception {
+        Path dataDir = Files.createDirectories(tempDir.resolve("cut2-data"));
+        Map<String, String> envK1 = buildBaseEnv(jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX, "k1");
+
+        String addr1Id;
+        try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
+            MigrateResult migrated = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
+            assertNotNull(migrated);
+            assertEquals(8, migrated.migrationsExecuted);
+            assertEquals("8", migrated.targetSchemaVersion);
+
+            MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
+            try (RuntimeWiring rt = new RuntimeWiring(envK1, pool, null, SILENT_LOG, uow, null)) {
+                String adminToken = login(rt, ADMIN_LOGIN, ADMIN_PASSWORD);
+                String merchantToken = register(rt, "cut2_merchant", "Merchant!2026");
+                String buyerToken = register(rt, "cut2_buyer", "Buyer!2026");
+
+                // 1) 云端收货地址簿：首条自动默认、密文落盘、默认切换、12条上限、删默认自动晋升最新一条
+                Map<String, Object> a1 = postCommandOk(rt, "buyer.addressSave", buyerToken, Map.of(
+                        "receiver", "张三",
+                        "phone", "13800138001",
+                        "address", "浙江省杭州市余杭区文一西路1号"));
+                addr1Id = str(a1.get("id"));
+                assertEquals(true, a1.get("isDefault"));
+
+                String rawPhoneEnc = readRawPhoneEnc(pool, addr1Id);
+                assertTrue(rawPhoneEnc.startsWith("v1:k1:"), "buyer_address.phone_enc 必须使用 v1:k1: 密文格式");
+                assertFalse(rawPhoneEnc.contains("13800138001"), "严禁明文存手机号");
+
+                Map<String, Object> a2 = postCommandOk(rt, "buyer.addressSave", buyerToken, Map.of(
+                        "receiver", "李四",
+                        "phone", "13800138002",
+                        "address", "上海市浦东新区张江路2号",
+                        "isDefault", true));
+                String addr2Id = str(a2.get("id"));
+                assertEquals(true, a2.get("isDefault"));
+
+                List<Object> listAfterA2 = getDataListOk(rt, "/api/buyer/addresses", buyerToken);
+                assertEquals(2, listAfterA2.size());
+                assertEquals(addr2Id, str(asMap(listAfterA2.get(0)).get("id")));
+                assertEquals(false, asMap(listAfterA2.get(1)).get("isDefault"));
+
+                for (int i = 3; i <= 12; i++) {
+                    postCommandOk(rt, "buyer.addressSave", buyerToken, Map.of(
+                            "receiver", "收货人" + i,
+                            "phone", "138001380" + String.format("%02d", i),
+                            "address", "测试地址第" + i + "号"));
+                }
+                var overLimit = postCommandRaw(rt, "buyer.addressSave", buyerToken, Map.of(
+                        "receiver", "超限用户",
+                        "phone", "13800138099",
+                        "address", "第13条地址"));
+                assertEquals(422, overLimit.status());
+                assertEquals("BUYER_ADDRESS_LIMIT_EXCEEDED", overLimit.code(CODEC));
+
+                Map<String, Object> delDefault = postCommandOk(rt, "buyer.addressDelete", buyerToken, Map.of(
+                        "id", addr2Id));
+                assertEquals(true, delDefault.get("deleted"));
+                assertNotNull(delDefault.get("promotedDefaultId"), "删除默认地址后必须自动晋升最新剩余地址");
+
+                // 2) 准备商家、店铺、两类自提网点（普通/支持重货）与批发+清仓商品
+                String qualEv = uploadEvidence(rt, merchantToken, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                Map<String, Object> mRes = postCommandOk(rt, "merchant.apply", merchantToken, Map.of(
+                        "legalName", "易富路第二刀测试公司",
+                        "qualificationRef", qualEv,
+                        "categories", List.of("GENERAL", "EQUIPMENT")));
+                String merchantId = str(mRes.get("id"));
+                postCommandOk(rt, "merchant.review", adminToken, Map.of(
+                        "merchantId", merchantId,
+                        "approve", true,
+                        "reason", "ok",
+                        "payeeRef", "PAYEE-CUT2-01",
+                        "sellerType", "SELF_OPERATED"));
+                postCommandOk(rt, "merchant.storefront", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "shopName", "易富路极速仓",
+                        "logoRef", "",
+                        "intro", "测试店铺",
+                        "servicePhone", "13800138000",
+                        "pickupAddress", "杭州市仓前1号"));
+                postCommandOk(rt, "merchant.pickupPointCreate", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "name", "普通轻货点1号",
+                        "address", "杭州市轻货路1号",
+                        "contactPhone", "13800138101",
+                        "businessHours", "09:00-18:00",
+                        "supportsHeavyClearance", false));
+                Map<String, Object> heavyPoint = postCommandOk(rt, "merchant.pickupPointCreate", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "name", "重货吊装仓2号",
+                        "address", "杭州市重货路2号",
+                        "contactPhone", "13800138102",
+                        "businessHours", "08:00-20:00",
+                        "supportsHeavyClearance", true));
+                String heavyPointId = str(heavyPoint.get("id"));
+                postCommandOk(rt, "category.save", adminToken, Map.of(
+                        "code", "GENERAL", "name", "日用", "parentCode", "",
+                        "scenes", List.of("CLEARANCE", "WHOLESALE"), "sortOrder", 1, "enabled", true));
+                String imgEv = uploadEvidence(rt, merchantToken, "PRODUCT", "image/png", SAMPLE_PNG);
+
+                Map<String, Object> wsShipOnly = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C2-1"),
+                        Map.entry("skuCode", "SKU-C2-1"), Map.entry("title", "仅快递批发品"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 1), Map.entry("purchaseStep", 1),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 5000))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("SHIP")),
+                        Map.entry("deliveryFeeCents", 800), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String wsShipId = str(wsShipOnly.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", wsShipId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> wsPickupOnly = postCommandOk(rt, "wholesale.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("spuId", "SPU-C2-2"),
+                        Map.entry("skuCode", "SKU-C2-2"), Map.entry("title", "仅自提批发品"),
+                        Map.entry("category", "GENERAL"), Map.entry("unit", "箱"),
+                        Map.entry("minOrderQty", 1), Map.entry("purchaseStep", 1),
+                        Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 6000))),
+                        Map.entry("stock", 50), Map.entry("deliveryMethods", List.of("PICKUP")),
+                        Map.entry("deliveryFeeCents", 0), Map.entry("images", List.of(imgEv)),
+                        Map.entry("specs", Map.of("规格", "箱")), Map.entry("description", "desc"),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String wsPickupId = str(wsPickupOnly.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", wsPickupId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                Map<String, Object> heavyLot = postCommandOk(rt, "clearance.create", merchantToken, Map.ofEntries(
+                        Map.entry("merchantId", merchantId), Map.entry("title", "整批重货清仓设备"),
+                        Map.entry("category", "GENERAL"), Map.entry("saleMode", "TAKE_ALL"),
+                        Map.entry("assets",
+                                List.of(Map.of("assetRef", "H-1", "name", "注塑机", "quantity", 1, "unit", "台"))),
+                        Map.entry("priceCents", 90000), Map.entry("negotiable", false),
+                        Map.entry("disclosure", Map.of(
+                                "condition", "USED_EQUIPMENT", "defects", "轻微油污", "manufactureYear", 2023,
+                                "publicLocation", "杭州", "handoverTerms", "自提吊装", "afterSalesTerms", "现场验货",
+                                "policyVersion", "v1", "ownershipDeclaration", "合法自有",
+                                "images", List.of(imgEv))),
+                        Map.entry("deliveryMethods", List.of("PICKUP")),
+                        Map.entry("deliveryFeeCents", 0),
+                        Map.entry("expiresAt", Instant.now().plusSeconds(86400 * 7).toString()),
+                        Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String heavyLotId = str(heavyLot.get("id"));
+                postCommandOk(rt, "listing.review", adminToken, Map.of(
+                        "listingId", heavyLotId, "approve", true, "reason", "ok", "expectedContentVersion", 0));
+
+                // 3) 收藏切换、实时水合与一键清理失效收藏
+                Map<String, Object> favOn = postCommandOk(rt, "buyer.favoriteToggle", buyerToken, Map.of(
+                        "listingId", wsShipId));
+                assertEquals(true, favOn.get("favorited"));
+                postCommandOk(rt, "buyer.favoriteToggle", buyerToken, Map.of("listingId", "lst_missing_stale"));
+                Map<String, Object> favList = getOk(rt, "/api/buyer/favorites", buyerToken);
+                assertEquals(2, asList(favList.get("items")).size());
+                assertEquals(List.of("lst_missing_stale"), asList(favList.get("staleListingIds")));
+                Map<String, Object> cleared = postCommandOk(rt, "buyer.favoriteClearStale", buyerToken, Map.of());
+                assertEquals(1, ((Number) cleared.get("removedCount")).intValue());
+                assertEquals(1, ((Number) cleared.get("totalCount")).intValue());
+
+                // 4) POST /api/buyer/checkout-context：重货自提白名单过滤 + 配送冲突 + savedAddresses
+                Map<String, Object> heavyCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null, Map.of(
+                        "selections", List.of(Map.of("listingId", heavyLotId, "quantity", 1)),
+                        "fromCart", false));
+                assertEquals(true, heavyCtx.get("requiresDisclosureAck"));
+                assertEquals(false, heavyCtx.get("allowShip"));
+                assertEquals(true, heavyCtx.get("allowPickup"));
+                List<Object> pts = asList(heavyCtx.get("availablePickupPoints"));
+                assertEquals(1, pts.size(), "整批重货只能返回 supportsHeavyClearance=true 的自提点");
+                assertEquals(heavyPointId, str(asMap(pts.get(0)).get("id")));
+                assertEquals(11, asList(heavyCtx.get("savedAddresses")).size());
+
+                Map<String, Object> conflictCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
+                        Map.of(
+                                "selections", List.of(
+                                        Map.of("listingId", wsShipId, "quantity", 1),
+                                        Map.of("listingId", wsPickupId, "quantity", 1)),
+                                "fromCart", false));
+                assertEquals(true, conflictCtx.get("deliveryConflict"));
+
+                // 5) 创建订单（待付快递单 + 已付待收快递单 + 已付待自提单）验证 dashboard & enrich=true 批量富化
+                Map<String, Object> p1 = postCommandOk(rt, "checkout.preview", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", wsShipId, "quantity", 1)),
+                        "delivery",
+                        Map.of("method", "SHIP", "receiver", "张三", "phone", "13800138001", "address", "杭州")));
+                postCommandOk(rt, "order.place", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", wsShipId, "quantity", 1)),
+                        "delivery", Map.of("method", "SHIP", "receiver", "张三", "phone", "13800138001", "address", "杭州"),
+                        "expectedTotalCents", ((Number) p1.get("totalCents")).longValue()));
+
+                Map<String, Object> p2 = postCommandOk(rt, "checkout.preview", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", wsPickupId, "quantity", 1)),
+                        "pickupPointId", heavyPointId,
+                        "delivery",
+                        Map.of("method", "PICKUP", "receiver", "张三", "phone", "13800138001", "address", "杭州")));
+                Map<String, Object> ordPickup = postCommandOk(rt, "order.place", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", wsPickupId, "quantity", 1)),
+                        "pickupPointId", heavyPointId,
+                        "delivery",
+                        Map.of("method", "PICKUP", "receiver", "张三", "phone", "13800138001", "address", "杭州"),
+                        "expectedTotalCents", ((Number) p2.get("totalCents")).longValue()));
+                String ordPickupId = str(ordPickup.get("id"));
+                Map<String, Object> payPickup = postCommandOk(rt, "payment.create", buyerToken, Map.of(
+                        "orderId", ordPickupId, "channel", "TEST"));
+                postCommandOk(rt, "payment.testConfirm", adminToken, Map.of(
+                        "paymentId", str(payPickup.get("id")),
+                        "amountCents", ((Number) p2.get("totalCents")).longValue(),
+                        "payeeRef", "PAYEE-CUT2-01",
+                        "providerTradeNo", "TX-CUT2-PICKUP"));
+
+                Map<String, Object> dash = getOk(rt, "/api/dashboard?scope=buyer&window=all", buyerToken);
+                assertEquals(1L, ((Number) dash.get("pendingPay")).longValue());
+                assertEquals(0L, ((Number) dash.get("pendingReceive")).longValue());
+                assertEquals(1L, ((Number) dash.get("pendingPickup")).longValue());
+                assertEquals(0L, ((Number) dash.get("invoiceCount")).longValue());
+
+                Map<String, Object> enrichedOrders = getOk(rt, "/api/query?scope=buyer&view=orders&enrich=true",
+                        buyerToken);
+                List<Object> orderItems = asList(enrichedOrders.get("items"));
+                assertEquals(2, orderItems.size());
+                Map<String, Object> sampleEnriched = asMap(orderItems.get(0));
+                assertEquals("易富路极速仓", sampleEnriched.get("_shopName"));
+                assertNotNull(sampleEnriched.get("_lineImages"));
+                assertNotNull(sampleEnriched.get("_allowedActions"));
+                assertFalse(sampleEnriched.containsKey("_sourceOrder"), "内部 _sourceOrder 不得泄露至响应");
+
+                Map<String, Object> rawOrders = getOk(rt, "/api/query?scope=buyer&view=orders", buyerToken);
+                Map<String, Object> sampleRaw = asMap(asList(rawOrders.get("items")).get(0));
+                assertFalse(sampleRaw.containsKey("_shopName"), "enrich=false 必须保持原响应契约不变");
+                assertFalse(sampleRaw.containsKey("_allowedActions"), "enrich=false 必须保持原响应契约不变");
+            }
+        }
+
+        // 6) 在线 PII 密钥轮换验证（k1 -> k2，buyer_address.phone_enc 完整重加密且不改 updated_at）
+        Timestamp historical = Timestamp.valueOf("2025-01-01 00:00:00.000");
+        Map<String, String> envK2 = buildBaseEnv(
+                jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k2");
+        envK2.put("PII_ALLOW_PLAINTEXT_READ", "false");
+        try (HikariDataSource pool2 = createPool(jdbcUrl, user, password)) {
+            setRowUpdatedAt(pool2, "buyer_address", addr1Id, historical);
+            MyBatisRelationalUnitOfWork uow2 = RelationalEngineFactory.createUnitOfWork(pool2, envK2);
+            try (RuntimeWiring rt2 = new RuntimeWiring(envK2, pool2, null, SILENT_LOG, uow2, null)) {
+                PiiEncryptionStatus before = rt2.piiEncryptionStatus();
+                assertTrue(before.staleKeyCount() > 0L);
+                int rotated = 0;
+                while (true) {
+                    int step = rt2.uow().reencryptSensitiveAggregates(50);
+                    rotated += step;
+                    if (step == 0) {
+                        break;
+                    }
+                }
+                assertTrue(rotated > 0);
+                assertTrue(readRawPhoneEnc(pool2, addr1Id).startsWith("v1:k2:"));
+                assertEquals(historical, readRowUpdatedAt(pool2, "buyer_address", addr1Id));
+                assertEquals(0L, rt2.piiEncryptionStatus().staleKeyCount());
+            }
+        }
+    }
+
+    private static String readRawPhoneEnc(HikariDataSource pool, String addrId) throws Exception {
+        try (Connection c = pool.getConnection();
+                PreparedStatement ps = c.prepareStatement("SELECT phone_enc FROM buyer_address WHERE id = ?")) {
+            ps.setString(1, addrId);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                return rs.getString(1);
+            }
+        }
+    }
+
+    private static void setRowUpdatedAt(HikariDataSource pool, String table, String id, Timestamp ts) throws Exception {
+        try (Connection c = pool.getConnection();
+                PreparedStatement ps = c.prepareStatement("UPDATE `" + table + "` SET updated_at = ? WHERE id = ?")) {
+            ps.setTimestamp(1, ts);
+            ps.setString(2, id);
+            assertEquals(1, ps.executeUpdate());
+        }
+    }
+
+    private static Timestamp readRowUpdatedAt(HikariDataSource pool, String table, String id) throws Exception {
+        try (Connection c = pool.getConnection();
+                PreparedStatement ps = c.prepareStatement("SELECT updated_at FROM `" + table + "` WHERE id = ?")) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                return rs.getTimestamp(1);
+            }
+        }
+    }
+
+    private record MysqlTarget(String adminJdbcUrl, String prefixUrl, String querySuffix, String user,
+            String password) {}
+
+    private static MysqlTarget resolveMysqlTarget() {
+        String rawUrl = System.getenv("MYSQL_TEST_URL");
+        if (rawUrl == null || rawUrl.isBlank()) {
+            rawUrl = "jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+        }
+        Matcher m = JDBC_BASE_PATTERN.matcher(rawUrl);
+        if (!m.matches()) {
+            throw new IllegalArgumentException("Invalid MYSQL_TEST_URL: " + rawUrl);
+        }
+        String prefix = m.group(1);
+        String suffix = m.group(3) == null
+                ? "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+                : m.group(3);
+        String user = System.getenv("MYSQL_TEST_USER");
+        if (user == null || user.isBlank()) {
+            user = "root";
+        }
+        String password = System.getenv("MYSQL_TEST_PASSWORD");
+        if (password == null) {
+            password = System.getenv("MYSQL_PWD");
+        }
+        if (password == null) {
+            throw new IllegalStateException("请通过环境变量 MYSQL_TEST_PASSWORD 或 MYSQL_PWD 传入本机 MySQL 密码");
+        }
+        return new MysqlTarget(prefix + suffix, prefix, suffix, user, password);
+    }
+
+    private static void recreateTempDatabase(Connection admin, String dbName) throws Exception {
+        try (Statement st = admin.createStatement()) {
+            st.execute("DROP DATABASE IF EXISTS `" + dbName + "`");
+            st.execute("CREATE DATABASE `" + dbName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        }
+    }
+
+    private static void dropTempDatabaseQuietly(Connection admin, String dbName) {
+        try (Statement st = admin.createStatement()) {
+            st.execute("DROP DATABASE IF EXISTS `" + dbName + "`");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static HikariDataSource createPool(String jdbcUrl, String user, String password) {
+        var cfg = new HikariConfig();
+        cfg.setJdbcUrl(jdbcUrl);
+        cfg.setUsername(user);
+        cfg.setPassword(password);
+        cfg.setMaximumPoolSize(4);
+        cfg.setMinimumIdle(1);
+        return new HikariDataSource(cfg);
+    }
+
+    private static Map<String, String> buildBaseEnv(
+            String jdbcUrl, String user, String password, Path dataDir, String piiKeys, String activeKeyId) {
+        var env = new LinkedHashMap<String, String>();
+        env.put("LIVE_MODE", "false");
+        env.put("STORE_BACKEND", "mysql-v2");
+        env.put("JDBC_URL", jdbcUrl);
+        env.put("DB_USER", user);
+        env.put("DB_PASSWORD", password);
+        env.put("DATA_DIR", dataDir.toString());
+        env.put("PICKUP_SECRET", PICKUP_SECRET);
+        env.put("PII_KEYS", piiKeys);
+        env.put("PII_ACTIVE_KEY_ID", activeKeyId);
+        env.put("PII_BLIND_INDEX_KEY", HMAC_KEY_HEX);
+        env.put("TEST_PAYMENTS_ENABLED", "true");
+        env.put("BANK_TRANSFER_ENABLED", "true");
+        env.put("BOOTSTRAP_ADMIN_LOGIN", ADMIN_LOGIN);
+        env.put("BOOTSTRAP_ADMIN_PASSWORD", ADMIN_PASSWORD);
+        return env;
+    }
+
+    private static String login(RuntimeWiring rt, String loginName, String password) {
+        return str(postJsonOk(rt, "/api/auth/login", null, null, Map.of("login", loginName, "password", password))
+                .get("token"));
+    }
+
+    private static String register(RuntimeWiring rt, String loginName, String password) {
+        return str(postJsonOk(rt, "/api/auth/register", null, null, Map.of("login", loginName, "password", password))
+                .get("token"));
+    }
+
+    private static String uploadEvidence(RuntimeWiring rt, String token, String purpose, String mediaType, byte[] raw) {
+        return str(postCommandOk(rt, "evidence.upload", token, Map.of(
+                "purpose", purpose,
+                "mediaType", mediaType,
+                "base64", Base64.getEncoder().encodeToString(raw))).get("id"));
+    }
+
+    private static Map<String, Object> postCommandOk(
+            RuntimeWiring rt, String cmd, String token, Map<String, Object> payload) {
+        return postJsonOk(rt, "/api/commands/" + cmd, token, "idem-" + UUID.randomUUID(), payload);
+    }
+
+    private static MockMvcApiDriver.ApiResponse postCommandRaw(
+            RuntimeWiring rt, String cmd, String token, Map<String, Object> payload) {
+        return MockMvcApiDriver.forRuntime(rt).command(cmd, token, "idem-" + UUID.randomUUID(), CODEC.encode(payload));
+    }
+
+    private static Map<String, Object> postJsonOk(
+            RuntimeWiring rt, String path, String token, String idemKey, Map<String, Object> payload) {
+        var headers = new LinkedHashMap<String, String>();
+        headers.put("content-type", "application/json");
+        if (token != null) {
+            headers.put("authorization", "Bearer " + token);
+        }
+        if (idemKey != null) {
+            headers.put("idempotency-key", idemKey);
+        }
+        var res = MockMvcApiDriver.forRuntime(rt)
+                .send("POST", path, Map.of(), headers, CODEC.encode(payload), "127.0.0.1");
+        assertEquals(200, res.status(), "POST " + path + " failed: " + res.bodyText());
+        return asMap(asMap(CODEC.parse(res.bodyText())).get("data"));
+    }
+
+    private static Map<String, Object> getOk(RuntimeWiring rt, String rawPath, String token) {
+        var headers = new LinkedHashMap<String, String>();
+        if (token != null) {
+            headers.put("authorization", "Bearer " + token);
+        }
+        var res = MockMvcApiDriver.forRuntime(rt).send("GET", rawPath, Map.of(), headers, "", "127.0.0.1");
+        assertEquals(200, res.status(), "GET " + rawPath + " failed: " + res.bodyText());
+        return asMap(asMap(CODEC.parse(res.bodyText())).get("data"));
+    }
+
+    private static List<Object> getDataListOk(RuntimeWiring rt, String rawPath, String token) {
+        var headers = new LinkedHashMap<String, String>();
+        if (token != null) {
+            headers.put("authorization", "Bearer " + token);
+        }
+        var res = MockMvcApiDriver.forRuntime(rt).send("GET", rawPath, Map.of(), headers, "", "127.0.0.1");
+        assertEquals(200, res.status(), "GET " + rawPath + " failed: " + res.bodyText());
+        return asList(asMap(CODEC.parse(res.bodyText())).get("data"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object v) {
+        assertNotNull(v);
+        return (Map<String, Object>) v;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> asList(Object v) {
+        assertNotNull(v);
+        return (List<Object>) v;
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : v.toString();
+    }
+}

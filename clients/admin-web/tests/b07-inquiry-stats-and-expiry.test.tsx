@@ -330,12 +330,21 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     ];
 
     mockBuyerCenterEmptySurfaces();
-    const quotesSpy = vi
-      .spyOn(buyerClient, "loadBuyerQuotes")
-      .mockResolvedValue(mixedQuotes);
-    const appointmentsSpy = vi
-      .spyOn(buyerClient, "loadBuyerAppointments")
-      .mockResolvedValue(mixedAppointments);
+    vi.spyOn(buyerClient, "loadBuyerQuotes").mockResolvedValue(mixedQuotes);
+    vi.spyOn(buyerClient, "loadBuyerAppointments").mockResolvedValue(
+      mixedAppointments,
+    );
+    const dashboardSpy = vi
+      .spyOn(buyerClient, "loadBuyerDashboardStats")
+      .mockResolvedValue({
+        pendingPay: 0,
+        pendingReceive: 0,
+        pendingPickup: 0,
+        pendingQuotes: 3,
+        pendingAppointments: 2,
+        pendingAfterSales: 0,
+        invoiceCount: 0,
+      });
 
     const queryClient = createAppQueryClient();
     registerAppQueryClient(queryClient);
@@ -384,12 +393,19 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     const navBadge = inquiriesNavBtn.querySelector("em");
     expect(navBadge?.textContent).toBe("5");
 
-    // Partial failure / error-honesty rule: if appointments rejects, activeInquiries = null & inquiriesError = true,
-    // while fulfilled pendingQuoteCount still uses resolveBuyerQuoteValidity (= 3)
+    // Partial failure / error-honesty rule: if dashboard omits pendingAppointments,
+    // activeInquiries = null & inquiriesError = true while fulfilled pendingQuoteCount stays 3
     cleanup();
 
-    appointmentsSpy.mockRejectedValueOnce(new Error("appointments 503"));
-    quotesSpy.mockResolvedValueOnce(mixedQuotes);
+    dashboardSpy.mockResolvedValueOnce({
+      pendingPay: 0,
+      pendingReceive: 0,
+      pendingPickup: 0,
+      pendingQuotes: 3,
+      pendingAppointments: null,
+      pendingAfterSales: 0,
+      invoiceCount: 0,
+    });
 
     const partialClient = createAppQueryClient();
     registerAppQueryClient(partialClient);

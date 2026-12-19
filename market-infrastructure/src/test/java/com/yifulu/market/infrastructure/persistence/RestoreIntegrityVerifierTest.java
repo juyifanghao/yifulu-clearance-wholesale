@@ -51,7 +51,8 @@ class RestoreIntegrityVerifierTest {
             "fulfillment_dispatch", "fulfillment_dispatch_line", "shipment", "shipment_line",
             "wechat_shipping_sync", "after_sales_case", "after_sales_line", "invoice_profile",
             "invoice_request", "invoice_document", "appointment", "evidence", "review_record",
-            "reconciliation", "command_receipt", "inbox_entry", "audit_log", "scheduler_lease");
+            "reconciliation", "command_receipt", "inbox_entry", "audit_log", "scheduler_lease",
+            "buyer_address", "buyer_favorite");
 
     @TempDir
     Path tempDir;
@@ -118,6 +119,11 @@ class RestoreIntegrityVerifierTest {
                         "req_1",
                         cipher.encrypt("invoice_request", "req_1", "bank_account_enc", "6222021001009999")
                 }));
+        queryRows.put("buyer_address", List.<Object[]>of(
+                new Object[]{
+                        "addr_1",
+                        cipher.encrypt("buyer_address", "addr_1", "phone_enc", "13700137000")
+                }));
 
         List<String> tablesWithFlyway = new ArrayList<>(ALL_42_V2_TABLES);
         tablesWithFlyway.add("flyway_schema_history");
@@ -130,7 +136,7 @@ class RestoreIntegrityVerifierTest {
                 "PII_ALLOW_PLAINTEXT_READ", "false",
                 "BACKUP_ENCRYPTION_KEY", BACKUP_HEX);
 
-        Connection conn = mockConnection(tablesWithFlyway, 0L, "7", queryRows, catalog);
+        Connection conn = mockConnection(tablesWithFlyway, 0L, "8", queryRows, catalog);
         VerificationReport report = RestoreIntegrityVerifier.verifyWithConnection(
                 conn,
                 evidenceDir,
@@ -140,13 +146,13 @@ class RestoreIntegrityVerifierTest {
                 expectedCatalogSha,
                 RestoreIntegrityVerifier.resolveCrypto(env));
 
-        assertEquals(43, report.tableCount());
-        assertEquals("7", report.flywaySchemaVersion());
+        assertEquals(45, report.tableCount());
+        assertEquals("8", report.flywaySchemaVersion());
         assertEquals("local", report.storageBackend());
-        assertEquals(5, report.sensitiveColumnCount());
-        assertEquals(5L, report.totalPiiCells());
-        assertEquals(5L, report.encryptedPiiCells());
-        assertEquals(5L, report.decryptedPiiCells());
+        assertEquals(6, report.sensitiveColumnCount());
+        assertEquals(6L, report.totalPiiCells());
+        assertEquals(6L, report.encryptedPiiCells());
+        assertEquals(6L, report.decryptedPiiCells());
         assertEquals(0L, report.unencryptedPiiCells());
         assertEquals(1L, report.staleKeyPiiCells());
         assertFalse(report.allowPlaintextRead());
@@ -161,7 +167,7 @@ class RestoreIntegrityVerifierTest {
 
         String json = RestoreIntegrityVerifier.encodeReportJson(report);
         assertTrue(json.contains("\"status\":\"VERIFIED\""));
-        assertTrue(json.contains("\"flywaySchemaVersion\":\"7\""));
+        assertTrue(json.contains("\"flywaySchemaVersion\":\"8\""));
     }
 
     @Test
@@ -190,7 +196,7 @@ class RestoreIntegrityVerifierTest {
                 expectedSha,
                 RestoreIntegrityVerifier.resolveCrypto(env));
 
-        assertEquals(42, report.tableCount());
+        assertEquals(44, report.tableCount());
         assertNull(report.flywaySchemaVersion());
         assertEquals("s3", report.storageBackend());
         assertEquals("k1", report.activeKeyId());
@@ -504,6 +510,7 @@ class RestoreIntegrityVerifierTest {
         rows.put("shipment", List.of());
         rows.put("invoice_profile", List.of());
         rows.put("invoice_request", List.of());
+        rows.put("buyer_address", List.of());
         return rows;
     }
 
@@ -639,7 +646,7 @@ class RestoreIntegrityVerifierTest {
 
     private static String expectedEncColumn(String table) {
         return switch (table) {
-            case "trade_order", "fulfillment_dispatch" -> "phone_enc";
+            case "trade_order", "fulfillment_dispatch", "buyer_address" -> "phone_enc";
             case "shipment" -> "pickup_code_enc";
             case "invoice_profile", "invoice_request" -> "bank_account_enc";
             default -> throw new AssertionError("Unexpected PII table: " + table);

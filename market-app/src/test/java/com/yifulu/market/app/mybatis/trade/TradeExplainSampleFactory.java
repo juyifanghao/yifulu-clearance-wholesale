@@ -8,6 +8,8 @@ import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.AppointmentMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.BuyerAddressMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.BuyerFavoriteMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.CartItemRow;
 import com.yifulu.market.infrastructure.mybatis.trade.CartMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.QuotationMapper;
@@ -42,7 +44,44 @@ public final class TradeExplainSampleFactory {
         putQuotationSamples(params, anchor, nowUtc);
         putAppointmentSamples(params, anchor, nowUtc);
         putTradeOrderSamples(params, anchor, phoneBidx, cursorTime, fromUtc, toUtc, nowUtc);
+        putBuyerAddressSamples(params, anchor, nowUtc);
+        putBuyerFavoriteSamples(params, anchor);
         return params;
+    }
+
+    private static void putBuyerAddressSamples(
+            Map<String, Object> params,
+            TradeMysqlTestSupport.HighCardinalityAnchor anchor,
+            LocalDateTime nowUtc) {
+        String p = BuyerAddressMapper.class.getName() + ".";
+        params.put(p + "selectByOwner", Map.of("ownerId", anchor.ownerId()));
+        params.put(p + "selectByIdAndOwner", Map.of("id", "addr_seed_001", "ownerId", anchor.ownerId()));
+        params.put(p + "countByOwner", Map.of("ownerId", anchor.ownerId()));
+        params.put(p + "updateAddressOptimistic", Map.of(
+                "id", "addr_seed_001",
+                "ownerId", anchor.ownerId(),
+                "receiver", "张三",
+                "phoneEnc", "v1:k2:probe",
+                "address", "杭州市西湖区文三路1号",
+                "isDefault", 1,
+                "updatedAt", nowUtc,
+                "expectedVersion", 0L));
+        params.put(p + "clearDefaultByOwner", Map.of("ownerId", anchor.ownerId(), "excludeId", "addr_seed_001"));
+        params.put(p + "markDefaultByIdAndOwner", Map.of(
+                "id", "addr_seed_001", "ownerId", anchor.ownerId(), "updatedAt", nowUtc));
+        params.put(p + "deleteByIdAndOwner", Map.of("id", "addr_seed_001", "ownerId", anchor.ownerId()));
+    }
+
+    private static void putBuyerFavoriteSamples(
+            Map<String, Object> params,
+            TradeMysqlTestSupport.HighCardinalityAnchor anchor) {
+        String p = BuyerFavoriteMapper.class.getName() + ".";
+        params.put(p + "selectByOwner", Map.of("ownerId", anchor.ownerId()));
+        params.put(p + "selectExists", Map.of("ownerId", anchor.ownerId(), "listingId", anchor.lotId()));
+        params.put(p + "countByOwner", Map.of("ownerId", anchor.ownerId()));
+        params.put(p + "deleteFavorite", Map.of("ownerId", anchor.ownerId(), "listingId", anchor.lotId()));
+        params.put(p + "deleteByListingIds", Map.of(
+                "ownerId", anchor.ownerId(), "listingIds", List.of(anchor.lotId(), "lot_seed_002")));
     }
 
     private static void putCartSamples(

@@ -2,6 +2,9 @@ package com.yifulu.market.infrastructure.mybatis.tx;
 
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryAdapter;
@@ -42,6 +45,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     private final CatalogQueryAdapter catalogQueries;
     private final DashboardQueryAdapter dashboardQueries;
     private final ReconciliationQueryAdapter reconciliationQueries;
+    private final RelationalBatchHydrator batchHydrator;
     private final boolean writable;
 
     MyBatisRelationalRepository(
@@ -53,6 +57,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
             CatalogQueryAdapter catalogQueries,
             DashboardQueryAdapter dashboardQueries,
             ReconciliationQueryAdapter reconciliationQueries,
+            RelationalBatchHydrator batchHydrator,
             boolean writable) {
         this.session = Objects.requireNonNull(session, "session");
         this.registry = Objects.requireNonNull(registry, "registry");
@@ -62,6 +67,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
         this.catalogQueries = Objects.requireNonNull(catalogQueries, "catalogQueries");
         this.dashboardQueries = Objects.requireNonNull(dashboardQueries, "dashboardQueries");
         this.reconciliationQueries = Objects.requireNonNull(reconciliationQueries, "reconciliationQueries");
+        this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
         this.writable = writable;
     }
 
@@ -231,6 +237,26 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     public <T extends Aggregate> Optional<List<T>> findDropshipByOrderIds(
             Class<T> type, String merchantId, Collection<String> orderIds) {
         return reconciliationQueries.findDropshipByOrderIds(session, type, merchantId, orderIds);
+    }
+
+    @Override
+    public List<Shipment> findShipmentsByOrderIds(String ownerId, Collection<String> orderIds) {
+        return batchHydrator.findShipmentsByOrderIds(session, ownerId, orderIds);
+    }
+
+    @Override
+    public List<PaymentOrder> findPaymentOrdersByOrderIds(String ownerId, Collection<String> orderIds) {
+        return batchHydrator.findPaymentOrdersByOrderIds(session, ownerId, orderIds);
+    }
+
+    @Override
+    public List<PaymentVoucher> findPaymentVouchersByPaymentIds(String ownerId, Collection<String> paymentIds) {
+        return batchHydrator.findPaymentVouchersByPaymentIds(session, ownerId, paymentIds);
+    }
+
+    @Override
+    public List<InvoiceRequest> findInvoiceRequestsByOrderIds(String ownerId, Collection<String> orderIds) {
+        return batchHydrator.findInvoiceRequestsByOrderIds(session, ownerId, orderIds);
     }
 
     @Override

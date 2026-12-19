@@ -379,6 +379,10 @@ public final class RelationalEngineExplainFixtures {
                 "buyerId", userId, "activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "countBuyerPendingAfterSales", Map.of(
                 "buyerId", userId));
+        params.put(DASHBOARD_QUERY_PREFIX + "countBuyerActiveOrdersByDelivery", Map.of(
+                "buyerId", userId));
+        params.put(DASHBOARD_QUERY_PREFIX + "countBuyerValidInvoices", Map.of(
+                "buyerId", userId));
 
         params.put(RECON_QUERY_PREFIX + "selectSucceededPaymentIdsInWindow", Map.of(
                 "merchantId", merchantId, "periodStart", windowStart, "periodEnd", windowEnd));
@@ -424,6 +428,14 @@ public final class RelationalEngineExplainFixtures {
         params.put(BATCH_PREFIX + "selectAppointmentsByIds", Map.of("ids", twoAppointments));
         params.put(BATCH_PREFIX + "selectInvoiceRequestsByIds", Map.of("ids", twoGeneric));
         params.put(BATCH_PREFIX + "selectReconciliationsByIds", Map.of("ids", twoGeneric));
+        params.put(BATCH_PREFIX + "selectShipmentsByOrderIds", Map.of(
+                "ownerId", userId, "orderIds", twoOrders));
+        params.put(BATCH_PREFIX + "selectPaymentOrdersByOrderIds", Map.of(
+                "ownerId", userId, "orderIds", twoOrders));
+        params.put(BATCH_PREFIX + "selectPaymentVouchersByPaymentIds", Map.of(
+                "ownerId", userId, "paymentIds", twoPayments));
+        params.put(BATCH_PREFIX + "selectInvoiceRequestsByOrderIds", Map.of(
+                "ownerId", userId, "orderIds", twoOrders));
 
         params.put(PII_PREFIX + "countPiiColumnStatus", Map.of(
                 "column", PiiEncryptedColumn.ORDER_PHONE, "activePrefixPattern", "v1:k2:%"));

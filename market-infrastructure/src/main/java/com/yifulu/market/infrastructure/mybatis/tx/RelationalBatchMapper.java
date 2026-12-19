@@ -104,4 +104,24 @@ public interface RelationalBatchMapper {
 
     /** 批量按主键查询资金对账报告主表（命中 PRIMARY；差异明细已内聚为 mismatches_json）。 */
     List<ReconciliationRow> selectReconciliationsByIds(@Param("ids") List<String> ids);
+
+    /** 按订单 ID 集合批量查询买家发运单（命中 ix_shipment_order_id）。 */
+    List<ShipmentRow> selectShipmentsByOrderIds(
+            @Param("ownerId") String ownerId,
+            @Param("orderIds") List<String> orderIds);
+
+    /** 按订单 ID 集合批量查询买家支付单（命中 ix_payment_order_order_id）。 */
+    List<PaymentOrderRow> selectPaymentOrdersByOrderIds(
+            @Param("ownerId") String ownerId,
+            @Param("orderIds") List<String> orderIds);
+
+    /** 按支付单 ID 集合批量查询买家水单（命中 ix_payment_voucher_payment）。 */
+    List<PaymentVoucherRow> selectPaymentVouchersByPaymentIds(
+            @Param("ownerId") String ownerId,
+            @Param("paymentIds") List<String> paymentIds);
+
+    /** 按订单 ID 集合批量查询买家开票申请（命中 uk_invoice_request_order）。 */
+    List<InvoiceRequestRow> selectInvoiceRequestsByOrderIds(
+            @Param("ownerId") String ownerId,
+            @Param("orderIds") List<String> orderIds);
 }

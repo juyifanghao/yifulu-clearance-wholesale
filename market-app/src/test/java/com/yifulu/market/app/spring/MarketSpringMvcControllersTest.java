@@ -32,6 +32,7 @@ import com.yifulu.market.verification.CommandEndpointMetadata;
 import com.yifulu.market.trigger.http.AuthController;
 import com.yifulu.market.trigger.http.BulkCatalogImportController;
 import com.yifulu.market.trigger.http.BuyerFrequentItemsController;
+import com.yifulu.market.trigger.http.BuyerPreferenceController;
 import com.yifulu.market.trigger.http.CommandEndpoint;
 import com.yifulu.market.trigger.http.CommerceCommandController;
 import com.yifulu.market.trigger.http.FulfillmentCommandController;
@@ -104,6 +105,9 @@ class MarketSpringMvcControllersTest {
             "/api/dashboard",
             "/api/cart",
             "/api/frequent-items",
+            "/api/buyer/addresses",
+            "/api/buyer/favorites",
+            "/api/buyer/checkout-context",
             "/api/command-receipts",
             "/api/query",
             "/api/reports/supplier-reconciliation",
@@ -134,6 +138,7 @@ class MarketSpringMvcControllersTest {
     private static final Set<Class<?>> EXPECTED_17_CONTROLLERS = Set.of(
             AuthController.class,
             BuyerFrequentItemsController.class,
+            BuyerPreferenceController.class,
             PublicCatalogController.class,
             QueryResourceController.class,
             OrderDocumentController.class,
@@ -251,27 +256,27 @@ class MarketSpringMvcControllersTest {
                         "Command endpoint must be registered in CommandId: " + spec.name()))
                 .map(spec -> "/api/commands/" + spec.name())
                 .collect(Collectors.toSet());
-        assertEquals(84, expectedCommandPatterns.size(),
-                "Native command controllers must contain exactly 84 commands");
-        assertEquals(44, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 44");
+        assertEquals(88, expectedCommandPatterns.size(),
+                "Native command controllers must contain exactly 88 commands");
+        assertEquals(47, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 47");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
         Set<String> expectedAll128 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
         expectedAll128.addAll(expectedCommandPatterns);
-        assertEquals(128, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 128");
+        assertEquals(135, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 135");
         assertEquals(expectedAll128, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 128 explicit endpoints");
+                "Registered Spring MVC /api/* patterns must exactly match the 135 explicit endpoints");
 
-        // 3. 验证 17 个领域控制器全部注册且全部 87 条写命令端点标注 @CommandEndpoint
+        // 3. 验证 18 个领域控制器全部注册且全部 91 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()
                 .filter(e -> e.getKey().getPatternValues().stream()
                         .anyMatch(p -> p.equals("/api") || p.startsWith("/api/")))
                 .map(e -> e.getValue().getBeanType())
                 .collect(Collectors.toSet());
         assertEquals(EXPECTED_17_CONTROLLERS, apiControllerClasses,
-                "Exactly the 17 native domain @RestController classes must own /api/* routes");
+                "Exactly the 18 native domain @RestController classes must own /api/* routes");
 
         Set<String> commandAnnotatedPatterns = new LinkedHashSet<>();
         for (var entry : mappings.entrySet()) {
@@ -287,8 +292,8 @@ class MarketSpringMvcControllersTest {
                 }
             }
         }
-        assertEquals(87, commandAnnotatedPatterns.size(),
-                "All 87 command write endpoints (84 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
+        assertEquals(91, commandAnnotatedPatterns.size(),
+                "All 91 command write endpoints (88 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
     }
 
     @Test

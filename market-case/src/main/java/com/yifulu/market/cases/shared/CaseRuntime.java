@@ -9,6 +9,8 @@ import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerFavoriteStore;
 import java.util.function.Function;
 
 /** 写用例与后台任务运行期能力：在只读能力基础上额外提供 ID 生成、写事务工作单元与 A1 基础设施强类型 Store。 */
@@ -39,6 +41,14 @@ public interface CaseRuntime extends ReadOnlyCaseRuntime {
 
     default UserRoleStore userRoleStore() {
         return requireStoreProvider().userRoleStore();
+    }
+
+    default BuyerAddressStore buyerAddressStore() {
+        return requireStoreProvider().buyerAddressStore();
+    }
+
+    default BuyerFavoriteStore buyerFavoriteStore() {
+        return requireStoreProvider().buyerFavoriteStore();
     }
 
     private InfraStoreProvider requireStoreProvider() {

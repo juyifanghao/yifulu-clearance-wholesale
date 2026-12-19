@@ -1,0 +1,324 @@
+package com.yifulu.market.cases.commerce;
+
+import com.yifulu.market.api.dto.merchant.MerchantTaxPolicyDTO;
+import com.yifulu.market.api.dto.trade.BuyerAddressResponseDTO;
+import com.yifulu.market.api.dto.trade.BuyerCheckoutContextRequestDTO;
+import com.yifulu.market.api.dto.trade.BuyerCheckoutContextResponseDTO;
+import com.yifulu.market.api.dto.trade.BuyerCheckoutContextResponseDTO.LineSummaryDTO;
+import com.yifulu.market.api.dto.trade.BuyerCheckoutContextResponseDTO.PickupPointOptionDTO;
+import com.yifulu.market.api.dto.trade.SelectionRequestDTO;
+import com.yifulu.market.cases.catalog.CatalogDetailHydrator;
+import com.yifulu.market.cases.catalog.CatalogItemView;
+import com.yifulu.market.cases.catalog.CatalogQueryService;
+import com.yifulu.market.cases.catalog.ListingLifecycleCases;
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 结算前置只读聚合上下文服务（单次只读事务组装商品摘要、瑕疵披露、配送冲突、重货自提网点与云端地址簿）。 */
+@Service
+@Transactional(readOnly = true)
+public class BuyerCheckoutContextService {
+    private final ActorAuthorization authorization;
+    private final ReadOnlyCaseRuntime runtime;
+    private final BuyerAddressStore addressStore;
+    private final CatalogDetailHydrator hydrator;
+
+    public BuyerCheckoutContextService(CaseSupport support) {
+        this(support, support, support.buyerAddressStore());
+    }
+
+    @Autowired
+    public BuyerCheckoutContextService(
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            BuyerAddressStore addressStore) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.addressStore = Objects.requireNonNull(addressStore, "addressStore");
+        this.hydrator = new CatalogDetailHydrator(runtime);
+    }
+
+    public BuyerCheckoutContextResponseDTO loadContext(Actor actor, BuyerCheckoutContextRequestDTO request) {
+        return runtime.readOnly(tx -> {
+            authorization.user(tx, actor);
+            Checks.notNull(request, "COMMAND");
+            require(request.selections() != null && !request.selections().isEmpty()
+                    && request.selections().size() <= 50,
+                    TradeErrorCode.INVALID_SELECTIONS);
+            List<SelectionRequestDTO> sorted = request.selections().stream()
+                    .peek(s -> {
+                        Checks.notNull(s, "SELECTION");
+                        Checks.text(s.listingId(), "LISTING", 80);
+                        Checks.qty(s.quantity());
+                    })
+                    .sorted(Comparator.comparing(SelectionRequestDTO::listingId))
+                    .toList();
+
+            List<String> listingIds = sorted.stream().map(SelectionRequestDTO::listingId).toList();
+            CatalogDetailHydrator.PageFacts facts = hydrator.prefetchCatalogPage(tx, listingIds);
+
+            var targets = new ArrayList<Aggregate>(sorted.size());
+            for (SelectionRequestDTO sel : sorted) {
+                targets.add(ListingLifecycleCases.resolveListingTarget(tx, sel.listingId()));
+            }
+            String merchantId = targets.get(0).merchantId();
+            MarketScene scene = targets.get(0) instanceof ClearanceLot ? MarketScene.CLEARANCE : MarketScene.WHOLESALE;
+            Merchant merchant = tx.get(Merchant.class, merchantId);
+            Storefront storefront = tx.find(Storefront.class, merchantId).orElse(null);
+
+            var lines = new ArrayList<LineSummaryDTO>(sorted.size());
+            boolean allowShip = true;
+            boolean allowPickup = true;
+            boolean requiresDisclosureAck = false;
+            String blockedReason = "";
+            if (merchant.stateEnum() != MerchantState.ACTIVE) {
+                blockedReason = "商家当前不可交易";
+            }
+            boolean multiMerchant = targets.stream().map(Aggregate::merchantId).distinct().count() > 1;
+            boolean multiScene = targets.stream()
+                    .map(t -> t instanceof ClearanceLot ? MarketScene.CLEARANCE : MarketScene.WHOLESALE)
+                    .distinct()
+                    .count() > 1;
+            if (blockedReason.isEmpty() && multiMerchant) {
+                blockedReason = "单次结算仅支持同一商家商品";
+            } else if (blockedReason.isEmpty() && multiScene) {
+                blockedReason = "批发与清仓商品请分开结算";
+            } else if (blockedReason.isEmpty() && Boolean.TRUE.equals(request.fromCart())
+                    && scene == MarketScene.CLEARANCE) {
+                blockedReason = "清仓批次仅支持直接下单，不支持从进货车结算";
+            }
+
+            ClearanceLot clearanceLot = scene == MarketScene.CLEARANCE ? (ClearanceLot) targets.get(0) : null;
+            for (int i = 0; i < sorted.size(); i++) {
+                SelectionRequestDTO sel = sorted.get(i);
+                Aggregate target = targets.get(i);
+                LineResolution resolved = buildLineSummary(tx, facts, actor, sel, target);
+                lines.add(resolved.dto());
+                allowShip = allowShip && resolved.supportsShip();
+                allowPickup = allowPickup && resolved.supportsPickup();
+                requiresDisclosureAck = requiresDisclosureAck || resolved.requiresAck();
+                if (blockedReason.isEmpty() && !resolved.lineBlocked().isEmpty()) {
+                    blockedReason = resolved.lineBlocked();
+                }
+            }
+
+            List<PickupPointOptionDTO> pickupPoints = List.of();
+            String pickupUnavailableReason = "";
+            if (allowPickup) {
+                List<CatalogQueryService.PickupPointView> allPoints = hydrator.enabledPickupPoints(tx, merchantId);
+                List<CatalogQueryService.PickupPointView> filtered = filterPickupPoints(clearanceLot, allPoints);
+                pickupPoints = filtered.stream()
+                        .map(p -> new PickupPointOptionDTO(
+                                p.id(), p.merchantId(), p.name(), p.address(),
+                                p.contactPhone(), p.businessHours(), p.supportsHeavyClearance()))
+                        .toList();
+                if (pickupPoints.isEmpty() && !allPoints.isEmpty()) {
+                    pickupUnavailableReason = clearanceLot != null && clearanceLot.isTakeAll()
+                            ? "该整批重货暂无支持的自提网点"
+                            : "当前商品暂无可用自提网点";
+                }
+            } else {
+                pickupUnavailableReason = "所选商品不支持自提";
+            }
+
+            boolean deliveryConflict = !allowShip && !allowPickup;
+            if (blockedReason.isEmpty() && deliveryConflict) {
+                blockedReason = "所选商品配送方式冲突，请分开下单";
+            }
+            String defaultMethod = resolveDefaultMethod(allowShip, allowPickup, pickupPoints, pickupUnavailableReason);
+            List<BuyerAddressResponseDTO> savedAddresses = addressStore.listByOwner(actor.userId()).stream()
+                    .map(BuyerPreferenceCases::toAddressDto)
+                    .toList();
+
+            MerchantTaxPolicy tax = merchant.taxPolicy();
+            MerchantTaxPolicyDTO taxDto = new MerchantTaxPolicyDTO(
+                    tax.supportedInvoiceTypes(),
+                    tax.priceTaxInclusive(),
+                    tax.freightInvoicable(),
+                    tax.issueLeadDays());
+            String shopName = (storefront != null && storefront.shopName() != null && !storefront.shopName().isBlank())
+                    ? storefront.shopName()
+                    : merchant.legalName();
+            return new BuyerCheckoutContextResponseDTO(
+                    List.copyOf(lines),
+                    merchantId,
+                    shopName,
+                    merchant.legalName(),
+                    merchant.sellerType().name(),
+                    taxDto,
+                    scene.name(),
+                    requiresDisclosureAck,
+                    allowShip,
+                    allowPickup,
+                    deliveryConflict,
+                    defaultMethod,
+                    pickupPoints,
+                    blockedReason,
+                    pickupUnavailableReason,
+                    savedAddresses);
+        });
+    }
+
+    private record LineResolution(
+            LineSummaryDTO dto, boolean supportsShip, boolean supportsPickup, boolean requiresAck,
+            String lineBlocked) {}
+
+    private LineResolution buildLineSummary(
+            ReadRepository tx,
+            CatalogDetailHydrator.PageFacts facts,
+            Actor actor,
+            SelectionRequestDTO sel,
+            Aggregate target) {
+        CatalogItemView view = safeView(facts, target);
+        String firstImage = view != null ? BuyerPreferenceCases.extractFirstImage(view) : "";
+        String availability = view != null ? view.availability() : "UNAVAILABLE";
+        if (target instanceof ClearanceLot lot) {
+            return resolveClearanceLine(tx, actor, sel, lot, firstImage, availability);
+        }
+        return resolveWholesaleLine(tx, sel, (WholesaleOffer) target, firstImage, availability);
+    }
+
+    private LineResolution resolveClearanceLine(
+            ReadRepository tx,
+            Actor actor,
+            SelectionRequestDTO sel,
+            ClearanceLot lot,
+            String firstImage,
+            String availability) {
+        boolean supportsShip = lot.deliveryMethods().contains(DeliveryMethod.SHIP);
+        boolean supportsPickup = lot.deliveryMethods().contains(DeliveryMethod.PICKUP);
+        boolean requiresAck = requiresClearanceDisclosureAck(lot);
+        String summary = formatDisclosureSummary(lot.disclosure());
+        long goodsCents = lot.total(sel.quantity());
+        String lineBlocked = "";
+        if (sel.quotationId() != null && !sel.quotationId().isBlank()) {
+            try {
+                Quotation q = tx.get(Quotation.class, sel.quotationId().strip());
+                q.validate(actor.userId(), lot.id(), lot.version(), lot.saleMode(), sel.quantity(), runtime.now());
+                goodsCents = q.goodsTotalCents();
+            } catch (BusinessException ex) {
+                lineBlocked = "议价单已失效或与当前批次不匹配";
+            }
+        }
+        InventoryItem stock = tx.find(InventoryItem.class, lot.stockId()).orElse(null);
+        boolean available = stock != null && stock.available() >= sel.quantity()
+                && runtime.now().isBefore(lot.expiresAt());
+        if (lineBlocked.isEmpty() && !available) {
+            lineBlocked = runtime.now().isBefore(lot.expiresAt()) ? "库存不足" : "清仓批次已过期";
+        }
+        long unitPrice = sel.quantity() > 0 ? goodsCents / sel.quantity() : lot.unitOrLotPriceCents();
+        String unit = !lot.assets().isEmpty() ? lot.assets().get(0).unit() : "批";
+        var dto = new LineSummaryDTO(
+                lot.id(), MarketScene.CLEARANCE.name(), lot.title(), firstImage, sel.quantity(),
+                unit, unitPrice, goodsCents, availability, available, summary);
+        return new LineResolution(dto, supportsShip, supportsPickup, requiresAck, lineBlocked);
+    }
+
+    private LineResolution resolveWholesaleLine(
+            ReadRepository tx,
+            SelectionRequestDTO sel,
+            WholesaleOffer offer,
+            String firstImage,
+            String availability) {
+        boolean supportsShip = offer.deliveryMethods().contains(DeliveryMethod.SHIP);
+        boolean supportsPickup = offer.deliveryMethods().contains(DeliveryMethod.PICKUP);
+        long unitPrice = offer.unitPrice(sel.quantity(), false);
+        long goodsCents = Math.multiplyExact(unitPrice, sel.quantity());
+        InventoryItem stock = tx.find(InventoryItem.class, offer.stockId()).orElse(null);
+        boolean available = stock != null && stock.available() >= sel.quantity();
+        String lineBlocked = available ? "" : "库存不足";
+        var dto = new LineSummaryDTO(
+                offer.id(), MarketScene.WHOLESALE.name(), offer.title(), firstImage, sel.quantity(),
+                offer.unit(), unitPrice, goodsCents, availability, available, "");
+        return new LineResolution(dto, supportsShip, supportsPickup, false, lineBlocked);
+    }
+
+    private CatalogItemView safeView(CatalogDetailHydrator.PageFacts facts, Aggregate target) {
+        if (target instanceof ClearanceLot lot) {
+            return hydrator.publicView(facts, lot);
+        }
+        return hydrator.publicView(facts, (WholesaleOffer) target);
+    }
+
+    private static List<CatalogQueryService.PickupPointView> filterPickupPoints(
+            ClearanceLot lot, List<CatalogQueryService.PickupPointView> allPoints) {
+        if (lot == null || allPoints.isEmpty()) {
+            return allPoints;
+        }
+        if (lot.allowedPickupPointIds() != null && !lot.allowedPickupPointIds().isEmpty()) {
+            Set<String> allowed = new HashSet<>(lot.allowedPickupPointIds());
+            return allPoints.stream().filter(p -> allowed.contains(p.id())).toList();
+        }
+        if (lot.isTakeAll()) {
+            return allPoints.stream().filter(CatalogQueryService.PickupPointView::supportsHeavyClearance).toList();
+        }
+        return allPoints;
+    }
+
+    private static String resolveDefaultMethod(
+            boolean allowShip,
+            boolean allowPickup,
+            List<PickupPointOptionDTO> pickupPoints,
+            String pickupUnavailableReason) {
+        if (allowShip) {
+            return DeliveryMethod.SHIP.name();
+        }
+        if (allowPickup && (!pickupPoints.isEmpty() || pickupUnavailableReason.isEmpty())) {
+            return DeliveryMethod.PICKUP.name();
+        }
+        return "";
+    }
+
+    private static boolean requiresClearanceDisclosureAck(ClearanceLot lot) {
+        Disclosure disclosure = lot.disclosure();
+        String condition = disclosure.condition();
+        boolean brandNewCondition = "NEW".equalsIgnoreCase(condition)
+                || "BRAND_NEW".equalsIgnoreCase(condition)
+                || "NEW_OVERSTOCK".equalsIgnoreCase(condition);
+        String defects = disclosure.defects() == null ? "" : disclosure.defects().strip();
+        boolean noDefects = defects.isEmpty()
+                || "无".equals(defects)
+                || "无瑕疵".equals(defects)
+                || "无缺陷".equals(defects)
+                || "none".equalsIgnoreCase(defects);
+        return !brandNewCondition || !noDefects;
+    }
+
+    private static String formatDisclosureSummary(Disclosure d) {
+        if (d == null) {
+            return "";
+        }
+        String defects = d.defects() == null ? "" : d.defects().strip();
+        return defects.isEmpty() ? d.condition() : d.condition() + "｜" + defects;
+    }
+}

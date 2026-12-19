@@ -8,6 +8,8 @@ import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
+import com.yifulu.market.domain.trade.adapter.repository.BuyerFavoriteStore;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -25,6 +27,8 @@ import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryAdapter;
 import com.yifulu.market.infrastructure.mybatis.operations.query.ReconciliationQueryAdapter;
 import com.yifulu.market.infrastructure.mybatis.pii.MyBatisPiiRotationService;
+import com.yifulu.market.infrastructure.mybatis.trade.MyBatisBuyerAddressStore;
+import com.yifulu.market.infrastructure.mybatis.trade.MyBatisBuyerFavoriteStore;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
@@ -83,6 +87,9 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
     private final ReviewRecordStore reviewRecordStore;
     private final UserSessionStore userSessionStore;
     private final UserRoleStore userRoleStore;
+    private final BuyerAddressStore buyerAddressStore;
+    private final BuyerFavoriteStore buyerFavoriteStore;
+    private final RelationalBatchHydrator batchHydrator;
     private final AutoCloseable closer;
 
     public MyBatisRelationalUnitOfWork(
@@ -139,9 +146,9 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         this.tx = new SpringMyBatisTx(resolvedTemplate, transactionManager);
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
-        var batchHydrator = new RelationalBatchHydrator(this.cryptoSupport);
+        this.batchHydrator = new RelationalBatchHydrator(this.cryptoSupport);
         this.identityMerchant = new IdentityMerchantAggregateAdapter(
-                this.tx, this.cryptoSupport, this.clock, batchHydrator);
+                this.tx, this.cryptoSupport, this.clock, this.batchHydrator);
         var catalogInventory = new CatalogInventoryAggregateAdapter(batchHydrator);
         this.tradePayment = new TradePaymentAggregateAdapter(
                 this.tx, this.cryptoSupport, this.clock, batchHydrator);
@@ -169,6 +176,8 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         this.reviewRecordStore = new ReviewRecordDao(this.tx.sqlSession(), this.cryptoSupport);
         this.userSessionStore = new MyBatisUserSessionStore(this.tx.sqlSession(), this.clock);
         this.userRoleStore = new MyBatisUserRoleStore(this.tx.sqlSession(), this.clock);
+        this.buyerAddressStore = new MyBatisBuyerAddressStore(this.tx.sqlSession(), this.cryptoSupport);
+        this.buyerFavoriteStore = new MyBatisBuyerFavoriteStore(this.tx.sqlSession());
         this.closer = closer;
     }
 
@@ -220,6 +229,16 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
     @Override
     public UserRoleStore userRoleStore() {
         return userRoleStore;
+    }
+
+    @Override
+    public BuyerAddressStore buyerAddressStore() {
+        return buyerAddressStore;
+    }
+
+    @Override
+    public BuyerFavoriteStore buyerFavoriteStore() {
+        return buyerFavoriteStore;
     }
 
     @Override
@@ -353,6 +372,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
                 catalogQueries,
                 dashboardQueries,
                 reconciliationQueries,
+                batchHydrator,
                 writable);
     }
 

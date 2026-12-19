@@ -300,4 +300,64 @@
         </foreach>
     </select>
 
+    <select id="selectShipmentsByOrderIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
+        SELECT
+        <include refid="ShipmentColumns"/>
+        FROM shipment USE INDEX (ix_shipment_order_id)
+        WHERE order_id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+          AND owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="selectPaymentOrdersByOrderIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow">
+        SELECT id, version, owner_id, merchant_id, order_id, channel,
+               payee_ref, amount_cents, refunded_cents, state,
+               provider_trade_no, provider_claim_key, wx_out_trade_no, paid_at,
+               voucher_deadline_at, verification_deadline_at, prepay_requested_at,
+               payer_open_id, created_at,
+               claim_maker_by, claim_maker_ref, claim_maker_received_at
+        FROM payment_order USE INDEX (ix_payment_order_order_id)
+        WHERE order_id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+          AND owner_id = #{ownerId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="selectPaymentVouchersByPaymentIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow">
+        SELECT id, version, owner_id, merchant_id, payment_id, evidence_ids_json, payer_note,
+               state, reviewed_by, bank_reference, submitted_at,
+               pre_verified_by, pre_verified_amount_cents, pre_verified_received_at
+        FROM payment_voucher USE INDEX (ix_payment_voucher_payment)
+        WHERE payment_id IN
+        <foreach collection="paymentIds" item="paymentId" open="(" separator="," close=")">
+            #{paymentId}
+        </foreach>
+          AND owner_id = #{ownerId}
+        ORDER BY submitted_at DESC, id DESC
+    </select>
+
+    <select id="selectInvoiceRequestsByOrderIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
+        SELECT id, version, owner_id, merchant_id, order_id, amount_cents,
+               invoice_type, buyer_kind, title, tax_id, email,
+               bank_name, bank_account_enc, register_address, register_phone,
+               state, invoice_no, evidence_id, issued_by, issued_at, reject_reason,
+               red_flush_reason, red_flush_invoice_no, red_flush_evidence_id,
+               red_flushed_by, red_flushed_at, created_at, updated_at, issuer_mode
+        FROM invoice_request USE INDEX (uk_invoice_request_order)
+        WHERE order_id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+          AND owner_id = #{ownerId}
+    </select>
+
 </mapper>

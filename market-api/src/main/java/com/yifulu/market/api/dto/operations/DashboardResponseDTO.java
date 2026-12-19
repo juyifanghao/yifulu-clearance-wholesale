@@ -45,7 +45,11 @@ public record DashboardResponseDTO(
         Long pendingShipments,
         Long pendingQuotes,
         Long pendingAppointments,
-        Long pendingAfterSales) implements HttpData {
+        Long pendingAfterSales,
+        Long pendingPay,
+        Long pendingReceive,
+        Long pendingPickup,
+        Long invoiceCount) implements HttpData {
     public record DailyPaidSummaryDTO(long paidOrders, long paidGmvCents) implements HttpData {}
 
     public record MetricDefinitionsDTO(

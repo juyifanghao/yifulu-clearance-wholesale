@@ -322,61 +322,17 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
           merchantGroups: [],
         });
       }
-      if (url.includes("view=orders")) {
+      if (url.includes("/api/dashboard?scope=buyer&window=all")) {
         return Response.json({
-          items: [
-            {
-              id: "ord_1",
-              version: 1,
-              ownerId: buyerUser.id,
-              merchantId: "mer_01",
-              scene: "WHOLESALE",
-              lines: [],
-              goodsCents: 1000,
-              freightCents: 0,
-              totalCents: 1000,
-              delivery: { method: "SHIP" },
-              state: "PENDING_PAYMENT",
-              paymentState: "PENDING",
-            },
-            {
-              id: "ord_2",
-              version: 1,
-              ownerId: buyerUser.id,
-              merchantId: "mer_01",
-              scene: "WHOLESALE",
-              lines: [],
-              goodsCents: 2000,
-              freightCents: 0,
-              totalCents: 2000,
-              delivery: { method: "SHIP" },
-              state: "PENDING_PAYMENT",
-              paymentState: "PENDING",
-            },
-          ],
-          nextCursor: null,
-        });
-      }
-      if (url.includes("view=invoices")) {
-        return Response.json({
-          items: [
-            {
-              id: "inv_1",
-              orderId: "ord_1",
-              state: "ISSUED",
-            },
-            {
-              id: "inv_2",
-              orderId: "ord_2",
-              state: "REQUESTED",
-            },
-            {
-              id: "inv_3",
-              orderId: "ord_3",
-              state: "REQUESTED",
-            },
-          ],
-          nextCursor: null,
+          scope: "buyer",
+          window: "all",
+          pendingPay: 2,
+          pendingReceive: 0,
+          pendingPickup: 0,
+          pendingQuotes: 0,
+          pendingAppointments: 0,
+          pendingAfterSales: 0,
+          invoiceCount: 3,
         });
       }
       return Response.json({ items: [], nextCursor: null });
@@ -406,7 +362,10 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
       expect(invoiceBtn.textContent).toContain("3");
     });
 
-    // 纯批发模式下不请求已关闭的清仓 quotes/appointments
+    // Cut-2：仅发 1 次买家看板统计聚合请求，不拉取全量 orders/invoices/quotes/appointments
+    expect(requestedUrls.some((u) => u.includes("/api/dashboard?scope=buyer&window=all"))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes("view=orders"))).toBe(false);
+    expect(requestedUrls.some((u) => u.includes("view=invoices"))).toBe(false);
     expect(requestedUrls.some((u) => u.includes("view=quotes"))).toBe(false);
     expect(requestedUrls.some((u) => u.includes("view=appointments"))).toBe(
       false,
@@ -441,25 +400,17 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
           merchantGroups: [],
         });
       }
-      if (url.includes("view=orders")) {
+      if (url.includes("/api/dashboard?scope=buyer&window=all")) {
         return Response.json({
-          items: [
-            {
-              id: "ord_1",
-              version: 1,
-              ownerId: buyerUser.id,
-              merchantId: "mer_01",
-              scene: "WHOLESALE",
-              lines: [],
-              goodsCents: 1000,
-              freightCents: 0,
-              totalCents: 1000,
-              delivery: { method: "SHIP" },
-              state: "PENDING_PAYMENT",
-              paymentState: "PENDING",
-            },
-          ],
-          nextCursor: null,
+          scope: "buyer",
+          window: "all",
+          pendingPay: 1,
+          pendingReceive: 0,
+          pendingPickup: 0,
+          pendingQuotes: 0,
+          pendingAppointments: 0,
+          pendingAfterSales: 0,
+          invoiceCount: 0,
         });
       }
       return Response.json({ items: [], nextCursor: null });
@@ -518,32 +469,18 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
           merchantGroups: [],
         });
       }
-      if (url.includes("view=orders")) {
+      if (url.includes("/api/dashboard?scope=buyer&window=all")) {
         return Response.json({
-          items: [
-            {
-              id: "ord_1",
-              version: 1,
-              ownerId: buyerUser.id,
-              merchantId: "mer_01",
-              scene: "WHOLESALE",
-              lines: [],
-              goodsCents: 1000,
-              freightCents: 0,
-              totalCents: 1000,
-              delivery: { method: "SHIP" },
-              state: "PENDING_PAYMENT",
-              paymentState: "PENDING",
-            },
-          ],
-          nextCursor: null,
+          scope: "buyer",
+          window: "all",
+          pendingPay: 1,
+          pendingReceive: 0,
+          pendingPickup: 0,
+          pendingQuotes: 0,
+          pendingAppointments: 0,
+          pendingAfterSales: 0,
+          invoiceCount: null,
         });
-      }
-      if (url.includes("view=invoices")) {
-        return Response.json(
-          { error: { code: "INTERNAL_ERROR", message: "boom" } },
-          { status: 500 },
-        );
       }
       return Response.json({ items: [], nextCursor: null });
     });
