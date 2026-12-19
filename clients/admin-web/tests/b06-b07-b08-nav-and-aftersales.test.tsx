@@ -18,17 +18,10 @@ import {
 } from "../src/hooks/useAppQueryClient";
 import { BuyerCenterView } from "../src/pages/storefront/BuyerCenterView";
 import { StorefrontApp } from "../src/pages/storefront/StorefrontApp";
-import {
-  createInitialStorefrontRouteState,
-  storefrontRouteReducer,
-} from "../src/pages/storefront/app/storefrontRouteReducer";
 import { BuyerAfterSalesTab } from "../src/pages/storefront/buyer-center/BuyerAfterSalesTab";
 import { createKeyedActionGate } from "../src/pages/storefront/buyer-center/buyerCenterGuards";
 import { storefrontApi } from "../src/pages/storefront/storefrontApi";
-import {
-  buildBuyerOrderHash,
-  parseStorefrontHash,
-} from "../src/pages/storefront/storefrontRouting";
+import { buildBuyerOrderHash } from "../src/pages/storefront/storefrontRouting";
 import type {
   BuyerAfterSales,
   BuyerOrder,
@@ -194,77 +187,11 @@ afterEach(() => {
 });
 
 describe("Issue #626: Storefront hash parsing, cross-tab order highlight, bucket reset & scrollIntoView", () => {
-  it("parses #market/buyer/orders?order=<id> while keeping plain #market/buyer/orders backward-compatible", () => {
-    const plain = parseStorefrontHash("#market/buyer/orders");
-    expect(plain).toEqual({
-      view: "buyer-center",
-      buyerTab: "orders",
-    });
-    expect(plain && "highlightOrderId" in plain).toBe(false);
-
-    const emptyOrderParam = parseStorefrontHash(
-      "#market/buyer/orders?order=%20%20",
-    );
-    expect(emptyOrderParam).toEqual({
-      view: "buyer-center",
-      buyerTab: "orders",
-    });
-    expect(emptyOrderParam && "highlightOrderId" in emptyOrderParam).toBe(
-      false,
-    );
-
-    const withOrder = parseStorefrontHash(
-      "#market/buyer/orders?order=ord_123",
-    );
-    expect(withOrder).toEqual({
-      view: "buyer-center",
-      buyerTab: "orders",
-      highlightOrderId: "ord_123",
-    });
-
-    const encodedOrder = parseStorefrontHash(
-      "#market/buyer/orders?foo=1&order=%20ord%2F88%2B9%20",
-    );
-    expect(encodedOrder).toEqual({
-      view: "buyer-center",
-      buyerTab: "orders",
-      highlightOrderId: "ord/88+9",
-    });
-
+  it("builds #market/buyer/orders?order=<id> and falls back cleanly for blank order ids", () => {
     expect(buildBuyerOrderHash("ord_123")).toBe(
       "#market/buyer/orders?order=ord_123",
     );
     expect(buildBuyerOrderHash("  ")).toBe("#market/buyer/orders");
-
-    // Cold boot & APPLY_PARSED_ROUTE preserve highlightOrderId and force buyerOrderBucket = ALL
-    window.location.hash = "#market/buyer/orders?order=ord_boot_99";
-    const bootState = createInitialStorefrontRouteState();
-    expect(bootState.pageView).toBe("buyer-center");
-    expect(bootState.buyerTab).toBe("orders");
-    expect(bootState.buyerOrderBucket).toBe("ALL");
-    expect(bootState.highlightOrderId).toBe("ord_boot_99");
-
-    const dirtyBucketState = {
-      ...bootState,
-      buyerOrderBucket: "PENDING_PAY" as const,
-      highlightOrderId: "",
-    };
-    const syncedState = storefrontRouteReducer(dirtyBucketState, {
-      type: "APPLY_PARSED_ROUTE",
-      parsed: {
-        view: "buyer-center",
-        buyerTab: "orders",
-        highlightOrderId: "ord_hash_77",
-      },
-    });
-    expect(syncedState.highlightOrderId).toBe("ord_hash_77");
-    expect(syncedState.buyerOrderBucket).toBe("ALL");
-
-    const clearedOnTabSwitch = storefrontRouteReducer(syncedState, {
-      type: "SET_BUYER_TAB",
-      tab: "aftersales",
-    });
-    expect(clearedOnTabSwitch.highlightOrderId).toBe("");
   });
 
   it("jumps from BuyerInquiriesTab CONSUMED quote and BuyerAfterSalesTab linked order to BuyerOrdersTab (ALL bucket), highlights ONLY target card, and invokes scrollIntoView", async () => {

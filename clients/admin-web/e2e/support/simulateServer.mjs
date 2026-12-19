@@ -156,6 +156,7 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
   const refunds = new Map();
   const reconciliations = new Map();
   const roleBindings = new Map();
+  const favoritesByOwner = new Map();
 
   const adminUser = {
     id: "usr_admin_01",
@@ -540,6 +541,61 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
       return;
     }
 
+    if (method === "GET" && pathname === "/api/buyer/favorites") {
+      if (!actor) {
+        sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+        return;
+      }
+      const favIds = [...(favoritesByOwner.get(actor.id) ?? new Set())];
+      const items = [];
+      const staleListingIds = [];
+      for (const listingId of favIds) {
+        const lst = listings.get(listingId);
+        const mer = lst ? merchants.get(lst.merchantId) : null;
+        if (!lst || lst.state !== "PUBLISHED" || (mer && mer.state !== "ACTIVE")) {
+          staleListingIds.push(listingId);
+          items.push({
+            listingId,
+            scene: "",
+            title: "",
+            firstImage: "",
+            unitPriceCents: null,
+            unit: "",
+            merchantId: "",
+            shopName: "",
+            sellerType: "",
+            availability: "UNAVAILABLE",
+            available: false,
+            status: "stale",
+            createdAt: new Date().toISOString(),
+          });
+          continue;
+        }
+        const view = buildCatalogItem(lst);
+        const firstImage =
+          view.scene === "CLEARANCE"
+            ? (view.disclosure?.images?.[0] ?? "")
+            : (view.images?.[0] ?? "");
+        items.push({
+          listingId: view.id,
+          scene: view.scene,
+          title: view.title,
+          firstImage,
+          unitPriceCents: view.priceCents ?? 0,
+          unit: view.unit ?? "",
+          merchantId: view.merchantId,
+          shopName: view.merchantName ?? "",
+          sellerType: view.sellerType ?? "",
+          availability: view.availability ?? "AVAILABLE",
+          available: Number(view.available ?? 0) > 0 && view.availability !== "SOLD_OUT",
+          status: "available",
+          createdAt: new Date().toISOString(),
+        });
+      }
+      sendJson(res, 200, { items, staleListingIds });
+      return;
+    }
+
     if (method === "GET" && pathname === "/api/catalog") {
       const sceneFilter = (parsedUrl.searchParams.get("scene") ?? "").trim();
       const categoryFilter = (parsedUrl.searchParams.get("category") ?? "").trim();
@@ -604,6 +660,31 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
     if (method === "GET" && pathname === "/api/dashboard") {
       const scope = parsedUrl.searchParams.get("scope") ?? "platform";
       const win = parsedUrl.searchParams.get("window") ?? "7d";
+      if (scope === "buyer") {
+        const buyerOrders = actor
+          ? [...orders.values()].filter((o) => o.ownerId === actor.id)
+          : [];
+        const buyerAfterSales = actor
+          ? [...afterSales.values()].filter((a) => a.ownerId === actor.id)
+          : [];
+        const buyerShipments = actor
+          ? [...shipments.values()].filter((s) =>
+              buyerOrders.some((o) => o.id === s.orderId),
+            )
+          : [];
+        sendJson(res, 200, {
+          scope,
+          window: win,
+          pendingPay: buyerOrders.filter((o) => o.paymentState !== "PAID" && o.state === "ACTIVE").length,
+          pendingReceive: buyerShipments.filter((s) => s.method === "EXPRESS" && s.state === "SHIPPED").length,
+          pendingPickup: buyerShipments.filter((s) => s.method === "PICKUP" && s.state === "READY").length,
+          pendingQuotes: 0,
+          pendingAppointments: 0,
+          pendingAfterSales: buyerAfterSales.filter((a) => ACTIVE_AFTERSALES_STATES.has(a.state)).length,
+          invoiceCount: 0,
+        });
+        return;
+      }
       const paidList = [...orders.values()].filter((o) => o.paymentState === "PAID");
       const gmv = paidList.reduce((s, o) => s + o.totalCents, 0);
       sendJson(res, 200, {
@@ -722,6 +803,16 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
 
     if (method === "POST" && pathname === "/api/wechat/prepay") {
       sendJson(res, 200, { nonceStr: "n", packageValue: "p", paySign: "s", signType: "RSA", timeStamp: "1" });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/wechat/native-prepay") {
+      sendJson(res, 200, {
+        codeUrl: `weixin://wxpay/bizpayurl?pr=SIM_${String(body.paymentId ?? "pay")}`,
+        expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        outTradeNo: `SIM_${String(body.paymentId ?? "pay")}`,
+        simulated: true,
+      });
       return;
     }
 
@@ -881,6 +972,49 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
 
     if (method === "POST" && pathname.startsWith("/api/commands/")) {
       const cmd = pathname.slice("/api/commands/".length);
+      if (cmd === "buyer.favoriteToggle") {
+        if (!actor) {
+          sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+          return;
+        }
+        const listingId = String(body.listingId ?? "").trim();
+        let set = favoritesByOwner.get(actor.id);
+        if (!set) {
+          set = new Set();
+          favoritesByOwner.set(actor.id, set);
+        }
+        let favorited = false;
+        if (set.has(listingId)) {
+          set.delete(listingId);
+        } else {
+          set.add(listingId);
+          favorited = true;
+        }
+        sendJson(res, 200, { listingId, favorited, totalCount: set.size }, true);
+        return;
+      }
+      if (cmd === "buyer.favoriteClearStale") {
+        if (!actor) {
+          sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+          return;
+        }
+        const set = favoritesByOwner.get(actor.id) ?? new Set();
+        const staleIds = [...set].filter((id) => {
+          const lst = listings.get(id);
+          const mer = lst ? merchants.get(lst.merchantId) : null;
+          return !lst || lst.state !== "PUBLISHED" || (mer && mer.state !== "ACTIVE");
+        });
+        if (!body.dryRun) {
+          for (const id of staleIds) set.delete(id);
+        }
+        sendJson(
+          res,
+          200,
+          { removedCount: body.dryRun ? 0 : staleIds.length, removedListingIds: staleIds, totalCount: set.size },
+          true,
+        );
+        return;
+      }
       if (cmd === "category.save") {
         const cat = { id: body.code, version: 1, ...body };
         categories.set(cat.code, cat);

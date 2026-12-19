@@ -24,11 +24,7 @@ import { ShopView } from "../src/pages/storefront/ShopView";
 import { StorefrontApp } from "../src/pages/storefront/StorefrontApp";
 import { OrderPhoto } from "../src/pages/storefront/StorefrontPrimitives";
 import { SEARCH_KEYWORD_MAX_LENGTH } from "../src/pages/storefront/app/storefrontCatalogRules";
-import {
-  loadFavoriteIds,
-  recordFootprintId,
-  toggleFavoriteId,
-} from "../src/pages/storefront/app/buyerQuickStorage";
+import { recordFootprintId } from "../src/pages/storefront/app/buyerQuickStorage";
 import { BuyerFrequentItemsTab } from "../src/pages/storefront/buyer-center/BuyerFrequentItemsTab";
 import { BuyerInquiriesTab } from "../src/pages/storefront/buyer-center/BuyerInquiriesTab";
 import { createKeyedActionGate } from "../src/pages/storefront/buyer-center/buyerCenterGuards";
@@ -335,6 +331,9 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
           invoiceCount: 3,
         });
       }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json({ items: [], staleListingIds: [] });
+      }
       return Response.json({ items: [], nextCursor: null });
     });
 
@@ -413,6 +412,9 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
           invoiceCount: 0,
         });
       }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json({ items: [], staleListingIds: [] });
+      }
       return Response.json({ items: [], nextCursor: null });
     });
 
@@ -482,6 +484,9 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
           invoiceCount: null,
         });
       }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json({ items: [], staleListingIds: [] });
+      }
       return Response.json({ items: [], nextCursor: null });
     });
 
@@ -514,9 +519,44 @@ describe("Issue #582: Pure wholesale workbench invoice count & partial failure '
 describe("Issue #583 & #616: Favorites badge 1:1 consistency, stale cleanup, and capability filter isolation", () => {
   it("syncs header/workbench badges with active items, clears stale favorites, preserves favorites under mixedBatchOnly filter, and collapses heroSeamless", async () => {
     const qc = createRegisteredQueryClient();
-    // 预置 1 件在售收藏（不支持拿样 lst_w_02）+ 1 件已下架失效收藏（lst_removed_999）+ 1 条足迹（lst_w_02）
-    toggleFavoriteId("lst_w_02", buyerUser.id);
-    toggleFavoriteId("lst_removed_999", buyerUser.id);
+    // 预置 1 件云端在售收藏（不支持混批 lst_w_02）+ 1 件已下架失效收藏（lst_removed_999）+ 1 条本地足迹（lst_w_02）
+    const activeItem = sampleCatalog.find((it) => it.id === "lst_w_02")!;
+    let cloudFavoritesPayload = {
+      items: [
+        {
+          listingId: activeItem.id,
+          scene: activeItem.scene,
+          title: activeItem.title,
+          firstImage: activeItem.images?.[0] ?? "",
+          unitPriceCents: activeItem.priceCents,
+          unit: activeItem.unit ?? "箱",
+          merchantId: activeItem.merchantId,
+          shopName: activeItem.merchantName,
+          sellerType: activeItem.sellerType ?? "SELF_OPERATED",
+          availability: activeItem.availability,
+          available: true,
+          status: "available",
+          createdAt: "2026-12-19T00:00:00Z",
+        },
+        {
+          listingId: "lst_removed_999",
+          scene: "",
+          title: "",
+          firstImage: "",
+          unitPriceCents: null,
+          unit: "",
+          merchantId: "",
+          shopName: "",
+          sellerType: "",
+          availability: "UNAVAILABLE",
+          available: false,
+          status: "stale",
+          createdAt: "2026-12-18T00:00:00Z",
+        },
+      ],
+      staleListingIds: ["lst_removed_999"],
+    };
+    let clearStaleCalled = 0;
     recordFootprintId("lst_w_02", buyerUser.id);
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -554,6 +594,25 @@ describe("Issue #583 & #616: Favorites badge 1:1 consistency, stale cleanup, and
           merchantGroups: [],
         });
       }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json(cloudFavoritesPayload);
+      }
+      if (url.includes("/api/commands/buyer.favoriteClearStale")) {
+        clearStaleCalled += 1;
+        cloudFavoritesPayload = {
+          items: cloudFavoritesPayload.items.filter(
+            (it) => it.status === "available",
+          ),
+          staleListingIds: [],
+        };
+        return Response.json({
+          data: {
+            removedCount: 1,
+            removedListingIds: ["lst_removed_999"],
+            totalCount: 1,
+          },
+        });
+      }
       return Response.json({ items: [], nextCursor: null });
     });
 
@@ -571,25 +630,27 @@ describe("Issue #583 & #616: Favorites badge 1:1 consistency, stale cleanup, and
 
     await screen.findByTestId("storefront-product-grid");
 
-    // 顶栏与工作台收藏角标均只计有效在售商品数 1（非原始 2）
+    // 顶栏与工作台收藏角标均只计云端有效在售商品数 1（非原始 2）
     const workbench = screen.getByLabelText("买家快捷工作台");
     const heroHeader = screen.getByTestId("storefront-hero-header");
-    expect(
-      within(workbench).getByRole("button", { name: /收藏/ }).textContent,
-    ).toContain("1");
-    expect(
-      within(heroHeader).getByRole("button", { name: /收藏/ }).textContent,
-    ).toContain("1");
+    await waitFor(() => {
+      expect(
+        within(workbench).getByRole("button", { name: /收藏/ }).textContent,
+      ).toContain("1");
+      expect(
+        within(heroHeader).getByRole("button", { name: /收藏/ }).textContent,
+      ).toContain("1");
+    });
 
-    // 打开收藏弹窗 -> 看到有效 1 条 + 失效提示条并一键清理
+    // 打开收藏弹窗 -> 看到有效 1 条 + 失效提示条并一键清理（走云端命令）
     fireEvent.click(within(workbench).getByRole("button", { name: /收藏/ }));
     expect(await screen.findByText("我的收藏（1）")).not.toBeNull();
     expect(screen.getByText("有 1 件收藏商品已下架或失效")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /一键清理失效收藏/ }));
 
     await waitFor(() => {
+      expect(clearStaleCalled).toBe(1);
       expect(screen.queryByTestId("stale-favorites-banner")).toBeNull();
-      expect(loadFavoriteIds(buyerUser.id)).toEqual(["lst_w_02"]);
     });
 
     // 关闭弹窗并开启 #616 的「可混批」筛选
@@ -654,6 +715,9 @@ describe("Issues #584 & #585: Dynamic 9+ categories, disabled category hiding & 
           items: [],
           merchantGroups: [],
         });
+      }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json({ items: [], staleListingIds: [] });
       }
       return Response.json({ items: [], nextCursor: null });
     });
@@ -772,6 +836,9 @@ describe("Issue #586: WHOLESALE + SELF_OPERATED restricted mode removes factory 
           merchantGroups: [],
         });
       }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json({ items: [], staleListingIds: [] });
+      }
       return Response.json({ items: [], nextCursor: null });
     });
 
@@ -851,6 +918,9 @@ describe("Issues #587, #588, #604 & #611: Responsive layout, ShopView retry/favo
       }
       if (url.includes("/api/catalog")) {
         return Response.json({ items: sampleCatalog, nextCursor: null });
+      }
+      if (url.includes("/api/buyer/favorites")) {
+        return Response.json({ items: [], staleListingIds: [] });
       }
       return Response.json({ items: [], nextCursor: null });
     });

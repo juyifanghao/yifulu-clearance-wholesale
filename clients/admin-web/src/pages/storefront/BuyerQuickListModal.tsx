@@ -1,4 +1,5 @@
 import { Footprints, Star, Trash2 } from "lucide-react";
+import { StorefrontLink } from "./StorefrontLink";
 import {
   PriceDisplay,
   ProductPhoto,
@@ -6,6 +7,7 @@ import {
   StorefrontDialog,
 } from "./StorefrontPrimitives";
 import { catalogImageIds, itemUnitLabel, moqUnitPriceCentsOf } from "./storefrontFormat";
+import { buildStorefrontProductPath } from "./storefrontRouting";
 import type { CatalogItem } from "./storefrontTypes";
 
 export type BuyerQuickListMode = "favorites" | "footprints";
@@ -101,10 +103,10 @@ export function BuyerQuickListModal({
                   key={item.id}
                   className="group flex items-center gap-3 rounded-xl border border-line bg-surface p-2.5 transition-colors hover:border-brand-storefront-border hover:bg-brand-storefront-soft/30"
                 >
-                  <button
-                    type="button"
+                  <StorefrontLink
+                    to={buildStorefrontProductPath(item.id)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    onClick={() => {
+                    onPlainClick={() => {
                       onClose();
                       onSelectProduct(item);
                     }}
@@ -134,7 +136,7 @@ export function BuyerQuickListModal({
                         {item.merchantName}
                       </div>
                     </div>
-                  </button>
+                  </StorefrontLink>
                   {isFav && (
                     <button
                       type="button"

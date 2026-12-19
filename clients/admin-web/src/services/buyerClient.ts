@@ -21,6 +21,9 @@ import {
   type TrackingResultView,
 } from "../domain/storefrontTypes";
 import type {
+  BuyerFavoriteClearStaleResponseDTO,
+  BuyerFavoriteListResponseDTO,
+  BuyerFavoriteToggleResponseDTO,
   CategoryResponseDTO,
   CommandName,
   CommandPayloads,
@@ -223,6 +226,31 @@ export const buyerClient = {
 
   loadCart(signal?: AbortSignal): Promise<CartView> {
     return buyerRequest<CartView>("/api/cart", { signal });
+  },
+
+  loadBuyerFavorites(
+    signal?: AbortSignal,
+  ): Promise<BuyerFavoriteListResponseDTO> {
+    return buyerRequest<BuyerFavoriteListResponseDTO>("/api/buyer/favorites", {
+      signal,
+    });
+  },
+
+  toggleBuyerFavorite(
+    listingId: string,
+    idempotencyKey?: string,
+  ): Promise<BuyerFavoriteToggleResponseDTO> {
+    return buyerCommand("buyer.favoriteToggle", { listingId }, idempotencyKey);
+  },
+
+  clearStaleBuyerFavorites(
+    idempotencyKey?: string,
+  ): Promise<BuyerFavoriteClearStaleResponseDTO> {
+    return buyerCommand(
+      "buyer.favoriteClearStale",
+      { dryRun: false },
+      idempotencyKey,
+    );
   },
 
   loadBuyerDashboardStats(signal?: AbortSignal): Promise<{

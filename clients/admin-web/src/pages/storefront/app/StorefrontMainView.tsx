@@ -1,5 +1,22 @@
-import { Suspense, lazy, type Dispatch } from "react";
+import { Suspense, lazy, useEffect, useRef, type Dispatch } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { ArrowUp, FileText, Handshake, ShoppingCart } from "lucide-react";
+import {
+  isListingUnavailableError,
+  resolveListingUnavailableMessage,
+} from "../../../domain/listingAvailability";
+import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
+import { queryKeys } from "../../../queries/queryKeys";
+import { seedListingSnapshotsInCache } from "../../../queries/storefrontQueries";
 import type { CategoryOption, LiveUser, ToastMessage } from "../../../types";
 import { CatalogGrid } from "../CatalogGrid";
 import {
@@ -9,6 +26,11 @@ import {
   SF_SPINNER,
   SF_STATE_BOX,
 } from "../StorefrontPrimitives";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import {
+  buildStorefrontProductPath,
+  buyerTabFromSegment,
+} from "../storefrontRouting";
 import {
   isFactorySellerEnabled,
   isSelfOperatedOnly,
@@ -20,6 +42,7 @@ import {
   type CartView,
   type CatalogItem,
   type CheckoutSelection,
+  type StorefrontPageView,
 } from "../storefrontTypes";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -29,7 +52,6 @@ import type {
   StorefrontFilterAction,
   StorefrontFilterState,
 } from "./storefrontFilterReducer";
-import type { StorefrontRouteState } from "./storefrontRouteReducer";
 
 const ProductDetailModal = lazy(() =>
   import("../ProductDetailModal").then((m) => ({
@@ -43,14 +65,335 @@ const BuyerCenterView = lazy(() =>
   import("../BuyerCenterView").then((m) => ({ default: m.BuyerCenterView })),
 );
 
-function StorefrontRouteFallback() {
+function StorefrontRouteFallback({
+  message = "加载中…",
+}: {
+  message?: string;
+}) {
   return (
     <div className={`${SF_CONTAINER} py-8`}>
       <div className={SF_STATE_BOX}>
         <div className={SF_SPINNER} />
-        <p className="text-console text-ink-muted">加载中…</p>
+        <p className="text-console text-ink-muted">{message}</p>
       </div>
     </div>
+  );
+}
+
+interface ProductDetailRouteProps {
+  user: LiveUser | null;
+  categories: CategoryOption[];
+  allItems: CatalogItem[];
+  cart?: CartView | null;
+  onClose: () => void;
+  onGoHome: () => void;
+  onNavigateToMarket: () => void;
+  dispatchFilter: Dispatch<StorefrontFilterAction>;
+  onOpenShop: (merchantId: string) => void;
+  onBuyNow: (selections: CheckoutSelection[]) => void;
+  onAddBatchToCart: (
+    entries: Array<{ listingId: string; quantity: number }>,
+    idempotencyKey?: string,
+  ) => Promise<void>;
+  onListingUnavailable: (listingId?: string) => void;
+  onRequireLogin: (afterLogin: () => void) => void;
+  onOpenBuyerCenter: (
+    tab: BuyerCenterTab,
+    orderBucket?: BuyerOrderBucket,
+    inquirySub?: BuyerInquirySubTab,
+  ) => void;
+  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+}
+
+function ProductDetailRoute({
+  user,
+  categories,
+  allItems,
+  cart,
+  onClose,
+  onGoHome,
+  onNavigateToMarket,
+  dispatchFilter,
+  onOpenShop,
+  onBuyNow,
+  onAddBatchToCart,
+  onListingUnavailable,
+  onRequireLogin,
+  onOpenBuyerCenter,
+  onNotify,
+}: ProductDetailRouteProps) {
+  const { listingId = "" } = useParams<{ listingId: string }>();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const queryClient = useAppQueryClient();
+  const handledErrorKeyRef = useRef("");
+
+  const cachedItem = allItems.find((item) => item.id === listingId) ?? null;
+  const locationAction = (
+    location.state as { initialAction?: "bid" } | null | undefined
+  )?.initialAction;
+  const initialAction: "bid" | undefined =
+    searchParams.get("action") === "bid" || locationAction === "bid"
+      ? "bid"
+      : undefined;
+
+  const detailQuery = useQuery(
+    {
+      queryKey: queryKeys.buyer.resource(null, "catalog-detail", { listingId }),
+      enabled: Boolean(listingId),
+      staleTime: 0,
+      retry: false,
+      queryFn: async ({ signal }) => {
+        const loaded = await storefrontApi.loadCatalogDetail(listingId, signal);
+        seedListingSnapshotsInCache(queryClient, [loaded]);
+        return loaded;
+      },
+    },
+    queryClient,
+  );
+
+  useEffect(() => {
+    if (!detailQuery.isError) return;
+    const errorKey = `${listingId}:${detailQuery.errorUpdatedAt}`;
+    if (handledErrorKeyRef.current === errorKey) return;
+    handledErrorKeyRef.current = errorKey;
+    if (isListingUnavailableError(detailQuery.error)) {
+      onNotify(resolveListingUnavailableMessage(detailQuery.error), "warning");
+      navigate("/market", { replace: true });
+      return;
+    }
+    onNotify(
+      translateStorefrontError(detailQuery.error, "商品详情加载失败，请重试"),
+      "warning",
+    );
+  }, [detailQuery.error, detailQuery.errorUpdatedAt, detailQuery.isError, listingId, navigate, onNotify]);
+
+  if (!listingId) {
+    return <Navigate to="/market" replace />;
+  }
+
+  const activeItem =
+    detailQuery.data && detailQuery.data.id === listingId
+      ? detailQuery.data
+      : cachedItem;
+
+  if (activeItem) {
+    return (
+      <Suspense fallback={<StorefrontRouteFallback />}>
+        <ProductDetailModal
+          initialItem={activeItem}
+          initialAction={initialAction}
+          categories={categories}
+          isLoggedIn={Boolean(user)}
+          cart={cart}
+          onClose={onClose}
+          onGoHome={onGoHome}
+          onSelectCategory={(code) => {
+            dispatchFilter({ type: "RESET_TO_CATEGORY", category: code });
+            onNavigateToMarket();
+          }}
+          onOpenShop={onOpenShop}
+          onBuyNow={onBuyNow}
+          onAddBatchToCart={onAddBatchToCart}
+          onActiveListingChange={(nextItem) => {
+            navigate(buildStorefrontProductPath(nextItem.id), { replace: true });
+          }}
+          onListingUnavailable={onListingUnavailable}
+          onRequireLogin={onRequireLogin}
+          onOpenMyQuotes={(subTab = "quotes") =>
+            onOpenBuyerCenter("quotes", "ALL", subTab)
+          }
+          onNotify={onNotify}
+        />
+      </Suspense>
+    );
+  }
+
+  if (detailQuery.isPending) {
+    return <StorefrontRouteFallback message="正在加载商品详情与实时库存…" />;
+  }
+
+  if (detailQuery.isError && !isListingUnavailableError(detailQuery.error)) {
+    return (
+      <div className={`${SF_CONTAINER} py-8`}>
+        <div
+          className={`${SF_STATE_BOX} border-red-200`}
+          role="alert"
+          data-testid="product-load-error-state"
+        >
+          <h3 className="text-lg font-bold text-ink-storefront">
+            商品详情加载失败
+          </h3>
+          <p className="text-console font-medium text-status-danger">
+            {translateStorefrontError(
+              detailQuery.error,
+              "商品详情加载失败，请重试",
+            )}
+          </p>
+          <div className="mt-2 flex items-center gap-3">
+            <button
+              type="button"
+              className={SF_BTN_PRIMARY}
+              onClick={() => {
+                handledErrorKeyRef.current = "";
+                void detailQuery.refetch();
+              }}
+            >
+              重新加载
+            </button>
+            <button
+              type="button"
+              className={SF_BTN_OUTLINE}
+              onClick={onGoHome}
+            >
+              返回商城首页
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+function ShopRoute({
+  categories,
+  categoriesLoaded,
+  capabilities,
+  favoriteIds,
+  onToggleFavorite,
+  onBackToMarket,
+  onSelectProduct,
+  onQuickAddToCart,
+}: {
+  categories: CategoryOption[];
+  categoriesLoaded: boolean;
+  capabilities: StorefrontCapabilities;
+  favoriteIds: Set<string>;
+  onToggleFavorite: (item: CatalogItem) => void;
+  onBackToMarket: () => void;
+  onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
+  onQuickAddToCart: (item: CatalogItem) => Promise<void>;
+}) {
+  const { merchantId = "" } = useParams<{ merchantId: string }>();
+  if (!merchantId) {
+    return <Navigate to="/market" replace />;
+  }
+  return (
+    <Suspense fallback={<StorefrontRouteFallback />}>
+      <ShopView
+        merchantId={merchantId}
+        categories={categories}
+        categoriesLoaded={categoriesLoaded}
+        capabilities={capabilities}
+        favoriteIds={favoriteIds}
+        onToggleFavorite={onToggleFavorite}
+        onBackToMarket={onBackToMarket}
+        onSelectProduct={onSelectProduct}
+        onQuickAddToCart={onQuickAddToCart}
+      />
+    </Suspense>
+  );
+}
+
+function BuyerCenterRoute({
+  user,
+  effectiveSessionChecking,
+  capabilities,
+  buyerOrderBucket,
+  buyerInquirySubTab,
+  buyerCenterRefreshKey,
+  onBuyerTabChange,
+  onOpenOrder,
+  onGoHome,
+  onOpenShop,
+  onOpenProductById,
+  onPayOrder,
+  onCheckoutWithQuote,
+  onReorder,
+  onBuyerDataChanged,
+  onOpenAuth,
+  onNotify,
+}: {
+  user: LiveUser | null;
+  effectiveSessionChecking: boolean;
+  capabilities: StorefrontCapabilities;
+  buyerOrderBucket: BuyerOrderBucket;
+  buyerInquirySubTab: BuyerInquirySubTab;
+  buyerCenterRefreshKey: number;
+  onBuyerTabChange: (nextTab: BuyerCenterTab) => void;
+  onOpenOrder?: (orderId: string) => void;
+  onGoHome: () => void;
+  onOpenShop: (merchantId: string) => void;
+  onOpenProductById: (listingId: string) => void;
+  onPayOrder: (order: BuyerOrder) => void;
+  onCheckoutWithQuote: (selections: CheckoutSelection[]) => void;
+  onReorder: (entries: Array<{ listingId: string; quantity: number }>) => Promise<void>;
+  onBuyerDataChanged: () => void;
+  onOpenAuth: (mode: "login" | "register", prompt?: string) => void;
+  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+}) {
+  const { tab = "orders" } = useParams<{ tab: string }>();
+  const [searchParams] = useSearchParams();
+  const buyerTab = buyerTabFromSegment(tab.trim() || "orders") ?? "orders";
+  const highlightOrderId =
+    buyerTab === "orders" ? (searchParams.get("order")?.trim() ?? "") : "";
+  const effectiveOrderBucket: BuyerOrderBucket = highlightOrderId
+    ? "ALL"
+    : buyerOrderBucket;
+
+  if (effectiveSessionChecking) {
+    return <StorefrontRouteFallback />;
+  }
+  if (!user) {
+    return (
+      <div className={`${SF_CONTAINER} py-8`}>
+        <div className={SF_STATE_BOX}>
+          <h3 className="text-base font-bold text-ink-storefront">
+            请登录后查看买家采购中心
+          </h3>
+          <p className="text-console text-ink-muted">
+            {capabilities.clearanceEnabled
+              ? "登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址"
+              : "登录后可管理采购订单、售后服务、电子发票与收货地址"}
+          </p>
+          <button
+            type="button"
+            className={SF_BTN_PRIMARY}
+            onClick={() =>
+              onOpenAuth("login", "请登录会员账号后查看买家采购中心")
+            }
+          >
+            立即登录
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Suspense fallback={<StorefrontRouteFallback />}>
+      <BuyerCenterView
+        key={buyerCenterRefreshKey}
+        userId={user.id}
+        capabilities={capabilities}
+        activeTab={buyerTab}
+        initialOrderBucket={effectiveOrderBucket}
+        initialInquirySubTab={buyerInquirySubTab}
+        highlightOrderId={highlightOrderId}
+        onTabChange={onBuyerTabChange}
+        onOpenOrder={onOpenOrder}
+        onBackToMarket={onGoHome}
+        onOpenShop={onOpenShop}
+        onOpenProductById={onOpenProductById}
+        onPayOrder={onPayOrder}
+        onCheckoutWithQuote={onCheckoutWithQuote}
+        onReorder={onReorder}
+        onDataChanged={onBuyerDataChanged}
+        onNotify={onNotify}
+      />
+    </Suspense>
   );
 }
 
@@ -58,7 +401,9 @@ export interface StorefrontMainViewProps {
   user: LiveUser | null;
   effectiveSessionChecking: boolean;
   capabilities?: StorefrontCapabilities;
-  route: StorefrontRouteState;
+  pageView: StorefrontPageView;
+  buyerOrderBucket: BuyerOrderBucket;
+  buyerInquirySubTab: BuyerInquirySubTab;
   filters: StorefrontFilterState;
   categories: CategoryOption[];
   categoriesLoaded?: boolean;
@@ -80,7 +425,6 @@ export interface StorefrontMainViewProps {
   favoriteCount?: number;
   footprintCount: number;
   onCloseProductDetail: () => void;
-  onRetryColdProduct?: () => void;
   onGoHome: () => void;
   onNavigateToMarket: () => void;
   onBackToCatalogFromShop: () => void;
@@ -93,7 +437,6 @@ export interface StorefrontMainViewProps {
     entries: Array<{ listingId: string; quantity: number }>,
     idempotencyKey?: string,
   ) => Promise<void>;
-  onActiveListingChange: (nextItem: CatalogItem) => void;
   onListingUnavailable: (listingId?: string) => void;
   onRequireLogin: (afterLogin: () => void) => void;
   onOpenBuyerCenter: (
@@ -126,7 +469,9 @@ export function StorefrontMainView({
   user,
   effectiveSessionChecking,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
-  route,
+  pageView,
+  buyerOrderBucket,
+  buyerInquirySubTab,
   filters,
   categories,
   categoriesLoaded = false,
@@ -148,7 +493,6 @@ export function StorefrontMainView({
   favoriteCount,
   footprintCount,
   onCloseProductDetail,
-  onRetryColdProduct,
   onGoHome,
   onNavigateToMarket,
   onBackToCatalogFromShop,
@@ -158,7 +502,6 @@ export function StorefrontMainView({
   onSelectProduct,
   onBuyNow,
   onAddBatchToCart,
-  onActiveListingChange,
   onListingUnavailable,
   onRequireLogin,
   onOpenBuyerCenter,
@@ -182,226 +525,159 @@ export function StorefrontMainView({
 }: StorefrontMainViewProps) {
   const factoryEnabled = isFactorySellerEnabled(capabilities);
   const selfOpOnly = isSelfOperatedOnly(capabilities);
+  const catalogElement = (
+    <CatalogGrid
+      user={user}
+      capabilities={capabilities}
+      categories={categories}
+      categoriesLoaded={categoriesLoaded}
+      allItems={allItems}
+      filteredItems={filteredItems}
+      loading={catalogLoading}
+      error={catalogError}
+      hasMore={catalogHasMore}
+      loadingMore={catalogLoadingMore}
+      loadMoreError={catalogLoadMoreError}
+      onLoadMore={onLoadMoreCatalog}
+      scene={filters.scene}
+      selectedCategory={filters.selectedCategory}
+      sellerFilter={filters.sellerFilter}
+      appliedKeyword={filters.appliedKeyword}
+      pickupOnly={filters.pickupOnly}
+      singleUnitOnly={filters.singleUnitOnly}
+      sampleOnly={filters.sampleOnly}
+      mixedBatchOnly={filters.mixedBatchOnly}
+      inspectionOnly={filters.inspectionOnly}
+      sortBy={filters.sortBy}
+      buyerStats={buyerStats}
+      buyerStatsError={buyerStatsError}
+      onRetryBuyerStats={onRetryBuyerStats}
+      favoriteIds={favoriteIds}
+      favoriteCount={favoriteCount}
+      footprintCount={footprintCount}
+      onSceneChange={(next) =>
+        dispatchFilter({ type: "SET_SCENE", scene: next })
+      }
+      onSelectCategory={(code) =>
+        dispatchFilter({ type: "SET_CATEGORY", category: code })
+      }
+      onSellerFilterChange={(next) =>
+        dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: next })
+      }
+      onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
+      onTogglePickupOnly={(val) =>
+        dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val })
+      }
+      onToggleSingleUnitOnly={(val) =>
+        dispatchFilter({
+          type: "SET_SINGLE_UNIT_ONLY",
+          singleUnitOnly: val,
+        })
+      }
+      onToggleSampleOnly={(val) =>
+        dispatchFilter({ type: "SET_SAMPLE_ONLY", sampleOnly: val })
+      }
+      onToggleMixedBatchOnly={(val) =>
+        dispatchFilter({
+          type: "SET_MIXED_BATCH_ONLY",
+          mixedBatchOnly: val,
+        })
+      }
+      onToggleInspectionOnly={(val) =>
+        dispatchFilter({
+          type: "SET_INSPECTION_ONLY",
+          inspectionOnly: val,
+        })
+      }
+      onSortChange={(next) =>
+        dispatchFilter({ type: "SET_SORT", sortBy: next })
+      }
+      onResetFilters={() => dispatchFilter({ type: "RESET_ALL" })}
+      onSelectProduct={onSelectProduct}
+      onQuickAddToCart={onQuickAddToCart}
+      onToggleFavorite={onToggleFavorite}
+      onOpenShop={onOpenShopFromCatalog}
+      onOpenAuth={(mode) => onOpenAuth(mode, "")}
+      onOpenBuyerCenter={onOpenBuyerCenter}
+      onOpenShopApply={onOpenShopApply}
+      onSwitchMerchant={onSwitchMerchant}
+      onOpenFavorites={onOpenFavorites}
+      onOpenFootprints={onOpenFootprints}
+      onRetry={onRetryCatalog}
+    />
+  );
+
   return (
     <>
       <main className="flex-1">
-        {route.pageView === "product" ? (
-          route.detailItem ? (
-            <Suspense fallback={<StorefrontRouteFallback />}>
-              <ProductDetailModal
-                initialItem={route.detailItem}
-                initialAction={route.detailInitialAction}
+        <Routes>
+          <Route path="/market" element={catalogElement} />
+          <Route
+            path="/market/product/:listingId"
+            element={
+              <ProductDetailRoute
+                user={user}
                 categories={categories}
-                isLoggedIn={Boolean(user)}
+                allItems={allItems}
                 cart={cart}
                 onClose={onCloseProductDetail}
                 onGoHome={onGoHome}
-                onSelectCategory={(code) => {
-                  dispatchFilter({ type: "RESET_TO_CATEGORY", category: code });
-                  onNavigateToMarket();
-                }}
+                onNavigateToMarket={onNavigateToMarket}
+                dispatchFilter={dispatchFilter}
                 onOpenShop={onOpenShop}
                 onBuyNow={onBuyNow}
                 onAddBatchToCart={onAddBatchToCart}
-                onActiveListingChange={onActiveListingChange}
                 onListingUnavailable={onListingUnavailable}
                 onRequireLogin={onRequireLogin}
-                onOpenMyQuotes={(subTab = "quotes") =>
-                  onOpenBuyerCenter("quotes", "ALL", subTab)
-                }
+                onOpenBuyerCenter={onOpenBuyerCenter}
                 onNotify={onNotify}
               />
-            </Suspense>
-          ) : route.coldProductLoading ? (
-            <div className={`${SF_CONTAINER} py-8`}>
-              <div className={SF_STATE_BOX}>
-                <div className={SF_SPINNER} />
-                <p className="text-console text-ink-muted">
-                  正在加载商品详情与实时库存…
-                </p>
-              </div>
-            </div>
-          ) : route.coldProductError ? (
-            <div className={`${SF_CONTAINER} py-8`}>
-              <div
-                className={`${SF_STATE_BOX} border-red-200`}
-                role="alert"
-                data-testid="product-load-error-state"
-              >
-                <h3 className="text-lg font-bold text-ink-storefront">
-                  商品详情加载失败
-                </h3>
-                <p className="text-console font-medium text-status-danger">
-                  {route.coldProductError}
-                </p>
-                <div className="mt-2 flex items-center gap-3">
-                  {onRetryColdProduct ? (
-                    <button
-                      type="button"
-                      className={SF_BTN_PRIMARY}
-                      onClick={onRetryColdProduct}
-                    >
-                      重新加载
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className={SF_BTN_OUTLINE}
-                    onClick={onGoHome}
-                  >
-                    返回商城首页
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : null
-        ) : route.pageView === "shop" && route.activeShopId ? (
-          <Suspense fallback={<StorefrontRouteFallback />}>
-            <ShopView
-              merchantId={route.activeShopId}
-              categories={categories}
-              categoriesLoaded={categoriesLoaded}
-              capabilities={capabilities}
-              favoriteIds={favoriteIds}
-              onToggleFavorite={onToggleFavorite}
-              onBackToMarket={onBackToCatalogFromShop}
-              onSelectProduct={onSelectProduct}
-              onQuickAddToCart={onQuickAddToCart}
-            />
-          </Suspense>
-        ) : route.pageView === "buyer-center" ? (
-          effectiveSessionChecking ? (
-            <StorefrontRouteFallback />
-          ) : user ? (
-            <Suspense fallback={<StorefrontRouteFallback />}>
-              <BuyerCenterView
-                key={buyerCenterRefreshKey}
-                userId={user.id}
+            }
+          />
+          <Route
+            path="/market/shop/:merchantId"
+            element={
+              <ShopRoute
+                categories={categories}
+                categoriesLoaded={categoriesLoaded}
                 capabilities={capabilities}
-                activeTab={route.buyerTab}
-                initialOrderBucket={route.buyerOrderBucket}
-                initialInquirySubTab={route.buyerInquirySubTab}
-                highlightOrderId={route.highlightOrderId}
-                onTabChange={onBuyerTabChange}
+                favoriteIds={favoriteIds}
+                onToggleFavorite={onToggleFavorite}
+                onBackToMarket={onBackToCatalogFromShop}
+                onSelectProduct={onSelectProduct}
+                onQuickAddToCart={onQuickAddToCart}
+              />
+            }
+          />
+          <Route
+            path="/market/buyer/:tab"
+            element={
+              <BuyerCenterRoute
+                user={user}
+                effectiveSessionChecking={effectiveSessionChecking}
+                capabilities={capabilities}
+                buyerOrderBucket={buyerOrderBucket}
+                buyerInquirySubTab={buyerInquirySubTab}
+                buyerCenterRefreshKey={buyerCenterRefreshKey}
+                onBuyerTabChange={onBuyerTabChange}
                 onOpenOrder={onOpenOrder}
-                onBackToMarket={onGoHome}
+                onGoHome={onGoHome}
                 onOpenShop={onOpenShop}
                 onOpenProductById={onOpenProductById}
                 onPayOrder={onPayOrder}
                 onCheckoutWithQuote={onCheckoutWithQuote}
                 onReorder={onReorder}
-                onDataChanged={onBuyerDataChanged}
+                onBuyerDataChanged={onBuyerDataChanged}
+                onOpenAuth={onOpenAuth}
                 onNotify={onNotify}
               />
-            </Suspense>
-          ) : (
-            <div className={`${SF_CONTAINER} py-8`}>
-              <div className={SF_STATE_BOX}>
-                <h3 className="text-base font-bold text-ink-storefront">
-                  请登录后查看买家采购中心
-                </h3>
-                <p className="text-console text-ink-muted">
-                  {capabilities.clearanceEnabled
-                    ? "登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址"
-                    : "登录后可管理采购订单、售后服务、电子发票与收货地址"}
-                </p>
-                <button
-                  type="button"
-                  className={SF_BTN_PRIMARY}
-                  onClick={() =>
-                    onOpenAuth("login", "请登录会员账号后查看买家采购中心")
-                  }
-                >
-                  立即登录
-                </button>
-              </div>
-            </div>
-          )
-        ) : (
-          <CatalogGrid
-            user={user}
-            capabilities={capabilities}
-            categories={categories}
-            categoriesLoaded={categoriesLoaded}
-            allItems={allItems}
-            filteredItems={filteredItems}
-            loading={catalogLoading}
-            error={catalogError}
-            hasMore={catalogHasMore}
-            loadingMore={catalogLoadingMore}
-            loadMoreError={catalogLoadMoreError}
-            onLoadMore={onLoadMoreCatalog}
-            scene={filters.scene}
-            selectedCategory={filters.selectedCategory}
-            sellerFilter={filters.sellerFilter}
-            appliedKeyword={filters.appliedKeyword}
-            pickupOnly={filters.pickupOnly}
-            singleUnitOnly={filters.singleUnitOnly}
-            sampleOnly={filters.sampleOnly}
-            mixedBatchOnly={filters.mixedBatchOnly}
-            inspectionOnly={filters.inspectionOnly}
-            sortBy={filters.sortBy}
-            buyerStats={buyerStats}
-            buyerStatsError={buyerStatsError}
-            onRetryBuyerStats={onRetryBuyerStats}
-            favoriteIds={favoriteIds}
-            favoriteCount={favoriteCount}
-            footprintCount={footprintCount}
-            onSceneChange={(next) =>
-              dispatchFilter({ type: "SET_SCENE", scene: next })
             }
-            onSelectCategory={(code) =>
-              dispatchFilter({ type: "SET_CATEGORY", category: code })
-            }
-            onSellerFilterChange={(next) =>
-              dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: next })
-            }
-            onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
-            onTogglePickupOnly={(val) =>
-              dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val })
-            }
-            onToggleSingleUnitOnly={(val) =>
-              dispatchFilter({
-                type: "SET_SINGLE_UNIT_ONLY",
-                singleUnitOnly: val,
-              })
-            }
-            onToggleSampleOnly={(val) =>
-              dispatchFilter({ type: "SET_SAMPLE_ONLY", sampleOnly: val })
-            }
-            onToggleMixedBatchOnly={(val) =>
-              dispatchFilter({
-                type: "SET_MIXED_BATCH_ONLY",
-                mixedBatchOnly: val,
-              })
-            }
-            onToggleInspectionOnly={(val) =>
-              dispatchFilter({
-                type: "SET_INSPECTION_ONLY",
-                inspectionOnly: val,
-              })
-            }
-            onSortChange={(next) =>
-              dispatchFilter({ type: "SET_SORT", sortBy: next })
-            }
-            onResetFilters={() => dispatchFilter({ type: "RESET_ALL" })}
-            onSelectProduct={onSelectProduct}
-            onQuickAddToCart={onQuickAddToCart}
-            onToggleFavorite={onToggleFavorite}
-            onOpenShop={onOpenShopFromCatalog}
-            onOpenAuth={(mode) => onOpenAuth(mode, "")}
-            onOpenBuyerCenter={onOpenBuyerCenter}
-            onOpenShopApply={onOpenShopApply}
-            onSwitchMerchant={onSwitchMerchant}
-            onOpenFavorites={onOpenFavorites}
-            onOpenFootprints={onOpenFootprints}
-            onRetry={onRetryCatalog}
           />
-        )}
+          <Route path="*" element={<Navigate to="/market" replace />} />
+        </Routes>
       </main>
 
-      {/* ⑦ 右侧统一垂直悬浮工具条（w-[64px] + whitespace-nowrap 彻底消除 3+1 孤字折行） */}
-      {route.pageView !== "buyer-center" && (
+      {pageView !== "buyer-center" && (
         <aside
           aria-label="快捷工具栏"
           className="fixed right-3 bottom-24 z-40 hidden w-[64px] flex-col overflow-hidden rounded-2xl border border-[#eceef2] bg-white/95 shadow-[0_8px_28px_rgba(15,23,42,0.10)] backdrop-blur-xs lg:flex"
@@ -451,7 +727,6 @@ export function StorefrontMainView({
         </aside>
       )}
 
-      {/* 极简底部保障与版权条 */}
       <footer className="mt-auto border-t border-line bg-surface py-6">
         <div
           className={`${SF_CONTAINER} flex flex-wrap items-center justify-between gap-4 text-dense text-ink-muted`}

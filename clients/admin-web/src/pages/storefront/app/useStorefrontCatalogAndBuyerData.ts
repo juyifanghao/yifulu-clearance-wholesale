@@ -112,12 +112,6 @@ export function useStorefrontCatalogAndBuyerData({
     }
     return Array.from(merged.values());
   }, [allItems, cachedBaseCatalogData, hasServerCapabilityFilter]);
-  const baseCatalogReady =
-    !hasServerCapabilityFilter &&
-    !catalogQuery.hasNextPage &&
-    !catalogQuery.isPending &&
-    !catalogQuery.isError &&
-    catalogQuery.isSuccess;
   const categories = useMemo(
     () => categoriesQuery.data ?? [],
     [categoriesQuery.data],
@@ -454,7 +448,6 @@ export function useStorefrontCatalogAndBuyerData({
     categoriesLoaded,
     allItems,
     baseCatalogItems,
-    baseCatalogReady,
     catalogLoading: catalogQuery.isPending,
     catalogError,
     catalogHasMore: Boolean(catalogQuery.hasNextPage),

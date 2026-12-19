@@ -169,7 +169,8 @@ afterEach(() => {
 });
 
 function mockStorefrontApis(cartCount = 2) {
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  const favIds = new Set<string>();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url.includes("/api/health")) {
       return Response.json({
@@ -205,6 +206,37 @@ function mockStorefrontApis(cartCount = 2) {
           unitPriceCents: 1280,
         })),
         merchantGroups: [],
+      });
+    }
+    if (url.includes("/api/buyer/favorites")) {
+      const items = [...favIds]
+        .map((id) => sampleItems.find((it) => it.id === id))
+        .filter((it): it is CatalogItem => Boolean(it))
+        .map((it) => ({
+          listingId: it.id,
+          scene: it.scene,
+          title: it.title,
+          firstImage: it.images?.[0] ?? "",
+          unitPriceCents: it.priceCents,
+          unit: it.unit ?? "件",
+          merchantId: it.merchantId,
+          shopName: it.merchantName,
+          sellerType: it.sellerType ?? "SELF_OPERATED",
+          availability: it.availability,
+          available: it.available > 0,
+          status: "available",
+          createdAt: "2026-12-19T00:00:00Z",
+        }));
+      return Response.json({ items, staleListingIds: [] });
+    }
+    if (url.includes("/api/commands/buyer.favoriteToggle")) {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { listingId?: string };
+      const id = parsed.listingId ?? "";
+      const favorited = !favIds.has(id);
+      if (favorited) favIds.add(id);
+      else favIds.delete(id);
+      return Response.json({
+        data: { listingId: id, favorited, totalCount: favIds.size },
       });
     }
     if (url.includes("/api/query")) {

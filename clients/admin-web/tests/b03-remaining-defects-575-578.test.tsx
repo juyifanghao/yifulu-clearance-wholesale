@@ -14,13 +14,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "../src/hooks/useAppQueryClient";
 import { ProductDetailModal } from "../src/pages/storefront/ProductDetailModal";
-import { StorefrontMainView } from "../src/pages/storefront/app/StorefrontMainView";
-import { INITIAL_STOREFRONT_FILTER_STATE } from "../src/pages/storefront/app/storefrontFilterReducer";
-import {
-  EMPTY_BUYER_STATS,
-  useStorefrontCatalogAndBuyerData,
-} from "../src/pages/storefront/app/useStorefrontCatalogAndBuyerData";
-import { useStorefrontNavigation } from "../src/pages/storefront/app/useStorefrontNavigation";
+import { StorefrontApp } from "../src/pages/storefront/StorefrontApp";
+import { useStorefrontCatalogAndBuyerData } from "../src/pages/storefront/app/useStorefrontCatalogAndBuyerData";
 import { resolveInquiryPieceUnit } from "../src/pages/storefront/product-detail/ProductInquiryDrawer";
 import {
   computeSteppedMatrixQty,
@@ -470,6 +465,26 @@ describe("B03 #578: HTTP 500 fault tolerance for deep-link detail, retry button,
       title: "重试后恢复的清仓设备",
     });
 
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({
+          status: "UP",
+          liveMode: false,
+          pcStorefrontEnabled: true,
+          enabledScenes: ["WHOLESALE", "CLEARANCE"],
+          allowedSellerTypes: ["SELF_OPERATED", "FACTORY", "MERCHANT"],
+        });
+      }
+      if (url.includes("/api/categories")) {
+        return Response.json([{ code: "EQUIPMENT", name: "商用设备", enabled: true }]);
+      }
+      if (url.includes("/api/catalog")) {
+        return Response.json({ items: [], nextCursor: null });
+      }
+      return Response.json({ items: [], nextCursor: null });
+    });
+
     vi.spyOn(storefrontApi, "loadCatalogDetail").mockImplementation(async () => {
       attempt += 1;
       if (attempt === 1) {
@@ -482,79 +497,15 @@ describe("B03 #578: HTTP 500 fault tolerance for deep-link detail, retry button,
       return loadedItem;
     });
 
-    const emptyItems: CatalogItem[] = [];
-    const emptyCategories = [{ code: "EQUIPMENT", name: "商用设备" }];
-    const emptyFavorites = new Set<string>();
-    const noop = () => undefined;
-    const asyncNoop = async () => undefined;
-    const recordNotice = (msg: string) => {
-      notices.push(msg);
-    };
-
-    function DeepLinkHarness() {
-      const suppressRef = useRef(false);
-      const nav = useStorefrontNavigation({
-        user: null,
-        allItems: emptyItems,
-        suppressMountResetRef: suppressRef,
-        requireLogin: noop,
-        onCloseCart: noop,
-        onNotify: recordNotice,
-      });
-      return (
-        <StorefrontMainView
-          user={null}
-          effectiveSessionChecking={false}
-          route={nav.route}
-          filters={INITIAL_STOREFRONT_FILTER_STATE}
-          categories={emptyCategories}
-          allItems={emptyItems}
-          filteredItems={emptyItems}
-          catalogLoading={false}
-          catalogError=""
-          buyerStats={EMPTY_BUYER_STATS}
-          buyerCenterRefreshKey={0}
-          cartItemCount={0}
-          favoriteIds={emptyFavorites}
-          footprintCount={0}
-          onCloseProductDetail={nav.handleCloseProductDetail}
-          onRetryColdProduct={nav.retryColdProduct}
-          onGoHome={nav.navigateToMarketHome}
-          onNavigateToMarket={nav.navigateToMarketHome}
-          onBackToCatalogFromShop={nav.backToCatalogFromShop}
-          dispatchFilter={noop}
-          onOpenShop={nav.openShopPage}
-          onOpenShopFromCatalog={nav.openShopFromCatalog}
-          onSelectProduct={nav.openProductDetailPage}
-          onBuyNow={noop}
-          onAddBatchToCart={asyncNoop}
-          onActiveListingChange={nav.handleActiveListingChange}
-          onListingUnavailable={noop}
-          onRequireLogin={noop}
-          onOpenBuyerCenter={nav.handleOpenBuyerCenter}
-          onBuyerTabChange={nav.handleBuyerTabChange}
-          onOpenProductById={(id) => void nav.handleOpenProductById(id)}
-          onPayOrder={noop}
-          onCheckoutWithQuote={noop}
-          onReorder={asyncNoop}
-          onBuyerDataChanged={noop}
-          onOpenAuth={noop}
-          onOpenShopApply={noop}
-          onSwitchMerchant={noop}
-          onOpenCart={noop}
-          onQuickAddToCart={asyncNoop}
-          onToggleFavorite={noop}
-          onOpenFavorites={noop}
-          onOpenFootprints={noop}
-          onRetryCatalog={noop}
-          onNotify={recordNotice}
-        />
-      );
-    }
-
     render(
       <QueryClientProvider client={qc}>
-        <DeepLinkHarness />
+        <StorefrontApp
+          user={null}
+          onUserChange={() => undefined}
+          onSwitchWorkspace={() => undefined}
+          onLogout={async () => undefined}
+          onNotify={(msg) => notices.push(msg)}
+        />
       </QueryClientProvider>,
     );
 
