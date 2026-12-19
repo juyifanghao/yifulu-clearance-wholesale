@@ -696,7 +696,8 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
         }
       }
       const effectiveAllowPickup = allowPickup && !pickupUnavailableReason;
-      const deliveryConflict = !allowShip && !allowPickup;
+      const hasUnavailableLine = lines.some((l) => l.availability === "UNAVAILABLE");
+      const deliveryConflict = !hasUnavailableLine && lines.length > 1 && !allowShip && !allowPickup;
       if (!blockedReason && deliveryConflict) {
         blockedReason = "所选商品配送方式冲突，请分开下单";
       } else if (!blockedReason && !allowShip && !effectiveAllowPickup) {

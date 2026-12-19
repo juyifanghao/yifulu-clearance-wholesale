@@ -311,6 +311,7 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(false, suspendedLine.get("available"));
                 assertEquals(false, suspendedCtx.get("allowShip"));
                 assertEquals(false, suspendedCtx.get("allowPickup"));
+                assertEquals(false, suspendedCtx.get("deliveryConflict"));
                 assertEquals("商品已下架或暂不可售", suspendedCtx.get("blockedReason"));
 
                 Map<String, Object> draftLotCtx = postJsonOk(rt, "/api/buyer/checkout-context", buyerToken, null,
@@ -324,6 +325,7 @@ class BuyerThinReadModelsMySqlIT {
                 assertEquals(false, draftLotLine.get("available"));
                 assertEquals(false, draftLotCtx.get("allowShip"));
                 assertEquals(false, draftLotCtx.get("allowPickup"));
+                assertEquals(false, draftLotCtx.get("deliveryConflict"));
                 assertEquals("商品已下架或暂不可售", draftLotCtx.get("blockedReason"));
 
                 // 3.6) 批发混批免单品起订量豁免 & 单品不满足起订量降级（不抛 HTTP 422）

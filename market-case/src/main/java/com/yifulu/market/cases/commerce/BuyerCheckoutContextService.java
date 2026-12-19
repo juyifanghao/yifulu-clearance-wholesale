@@ -177,7 +177,8 @@ public class BuyerCheckoutContextService {
             }
 
             boolean effectiveAllowPickup = allowPickup && pickupUnavailableReason.isEmpty();
-            boolean deliveryConflict = !allowShip && !allowPickup;
+            boolean hasUnavailableLine = lines.stream().anyMatch(l -> "UNAVAILABLE".equals(l.availability()));
+            boolean deliveryConflict = !hasUnavailableLine && lines.size() > 1 && !allowShip && !allowPickup;
             if (blockedReason.isEmpty() && deliveryConflict) {
                 blockedReason = "所选商品配送方式冲突，请分开下单";
             } else if (blockedReason.isEmpty() && !allowShip && !effectiveAllowPickup) {

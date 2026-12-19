@@ -616,6 +616,78 @@ describe("Slice-2B: Freight Modes, Negotiated Order Lock, and Clearance Disclosu
     expect(blocked.textContent).toContain("该整批重货暂无支持的自提网点");
   });
 
+  it("shows checkout-unavailable-state and calls onListingUnavailable (not delivery conflict) for a single unavailable listing", async () => {
+    const onListingUnavailable = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({ status: "UP", liveMode: false, pcStorefrontEnabled: true });
+      }
+      if (url.endsWith("/api/buyer/checkout-context")) {
+        return Response.json({
+          lines: [
+            {
+              listingId: "lst_suspended_01",
+              scene: "WHOLESALE",
+              title: "商品已下架或暂不可售",
+              firstImage: "",
+              quantity: 1,
+              unit: "",
+              unitPriceCents: 0,
+              lineGoodsCents: 0,
+              availability: "UNAVAILABLE",
+              available: false,
+              disclosureSummary: "",
+            },
+          ],
+          merchantId: "mer_freight_01",
+          shopName: "义乌重型设备仓",
+          legalName: "义乌重型设备仓",
+          servicePhone: "0579-88881234",
+          pickupAddress: "义乌市国际陆港物流园8号",
+          sellerType: "FACTORY",
+          taxPolicy: {
+            supportedInvoiceTypes: ["NORMAL"],
+            priceTaxInclusive: true,
+            freightInvoicable: true,
+            issueLeadDays: 7,
+          },
+          scene: "WHOLESALE",
+          requiresDisclosureAck: false,
+          allowShip: false,
+          allowPickup: false,
+          deliveryConflict: false,
+          defaultMethod: "",
+          availablePickupPoints: [],
+          blockedReason: "商品已下架或暂不可售",
+          pickupUnavailableReason: "所选商品不支持自提",
+          savedAddresses: [],
+        });
+      }
+      return Response.json({});
+    });
+
+    const qc = createAppQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <CheckoutModal
+          user={buyerUser}
+          selections={[{ listingId: "lst_suspended_01", quantity: 1 }]}
+          fromCart={false}
+          onListingUnavailable={onListingUnavailable}
+          onClose={() => undefined}
+          onViewOrderInCenter={() => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    const unavailable = await screen.findByTestId("checkout-unavailable-state");
+    expect(unavailable.textContent).toContain("商品已下架或暂不可售");
+    expect(screen.queryByTestId("checkout-delivery-conflict")).toBeNull();
+    expect(onListingUnavailable).toHaveBeenCalledTimes(1);
+  });
+
   it("submits merchant order.quoteFreight in ShippingPage and buyer order.confirmFreight in BuyerOrdersTab", async () => {
     const quotePayloads: Array<Record<string, unknown>> = [];
     const confirmPayloads: Array<Record<string, unknown>> = [];

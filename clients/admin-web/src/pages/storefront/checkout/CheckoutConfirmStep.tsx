@@ -74,12 +74,12 @@ const UNAVAILABLE_REASON_PATTERN =
   /(下架|不可售|不可交易|已过期|不存在|暂不可购买)/;
 
 function isCheckoutContextUnavailable(res: CheckoutBootstrapResult): boolean {
-  if (res.deliveryConflict) return false;
-  if (!res.allowShip && !res.allowPickup) return true;
   if (res.lines.length === 0) return true;
-  if (res.lines.every((line) => !line.available)) return true;
   if (res.lines.some((line) => line.availability === "UNAVAILABLE")) return true;
-  return Boolean(res.blockedReason) && UNAVAILABLE_REASON_PATTERN.test(res.blockedReason);
+  if (res.lines.every((line) => !line.available)) return true;
+  if (Boolean(res.blockedReason) && UNAVAILABLE_REASON_PATTERN.test(res.blockedReason)) return true;
+  if (res.deliveryConflict) return false;
+  return !res.allowShip && !res.allowPickup;
 }
 
 const INITIAL_INIT_STATE: CheckoutInitState = {
