@@ -30,9 +30,13 @@ export function buildBuyerCenterPath(tab: BuyerCenterTab): string {
   return `/market/buyer/${buyerTabToHashSegment(tab)}`;
 }
 
-export function buildBuyerOrderHash(orderId?: string): string {
+export function buildBuyerOrderPath(orderId?: string): string {
   const cleanId = orderId?.trim() ?? "";
   return cleanId
-    ? `#market/buyer/orders?order=${encodeURIComponent(cleanId)}`
-    : `#market/buyer/${buyerTabToHashSegment("orders")}`;
+    ? `/market/buyer/orders?order=${encodeURIComponent(cleanId)}`
+    : buildBuyerCenterPath("orders");
+}
+
+export function buildBuyerOrderHash(orderId?: string): string {
+  return `#${buildBuyerOrderPath(orderId).slice(1)}`;
 }

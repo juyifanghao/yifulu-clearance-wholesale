@@ -15,10 +15,6 @@ import {
 } from "react-router-dom";
 import { createHashRouterWindow } from "../../app/AppWorkspaceHelpers";
 import { resolveMerchantEntry } from "../../domain/merchantEntry";
-import type { BuyerFavoriteItemResponseDTO } from "../../generated/contracts";
-import { useAppQueryClient } from "../../hooks/useAppQueryClient";
-import { queryKeys } from "../../queries/queryKeys";
-import { useStorefrontFavoritesQuery } from "../../queries/storefrontQueries";
 import {
   SESSION_CLEARED_EVENT,
   SESSION_EXPIRED_EVENT,
@@ -50,15 +46,12 @@ import {
 } from "./app/StorefrontOverlays";
 import { StorefrontRecoveryBanner } from "./app/StorefrontRecoveryBanner";
 import { useStorefrontCatalogAndBuyerData } from "./app/useStorefrontCatalogAndBuyerData";
+import { useStorefrontFavorites } from "./app/useStorefrontFavorites";
 import { clearCheckoutDeliveryDraft } from "./checkout/checkoutDraftStorage";
-import {
-  isDirectPublicMediaUrl,
-  storefrontApi,
-  translateStorefrontError,
-} from "./storefrontApi";
+import { storefrontApi } from "./storefrontApi";
 import {
   buildBuyerCenterPath,
-  buildBuyerOrderHash,
+  buildBuyerOrderPath,
   buildStorefrontProductPath,
   buildStorefrontShopPath,
 } from "./storefrontRouting";
@@ -88,31 +81,6 @@ function pageViewFromPathname(pathname: string): StorefrontPageView {
   if (pathname.startsWith("/market/shop/")) return "shop";
   if (pathname.startsWith("/market/buyer/")) return "buyer-center";
   return "market";
-}
-
-function mapFavoriteDtoToCatalogItem(
-  fav: BuyerFavoriteItemResponseDTO,
-): CatalogItem {
-  const isClearance = fav.scene === "CLEARANCE";
-  const priceCents = fav.unitPriceCents ?? 0;
-  const images = fav.firstImage ? [fav.firstImage] : [];
-  return {
-    id: fav.listingId,
-    scene: isClearance ? "CLEARANCE" : "WHOLESALE",
-    merchantId: fav.merchantId,
-    merchantName: fav.shopName,
-    sellerType: fav.sellerType,
-    available: fav.available ? 1 : 0,
-    availability: fav.availability,
-    title: fav.title,
-    category: "",
-    priceCents,
-    moqUnitPriceCents: priceCents,
-    unit: fav.unit || undefined,
-    images: isClearance ? undefined : images,
-    publicUrl: isDirectPublicMediaUrl(fav.firstImage) ? fav.firstImage : undefined,
-    disclosure: isClearance && images.length > 0 ? { images } : undefined,
-  };
 }
 
 function EnsureStorefrontRouter({ children }: { children: ReactNode }) {
@@ -148,7 +116,6 @@ function StorefrontAppInner({
   onLogout,
   onNotify,
 }: StorefrontAppProps) {
-  const queryClient = useAppQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const pageView = pageViewFromPathname(location.pathname);
@@ -233,6 +200,7 @@ function StorefrontAppInner({
     setCheckoutState(null);
     setCartOpen(false);
     setOpenShopModal(false);
+    setQuickListMode(null);
     pendingAfterLoginRef.current = null;
     pendingBuyerRouteAuthRef.current = false;
     setAuthModal((prev) =>
@@ -279,7 +247,6 @@ function StorefrontAppInner({
     onOpenCartDrawer: handleOpenCartDrawer,
     onNotify,
   });
-  const favoritesQuery = useStorefrontFavoritesQuery(user?.id);
 
   useEffect(() => {
     if (user || !storefrontApi.hasSessionToken()) {
@@ -550,11 +517,8 @@ function StorefrontAppInner({
   const openOrderInBuyerCenter = useCallback(
     (orderId: string) => {
       const cleanId = orderId.trim();
-      navigate(
-        cleanId
-          ? buildBuyerOrderHash(cleanId).slice(1)
-          : buildBuyerCenterPath("orders"),
-      );
+      if (cleanId) setBuyerOrderBucket("ALL");
+      navigate(buildBuyerOrderPath(cleanId));
       if (!cleanId) window.scrollTo(0, 0);
     },
     [navigate],
@@ -630,42 +594,6 @@ function StorefrontAppInner({
     [openProductDetailPage, recordProductFootprint],
   );
 
-  const invalidateFavorites = useCallback(
-    async (actorId: string) => {
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.buyer.resource(actorId, "favorites"),
-      });
-    },
-    [queryClient],
-  );
-
-  const handleToggleFavorite = useCallback(
-    (item: CatalogItem) => {
-      requireLogin((loggedUser) => {
-        void (async () => {
-          try {
-            const res = await storefrontApi.toggleBuyerFavorite(item.id);
-            if (activeUserIdRef.current !== loggedUser.id) return;
-            await invalidateFavorites(loggedUser.id);
-            onNotify(
-              res.favorited
-                ? `已收藏「${item.title}」`
-                : `已取消收藏「${item.title}」`,
-              "info",
-            );
-          } catch (cause) {
-            if (activeUserIdRef.current !== loggedUser.id) return;
-            onNotify(
-              translateStorefrontError(cause, "收藏操作失败，请稍后重试"),
-              "warning",
-            );
-          }
-        })();
-      }, "请登录会员账号后收藏常购货源");
-    },
-    [invalidateFavorites, onNotify, requireLogin],
-  );
-
   const handleOpenFavorites = useCallback(() => {
     requireLogin(
       () => setQuickListMode("favorites"),
@@ -678,31 +606,20 @@ function StorefrontAppInner({
     [data.baseCatalogItems],
   );
 
-  const favoriteResponse = user ? favoritesQuery.data : undefined;
-  const staleFavoriteIds = useMemo(
-    () => favoriteResponse?.staleListingIds ?? [],
-    [favoriteResponse?.staleListingIds],
-  );
-  const availableFavoriteDtos = useMemo(() => {
-    const staleSet = new Set(staleFavoriteIds);
-    return (favoriteResponse?.items ?? []).filter(
-      (it) => it.status !== "stale" && !staleSet.has(it.listingId),
-    );
-  }, [favoriteResponse?.items, staleFavoriteIds]);
-
-  const favoriteIdSet = useMemo(
-    () => new Set(availableFavoriteDtos.map((it) => it.listingId)),
-    [availableFavoriteDtos],
-  );
-
-  const favoriteItems = useMemo(
-    () =>
-      availableFavoriteDtos.map(
-        (fav) =>
-          baseCatalogById.get(fav.listingId) ?? mapFavoriteDtoToCatalogItem(fav),
-      ),
-    [availableFavoriteDtos, baseCatalogById],
-  );
+  const {
+    staleFavoriteIds,
+    favoriteIdSet,
+    favoriteItems,
+    handleToggleFavorite,
+    handleRemoveFavorite,
+    handleClearStaleFavorites,
+  } = useStorefrontFavorites({
+    user,
+    activeUserIdRef,
+    baseCatalogById,
+    requireLogin,
+    onNotify,
+  });
 
   const footprintItems = useMemo(
     () =>
@@ -711,52 +628,6 @@ function StorefrontAppInner({
         .filter((it): it is CatalogItem => Boolean(it)),
     [baseCatalogById, footprintIds],
   );
-
-  const handleRemoveFavorite = useCallback(
-    (listingId: string) => {
-      if (!user) return;
-      const target = favoriteItems.find((it) => it.id === listingId);
-      void (async () => {
-        try {
-          await storefrontApi.toggleBuyerFavorite(listingId);
-          if (activeUserIdRef.current !== user.id) return;
-          await invalidateFavorites(user.id);
-          onNotify(
-            target ? `已取消收藏「${target.title}」` : "已移除失效收藏",
-            "info",
-          );
-        } catch (cause) {
-          if (activeUserIdRef.current !== user.id) return;
-          onNotify(
-            translateStorefrontError(cause, "取消收藏失败，请稍后重试"),
-            "warning",
-          );
-        }
-      })();
-    },
-    [favoriteItems, invalidateFavorites, onNotify, user],
-  );
-
-  const handleClearStaleFavorites = useCallback(() => {
-    if (!user) return;
-    void (async () => {
-      try {
-        const res = await storefrontApi.clearStaleBuyerFavorites();
-        if (activeUserIdRef.current !== user.id) return;
-        await invalidateFavorites(user.id);
-        onNotify(
-          `已清理 ${res.removedCount || staleFavoriteIds.length} 件失效收藏`,
-          "info",
-        );
-      } catch (cause) {
-        if (activeUserIdRef.current !== user.id) return;
-        onNotify(
-          translateStorefrontError(cause, "清理失效收藏失败，请稍后重试"),
-          "warning",
-        );
-      }
-    })();
-  }, [invalidateFavorites, onNotify, staleFavoriteIds.length, user]);
 
   const heroSeamless =
     pageView === "market" &&

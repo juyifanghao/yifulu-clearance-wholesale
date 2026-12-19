@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, type Dispatch } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type Dispatch } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Navigate,
@@ -128,8 +128,11 @@ function ProductDetailRoute({
   const navigate = useNavigate();
   const queryClient = useAppQueryClient();
   const handledErrorKeyRef = useRef("");
+  const [siblingSeed, setSiblingSeed] = useState<CatalogItem | null>(null);
 
   const cachedItem = allItems.find((item) => item.id === listingId) ?? null;
+  const warmItem =
+    (siblingSeed?.id === listingId ? siblingSeed : null) ?? cachedItem;
   const locationAction = (
     location.state as { initialAction?: "bid" } | null | undefined
   )?.initialAction;
@@ -141,7 +144,7 @@ function ProductDetailRoute({
   const detailQuery = useQuery(
     {
       queryKey: queryKeys.buyer.resource(null, "catalog-detail", { listingId }),
-      enabled: Boolean(listingId),
+      enabled: Boolean(listingId) && !warmItem,
       staleTime: 0,
       retry: false,
       queryFn: async ({ signal }) => {
@@ -174,9 +177,7 @@ function ProductDetailRoute({
   }
 
   const activeItem =
-    detailQuery.data && detailQuery.data.id === listingId
-      ? detailQuery.data
-      : cachedItem;
+    warmItem ?? (detailQuery.data?.id === listingId ? detailQuery.data : null);
 
   if (activeItem) {
     return (
@@ -197,6 +198,7 @@ function ProductDetailRoute({
           onBuyNow={onBuyNow}
           onAddBatchToCart={onAddBatchToCart}
           onActiveListingChange={(nextItem) => {
+            setSiblingSeed(nextItem);
             navigate(buildStorefrontProductPath(nextItem.id), { replace: true });
           }}
           onListingUnavailable={onListingUnavailable}

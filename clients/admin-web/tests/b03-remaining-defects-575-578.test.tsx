@@ -608,4 +608,91 @@ describe("B03 #578: HTTP 500 fault tolerance for deep-link detail, retry button,
     expect(ivoryBtn.textContent).toContain("当前");
     expect(blackBtn.textContent).not.toContain("当前");
   });
+
+  it("keeps ProductDetailModal mounted without duplicate route fetch when cold deep-link switches to an uncached sibling SKU", async () => {
+    window.location.hash = "#market/product/sku_low_5";
+    const qc = createAppQueryClient();
+    const lowDetail = makeMultiSkuOddLowStockDetail();
+    const highSibling = lowDetail.siblingSkus!.find(
+      (s) => s.listingId === "sku_high_40",
+    )!;
+    const highDetail: CatalogDetail = {
+      ...lowDetail,
+      id: highSibling.listingId,
+      skuCode: highSibling.skuCode,
+      specs: highSibling.specs,
+      available: highSibling.available,
+      minOrderQty: highSibling.minOrderQty,
+      purchaseStep: highSibling.purchaseStep,
+      tiers: highSibling.tiers,
+    };
+
+    const loadCalls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/health")) {
+        return Response.json({
+          status: "UP",
+          liveMode: false,
+          pcStorefrontEnabled: true,
+          enabledScenes: ["WHOLESALE", "CLEARANCE"],
+          allowedSellerTypes: ["SELF_OPERATED", "FACTORY", "MERCHANT"],
+        });
+      }
+      if (url.includes("/api/categories")) {
+        return Response.json([{ code: "PACKAGING", name: "包装耗材", enabled: true }]);
+      }
+      if (url.includes("/api/catalog?")) {
+        return Response.json({ items: [], nextCursor: null });
+      }
+      if (url.includes("/api/shops/mer_b03")) {
+        return Response.json({
+          merchantId: "mer_b03",
+          shopName: "易富路自营仓",
+          sellerType: "SELF_OPERATED",
+        });
+      }
+      return Response.json({ items: [], nextCursor: null });
+    });
+
+    vi.spyOn(storefrontApi, "loadCatalogDetail").mockImplementation(async (id) => {
+      loadCalls.push(id);
+      if (id === "sku_low_5") return lowDetail;
+      if (id === "sku_high_40") return highDetail;
+      throw new Error(`unexpected listing ${id}`);
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StorefrontApp
+          user={null}
+          onUserChange={() => undefined}
+          onSwitchWorkspace={() => undefined}
+          onLogout={async () => undefined}
+          onNotify={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    const blackBtn = await screen.findByRole("button", { name: /^经典黑/ });
+    const qtyInputBefore = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+    fireEvent.change(qtyInputBefore, { target: { value: "4" } });
+    expect(qtyInputBefore.value).toBe("4");
+    const callsBeforeSwitch = loadCalls.length;
+
+    fireEvent.click(blackBtn);
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#market/product/sku_high_40");
+      expect(
+        screen.getByRole("button", { name: /^经典黑/ }).textContent,
+      ).toContain("当前");
+    });
+
+    // ProductDetailModal instance stayed mounted (same input DOM node & matrix qty preserved)
+    expect(qtyInputBefore.isConnected).toBe(true);
+    expect(qtyInputBefore.value).toBe("4");
+    // Only the sibling fetch triggered by ProductDetailModal occurred (no extra route-level refetch)
+    expect(loadCalls.slice(callsBeforeSwitch)).toEqual(["sku_high_40"]);
+  });
 });
