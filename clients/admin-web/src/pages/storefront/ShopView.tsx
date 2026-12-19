@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronLeft, FileText, MapPin, Phone, Search, X } from "lucide-react";
 import {
+  flattenCatalogPages,
   useStorefrontCatalogQuery,
   useStorefrontShopQuery,
 } from "../../queries/storefrontQueries";
@@ -82,13 +83,20 @@ export function ShopView({
 
   const shop = shopQueryResult.data ?? null;
   const items = useMemo(
-    () => catalogQueryResult.data ?? [],
+    () => flattenCatalogPages(catalogQueryResult.data),
     [catalogQueryResult.data],
   );
   const loading = shopQueryResult.isPending || catalogQueryResult.isPending;
-  const rawError = shopQueryResult.error ?? catalogQueryResult.error;
+  const catalogPageError =
+    catalogQueryResult.error && !catalogQueryResult.isFetchNextPageError
+      ? catalogQueryResult.error
+      : null;
+  const rawError = shopQueryResult.error ?? catalogPageError;
   const error = rawError
     ? translateStorefrontError(rawError, "店铺信息暂时未能读取")
+    : "";
+  const catalogLoadMoreError = catalogQueryResult.isFetchNextPageError
+    ? translateStorefrontError(catalogQueryResult.error, "更多本店商品加载失败")
     : "";
 
   const hasCategoryDict = categoriesLoaded || categories.length > 0;
@@ -509,7 +517,7 @@ export function ShopView({
             )}
           </section>
 
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && !catalogQueryResult.hasNextPage ? (
             <div className={SF_STATE_BOX}>
               <h3 className="text-base font-bold text-ink-storefront">
                 当前筛选下暂无本店在售商品
@@ -530,14 +538,64 @@ export function ShopView({
               </button>
             </div>
           ) : (
-            <ProductCardGrid
-              items={filtered}
-              multiSkuKeys={multiSkuKeys}
-              favoriteIds={favoriteIds}
-              onSelectProduct={onSelectProduct}
-              onQuickAddToCart={onQuickAddToCart}
-              onToggleFavorite={onToggleFavorite}
-            />
+            <>
+              {filtered.length > 0 ? (
+                <ProductCardGrid
+                  items={filtered}
+                  multiSkuKeys={multiSkuKeys}
+                  favoriteIds={favoriteIds}
+                  onSelectProduct={onSelectProduct}
+                  onQuickAddToCart={onQuickAddToCart}
+                  onToggleFavorite={onToggleFavorite}
+                />
+              ) : (
+                <div className={SF_STATE_BOX}>
+                  <h3 className="text-base font-bold text-ink-storefront">
+                    当前已加载商品中暂无匹配结果
+                  </h3>
+                  <p className="text-console text-ink-muted">
+                    可继续加载更多本店商品，或清空筛选查看全部
+                  </p>
+                  <button
+                    type="button"
+                    className={SF_BTN_OUTLINE}
+                    onClick={() => {
+                      setScene("ALL");
+                      setShopCategory("ALL");
+                      setShopQuery("");
+                    }}
+                  >
+                    查看本店全部商品
+                  </button>
+                </div>
+              )}
+              {(catalogQueryResult.hasNextPage || catalogLoadMoreError) && (
+                <div className="flex flex-col items-center gap-2 pt-2">
+                  {catalogLoadMoreError && (
+                    <p className="text-dense text-status-danger" role="alert">
+                      {catalogLoadMoreError}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="shop-load-more-btn"
+                    className={SF_BTN_OUTLINE}
+                    disabled={catalogQueryResult.isFetchingNextPage}
+                    onClick={() => {
+                      if (!catalogQueryResult.isFetchingNextPage) {
+                        void catalogQueryResult.fetchNextPage();
+                      }
+                    }}
+                  >
+                    {catalogQueryResult.isFetchingNextPage
+                      ? "加载中…"
+                      : catalogLoadMoreError
+                        ? "重试加载更多"
+                        : "加载更多"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

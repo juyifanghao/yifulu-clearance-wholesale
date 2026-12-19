@@ -145,7 +145,10 @@ describe("B04 #566: Cart 500 error state & retry + buyerStats error awareness", 
     vi.spyOn(buyerClient, "loadCategories").mockResolvedValue([
       { code: "GENERAL", name: "日用百货" },
     ]);
-    vi.spyOn(buyerClient, "loadCatalog").mockResolvedValue([]);
+    vi.spyOn(buyerClient, "loadCatalogPage").mockResolvedValue({
+      items: [],
+      nextCursor: null,
+    });
     vi.spyOn(buyerClient, "loadBuyerOrders").mockResolvedValue([]);
     vi.spyOn(buyerClient, "loadBuyerQuotes").mockResolvedValue([]);
     vi.spyOn(buyerClient, "loadBuyerAppointments").mockResolvedValue([]);

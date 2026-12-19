@@ -66,6 +66,10 @@ export interface StorefrontMainViewProps {
   filteredItems: CatalogItem[];
   catalogLoading: boolean;
   catalogError: string;
+  catalogHasMore?: boolean;
+  catalogLoadingMore?: boolean;
+  catalogLoadMoreError?: string;
+  onLoadMoreCatalog?: () => void;
   buyerStats: BuyerLiveStats;
   buyerStatsError?: string;
   onRetryBuyerStats?: () => void;
@@ -130,6 +134,10 @@ export function StorefrontMainView({
   filteredItems,
   catalogLoading,
   catalogError,
+  catalogHasMore = false,
+  catalogLoadingMore = false,
+  catalogLoadMoreError = "",
+  onLoadMoreCatalog,
   buyerStats,
   buyerStatsError = "",
   onRetryBuyerStats,
@@ -319,6 +327,10 @@ export function StorefrontMainView({
             filteredItems={filteredItems}
             loading={catalogLoading}
             error={catalogError}
+            hasMore={catalogHasMore}
+            loadingMore={catalogLoadingMore}
+            loadMoreError={catalogLoadMoreError}
+            onLoadMore={onLoadMoreCatalog}
             scene={filters.scene}
             selectedCategory={filters.selectedCategory}
             sellerFilter={filters.sellerFilter}

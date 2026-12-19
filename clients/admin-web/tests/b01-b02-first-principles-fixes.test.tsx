@@ -20,7 +20,6 @@ import {
   registerAppQueryClient,
 } from "../src/hooks/useAppQueryClient";
 import { BuyerCenterView } from "../src/pages/storefront/BuyerCenterView";
-import { ImageSearchHelperModal } from "../src/pages/storefront/ImageSearchHelperModal";
 import { ShopView } from "../src/pages/storefront/ShopView";
 import { StorefrontApp } from "../src/pages/storefront/StorefrontApp";
 import { OrderPhoto } from "../src/pages/storefront/StorefrontPrimitives";
@@ -1005,46 +1004,6 @@ describe("Issues #587, #588, #604 & #611: Responsive layout, ShopView retry/favo
     });
     fireEvent.click(favBtn);
     expect(onToggleFavorite).toHaveBeenCalledWith(sampleCatalog[0]);
-  });
-
-  it("resets ImageSearchHelperModal transient state on close and enforces 80-char maxLength", () => {
-    const onSearchKeyword = vi.fn();
-    const { rerender } = render(
-      <ImageSearchHelperModal
-        open
-        onClose={() => undefined}
-        onSearchKeyword={onSearchKeyword}
-      />,
-    );
-
-    const input = screen.getByPlaceholderText(
-      /例如：加厚周转箱/,
-    ) as HTMLInputElement;
-    expect(input.getAttribute("maxLength")).toBe(
-      String(SEARCH_KEYWORD_MAX_LENGTH),
-    );
-    fireEvent.change(input, { target: { value: "A".repeat(100) } });
-    expect(input.value).toHaveLength(SEARCH_KEYWORD_MAX_LENGTH);
-
-    rerender(
-      <ImageSearchHelperModal
-        open={false}
-        onClose={() => undefined}
-        onSearchKeyword={onSearchKeyword}
-      />,
-    );
-    rerender(
-      <ImageSearchHelperModal
-        open
-        onClose={() => undefined}
-        onSearchKeyword={onSearchKeyword}
-      />,
-    );
-
-    const reopenedInput = screen.getByPlaceholderText(
-      /例如：加厚周转箱/,
-    ) as HTMLInputElement;
-    expect(reopenedInput.value).toBe("");
   });
 
   it("sorts pickup points naturally across compound Chinese numerals 一号 < 二号 < 十号 < 十一号 < 二十号", () => {

@@ -159,7 +159,9 @@ export function CheckoutPaymentStep({
       ),
       enabled: Boolean(initialOrderId),
       queryFn: async ({ signal }) => {
-        const list = await storefrontApi.loadBuyerPayments(signal);
+        const list = await storefrontApi.loadBuyerPayments(signal, {
+          orderId: initialOrderId,
+        });
         return list.find((p) => p.orderId === initialOrderId) ?? null;
       },
     },

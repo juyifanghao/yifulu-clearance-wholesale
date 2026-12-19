@@ -457,7 +457,7 @@ describe("V5 Lane 2 (#678, #682): BuyerFrequentItemsTab & reorder notification h
     const onNotify = vi.fn();
     const onOpenCartDrawer = vi.fn();
 
-    vi.spyOn(storefrontApi, "loadCatalog").mockResolvedValue({
+    vi.spyOn(storefrontApi, "loadCatalogPage").mockResolvedValue({
       items: [],
       nextCursor: null,
     });

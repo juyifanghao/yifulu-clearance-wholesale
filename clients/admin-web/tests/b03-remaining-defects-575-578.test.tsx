@@ -315,7 +315,10 @@ describe("B03 #576: Guest odd-step Add-to-Cart waits for GET /api/cart after log
       Response.json({ status: "UP", pcStorefrontEnabled: true }),
     );
     vi.spyOn(storefrontApi, "loadCategories").mockResolvedValue([]);
-    vi.spyOn(storefrontApi, "loadCatalog").mockResolvedValue([oddItem]);
+    vi.spyOn(storefrontApi, "loadCatalogPage").mockResolvedValue({
+      items: [oddItem],
+      nextCursor: null,
+    });
     vi.spyOn(storefrontApi, "loadCart").mockImplementation(async () => {
       callOrder.push("GET /api/cart");
       return serverCart;

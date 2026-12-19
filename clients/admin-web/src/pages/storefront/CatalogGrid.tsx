@@ -34,6 +34,10 @@ export function CatalogGrid({
   filteredItems,
   loading,
   error,
+  hasMore = false,
+  loadingMore = false,
+  loadMoreError = "",
+  onLoadMore,
   scene,
   selectedCategory,
   sellerFilter,
@@ -81,6 +85,10 @@ export function CatalogGrid({
   filteredItems: CatalogItem[];
   loading: boolean;
   error: string;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreError?: string;
+  onLoadMore?: () => void;
   scene: StorefrontScene;
   selectedCategory: string;
   sellerFilter: StorefrontSellerFilter;
@@ -239,6 +247,10 @@ export function CatalogGrid({
           favoriteIds={favoriteIds}
           loading={loading}
           error={error}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          loadMoreError={loadMoreError}
+          onLoadMore={onLoadMore}
           onResetFilters={onResetFilters}
           onSelectProduct={onSelectProduct}
           onQuickAddToCart={onQuickAddToCart}

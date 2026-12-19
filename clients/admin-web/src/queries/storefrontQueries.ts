@@ -1,5 +1,10 @@
 import { useMemo } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import type { AfterSalesPoolsSnapshot } from "../domain/afterSalesPoolCap";
 import {
   resolveBuyerAppointmentValidity,
@@ -29,7 +34,7 @@ import {
 } from "../domain/storefrontTypes";
 import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQueryClient";
 import { buyerClient, type CatalogQueryParams } from "../services/buyerClient";
-import { httpClient } from "../services/httpClient";
+import { httpClient, type PagedResponse } from "../services/httpClient";
 import type { CategoryOption, HealthStatus, LiveUser } from "../types";
 import { classifyQueryError, type QueryErrorInfo } from "../utils/queryError";
 import { queryKeys } from "./queryKeys";
@@ -179,31 +184,68 @@ export function useStorefrontCategoriesQuery(scene?: string) {
   );
 }
 
+export function flattenCatalogPages(
+  data: InfiniteData<PagedResponse<CatalogItem>> | undefined,
+): CatalogItem[] {
+  if (!data?.pages?.length) return [];
+  const seen = new Set<string>();
+  const merged: CatalogItem[] = [];
+  for (const page of data.pages) {
+    for (const item of page.items) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+export function buildStorefrontCatalogQueryKey(
+  params: CatalogQueryParams = {},
+) {
+  return queryKeys.buyer.resource(null, "catalog", {
+    scene: params.scene,
+    category: params.category,
+    q: params.q,
+    merchantId: params.merchantId,
+    saleMode: params.saleMode,
+    sortBy: params.sortBy,
+    inStockOnly: Boolean(params.inStockOnly),
+    singleUnitOnly: Boolean(params.singleUnitOnly),
+    sampleOnly: Boolean(params.sampleOnly),
+    mixedBatchOnly: Boolean(params.mixedBatchOnly),
+    inspectionOnly: Boolean(params.inspectionOnly),
+  });
+}
+
 export function useStorefrontCatalogQuery(
   params: CatalogQueryParams = {},
   enabled = true,
 ) {
   const queryClient = useAppQueryClient();
-  return useQuery<CatalogItem[]>(
+  return useInfiniteQuery<PagedResponse<CatalogItem>>(
     {
-      queryKey: queryKeys.buyer.resource(null, "catalog", {
-        scene: params.scene,
-        category: params.category,
-        q: params.q,
-        merchantId: params.merchantId,
-        saleMode: params.saleMode,
-        sortBy: params.sortBy,
-        inStockOnly: Boolean(params.inStockOnly),
-        singleUnitOnly: Boolean(params.singleUnitOnly),
-        sampleOnly: Boolean(params.sampleOnly),
-        mixedBatchOnly: Boolean(params.mixedBatchOnly),
-        inspectionOnly: Boolean(params.inspectionOnly),
-      }),
+      queryKey: buildStorefrontCatalogQueryKey(params),
       enabled,
-      queryFn: async ({ signal }) => {
-        const items = await buyerClient.loadCatalog({ ...params, signal });
-        seedListingSnapshotsInCache(queryClient, items);
-        return items;
+      initialPageParam: null as string | null,
+      queryFn: async ({ pageParam, signal }) => {
+        const page = await buyerClient.loadCatalogPage({
+          ...params,
+          cursor: typeof pageParam === "string" ? pageParam : undefined,
+          signal,
+        });
+        seedListingSnapshotsInCache(queryClient, page.items);
+        return page;
+      },
+      getNextPageParam: (lastPage, allPages) => {
+        const next = lastPage.nextCursor ? lastPage.nextCursor.trim() : "";
+        if (!next) return undefined;
+        for (let i = 0; i < allPages.length - 1; i += 1) {
+          if ((allPages[i]?.nextCursor ?? "").trim() === next) {
+            return undefined;
+          }
+        }
+        return next;
       },
     },
     queryClient,
