@@ -250,6 +250,17 @@ class P1OssPublicPrivateAndMultipartTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("FILE_SIZE_LIMIT"));
 
+        // 7b. 超过 5MB 上限的 PDF（5MB+1 字节）-> 422 FILE_SIZE_LIMIT 且零对象写入
+        byte[] oversizedPdf = new byte[5 * 1024 * 1024 + 1];
+        System.arraycopy(VALID_PDF, 0, oversizedPdf, 0, VALID_PDF.length);
+        mockMvc.perform(multipart("/api/evidence/upload")
+                .file(new MockMultipartFile("file", "too-big-invoice.pdf", "application/pdf", oversizedPdf))
+                .param("purpose", "INVOICE")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + finance.token())
+                .header("Idempotency-Key", "p1-mp-oversize-pdf-01"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("FILE_SIZE_LIMIT"));
+
         // 8. 未登录 Multipart 上传前置鉴权拦截 -> 401 UNAUTHORIZED + Connection: close
         mockMvc.perform(multipart("/api/evidence/upload")
                 .file(new MockMultipartFile("file", "anon.png", "image/png", VALID_PNG))
@@ -261,6 +272,19 @@ class P1OssPublicPrivateAndMultipartTest {
 
         assertEquals(putsAfterValid, spyStorage.putObjectCalls.get(),
                 "任何被拒绝的上传都不得写入对象存储");
+
+        // 9. 3MB 合法 PDF（超过 2MB 图片线但在 5MB PDF 限额内）-> 200 COMMITTED
+        byte[] mediumPdf = new byte[3 * 1024 * 1024];
+        System.arraycopy(VALID_PDF, 0, mediumPdf, 0, VALID_PDF.length);
+        mockMvc.perform(multipart("/api/evidence/upload")
+                .file(new MockMultipartFile("file", "scanned-invoice-3mb.pdf", "application/pdf", mediumPdf))
+                .param("purpose", "INVOICE")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + finance.token())
+                .header("Idempotency-Key", "p1-mp-medium-pdf-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.txOutcome").value("COMMITTED"))
+                .andExpect(jsonPath("$.data.mediaType").value("application/pdf"));
+        assertEquals(putsAfterValid + 1, spyStorage.putObjectCalls.get());
     }
 
     @Test
@@ -439,18 +463,27 @@ class P1OssPublicPrivateAndMultipartTest {
         assertEquals("'none'", directives.get("frame-ancestors"), "frame-ancestors 必须严锁 'none'");
         assertEquals("'self' data: blob: " + CDN_ORIGIN, directives.get("img-src"),
                 "img-src 必须精准包含配置的公开 CDN 源");
+        assertEquals("'self' " + CDN_ORIGIN, directives.get("connect-src"),
+                "connect-src 必须放行已配置的合法 HTTPS 对象存储/CDN 源以允许 302 预签名凭证拉取");
         assertFalse(csp.contains("unsafe-eval"));
 
-        // 2. 配置解析边界测试：支持 CDN_PUBLIC_ORIGIN / 去重 / 拒绝明文 HTTP 与 CSP 注入字符
+        // 2. 配置解析边界测试：支持 CDN_PUBLIC_ORIGIN / S3 私有桶虚拟主机源 / 去重 / 拒绝明文 HTTP 与 CSP 注入字符
         String resolved = BrowserSecurityFilter.resolveContentSecurityPolicy(Map.of(
                 "CDN_PUBLIC_ORIGIN", "https://media.yifulu.example.com:8443/path?x=1",
                 "S3_PUBLIC_CDN_BASE_URL", "https://cdn.yifulu.example.com:443/public/media",
-                "S3_PUBLIC_BASE_URL", "http://insecure.example.com; script-src 'unsafe-inline'"));
+                "S3_PUBLIC_BASE_URL", "http://insecure.example.com; script-src 'unsafe-inline'",
+                "S3_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com",
+                "S3_PRIVATE_BUCKET", "yifulu-private-prod"));
         Map<String, String> parsedResolved = parseCsp(resolved);
         assertEquals("'self'", parsedResolved.get("script-src"));
         assertEquals(
                 "'self' data: blob: https://media.yifulu.example.com:8443 https://cdn.yifulu.example.com",
                 parsedResolved.get("img-src"));
+        assertTrue(parsedResolved.get("connect-src").contains("https://oss-cn-hangzhou.aliyuncs.com"),
+                "connect-src 应包含合法 HTTPS S3_ENDPOINT: " + parsedResolved.get("connect-src"));
+        assertTrue(
+                parsedResolved.get("connect-src").contains("https://yifulu-private-prod.oss-cn-hangzhou.aliyuncs.com"),
+                "virtual-host 模式下 connect-src 应包含私有桶源以支持 302 预签名下载: " + parsedResolved.get("connect-src"));
         assertFalse(resolved.contains("insecure.example.com"));
         assertNull(BrowserSecurityFilter.extractSafeHttpsOrigin("https://*.example.com").orElse(null));
         assertNull(BrowserSecurityFilter.extractSafeHttpsOrigin("javascript:alert(1)").orElse(null));

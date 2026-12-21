@@ -12,6 +12,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 /** Spring 生产运行期健康探测监控器（带 1 秒缓存防探针风暴，替代旧 {@code RuntimeWiring} 健康门面）。 */
@@ -40,6 +41,7 @@ public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
     private volatile boolean closed = false;
     private volatile BooleanSupplier schedulerHealthSupplier = () -> true;
     private volatile BooleanSupplier redisHealthSupplier = null;
+    private volatile LongSupplier wechatShippingDeadCountSupplier = () -> 0L;
 
     public MarketHealthMonitor(CatalogUnitOfWork uow, ObjectStorageAccessPort objectStorage) {
         this.uow = Objects.requireNonNull(uow, "uow");
@@ -79,6 +81,18 @@ public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
         this.cachedRedisHealthy = true;
     }
 
+    public void attachWechatShippingDeadCount(LongSupplier supplier) {
+        this.wechatShippingDeadCountSupplier = supplier == null ? () -> 0L : supplier;
+    }
+
+    public long wechatShippingDeadTransitions() {
+        try {
+            return Math.max(0L, wechatShippingDeadCountSupplier.getAsLong());
+        } catch (RuntimeException ex) {
+            return 0L;
+        }
+    }
+
     public boolean redisCacheEnabled() {
         return !closed && redisHealthSupplier != null;
     }
@@ -116,6 +130,10 @@ public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
         Gauge.builder("market.health.cache", this,
                 monitor -> probeAsGauge(monitor, MarketHealthMonitor::redisCacheHealthy))
                 .description("Optional Redis/Redisson cache health status (1 = UP/DISABLED, 0 = DEGRADED)")
+                .register(meterRegistry);
+        Gauge.builder("market.wechat.shipping.dead.transitions", this,
+                monitor -> (double) monitor.wechatShippingDeadTransitions())
+                .description("Cumulative count of WeChat shipping sync transitions into DEAD state since startup")
                 .register(meterRegistry);
     }
 

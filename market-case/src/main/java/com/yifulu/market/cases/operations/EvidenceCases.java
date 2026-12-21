@@ -51,6 +51,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class EvidenceCases {
     public static final int MAX_FILE_BYTES = 2 * 1024 * 1024;
+    /** B2B 电子发票、对公水单与营业执照 PDF 无法由浏览器前端画布压缩，独立放宽至 5 MiB（与 Spring 6MB/8MB 上限对齐）。 */
+    public static final int MAX_PDF_FILE_BYTES = 5 * 1024 * 1024;
 
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
@@ -169,7 +171,7 @@ public class EvidenceCases {
             EvidencePurpose purpose, String mediaType, byte[] bytes, boolean isPdf, String checksum) {}
 
     private ValidatedUpload decodeAndValidateBase64Upload(EvidenceUploadRequestDTO command) {
-        Checks.text(command.base64(), "FILE", 3_000_000);
+        Checks.text(command.base64(), "FILE", 7_000_000);
         EvidencePurpose.parse(command.purpose());
         byte[] bytes;
         try {
@@ -183,13 +185,14 @@ public class EvidenceCases {
     private ValidatedUpload validateBinaryUpload(
             String rawPurpose, String declaredMediaType, byte[] bytes, boolean requireExplicitMediaType) {
         EvidencePurpose purpose = EvidencePurpose.parse(rawPurpose);
-        require(bytes != null && bytes.length > 8 && bytes.length <= MAX_FILE_BYTES,
-                OperationsErrorCode.FILE_SIZE_LIMIT);
+        require(bytes != null && bytes.length > 8, OperationsErrorCode.FILE_SIZE_LIMIT);
         boolean png = bytes[0] == (byte) 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 && bytes[4] == 13
                 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10;
         boolean jpeg = bytes[0] == (byte) 255 && bytes[1] == (byte) 216 && bytes[2] == (byte) 255;
         boolean webp = isWebp(bytes);
         boolean pdf = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 && bytes[4] == 0x2D;
+        int effectiveMaxBytes = pdf ? MAX_PDF_FILE_BYTES : MAX_FILE_BYTES;
+        require(bytes.length <= effectiveMaxBytes, OperationsErrorCode.FILE_SIZE_LIMIT);
         String detectedMediaType = png
                 ? "image/png"
                 : jpeg

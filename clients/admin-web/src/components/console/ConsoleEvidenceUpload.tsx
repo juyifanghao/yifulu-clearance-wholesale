@@ -5,6 +5,7 @@ import { api } from "../../services/api";
 import { CopyId } from "../primitives";
 
 export const MAX_EVIDENCE_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_PDF_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_PRE_COMPRESS_IMAGE_BYTES = 15 * 1024 * 1024;
 export type EvidenceAcceptMode = "pdf" | "image" | "image-or-pdf";
 
@@ -38,8 +39,8 @@ export function validateEvidenceFile(
   if (!isImg && !isPdf) {
     return { ok: false, error: "不支持的文件格式，请上传 JPG / PNG / WebP 图片或标准 PDF 文件" };
   }
-  if (isPdf && file.size > MAX_EVIDENCE_FILE_BYTES) {
-    return { ok: false, error: "文件大小超过 2MB 限制，请压缩后重新上传" };
+  if (isPdf && file.size > MAX_PDF_EVIDENCE_FILE_BYTES) {
+    return { ok: false, error: "PDF 文件大小超过 5MB 限制，请压缩后重新上传" };
   }
   if (isImg && file.size > MAX_PRE_COMPRESS_IMAGE_BYTES) {
     return { ok: false, error: "图片体积超过 15MB 上限，请先裁剪后再上传" };
@@ -96,10 +97,10 @@ export function ConsoleEvidenceUpload({
   const resolvedHint =
     hint ??
     (acceptMode === "pdf"
-      ? "支持标准电子发票 PDF，单个文件不超过 2MB"
+      ? "支持标准电子发票 PDF，单个文件不超过 5MB"
       : acceptMode === "image"
         ? "支持 JPG / PNG / WebP，单个文件不超过 2MB"
-        : "支持 JPG / PNG / WebP 或标准 PDF，单个文件不超过 2MB");
+        : "支持 JPG / PNG / WebP（不超过 2MB）或标准 PDF（不超过 5MB）");
   const isSelectedPdf = useMemo(
     () => Boolean(value && (isPdfEvidenceFile(value) || PDF_EXT_RE.test(value.name))),
     [value],

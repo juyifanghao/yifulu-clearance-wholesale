@@ -1,0 +1,59 @@
+# 易富路 B2B 平台最小生产告警规则（Prometheus Alertmanager）
+# 配合应用暴露的 /actuator/prometheus 指标，覆盖宕机、存储/磁盘/调度故障、微信发货同步卡死（DEAD）与 5xx/429 异常。
+groups:
+  - name: yifulu-launch-critical
+    interval: 30s
+    rules:
+      - alert: YifuluServiceDown
+        expr: up{application="yifulu-clearance-wholesale"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "易富路核心服务离线"
+          description: "实例 {{ $labels.instance }} 连续 1 分钟无法抓取 /actuator/prometheus，请立即检查容器与宿主机状态。"
+
+      - alert: YifuluStorageOrDiskUnhealthy
+        expr: market_health_storage == 0 or market_health_disk == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "易富路数据库或对象/磁盘存储健康探针异常"
+          description: "实例 {{ $labels.instance }} 的 market_health_storage 或 market_health_disk 连续 1 分钟为 0。"
+
+      - alert: YifuluSchedulerStalled
+        expr: market_health_scheduler == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "易富路后台定时任务心跳停滞"
+          description: "实例 {{ $labels.instance }} 后台调度器（过期锁单释放/微信发货同步/退款对账）连续 2 分钟异常。"
+
+      - alert: YifuluWechatShippingSyncDead
+        expr: market_wechat_shipping_dead_transitions > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "存在微信小程序发货信息同步进入 DEAD 状态"
+          description: "实例 {{ $labels.instance }} 检测到 {{ $value }} 次微信发货同步落入 DEAD，请立即登录平台后台排查并重投，防止触发微信资金冻结。"
+
+      - alert: YifuluHighHttp5xxRate
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "易富路 API 5xx 错误率升高"
+          description: "最近 5 分钟内 HTTP 5xx 速率超过 0.1 req/s，请立即检查应用结构化日志。"
+
+      - alert: YifuluHighHttp429Burst
+        expr: sum(rate(http_server_requests_seconds_count{status="429"}[5m])) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "易富路 API 触发频繁 429 限流"
+          description: "最近 5 分钟内 HTTP 429 速率超过 0.5 req/s，请核查是否遭受恶意请求或网关/应用限流误杀。"

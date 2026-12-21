@@ -40,6 +40,7 @@ class DeployArtifactsSecurityTest {
             "compose.prod.yaml",
             "Dockerfile",
             "deploy/nginx-cdn-oss.conf",
+            "deploy/prometheus-alerts.yml",
             "deploy/README.md");
 
     private static final List<String> MANDATORY_COMPOSE_SECRET_VARS = List.of(
@@ -93,7 +94,8 @@ class DeployArtifactsSecurityTest {
             "REDIS_TIMEOUT_MS",
             "REDIS_POOL_MAX");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");
-    private static final String SENSITIVE_API_LOCATION_HEADER = "location ~ ^/api/(auth/|wechat/((native-)?prepay|query|close|refund)|commands/(payment|aftersales|refund)\\.) {";
+    private static final String AUTH_STRICT_LOCATION_HEADER = "location ~ ^/api/(auth/|wechat/((native-)?prepay|close|refund)) {";
+    private static final String TRADE_OPS_LOCATION_HEADER = "location ~ ^/api/(wechat/query|commands/(payment|aftersales|refund)\\.) {";
 
     @Test
     void deployFilesContainNoPlaintextSecretsOrFallbackDefaults() throws IOException {
@@ -304,13 +306,15 @@ class DeployArtifactsSecurityTest {
         String httpsServerBlock = extractBlock(nginx, "# --- 6.");
         assertLocationContainsAllHeaders(httpsServerBlock, "location ^~ /console/assets/ {");
         assertLocationContainsAllHeaders(httpsServerBlock, "location ^~ /console/ {");
-        assertLocationContainsAllHeaders(httpsServerBlock, SENSITIVE_API_LOCATION_HEADER);
+        assertLocationContainsAllHeaders(httpsServerBlock, AUTH_STRICT_LOCATION_HEADER);
+        assertLocationContainsAllHeaders(httpsServerBlock, TRADE_OPS_LOCATION_HEADER);
         assertLocationContainsAllHeaders(httpsServerBlock, "location /api/ {");
 
         for (String proxiedBlockHeader : List.of(
                 "location ^~ /console/assets/ {",
                 "location ^~ /console/ {",
-                SENSITIVE_API_LOCATION_HEADER,
+                AUTH_STRICT_LOCATION_HEADER,
+                TRADE_OPS_LOCATION_HEADER,
                 "location /api/ {",
                 "location / {")) {
             String block = extractBlock(httpsServerBlock, proxiedBlockHeader);
@@ -326,10 +330,19 @@ class DeployArtifactsSecurityTest {
                 consoleSlashRedirectBlock.contains("return 302 /console/;"),
                 "/console 无尾斜杠必须重定向至 /console/");
 
-        Matcher sensitiveLocMatcher = Pattern.compile("location\\s+~\\s+(\\^/api/\\([^\\s{]+)\\s*\\{").matcher(nginx);
-        assertTrue(sensitiveLocMatcher.find(), "未找到高敏 API 正则 location");
-        Pattern sensitiveRoutePattern = Pattern.compile(sensitiveLocMatcher.group(1));
-        for (String sensitivePath : List.of(
+        assertTrue(
+                nginx.contains("zone=yifulu_auth_strict:10m rate=15r/m;"),
+                "登录与支付创建接口应使用 yifulu_auth_strict (15r/m) 限流区");
+        assertTrue(
+                nginx.contains("zone=yifulu_trade_ops:10m rate=60r/m;"),
+                "支付查单与财务/售后命令应使用独立 yifulu_trade_ops (60r/m) 限流区，避免共享 IP 与财务审单 429 误杀");
+        assertFalse(
+                nginx.contains("rate=5r/m;"),
+                "禁止将共享 IP 查单/财务命令压在 5r/m 过严限流下");
+
+        Pattern authStrictPattern = Pattern.compile("^/api/(auth/|wechat/((native-)?prepay|close|refund))");
+        Pattern tradeOpsPattern = Pattern.compile("^/api/(wechat/query|commands/(payment|aftersales|refund)\\.)");
+        for (String strictPath : List.of(
                 "/api/auth/login",
                 "/api/auth/register",
                 "/api/auth/wechat",
@@ -339,18 +352,26 @@ class DeployArtifactsSecurityTest {
                 "/api/auth/admin/reset-password",
                 "/api/wechat/prepay",
                 "/api/wechat/native-prepay",
-                "/api/wechat/query",
                 "/api/wechat/close",
-                "/api/wechat/refund",
+                "/api/wechat/refund")) {
+            assertTrue(
+                    authStrictPattern.matcher(strictPath).find(),
+                    "严格防爆破限流正则必须命中真实接口: " + strictPath);
+        }
+        for (String tradeOpsPath : List.of(
+                "/api/wechat/query",
                 "/api/commands/payment.create",
                 "/api/commands/payment.voucher",
                 "/api/commands/payment.verifyBank",
                 "/api/commands/aftersales.open",
                 "/api/commands/refund.request",
                 "/api/commands/refund.confirm")) {
+            assertFalse(
+                    authStrictPattern.matcher(tradeOpsPath).find(),
+                    "查单与财务/售后命令不得被 15r/m 严格登录限流误杀: " + tradeOpsPath);
             assertTrue(
-                    sensitiveRoutePattern.matcher(sensitivePath).find(),
-                    "高敏 5r/m 限流正则必须命中真实接口: " + sensitivePath);
+                    tradeOpsPattern.matcher(tradeOpsPath).find(),
+                    "查单与财务/售后命令必须命中 60r/m 交易操作限流正则: " + tradeOpsPath);
         }
         for (String nonSensitiveOrWebhookPath : List.of(
                 "/api/wechat/notify/default",
@@ -359,8 +380,9 @@ class DeployArtifactsSecurityTest {
                 "/api/health",
                 "/api/commands/order.place")) {
             assertFalse(
-                    sensitiveRoutePattern.matcher(nonSensitiveOrWebhookPath).find(),
-                    "微信支付回调或常规接口不得被 5r/m 高敏限流误伤: " + nonSensitiveOrWebhookPath);
+                    authStrictPattern.matcher(nonSensitiveOrWebhookPath).find()
+                            || tradeOpsPattern.matcher(nonSensitiveOrWebhookPath).find(),
+                    "微信支付回调或常规接口不得被高敏限流误伤: " + nonSensitiveOrWebhookPath);
         }
 
         String mediaBlock = extractBlock(nginx, "location /media/public/ {");
@@ -379,7 +401,14 @@ class DeployArtifactsSecurityTest {
             cspHeaderCount++;
             assertStrictCspDirectives(cspMatcher.group(1));
         } while (cspMatcher.find());
-        assertEquals(5, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
+        assertEquals(6, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
+
+        String alerts = Files.readString(repoRoot.resolve("deploy/prometheus-alerts.yml"), StandardCharsets.UTF_8);
+        assertTrue(alerts.contains("YifuluWechatShippingSyncDead"), "最小生产告警规则必须包含微信发货同步 DEAD 告警");
+        assertTrue(alerts.contains("market_wechat_shipping_dead_transitions > 0"),
+                "告警规则必须监控 market_wechat_shipping_dead_transitions");
+        assertTrue(alerts.contains("market_health_storage == 0"), "告警规则必须监控数据库健康探针");
+        assertTrue(alerts.contains("market_health_scheduler == 0"), "告警规则必须监控后台调度器心跳");
     }
 
     @Test

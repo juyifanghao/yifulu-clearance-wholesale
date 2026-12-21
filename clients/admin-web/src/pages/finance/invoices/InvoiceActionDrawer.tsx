@@ -148,7 +148,7 @@ export function InvoiceActionDrawer({
         return;
       }
       if (!invoicePdfFile) {
-        setModalError("请先上传电子发票 PDF 文件（不超过 2MB）");
+        setModalError("请先上传电子发票 PDF 文件（不超过 5MB）");
         return;
       }
       setModalError("");

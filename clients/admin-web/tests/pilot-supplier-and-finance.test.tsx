@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  MAX_EVIDENCE_FILE_BYTES,
+  MAX_PDF_EVIDENCE_FILE_BYTES,
   validateEvidenceFile,
 } from "../src/components/console/ConsoleEvidenceUpload";
 import { resolveConsoleStatusMeta } from "../src/components/console/ConsoleStatusTag";
@@ -104,15 +104,26 @@ describe("Reusable Console Antd v6 Primitives", () => {
     expect(
       validateEvidenceFile(
         {
+          name: "invoice-3mb.pdf",
+          type: "application/pdf",
+          size: 3 * 1024 * 1024,
+        },
+        "pdf",
+      ),
+    ).toEqual({ ok: true });
+
+    expect(
+      validateEvidenceFile(
+        {
           name: "oversized.pdf",
           type: "application/pdf",
-          size: MAX_EVIDENCE_FILE_BYTES + 1,
+          size: MAX_PDF_EVIDENCE_FILE_BYTES + 1,
         },
         "pdf",
       ),
     ).toEqual({
       ok: false,
-      error: "文件大小超过 2MB 限制，请压缩后重新上传",
+      error: "PDF 文件大小超过 5MB 限制，请压缩后重新上传",
     });
 
     // 显式拦截 SVG 脚本载体
