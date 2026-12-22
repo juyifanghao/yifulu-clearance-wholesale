@@ -119,7 +119,7 @@ function buildProductSharePayload(detail, options) {
   const safe = detail && typeof detail === "object" ? detail : {};
   const apiBase = (options && options.apiBase) || "";
   const id = String(safe.id || safe.listingId || "").trim();
-  const title = String(safe.title || "易富路精选好货").trim();
+  const title = String(safe.title || "聚方好货精选好货").trim();
   const scene = String(safe.scene || "WHOLESALE").trim().toUpperCase();
   const path = id
     ? "/pages/detail/index?id=" + encodeURIComponent(id)
@@ -185,7 +185,7 @@ function buildShopSharePayload(shop, options) {
   }
 
   return {
-    title: `【易富路源头店铺】${shopName} · 在售好货直供`,
+    title: `【聚方好货源头店铺】${shopName} · 在售好货直供`,
     path,
     imageUrl,
   };
@@ -228,7 +228,7 @@ function buildCartSharePayload(groups) {
   const sourceLines = selectedLines.length > 0 ? selectedLines : openableLines;
   if (sourceLines.length === 0) {
     return {
-      title: "易富路自营批采 · 邀请一起采购选品",
+      title: "聚方好货 · 邀请一起采购选品",
       path: "/pages/home/index",
       imageUrl: "",
     };

@@ -108,7 +108,7 @@ Page({
   onShareAppMessage() {
     const q = String(this.data.q || "").trim();
     return {
-      title: "易富路企业清仓 · 整批买断与实拍验货",
+      title: "聚方好货清仓 · 整批买断与实拍验货",
       path: q
         ? "/pages/clearance/index?q=" + encodeURIComponent(q)
         : "/pages/clearance/index",
@@ -117,7 +117,7 @@ Page({
   onShareTimeline() {
     const q = String(this.data.q || "").trim();
     return {
-      title: "易富路企业清仓 · 整批买断与实拍验货",
+      title: "聚方好货清仓 · 整批买断与实拍验货",
       query: q ? "q=" + encodeURIComponent(q) : "",
     };
   },

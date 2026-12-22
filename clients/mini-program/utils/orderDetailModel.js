@@ -16,7 +16,7 @@ const {
 } = require("./orderView");
 
 const SANDBOX_BANK_PAYEE = {
-  accountName: "浙江易富路自营供应链有限公司（演示沙箱户）",
+  accountName: "江西聚方好智能科技有限公司（演示沙箱户）",
   bankBranch: "招商银行杭州萧山支行（模拟）",
   accountNo: "5719 0000 8888 0001",
   simulated: true,

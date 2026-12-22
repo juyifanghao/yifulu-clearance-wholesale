@@ -84,7 +84,7 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
       { apiBase: "https://mall.yifulu.example" },
     );
 
-    expect(payload.title).toBe("【易富路源头店铺】江南包装源头厂 · 在售好货直供");
+    expect(payload.title).toBe("【聚方好货源头店铺】江南包装源头厂 · 在售好货直供");
     expect(payload.path).toBe("/pages/shop/index?merchantId=mer_factory_88");
     expect(payload.imageUrl).toBe(
       "https://mall.yifulu.example/api/shops/mer_factory_88/logo",
