@@ -18,11 +18,11 @@ function resolveHomeBrandSub(caps) {
 
 function resolveHomeShareTitle(wholesaleEnabled, clearanceEnabled) {
   if (!wholesaleEnabled && clearanceEnabled) {
-    return "易富路自营批采 · 企业清仓与工业尾货";
+    return "聚方好货 · 企业清仓与工业尾货";
   }
   return clearanceEnabled
-    ? "易富路自营批采 · 批发直采与企业清仓"
-    : "易富路自营批采 · 源头阶梯批发";
+    ? "聚方好货 · 批发直采与企业清仓"
+    : "聚方好货 · 源头阶梯批发";
 }
 
 Page({

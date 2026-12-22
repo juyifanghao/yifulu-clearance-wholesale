@@ -108,7 +108,7 @@ Page({
           shortNo: "#" + ui.shortId(o.id),
           shopName:
             (shop && shop.shopName) ||
-            (elig.sellerType === "SELF_OPERATED" ? "易富路自营" : "入驻商家"),
+            (elig.sellerType === "SELF_OPERATED" ? "聚方好货自营" : "入驻商家"),
           sellerType: elig.sellerType,
           issuerModeText:
             elig.sellerType === "SELF_OPERATED" ? "平台自营开票" : "商家直开",
