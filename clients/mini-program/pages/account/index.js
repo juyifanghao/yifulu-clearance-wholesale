@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const brand = require("../../generated/brand");
 const capabilities = require("../../utils/capabilities");
 const {
   resolveFrequentEffectiveMin,
@@ -158,6 +159,7 @@ function decorateFrequentItem(raw) {
 
 Page({
   data: {
+    brandName: brand.brandName,
     busy: false,
     error: "",
     errorRef: "",

@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const brand = require("../../generated/brand");
 const {
   createCatalogListHandlers,
   searchHandlers,
@@ -108,7 +109,7 @@ Page({
   onShareAppMessage() {
     const q = String(this.data.q || "").trim();
     return {
-      title: "聚方好货清仓 · 整批买断与实拍验货",
+      title: `${brand.brandName}企业清仓 · 整批买断与实拍验货`,
       path: q
         ? "/pages/clearance/index?q=" + encodeURIComponent(q)
         : "/pages/clearance/index",
@@ -117,7 +118,7 @@ Page({
   onShareTimeline() {
     const q = String(this.data.q || "").trim();
     return {
-      title: "聚方好货清仓 · 整批买断与实拍验货",
+      title: `${brand.brandName}企业清仓 · 整批买断与实拍验货`,
       query: q ? "q=" + encodeURIComponent(q) : "",
     };
   },

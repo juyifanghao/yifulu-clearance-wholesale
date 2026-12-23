@@ -60,6 +60,17 @@ def pom_version(pom_path):
     return art.strip(), ver.strip()
 
 
+def check_brand_config_sync():
+    subprocess.run(
+        [sys.executable, str(R / 'tools/sync_brand_config.py'), '--check'],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+    )
+
+
 def check_contracts_sync():
     api = json.loads((R / 'docs/api/openapi.json').read_text(encoding='utf-8'))
     reg = json.loads((R / 'docs/api/command-registry.json').read_text(encoding='utf-8'))
@@ -470,6 +481,7 @@ def main() -> int:
     check('Production Java sources contain zero wildcard imports', check_production_java_wildcard_imports)
     check('Mini-program JS contains zero raw UTC timestamp slices', check_mini_program_utc_slice_hygiene)
     check('Agent instruction phantom symbols and active doc links', check_agent_doc_hygiene)
+    check('Brand config / Web / Mini-program sync', check_brand_config_sync)
     check('OpenAPI commands / paths / client contract sync', check_contracts_sync)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules and tracked key guard', check_secret_ignore_hygiene)

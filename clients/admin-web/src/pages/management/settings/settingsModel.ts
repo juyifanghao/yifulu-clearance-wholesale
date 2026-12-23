@@ -1,3 +1,4 @@
+import { BRAND } from "../../../generated/brand";
 import {
   ROLE_CODE_LABEL,
   classifyAuditGroup,
@@ -71,7 +72,7 @@ export function resolveAccountSummary({
     : undefined;
 
   const displayShopName = isPlatform
-    ? "易富路双板块交易平台"
+    ? BRAND.web.platformDisplayName
     : shopInfo?.shopName || merchantName || activeMerchant?.name || "当前商家";
 
   const activeRoles = isPlatform

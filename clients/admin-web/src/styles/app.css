@@ -1,5 +1,5 @@
 /* ==========================================================================
-   易富路 B2B 前端现代样式底座（Tailwind CSS v4 完整 Preflight + 三端主题变量）
+   聚方好货 B2B 前端现代样式底座（Tailwind CSS v4 完整 Preflight + 三端主题变量）
    设计原则：
      1. 正式启用完整 Tailwind v4（@import "tailwindcss"; 含 @layer base Preflight），
         全站手写旧 CSS 100% 物理清零，Antd v6（无层/高优先级）与商城 Base UI 和谐共存。

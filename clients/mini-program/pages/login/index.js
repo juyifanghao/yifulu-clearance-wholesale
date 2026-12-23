@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const brand = require("../../generated/brand");
 const capabilities = require("../../utils/capabilities");
 const { api, run, form } = ui;
 const config = require("../../config");
@@ -15,6 +16,7 @@ function resolveLoginSubtitle(wholesaleEnabled, clearanceEnabled) {
 
 Page({
   data: {
+    brandName: brand.brandName,
     busy: false,
     error: "",
     errorRef: "",

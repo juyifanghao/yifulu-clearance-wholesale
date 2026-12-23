@@ -1,4 +1,4 @@
-/* 易富路 1688 风格商业级 B2B 设计系统入口（按原层叠顺序模块化引入，页面专属样式已下沉至各页面 index.wxss） */
+/* 聚方好货 1688 风格商业级 B2B 设计系统入口（按原层叠顺序模块化引入，页面专属样式已下沉至各页面 index.wxss） */
 @import "./styles/01-base-cards-badges.wxss";
 @import "./styles/02-forms-buttons-feedback.wxss";
 @import "./styles/03-catalog-shelf.wxss";

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ThunderboltOutlined } from "@ant-design/icons";
 import { Alert, Button, Form, Input, Segmented, Space, Tag } from "antd";
 import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvider";
+import { BRAND } from "../../generated/brand";
 import { api } from "../../services/api";
 import type { HealthStatus, LiveUser } from "../../types";
 import { translateStorefrontError } from "../storefront/storefrontApi";
@@ -262,11 +263,11 @@ export function AuthFormCore({
       <div className="space-y-4">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-merchant text-base font-bold text-white shadow-xs">
-            易
+            {BRAND.logoMark}
           </span>
           <div>
             <strong className="block text-base font-bold text-ink-primary">
-              易富路 · 源头批发清仓网
+              {BRAND.brandName} · 源头批发清仓网
             </strong>
             <span className="text-caption text-ink-muted">
               {headingContext === "storefront"

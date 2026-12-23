@@ -1,8 +1,13 @@
 const ui = require("../../utils/ui");
+const brand = require("../../generated/brand");
 
 Page({
   _settled: false,
   data: {
+    brandName: brand.brandName,
+    legalEntityName: brand.legalEntityName,
+    supportPhone: brand.supportPhone,
+    tagline: brand.tagline,
     pending: false,
     referrer: "",
     notice: "",

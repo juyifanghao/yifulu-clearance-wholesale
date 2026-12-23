@@ -1,10 +1,10 @@
 <view class="page">
   <view class="card">
     <view class="card-head">
-      <text class="card-title">聚方好货隐私保护指引与用户服务协议</text>
+      <text class="card-title">{{brandName}}隐私保护指引与用户服务协议</text>
     </view>
     <view class="subtext privacy-lead">
-      本指引适用于江西聚方好智能科技有限公司运营的“聚方好货”小程序平台（以下简称“本平台”），依据《中华人民共和国个人信息保护法》《中华人民共和国电子商务法》及微信小程序平台规范制定，仅在完成平台自营销售、批采交易履约与税务开票所必需的最小范围内处理信息。
+      本指引适用于{{brandName}}平台（运营主体：{{legalEntityName}}，以下简称“本平台”）。{{tagline}}本指引依据《中华人民共和国个人信息保护法》《中华人民共和国电子商务法》及微信小程序平台规范制定，仅在完成平台自营批采、企业清仓交易履约与税务开票所必需的最小范围内处理信息。
     </view>
     <view wx:if="{{notice}}" class="privacy-notice">{{notice}}</view>
     <button class="secondary" bindtap="openOfficialContract">查看微信官方隐私保护指引</button>
@@ -44,7 +44,7 @@
   <view class="card">
     <view class="card-title">二、平台自营 B2B 交易服务条款要点</view>
     <view class="privacy-item">
-      <text class="subtext">1. 平台自营统一履约：聚方好货自营商品均由江西聚方好智能科技有限公司统一销售、收款、安排发货或自提核销，并统一提供电子发票与售后服务。</text>
+      <text class="subtext">1. 平台自营统一履约：{{brandName}}（{{legalEntityName}}）自营商品由平台自营主体统一销售、收款、安排发货或自提核销，并统一提供电子发票与售后服务。</text>
     </view>
     <view class="privacy-item">
       <text class="subtext">2. 服务端权威计价：起批量、加购步长、混批门槛及阶梯单价均以服务端实时核价为准；结算阶段如遇价格或库存更新，须经买方二次确认后方可生成订单。</text>
@@ -57,7 +57,7 @@
   <view class="card">
     <view class="card-title">三、信息留存与账号注销权利</view>
     <view class="privacy-item">
-      <text class="subtext">您可随时前往「账号安全与隐私管理」申请注销账号。当账号不存在未完结订单、处理中售后退款、待处理发票及在营店铺/代发绑定时，系统将立即停用账号、清除登录名与微信 OpenID 绑定、撤销全部登录会话并清空进货车；历史已完结交易与财税单据将依法脱敏留存不少于法定期限。</text>
+      <text class="subtext">您可随时前往「账号安全与隐私管理」申请注销账号。当账号不存在未完结订单、处理中售后退款、待处理发票及在营店铺/代发绑定时，系统将立即停用账号、清除登录名与微信 OpenID 绑定、撤销全部登录会话并清空进货车；历史已完结交易与财税单据将依法脱敏留存不少于法定期限。如有疑问请联系客服电话：{{supportPhone}}。</text>
     </view>
     <button class="subtle" bindtap="openAccount">前往账号安全与注销管理</button>
   </view>

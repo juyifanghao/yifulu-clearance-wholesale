@@ -1,4 +1,5 @@
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
+import { BRAND } from "../../../generated/brand";
 import { formatYuan } from "../storefrontFormat";
 
 export interface SandboxBankPayeeInfo {
@@ -9,7 +10,7 @@ export interface SandboxBankPayeeInfo {
 }
 
 export const DEFAULT_SANDBOX_BANK_PAYEE: SandboxBankPayeeInfo = {
-  accountName: "浙江易富路自营供应链有限公司（演示沙箱户）",
+  accountName: `${BRAND.legalEntityName}（演示沙箱户）`,
   bankBranch: "招商银行杭州萧山支行（模拟）",
   accountNo: "5719 0000 8888 0001",
   simulated: true,

@@ -3,6 +3,8 @@
  * 零外部副作用，不依赖全局 wx 对象，支持小程序运行时与 Vitest 单元测试直接复用。
  */
 
+const brand = require("../generated/brand");
+
 const CONDITION_LABELS = {
   NEW_OVERSTOCK: "全新尾货",
   DISPLAY_SAMPLE: "展示样品",
@@ -119,7 +121,7 @@ function buildProductSharePayload(detail, options) {
   const safe = detail && typeof detail === "object" ? detail : {};
   const apiBase = (options && options.apiBase) || "";
   const id = String(safe.id || safe.listingId || "").trim();
-  const title = String(safe.title || "聚方好货精选好货").trim();
+  const title = String(safe.title || `${brand.brandName}精选好货`).trim();
   const scene = String(safe.scene || "WHOLESALE").trim().toUpperCase();
   const path = id
     ? "/pages/detail/index?id=" + encodeURIComponent(id)
@@ -185,7 +187,7 @@ function buildShopSharePayload(shop, options) {
   }
 
   return {
-    title: `【聚方好货源头店铺】${shopName} · 在售好货直供`,
+    title: `【${brand.brandName}源头店铺】${shopName} · 在售好货直供`,
     path,
     imageUrl,
   };
@@ -228,7 +230,7 @@ function buildCartSharePayload(groups) {
   const sourceLines = selectedLines.length > 0 ? selectedLines : openableLines;
   if (sourceLines.length === 0) {
     return {
-      title: "聚方好货 · 邀请一起采购选品",
+      title: `${brand.brandName}自营批采 · 邀请一起采购选品`,
       path: "/pages/home/index",
       imageUrl: "",
     };

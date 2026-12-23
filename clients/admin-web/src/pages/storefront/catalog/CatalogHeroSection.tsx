@@ -27,6 +27,7 @@ import {
   Warehouse,
   Wrench,
 } from "lucide-react";
+import { BRAND } from "../../../generated/brand";
 import { resolveMerchantEntry } from "../../../domain/merchantEntry";
 import type { CategoryOption, LiveUser } from "../../../types";
 import {
@@ -676,7 +677,7 @@ export function CatalogHeroSection({
                   <Smile size={21} strokeWidth={2} aria-hidden="true" />
                 </div>
                 <strong className="min-w-0 truncate text-[15px] leading-snug font-bold text-[#1F2937]">
-                  欢迎来到易富路采购工作台
+                  欢迎来到{BRAND.brandName}采购工作台
                 </strong>
               </div>
 

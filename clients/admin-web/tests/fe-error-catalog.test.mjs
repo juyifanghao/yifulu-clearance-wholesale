@@ -114,7 +114,7 @@ test("original surface translations for divergent copy and critical business fai
     ["buyer", "INVALID_TAX_ID", "请填写 15~20 位纳税人识别号（统一社会信用代码）"],
     ["buyer", "INVOICE_ALREADY_EXISTS", "该订单已存在有效开票记录，请刷新查看最新状态"],
     ["buyer", "INVOICE_AMOUNT_INVALID", "当前订单无可开票金额"],
-    ["buyer", "INVOICE_SELF_OPERATED_ONLY", "仅易富路自营订单支持在线申请电子发票，商家订单请联系店铺开具"],
+    ["buyer", "INVOICE_SELF_OPERATED_ONLY", "仅聚方好货自营订单支持在线申请电子发票，商家订单请联系店铺开具"],
     ["buyer", "LAST_ADMIN_CANNOT_BE_REMOVED", "平台至少须保留一名有效管理员账号，无法直接注销"],
     ["buyer", "LEGACY_FULFILLMENT_REVIEW_REQUIRED", "此清仓订单正在人工核实库存，暂不能交付"],
     ["buyer", "LISTING_EXPIRED", "该清仓批次已超过截止时间，暂不可下单"],
