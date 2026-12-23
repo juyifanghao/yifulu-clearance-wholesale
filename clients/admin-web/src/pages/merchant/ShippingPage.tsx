@@ -27,6 +27,7 @@ import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId } from "../../components/primitives";
 import { resolveCarrierCode } from "../../constants/trackingSources";
+import { useSearchSeedAutoPageLoad } from "../../hooks/useSearchSeedAutoPageLoad";
 import { httpClient } from "../../services/httpClient";
 import { printMergedPickingSheet } from "../../utils/printSheets";
 import {
@@ -85,6 +86,7 @@ import {
   computeShippingCounts,
   filterShippingOrders,
   isShippingOrderAfterSalesBlocked,
+  matchesShippingOrderQuery,
   mergeActiveWarehouseOrders,
   resolveQuickPickupFallbackLocation,
   type PickupLookupScope,
@@ -159,7 +161,7 @@ export function ShippingPage({
   useEffect(() => {
     if (searchSeed?.section === "orders" && searchSeed.keyword) {
       setSelectedKeys([]);
-      setFilters((prev) => ({ ...prev, query: searchSeed.keyword }));
+      setFilters({ ...INITIAL_FILTER_STATE, query: searchSeed.keyword });
     }
   }, [searchSeed]);
 
@@ -422,11 +424,11 @@ export function ShippingPage({
     ) {
       return;
     }
-    const kw = searchSeed.keyword.trim().toLowerCase();
+    const kw = searchSeed.keyword.trim().replace(/^#/, "").toLowerCase();
     const matched =
       mergedOrders.find((order) => order.id.toLowerCase() === kw) ??
       mergedOrders.find((order) =>
-        `${order.id}${order.buyer}${order.item}`.toLowerCase().includes(kw),
+        matchesShippingOrderQuery(order, searchSeed.keyword),
       );
     if (!matched) return;
     appliedSeedTabSeqRef.current = searchSeed.seq;
@@ -786,6 +788,23 @@ export function ShippingPage({
   };
 
   const hasMoreOrders = Boolean(ordersQuery.hasNextPage);
+  const {
+    loading: autoSearchingOrders,
+    reachedPageLimit: autoSearchLimitReached,
+    maxPages: autoSearchMaxPages,
+  } = useSearchSeedAutoPageLoad({
+    activeSeed:
+      !serverPhoneFilter && searchSeed?.section === "orders"
+        ? searchSeed
+        : null,
+    currentQuery: filters.query,
+    matchedCount: filtered.length,
+    initialLoaded: !ordersQuery.isPending,
+    hasNextPage: Boolean(ordersQuery.hasNextPage),
+    isFetchingNextPage: ordersQuery.isFetchingNextPage,
+    isError: ordersQuery.isError,
+    fetchNextPage: ordersQuery.fetchNextPage,
+  });
   const hasMoreCursor = Boolean(
     ordersQuery.hasNextPage ||
       shipmentsQuery.hasNextPage ||
@@ -1357,7 +1376,22 @@ export function ShippingPage({
           />
         }
         banner={
-          hasMoreCursor && !loadError ? (
+          autoSearchLimitReached && !loadError ? (
+            <Alert
+              type="info"
+              showIcon
+              title={`已自动检索前 ${autoSearchMaxPages} 页仍未命中，仍有更多订单可继续加载`}
+              action={
+                <Button
+                  size="small"
+                  loading={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                >
+                  继续加载
+                </Button>
+              }
+            />
+          ) : hasMoreCursor && !loadError ? (
             <Alert
               type="info"
               showIcon
@@ -1473,7 +1507,7 @@ export function ShippingPage({
           },
           className: "cursor-pointer",
         })}
-        loading={isInitialLoading}
+        loading={isInitialLoading || autoSearchingOrders}
         hasMore={hasMoreCursor}
         loadingMore={loadingMore}
         onLoadMore={() => void handleLoadMore()}

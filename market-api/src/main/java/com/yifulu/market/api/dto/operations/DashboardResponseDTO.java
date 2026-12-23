@@ -32,6 +32,7 @@ public record DashboardResponseDTO(
         Long pendingWholesaleReviews,
         Long publishedClearanceListings,
         Long publishedWholesaleListings,
+        Map<String, Long> publishedByCategory,
         Long suspendedListings,
         Long pendingBankVouchers,
         Long closingOrders,

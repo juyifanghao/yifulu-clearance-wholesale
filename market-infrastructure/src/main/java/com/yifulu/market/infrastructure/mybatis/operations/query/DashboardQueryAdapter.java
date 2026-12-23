@@ -134,6 +134,20 @@ public final class DashboardQueryAdapter {
                         row.totalCount());
             }
         }
+        Map<String, Long> publishedClearanceByCategory = new TreeMap<>();
+        Map<String, Long> publishedWholesaleByCategory = new TreeMap<>();
+        if (merchantId == null) {
+            for (CatalogCategoryCountRow row : mapper.selectPublishedCategoryCountsPlatform(activeAtUtc)) {
+                if (row.categoryCode() == null || row.categoryCode().isBlank() || row.publishedCount() <= 0L) {
+                    continue;
+                }
+                if (MarketScene.CLEARANCE.name().equals(row.scene())) {
+                    publishedClearanceByCategory.merge(row.categoryCode(), row.publishedCount(), Math::addExact);
+                } else if (MarketScene.WHOLESALE.name().equals(row.scene())) {
+                    publishedWholesaleByCategory.merge(row.categoryCode(), row.publishedCount(), Math::addExact);
+                }
+            }
+        }
         MerchantLowStockRow lowStockRow = merchantId == null
                 ? null
                 : mapper.countMerchantLowStockItems(merchantId, activeAtUtc);
@@ -147,7 +161,9 @@ public final class DashboardQueryAdapter {
                 publishedWholesale,
                 suspendedWholesale,
                 lowStockWholesale,
-                lowStockClearance));
+                lowStockClearance,
+                publishedClearanceByCategory,
+                publishedWholesaleByCategory));
     }
 
     public Optional<Long> countActionablePendingQuotes(SqlSession session, String merchantId, Instant activeAt) {

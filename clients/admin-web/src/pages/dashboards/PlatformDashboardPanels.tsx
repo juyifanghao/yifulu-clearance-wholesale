@@ -172,7 +172,7 @@ export function PlatformCatalogPanel({
 }: PlatformCatalogPanelProps) {
   return (
     <Card
-      title="双板块与热门类目分布"
+      title={catalogPanel.title}
       className="border-line shadow-card"
       extra={
         catalogPanel.canNavigateProducts ? (
@@ -189,12 +189,12 @@ export function PlatformCatalogPanel({
       {catalogPanel.authorized ? (
         <div className="space-y-4">
           {catalogPanel.pills.length > 0 && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
               {catalogPanel.pills.map((pill) => (
                 <div
                   key={pill.key}
                   className={[
-                    "flex items-center justify-between rounded-lg border px-3 py-2",
+                    "flex items-center justify-between gap-2 rounded-lg border px-3 py-2",
                     pill.key === "clearance"
                       ? "border-brand-merchant-border bg-brand-merchant-soft"
                       : pill.key === "wholesale"
@@ -202,7 +202,7 @@ export function PlatformCatalogPanel({
                         : "border-line bg-canvas-subtle",
                   ].join(" ")}
                 >
-                  <span className="text-caption text-ink-secondary">
+                  <span className="whitespace-nowrap text-caption text-ink-secondary">
                     {pill.label}
                   </span>
                   <Tag
@@ -213,7 +213,7 @@ export function PlatformCatalogPanel({
                           ? "blue"
                           : "default"
                     }
-                    className="m-0 font-semibold"
+                    className="m-0 shrink-0 whitespace-nowrap font-semibold"
                   >
                     {pill.count} 款
                   </Tag>

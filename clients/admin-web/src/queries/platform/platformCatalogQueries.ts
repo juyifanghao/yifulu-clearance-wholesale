@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type {
+  CatalogItemResponseDTO,
   CategoryResponseDTO,
   ClearanceLotResponseDTO,
   CommandPayloads,
@@ -7,6 +8,7 @@ import type {
   InventoryItemResponseDTO,
   WholesaleOfferResponseDTO,
 } from "../../generated/contracts";
+import { centsToYuan } from "../../domain/money";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import {
   applyAdjustedInventoryToProduct,
@@ -160,6 +162,44 @@ export async function fetchAllPlatformCategories(signal?: AbortSignal): Promise<
   );
   registerCategoryLabels(sorted);
   return sorted;
+}
+
+export interface QuickSearchCatalogHit {
+  id: string;
+  mode: "clearance" | "wholesale";
+  title: string;
+  category: string;
+  merchantName: string;
+  price: number;
+}
+
+/** 通过后端 `/api/catalog` 全文索引检索跨分页在售商品，供顶栏快捷搜索补全首屏外结果。 */
+export async function searchPublishedCatalogQuickHits(options: {
+  keyword: string;
+  surface: ClientSurface;
+  merchantId?: string;
+  scene?: MarketScene;
+  signal?: AbortSignal;
+}): Promise<QuickSearchCatalogHit[]> {
+  const keyword = options.keyword.trim();
+  if (!keyword) return [];
+  const params = new URLSearchParams({ q: keyword });
+  if (options.merchantId) params.set("merchantId", options.merchantId);
+  if (options.scene) params.set("scene", options.scene);
+  const page = await httpClient.request<PagedResponse<CatalogItemResponseDTO>>(
+    `/api/catalog?${params.toString()}`,
+    { signal: options.signal },
+    { surface: options.surface },
+  );
+  const items = Array.isArray(page?.items) ? page.items : [];
+  return items.slice(0, 8).map((item) => ({
+    id: item.id,
+    mode: item.scene === "CLEARANCE" ? "clearance" : "wholesale",
+    title: item.title,
+    category: item.category ?? "GENERAL",
+    merchantName: item.merchantName || "在售商家",
+    price: centsToYuan(item.priceCents ?? item.lowestUnitPriceCents ?? 0),
+  }));
 }
 
 function useScopedProductsInfiniteQuery(

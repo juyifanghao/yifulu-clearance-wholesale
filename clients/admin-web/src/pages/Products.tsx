@@ -15,6 +15,7 @@ import {
 } from "../domain/accessControl";
 import { resolveClearanceLotState } from "../domain/clearanceValidity";
 import { useExpiryClock } from "../hooks/useExpiryClock";
+import { useSearchSeedAutoPageLoad } from "../hooks/useSearchSeedAutoPageLoad";
 import { isForbiddenQueryError } from "../queries/financeQueries";
 import {
   useBatchModerateListingsMutation,
@@ -184,15 +185,21 @@ export function ProductPage({
     }
   }, [mode, isPlatform, pendingCountInMode]);
 
+  const lastSearchSeedSeqRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!searchSeed) return;
-    if (searchSeed.section === "products" || searchSeed.section === mode) {
-      setFilter((prev) => ({
-        ...prev,
-        query: searchSeed.keyword,
-        status: "全部状态",
-      }));
+    if (searchSeed.section !== "products" && searchSeed.section !== mode) {
+      return;
     }
+    if (lastSearchSeedSeqRef.current === searchSeed.seq) return;
+    lastSearchSeedSeqRef.current = searchSeed.seq;
+    setFilter((prev) => ({
+      ...prev,
+      query: searchSeed.keyword,
+      category: "全部类目",
+      status: "全部状态",
+    }));
   }, [searchSeed, mode]);
 
   const detailProduct = useMemo(
@@ -376,6 +383,27 @@ export function ProductPage({
     ? () => void productsQuery.fetchNextPage()
     : onLoadMoreProducts;
 
+  const matchingSearchSeed =
+    isAutonomous &&
+    searchSeed &&
+    (searchSeed.section === "products" || searchSeed.section === mode)
+      ? searchSeed
+      : null;
+  const {
+    loading: autoSearchingProducts,
+    reachedPageLimit: autoSearchLimitReached,
+    maxPages: autoSearchMaxPages,
+  } = useSearchSeedAutoPageLoad({
+    activeSeed: matchingSearchSeed,
+    currentQuery: filter.query,
+    matchedCount: filtered.length,
+    initialLoaded: !productsQuery.isPending,
+    hasNextPage: Boolean(productsQuery.hasNextPage),
+    isFetchingNextPage: productsQuery.isFetchingNextPage,
+    isError: productsQuery.isError,
+    fetchNextPage: productsQuery.fetchNextPage,
+  });
+
   const title = getProductPageTitle(isPlatform, mode);
   const statusTabs = buildProductStatusTabs(modeProducts);
 
@@ -440,6 +468,23 @@ export function ProductPage({
           action={
             <Button size="small" onClick={() => void productsQuery.refetch()}>
               重新加载
+            </Button>
+          }
+        />
+      )}
+
+      {autoSearchLimitReached && (
+        <Alert
+          type="info"
+          showIcon
+          title={`已自动检索前 ${autoSearchMaxPages} 页仍未命中，仍有更多商品可继续加载`}
+          action={
+            <Button
+              size="small"
+              loading={loadingMoreProducts}
+              onClick={() => void handleLoadMore?.()}
+            >
+              继续加载
             </Button>
           }
         />
@@ -511,7 +556,9 @@ export function ProductPage({
         allFilteredSelected={allFilteredSelected}
         canManageCatalog={canManageCatalog}
         memberMerchantIds={memberMerchantIds}
-        loading={isAutonomous && productsQuery.isPending}
+        loading={
+          (isAutonomous && productsQuery.isPending) || autoSearchingProducts
+        }
         statusBusy={moderateMutation.isPending}
         hasMoreProducts={hasMoreProducts}
         loadingMoreProducts={loadingMoreProducts}

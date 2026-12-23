@@ -271,6 +271,15 @@ public final class SpecialResponseMapper {
             }
         }
 
+        Map<String, Long> publishedByCategory = null;
+        if (raw.containsKey("publishedByCategory")) {
+            var rawCategories = (Map<String, Object>) raw.get("publishedByCategory");
+            publishedByCategory = new TreeMap<>();
+            for (var entry : rawCategories.entrySet()) {
+                publishedByCategory.put(entry.getKey(), asLong(entry.getValue()));
+            }
+        }
+
         return new DashboardResponseDTO(
                 (String) raw.get("scope"),
                 (String) raw.get("merchantId"),
@@ -298,6 +307,7 @@ public final class SpecialResponseMapper {
                 optionalLong(raw, "pendingWholesaleReviews"),
                 optionalLong(raw, "publishedClearanceListings"),
                 optionalLong(raw, "publishedWholesaleListings"),
+                publishedByCategory,
                 optionalLong(raw, "suspendedListings"),
                 optionalLong(raw, "pendingBankVouchers"),
                 optionalLong(raw, "closingOrders"),

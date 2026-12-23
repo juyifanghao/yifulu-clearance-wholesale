@@ -32,6 +32,7 @@ import {
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
+import { useSearchSeedAutoPageLoad } from "../../hooks/useSearchSeedAutoPageLoad";
 import {
   ANONYMOUS_ACCESS,
   canSeeSection,
@@ -930,6 +931,28 @@ export function OffersPage({
       filters.stockFilter !== ALL_STOCK_SOURCES_FILTER,
   );
   const hasMore = Boolean(catalogQuery.hasNextPage);
+  const matchingOffersSeed =
+    searchSeed &&
+    (searchSeed.section === "products" || searchSeed.section === "wholesale")
+      ? {
+          seq: searchSeed.seq,
+          keyword: searchSeed.keyword.slice(0, OFFERS_SEARCH_MAX_LENGTH),
+        }
+      : null;
+  const {
+    loading: autoSearchingOffers,
+    reachedPageLimit: autoSearchLimitReached,
+    maxPages: autoSearchMaxPages,
+  } = useSearchSeedAutoPageLoad({
+    activeSeed: matchingOffersSeed,
+    currentQuery: filters.query,
+    matchedCount: filtered.length,
+    initialLoaded: !catalogQuery.isPending,
+    hasNextPage: Boolean(catalogQuery.hasNextPage),
+    isFetchingNextPage: catalogQuery.isFetchingNextPage,
+    isError: catalogQuery.isError,
+    fetchNextPage: catalogQuery.fetchNextPage,
+  });
   const countSuffix = hasMore && !catalogQuery.isError ? "+" : "";
   const totalPages = Math.max(1, Math.ceil(filtered.length / OFFERS_PAGE_SIZE));
   const currentPage = Math.min(filters.page, totalPages);
@@ -1255,6 +1278,21 @@ export function OffersPage({
                 </Button>
               }
             />
+          ) : autoSearchLimitReached ? (
+            <Alert
+              type="info"
+              showIcon
+              title={`已自动检索前 ${autoSearchMaxPages} 页仍未命中，仍有更多商品可继续加载`}
+              action={
+                <Button
+                  size="small"
+                  loading={catalogQuery.isFetchingNextPage}
+                  onClick={() => void catalogQuery.fetchNextPage()}
+                >
+                  继续加载
+                </Button>
+              }
+            />
           ) : undefined
         }
         columns={columns}
@@ -1264,7 +1302,10 @@ export function OffersPage({
           selectedRowKeys,
           onChange: (keys) => setSelectedRowKeys(keys),
         }}
-        loading={catalogQuery.isPending && propProducts.length === 0}
+        loading={
+          (catalogQuery.isPending && propProducts.length === 0) ||
+          autoSearchingOffers
+        }
         pagination={{
           current: currentPage,
           pageSize: OFFERS_PAGE_SIZE,

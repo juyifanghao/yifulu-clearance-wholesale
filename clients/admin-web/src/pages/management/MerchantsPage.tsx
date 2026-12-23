@@ -24,6 +24,7 @@ import {
   type AccessContext,
 } from "../../domain/accessControl";
 import { formatMerchantFulfillmentSummary } from "../../domain/managementConsole";
+import { useSearchSeedAutoPageLoad } from "../../hooks/useSearchSeedAutoPageLoad";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformProductsQuery } from "../../queries/platform/platformCatalogQueries";
 import {
@@ -132,6 +133,7 @@ export function MerchantsPage({
     if (searchSeed?.section === "merchants") {
       setQuery(searchSeed.keyword);
       setTab("全部商家");
+      setCategoryFilter("全部类目");
     }
   }, [searchSeed]);
 
@@ -222,6 +224,22 @@ export function MerchantsPage({
   const handleLoadMore = isAutonomous
     ? () => void merchantsQuery.fetchNextPage()
     : onLoadMoreMerchants;
+
+  const {
+    loading: autoSearchingMerchants,
+    reachedPageLimit: autoSearchLimitReached,
+    maxPages: autoSearchMaxPages,
+  } = useSearchSeedAutoPageLoad({
+    activeSeed:
+      isAutonomous && searchSeed?.section === "merchants" ? searchSeed : null,
+    currentQuery: query,
+    matchedCount: visible.length,
+    initialLoaded: !merchantsQuery.isPending,
+    hasNextPage: Boolean(merchantsQuery.hasNextPage),
+    isFetchingNextPage: merchantsQuery.isFetchingNextPage,
+    isError: merchantsQuery.isError,
+    fetchNextPage: merchantsQuery.fetchNextPage,
+  });
 
   const columns: TableProps<Merchant>["columns"] = [
     {
@@ -540,10 +558,30 @@ export function MerchantsPage({
             />
           </>
         }
+        banner={
+          autoSearchLimitReached ? (
+            <Alert
+              type="info"
+              showIcon
+              title={`已自动检索前 ${autoSearchMaxPages} 页仍未命中，仍有更多商家可继续加载`}
+              action={
+                <Button
+                  size="small"
+                  loading={loadingMoreMerchants}
+                  onClick={() => void handleLoadMore?.()}
+                >
+                  继续加载
+                </Button>
+              }
+            />
+          ) : undefined
+        }
         columns={columns}
         dataSource={visible}
         rowKey="id"
-        loading={isAutonomous && merchantsQuery.isPending}
+        loading={
+          (isAutonomous && merchantsQuery.isPending) || autoSearchingMerchants
+        }
         hasMore={hasMoreMerchants}
         loadingMore={loadingMoreMerchants}
         onLoadMore={handleLoadMore}

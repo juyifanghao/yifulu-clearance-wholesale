@@ -40,7 +40,18 @@ public interface ReadRepository {
             long publishedWholesale,
             long suspendedWholesale,
             Long lowStockWholesale,
-            Long lowStockClearance) {
+            Long lowStockClearance,
+            Map<String, Long> publishedClearanceByCategory,
+            Map<String, Long> publishedWholesaleByCategory) {
+        public CatalogDashboardSummary {
+            publishedClearanceByCategory = publishedClearanceByCategory == null
+                    ? Map.of()
+                    : Map.copyOf(publishedClearanceByCategory);
+            publishedWholesaleByCategory = publishedWholesaleByCategory == null
+                    ? Map.of()
+                    : Map.copyOf(publishedWholesaleByCategory);
+        }
+
         public Long lowStockItems() {
             if (lowStockWholesale == null && lowStockClearance == null) {
                 return null;

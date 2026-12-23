@@ -21,7 +21,10 @@ import {
   type PlatformDashboardWindow,
 } from "../domain/platformDashboardModel";
 import { isForbiddenQueryError } from "../queries/financeQueries";
-import { usePlatformProductsQuery } from "../queries/platform/platformCatalogQueries";
+import {
+  usePlatformCategoriesQuery,
+  usePlatformProductsQuery,
+} from "../queries/platform/platformCatalogQueries";
 import { usePlatformDashboardSummaryQuery } from "../queries/platform/platformDashboardQueries";
 import { usePlatformOrdersQuery } from "../queries/platform/platformOrdersQueries";
 import { flattenInfinitePages } from "../queries/supplierQueries";
@@ -102,6 +105,10 @@ export function PlatformDashboard({
     enabled: propProducts === undefined && canCatalog,
     canReadInventory,
   });
+  const categoriesQuery = usePlatformCategoriesQuery(
+    liveUserId,
+    Boolean(liveUserId) && canCatalog,
+  );
 
   const summary =
     propSummary !== undefined ? propSummary : (summaryQuery.data ?? null);
@@ -116,6 +123,18 @@ export function PlatformDashboard({
     () => propProducts ?? flattenInfinitePages(productsQuery.data?.pages),
     [propProducts, productsQuery.data?.pages],
   );
+  const categoryLabels = useMemo(() => {
+    if (!categoriesQuery.data || categoriesQuery.data.length === 0) {
+      return undefined;
+    }
+    const map = new Map<string, string>();
+    for (const item of categoriesQuery.data) {
+      const code = item.code?.trim().toUpperCase();
+      const name = item.name?.trim();
+      if (code && name) map.set(code, name);
+    }
+    return map;
+  }, [categoriesQuery.data]);
 
   const vm = useMemo(
     () =>
@@ -125,6 +144,7 @@ export function PlatformDashboard({
         merchants: propMerchants,
         afterSales: propAfterSales,
         summary,
+        categoryLabels,
         access,
         enabledScenes,
         summaryTransitioning,
@@ -136,6 +156,7 @@ export function PlatformDashboard({
       propMerchants,
       propAfterSales,
       summary,
+      categoryLabels,
       access,
       enabledScenes,
       summaryTransitioning,
@@ -215,6 +236,13 @@ export function PlatformDashboard({
     (queryError
       ? classifyQueryError(queryError, "请检查网络连接或点击重试").message
       : null);
+
+  const ordersQueryError =
+    propOrders === undefined &&
+    ordersQuery.isError &&
+    !isForbiddenQueryError(ordersQuery.error)
+      ? "最新订单读取失败，请点击重新加载"
+      : null;
 
   return (
     <div className="space-y-4">
@@ -353,6 +381,8 @@ export function PlatformDashboard({
               orders={orders.slice(0, 5)}
               products={products}
               loading={propOrders === undefined && ordersQuery.isPending}
+              error={ordersQueryError}
+              onRetry={() => void ordersQuery.refetch()}
             />
           ) : (
             <Empty

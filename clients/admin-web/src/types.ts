@@ -573,6 +573,7 @@ export interface DashboardSummary {
   pendingWholesaleReviews?: number;
   publishedClearanceListings?: number;
   publishedWholesaleListings?: number;
+  publishedByCategory?: Record<string, number>;
   suspendedListings?: number;
   disputedAfterSales?: number;
 }

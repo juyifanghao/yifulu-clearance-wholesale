@@ -19,6 +19,7 @@ import {
 import { isSectionEnabledByScenes } from "../domain/navigation";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import {
+  searchPublishedCatalogQuickHits,
   usePlatformCategoriesQuery,
   usePlatformProductsQuery,
 } from "../queries/platform/platformCatalogQueries";
@@ -158,15 +159,25 @@ export function PlatformWorkspaceContent({
     dashboardWindow,
     canReadDashboard,
   );
-  // 全平台工作区预注册动态商品类目字典，确保新增自定义类目统一渲染中文名称
+  // 仅在具备商品或商家读权限时预注册动态类目字典，避免无类目域岗位产生多余请求
   const platformCategoriesQuery = usePlatformCategoriesQuery(
     liveUser?.id,
-    Boolean(liveUser?.id),
+    Boolean(liveUser?.id) && (canReadProducts || canReadMerchants),
   );
   useEffect(() => {
     if (platformCategoriesQuery.data && platformCategoriesQuery.data.length > 0) {
       registerCategoryLabels(platformCategoriesQuery.data);
     }
+  }, [platformCategoriesQuery.data]);
+  const categoryLabels = useMemo(() => {
+    if (!platformCategoriesQuery.data?.length) return undefined;
+    const map = new Map<string, string>();
+    for (const item of platformCategoriesQuery.data) {
+      const code = item.code?.trim().toUpperCase();
+      const name = item.name?.trim();
+      if (code && name) map.set(code, name);
+    }
+    return map;
   }, [platformCategoriesQuery.data]);
 
   // 仅在打开财务工作台（补充商家名称映射）或用户主动聚焦顶栏快捷搜索时按需拉取单页数据
@@ -219,6 +230,17 @@ export function PlatformWorkspaceContent({
       pendingSearchTargetRef.current = target;
       setSearchSeed(createQuickSearchSeed(target, keyword, nextSeq));
     },
+    [],
+  );
+
+  const handleQuickSearchRemoteProducts = useCallback(
+    (keyword: string, options: { scene?: MarketScene; signal: AbortSignal }) =>
+      searchPublishedCatalogQuickHits({
+        keyword,
+        surface: "platform",
+        scene: options.scene,
+        signal: options.signal,
+      }),
     [],
   );
 
@@ -426,6 +448,13 @@ export function PlatformWorkspaceContent({
       products={sharedProducts}
       orders={sharedOrders}
       merchants={sharedMerchants}
+      quickSearchHasMore={Boolean(
+        sharedProductsQuery.hasNextPage ||
+          sharedOrdersQuery.hasNextPage ||
+          sharedMerchantsQuery.hasNextPage,
+      )}
+      categoryLabels={categoryLabels}
+      onQuickSearchRemoteProducts={handleQuickSearchRemoteProducts}
       availableWorkspaces={availableWorkspaces}
       onWorkspaceChange={onWorkspaceChange}
       onSectionChange={handleShellSectionChange}

@@ -786,6 +786,7 @@ export interface DashboardResponseDTO {
   pendingRefunds: number | null;
   pendingShipments: number | null;
   pendingWholesaleReviews: number | null;
+  publishedByCategory: Record<string, number>;
   publishedClearanceListings: number | null;
   publishedListings: number | null;
   publishedWholesaleListings: number | null;

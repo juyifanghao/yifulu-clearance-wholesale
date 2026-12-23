@@ -411,6 +411,7 @@ public final class RelationalEngineExplainFixtures {
         params.put(DASHBOARD_QUERY_PREFIX + "sumSucceededRefundsPlatform", windowOnly);
         params.put(DASHBOARD_QUERY_PREFIX + "sumSucceededRefundsByMerchant", merchantWindow);
         params.put(DASHBOARD_QUERY_PREFIX + "selectCatalogDashboardPlatform", Map.of("activeAt", windowStart));
+        params.put(DASHBOARD_QUERY_PREFIX + "selectPublishedCategoryCountsPlatform", Map.of("activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "selectCatalogDashboardByMerchant", Map.of(
                 "merchantId", merchantId, "activeAt", windowStart));
         params.put(DASHBOARD_QUERY_PREFIX + "countMerchantLowStockItems", Map.of(
