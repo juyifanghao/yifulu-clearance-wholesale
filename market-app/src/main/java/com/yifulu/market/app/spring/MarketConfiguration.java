@@ -96,6 +96,7 @@ public class MarketConfiguration {
             eventJournal.attachWechatSubscriptionNotifier(wechatSubscriptionNotifyPort);
             reliabilityJobs.attachWechatShipping(wechatShippingSyncCases);
             healthMonitor.attachSchedulerHeartbeat(schedulerHeartbeat::healthy);
+            healthMonitor.attachWechatShippingDeadCount(wechatShippingSyncCases::deadTransitionCount);
             redissonProvider.ifAvailable(client -> healthMonitor.attachRedisHealthProbe(
                     () -> client.getRedisNodes(RedisNodes.SINGLE).pingAll()));
             meterRegistryProvider.ifAvailable(healthMonitor::bindMetrics);

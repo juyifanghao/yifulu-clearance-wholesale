@@ -100,8 +100,8 @@ export async function fetchFinanceResource<T>(
 }
 
 export async function uploadInvoicePdfEvidence(file: File): Promise<{ id: string }> {
-  if (file.size > 2 * 1024 * 1024) {
-    throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error("PDF 文件大小超过 5MB 限制，请压缩后重新上传");
   }
   return httpClient.uploadEvidence(file, "INVOICE", { surface: "platform" });
 }

@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const brand = require("../../generated/brand");
 const capabilities = require("../../utils/capabilities");
 const {
   createCatalogListHandlers,
@@ -18,17 +19,19 @@ function resolveHomeBrandSub(caps) {
 
 function resolveHomeShareTitle(wholesaleEnabled, clearanceEnabled) {
   if (!wholesaleEnabled && clearanceEnabled) {
-    return "易富路自营批采 · 企业清仓与工业尾货";
+    return `${brand.brandName} · 企业清仓与工业尾货`;
   }
   return clearanceEnabled
-    ? "易富路自营批采 · 批发直采与企业清仓"
-    : "易富路自营批采 · 源头阶梯批发";
+    ? `${brand.brandName} · 批发直采与企业清仓`
+    : `${brand.brandName} · 源头阶梯批发`;
 }
 
 Page({
   ...baseListHandlers,
   ...searchHandlers,
   data: {
+    brandName: brand.brandName,
+    brandLogoMark: brand.logoMark,
     rawItems: [],
     items: [],
     categories: [],

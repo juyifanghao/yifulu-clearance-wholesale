@@ -5,6 +5,7 @@ import com.wechat.pay.java.core.util.NonceUtil;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayHttpClients;
 import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
@@ -14,15 +15,12 @@ import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.CommonErrorCode;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
@@ -126,18 +124,17 @@ public final class WechatV3Gateway implements WechatPayPort {
         }
     }
     public static Wire httpWire() {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
         return (method, path, headers, body) -> {
             try {
-                var b = HttpRequest.newBuilder(URI.create("https://api.mch.weixin.qq.com" + path))
-                        .timeout(Duration.ofSeconds(20));
+                var b = GatewayHttpClients.requestBuilder(
+                        "https://api.mch.weixin.qq.com" + path,
+                        GatewayHttpClients.WECHAT_PAY_REQUEST_TIMEOUT);
                 headers.forEach(b::header);
                 b.method(method,
                         body.isEmpty()
                                 ? HttpRequest.BodyPublishers.noBody()
                                 : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-                var response = client.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                var response = GatewayHttpClients.sendUtf8(GatewayHttpClients.WECHAT_PAY_CONNECT_TIMEOUT, b.build());
                 require(response.body().length() <= 2_000_000, GatewayErrorCode.WECHAT_RESPONSE_TOO_LARGE);
                 var h = new HashMap<String, String>();
                 response.headers().map().forEach((k, v) -> h.put(k.toLowerCase(Locale.ROOT), v.get(0)));

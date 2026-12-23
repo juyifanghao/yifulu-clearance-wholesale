@@ -167,7 +167,7 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
             return new BankPayeeDisclosure(bankAccountName, bankOpenBranch, bankAccountNo, false);
         }
         return new BankPayeeDisclosure(
-                "浙江易富路自营供应链有限公司（演示沙箱户）",
+                "江西聚方好智能科技有限公司（演示沙箱户）",
                 "招商银行杭州萧山支行（模拟）",
                 "5719 0000 8888 0001",
                 true);

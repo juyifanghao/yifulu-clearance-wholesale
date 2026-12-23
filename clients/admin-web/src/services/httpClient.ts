@@ -426,8 +426,16 @@ export function createUnifiedHttpClient(
   ): Promise<EvidenceResponseDTO> {
     const surface = options.surface ?? "platform";
     const uploadFile = await compressImageIfOversized(file);
-    if (uploadFile.size > 2 * 1024 * 1024) {
-      throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
+    const isPdf =
+      (uploadFile.type || "").toLowerCase() === "application/pdf" ||
+      /\.pdf$/i.test(uploadFile.name);
+    const maxBytes = isPdf ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (uploadFile.size > maxBytes) {
+      throw new Error(
+        isPdf
+          ? "PDF 文件大小超过 5MB 限制，请压缩后重新上传"
+          : "文件大小超过 2MB 限制，请压缩后重新上传",
+      );
     }
     const fingerprint = `${surface}:evidence.upload:${purpose}:${uploadFile.name}:${uploadFile.size}:${uploadFile.lastModified}`;
     const { key: idempotencyKey, managed } = idempotencyPool.resolve(

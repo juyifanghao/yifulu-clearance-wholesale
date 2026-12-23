@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayHttpClients;
 import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 
@@ -8,19 +9,13 @@ import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.Codec;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
@@ -35,25 +30,32 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         GatewayHttpResponse send(String method, String url, Map<String, String> headers, String body);
     }
 
-    private static final String TOKEN_URL = "https://api.weixin.qq.com/cgi-bin/stable_token";
     private static final String UPLOAD_URL = "https://api.weixin.qq.com/wxa/sec/order/upload_shipping_info?access_token=";
 
     private final boolean enabled;
     private final String appId;
     private final String appSecret;
     private final Codec codec;
-    private final Clock clock;
+    private final WechatAccessTokenManager tokenManager;
     private final Wire wire;
 
-    private String cachedToken;
-    private Instant tokenExpiresAt = Instant.EPOCH;
-
     public WechatShippingAdapter(boolean enabled, String appId, String appSecret, Codec codec, Clock clock, Wire wire) {
+        this(enabled, appId, appSecret, codec, clock, new WechatAccessTokenManager(clock), wire);
+    }
+
+    public WechatShippingAdapter(
+            boolean enabled,
+            String appId,
+            String appSecret,
+            Codec codec,
+            Clock clock,
+            WechatAccessTokenManager tokenManager,
+            Wire wire) {
         this.enabled = enabled;
         this.appId = appId == null ? "" : appId.strip();
         this.appSecret = appSecret == null ? "" : appSecret.strip();
         this.codec = codec;
-        this.clock = clock;
+        this.tokenManager = Objects.requireNonNull(tokenManager, "tokenManager");
         this.wire = wire != null ? wire : defaultWire();
     }
 
@@ -63,6 +65,15 @@ public final class WechatShippingAdapter implements WechatShippingPort {
 
     public static WechatShippingPort fromEnvironment(Map<String, String> env, boolean liveMode, Codec codec,
             Clock clock) {
+        return fromEnvironment(env, liveMode, codec, clock, new WechatAccessTokenManager(clock));
+    }
+
+    public static WechatShippingPort fromEnvironment(
+            Map<String, String> env,
+            boolean liveMode,
+            Codec codec,
+            Clock clock,
+            WechatAccessTokenManager tokenManager) {
         boolean simEnabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_SIMULATOR_ENABLED", "false"));
         boolean realEnabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_UPLOAD_ENABLED", "false"));
         if (simEnabled) {
@@ -77,7 +88,7 @@ public final class WechatShippingAdapter implements WechatShippingPort {
             return new SimulatedWechatShippingAdapter(clock);
         }
         return new WechatShippingAdapter(realEnabled, env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec,
-                clock, null);
+                clock, tokenManager, null);
     }
 
     @Override
@@ -91,7 +102,7 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         Checks.text(uploadCommand.transactionId(), "TRANSACTION_ID", 120);
         Checks.text(uploadCommand.payerOpenId(), "PAYER_OPENID", 120);
 
-        String accessToken = accessToken(false);
+        String accessToken = accessToken();
         var item = new LinkedHashMap<String, Object>();
         if (uploadCommand.logisticsType() == 1) {
             item.put("tracking_no", uploadCommand.trackingNo());
@@ -139,53 +150,43 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         return new UploadResult(errCode == 0, errCode, errMsg, traceId);
     }
 
-    private synchronized String forceRefreshAccessToken(String failedToken) {
-        Instant now = clock.instant();
-        if (cachedToken != null && !cachedToken.equals(failedToken) && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
-            return cachedToken;
+    private String forceRefreshAccessToken(String failedToken) {
+        try {
+            return tokenManager.forceRefreshAccessToken(
+                    appId,
+                    appSecret,
+                    failedToken,
+                    codec,
+                    (url, body) -> wire.send("POST", url, Map.of("Content-Type", "application/json"), body));
+        } catch (WechatAccessTokenManager.TokenFetchException ex) {
+            throw mapTokenException(ex);
         }
-        cachedToken = null;
-        tokenExpiresAt = Instant.EPOCH;
-        return accessToken(true);
     }
 
-    private synchronized String accessToken(boolean forceRefresh) {
-        Instant now = clock.instant();
-        if (!forceRefresh && cachedToken != null && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
-            return cachedToken;
+    private String accessToken() {
+        try {
+            return tokenManager.getAccessToken(
+                    appId,
+                    appSecret,
+                    codec,
+                    (url, body) -> wire.send("POST", url, Map.of("Content-Type", "application/json"), body));
+        } catch (WechatAccessTokenManager.TokenFetchException ex) {
+            throw mapTokenException(ex);
         }
-        var reqBody = codec.encode(Map.of(
-                "grant_type", "client_credential",
-                "appid", appId,
-                "secret", appSecret,
-                "force_refresh", forceRefresh));
-        var resp = wire.send("POST", TOKEN_URL, Map.of("Content-Type", "application/json"), reqBody);
-        BusinessException.require(resp.status() == 200, "WECHAT_TOKEN_HTTP_" + resp.status());
-        var parsed = GatewayJsonMaps.parseObject(codec, resp.body(), GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
-        String token = GatewayJsonMaps.requiredString(parsed, "access_token",
-                GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
-        Object rawExpiresIn = parsed.get("expires_in");
-        if (rawExpiresIn != null && !(rawExpiresIn instanceof Number)) {
-            throw new BusinessException(GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
+    }
+
+    private static BusinessException mapTokenException(WechatAccessTokenManager.TokenFetchException ex) {
+        if (ex.reason() == WechatAccessTokenManager.FailureReason.HTTP_ERROR) {
+            return new BusinessException("WECHAT_TOKEN_HTTP_" + ex.httpStatus());
         }
-        long ttl = rawExpiresIn instanceof Number ttlNumber ? ttlNumber.longValue() : 7200L;
-        cachedToken = token;
-        tokenExpiresAt = now.plusSeconds(Math.max(300L, ttl));
-        return cachedToken;
+        return new BusinessException(GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
     }
 
     private static Wire defaultWire() {
-        var client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
         return (method, url, headers, body) -> {
             try {
-                var builder = HttpRequest.newBuilder(URI.create(url))
-                        .timeout(Duration.ofSeconds(10))
-                        .method(method, HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
-                headers.forEach(builder::header);
-                var r = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+                var r = GatewayHttpClients.sendMethodUtf8(
+                        method, url, headers, body, GatewayHttpClients.DEFAULT_REQUEST_TIMEOUT);
                 return new GatewayHttpResponse(r.statusCode(), r.body());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

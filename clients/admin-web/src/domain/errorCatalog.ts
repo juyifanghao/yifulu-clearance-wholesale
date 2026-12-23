@@ -1,3 +1,5 @@
+import { BRAND } from "../generated/brand";
+
 export type ErrorSurface = "platform" | "merchant" | "buyer";
 export type ApiErrorCategory = "AUTH" | "FORBIDDEN" | "VALIDATION" | "CONFLICT" | "RATE_LIMIT" | "UNKNOWN_OUTCOME" | "NOT_FOUND" | "UNAVAILABLE" | "NETWORK" | "SERVER";
 type Dictionary = Readonly<Record<string, string>>;
@@ -15,7 +17,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   APPOINTMENT_ALREADY_REPLIED: "该看货预约已回复处理，请刷新查看最新状态",
   BANK_CHANNEL_DISABLED: "当前环境未启用银行转账核验通道",
   BANK_PAYMENT_NOT_PENDING: "该对公收款单不处于待核验状态，请刷新查看最新进度",
-  BANK_SELF_OPERATED_ONLY: "对公银行转账仅限易富路自营订单使用，第三方商家订单请使用在线支付",
+  BANK_SELF_OPERATED_ONLY: `对公银行转账仅限${BRAND.brandName}自营订单使用，第三方商家订单请使用在线支付`,
   BELOW_MINIMUM: "采购数量未达到最低起批量，请增加数量后再试",
   BOOTSTRAP_CONFIG_REQUIRED: "系统尚未完成初始化管理员配置，请联系运维处理",
   BULK_IMPORT_LIMIT_EXCEEDED: "单次批量导入最多支持 50 行，请分批导入",
@@ -564,7 +566,7 @@ export const SURFACE_ERROR_OVERRIDES: Readonly<Record<ErrorSurface, Dictionary>>
     INVALID_LOGIN: "账号名需为 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头），且不能使用 wx_、deleted_ 等系统保留前缀",
     INVOICE_ALREADY_EXISTS: "该订单已存在有效开票记录，请刷新查看最新状态",
     INVOICE_AMOUNT_INVALID: "当前订单无可开票金额",
-    INVOICE_SELF_OPERATED_ONLY: "仅易富路自营订单支持在线申请电子发票，商家订单请联系店铺开具",
+    INVOICE_SELF_OPERATED_ONLY: `仅${BRAND.brandName}自营订单支持在线申请电子发票，商家订单请联系店铺开具`,
     LAST_ADMIN_CANNOT_BE_REMOVED: "平台至少须保留一名有效管理员账号，无法直接注销",
     LEGACY_FULFILLMENT_REVIEW_REQUIRED: "此清仓订单正在人工核实库存，暂不能交付",
     LISTING_EXPIRED: "该清仓批次已超过截止时间，暂不可下单",

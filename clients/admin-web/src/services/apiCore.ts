@@ -324,7 +324,7 @@ export const apiCoreMethods = {
           : undefined;
         const response = await fetch(
           `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
-          { headers, credentials: "include" },
+          { headers, credentials: "same-origin" },
         );
         if (!response.ok) {
           throw new Error(`凭证文件加载失败（${response.status}）`);
@@ -351,8 +351,16 @@ export const apiCoreMethods = {
     purpose = "PRODUCT",
   ): Promise<EvidenceResponseDTO> {
     const uploadFile = await compressImageIfOversized(file);
-    if (uploadFile.size > 2 * 1024 * 1024) {
-      throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
+    const isPdf =
+      (uploadFile.type || "").toLowerCase() === "application/pdf" ||
+      /\.pdf$/i.test(uploadFile.name);
+    const maxBytes = isPdf ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (uploadFile.size > maxBytes) {
+      throw new Error(
+        isPdf
+          ? "PDF 文件大小超过 5MB 限制，请压缩后重新上传"
+          : "文件大小超过 2MB 限制，请压缩后重新上传",
+      );
     }
     const reqEpoch = sessionEpoch;
     const reqToken = token;

@@ -113,6 +113,7 @@ class ArchitectureTest {
                                             "org.springframework.stereotype..",
                                             "org.springframework.beans.factory.annotation..",
                                             "org.springframework.transaction.annotation..",
+                                            "org.springframework.transaction.support..",
                                             "org.springframework.cache..")))));
 
     /** 用例层根包 {@code com.yifulu.market.cases} 下永久禁止平铺任何业务类，所有类必须归位到明确业务子域或 {@code shared} 包。 */

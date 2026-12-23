@@ -195,7 +195,7 @@ public class WechatPaymentCases {
             String channelOutNo = channelOutNo(paymentOrder.id());
             return new WechatPayPort.PayRequest(paymentOrder.merchantId(), paymentOrder.payeeRef(),
                     channelOutNo, paymentOrder.amountCents(), openId,
-                    "易富路清仓/批发交易", order.expiresAt());
+                    "聚方好货清仓/批发交易", order.expiresAt());
         });
         return port.prepay(request);
     }
@@ -225,7 +225,7 @@ public class WechatPaymentCases {
             String channelOutNo = channelOutNo(paymentOrder.id());
             return new WechatPayPort.NativePayRequest(paymentOrder.merchantId(), paymentOrder.payeeRef(),
                     channelOutNo, paymentOrder.amountCents(),
-                    "易富路清仓/批发交易", order.expiresAt());
+                    "聚方好货清仓/批发交易", order.expiresAt());
         });
         WechatPayPort.NativePrepay prepay = port.prepayNative(request);
         return new NativePrepayResponseDTO(prepay.codeUrl(), request.outTradeNo(), simulator(), request.expiresAt());

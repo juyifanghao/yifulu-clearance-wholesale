@@ -16,25 +16,50 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 标准事件通知与审核留痕记录器：
  * 在业务主事务内直写 {@code inbox_entry} 站内信，并在发货/自提/修正单号事件发生时同步入队
- * {@code wechat_shipping_sync}（零外呼、零中转 {@code outbox_event} 表）。
+ * {@code wechat_shipping_sync}（零外呼、零中转 {@code outbox_event} 表）；
+ * 微信订阅消息通知严禁在数据库事务内同步外呼，活跃事务内统一推迟至 {@code afterCommit} 后异步投递。
  */
 @Service
-public class DefaultEventJournal implements EventJournal {
+public class DefaultEventJournal implements EventJournal, AutoCloseable {
+    private static final int ASYNC_QUEUE_CAPACITY = 256;
+    private static final AtomicInteger WORKER_SEQ = new AtomicInteger(1);
+
     private final CaseRuntime runtime;
     private final ReviewRecordStore reviewRecords;
     private final InboxStore inboxStore;
+    private final ExecutorService ownedAsyncExecutor;
+    private volatile Executor asyncDispatchExecutor;
     private volatile WechatShippingSyncCases wechatShipping;
     private volatile WechatSubscriptionNotifyPort wechatSubscriptionNotifier;
+
+    private record PendingSubscriptionNotification(
+            String userId,
+            String openId,
+            String eventType,
+            String targetType,
+            String targetId,
+            Map<String, String> summary) {}
 
     public DefaultEventJournal(CaseRuntime runtime) {
         this(
@@ -52,6 +77,20 @@ public class DefaultEventJournal implements EventJournal {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.reviewRecords = Objects.requireNonNull(reviewRecords, "reviewRecords");
         this.inboxStore = Objects.requireNonNull(inboxStore, "inboxStore");
+        this.ownedAsyncExecutor = new ThreadPoolExecutor(
+                1,
+                2,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(ASYNC_QUEUE_CAPACITY),
+                runnable -> {
+                    Thread thread = new Thread(
+                            runnable, "wechat-subscribe-notify-" + WORKER_SEQ.getAndIncrement());
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+        this.asyncDispatchExecutor = this.ownedAsyncExecutor;
     }
 
     public void attachWechatShipping(WechatShippingSyncCases service) {
@@ -61,6 +100,16 @@ public class DefaultEventJournal implements EventJournal {
     @Override
     public void attachWechatSubscriptionNotifier(WechatSubscriptionNotifyPort notifier) {
         this.wechatSubscriptionNotifier = notifier;
+    }
+
+    /** 允许测试注入确定性执行器以验证 {@code afterCommit} 与队列满降级边界。 */
+    public void attachAsyncExecutor(Executor executor) {
+        this.asyncDispatchExecutor = executor != null ? executor : this.ownedAsyncExecutor;
+    }
+
+    @Override
+    public void close() {
+        this.ownedAsyncExecutor.shutdownNow();
     }
 
     @Override
@@ -148,18 +197,61 @@ public class DefaultEventJournal implements EventJournal {
             summary.put("state", afterSales.state());
         }
         Map<String, String> immutableSummary = Map.copyOf(summary);
+        List<PendingSubscriptionNotification> pending = new ArrayList<>(recipients.size());
         for (String userId : recipients) {
+            String openId = tx.find(UserAccount.class, userId)
+                    .map(UserAccount::openId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .orElse("");
+            pending.add(new PendingSubscriptionNotification(
+                    userId, openId, eventType, targetType, targetId, immutableSummary));
+        }
+        if (pending.isEmpty()) {
+            return;
+        }
+        List<PendingSubscriptionNotification> immutableBatch = List.copyOf(pending);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchBatchAsync(notifier, immutableBatch);
+                }
+            });
+            return;
+        }
+        deliverBatch(notifier, immutableBatch);
+    }
+
+    private void dispatchBatchAsync(
+            WechatSubscriptionNotifyPort notifier, List<PendingSubscriptionNotification> batch) {
+        Executor executor = this.asyncDispatchExecutor;
+        try {
+            executor.execute(() -> deliverBatch(notifier, batch));
+        } catch (RejectedExecutionException rejected) {
+            PendingSubscriptionNotification sample = batch.get(0);
+            runtime.log().warn("wechat.subscribe.queue_full", Map.of(
+                    "eventType", sample.eventType(),
+                    "targetId", sample.targetId() == null ? "" : sample.targetId(),
+                    "batchSize", String.valueOf(batch.size())));
+        }
+    }
+
+    private void deliverBatch(
+            WechatSubscriptionNotifyPort notifier, List<PendingSubscriptionNotification> batch) {
+        for (PendingSubscriptionNotification item : batch) {
             try {
-                String openId = tx.find(UserAccount.class, userId)
-                        .map(UserAccount::openId)
-                        .filter(id -> id != null && !id.isBlank())
-                        .orElse("");
-                notifier.notifyEvent(userId, openId, eventType, targetType, targetId, immutableSummary);
+                notifier.notifyEvent(
+                        item.userId(),
+                        item.openId(),
+                        item.eventType(),
+                        item.targetType(),
+                        item.targetId(),
+                        item.summary());
             } catch (RuntimeException ex) {
                 runtime.log().warn("wechat.subscribe.notify_failed", Map.of(
-                        "eventType", eventType,
-                        "recipientUserId", userId,
-                        "targetId", targetId == null ? "" : targetId,
+                        "eventType", item.eventType(),
+                        "recipientUserId", item.userId(),
+                        "targetId", item.targetId() == null ? "" : item.targetId(),
                         "error", ex.getClass().getSimpleName()));
             }
         }

@@ -20,7 +20,8 @@ export type QuoteInvalidReason =
   | "EXPIRED"
   | "LOT_EXPIRED"
   | "LOT_REVISED"
-  | "LOT_UNAVAILABLE";
+  | "LOT_UNAVAILABLE"
+  | "OUT_OF_STOCK";
 
 export type ClearanceLotEffectiveState = ProductStatus | "EXPIRED";
 
@@ -97,7 +98,8 @@ function normalizeInvalidReason(raw?: string | null): QuoteInvalidReason | null 
     value === "EXPIRED" ||
     value === "LOT_EXPIRED" ||
     value === "LOT_REVISED" ||
-    value === "LOT_UNAVAILABLE"
+    value === "LOT_UNAVAILABLE" ||
+    value === "OUT_OF_STOCK"
   ) {
     return value;
   }
@@ -146,12 +148,18 @@ function buildQuoteValidity(
     merchantStatus = "已过期";
   } else if (effectiveState === "INVALIDATED") {
     buyerBadgeLabel =
-      invalidReason === "LOT_REVISED" ? "批次已修订失效" : "批次已下架失效";
+      invalidReason === "LOT_REVISED"
+        ? "批次已修订失效"
+        : invalidReason === "OUT_OF_STOCK"
+          ? "批次已售罄失效"
+          : "批次已下架失效";
     buyerTone = "muted";
     buyerInvalidHint =
       invalidReason === "LOT_REVISED"
         ? "清仓批次已修订改价，原议价单已失效，如需采购请重新发起议价"
-        : "清仓批次当前已下架或暂不可售，原议价单暂不可使用";
+        : invalidReason === "OUT_OF_STOCK"
+          ? "清仓批次当前已售罄，原议价单已失效"
+          : "清仓批次当前已下架或暂不可售，原议价单暂不可使用";
     merchantStatus = "已失效";
   } else if (effectiveState === "ISSUED") {
     buyerBadgeLabel = "商家已报价";
@@ -220,7 +228,8 @@ export function resolveQuoteValidity(
   if (
     serverEffective === "INVALIDATED" ||
     serverReason === "LOT_REVISED" ||
-    serverReason === "LOT_UNAVAILABLE"
+    serverReason === "LOT_UNAVAILABLE" ||
+    serverReason === "OUT_OF_STOCK"
   ) {
     return buildQuoteValidity(
       "INVALIDATED",

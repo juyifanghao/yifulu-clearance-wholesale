@@ -33,8 +33,13 @@ public final class BrowserSecurityFilter extends OncePerRequestFilter {
             "CDN_PUBLIC_ORIGIN",
             "S3_PUBLIC_CDN_BASE_URL",
             "S3_PUBLIC_BASE_URL");
+    private static final List<String> S3_CONNECT_ENV_KEYS = List.of(
+            "S3_ENDPOINT",
+            "CDN_PUBLIC_ORIGIN",
+            "S3_PUBLIC_CDN_BASE_URL",
+            "S3_PUBLIC_BASE_URL");
 
-    public static final String CONTENT_SECURITY_POLICY = buildContentSecurityPolicy(List.of());
+    public static final String CONTENT_SECURITY_POLICY = buildContentSecurityPolicy(List.of(), List.of());
 
     private final String contentSecurityPolicy;
 
@@ -63,26 +68,73 @@ public final class BrowserSecurityFilter extends OncePerRequestFilter {
         if (env == null || env.isEmpty()) {
             return CONTENT_SECURITY_POLICY;
         }
-        Set<String> origins = new LinkedHashSet<>();
+        Set<String> imgOrigins = new LinkedHashSet<>();
         for (String key : PUBLIC_MEDIA_CDN_ENV_KEYS) {
-            extractSafeHttpsOrigin(env.get(key)).ifPresent(origins::add);
+            extractSafeHttpsOrigin(env.get(key)).ifPresent(imgOrigins::add);
         }
-        return buildContentSecurityPolicy(origins);
+        Set<String> connectOrigins = new LinkedHashSet<>();
+        for (String key : S3_CONNECT_ENV_KEYS) {
+            extractSafeHttpsOrigin(env.get(key)).ifPresent(connectOrigins::add);
+        }
+        boolean pathStyle = Boolean.parseBoolean(env.getOrDefault("S3_PATH_STYLE_ACCESS", "false"));
+        if (!pathStyle) {
+            extractSafeBucketVirtualHostOrigin(env.get("S3_ENDPOINT"), env.get("S3_PRIVATE_BUCKET"))
+                    .ifPresent(connectOrigins::add);
+            extractSafeBucketVirtualHostOrigin(env.get("S3_ENDPOINT"), env.get("S3_PUBLIC_BUCKET"))
+                    .ifPresent(connectOrigins::add);
+        }
+        return buildContentSecurityPolicy(imgOrigins, connectOrigins);
     }
 
     public static String buildContentSecurityPolicy(Iterable<String> rawOrigins) {
-        Set<String> safeOrigins = new LinkedHashSet<>();
-        if (rawOrigins != null) {
-            for (String raw : rawOrigins) {
-                extractSafeHttpsOrigin(raw).ifPresent(safeOrigins::add);
+        return buildContentSecurityPolicy(rawOrigins, List.of());
+    }
+
+    public static String buildContentSecurityPolicy(
+            Iterable<String> rawImgOrigins, Iterable<String> rawConnectOrigins) {
+        Set<String> safeImgOrigins = new LinkedHashSet<>();
+        if (rawImgOrigins != null) {
+            for (String raw : rawImgOrigins) {
+                extractSafeHttpsOrigin(raw).ifPresent(safeImgOrigins::add);
             }
         }
-        String imgSrc = safeOrigins.isEmpty()
+        Set<String> safeConnectOrigins = new LinkedHashSet<>();
+        if (rawConnectOrigins != null) {
+            for (String raw : rawConnectOrigins) {
+                extractSafeHttpsOrigin(raw).ifPresent(safeConnectOrigins::add);
+            }
+        }
+        String imgSrc = safeImgOrigins.isEmpty()
                 ? "'self' data: blob:"
-                : "'self' data: blob: " + String.join(" ", safeOrigins);
+                : "'self' data: blob: " + String.join(" ", safeImgOrigins);
+        String connectSrc = safeConnectOrigins.isEmpty()
+                ? "'self'"
+                : "'self' " + String.join(" ", safeConnectOrigins);
         return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                + "img-src " + imgSrc + "; connect-src 'self'; "
+                + "img-src " + imgSrc + "; connect-src " + connectSrc + "; "
                 + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+    }
+
+    private static Optional<String> extractSafeBucketVirtualHostOrigin(String rawEndpoint, String rawBucket) {
+        if (rawEndpoint == null || rawEndpoint.isBlank() || rawBucket == null || rawBucket.isBlank()) {
+            return Optional.empty();
+        }
+        String bucket = rawBucket.strip().toLowerCase(Locale.ROOT);
+        if (!bucket.matches("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")) {
+            return Optional.empty();
+        }
+        Optional<String> endpointOrigin = extractSafeHttpsOrigin(rawEndpoint);
+        if (endpointOrigin.isEmpty()) {
+            return Optional.empty();
+        }
+        URI uri = URI.create(endpointOrigin.get());
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            return Optional.empty();
+        }
+        int port = uri.getPort();
+        String portSuffix = port > 0 && port != 443 ? ":" + port : "";
+        return extractSafeHttpsOrigin("https://" + bucket + "." + host + portSuffix);
     }
 
     /** 严格提取安全的 {@code https://host[:port]} 源；拒绝非 HTTPS、通配符、空白、控制字符、分号与凭据嵌入。 */

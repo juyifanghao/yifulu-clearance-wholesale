@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -55,6 +56,12 @@ public class WechatShippingSyncCases {
     private final CaseRuntime runtime;
     private final WechatShippingPort port;
     private final JobLeaseCoordinator leaseCoordinator;
+    private final AtomicLong deadTransitions = new AtomicLong(0L);
+
+    /** 进程启动以来微信发货信息同步落入 DEAD 状态（未知超限或终态失败）的累计次数，供 Prometheus 告警采集。 */
+    public long deadTransitionCount() {
+        return deadTransitions.get();
+    }
 
     public WechatShippingSyncCases(CaseSupport support, WechatShippingPort port) {
         this(support, support, support, support, port);
@@ -273,8 +280,10 @@ public class WechatShippingSyncCases {
         if (!reply.accepted()) {
             var next = current.markFailed("WECHAT_ERR_" + reply.errCode() + ":" + reply.errMsg(), now);
             tx.save(next, current.version());
-            if (next.isDead())
+            if (next.isDead()) {
+                deadTransitions.incrementAndGet();
                 eventJournal.emit(tx, SYSTEM, OutboxEventType.WECHAT_SHIPPING_SYNC_DEAD, next);
+            }
             return next.stateEnum();
         }
         var next = current.markSynced(reply.providerTraceId(), now, sent.splitDelivery());
@@ -366,6 +375,7 @@ public class WechatShippingSyncCases {
         var now = runtime.now();
         var unknown = attempted.awaitVerification(now);
         tx.save(unknown, attempted.version());
+        deadTransitions.incrementAndGet();
         eventJournal.emit(tx, SYSTEM, OutboxEventType.WECHAT_SHIPPING_SYNC_DEAD, unknown);
         if (Boolean.FALSE.equals(unknown.lastUploadAllDelivered()) && goodsDispatched(order)
                 && siblingsSynced(tx, OrderShipments.list(tx, order), unknown.shipmentId())) {

@@ -25,6 +25,7 @@ import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
 import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.shared.DefaultEventJournal;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
@@ -34,6 +35,10 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
+import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.trigger.http.PublicCatalogController;
 import com.yifulu.market.types.BusinessException;
@@ -45,9 +50,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Track P1-C 契约与行为验证：
@@ -265,6 +273,90 @@ class WechatSubscriptionAndReconciliationTest {
         assertFalse(exhausted.dispatched());
         assertEquals("GATEWAY_ERROR_42001", exhausted.status());
         assertEquals(4, alwaysExpiredCalls.get(), "2 token fetches + 2 subscribe/send attempts");
+    }
+
+    @Test
+    void sharedTokenManagerDeduplicatesTokenFetchAcrossShippingAndSubscriptionUnderConcurrency() throws Exception {
+        var clock = new MarketTestWorld.Time(Instant.parse("2026-12-23T06:00:00Z"));
+        var codec = new StrictJacksonJsonCodec();
+        var sharedTokenManager = new WechatAccessTokenManager(clock);
+        var tokenCalls = new AtomicInteger();
+        var releaseToken = new java.util.concurrent.CountDownLatch(1);
+        var firstArrived = new java.util.concurrent.CountDownLatch(1);
+
+        var shipping = new WechatShippingAdapter(
+                true, REAL_APP_ID, REAL_APP_SECRET, codec, clock, sharedTokenManager,
+                (method, url, headers, body) -> {
+                    if (url.contains("stable_token")) {
+                        tokenCalls.incrementAndGet();
+                        firstArrived.countDown();
+                        try {
+                            assertTrue(releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(e);
+                        }
+                        return new GatewayHttpResponse(200,
+                                "{\"access_token\":\"tok_cross_shared\",\"expires_in\":7200}");
+                    }
+                    assertTrue(url.endsWith("tok_cross_shared"));
+                    return new GatewayHttpResponse(200, "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_s\"}");
+                });
+
+        var notifier = ConfigurableWechatSubscriptionNotifier.fromEnvironment(
+                Map.of(
+                        "WECHAT_SUBSCRIBE_NOTIFY_ENABLED", "true",
+                        "WECHAT_APP_ID", REAL_APP_ID,
+                        "WECHAT_APP_SECRET", REAL_APP_SECRET,
+                        "WECHAT_TPL_SHIPMENT_CREATED", "tmpl_real_ship_02"),
+                true,
+                codec,
+                clock,
+                DiagnosticLogPort.NOOP,
+                sharedTokenManager,
+                (url, body) -> {
+                    if (url.contains("stable_token")) {
+                        tokenCalls.incrementAndGet();
+                        firstArrived.countDown();
+                        try {
+                            assertTrue(releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(e);
+                        }
+                        return "{\"access_token\":\"tok_cross_shared\",\"expires_in\":7200}";
+                    }
+                    assertTrue(url.endsWith("tok_cross_shared"));
+                    return "{\"errcode\":0,\"errmsg\":\"ok\"}";
+                });
+
+        var startGate = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var f1 = pool.submit(() -> {
+                startGate.await();
+                return shipping.upload(new WechatShippingPort.UploadCommand(
+                        "ord_1", "shp_1", "wx_tx_1", "openid_buyer_001",
+                        1, "SF", "SF1001", "清仓商品", "138****8000", true, clock.instant()));
+            });
+            var f2 = pool.submit(() -> {
+                startGate.await();
+                return notifier.notifyEvent(
+                        "usr_buyer_1", "openid_buyer_001", "SHIPMENT_CREATED", "Shipment", "shp_1",
+                        Map.of("orderId", "ord_1"));
+            });
+            startGate.countDown();
+            assertTrue(firstArrived.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            Thread.sleep(60);
+            releaseToken.countDown();
+
+            assertTrue(f1.get(5, java.util.concurrent.TimeUnit.SECONDS).accepted());
+            assertTrue(f2.get(5, java.util.concurrent.TimeUnit.SECONDS).dispatched());
+            assertEquals(1, tokenCalls.get(),
+                    "Concurrent shipping + subscription calls sharing WechatAccessTokenManager must fetch token once");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test
@@ -614,6 +706,80 @@ class WechatSubscriptionAndReconciliationTest {
 
             assertEquals(receiptsBeforeDeny, f.count(CommandReceipt.class),
                     "Rejected reconciliation attempts must not create CommandReceipt rows");
+        }
+    }
+
+    @Test
+    void eventJournalDefersWechatSubscriptionNotificationsUntilAfterCommitAndSuppressesOnRollback() {
+        try (var f = new MarketTestWorld();
+                var journal = new DefaultEventJournal(f.s)) {
+            var dispatchedCalls = new AtomicInteger();
+            var asyncTasks = new ArrayList<Runnable>();
+            journal.attachAsyncExecutor(asyncTasks::add);
+            journal.attachWechatSubscriptionNotifier(
+                    (userId, eventType, targetType, targetId, summary) -> {
+                        dispatchedCalls.incrementAndGet();
+                        return new WechatSubscriptionNotifyPort.DeliveryResult(
+                                true, "GATEWAY_DELIVERED", eventType, "tmpl_tx_test");
+                    });
+
+            // 1) 活跃事务内 emit：提交前绝不触发外呼，事务回滚后永久抑制（零假通知）
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                f.db.transact(tx -> {
+                    journal.emit(tx, SELLER, "QUOTATION_ISSUED", BUYER.userId(), f.merchant.id(), "Quotation",
+                            "quo_rollback");
+                    return null;
+                });
+                assertEquals(0, dispatchedCalls.get(), "事务提交前绝不能同步触发微信外呼");
+                assertEquals(0, asyncTasks.size(), "事务提交前不得投递异步任务");
+                assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
+                for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                    sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+                }
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+            assertEquals(0, dispatchedCalls.get(), "回滚事务不得发出任何微信订阅通知");
+            assertEquals(0, asyncTasks.size());
+
+            // 2) 活跃事务提交后：通过 afterCommit 提交异步执行器，执行后精准投递
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                f.db.transact(tx -> {
+                    journal.emit(tx, SELLER, "QUOTATION_ISSUED", BUYER.userId(), f.merchant.id(), "Quotation",
+                            "quo_commit");
+                    return null;
+                });
+                assertEquals(0, dispatchedCalls.get(), "提交前零外呼");
+                for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                    sync.afterCommit();
+                }
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+            assertEquals(1, asyncTasks.size(), "afterCommit 后应入队异步投递任务");
+            assertEquals(0, dispatchedCalls.get(), "异步任务尚未执行前不应阻塞调用线程");
+            asyncTasks.forEach(Runnable::run);
+            assertTrue(dispatchedCalls.get() >= 1, "异步执行器运行后应完成订阅通知投递");
+
+            // 3) 队列满降级：RejectedExecutionException 被吞吐降级，绝不向上抛异常打断主业务
+            journal.attachAsyncExecutor(command -> {
+                throw new RejectedExecutionException("queue full");
+            });
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                f.db.transact(tx -> {
+                    journal.emit(tx, SELLER, "QUOTATION_ISSUED", BUYER.userId(), f.merchant.id(), "Quotation",
+                            "quo_full");
+                    return null;
+                });
+                for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                    sync.afterCommit();
+                }
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
         }
     }
 

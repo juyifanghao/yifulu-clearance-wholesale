@@ -181,7 +181,7 @@ public class QueryResourceController {
         if (!RequestContext.isPreflightVerified(servletRequest)) {
             rateLimiters.acquireUpload(actor.userId(), RequestContext.resolveClientIp(servletRequest));
         }
-        if (file == null || file.getSize() <= 8 || file.getSize() > EvidenceCases.MAX_FILE_BYTES) {
+        if (file == null || file.getSize() <= 8 || file.getSize() > EvidenceCases.MAX_PDF_FILE_BYTES) {
             throw new BusinessException(OperationsErrorCode.FILE_SIZE_LIMIT);
         }
         byte[] bytes = file.getBytes();

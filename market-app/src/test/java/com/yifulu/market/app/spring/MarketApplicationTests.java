@@ -202,6 +202,7 @@ class MarketApplicationTests {
         assertTrue(promBody.contains("market_health_storage{"), promBody);
         assertTrue(promBody.contains("market_health_disk{"), promBody);
         assertTrue(promBody.contains("market_health_scheduler{"), promBody);
+        assertTrue(promBody.contains("market_wechat_shipping_dead_transitions{"), promBody);
         assertTrue(promBody.contains("application=\"yifulu-clearance-wholesale\""), promBody);
         assertTrue(promBody.matches("(?s).*market_health_scheduler\\{[^}]*\\}\\s+1\\.0\\b.*"), promBody);
 
@@ -410,13 +411,16 @@ class MarketApplicationTests {
         assertEquals("close", directUnauth.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for unauthenticated upload");
 
-        var oversizeUploadReq = zeroReadGuardRequest("POST", "/api/commands/evidence.upload", 4_000_001L,
-                "127.0.0.1", Map.of("Authorization", "Bearer fake-invalid-token", "Content-Length", "4000001"),
+        long overUploadLimit = com.yifulu.market.trigger.HttpStatusMapper.UPLOAD_MAX_BODY_BYTES + 1L;
+        var oversizeUploadReq = zeroReadGuardRequest("POST", "/api/commands/evidence.upload", overUploadLimit,
+                "127.0.0.1", Map.of("Authorization", "Bearer fake-invalid-token",
+                        "Content-Length", Long.toString(overUploadLimit)),
                 streamTouches);
         var directUpload413 = runPreflightReject(oversizeUploadReq);
         assertEquals(413, directUpload413.getStatus());
         assertEquals("close", directUpload413.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
-        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 4MB");
+        assertEquals(0, streamTouches.get(),
+                "getInputStream() must NEVER be called when Content-Length > UPLOAD_MAX_BODY_BYTES");
 
         var oversizeNonUploadReq = zeroReadGuardRequest("POST", "/api/auth/login", 300_000L,
                 "127.0.0.1", Map.of("Content-Length", "300000"), streamTouches);

@@ -1,0 +1,23 @@
+{
+  "brandName": "聚方好货",
+  "shortName": "聚方好货",
+  "logoMark": "聚",
+  "legalEntityName": "江西聚方好智能科技有限公司",
+  "supportPhone": "18679531986",
+  "tagline": "聚方好货为企业自营采购平台，精选办公文具、家居家纺、个护家清、家用电器与箱包优品，源头直供，支持零买与批采。",
+  "defaultDomain": "https://mall.juyifanghao.com",
+  "web": {
+    "defaultTitle": "聚方好货 · B2B 批采与企业清仓平台",
+    "buyerTitle": "聚方好货 · 源头批发与企业清仓",
+    "merchantTitle": "聚方好货商家工作台",
+    "supplierTitle": "聚方好货代发门户",
+    "platformTitle": "聚方好货平台管理台",
+    "platformDisplayName": "聚方好货双板块交易平台"
+  },
+  "miniProgram": {
+    "appId": "wxf04b0b4fd86b4a1c",
+    "rawId": "gh_71553023b61e",
+    "navigationBarTitleText": "聚方好货",
+    "apiBasePlaceholder": "https://REPLACE_WITH_YOUR_API_DOMAIN"
+  }
+}

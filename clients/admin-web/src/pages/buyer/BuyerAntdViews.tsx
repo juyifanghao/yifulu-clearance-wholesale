@@ -4,6 +4,7 @@ import { Alert, Button, Card, Modal, Space } from "antd";
 import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvider";
 import { backofficeWorkspacesForUser } from "../../domain/accessControl";
 import { resolveMerchantEntry } from "../../domain/merchantEntry";
+import { BRAND } from "../../generated/brand";
 import { api } from "../../services/api";
 import type { LiveUser, ToastMessage } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
@@ -200,7 +201,7 @@ export function LiveOnboardingView({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
               <div className="flex items-center gap-3">
                 <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-merchant text-base font-bold text-white shadow-xs">
-                  易
+                  {BRAND.logoMark}
                 </span>
                 <div>
                   <strong className="block text-base font-bold text-ink-primary">

@@ -28,13 +28,14 @@ import {
 import { useConsoleToasts } from "./hooks/useConsoleToasts";
 import { queryKeys } from "./queries/queryKeys";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
+import { BRAND } from "./generated/brand";
 import type { LiveUser, PlatformSection, Workspace } from "./types";
 
 const WORKSPACE_DOCUMENT_TITLES: Readonly<Record<Workspace, string>> = {
-  buyer: "易富路批采商城 · 源头批发与企业清仓",
-  merchant: "易富路商家工作台",
-  supplier: "易富路代发门户",
-  platform: "易富路平台管理台",
+  buyer: BRAND.web.buyerTitle,
+  merchant: BRAND.web.merchantTitle,
+  supplier: BRAND.web.supplierTitle,
+  platform: BRAND.web.platformTitle,
 };
 
 const StorefrontHost = lazy(() =>
@@ -72,7 +73,7 @@ function DualHostRouterDispatcher() {
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.title = WORKSPACE_DOCUMENT_TITLES[workspace] ?? "易富路 · B2B 批采与企业清仓平台";
+      document.title = WORKSPACE_DOCUMENT_TITLES[workspace] ?? BRAND.web.defaultTitle;
     }
   }, [workspace]);
   const { toastMessages, notify } = useConsoleToasts();

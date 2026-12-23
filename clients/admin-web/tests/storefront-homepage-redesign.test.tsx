@@ -423,7 +423,7 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     expect(stickyBar.className).toContain("backdrop-blur-[12px]");
 
     // 4. 紧凑吸顶栏专属内容：反相紧凑 Logo、2px #FF5500 搜索框、频道切换头、三项 B2B 快捷动作（无以图找货）
-    expect(within(stickyBar).getByText("易富路")).toBeTruthy();
+    expect(within(stickyBar).getByText("聚方好货")).toBeTruthy();
     expect(within(stickyBar).queryByRole("button", { name: "以图找货" })).toBeNull();
     expect(within(stickyBar).getByText("议价看货")).toBeTruthy();
     expect(within(stickyBar).getByText("我的订单")).toBeTruthy();
@@ -480,7 +480,7 @@ describe("Storefront 1688-style Homepage Redesign", () => {
 
     // 未登录右侧采购工作台：无四个 0、无商家入驻双橙按钮、三列价值点 + 唯一主按钮「立即登录」
     const workbench = screen.getByLabelText("买家快捷工作台");
-    expect(within(workbench).getByText("欢迎来到易富路采购工作台")).toBeTruthy();
+    expect(within(workbench).getByText("欢迎来到聚方好货采购工作台")).toBeTruthy();
     expect(within(workbench).queryByText("0")).toBeNull();
     expect(within(workbench).queryByText("工厂/批发商免费入驻")).toBeNull();
     const valueProps = within(workbench).getByTestId("workbench-value-props");

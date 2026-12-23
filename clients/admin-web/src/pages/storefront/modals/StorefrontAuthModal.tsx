@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Eye, EyeOff, Zap } from "lucide-react";
+import { BRAND } from "../../../generated/brand";
 import { useStorefrontHealthQuery } from "../../../queries/storefrontQueries";
 import type { LiveUser } from "../../../types";
 import {
@@ -295,22 +296,22 @@ export function StorefrontAuthModal({
 
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-storefront text-base font-bold text-white shadow-xs">
-            易
+            {BRAND.logoMark}
           </span>
           <div>
             <strong className="block text-base font-bold text-ink-storefront">
               {effectiveCapabilities.wholesaleEnabled &&
               effectiveCapabilities.clearanceEnabled
                 ? factoryEnabled
-                  ? "易富路 · 源头批发清仓网"
-                  : "易富路 · 自营批发清仓网"
+                  ? `${BRAND.brandName} · 源头批发清仓网`
+                  : `${BRAND.brandName} · 自营批发清仓网`
                 : effectiveCapabilities.wholesaleEnabled
                   ? selfOpOnly
-                    ? "易富路 · 自营批发采购网"
+                    ? `${BRAND.brandName} · 自营批发采购网`
                     : factoryEnabled
-                      ? "易富路 · 源头批发采购网"
-                      : "易富路 · 优选批发采购网"
-                  : "易富路 · 企业清仓专场"}
+                      ? `${BRAND.brandName} · 源头批发采购网`
+                      : `${BRAND.brandName} · 优选批发采购网`
+                  : `${BRAND.brandName} · 企业清仓专场`}
             </strong>
             <span className="text-caption text-ink-muted">
               {effectiveCapabilities.wholesaleEnabled &&

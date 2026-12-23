@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { BRAND } from "../../generated/brand";
 import {
   HashRouter,
   useInRouterContext,
@@ -530,7 +531,7 @@ function StorefrontAppInner({
     setAuthModal({ open: false, mode: "login", prompt: "" });
     onNotify(
       registered
-        ? `欢迎加入易富路，${loggedUser.login}`
+        ? `欢迎加入${BRAND.brandName}，${loggedUser.login}`
         : `欢迎回来，${loggedUser.login}`,
       "success",
     );

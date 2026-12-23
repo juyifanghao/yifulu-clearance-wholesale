@@ -17,8 +17,8 @@ spring:
     multipart:
       enabled: true
       resolve-lazily: true
-      max-file-size: 3MB
-      max-request-size: 4MB
+      max-file-size: 6MB
+      max-request-size: 8MB
   jackson:
     deserialization:
       fail-on-unknown-properties: true

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BRAND } from "../../generated/brand";
 import {
   CopyOutlined,
   ExportOutlined,
@@ -697,7 +698,7 @@ export function StoreSettingsPage({
                       >
                         <Input
                           readOnly={shopFormReadOnly}
-                          placeholder="例如：易富路官方自营旗舰店"
+                          placeholder={`例如：${BRAND.brandName}官方自营旗舰店`}
                           aria-label="店铺名称"
                         />
                       </Form.Item>

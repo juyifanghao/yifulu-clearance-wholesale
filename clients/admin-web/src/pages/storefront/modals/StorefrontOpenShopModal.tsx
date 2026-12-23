@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { BRAND } from "../../../generated/brand";
 import { resolveMerchantEntry } from "../../../domain/merchantEntry";
 import {
   useStorefrontCategoriesQuery,
@@ -180,13 +181,13 @@ export function StorefrontOpenShopModal({
               当前为平台自营直采专场，暂不开放第三方自主开店
             </strong>
             <p className="mt-1 text-dense">
-              若您有企业撤场设备整批处置、仓库尾货清仓或源头工厂直供货源，欢迎直接对接易富路自营采销团队快速评估收购或代发合作。
+              若您有企业撤场设备整批处置、仓库尾货清仓或源头工厂直供货源，欢迎直接对接{BRAND.brandName}自营采销团队快速评估收购或代发合作。
             </p>
           </div>
           <dl className="space-y-2.5 rounded-xl border border-line bg-canvas-subtle p-4 text-dense">
             <div className="flex items-center justify-between gap-2">
               <dt className="text-ink-muted">设备回收 / 供货对接</dt>
-              <dd className="font-semibold text-ink-storefront">易富路自营采销部</dd>
+              <dd className="font-semibold text-ink-storefront">{BRAND.brandName}自营采销部（{BRAND.supportPhone}）</dd>
             </div>
             <div className="flex items-center justify-between gap-2">
               <dt className="text-ink-muted">工作时间</dt>

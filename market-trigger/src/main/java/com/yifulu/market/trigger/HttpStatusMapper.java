@@ -13,7 +13,7 @@ import java.util.Optional;
 public final class HttpStatusMapper {
     public static final int DEFAULT_MAX_BODY_BYTES = 262_144;
     public static final int RECONCILE_MAX_BODY_BYTES = 2 * 1024 * 1024;
-    public static final int UPLOAD_MAX_BODY_BYTES = 4_000_000;
+    public static final int UPLOAD_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
     static {
         CaseErrorCodeBootstrap.ensureRegistered();

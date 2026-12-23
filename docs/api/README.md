@@ -2,7 +2,7 @@
 
 # API 契约
 
-[openapi.json](openapi.json)：OpenAPI `3.0.3`（当前 **84 个写命令 `/api/commands/*` / 124 条 HTTP 路径 / 219 个 Schema**，涵盖 `market-trigger/http/` 下 **17 个原生 `@RestController`**）；[command-registry.json](command-registry.json)：当前 **84 个已注册写命令**的 Java 类型与请求/响应元数据。读模型范围矩阵与请求回放基线参见 [read-visibility.md](read-visibility.md) 与 [request-contracts.md](request-contracts.md)（注：该两份专项测试记录附带历史切片计数注释，实时全量路由与 Schema 以 `openapi.json` 及 `command-registry.json` 为唯一权威）。
+[openapi.json](openapi.json)：OpenAPI `3.0.3`（当前 **88 个写命令 `/api/commands/*` / 135 条 HTTP 路径 / 238 个 Schema**，涵盖 `market-trigger/http/` 下 **18 个原生 `@RestController`**）；[command-registry.json](command-registry.json)：当前 **88 个已注册写命令**的 Java 类型与请求/响应元数据。读模型范围矩阵与请求回放基线参见 [read-visibility.md](read-visibility.md) 与 [request-contracts.md](request-contracts.md)（注：该两份专项测试记录附带历史切片计数注释，实时全量路由与 Schema 以 `openapi.json` 及 `command-registry.json` 为唯一权威）。
 
 生成与契约同步（严禁手工编辑 `openapi.json`、`command-registry.json` 或 `clients/*/generated/*`；完整说明见 [本地开发与三层测试金字塔](../development/01-local-dev-and-testing.md#4-openapi-导出与客户端强类型契约同步)）：
 
