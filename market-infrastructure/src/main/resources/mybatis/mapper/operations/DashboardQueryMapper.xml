@@ -227,6 +227,23 @@
         WHERE state = 'SUSPENDED'
     </select>
 
+    <select id="selectPublishedCategoryCountsPlatform"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.CatalogCategoryCountRow">
+        SELECT 'CLEARANCE' AS scene,
+               category_code AS category_code,
+               COALESCE(SUM(CASE WHEN expires_at &gt; #{activeAt} THEN 1 ELSE 0 END), 0) AS published_count
+        FROM clearance_lot FORCE INDEX (ix_clearance_lot_public_browse)
+        WHERE state = 'PUBLISHED'
+        GROUP BY category_code
+        UNION ALL
+        SELECT 'WHOLESALE' AS scene,
+               category_code AS category_code,
+               COUNT(*) AS published_count
+        FROM wholesale_offer FORCE INDEX (ix_wholesale_offer_public_browse)
+        WHERE state = 'PUBLISHED'
+        GROUP BY category_code
+    </select>
+
     <select id="selectCatalogDashboardByMerchant"
             resultType="com.yifulu.market.infrastructure.mybatis.operations.query.CatalogSceneStateRow">
         SELECT 'CLEARANCE' AS scene,

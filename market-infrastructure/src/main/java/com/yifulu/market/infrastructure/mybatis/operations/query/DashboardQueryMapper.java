@@ -85,6 +85,9 @@ public interface DashboardQueryMapper {
     /** 目录看板平台维度：按单状态覆盖索引 ref 点查统计清仓与批发各态商品数与有效清仓数（杜绝全索引扫描）。 */
     List<CatalogSceneStateRow> selectCatalogDashboardPlatform(@Param("activeAt") LocalDateTime activeAt);
 
+    /** 目录看板平台维度：按覆盖索引汇总清仓与批发各在售类目款数（零回表、零全表扫描）。 */
+    List<CatalogCategoryCountRow> selectPublishedCategoryCountsPlatform(@Param("activeAt") LocalDateTime activeAt);
+
     /** 目录看板商家维度：直查 clearance_lot 与 wholesale_offer 按商家与状态统计商品数与有效清仓数。 */
     List<CatalogSceneStateRow> selectCatalogDashboardByMerchant(
             @Param("merchantId") String merchantId,

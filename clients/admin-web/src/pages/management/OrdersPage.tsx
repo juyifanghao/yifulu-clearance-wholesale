@@ -8,6 +8,7 @@ import {
 import type { PlatformOrderTab } from "../../domain/orderModel";
 import { isForbiddenQueryError } from "../../queries/financeQueries";
 import { usePlatformProductsQuery } from "../../queries/platform/platformCatalogQueries";
+import { useSearchSeedAutoPageLoad } from "../../hooks/useSearchSeedAutoPageLoad";
 import { usePlatformOrdersQuery } from "../../queries/platform/platformOrdersQueries";
 import { flattenInfinitePages } from "../../queries/supplierQueries";
 import type { Order, Product, SearchSeed, ToastMessage } from "../../types";
@@ -87,6 +88,8 @@ export function OrdersPage({
     if (searchSeed?.section === "orders") {
       setQuery(searchSeed.keyword);
       setTab("ALL");
+      setScene("全部板块");
+      setDateRange(null);
     }
   }, [searchSeed]);
 
@@ -131,6 +134,24 @@ export function OrdersPage({
     ? () => void ordersQuery.fetchNextPage()
     : onLoadMoreOrders;
 
+  const {
+    loading: autoSearchingOrders,
+    reachedPageLimit: autoSearchLimitReached,
+    maxPages: autoSearchMaxPages,
+  } = useSearchSeedAutoPageLoad({
+    activeSeed:
+      isAutonomous && !serverPhoneFilter && searchSeed?.section === "orders"
+        ? searchSeed
+        : null,
+    currentQuery: query,
+    matchedCount: visible.length,
+    initialLoaded: !ordersQuery.isPending,
+    hasNextPage: Boolean(ordersQuery.hasNextPage),
+    isFetchingNextPage: ordersQuery.isFetchingNextPage,
+    isError: ordersQuery.isError,
+    fetchNextPage: ordersQuery.fetchNextPage,
+  });
+
   const loadError =
     isAutonomous &&
     ordersQuery.error &&
@@ -156,6 +177,23 @@ export function OrdersPage({
         />
       )}
 
+      {autoSearchLimitReached && (
+        <Alert
+          type="info"
+          showIcon
+          title={`已自动检索前 ${autoSearchMaxPages} 页仍未命中，仍有更多订单可继续加载`}
+          action={
+            <Button
+              size="small"
+              loading={loadingMoreOrders}
+              onClick={() => void handleLoadMore?.()}
+            >
+              继续加载
+            </Button>
+          }
+        />
+      )}
+
       <OrdersToolbarSection
         isPlatform={isPlatform}
         visibleCount={visible.length}
@@ -170,7 +208,7 @@ export function OrdersPage({
         query={query}
         scene={scene}
         dateRange={dateRange}
-        loading={isAutonomous && ordersQuery.isPending}
+        loading={(isAutonomous && ordersQuery.isPending) || autoSearchingOrders}
         hasMoreOrders={hasMoreOrders}
         loadingMoreOrders={loadingMoreOrders}
         resolveThumbProduct={resolveThumbProduct}

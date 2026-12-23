@@ -3,38 +3,57 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ConsoleLayout } from "../src/components/console/ConsoleLayout";
-import type { AccessContext } from "../src/domain/accessControl";
+import {
+  resolveAccessContext,
+  type AccessContext,
+} from "../src/domain/accessControl";
 
-const fullPlatformAccess: AccessContext = {
-  authenticated: true,
-  isPlatform: true,
-  platformPermissions: new Set([
-    "platform.merchant.review",
-    "platform.clearance.review",
-    "platform.wholesale.review",
-    "platform.catalog.manage",
-    "platform.order.read",
-    "platform.aftersales.decide",
-    "platform.payment.verify",
-    "platform.reconciliation.read",
-    "platform.role.manage",
-    "platform.audit.read",
-  ]),
-  merchantOwner: false,
-  merchantPermissions: new Set(),
-  supplierAccess: false,
-  workspaces: new Set(["platform", "merchant", "buyer"]),
+const fullPlatformAccess: AccessContext = resolveAccessContext({
+  workspace: "platform",
+  liveUser: {
+    id: "usr_plat_551",
+    login: "plat_551",
+    roles: ["ADMIN"],
+    platformRoles: ["ADMIN"],
+    permissions: [
+      "platform.merchant.review",
+      "platform.clearance.review",
+      "platform.wholesale.review",
+      "platform.catalog.manage",
+      "platform.order.read",
+      "platform.aftersales.decide",
+      "platform.payment.verify",
+      "platform.reconciliation.read",
+      "platform.role.manage",
+      "platform.audit.read",
+    ],
+    merchants: [],
+    suppliers: [],
+  },
+});
+
+const merchant551 = {
+  id: "mch_551",
+  name: "浙江易富路自营旗舰仓",
+  state: "ACTIVE" as const,
+  owner: true,
+  roles: ["OWNER"],
+  permissions: [] as string[],
 };
 
-const fullMerchantAccess: AccessContext = {
-  authenticated: true,
-  isPlatform: false,
-  platformPermissions: new Set(),
-  merchantOwner: true,
-  merchantPermissions: new Set(),
-  supplierAccess: false,
-  workspaces: new Set(["merchant", "buyer"]),
-};
+const fullMerchantAccess: AccessContext = resolveAccessContext({
+  workspace: "merchant",
+  currentMerchant: merchant551,
+  liveUser: {
+    id: "usr_mch_551",
+    login: "mch_551",
+    roles: [],
+    platformRoles: [],
+    permissions: [],
+    merchants: [merchant551],
+    suppliers: [],
+  },
+});
 
 afterEach(() => {
   cleanup();

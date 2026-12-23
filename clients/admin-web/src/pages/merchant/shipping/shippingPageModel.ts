@@ -8,6 +8,7 @@ import type {
   PickupCodeLookupPreview,
 } from "../../../queries/merchantQueries";
 import type { Order, WechatShippingSyncItem } from "../../../types";
+import { shortCode } from "../../../utils/format";
 import {
   tabForOrder,
   warehouseLines,
@@ -175,6 +176,26 @@ export function computeShippingCounts(
   return counts;
 }
 
+/** 商家订单与发货列表关键词匹配（统一剥离前导 `#` 并覆盖订单短码、收货人姓名与联系电话）。 */
+export function matchesShippingOrderQuery(
+  order: Order,
+  rawQuery: string,
+): boolean {
+  const needle = rawQuery.trim().replace(/^#/, "").toLowerCase();
+  if (!needle) return true;
+  const hay = [
+    order.id,
+    shortCode(order.id),
+    order.buyer,
+    order.item,
+    order.deliveryInfo?.receiver ?? "",
+    order.deliveryInfo?.phone ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(needle);
+}
+
 export function filterShippingOrders(
   mergedOrders: ReadonlyArray<Order>,
   filters: ShippingFilterState,
@@ -194,12 +215,7 @@ export function filterShippingOrders(
         return false;
       }
     }
-    if (
-      filters.query &&
-      !`${order.id}${order.buyer}${order.item}`
-        .toLowerCase()
-        .includes(filters.query.trim().toLowerCase())
-    ) {
+    if (filters.query && !matchesShippingOrderQuery(order, filters.query)) {
       return false;
     }
     if (

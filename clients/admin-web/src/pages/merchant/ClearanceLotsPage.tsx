@@ -28,6 +28,7 @@ import type { ClearanceLotEffectiveState } from "../../domain/clearanceValidity"
 import { formatShanghaiDate } from "../../domain/dateTime";
 import { formatMoneyFromCents } from "../../domain/money";
 import { useExpiryClock } from "../../hooks/useExpiryClock";
+import { useSearchSeedAutoPageLoad } from "../../hooks/useSearchSeedAutoPageLoad";
 import {
   flattenMerchantClearancePages,
   formatMerchantClientError,
@@ -640,6 +641,20 @@ export function ClearanceLotsPage({
   const editingLot = drawer.kind === "revise" ? drawer.lot : null;
   const abnormalTotal = counts.expired + counts.suspended + counts.rejected;
   const hasMore = Boolean(lotsQuery.hasNextPage);
+  const {
+    loading: autoSearchingLots,
+    reachedPageLimit: autoSearchLimitReached,
+    maxPages: autoSearchMaxPages,
+  } = useSearchSeedAutoPageLoad({
+    activeSeed: searchSeed?.section === "clearance" ? searchSeed : null,
+    currentQuery: filters.query,
+    matchedCount: filtered.length,
+    initialLoaded: !lotsQuery.isPending,
+    hasNextPage: Boolean(lotsQuery.hasNextPage),
+    isFetchingNextPage: lotsQuery.isFetchingNextPage,
+    isError: lotsQuery.isError,
+    fetchNextPage: lotsQuery.fetchNextPage,
+  });
 
   return (
     <div className="space-y-4">
@@ -886,6 +901,21 @@ export function ClearanceLotsPage({
                 </Button>
               }
             />
+          ) : autoSearchLimitReached ? (
+            <Alert
+              type="info"
+              showIcon
+              title={`已自动检索前 ${autoSearchMaxPages} 页仍未命中，仍有更多清仓批次可继续加载`}
+              action={
+                <Button
+                  size="small"
+                  loading={lotsQuery.isFetchingNextPage}
+                  onClick={() => void lotsQuery.fetchNextPage()}
+                >
+                  继续加载
+                </Button>
+              }
+            />
           ) : hasMore ? (
             <Alert
               type="info"
@@ -906,7 +936,7 @@ export function ClearanceLotsPage({
         columns={columns}
         dataSource={filtered}
         rowKey="lotId"
-        loading={lotsQuery.isPending}
+        loading={lotsQuery.isPending || autoSearchingLots}
         hasMore={hasMore}
         loadingMore={lotsQuery.isFetchingNextPage}
         onLoadMore={() => void lotsQuery.fetchNextPage()}

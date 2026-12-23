@@ -44,7 +44,10 @@ import type {
 } from "../../types";
 import { Icon } from "../primitives";
 import { ConsoleThemeProvider } from "../theme/ConsoleThemeProvider";
-import { QuickSearchBar } from "../ui/QuickSearchBar";
+import {
+  QuickSearchBar,
+  type QuickSearchRemoteProduct,
+} from "../ui/QuickSearchBar";
 import { Avatar } from "../ui/StatusBadges";
 
 const { Sider, Header, Content } = Layout;
@@ -193,6 +196,12 @@ export interface ConsoleLayoutProps {
   products?: Product[];
   orders?: Order[];
   merchants?: Merchant[];
+  quickSearchHasMore?: boolean;
+  categoryLabels?: ReadonlyMap<string, string>;
+  onQuickSearchRemoteProducts?: (
+    keyword: string,
+    options: { scene?: MarketScene; signal: AbortSignal },
+  ) => Promise<QuickSearchRemoteProduct[]>;
   availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
   onSectionChange: (section: PlatformSection) => void;
@@ -224,6 +233,9 @@ export function ConsoleLayout({
   products = [],
   orders = [],
   merchants = [],
+  quickSearchHasMore = false,
+  categoryLabels,
+  onQuickSearchRemoteProducts,
   availableWorkspaces,
   onWorkspaceChange,
   onSectionChange,
@@ -597,6 +609,9 @@ export function ConsoleLayout({
                   workspace={surface}
                   access={access}
                   enabledScenes={enabledScenes}
+                  hasMore={quickSearchHasMore}
+                  categoryLabels={categoryLabels}
+                  onSearchRemoteProducts={onQuickSearchRemoteProducts}
                   products={products}
                   orders={orders}
                   merchants={merchants}

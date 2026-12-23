@@ -1446,6 +1446,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             long pendingClearance = 0L;
             long publishedClearance = 0L;
             long suspendedClearance = 0L;
+            var publishedClearanceByCategory = new java.util.TreeMap<String, Long>();
             for (ClearanceLot lot : allOf(ClearanceLot.class)) {
                 if (merchantId != null && !merchantId.equals(lot.merchantId())) {
                     continue;
@@ -1454,6 +1455,9 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     pendingClearance++;
                 } else if (lot.reviewState() == ListingState.PUBLISHED && !lot.isExpired(activeAt)) {
                     publishedClearance++;
+                    if (merchantId == null && lot.category() != null && !lot.category().isBlank()) {
+                        publishedClearanceByCategory.merge(lot.category(), 1L, Math::addExact);
+                    }
                 } else if (lot.reviewState() == ListingState.SUSPENDED) {
                     suspendedClearance++;
                 }
@@ -1461,6 +1465,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             long pendingWholesale = 0L;
             long publishedWholesale = 0L;
             long suspendedWholesale = 0L;
+            var publishedWholesaleByCategory = new java.util.TreeMap<String, Long>();
             for (WholesaleOffer offer : allOf(WholesaleOffer.class)) {
                 if (merchantId != null && !merchantId.equals(offer.merchantId())) {
                     continue;
@@ -1469,6 +1474,9 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     pendingWholesale++;
                 } else if (offer.reviewState() == ListingState.PUBLISHED) {
                     publishedWholesale++;
+                    if (merchantId == null && offer.category() != null && !offer.category().isBlank()) {
+                        publishedWholesaleByCategory.merge(offer.category(), 1L, Math::addExact);
+                    }
                 } else if (offer.reviewState() == ListingState.SUSPENDED) {
                     suspendedWholesale++;
                 }
@@ -1487,7 +1495,9 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     publishedWholesale,
                     suspendedWholesale,
                     lowStockWholesale,
-                    lowStockClearance));
+                    lowStockClearance,
+                    publishedClearanceByCategory,
+                    publishedWholesaleByCategory));
         }
 
         private long countMerchantWholesaleLowStockItems(String merchantId) {

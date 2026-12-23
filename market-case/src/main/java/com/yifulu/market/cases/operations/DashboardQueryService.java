@@ -344,10 +344,12 @@ public class DashboardQueryService {
     }
 
     private static void populatePlatformCatalogMetrics(DashboardContext context) {
-        boolean clearance = context.hasPermission(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)
-                || context.hasPermission(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
-        boolean wholesale = context.hasPermission(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)
-                || context.hasPermission(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
+        boolean clearance = context.clearanceEnabled()
+                && (context.hasPermission(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)
+                        || context.hasPermission(PermissionCatalog.PLATFORM_CATALOG_MANAGE));
+        boolean wholesale = context.wholesaleEnabled()
+                && (context.hasPermission(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)
+                        || context.hasPermission(PermissionCatalog.PLATFORM_CATALOG_MANAGE));
         if (!clearance && !wholesale) {
             return;
         }
@@ -368,9 +370,19 @@ public class DashboardQueryService {
         long suspendedListings = Math.addExact(
                 clearance ? summary.suspendedClearance() : 0L,
                 wholesale ? summary.suspendedWholesale() : 0L);
+        var publishedByCategory = new java.util.TreeMap<String, Long>();
+        if (clearance) {
+            summary.publishedClearanceByCategory().forEach(
+                    (code, count) -> publishedByCategory.merge(code, count, Math::addExact));
+        }
+        if (wholesale) {
+            summary.publishedWholesaleByCategory().forEach(
+                    (code, count) -> publishedByCategory.merge(code, count, Math::addExact));
+        }
         var result = context.result();
         result.put("pendingListingReviews", pendingReviews);
         result.put("suspendedListings", suspendedListings);
+        result.put("publishedByCategory", Map.copyOf(publishedByCategory));
         if (clearance) {
             result.put("pendingClearanceReviews", summary.pendingClearance());
             result.put("publishedClearanceListings", summary.publishedClearance());

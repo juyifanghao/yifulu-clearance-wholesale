@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Empty, Table, type TableProps } from "antd";
+import { Button, Empty, Table, type TableProps } from "antd";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { CopyId } from "../../components/primitives";
 import { ProductThumb } from "../../components/ProductThumb";
@@ -47,6 +47,8 @@ export interface OrderMiniTableProps {
   orders: Order[];
   products?: Product[];
   loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 /** 平台经营看板“最新订单”迷你表格（Ant Design v6 Table + 实时缩略图懒加载）。 */
@@ -54,6 +56,8 @@ export function OrderMiniTable({
   orders,
   products = [],
   loading = false,
+  error = null,
+  onRetry,
 }: OrderMiniTableProps) {
   const [lazyThumbs, setLazyThumbs] = useState<Record<string, string>>({});
 
@@ -146,6 +150,21 @@ export function OrderMiniTable({
     [lazyThumbs, products],
   );
 
+  if (error && orders.length === 0) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={error}
+      >
+        {onRetry && (
+          <Button size="small" onClick={onRetry}>
+            重新加载
+          </Button>
+        )}
+      </Empty>
+    );
+  }
+
   return (
     <Table<Order>
       columns={columns}
@@ -159,7 +178,7 @@ export function OrderMiniTable({
         emptyText: (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无成交订单记录"
+            description="暂无订单记录"
           />
         ),
       }}

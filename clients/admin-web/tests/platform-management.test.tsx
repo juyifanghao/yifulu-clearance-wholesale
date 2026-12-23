@@ -279,7 +279,10 @@ describe("Wave F3: PlatformDashboard Autonomous Query & Window Switch", () => {
           data: { merchantId: "mer_01", shopName: "顺德商用厨电厂" },
         });
       }
-      if (url.includes("view=listings")) {
+      if (url.endsWith("/api/categories")) {
+        return Response.json({ data: [] });
+      }
+      if (url.includes("view=categories") || url.includes("view=listings")) {
         return Response.json({ data: { items: [], nextCursor: null } });
       }
       return Response.json({ data: {} });

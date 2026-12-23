@@ -19,7 +19,11 @@ import {
   type AccessContext,
 } from "../domain/accessControl";
 import { pickPreferredMerchant } from "../domain/merchantEntry";
-import { isSectionEnabledByScenes } from "../domain/navigation";
+import {
+  isClearanceSceneEnabled,
+  isSectionEnabledByScenes,
+  isWholesaleSceneEnabled,
+} from "../domain/navigation";
 import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import {
   MERCHANT_SELLER_TYPE_META,
@@ -30,9 +34,14 @@ import {
   useMerchantDashboardSummaryQuery,
   useMerchantOrdersQuery,
   useMerchantQualificationQuery,
+  useMerchantSceneCategoriesQuery,
   useMerchantStorefrontQuery,
 } from "../queries/merchantQueries";
-import { usePlatformInventoryQuery } from "../queries/platform/platformCatalogQueries";
+import { registerCategoryLabels } from "../utils/format";
+import {
+  searchPublishedCatalogQuickHits,
+  usePlatformInventoryQuery,
+} from "../queries/platform/platformCatalogQueries";
 import { useGovernanceRolesQuery } from "../queries/platform/platformGovernanceQueries";
 import { fetchShopSafe } from "../queries/platform/platformMerchantsQueries";
 import type {
@@ -183,6 +192,53 @@ export function MerchantWorkspaceContent({
     },
   );
 
+  // 仅当具备商品读权限时在工作区根部预注册自定义类目字典，避免在看板/订单页冷启动暴露 扩展类目（CODE）
+  const canReadCatalogCategories = canReadWorkspaceResource(access, "products");
+  const wholesaleCategoriesQuery = useMerchantSceneCategoriesQuery(
+    liveUser?.id,
+    currentMerchant?.id,
+    "WHOLESALE",
+    Boolean(
+      liveUser?.id &&
+        currentMerchant?.id &&
+        canReadCatalogCategories &&
+        isWholesaleSceneEnabled(enabledScenes),
+    ),
+  );
+  const clearanceCategoriesQuery = useMerchantSceneCategoriesQuery(
+    liveUser?.id,
+    currentMerchant?.id,
+    "CLEARANCE",
+    Boolean(
+      liveUser?.id &&
+        currentMerchant?.id &&
+        canReadCatalogCategories &&
+        isClearanceSceneEnabled(enabledScenes),
+    ),
+  );
+  const mergedCategories = useMemo(
+    () => [
+      ...(wholesaleCategoriesQuery.data ?? []),
+      ...(clearanceCategoriesQuery.data ?? []),
+    ],
+    [wholesaleCategoriesQuery.data, clearanceCategoriesQuery.data],
+  );
+  const categoryLabels = useMemo(() => {
+    if (mergedCategories.length === 0) return undefined;
+    const map = new Map<string, string>();
+    for (const item of mergedCategories) {
+      const code = item.code?.trim().toUpperCase();
+      const name = item.name?.trim();
+      if (code && name) map.set(code, name);
+    }
+    return map;
+  }, [mergedCategories]);
+  useEffect(() => {
+    if (mergedCategories.length > 0) {
+      registerCategoryLabels(mergedCategories);
+    }
+  }, [mergedCategories]);
+
   const effectiveShopInfo: ShopInfo | null = useMemo(() => {
     if (
       merchantId &&
@@ -330,6 +386,20 @@ export function MerchantWorkspaceContent({
       setInquiryNavSeed(null);
     }
   }, [merchantId]);
+
+  const handleQuickSearchRemoteProducts = useCallback(
+    (keyword: string, options: { scene?: MarketScene; signal: AbortSignal }) => {
+      if (!currentMerchant?.id) return Promise.resolve([]);
+      return searchPublishedCatalogQuickHits({
+        keyword,
+        surface: "merchant",
+        merchantId: currentMerchant.id,
+        scene: options.scene,
+        signal: options.signal,
+      });
+    },
+    [currentMerchant?.id],
+  );
 
   const handleQuickSearchSelect = useCallback(
     (target: PlatformSection, keyword: string) => {
@@ -703,6 +773,12 @@ export function MerchantWorkspaceContent({
         dashboardSummary={resolvedSummary}
         products={quickSearchProducts}
         orders={quickSearchOrders}
+        quickSearchHasMore={Boolean(
+          quickSearchProductsQuery.hasNextPage ||
+            quickSearchOrdersQuery.hasNextPage,
+        )}
+        categoryLabels={categoryLabels}
+        onQuickSearchRemoteProducts={handleQuickSearchRemoteProducts}
         availableWorkspaces={availableWorkspaces}
         onWorkspaceChange={onWorkspaceChange}
         onSectionChange={(next) => {

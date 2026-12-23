@@ -9,6 +9,8 @@ import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -30,6 +32,7 @@ import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
@@ -40,9 +43,11 @@ import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.Codec;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -52,6 +57,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -315,6 +321,100 @@ class DashboardQueryServiceScalabilityTest {
         }
     }
 
+    @Test
+    void platformCatalogMetricsRespectEnabledScenesAndAggregatePublishedByCategory() throws Exception {
+        try (var uow = new MemoryUnitOfWork()) {
+            uow.transact(tx -> {
+                var disc = new Disclosure("USED_EQUIPMENT", "无明显瑕疵", 2024, "杭州", List.of("ev-lot-1"),
+                        "现场点交", "现状交接", "v1");
+                // 2 active pending clearance lots + 1 published active + 1 published expired + 1 suspended
+                tx.save(new ClearanceLot("lot-p1", 0L, "m-1", "待审清仓1", "EQUIPMENT", "PIECE",
+                        List.of(new ClearanceLot.AssetLine("AST-P1", "设备1", 5, "台")), 10000L, true,
+                        disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400),
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PENDING_REVIEW", "", null, "lot-p1"), -1);
+                tx.save(new ClearanceLot("lot-p2", 0L, "m-1", "待审清仓2", "EQUIPMENT", "PIECE",
+                        List.of(new ClearanceLot.AssetLine("AST-P2", "设备2", 5, "台")), 10000L, true,
+                        disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400),
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PENDING_REVIEW", "", null, "lot-p2"), -1);
+                tx.save(new ClearanceLot("lot-pub-active", 0L, "m-1", "在售清仓", "COLD_CHAIN", "PIECE",
+                        List.of(new ClearanceLot.AssetLine("AST-A1", "冰柜", 3, "台")), 20000L, true,
+                        disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400),
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PUBLISHED", "ok", FIXED_NOW,
+                        "lot-pub-active"),
+                        -1);
+                tx.save(new ClearanceLot("lot-pub-expired", 0L, "m-1", "过期清仓", "COLD_CHAIN", "PIECE",
+                        List.of(new ClearanceLot.AssetLine("AST-E1", "过期冰柜", 3, "台")), 20000L, true,
+                        disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.minusSeconds(60),
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "PUBLISHED", "ok", FIXED_NOW,
+                        "lot-pub-expired"),
+                        -1);
+                tx.save(new ClearanceLot("lot-susp", 0L, "m-1", "下架清仓", "EQUIPMENT", "PIECE",
+                        List.of(new ClearanceLot.AssetLine("AST-S1", "下架设备", 2, "台")), 10000L, true,
+                        disc, Set.of(DeliveryMethod.SHIP), 0L, FIXED_NOW.plusSeconds(86400),
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null, "SUSPENDED", "off", null, "lot-susp"), -1);
+
+                // 3 pending wholesale offers + 2 published wholesale offers (OFFICE & COLD_CHAIN) + 1 suspended
+                var tiers = List.of(new WholesaleOffer.Tier(1, 5000L));
+                for (int i = 1; i <= 3; i++) {
+                    tx.save(new WholesaleOffer("off-p-" + i, 0, "m-1", "spu-p-" + i, "SKU-P-" + i,
+                            "待审批发" + i, "OFFICE", "件", 1, 1, tiers, null, Set.of(DeliveryMethod.SHIP), 0L,
+                            "desc", List.of("ev-o"), Map.of(), FulfillmentMode.COMPANY_WAREHOUSE, null, "", null,
+                            ListingState.PENDING_REVIEW.name(), "", null, "off-p-" + i), -1);
+                }
+                tx.save(new WholesaleOffer("off-pub-1", 0, "m-1", "spu-pub-1", "SKU-PUB-1",
+                        "在售办公1", "OFFICE", "箱", 1, 1, tiers, null, Set.of(DeliveryMethod.SHIP), 0L,
+                        "desc", List.of("ev-o"), Map.of(), FulfillmentMode.COMPANY_WAREHOUSE, null, "", null,
+                        ListingState.PUBLISHED.name(), "ok", FIXED_NOW, "off-pub-1"), -1);
+                tx.save(new WholesaleOffer("off-pub-2", 0, "m-1", "spu-pub-2", "SKU-PUB-2",
+                        "在售冷链1", "COLD_CHAIN", "台", 1, 1, tiers, null, Set.of(DeliveryMethod.SHIP), 0L,
+                        "desc", List.of("ev-o"), Map.of(), FulfillmentMode.COMPANY_WAREHOUSE, null, "", null,
+                        ListingState.PUBLISHED.name(), "ok", FIXED_NOW, "off-pub-2"), -1);
+                tx.save(new WholesaleOffer("off-susp", 0, "m-1", "spu-susp", "SKU-SUSP",
+                        "下架批发", "OFFICE", "件", 1, 1, tiers, null, Set.of(DeliveryMethod.SHIP), 0L,
+                        "desc", List.of("ev-o"), Map.of(), FulfillmentMode.COMPANY_WAREHOUSE, null, "", null,
+                        ListingState.SUSPENDED.name(), "off", null, "off-susp"), -1);
+                return null;
+            });
+
+            var auth = new StubAuth(
+                    Set.of("platform.clearance.review", "platform.wholesale.review", "platform.catalog.manage"),
+                    Set.of());
+
+            // 1. Single-scene deployment (ENABLED_SCENES=WHOLESALE) must exclude historical clearance items (#783)
+            Settings wholesaleOnly = new Settings(
+                    false, Set.of("OFFICE", "EQUIPMENT", "COLD_CHAIN"), true, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY",
+                    Duration.ofMinutes(30), Duration.ofHours(24), Duration.ofHours(48), Duration.ofHours(72),
+                    Set.of(MarketScene.WHOLESALE), EnumSet.allOf(SellerType.class), true);
+            var singleSceneService = new DashboardQueryService(
+                    auth, recordingReadOnlyRuntime(uow, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
+                            wholesaleOnly));
+
+            Map<String, Object> singleResult = singleSceneService.dashboard(
+                    new Actor("admin-1"), "platform", null, "7d");
+            assertEquals(3L, singleResult.get("pendingListingReviews"));
+            assertEquals(3L, singleResult.get("pendingWholesaleReviews"));
+            assertEquals(2L, singleResult.get("publishedWholesaleListings"));
+            assertEquals(1L, singleResult.get("suspendedListings"));
+            assertNull(singleResult.get("pendingClearanceReviews"));
+            assertNull(singleResult.get("publishedClearanceListings"));
+            assertEquals(Map.of("COLD_CHAIN", 1L, "OFFICE", 1L), singleResult.get("publishedByCategory"));
+
+            // 2. Dual-scene deployment aggregates active published counts across both scenes & excludes expired (#784)
+            var dualSceneService = new DashboardQueryService(
+                    auth, recordingReadOnlyRuntime(uow, new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
+            Map<String, Object> dualResult = dualSceneService.dashboard(
+                    new Actor("admin-1"), "platform", null, "7d");
+            assertEquals(5L, dualResult.get("pendingListingReviews"));
+            assertEquals(2L, dualResult.get("pendingClearanceReviews"));
+            assertEquals(3L, dualResult.get("pendingWholesaleReviews"));
+            assertEquals(1L, dualResult.get("publishedClearanceListings"));
+            assertEquals(2L, dualResult.get("publishedWholesaleListings"));
+            assertEquals(2L, dualResult.get("suspendedListings"));
+            assertEquals(Map.of("COLD_CHAIN", 2L, "OFFICE", 1L), dualResult.get("publishedByCategory"));
+        }
+    }
+
     private static void seedDashboardFixtures(MemoryUnitOfWork uow) {
         uow.transact(tx -> {
             var line = new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金配件", 2, 10000L, "TIER", "{}", "",
@@ -514,10 +614,18 @@ class DashboardQueryServiceScalabilityTest {
 
     private static ReadOnlyCaseRuntime recordingReadOnlyRuntime(
             MemoryUnitOfWork uow, List<String> queryLog, List<String> countLog, List<String> projectionLog) {
+        return recordingReadOnlyRuntime(uow, queryLog, countLog, projectionLog, Settings.local());
+    }
+
+    private static ReadOnlyCaseRuntime recordingReadOnlyRuntime(
+            MemoryUnitOfWork uow,
+            List<String> queryLog,
+            List<String> countLog,
+            List<String> projectionLog,
+            Settings settings) {
         var codec = new StrictJacksonJsonCodec();
         var security = new SecurityAdapter("0123456789abcdef0123456789abcdef");
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
-        var settings = Settings.local();
         var validation = new CommandValidation(new AccessPolicy(clock, uow.userRoleStore()), settings);
         return new ReadOnlyCaseRuntime() {
             @Override

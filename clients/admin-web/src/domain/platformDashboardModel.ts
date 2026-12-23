@@ -82,8 +82,6 @@ export interface PlatformBoardPillVM {
 
 export interface PlatformCategoryBarVM {
   label: string;
-  clearance: number;
-  wholesale: number;
   total: number;
 }
 
@@ -99,6 +97,7 @@ export interface PlatformDashboardViewModel {
   todoHeaderAction: { label: string; section: PlatformSection } | null;
   todoItems: PlatformTodoItemVM[];
   catalogPanel: {
+    title: string;
     authorized: boolean;
     canNavigateProducts: boolean;
     unauthorizedMessage: string;
@@ -115,6 +114,7 @@ export interface PlatformDashboardInput {
   merchants?: readonly Merchant[];
   afterSales?: readonly AfterSalesItem[];
   summary?: DashboardSummary | null;
+  categoryLabels?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
   access: AccessContext;
   enabledScenes?: readonly MarketScene[];
   summaryTransitioning?: boolean;
@@ -202,6 +202,7 @@ export function buildPlatformChartLayout(
 export function buildPlatformDashboardViewModel({
   products,
   summary,
+  categoryLabels,
   access,
   enabledScenes,
   summaryTransitioning = false,
@@ -262,14 +263,14 @@ export function buildPlatformDashboardViewModel({
 
   const pendingProductsCount = !canCatalogListings
     ? null
-    : readOptionalCount(summary?.pendingListingReviews) ??
-      (canClearance && canWholesale
-        ? pendingClearanceCount != null && pendingWholesaleCount != null
+    : canClearance && canWholesale
+      ? (readOptionalCount(summary?.pendingListingReviews) ??
+        (pendingClearanceCount != null && pendingWholesaleCount != null
           ? pendingClearanceCount + pendingWholesaleCount
-          : null
-        : canClearance
-          ? pendingClearanceCount
-          : pendingWholesaleCount);
+          : null))
+      : canClearance
+        ? (pendingClearanceCount ?? readOptionalCount(summary?.pendingListingReviews))
+        : (pendingWholesaleCount ?? readOptionalCount(summary?.pendingListingReviews));
 
   const disputedAfterSalesCount = !canAfterSales
     ? null
@@ -541,21 +542,32 @@ export function buildPlatformDashboardViewModel({
 
   const categoryMap = new Map<string, PlatformCategoryBarVM>();
   if (catalogAuthorized) {
-    for (const product of products) {
-      const sceneAllowed =
-        product.mode === "clearance" ? canClearance : canWholesale;
-      if (!sceneAllowed || !isProductOnSale(product, refNowMs)) continue;
-      const label = formatCategory(product.category);
-      const prev = categoryMap.get(label) ?? {
-        label,
-        clearance: 0,
-        wholesale: 0,
-        total: 0,
-      };
-      if (product.mode === "clearance") prev.clearance += 1;
-      else prev.wholesale += 1;
-      prev.total += 1;
-      categoryMap.set(label, prev);
+    const serverCategories = summary?.publishedByCategory;
+    if (serverCategories && typeof serverCategories === "object") {
+      for (const [code, rawCount] of Object.entries(serverCategories)) {
+        const count = readOptionalCount(rawCount);
+        if (count == null || count <= 0) continue;
+        const label = formatCategory(code, categoryLabels);
+        const prev = categoryMap.get(label) ?? {
+          label,
+          total: 0,
+        };
+        prev.total += count;
+        categoryMap.set(label, prev);
+      }
+    } else {
+      for (const product of products) {
+        const sceneAllowed =
+          product.mode === "clearance" ? canClearance : canWholesale;
+        if (!sceneAllowed || !isProductOnSale(product, refNowMs)) continue;
+        const label = formatCategory(product.category, categoryLabels);
+        const prev = categoryMap.get(label) ?? {
+          label,
+          total: 0,
+        };
+        prev.total += 1;
+        categoryMap.set(label, prev);
+      }
     }
   }
   const categories = Array.from(categoryMap.values())
@@ -571,6 +583,10 @@ export function buildPlatformDashboardViewModel({
       : knownOnSaleTotal > 0
         ? "暂无已加载的在售商品类目数据"
         : "商品上架后将自动统计类目分布";
+  const catalogPanelTitle =
+    clearanceEnabled && wholesaleEnabled
+      ? "双板块与热门类目分布"
+      : "在售商品与热门类目分布";
 
   return {
     canMerchants,
@@ -584,6 +600,7 @@ export function buildPlatformDashboardViewModel({
     todoHeaderAction,
     todoItems,
     catalogPanel: {
+      title: catalogPanelTitle,
       authorized: catalogAuthorized,
       canNavigateProducts: catalogAuthorized,
       unauthorizedMessage: "当前岗位暂无商品与类目查看权限",

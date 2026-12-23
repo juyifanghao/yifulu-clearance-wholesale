@@ -89,7 +89,7 @@ class DashboardAndCartCharacterizationTest {
                     + "paidOrders paidGmvCents paidByDay confirmedPaymentCents netPaidCents refundedCents "
                     + "pendingPayments pendingInvoices pendingRedFlushVerifications pendingBankVouchers pendingRefunds "
                     + "reconciliationMismatches pendingMerchantReviews activeMerchants suspendedMerchants "
-                    + "pendingListingReviews suspendedListings pendingClearanceReviews publishedClearanceListings "
+                    + "pendingListingReviews suspendedListings publishedByCategory pendingClearanceReviews publishedClearanceListings "
                     + "pendingWholesaleReviews publishedWholesaleListings disputedAfterSales "
                     + "publishedListings pendingListings lowStockItems pendingQuotes pendingAppointments pendingAfterSales");
     private static final Set<String> ALL_METRIC_DEFINITION_KEYS = keys(
@@ -137,7 +137,7 @@ class DashboardAndCartCharacterizationTest {
                             "ordersCreated pendingPaymentOrders closingOrders paymentExceptions paidOrders paidGmvCents paidByDay confirmedPaymentCents netPaidCents refundedCents pendingPayments pendingInvoices pendingRedFlushVerifications pendingBankVouchers pendingRefunds reconciliationMismatches",
                             "ordersCreated paidOrders paidGmvCents refundedCents netPaidCents confirmedPaymentCents"),
                     permCase("platform_reviewer", "platform", Role.REVIEWER.code(),
-                            "pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews suspendedListings pendingClearanceReviews publishedClearanceListings pendingWholesaleReviews publishedWholesaleListings",
+                            "pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews suspendedListings publishedByCategory pendingClearanceReviews publishedClearanceListings pendingWholesaleReviews publishedWholesaleListings",
                             ""),
                     permCase("merchant_catalog", "merchant", Role.CATALOG.code(),
                             "publishedListings pendingListings lowStockItems pendingQuotes pendingAppointments", ""),
