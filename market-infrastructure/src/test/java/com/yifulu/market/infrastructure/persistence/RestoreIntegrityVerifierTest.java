@@ -127,6 +127,12 @@ class RestoreIntegrityVerifierTest {
                         "addr_1",
                         cipher.encrypt("buyer_address", "addr_1", "phone_enc", "13700137000")
                 }));
+        queryRows.put("user_account", List.<Object[]>of(
+                new Object[]{
+                        "usr_1",
+                        cipher.encrypt("user_account", "usr_1", "phone_enc", "13600136000"),
+                        hasher.hash(BlindIndexScope.PHONE, "13600136000")
+                }));
 
         List<String> tablesWithFlyway = new ArrayList<>(ALL_42_V2_TABLES);
         tablesWithFlyway.add("flyway_schema_history");
@@ -139,7 +145,7 @@ class RestoreIntegrityVerifierTest {
                 "PII_ALLOW_PLAINTEXT_READ", "false",
                 "BACKUP_ENCRYPTION_KEY", BACKUP_HEX);
 
-        Connection conn = mockConnection(tablesWithFlyway, 0L, "8", queryRows, catalog);
+        Connection conn = mockConnection(tablesWithFlyway, 0L, "10", queryRows, catalog);
         VerificationReport report = RestoreIntegrityVerifier.verifyWithConnection(
                 conn,
                 evidenceDir,
@@ -150,12 +156,12 @@ class RestoreIntegrityVerifierTest {
                 RestoreIntegrityVerifier.resolveCrypto(env));
 
         assertEquals(45, report.tableCount());
-        assertEquals("8", report.flywaySchemaVersion());
+        assertEquals("10", report.flywaySchemaVersion());
         assertEquals("local", report.storageBackend());
-        assertEquals(6, report.sensitiveColumnCount());
-        assertEquals(6L, report.totalPiiCells());
-        assertEquals(6L, report.encryptedPiiCells());
-        assertEquals(6L, report.decryptedPiiCells());
+        assertEquals(7, report.sensitiveColumnCount());
+        assertEquals(7L, report.totalPiiCells());
+        assertEquals(7L, report.encryptedPiiCells());
+        assertEquals(7L, report.decryptedPiiCells());
         assertEquals(0L, report.unencryptedPiiCells());
         assertEquals(1L, report.staleKeyPiiCells());
         assertFalse(report.allowPlaintextRead());
@@ -170,7 +176,7 @@ class RestoreIntegrityVerifierTest {
 
         String json = RestoreIntegrityVerifier.encodeReportJson(report);
         assertTrue(json.contains("\"status\":\"VERIFIED\""));
-        assertTrue(json.contains("\"flywaySchemaVersion\":\"8\""));
+        assertTrue(json.contains("\"flywaySchemaVersion\":\"10\""));
     }
 
     @Test
@@ -507,13 +513,14 @@ class RestoreIntegrityVerifierTest {
     }
 
     @Test
-    void migrationSchemaMatchesRealV1ToV9AndPiiMetadataWithoutHardcodedTableList() throws Exception {
+    void migrationSchemaMatchesRealV1ToV10AndPiiMetadataWithoutHardcodedTableList() throws Exception {
         MigrationSchemaSpec spec = RestoreIntegrityVerifier.loadDefaultMigrationSchema(Map.of());
         assertEquals(Set.copyOf(ALL_42_V2_TABLES), spec.tables());
         assertEquals(44, spec.tables().size());
-        assertEquals("9", spec.latestVersion());
-        assertEquals(6, spec.encryptedColumns().size());
+        assertEquals("10", spec.latestVersion());
+        assertEquals(7, spec.encryptedColumns().size());
         assertEquals(Set.of(
+                new TableColumn("user_account", "phone_enc"),
                 new TableColumn("trade_order", "phone_enc"),
                 new TableColumn("fulfillment_dispatch", "phone_enc"),
                 new TableColumn("shipment", "pickup_code_enc"),
@@ -521,6 +528,7 @@ class RestoreIntegrityVerifierTest {
                 new TableColumn("invoice_request", "bank_account_enc"),
                 new TableColumn("buyer_address", "phone_enc")), spec.encryptedColumns());
         assertEquals(Set.of(
+                new TableColumn("user_account", "phone_bidx"),
                 new TableColumn("trade_order", "phone_bidx"),
                 new TableColumn("invoice_profile", "bank_account_bidx")), spec.blindIndexColumns());
         assertEquals(PiiEncryptedColumn.values().length, spec.encryptedColumns().size());
@@ -528,10 +536,10 @@ class RestoreIntegrityVerifierTest {
     }
 
     @Test
-    void dynamicMigrationSchemaDetectsNewV10TableDropRenameAndNumericVersionOrder() throws Exception {
-        Path migDir = copyRealMigrationsToTemp("mig-v10-table");
+    void dynamicMigrationSchemaDetectsNewV11TableDropRenameAndNumericVersionOrder() throws Exception {
+        Path migDir = copyRealMigrationsToTemp("mig-v11-table");
         Files.writeString(
-                migDir.resolve("V10__future_settlement_ledger.sql"),
+                migDir.resolve("V11__future_settlement_ledger.sql"),
                 """
                         -- Comment mentioning CREATE TABLE ignored_comment_table (id VARCHAR(64));
                         CREATE TABLE IF NOT EXISTS future_settlement_ledger (
@@ -541,13 +549,13 @@ class RestoreIntegrityVerifierTest {
                         CREATE TEMPORARY TABLE temp_migration_helper (id VARCHAR(64)) ENGINE=InnoDB;
                         """);
 
-        MigrationSchemaSpec v10Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
-        assertEquals("10", v10Spec.latestVersion(), "V10 must sort numerically after V9");
-        assertTrue(v10Spec.tables().contains("future_settlement_ledger"));
-        assertFalse(v10Spec.tables().contains("ignored_comment_table"));
-        assertFalse(v10Spec.tables().contains("fake_quoted"));
-        assertFalse(v10Spec.tables().contains("temp_migration_helper"));
-        assertEquals(45, v10Spec.tables().size());
+        MigrationSchemaSpec v11Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("11", v11Spec.latestVersion(), "V11 must sort numerically after V10");
+        assertTrue(v11Spec.tables().contains("future_settlement_ledger"));
+        assertFalse(v11Spec.tables().contains("ignored_comment_table"));
+        assertFalse(v11Spec.tables().contains("fake_quoted"));
+        assertFalse(v11Spec.tables().contains("temp_migration_helper"));
+        assertEquals(45, v11Spec.tables().size());
 
         Map<String, String> env = Map.of(
                 "LIVE_MODE", "true",
@@ -558,28 +566,28 @@ class RestoreIntegrityVerifierTest {
         IllegalStateException missingNewTable = assertThrows(IllegalStateException.class,
                 () -> RestoreIntegrityVerifier.verifyWithConnection(
                         mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), List.of()),
-                        null, null, "s3", null, null, crypto, v10Spec));
+                        null, null, "s3", null, null, crypto, v11Spec));
         assertTrue(missingNewTable.getMessage().contains("future_settlement_ledger"));
 
-        List<String> tablesWithV10 = new ArrayList<>(ALL_42_V2_TABLES);
-        tablesWithV10.add("future_settlement_ledger");
+        List<String> tablesWithV11 = new ArrayList<>(ALL_42_V2_TABLES);
+        tablesWithV11.add("future_settlement_ledger");
         VerificationReport okReport = RestoreIntegrityVerifier.verifyWithConnection(
-                mockConnection(tablesWithV10, 0L, null, emptyPiiRows(), List.of()),
-                null, null, "s3", null, null, crypto, v10Spec);
+                mockConnection(tablesWithV11, 0L, null, emptyPiiRows(), List.of()),
+                null, null, "s3", null, null, crypto, v11Spec);
         assertEquals(45, okReport.tableCount());
 
         // Verify DROP TABLE and RENAME TABLE are applied in version order
         Files.writeString(
-                migDir.resolve("V11__drop_and_rename.sql"),
+                migDir.resolve("V12__drop_and_rename.sql"),
                 """
                         RENAME TABLE future_settlement_ledger TO settlement_ledger_v2;
                         DROP TABLE IF EXISTS settlement_ledger_v2;
                         """);
-        MigrationSchemaSpec v11Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
-        assertEquals("11", v11Spec.latestVersion());
-        assertFalse(v11Spec.tables().contains("future_settlement_ledger"));
-        assertFalse(v11Spec.tables().contains("settlement_ledger_v2"));
-        assertEquals(44, v11Spec.tables().size());
+        MigrationSchemaSpec v12Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("12", v12Spec.latestVersion());
+        assertFalse(v12Spec.tables().contains("future_settlement_ledger"));
+        assertFalse(v12Spec.tables().contains("settlement_ledger_v2"));
+        assertEquals(44, v12Spec.tables().size());
     }
 
     @Test
@@ -592,7 +600,7 @@ class RestoreIntegrityVerifierTest {
 
         Path encDriftDir = copyRealMigrationsToTemp("mig-enc-drift");
         Files.writeString(
-                encDriftDir.resolve("V10__extra_pii.sql"),
+                encDriftDir.resolve("V11__extra_pii.sql"),
                 "CREATE TABLE kyc_doc (id VARCHAR(64) PRIMARY KEY, id_card_enc VARCHAR(384) NOT NULL) ENGINE=InnoDB;");
         MigrationSchemaSpec encDriftSpec = RestoreIntegrityVerifier.loadMigrationSchema(encDriftDir);
         IllegalStateException encDrift = assertThrows(IllegalStateException.class,
@@ -604,7 +612,7 @@ class RestoreIntegrityVerifierTest {
 
         Path bidxDriftDir = copyRealMigrationsToTemp("mig-bidx-drift");
         Files.writeString(
-                bidxDriftDir.resolve("V10__extra_bidx.sql"),
+                bidxDriftDir.resolve("V11__extra_bidx.sql"),
                 "ALTER TABLE buyer_address ADD COLUMN phone_bidx CHAR(64) NULL;");
         MigrationSchemaSpec bidxDriftSpec = RestoreIntegrityVerifier.loadMigrationSchema(bidxDriftDir);
         IllegalStateException bidxDrift = assertThrows(IllegalStateException.class,
@@ -723,6 +731,16 @@ class RestoreIntegrityVerifierTest {
                     .limit(1)
                     .map(row -> new Object[]{row[0]})
                     .toList();
+        } else if ("user_account".equals(table)
+                && sql.contains("WHERE phone_enc IS NULL AND phone_bidx IS NOT NULL")) {
+            if (!List.of("id").equals(projectedCols)) {
+                throw new AssertionError("Unexpected orphan user_account projection: " + projectedCols);
+            }
+            matchedRows = piiRows.getOrDefault("user_account", List.of()).stream()
+                    .filter(row -> row[1] == null && row.length >= 3 && row[2] != null)
+                    .limit(1)
+                    .map(row -> new Object[]{row[0]})
+                    .toList();
         } else {
             String expectedEncCol = expectedEncColumn(table);
             String expectedBidxCol = expectedBidxColumn(table);
@@ -778,7 +796,7 @@ class RestoreIntegrityVerifierTest {
 
     private static String expectedEncColumn(String table) {
         return switch (table) {
-            case "trade_order", "fulfillment_dispatch", "buyer_address" -> "phone_enc";
+            case "user_account", "trade_order", "fulfillment_dispatch", "buyer_address" -> "phone_enc";
             case "shipment" -> "pickup_code_enc";
             case "invoice_profile", "invoice_request" -> "bank_account_enc";
             default -> throw new AssertionError("Unexpected PII table: " + table);
@@ -787,7 +805,7 @@ class RestoreIntegrityVerifierTest {
 
     private static String expectedBidxColumn(String table) {
         return switch (table) {
-            case "trade_order" -> "phone_bidx";
+            case "user_account", "trade_order" -> "phone_bidx";
             case "invoice_profile" -> "bank_account_bidx";
             default -> null;
         };

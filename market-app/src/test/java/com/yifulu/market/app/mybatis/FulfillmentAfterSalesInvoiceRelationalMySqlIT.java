@@ -105,8 +105,8 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(9, migrateResult.migrationsExecuted);
-                assertEquals("9", migrateResult.targetSchemaVersion);
+                assertEquals(10, migrateResult.migrationsExecuted);
+                assertEquals("10", migrateResult.targetSchemaVersion);
 
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
                         "k1:" + AES_KEY_1_HEX + ",k2:" + AES_KEY_2_HEX, "k2");

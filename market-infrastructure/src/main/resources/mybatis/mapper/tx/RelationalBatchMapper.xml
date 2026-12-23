@@ -242,7 +242,7 @@
 
     <select id="selectUserAccountsByIds"
             resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
-        SELECT id, version, login, password_hash, open_id, enabled
+        SELECT id, version, login, password_hash, open_id, phone_enc, phone_bidx, enabled
         FROM user_account
         WHERE id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">

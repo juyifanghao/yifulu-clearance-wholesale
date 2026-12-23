@@ -747,10 +747,11 @@ class CommandActorMatrixTest {
                     f.json.encode(new AccountDeleteRequestDTO("DELETE"))), BUYER);
             var before = f.get(UserAccount.class, BUYER.userId());
             var result = s.data(req);
-            assertEquals(Set.of("id", "version", "login", "enabled", "platformRoles"), result.keySet());
+            assertEquals(Set.of("id", "version", "login", "phone", "enabled", "platformRoles"), result.keySet());
             assertEquals(BUYER.userId(), result.get("id"));
             assertEquals(false, result.get("enabled"));
             assertEquals("deleted_" + BUYER.userId(), result.get("login"));
+            assertEquals("", result.get("phone"));
             assertEquals(List.of(), result.get("platformRoles"));
             assertEquals(BigDecimal.valueOf(before.version() + 1), result.get("version"));
             long count = f.count(CommandReceipt.class);

@@ -27,6 +27,9 @@ public interface UserAccountMapper {
     /** 按微信 OpenID 点查用户主键：覆盖命中 uk_user_account_open_id。 */
     String selectIdByOpenId(@Param("openId") String openId);
 
+    /** 按绑定手机号盲索引点查用户主键：覆盖命中 uk_user_account_phone_bidx。 */
+    String selectIdByPhoneBidx(@Param("phoneBidx") String phoneBidx);
+
     /** 按启停状态分页查询后台账号列表：强制走 ix_user_account_enabled_updated 避免高占比启用态退化为全表扫描+filesort。 */
     List<UserAccountRow> selectByEnabledPage(
             @Param("enabled") boolean enabled,
@@ -40,6 +43,8 @@ public interface UserAccountMapper {
             @Param("login") String login,
             @Param("passwordHash") String passwordHash,
             @Param("openId") String openId,
+            @Param("phoneEnc") String phoneEnc,
+            @Param("phoneBidx") String phoneBidx,
             @Param("enabled") boolean enabled,
             @Param("createdAt") LocalDateTime createdAt,
             @Param("updatedAt") LocalDateTime updatedAt);
@@ -50,6 +55,8 @@ public interface UserAccountMapper {
             @Param("login") String login,
             @Param("passwordHash") String passwordHash,
             @Param("openId") String openId,
+            @Param("phoneEnc") String phoneEnc,
+            @Param("phoneBidx") String phoneBidx,
             @Param("enabled") boolean enabled,
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);

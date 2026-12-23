@@ -1,6 +1,7 @@
 const ui = require("../../utils/ui");
 const brand = require("../../generated/brand");
 const capabilities = require("../../utils/capabilities");
+const wechatPhone = require("../../utils/wechatPhone");
 const { api, run, form } = ui;
 const config = require("../../config");
 
@@ -23,6 +24,8 @@ Page({
     authState: "",
     current: null,
     accountText: "",
+    boundPhone: "",
+    boundPhoneMasked: "",
     login: "",
     password: "",
     dev: config.allowDevelopmentPassword,
@@ -52,6 +55,16 @@ Page({
       });
     }
     this.setData(initPatch);
+    if (s && s.token) {
+      wechatPhone.fetchBoundPhone(api).then((info) => {
+        this.setData({
+          boundPhone: info.phone,
+          boundPhoneMasked: info.maskedPhone,
+        });
+      });
+    } else {
+      this.setData({ boundPhone: "", boundPhoneMasked: "" });
+    }
     if (api && typeof api.request === "function") {
       Promise.resolve()
         .then(() => api.request("/api/health"))
@@ -176,7 +189,33 @@ Page({
       } finally {
         api.clearSession();
         ui.refreshCartBadge();
-        this.setData({ current: null, accountText: "" });
+        this.setData({
+          current: null,
+          accountText: "",
+          boundPhone: "",
+          boundPhoneMasked: "",
+        });
+      }
+    });
+  },
+  onGetPhoneNumber(e) {
+    if (!this.data.current || this.data.busy) return Promise.resolve();
+    const parsed = wechatPhone.extractPhoneCode(e);
+    if (parsed.status === "DENIED") {
+      return Promise.resolve();
+    }
+    if (parsed.status !== "OK") {
+      this.setData({ error: parsed.message, errorRef: "" });
+      return Promise.resolve();
+    }
+    return run(this, async () => {
+      const bound = await wechatPhone.bindWechatPhoneCode(api, parsed.code);
+      this.setData({
+        boundPhone: bound.phone,
+        boundPhoneMasked: bound.maskedPhone,
+      });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "手机号已绑定", icon: "success" });
       }
     });
   },

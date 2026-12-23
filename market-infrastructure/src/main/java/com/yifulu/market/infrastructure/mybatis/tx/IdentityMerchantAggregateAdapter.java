@@ -6,6 +6,7 @@ import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.identity.ActiveSupplierAccessRow;
@@ -46,6 +47,7 @@ public final class IdentityMerchantAggregateAdapter implements SubdomainAggregat
             PickupPoint.class,
             Supplier.class);
 
+    private final FieldCryptoSupport cryptoSupport;
     private final MyBatisUserAccountRelationalRepository users;
     private final MyBatisMerchantRelationalRepository merchants;
     private final MyBatisStorefrontRelationalRepository storefronts;
@@ -59,7 +61,7 @@ public final class IdentityMerchantAggregateAdapter implements SubdomainAggregat
             Clock clock,
             RelationalBatchHydrator batchHydrator) {
         Objects.requireNonNull(tx, "tx");
-        Objects.requireNonNull(cryptoSupport, "cryptoSupport");
+        this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         Objects.requireNonNull(clock, "clock");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
         this.users = new MyBatisUserAccountRelationalRepository(tx, cryptoSupport, clock);
@@ -157,6 +159,14 @@ public final class IdentityMerchantAggregateAdapter implements SubdomainAggregat
         }
         UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByOpenId(openId.strip());
         return row == null ? Optional.empty() : Optional.of(row.id());
+    }
+
+    Optional<String> findUserIdByPhone(SqlSession session, String phone) {
+        if (phone == null || phone.isBlank()) {
+            return Optional.empty();
+        }
+        String phoneBidx = cryptoSupport.blindIndex(BlindIndexScope.PHONE, phone.strip());
+        return Optional.ofNullable(session.getMapper(UserAccountMapper.class).selectIdByPhoneBidx(phoneBidx));
     }
 
     Set<String> findActiveSupplierIdsByUser(SqlSession session, String userId) {

@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 账号注册、登录、微信登录、会话登出、密码安全与跨端凭证绑定原生强类型控制器（7 条端点）。 */
+/** 账号注册、登录、微信登录、微信手机号绑定、会话登出、密码安全与跨端凭证绑定原生强类型控制器（8 条端点）。 */
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
@@ -102,7 +102,18 @@ public class AuthController {
         String ipKey = acquireOrNormalizeAuthIp(request);
         rateLimiters.acquirePasswordSecurity(ipKey, actor.userId());
         var updated = identity.bindCredentials(actor, requestBody.login(), requestBody.password());
-        return toUserAccountResponse(updated);
+        return toSelfUserAccountResponse(updated);
+    }
+
+    @PostMapping("/wechat-phone")
+    public UserAccountResponseDTO bindWechatPhone(
+            Actor actor,
+            @Valid @RequestBody WechatCodeRequestDTO wechatPhoneCode,
+            HttpServletRequest request) {
+        String ipKey = acquireOrNormalizeAuthIp(request);
+        rateLimiters.acquirePasswordSecurity(ipKey, actor.userId());
+        var updated = identity.bindWechatPhone(actor, wechatPhoneCode.code());
+        return toSelfUserAccountResponse(updated);
     }
 
     @PostMapping("/admin/reset-password")
@@ -114,14 +125,25 @@ public class AuthController {
         rateLimiters.acquirePasswordSecurity(ipKey, actor.userId());
         var updated = identity.adminResetPassword(
                 actor, requestBody.userId(), requestBody.newPassword(), requestBody.reason());
-        return toUserAccountResponse(updated);
+        return toAdminUserAccountResponse(updated);
     }
 
-    private static UserAccountResponseDTO toUserAccountResponse(UserAccount updated) {
+    private static UserAccountResponseDTO toSelfUserAccountResponse(UserAccount updated) {
         return new UserAccountResponseDTO(
                 updated.id(),
                 updated.version(),
                 updated.login(),
+                updated.phone(),
+                updated.platformRoles(),
+                updated.enabled());
+    }
+
+    private static UserAccountResponseDTO toAdminUserAccountResponse(UserAccount updated) {
+        return new UserAccountResponseDTO(
+                updated.id(),
+                updated.version(),
+                updated.login(),
+                "",
                 updated.platformRoles(),
                 updated.enabled());
     }

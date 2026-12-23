@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const wechatPhone = require("../../utils/wechatPhone");
 const {
   buildDisclosureView,
   isListingUnavailableError,
@@ -151,6 +152,23 @@ Page({
         this.setData(contactPatch);
         this.autoPreview();
       }
+    }
+    if (!this.data.phone && api && typeof api.request === "function") {
+      wechatPhone.fetchBoundPhone(api).then((info) => {
+        if (this._unloaded || this._submitting) return;
+        if (info.phone && !this.data.phone) {
+          this.setData({ phone: info.phone });
+          persistContactDraft(
+            api,
+            this.data.receiver,
+            info.phone,
+            this.data.address,
+          );
+          if (this.canAutoPreview()) {
+            this.autoPreview();
+          }
+        }
+      });
     }
   },
   _invalidatePreview(patch) {
@@ -408,6 +426,45 @@ Page({
         }
       },
     });
+  },
+  onGetPhoneNumber(e) {
+    if (this._submitting || this.data.busy) return Promise.resolve();
+    const parsed = wechatPhone.extractPhoneCode(e);
+    if (parsed.status === "DENIED") {
+      return Promise.resolve();
+    }
+    if (parsed.status !== "OK") {
+      this.setData({ error: parsed.message, errorRef: "" });
+      return Promise.resolve();
+    }
+    this.setData({ error: "", errorRef: "" });
+    return wechatPhone
+      .bindWechatPhoneCode(api, parsed.code)
+      .then((bound) => {
+        if (this._unloaded || this._submitting || !bound.phone) return;
+        const patch = buildQuoteInvalidationPatch({ phone: bound.phone });
+        this._invalidatePreview(patch);
+        this.setData(patch);
+        persistContactDraft(
+          api,
+          this.data.receiver,
+          bound.phone,
+          this.data.address,
+        );
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "已填入微信手机号", icon: "success" });
+        }
+        if (this.canAutoPreview()) {
+          this.preview();
+        }
+      })
+      .catch((err) => {
+        if (this._unloaded) return;
+        this.setData({
+          error: (err && (err.message || err.errMsg)) || "获取手机号失败，请手动输入",
+          errorRef: (err && err.ref) || "",
+        });
+      });
   },
   pickMethod(e) {
     const next = e.currentTarget.dataset.method;

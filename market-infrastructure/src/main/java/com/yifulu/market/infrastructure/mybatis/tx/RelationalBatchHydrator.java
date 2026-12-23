@@ -238,7 +238,7 @@ final class RelationalBatchHydrator {
                     MyBatisStorefrontRelationalRepository::toDomain, sink);
             case SUPPLIER -> loadSuppliers(session, batch, ids, sink);
             case USER_ACCOUNT -> putAll(batch.selectUserAccountsByIds(ids),
-                    MyBatisUserAccountRelationalRepository::toDomain, sink);
+                    row -> MyBatisUserAccountRelationalRepository.toDomain(row, crypto), sink);
             case QUOTATION -> putAll(batch.selectQuotationsByIds(ids),
                     MyBatisQuotationRelationalRepository::toDomain, sink);
             case APPOINTMENT -> putAll(batch.selectAppointmentsByIds(ids),

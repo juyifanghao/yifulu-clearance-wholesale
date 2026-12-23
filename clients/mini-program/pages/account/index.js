@@ -1,6 +1,7 @@
 const ui = require("../../utils/ui");
 const brand = require("../../generated/brand");
 const capabilities = require("../../utils/capabilities");
+const wechatPhone = require("../../utils/wechatPhone");
 const {
   resolveFrequentEffectiveMin,
   computeFrequentCartAddPlan,
@@ -184,6 +185,8 @@ Page({
     confirmation: "",
     deletedNotice: "",
     accountLogin: "",
+    boundPhone: "",
+    boundPhoneMasked: "",
     isWechatUnbound: false,
     securityModalOpen: false,
     securityLoading: false,
@@ -269,7 +272,12 @@ Page({
     const throwOnError = Boolean(options && options.throwOnError);
     const s = api.session && api.session();
     if (!s || !s.token || typeof api.request !== "function") {
-      this.setData({ accountLogin: "", isWechatUnbound: false });
+      this.setData({
+        accountLogin: "",
+        boundPhone: "",
+        boundPhoneMasked: "",
+        isWechatUnbound: false,
+      });
       if (throwOnError && s && s.token) {
         return Promise.reject(new Error("当前环境暂不支持读取账号安全状态"));
       }
@@ -286,13 +294,20 @@ Page({
           }
           return null;
         }
+        const phone =
+          me && typeof me.phone === "string" ? me.phone.trim() : "";
         const isWechatUnbound = login.startsWith("wx_");
         /** @type {Record<string, unknown>} */
         const patch = {
           accountLogin: login,
+          boundPhone: phone,
+          boundPhoneMasked: wechatPhone.maskPhone(phone),
           isWechatUnbound,
           securityLoadError: "",
         };
+        if (isWechatUnbound && phone && !this.data.bindLogin) {
+          patch.bindLogin = phone;
+        }
         if (!isWechatUnbound) {
           patch.accountText = login;
           patch.accountInitial = login.slice(0, 1).toUpperCase();
@@ -516,6 +531,8 @@ Page({
           accountText: "",
           accountInitial: "买",
           accountLogin: "",
+          boundPhone: "",
+          boundPhoneMasked: "",
           isWechatUnbound: false,
           securityModalOpen: false,
           securityLoadError: "",
@@ -532,6 +549,36 @@ Page({
           confirmingDelete: false,
           confirmation: "",
         });
+      }
+    });
+  },
+  onGetPhoneNumber(e) {
+    if (!this.data.current || this.data.busy) return Promise.resolve();
+    const parsed = wechatPhone.extractPhoneCode(e);
+    if (parsed.status === "DENIED") {
+      return Promise.resolve();
+    }
+    if (parsed.status !== "OK") {
+      this.setData({ error: parsed.message, errorRef: "" });
+      return Promise.resolve();
+    }
+    return run(this, async () => {
+      const bound = await wechatPhone.bindWechatPhoneCode(api, parsed.code);
+      /** @type {Record<string, unknown>} */
+      const patch = {
+        boundPhone: bound.phone,
+        boundPhoneMasked: bound.maskedPhone,
+        securityNotice:
+          "已绑定微信手机号 " +
+          (bound.maskedPhone || bound.phone) +
+          "，结算时可自动带入联系电话并用于跨端识别",
+      };
+      if (this.data.isWechatUnbound && bound.phone && !this.data.bindLogin) {
+        patch.bindLogin = bound.phone;
+      }
+      this.setData(patch);
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "手机号已绑定", icon: "success" });
       }
     });
   },

@@ -791,6 +791,8 @@ public class ApiInputBoundaryMatrixTest {
                             path, Map.of(), true, false, CredentialsRequestDTO.class));
                     case "/api/auth/wechat" -> targets.add(new DedicatedPostTarget(
                             path, Map.of(), true, false, WechatCodeRequestDTO.class));
+                    case "/api/auth/wechat-phone" -> targets.add(new DedicatedPostTarget(
+                            path, Map.of("authorization", buyerBearer), true, false, WechatCodeRequestDTO.class));
                     case "/api/auth/logout" -> targets.add(new DedicatedPostTarget(
                             path, Map.of("authorization", buyerBearer), false, true, null));
                     case "/api/auth/change-password" -> targets.add(new DedicatedPostTarget(

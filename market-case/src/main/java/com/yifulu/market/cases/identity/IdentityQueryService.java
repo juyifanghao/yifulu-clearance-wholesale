@@ -2,6 +2,7 @@ package com.yifulu.market.cases.identity;
 
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.List;
 import java.util.Objects;
@@ -29,12 +30,25 @@ public class IdentityQueryService {
     public record IdentityView(
             String id,
             String login,
+            String phone,
             List<String> workspaces,
             Set<String> platformRoles,
             Set<String> permissions,
             long platformRevision,
             List<MerchantAccessView> merchants,
-            List<SupplierAccessView> suppliers) {}
+            List<SupplierAccessView> suppliers) {
+        public IdentityView(
+                String id,
+                String login,
+                List<String> workspaces,
+                Set<String> platformRoles,
+                Set<String> permissions,
+                long platformRevision,
+                List<MerchantAccessView> merchants,
+                List<SupplierAccessView> suppliers) {
+            this(id, login, "", workspaces, platformRoles, permissions, platformRevision, merchants, suppliers);
+        }
+    }
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
@@ -52,6 +66,9 @@ public class IdentityQueryService {
     public IdentityView me(Actor actor) {
         return runtime.readOnly(tx -> {
             var context = authorization.accessContext(tx, actor);
+            String phone = tx.find(UserAccount.class, context.userId())
+                    .map(UserAccount::phone)
+                    .orElse("");
             var merchants = context.merchants().values().stream()
                     .map(merchant -> new MerchantAccessView(
                             merchant.merchantId(),
@@ -71,6 +88,7 @@ public class IdentityQueryService {
             return new IdentityView(
                     context.userId(),
                     context.login(),
+                    phone,
                     workspaces,
                     context.platformRoles(),
                     context.platformPermissions(),

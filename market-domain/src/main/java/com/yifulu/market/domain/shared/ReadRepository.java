@@ -169,6 +169,11 @@ public interface ReadRepository {
         return Optional.empty();
     }
 
+    /** 按绑定手机号点查用户 ID（命中 uk_user_account_phone_bidx）。 */
+    default Optional<String> findUserIdByPhone(String phone) {
+        return Optional.empty();
+    }
+
     /** 按微信商户支付单号点查支付单 ID（命中 uk_payment_wx_out_trade_no）。 */
     default Optional<String> findPaymentOrderIdByWxOutTradeNo(String outTradeNo) {
         return Optional.empty();

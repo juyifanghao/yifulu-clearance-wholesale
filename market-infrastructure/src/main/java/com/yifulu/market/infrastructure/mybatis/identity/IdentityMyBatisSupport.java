@@ -94,6 +94,9 @@ public final class IdentityMyBatisSupport {
         if (message.contains("uk_user_account_login")) {
             return IdentityErrorCode.LOGIN_ALREADY_EXISTS;
         }
+        if (message.contains("uk_user_account_phone_bidx")) {
+            return IdentityErrorCode.PHONE_ALREADY_BOUND;
+        }
         if (message.contains("uk_user_account_open_id")) {
             return CommonErrorCode.UNIQUE_CLAIM_CONFLICT;
         }

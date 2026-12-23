@@ -7,5 +7,15 @@ public record UserAccountResponseDTO(
         String id,
         long version,
         String login,
+        String phone,
         Set<String> platformRoles,
-        boolean enabled) implements HttpData {}
+        boolean enabled) implements HttpData {
+    public UserAccountResponseDTO(
+            String id,
+            long version,
+            String login,
+            Set<String> platformRoles,
+            boolean enabled) {
+        this(id, version, login, "", platformRoles, enabled);
+    }
+}

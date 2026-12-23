@@ -106,8 +106,8 @@ class BuyerThinReadModelsMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrated = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(migrated);
-            assertEquals(9, migrated.migrationsExecuted);
-            assertEquals("9", migrated.targetSchemaVersion);
+            assertEquals(10, migrated.migrationsExecuted);
+            assertEquals("10", migrated.targetSchemaVersion);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
             try (RuntimeWiring rt = new RuntimeWiring(envK1, pool, null, SILENT_LOG, uow, null)) {
