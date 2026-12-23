@@ -37,7 +37,7 @@ describe("Slice-2C: Merchant readiness, tax policy, direct invoicing & procureme
       "仅平台自营订单支持在系统内申请开票",
     );
     expect(resolveErrorMessage("INVOICE_SELF_OPERATED_ONLY", "buyer")).toBe(
-      "仅易富路自营订单支持在线申请电子发票，商家订单请联系店铺开具",
+      "仅聚方好货自营订单支持在线申请电子发票，商家订单请联系店铺开具",
     );
     expect(resolveErrorMessage("INVOICE_TYPE_NOT_SUPPORTED_BY_SELLER", "buyer")).toContain(
       "不支持开具所选类型",

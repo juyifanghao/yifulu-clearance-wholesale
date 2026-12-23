@@ -9,6 +9,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { BRAND } from "../../../generated/brand";
 import { ArrowUp, FileText, Handshake, ShoppingCart } from "lucide-react";
 import {
   isListingUnavailableError,
@@ -735,7 +736,7 @@ export function StorefrontMainView({
         >
           <div className="space-y-1">
             <strong className="text-sm font-bold text-ink-storefront">
-              易富路 ·{" "}
+              {BRAND.brandName} ·{" "}
               {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
                 ? factoryEnabled
                   ? "源头批发 & 企业清仓"
@@ -750,6 +751,9 @@ export function StorefrontMainView({
             </strong>
             <p className="text-caption">
               全渠道统一订单中心 · 阶梯批发透明报价 · 支持到店自提免运费与电子发票
+            </p>
+            <p className="text-caption">
+              © {BRAND.legalEntityName} · 客服电话：{BRAND.supportPhone}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-caption">

@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const brand = require("../../generated/brand");
 const { api, run } = ui;
 const {
   emptyInvoiceForm,
@@ -108,7 +109,7 @@ Page({
           shortNo: "#" + ui.shortId(o.id),
           shopName:
             (shop && shop.shopName) ||
-            (elig.sellerType === "SELF_OPERATED" ? "聚方好货自营" : "入驻商家"),
+            (elig.sellerType === "SELF_OPERATED" ? `${brand.brandName}自营` : "入驻商家"),
           sellerType: elig.sellerType,
           issuerModeText:
             elig.sellerType === "SELF_OPERATED" ? "平台自营开票" : "商家直开",

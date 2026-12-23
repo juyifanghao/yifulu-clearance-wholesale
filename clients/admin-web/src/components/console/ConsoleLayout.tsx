@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { BRAND } from "../../generated/brand";
 import {
   DownOutlined,
   LogoutOutlined,
@@ -415,12 +416,12 @@ export function ConsoleLayout({
       <div
         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-console font-bold shadow-xs ${brandBgClass}`}
       >
-        易
+        {BRAND.logoMark}
       </div>
       {!compact && (
         <div className="min-w-0 flex-1">
           <div className="truncate text-console font-bold text-ink-primary">
-            易富路
+            {BRAND.brandName}
           </div>
           <div className="truncate text-caption text-ink-muted">
             {isPlatform ? "清仓与批发运营中心" : "商家经营工作台"}

@@ -1,5 +1,6 @@
 import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import { formatMoneyFromCents } from "../domain/money";
+import { BRAND } from "../generated/brand";
 import { downloadCsvFile } from "./csv";
 
 function escapeHtml(raw: unknown): string {
@@ -165,7 +166,7 @@ export function printProcurementBudgetSheet(
     )
     .join("");
   const html = `
-    <h1>易富路采购预算报批单（不锁库存）</h1>
+    <h1>${BRAND.brandName}采购预算报批单（不锁库存）</h1>
     <div class="meta">制单人：${escapeHtml(buyerLabel || "采购员")} · 制单时间：${escapeHtml(formatShanghaiDateTime(new Date().toISOString(), true))} · 声明：本单仅用于内部比价与审批，不占用平台库存，实际成交价格及运费以正式下单结算页为准。</div>
     <table>
       <thead>
@@ -194,7 +195,7 @@ export function printProcurementBudgetSheet(
       <div>审批拍板：______________</div>
     </div>
   `;
-  return openPrintableHtml("易富路采购预算报批单", html);
+  return openPrintableHtml(`${BRAND.brandName}采购预算报批单`, html);
 }
 
 export interface ParsedWaybillCsvRow {

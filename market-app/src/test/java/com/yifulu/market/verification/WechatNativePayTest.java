@@ -131,7 +131,7 @@ class WechatNativePayTest {
 
         Instant expiresAt = FIXED_CLOCK.instant().plus(Duration.ofMinutes(15));
         WechatPayPort.NativePrepay directPrepay = directGw.prepayNative(new WechatPayPort.NativePayRequest(
-                "m1", "payee-1", "NATIVE_DIRECT_01", 25800L, "易富路清仓/批发交易", expiresAt));
+                "m1", "payee-1", "NATIVE_DIRECT_01", 25800L, "聚方好货清仓/批发交易", expiresAt));
 
         assertEquals("POST", directMethod.get());
         assertEquals("/v3/pay/transactions/native", directPath.get());
@@ -144,7 +144,7 @@ class WechatNativePayTest {
         assertEquals("1900000001", directPayload.get("mchid"));
         assertEquals("NATIVE_DIRECT_01", directPayload.get("out_trade_no"));
         assertEquals("https://example.invalid/api/wechat/notify/acc-direct", directPayload.get("notify_url"));
-        assertEquals("易富路清仓/批发交易", directPayload.get("description"));
+        assertEquals("聚方好货清仓/批发交易", directPayload.get("description"));
         assertNotNull(directPayload.get("time_expire"));
         assertTrue(directPayload.get("time_expire").toString().endsWith("+08:00"));
         @SuppressWarnings("unchecked")
@@ -171,7 +171,7 @@ class WechatNativePayTest {
                 });
 
         WechatPayPort.NativePrepay partnerPrepay = partnerGw.prepayNative(new WechatPayPort.NativePayRequest(
-                "m2", "payee-2", "NATIVE_PARTNER_02", 9900L, "易富路清仓/批发交易", expiresAt));
+                "m2", "payee-2", "NATIVE_PARTNER_02", 9900L, "聚方好货清仓/批发交易", expiresAt));
 
         assertEquals("/v3/pay/partner/transactions/native", partnerPath.get());
         assertEquals("weixin://wxpay/bizpayurl?pr=PARTNER_CODE_02", partnerPrepay.codeUrl());

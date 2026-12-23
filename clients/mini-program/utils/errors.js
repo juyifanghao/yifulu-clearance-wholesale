@@ -1,4 +1,5 @@
 /* 服务端错误码 -> 买家可读中文提示。错误码与 requestId 仅保留在 error.ref 供诊断校验。 */
+const brand = require("../generated/brand");
 const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INVALID_LOGIN: "请正确填写登录账号",
   LOGIN_ALREADY_EXISTS: "该账号已被注册，请直接登录或更换用户名",
@@ -96,7 +97,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   ORDER_NOT_CANCELLABLE: "订单当前不可取消",
   PAYMENT_CHANNEL_NOT_ENABLED: "该支付方式暂不可用",
   BANK_CHANNEL_DISABLED: "暂不支持对公转账",
-  BANK_SELF_OPERATED_ONLY: "对公转账仅限聚方好货自营订单使用，请选择在线支付",
+  BANK_SELF_OPERATED_ONLY: `对公转账仅限${brand.brandName}自营订单使用，请选择在线支付`,
   INVALID_PAYER_NOTE: "付款户名与转账备注不能超过 500 个字符",
   REFUND_CANCEL_STATE_CONFLICT: "当前退款单状态暂不支持取消",
   WECHAT_PAY_NOT_CONFIGURED: "微信支付暂不可用",

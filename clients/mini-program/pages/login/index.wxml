@@ -1,7 +1,7 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
   <view class="status-banner" style="margin-bottom:20rpx">
-    <view class="status-banner-title">聚方好货</view>
+    <view class="status-banner-title">{{brandName}}</view>
     <view class="status-banner-sub">{{loginSubtitle}}</view>
   </view>
 

@@ -1,5 +1,6 @@
 import { Suspense, lazy } from "react";
 import { Toasts } from "../components/ui/StatusBadges";
+import { BRAND } from "../generated/brand";
 import type { LiveUser, ToastMessage, Workspace } from "../types";
 
 const StorefrontApp = lazy(() =>
@@ -12,7 +13,7 @@ export function StorefrontHostFallback() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-canvas-storefront text-console text-ink-muted">
       <div className="h-7 w-7 animate-spin rounded-full border-2 border-line border-t-brand-storefront" />
-      <span>正在进入易富路批发商城…</span>
+      <span>正在进入{BRAND.brandName}批发商城…</span>
     </div>
   );
 }

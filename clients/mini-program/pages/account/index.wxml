@@ -34,7 +34,7 @@
       <view class="buyer-id-left">
         <view class="buyer-id-avatar">买</view>
         <view class="buyer-id-meta">
-          <view class="buyer-id-name">登录聚方好货</view>
+          <view class="buyer-id-name">登录{{brandName}}</view>
           <view class="buyer-guest-desc">{{clearanceEnabled ? '同步常购清单、阶梯议价与电子发票' : '同步常购清单、快速复购与电子发票'}}</view>
         </view>
       </view>

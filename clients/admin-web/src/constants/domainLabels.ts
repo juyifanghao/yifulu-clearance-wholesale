@@ -1,3 +1,4 @@
+import { BRAND } from "../generated/brand";
 import type {
   Merchant,
   Product,
@@ -130,7 +131,7 @@ const shortTail = (raw: string, len = 6): string => {
 
 export const formatPayeeAccount = (payeeRef?: string | null): string => {
   if (!payeeRef) return "默认企业结算户";
-  if (payeeRef.includes("yifulu-self")) return "易富路自营结算户";
+  if (payeeRef.includes("yifulu-self")) return `${BRAND.brandName}自营结算户`;
   if (payeeRef.includes("jinggong-factory")) return "精工五金工厂结算户";
   if (payeeRef.includes("huanan-merchant")) return "华南百货商行结算户";
   if (/^(mch_|payee_)/i.test(payeeRef)) {

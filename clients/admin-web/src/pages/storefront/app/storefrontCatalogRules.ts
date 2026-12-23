@@ -1,3 +1,4 @@
+import { BRAND } from "../../../generated/brand";
 import type { SellerType } from "../../../types";
 import {
   DEFAULT_ALLOWED_SELLER_TYPES,
@@ -90,7 +91,7 @@ export function isSceneEnabled(
 }
 
 export const ALL_SELLER_FILTER_OPTIONS = [
-  ["SELF_OPERATED", "易富路自营"],
+  ["SELF_OPERATED", `${BRAND.brandName}自营`],
   ["FACTORY", "源头工厂"],
   ["MERCHANT", "实力商家"],
 ] as const;

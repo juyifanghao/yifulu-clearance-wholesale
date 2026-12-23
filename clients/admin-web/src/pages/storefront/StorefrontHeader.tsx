@@ -15,6 +15,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { BRAND } from "../../generated/brand";
 import {
   hasPlatformWorkspace,
   hasSupplierWorkspace,
@@ -340,11 +341,11 @@ export function StorefrontHeader({
                 onClick={onGoHome}
               >
                 <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-white text-[19px] font-black text-[#FF5500] shadow-[0_3px_10px_rgba(180,45,0,0.18)]">
-                  易
+                  {BRAND.logoMark}
                 </span>
                 <span className="flex flex-col leading-none">
                   <strong className="text-[20px] leading-tight font-extrabold tracking-tight text-white">
-                    易富路
+                    {BRAND.brandName}
                   </strong>
                   <small className="mt-0.5 text-[10px] leading-none font-medium text-white/85">
                     {brandSubtitleFor(capabilities)}

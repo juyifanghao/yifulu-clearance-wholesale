@@ -8,9 +8,9 @@
   <view class="home-hero-canvas">
     <view class="brand-bar">
       <view class="brand-ident">
-        <view class="brand-mark">聚</view>
+        <view class="brand-mark">{{brandLogoMark}}</view>
         <view class="brand-copy">
-          <view class="brand-name">聚方好货</view>
+          <view class="brand-name">{{brandName}}</view>
           <view class="brand-sub">{{homeBrandSub}}</view>
         </view>
       </view>

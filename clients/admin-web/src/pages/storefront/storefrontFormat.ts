@@ -1,3 +1,4 @@
+import { BRAND } from "../../generated/brand";
 import {
   deriveReturnShipmentDeadlineIso,
   resolveAfterSalesTimelineLabel,
@@ -222,7 +223,7 @@ export function sellerBadgeInfo(sellerType: string | undefined | null): {
   tone: "self" | "factory" | "merchant";
 } | null {
   if (sellerType === "SELF_OPERATED") {
-    return { label: "易富路自营", shortLabel: "自营", tone: "self" };
+    return { label: `${BRAND.brandName}自营`, shortLabel: "自营", tone: "self" };
   }
   if (sellerType === "FACTORY") {
     return { label: "源头工厂", shortLabel: "源头工厂", tone: "factory" };

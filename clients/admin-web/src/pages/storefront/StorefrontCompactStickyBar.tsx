@@ -1,3 +1,4 @@
+import { BRAND } from "../../generated/brand";
 import {
   forwardRef,
   useEffect,
@@ -132,22 +133,22 @@ export const StorefrontCompactStickyBar = forwardRef<
       <div
         className={`${SF_CONTAINER} flex h-full items-center justify-between gap-3 sm:gap-4`}
       >
-        {/* 左侧：反相紧凑 Logo（橙底白字圆角方标「易」+ 橙色粗体「易富路」） */}
+        {/* 左侧：反相紧凑 Logo（橙底白字圆角方标 + 橙色粗体品牌名） */}
         <button
           type="button"
           className="flex shrink-0 items-center gap-2 text-left transition-opacity hover:opacity-90"
           onClick={onGoHome}
-          aria-label="返回易富路商城首页"
+          aria-label={`返回${BRAND.brandName}商城首页`}
         >
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#ff6a00] to-[#ff5000] text-[16px] font-black text-white shadow-[0_2px_8px_rgba(255,80,0,0.26)]">
-            易
+            {BRAND.logoMark}
           </span>
           <strong className="text-[18px] leading-none font-extrabold tracking-tight text-[#ff5000]">
-            易富路
+            {BRAND.brandName}
           </strong>
         </button>
 
-        {/* 中间：易富路双核搜索框（2px solid #FF5500 橙色描边胶囊框 + 频道切换头 + 搜索 + 以图找货） */}
+        {/* 中间：双核搜索框（2px solid #FF5500 橙色描边胶囊框 + 频道切换头 + 搜索 + 以图找货） */}
         <div
           ref={searchWrapRef}
           className="relative min-w-0 flex-1 max-w-[680px]"
@@ -326,7 +327,7 @@ export const StorefrontCompactStickyBar = forwardRef<
           )}
         </div>
 
-        {/* 右侧：易富路专属 B2B 交易快捷入口（议价看货 / 我的订单 / 进货单胶囊角标） */}
+        {/* 右侧：专属 B2B 交易快捷入口（议价看货 / 我的订单 / 进货单胶囊角标） */}
         <nav
           aria-label="吸顶快捷交易入口"
           className="flex shrink-0 items-center gap-1 sm:gap-1.5"
