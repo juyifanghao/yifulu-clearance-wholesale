@@ -2,18 +2,14 @@ package com.yifulu.market.infrastructure.adapter.port.wechat;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayHttpClients;
 import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
-import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 
 /** 新 AppID 身份。session_key 不返回前端、不持久化到业务日志。 */
 public final class WechatIdentityAdapter implements WechatIdentityPort {
@@ -61,14 +57,13 @@ public final class WechatIdentityAdapter implements WechatIdentityPort {
     }
 
     private static Wire defaultWire() {
-        var client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
         return uri -> {
             try {
-                var request = HttpRequest.newBuilder(URI.create(uri)).timeout(Duration.ofSeconds(10)).GET().build();
-                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                var request = GatewayHttpClients
+                        .requestBuilder(uri, GatewayHttpClients.DEFAULT_REQUEST_TIMEOUT)
+                        .GET()
+                        .build();
+                var response = GatewayHttpClients.sendUtf8(GatewayHttpClients.DEFAULT_CONNECT_TIMEOUT, request);
                 return new GatewayHttpResponse(response.statusCode(), response.body());
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();

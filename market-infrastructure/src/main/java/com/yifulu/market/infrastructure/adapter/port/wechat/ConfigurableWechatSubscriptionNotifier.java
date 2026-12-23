@@ -3,17 +3,15 @@ package com.yifulu.market.infrastructure.adapter.port.wechat;
 import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.domain.operations.model.valobj.WechatSubscriptionTemplate;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.infrastructure.gateway.GatewayHttpClients;
+import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.types.Codec;
 import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,7 +45,6 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
 
     private static final int MAX_RECORDED_DELIVERIES = 500;
     private static final String SUMMARY_OPEN_ID_KEY = "openId";
-    private static final String TOKEN_URL = "https://api.weixin.qq.com/cgi-bin/stable_token";
     private static final String SUBSCRIBE_SEND_URL = "https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=";
     private static final String DEMO_TEMPLATE_PREFIX = "tpl_demo_";
     private static final int MAX_THING_CHARS = 20;
@@ -61,11 +58,9 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
     private final Codec codec;
     private final Clock clock;
     private final DiagnosticLogPort diagnosticLog;
+    private final WechatAccessTokenManager tokenManager;
     private final Wire wire;
     private final Deque<DeliveryRecord> deliveries = new ConcurrentLinkedDeque<>();
-
-    private String cachedToken;
-    private Instant tokenExpiresAt = Instant.EPOCH;
 
     public ConfigurableWechatSubscriptionNotifier(
             boolean simulatorEnabled,
@@ -86,6 +81,21 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
             Clock clock,
             DiagnosticLogPort diagnosticLog,
             Wire wire) {
+        this(simulatorEnabled, gatewayEnabled, appId, appSecret, templateIds, codec, clock, diagnosticLog,
+                new WechatAccessTokenManager(Objects.requireNonNull(clock, "clock")), wire);
+    }
+
+    public ConfigurableWechatSubscriptionNotifier(
+            boolean simulatorEnabled,
+            boolean gatewayEnabled,
+            String appId,
+            String appSecret,
+            Map<WechatSubscriptionTemplate, String> templateIds,
+            Codec codec,
+            Clock clock,
+            DiagnosticLogPort diagnosticLog,
+            WechatAccessTokenManager tokenManager,
+            Wire wire) {
         if (simulatorEnabled && gatewayEnabled) {
             throw new IllegalArgumentException(
                     "WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED cannot be combined with WECHAT_SUBSCRIBE_NOTIFY_ENABLED");
@@ -98,6 +108,7 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
         this.codec = codec != null ? codec : new StrictJacksonJsonCodec();
         this.clock = Objects.requireNonNull(clock, "clock");
         this.diagnosticLog = diagnosticLog != null ? diagnosticLog : DiagnosticLogPort.NOOP;
+        this.tokenManager = Objects.requireNonNull(tokenManager, "tokenManager");
         this.wire = wire != null ? wire : defaultWire();
     }
 
@@ -140,6 +151,24 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
             Clock clock,
             DiagnosticLogPort diagnosticLog,
             Wire wire) {
+        return fromEnvironment(
+                env,
+                liveMode,
+                codec,
+                clock,
+                diagnosticLog,
+                new WechatAccessTokenManager(Objects.requireNonNull(clock, "clock")),
+                wire);
+    }
+
+    public static ConfigurableWechatSubscriptionNotifier fromEnvironment(
+            Map<String, String> env,
+            boolean liveMode,
+            Codec codec,
+            Clock clock,
+            DiagnosticLogPort diagnosticLog,
+            WechatAccessTokenManager tokenManager,
+            Wire wire) {
         Map<String, String> safeEnv = env == null ? Map.of() : env;
         boolean simEnabled = Boolean.parseBoolean(
                 safeEnv.getOrDefault("WECHAT_SUBSCRIBE_NOTIFY_SIMULATOR_ENABLED", "false"));
@@ -169,6 +198,7 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
                 codec,
                 clock,
                 diagnosticLog,
+                tokenManager,
                 wire);
     }
 
@@ -324,7 +354,7 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
             payload.put("data", buildTemplateData(template, targetType, targetId, sanitizedSummary));
             String encodedPayload = codec.encode(payload);
 
-            String token = accessToken(false);
+            String token = accessToken();
             int errCode = sendSubscribeMessage(token, encodedPayload);
             if (errCode == 40001 || errCode == 42001) {
                 String refreshed = forceRefreshAccessToken(token);
@@ -381,44 +411,42 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
         return codeNum.intValue();
     }
 
-    private synchronized String forceRefreshAccessToken(String failedToken) throws IOException {
-        Instant now = clock.instant();
-        if (cachedToken != null && !cachedToken.equals(failedToken) && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
-            return cachedToken;
+    private String forceRefreshAccessToken(String failedToken) throws IOException {
+        try {
+            return tokenManager.forceRefreshAccessToken(
+                    appId,
+                    appSecret,
+                    failedToken,
+                    codec,
+                    (url, body) -> new GatewayHttpResponse(200, wire.post(url, body)));
+        } catch (WechatAccessTokenManager.TokenFetchException ex) {
+            throw mapTokenException(ex);
         }
-        cachedToken = null;
-        tokenExpiresAt = Instant.EPOCH;
-        return accessToken(true);
     }
 
-    private synchronized String accessToken(boolean forceRefresh) throws IOException {
-        Instant now = clock.instant();
-        if (!forceRefresh && cachedToken != null && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
-            return cachedToken;
+    private String accessToken() throws IOException {
+        try {
+            return tokenManager.getAccessToken(
+                    appId,
+                    appSecret,
+                    codec,
+                    (url, body) -> new GatewayHttpResponse(200, wire.post(url, body)));
+        } catch (WechatAccessTokenManager.TokenFetchException ex) {
+            throw mapTokenException(ex);
         }
-        var tokenReq = new LinkedHashMap<String, Object>();
-        tokenReq.put("grant_type", "client_credential");
-        tokenReq.put("appid", appId);
-        tokenReq.put("secret", appSecret);
-        tokenReq.put("force_refresh", forceRefresh);
-        String rawResp = wire.post(TOKEN_URL, codec.encode(tokenReq));
-        Map<String, Object> parsed = parseJsonObject(rawResp, "TOKEN_MALFORMED");
-        Object rawToken = parsed.get("access_token");
-        if (!(rawToken instanceof String tokenText) || tokenText.isBlank()) {
-            Object rawErr = parsed.get("errcode");
-            if (rawErr instanceof Number errNum) {
-                throw new GatewayCallException("TOKEN_" + errNum.intValue());
-            }
-            throw new GatewayCallException("TOKEN_UNAVAILABLE");
-        }
-        Object rawExpiresIn = parsed.get("expires_in");
-        if (rawExpiresIn != null && !(rawExpiresIn instanceof Number)) {
-            throw new GatewayCallException("TOKEN_EXPIRES_INVALID");
-        }
-        long ttl = rawExpiresIn instanceof Number ttlNum ? ttlNum.longValue() : 7200L;
-        cachedToken = tokenText.strip();
-        tokenExpiresAt = now.plusSeconds(Math.max(300L, ttl));
-        return cachedToken;
+    }
+
+    private static RuntimeException mapTokenException(WechatAccessTokenManager.TokenFetchException ex)
+            throws IOException {
+        return switch (ex.reason()) {
+            case MALFORMED_JSON -> new GatewayCallException("TOKEN_MALFORMED");
+            case TOKEN_ERROR_CODE -> new GatewayCallException("TOKEN_" + ex.errCode());
+            case EXPIRES_INVALID -> new GatewayCallException("TOKEN_EXPIRES_INVALID");
+            case TOKEN_UNAVAILABLE -> new GatewayCallException("TOKEN_UNAVAILABLE");
+            case HTTP_ERROR -> throw new IOException("HTTP_" + ex.httpStatus(), ex);
+            case INTERRUPTED -> throw new IOException("HTTP_INTERRUPTED", ex);
+            case IO_ERROR -> throw new IOException("IO", ex);
+        };
     }
 
     private Map<String, Object> parseJsonObject(String rawBody, String errorCode) {
@@ -694,18 +722,14 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
     }
 
     private static Wire defaultWire() {
-        var client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
         return (url, body) -> {
             try {
-                var request = HttpRequest.newBuilder(URI.create(url))
-                        .timeout(Duration.ofSeconds(10))
+                var request = GatewayHttpClients
+                        .requestBuilder(url, GatewayHttpClients.DEFAULT_REQUEST_TIMEOUT)
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body == null ? "" : body, StandardCharsets.UTF_8))
                         .build();
-                var response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                var response = GatewayHttpClients.sendUtf8(GatewayHttpClients.DEFAULT_CONNECT_TIMEOUT, request);
                 if (response.statusCode() != 200) {
                     throw new IOException("HTTP_" + response.statusCode());
                 }

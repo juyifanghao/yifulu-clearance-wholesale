@@ -16,6 +16,7 @@ import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.trade.adapter.repository.BuyerAddressStore;
 import com.yifulu.market.domain.trade.adapter.repository.BuyerFavoriteStore;
 import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserRoleStore;
@@ -258,21 +259,37 @@ class MarketDefaultPortsConfig {
     }
 
     @Bean
+    @ConditionalOnMissingBean(WechatAccessTokenManager.class)
+    WechatAccessTokenManager defaultWechatAccessTokenManager(Clock clock) {
+        return new WechatAccessTokenManager(clock);
+    }
+
+    @Bean
     @ConditionalOnMissingBean(WechatShippingPort.class)
-    WechatShippingPort defaultWechatShippingPort(MarketEnvironment marketEnv, Codec codec, Clock clock) {
-        return WechatShippingAdapter.fromEnvironment(marketEnv.env(), marketEnv.live(), codec, clock);
+    WechatShippingPort defaultWechatShippingPort(
+            MarketEnvironment marketEnv,
+            Codec codec,
+            Clock clock,
+            WechatAccessTokenManager tokenManager) {
+        return WechatShippingAdapter.fromEnvironment(marketEnv.env(), marketEnv.live(), codec, clock, tokenManager);
     }
 
     @Bean
     @ConditionalOnMissingBean(WechatSubscriptionNotifyPort.class)
     WechatSubscriptionNotifyPort defaultWechatSubscriptionNotifyPort(
-            MarketEnvironment marketEnv, Codec codec, Clock clock, ObjectProvider<DiagnosticLogPort> logProvider) {
+            MarketEnvironment marketEnv,
+            Codec codec,
+            Clock clock,
+            WechatAccessTokenManager tokenManager,
+            ObjectProvider<DiagnosticLogPort> logProvider) {
         return ConfigurableWechatSubscriptionNotifier.fromEnvironment(
                 marketEnv.env(),
                 marketEnv.live(),
                 codec,
                 clock,
-                logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP));
+                logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP),
+                tokenManager,
+                null);
     }
 
     @Bean

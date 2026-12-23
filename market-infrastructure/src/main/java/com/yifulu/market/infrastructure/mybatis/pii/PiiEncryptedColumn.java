@@ -1,11 +1,11 @@
 package com.yifulu.market.infrastructure.mybatis.pii;
 
 /**
- * V1 透明基线关系表中全部受 AES-256-GCM AAD 保护的加密列清单（供 PII 状态审计与批量密钥轮换使用）。
+ * 关系表中全部受 AES-256-GCM AAD 保护的加密列清单（供 PII 状态审计、恢复校验与批量密钥轮换使用）。
  *
- * <p>V1 基线将应用层字段级加密精准收敛至 3 类强敏感秘密（5 张表的 5 列密文）：
+ * <p>当前 {@code db/migration-v2}（V1–V9）将应用层字段级加密精准收敛至 3 类强敏感秘密（6 张表的 6 列密文）：
  * <ul>
- *   <li>收货人手机号：{@code trade_order.phone_enc}、{@code fulfillment_dispatch.phone_enc}；</li>
+ *   <li>收货人手机号：{@code trade_order.phone_enc}、{@code fulfillment_dispatch.phone_enc}、{@code buyer_address.phone_enc}（V8）；</li>
  *   <li>买家/开票银行账号：{@code invoice_profile.bank_account_enc}、{@code invoice_request.bank_account_enc}；</li>
  *   <li>P0-4 自提取件码：{@code shipment.pickup_code_enc}。</li>
  * </ul>

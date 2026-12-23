@@ -11,6 +11,10 @@ import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectKeyGuard;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.JarURLConnection;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -26,6 +30,8 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,70 +40,61 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * S03 恢复完整性校验器（mysql-v2 透明关系基线）：仅允许针对临时 {@code *_test} 恢复演练库运行，
- * 复用单条只读 JDBC 连接核验 42 张关系表基线、Flyway 迁移历史、5 个强敏感 PII 加密列全量 AES-256-GCM 解密与
- * AAD 绑定，以及 {@code evidence} 表元数据、目录摘要与本地/S3 证据对象完整性。
+ * 复用单条只读 JDBC 连接核验从 {@code db/migration-v2/V*.sql} 动态派生的关系表基线、Flyway 迁移历史、
+ * 与 {@link PiiEncryptedColumn} 及盲索引映射双向对账的强敏感 PII 加密列全量 AES-256-GCM 解密与 AAD 绑定，
+ * 以及 {@code evidence} 表元数据、目录摘要与本地/S3 证据对象完整性。
  */
 public final class RestoreIntegrityVerifier {
     public static final String STORAGE_BACKEND_LOCAL = "local";
     public static final String STORAGE_BACKEND_S3 = "s3";
 
     private static final String DEV_DERIVED_KEY_ID = "dev-derived";
+    private static final String MIGRATIONS_CLASSPATH_PREFIX = "db/migration-v2/";
     private static final Pattern TEST_JDBC_URL_PATTERN = Pattern.compile(
             "^jdbc:mysql://[^/]+/[^?]*_test(?:\\?.*)?$");
     private static final Pattern LEGACY_EVIDENCE_FILE_PATTERN = Pattern.compile("^file_[0-9a-f]{32}\\.bin$");
     private static final Pattern ALLOWED_EVIDENCE_EXT_PATTERN = Pattern.compile(
             ".*\\.(?:jpg|jpeg|png|webp|pdf|bin)$");
     private static final Pattern HEX_256_LOWER_OR_UPPER = Pattern.compile("^[0-9a-fA-F]{64}$");
+    private static final Pattern MIGRATION_FILE_PATTERN = Pattern.compile("^V([0-9]+(?:[._][0-9]+)*)__.+\\.sql$");
+    private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile(
+            "^CREATE\\s+(?:(TEMPORARY)\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(\\S+)\\s*\\(",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DROP_TABLE_PATTERN = Pattern.compile(
+            "^DROP\\s+(?:TEMPORARY\\s+)?TABLE\\s+(?:IF\\s+EXISTS\\s+)?(.+)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern RENAME_TABLE_PATTERN = Pattern.compile(
+            "^RENAME\\s+TABLE\\s+(.+)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern ALTER_TABLE_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(\\S+)\\s+(.+)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern ALTER_RENAME_PATTERN = Pattern.compile(
+            "^RENAME\\s+(?:TO|AS)\\s+(\\S+)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALTER_ADD_COL_PATTERN = Pattern.compile(
+            "^ADD\\s+(?:COLUMN\\s+)?(\\S+)\\s+.+$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern ALTER_DROP_COL_PATTERN = Pattern.compile(
+            "^DROP\\s+(?:COLUMN\\s+)?(\\S+)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALTER_CHANGE_COL_PATTERN = Pattern.compile(
+            "^CHANGE\\s+(?:COLUMN\\s+)?(\\S+)\\s+(\\S+)\\s+.+$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern FIRST_TOKEN_PATTERN = Pattern.compile("^(\\S+)");
+    private static final Set<String> NON_COLUMN_DDL_KEYWORDS = Set.of(
+            "PRIMARY", "UNIQUE", "KEY", "INDEX", "FULLTEXT", "SPATIAL",
+            "CONSTRAINT", "FOREIGN", "CHECK", "PARTITION");
 
-    private static final List<String> REQUIRED_V2_TABLES = List.of(
-            "user_account",
-            "user_session",
-            "user_role",
-            "merchant",
-            "storefront",
-            "pickup_point",
-            "supplier",
-            "supplier_member",
-            "category",
-            "inventory_item",
-            "clearance_lot",
-            "clearance_lot_asset",
-            "mixed_batch_policy",
-            "wholesale_offer",
-            "stock_reservation",
-            "stock_reservation_line",
-            "cart",
-            "cart_item",
-            "quotation",
-            "trade_order",
-            "trade_order_line",
-            "payment_order",
-            "payment_voucher",
-            "refund_order",
-            "fulfillment_dispatch",
-            "fulfillment_dispatch_line",
-            "shipment",
-            "shipment_line",
-            "wechat_shipping_sync",
-            "after_sales_case",
-            "after_sales_line",
-            "invoice_profile",
-            "invoice_request",
-            "invoice_document",
-            "appointment",
-            "evidence",
-            "review_record",
-            "reconciliation",
-            "command_receipt",
-            "inbox_entry",
-            "audit_log",
-            "scheduler_lease",
-            "buyer_address",
-            "buyer_favorite");
+    private static final Map<PiiEncryptedColumn, BlindIndexSpec> BLIND_INDEX_SPECS = buildBlindIndexSpecs();
 
     private static final Set<String> RETIRED_V1_TABLES = Set.of(
             "aggregate_snapshot",
@@ -143,7 +140,24 @@ public final class RestoreIntegrityVerifier {
             String purpose,
             String mediaType) {}
 
-    record EvidenceInventory(List<String> unreferenced, List<String> interrupted) {}
+    public record TableColumn(String tableName, String columnName) {
+        @Override
+        public String toString() {
+            return tableName + "." + columnName;
+        }
+    }
+
+    public record MigrationSchemaSpec(
+            Set<String> tables,
+            Set<TableColumn> encryptedColumns,
+            Set<TableColumn> blindIndexColumns,
+            String latestVersion) {}
+
+    private record BlindIndexSpec(String bidxColumn, BlindIndexScope scope, boolean checkOrphanWhenEncNull) {}
+
+    private record MigrationScript(String version, String sql) {}
+
+    private record EvidenceInventory(List<String> unreferenced, List<String> interrupted) {}
 
     private record SchemaCheckResult(int tableCount, String flywaySchemaVersion) {}
 
@@ -191,6 +205,28 @@ public final class RestoreIntegrityVerifier {
             Long expectedEvidenceCount,
             String expectedCatalogSha256,
             Map<String, String> env) throws Exception {
+        return verify(
+                jdbcUrl,
+                dbUser,
+                dbPassword,
+                evidenceDir,
+                storageBackend,
+                expectedEvidenceCount,
+                expectedCatalogSha256,
+                null,
+                env);
+    }
+
+    public static VerificationReport verify(
+            String jdbcUrl,
+            String dbUser,
+            String dbPassword,
+            Path evidenceDir,
+            String storageBackend,
+            Long expectedEvidenceCount,
+            String expectedCatalogSha256,
+            Path migrationsDir,
+            Map<String, String> env) throws Exception {
         Objects.requireNonNull(jdbcUrl, "jdbcUrl");
         Objects.requireNonNull(env, "env");
         if (!TEST_JDBC_URL_PATTERN.matcher(jdbcUrl).matches()) {
@@ -207,6 +243,9 @@ public final class RestoreIntegrityVerifier {
             throw new IllegalArgumentException("Invalid --expected-catalog-sha256: must be 64-char hex");
         }
 
+        MigrationSchemaSpec schemaSpec = migrationsDir != null
+                ? loadMigrationSchema(migrationsDir)
+                : loadDefaultMigrationSchema(env);
         CipherResolution crypto = resolveCrypto(env);
         LocalBlobStore blobStore = STORAGE_BACKEND_LOCAL.equals(normalizedBackend)
                 ? LocalBlobStore.forReadOnlyVerification(evidenceDir)
@@ -220,7 +259,8 @@ public final class RestoreIntegrityVerifier {
                     normalizedBackend,
                     expectedEvidenceCount,
                     expectedCatalogSha256,
-                    crypto);
+                    crypto,
+                    schemaSpec);
         }
     }
 
@@ -232,11 +272,33 @@ public final class RestoreIntegrityVerifier {
             Long expectedEvidenceCount,
             String expectedCatalogSha256,
             CipherResolution crypto) throws Exception {
+        return verifyWithConnection(
+                sharedConn,
+                evidenceDir,
+                blobStore,
+                storageBackend,
+                expectedEvidenceCount,
+                expectedCatalogSha256,
+                crypto,
+                loadDefaultMigrationSchema(Map.of()));
+    }
+
+    static VerificationReport verifyWithConnection(
+            Connection sharedConn,
+            Path evidenceDir,
+            LocalBlobStore blobStore,
+            String storageBackend,
+            Long expectedEvidenceCount,
+            String expectedCatalogSha256,
+            CipherResolution crypto,
+            MigrationSchemaSpec schemaSpec) throws Exception {
+        Objects.requireNonNull(schemaSpec, "schemaSpec");
+        verifyPiiMetadataMatchesMigrations(schemaSpec);
         sharedConn.setReadOnly(true);
         sharedConn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         sharedConn.setAutoCommit(false);
         try {
-            SchemaCheckResult schema = verifyMysqlV2Schema(sharedConn);
+            SchemaCheckResult schema = verifyMysqlV2Schema(sharedConn, schemaSpec);
             PiiAuditResult pii = auditPiiColumns(sharedConn, crypto);
             EvidenceCheckResult evidence = verifyEvidence(
                     sharedConn,
@@ -389,7 +451,518 @@ public final class RestoreIntegrityVerifier {
         return keyIds;
     }
 
-    private static SchemaCheckResult verifyMysqlV2Schema(Connection conn) throws SQLException {
+    private static Map<PiiEncryptedColumn, BlindIndexSpec> buildBlindIndexSpecs() {
+        var specs = new EnumMap<PiiEncryptedColumn, BlindIndexSpec>(PiiEncryptedColumn.class);
+        specs.put(PiiEncryptedColumn.ORDER_PHONE,
+                new BlindIndexSpec("phone_bidx", BlindIndexScope.PHONE, false));
+        specs.put(PiiEncryptedColumn.INVOICE_PROFILE_BANK_ACCOUNT,
+                new BlindIndexSpec("bank_account_bidx", BlindIndexScope.BANK_ACCOUNT, true));
+        return Map.copyOf(specs);
+    }
+
+    static MigrationSchemaSpec loadDefaultMigrationSchema(Map<String, String> env) throws IOException {
+        Path fsDir = resolveFilesystemMigrationsDir(env);
+        if (fsDir != null) {
+            return loadMigrationSchema(fsDir);
+        }
+        List<MigrationScript> classpathScripts = loadMigrationsFromClasspath();
+        if (!classpathScripts.isEmpty()) {
+            return parseMigrationScripts(classpathScripts);
+        }
+        throw new IllegalStateException(
+                "Cannot locate db/migration-v2/V*.sql migrations; pass --migrations-dir or run from repository root");
+    }
+
+    static MigrationSchemaSpec loadMigrationSchema(Path migrationsDir) throws IOException {
+        Objects.requireNonNull(migrationsDir, "migrationsDir");
+        if (!Files.isDirectory(migrationsDir)) {
+            throw new IllegalStateException("Migrations directory does not exist: " + migrationsDir);
+        }
+        List<MigrationScript> scripts = new ArrayList<>();
+        try (var stream = Files.list(migrationsDir)) {
+            for (Path entry : stream.toList()) {
+                if (!Files.isRegularFile(entry)) {
+                    continue;
+                }
+                Matcher matcher = MIGRATION_FILE_PATTERN.matcher(entry.getFileName().toString());
+                if (matcher.matches()) {
+                    scripts.add(new MigrationScript(
+                            matcher.group(1).replace('_', '.'),
+                            Files.readString(entry, StandardCharsets.UTF_8)));
+                }
+            }
+        }
+        if (scripts.isEmpty()) {
+            throw new IllegalStateException("No V*.sql migrations found in: " + migrationsDir);
+        }
+        return parseMigrationScripts(scripts);
+    }
+
+    private static Path resolveFilesystemMigrationsDir(Map<String, String> env) throws IOException {
+        String configuredLocations = env == null ? null : env.get("FLYWAY_LOCATIONS");
+        if (configuredLocations != null && !configuredLocations.isBlank()) {
+            for (String rawLoc : configuredLocations.split(",")) {
+                String trimmed = rawLoc.strip();
+                if (trimmed.startsWith("filesystem:")) {
+                    Path candidate = Path.of(trimmed.substring("filesystem:".length()));
+                    if (containsMigrationSql(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        for (Path candidate : List.of(
+                Path.of("db", "migration-v2"),
+                Path.of("..", "db", "migration-v2"),
+                Path.of("..", "..", "db", "migration-v2"))) {
+            if (containsMigrationSql(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsMigrationSql(Path dir) throws IOException {
+        if (!Files.isDirectory(dir)) {
+            return false;
+        }
+        try (var stream = Files.list(dir)) {
+            return stream.anyMatch(p -> Files.isRegularFile(p)
+                    && MIGRATION_FILE_PATTERN.matcher(p.getFileName().toString()).matches());
+        }
+    }
+
+    private static List<MigrationScript> loadMigrationsFromClasspath() throws IOException {
+        URL marker = RestoreIntegrityVerifier.class.getClassLoader()
+                .getResource(MIGRATIONS_CLASSPATH_PREFIX + "V1__baseline.sql");
+        if (marker == null) {
+            return List.of();
+        }
+        if ("file".equalsIgnoreCase(marker.getProtocol())) {
+            try {
+                Path dir = Path.of(marker.toURI()).getParent();
+                return dir != null && Files.isDirectory(dir) ? readMigrationFiles(dir) : List.of();
+            } catch (URISyntaxException ex) {
+                throw new IOException("Invalid classpath migration directory URI", ex);
+            }
+        }
+        if ("jar".equalsIgnoreCase(marker.getProtocol())) {
+            return readMigrationsFromJar(marker);
+        }
+        return List.of();
+    }
+
+    private static List<MigrationScript> readMigrationFiles(Path dir) throws IOException {
+        List<MigrationScript> scripts = new ArrayList<>();
+        try (var stream = Files.list(dir)) {
+            for (Path p : stream.toList()) {
+                Matcher matcher = MIGRATION_FILE_PATTERN.matcher(p.getFileName().toString());
+                if (Files.isRegularFile(p) && matcher.matches()) {
+                    scripts.add(new MigrationScript(
+                            matcher.group(1).replace('_', '.'),
+                            Files.readString(p, StandardCharsets.UTF_8)));
+                }
+            }
+        }
+        return scripts;
+    }
+
+    private static List<MigrationScript> readMigrationsFromJar(URL marker) throws IOException {
+        List<MigrationScript> scripts = new ArrayList<>();
+        var conn = (JarURLConnection) marker.openConnection();
+        String markerName = conn.getEntryName();
+        int slash = markerName.lastIndexOf('/');
+        String prefix = slash >= 0 ? markerName.substring(0, slash + 1) : "";
+        try (JarFile jar = conn.getJarFile()) {
+            Enumeration<JarEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                JarEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (entry.isDirectory() || !name.startsWith(prefix)) {
+                    continue;
+                }
+                String fileName = name.substring(prefix.length());
+                if (fileName.contains("/")) {
+                    continue;
+                }
+                Matcher matcher = MIGRATION_FILE_PATTERN.matcher(fileName);
+                if (!matcher.matches()) {
+                    continue;
+                }
+                try (InputStream in = jar.getInputStream(entry)) {
+                    String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    scripts.add(new MigrationScript(matcher.group(1).replace('_', '.'), sql));
+                }
+            }
+        }
+        return scripts;
+    }
+
+    private static MigrationSchemaSpec parseMigrationScripts(List<MigrationScript> scripts) {
+        List<MigrationScript> ordered = new ArrayList<>(scripts);
+        ordered.sort((a, b) -> compareMigrationVersions(a.version(), b.version()));
+
+        Set<String> tables = new TreeSet<>();
+        Set<TableColumn> encCols = new TreeSet<>(
+                Comparator.comparing(TableColumn::tableName).thenComparing(TableColumn::columnName));
+        Set<TableColumn> bidxCols = new TreeSet<>(
+                Comparator.comparing(TableColumn::tableName).thenComparing(TableColumn::columnName));
+
+        for (MigrationScript script : ordered) {
+            String sanitized = sanitizeSqlForDdl(script.sql());
+            for (String rawStatement : sanitized.split(";")) {
+                String stmt = rawStatement.strip();
+                if (!stmt.isEmpty()) {
+                    applyDdlStatement(stmt, tables, encCols, bidxCols);
+                }
+            }
+        }
+        if (tables.isEmpty()) {
+            throw new IllegalStateException("Parsed zero tables from migration scripts");
+        }
+        String latestVersion = ordered.get(ordered.size() - 1).version();
+        return new MigrationSchemaSpec(
+                Set.copyOf(tables),
+                Set.copyOf(encCols),
+                Set.copyOf(bidxCols),
+                latestVersion);
+    }
+
+    /** 解析常见 MySQL 8 迁移 DDL（CREATE/DROP/RENAME/ALTER）；暂未解析 RENAME COLUMN / CREATE TABLE ... LIKE。 */
+    private static void applyDdlStatement(
+            String stmt,
+            Set<String> tables,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        Matcher createMatcher = CREATE_TABLE_PATTERN.matcher(stmt);
+        if (createMatcher.find()) {
+            if (createMatcher.group(1) != null) {
+                return; // Skip CREATE TEMPORARY TABLE.
+            }
+            String tableName = normalizeSqlIdentifier(createMatcher.group(2));
+            tables.add(tableName);
+            int openParen = createMatcher.end() - 1;
+            int closeParen = findMatchingParen(stmt, openParen);
+            if (closeParen > openParen) {
+                parseCreateTableBody(tableName, stmt.substring(openParen + 1, closeParen), encCols, bidxCols);
+            }
+            return;
+        }
+        Matcher dropMatcher = DROP_TABLE_PATTERN.matcher(stmt);
+        if (dropMatcher.matches()) {
+            for (String rawTable : splitTopLevelCommas(dropMatcher.group(1))) {
+                String tableName = normalizeSqlIdentifier(extractFirstToken(rawTable));
+                if (!tableName.isEmpty()) {
+                    tables.remove(tableName);
+                    removeTableColumns(tableName, encCols, bidxCols);
+                }
+            }
+            return;
+        }
+        Matcher renameMatcher = RENAME_TABLE_PATTERN.matcher(stmt);
+        if (renameMatcher.matches()) {
+            applyRenameTablePairs(renameMatcher.group(1), tables, encCols, bidxCols);
+            return;
+        }
+        Matcher alterMatcher = ALTER_TABLE_PATTERN.matcher(stmt);
+        if (alterMatcher.matches()) {
+            String tableName = normalizeSqlIdentifier(alterMatcher.group(1));
+            applyAlterTableClauses(tableName, alterMatcher.group(2), tables, encCols, bidxCols);
+        }
+    }
+
+    private static void parseCreateTableBody(
+            String tableName,
+            String body,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        for (String rawItem : splitTopLevelCommas(body)) {
+            String token = extractFirstToken(rawItem);
+            if (token.isEmpty() || NON_COLUMN_DDL_KEYWORDS.contains(token.toUpperCase(Locale.ROOT))) {
+                continue;
+            }
+            trackSensitiveColumn(tableName, normalizeSqlIdentifier(token), encCols, bidxCols);
+        }
+    }
+
+    private static void applyRenameTablePairs(
+            String clause,
+            Set<String> tables,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        for (String pair : splitTopLevelCommas(clause)) {
+            String[] parts = pair.strip().split("\\s+(?i:TO)\\s+");
+            if (parts.length == 2) {
+                renameTable(
+                        normalizeSqlIdentifier(parts[0]),
+                        normalizeSqlIdentifier(parts[1]),
+                        tables,
+                        encCols,
+                        bidxCols);
+            }
+        }
+    }
+
+    private static void applyAlterTableClauses(
+            String tableName,
+            String clauses,
+            Set<String> tables,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        String currentTable = tableName;
+        for (String rawClause : splitTopLevelCommas(clauses)) {
+            String clause = rawClause.strip();
+            Matcher renameMatcher = ALTER_RENAME_PATTERN.matcher(clause);
+            if (renameMatcher.matches()) {
+                String newName = normalizeSqlIdentifier(renameMatcher.group(1));
+                renameTable(currentTable, newName, tables, encCols, bidxCols);
+                currentTable = newName;
+                continue;
+            }
+            Matcher addMatcher = ALTER_ADD_COL_PATTERN.matcher(clause);
+            if (addMatcher.matches()) {
+                String candidate = addMatcher.group(1);
+                if (!NON_COLUMN_DDL_KEYWORDS.contains(candidate.toUpperCase(Locale.ROOT))) {
+                    trackSensitiveColumn(currentTable, normalizeSqlIdentifier(candidate), encCols, bidxCols);
+                }
+                continue;
+            }
+            Matcher dropMatcher = ALTER_DROP_COL_PATTERN.matcher(clause);
+            if (dropMatcher.matches()) {
+                String candidate = dropMatcher.group(1);
+                if (!NON_COLUMN_DDL_KEYWORDS.contains(candidate.toUpperCase(Locale.ROOT))) {
+                    String colName = normalizeSqlIdentifier(candidate);
+                    encCols.remove(new TableColumn(currentTable, colName));
+                    bidxCols.remove(new TableColumn(currentTable, colName));
+                }
+                continue;
+            }
+            Matcher changeMatcher = ALTER_CHANGE_COL_PATTERN.matcher(clause);
+            if (changeMatcher.matches()) {
+                String oldCol = normalizeSqlIdentifier(changeMatcher.group(1));
+                String newCol = normalizeSqlIdentifier(changeMatcher.group(2));
+                encCols.remove(new TableColumn(currentTable, oldCol));
+                bidxCols.remove(new TableColumn(currentTable, oldCol));
+                trackSensitiveColumn(currentTable, newCol, encCols, bidxCols);
+            }
+        }
+    }
+
+    private static void renameTable(
+            String oldName,
+            String newName,
+            Set<String> tables,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        if (tables.remove(oldName)) {
+            tables.add(newName);
+        }
+        renameColumns(oldName, newName, encCols);
+        renameColumns(oldName, newName, bidxCols);
+    }
+
+    private static void renameColumns(String oldTable, String newTable, Set<TableColumn> columns) {
+        List<TableColumn> moved = columns.stream()
+                .filter(c -> c.tableName().equals(oldTable))
+                .toList();
+        for (TableColumn col : moved) {
+            columns.remove(col);
+            columns.add(new TableColumn(newTable, col.columnName()));
+        }
+    }
+
+    private static void removeTableColumns(String tableName, Set<TableColumn> encCols, Set<TableColumn> bidxCols) {
+        encCols.removeIf(c -> c.tableName().equals(tableName));
+        bidxCols.removeIf(c -> c.tableName().equals(tableName));
+    }
+
+    private static void trackSensitiveColumn(
+            String tableName,
+            String colName,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        if (colName.endsWith("_enc")) {
+            encCols.add(new TableColumn(tableName, colName));
+        } else if (colName.endsWith("_bidx")) {
+            bidxCols.add(new TableColumn(tableName, colName));
+        }
+    }
+
+    private static String sanitizeSqlForDdl(String sql) {
+        var out = new StringBuilder(sql.length());
+        int len = sql.length();
+        int i = 0;
+        while (i < len) {
+            char ch = sql.charAt(i);
+            char next = i + 1 < len ? sql.charAt(i + 1) : '\0';
+            if (ch == '-' && next == '-') {
+                i = skipToEndOfLine(sql, i + 2, out);
+            } else if (ch == '#') {
+                i = skipToEndOfLine(sql, i + 1, out);
+            } else if (ch == '/' && next == '*') {
+                i = skipBlockComment(sql, i + 2, out);
+            } else if (ch == '\'') {
+                i = skipSingleQuotedLiteral(sql, i + 1, out);
+            } else {
+                out.append(ch);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static int skipToEndOfLine(String sql, int start, StringBuilder out) {
+        int i = start;
+        while (i < sql.length() && sql.charAt(i) != '\n') {
+            i++;
+        }
+        out.append(' ');
+        return i;
+    }
+
+    private static int skipBlockComment(String sql, int start, StringBuilder out) {
+        int i = start;
+        while (i + 1 < sql.length() && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) {
+            if (sql.charAt(i) == '\n') {
+                out.append('\n');
+            }
+            i++;
+        }
+        out.append(' ');
+        return Math.min(sql.length(), i + 2);
+    }
+
+    private static int skipSingleQuotedLiteral(String sql, int start, StringBuilder out) {
+        int i = start;
+        while (i < sql.length()) {
+            char ch = sql.charAt(i);
+            if (ch == '\\' && i + 1 < sql.length()) {
+                i += 2;
+                continue;
+            }
+            if (ch == '\'') {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                    i += 2;
+                    continue;
+                }
+                i++;
+                break;
+            }
+            i++;
+        }
+        out.append("''");
+        return i;
+    }
+
+    private static int findMatchingParen(String text, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> splitTopLevelCommas(String input) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < input.length(); i++) {
+            char ch = input.charAt(i);
+            if (ch == '(') {
+                depth++;
+            } else if (ch == ')' && depth > 0) {
+                depth--;
+            } else if (ch == ',' && depth == 0) {
+                parts.add(input.substring(start, i));
+                start = i + 1;
+            }
+        }
+        parts.add(input.substring(start));
+        return parts;
+    }
+
+    private static String extractFirstToken(String segment) {
+        Matcher m = FIRST_TOKEN_PATTERN.matcher(segment.strip());
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static String normalizeSqlIdentifier(String raw) {
+        String cleaned = raw.strip().replace("`", "").replace("\"", "");
+        int dot = cleaned.lastIndexOf('.');
+        if (dot >= 0 && dot < cleaned.length() - 1) {
+            cleaned = cleaned.substring(dot + 1);
+        }
+        return cleaned.toLowerCase(Locale.ROOT);
+    }
+
+    private static int compareMigrationVersions(String a, String b) {
+        String[] left = a.split("\\.");
+        String[] right = b.split("\\.");
+        int len = Math.max(left.length, right.length);
+        for (int i = 0; i < len; i++) {
+            int l = i < left.length ? Integer.parseInt(left[i]) : 0;
+            int r = i < right.length ? Integer.parseInt(right[i]) : 0;
+            if (l != r) {
+                return Integer.compare(l, r);
+            }
+        }
+        return 0;
+    }
+
+    static void verifyPiiMetadataMatchesMigrations(MigrationSchemaSpec schemaSpec) {
+        Set<TableColumn> registeredEnc = new TreeSet<>(
+                Comparator.comparing(TableColumn::tableName).thenComparing(TableColumn::columnName));
+        for (PiiEncryptedColumn col : PiiEncryptedColumn.values()) {
+            registeredEnc.add(new TableColumn(
+                    col.tableName().toLowerCase(Locale.ROOT),
+                    col.encColumn().toLowerCase(Locale.ROOT)));
+        }
+        assertColumnSetsEqual("encrypted (*_enc)", schemaSpec.encryptedColumns(), registeredEnc);
+
+        Set<TableColumn> registeredBidx = new TreeSet<>(
+                Comparator.comparing(TableColumn::tableName).thenComparing(TableColumn::columnName));
+        for (var entry : BLIND_INDEX_SPECS.entrySet()) {
+            registeredBidx.add(new TableColumn(
+                    entry.getKey().tableName().toLowerCase(Locale.ROOT),
+                    entry.getValue().bidxColumn().toLowerCase(Locale.ROOT)));
+        }
+        assertColumnSetsEqual("blind-index (*_bidx)", schemaSpec.blindIndexColumns(), registeredBidx);
+    }
+
+    private static void assertColumnSetsEqual(
+            String label,
+            Set<TableColumn> fromMigrations,
+            Set<TableColumn> registered) {
+        List<String> unregistered = fromMigrations.stream()
+                .filter(c -> !registered.contains(c))
+                .map(TableColumn::toString)
+                .toList();
+        if (!unregistered.isEmpty()) {
+            throw new IllegalStateException(
+                    "Migration schema drift: unregistered " + label + " column(s): "
+                            + String.join(", ", unregistered));
+        }
+        List<String> missingInMigrations = registered.stream()
+                .filter(c -> !fromMigrations.contains(c))
+                .map(TableColumn::toString)
+                .toList();
+        if (!missingInMigrations.isEmpty()) {
+            throw new IllegalStateException(
+                    "Migration schema drift: registered " + label + " column(s) missing from migrations: "
+                            + String.join(", ", missingInMigrations));
+        }
+    }
+
+    private static SchemaCheckResult verifyMysqlV2Schema(Connection conn, MigrationSchemaSpec schemaSpec)
+            throws SQLException {
         Set<String> tables = new LinkedHashSet<>();
         try (Statement st = conn.createStatement();
                 ResultSet rs = st.executeQuery("SHOW TABLES")) {
@@ -404,7 +977,7 @@ public final class RestoreIntegrityVerifier {
             }
         }
         List<String> missing = new ArrayList<>();
-        for (String required : REQUIRED_V2_TABLES) {
+        for (String required : schemaSpec.tables()) {
             if (!tables.contains(required)) {
                 missing.add(required);
             }
@@ -449,14 +1022,10 @@ public final class RestoreIntegrityVerifier {
         long staleKeyCells = 0L;
 
         for (PiiEncryptedColumn col : PiiEncryptedColumn.values()) {
-            String bidxColumn = switch (col) {
-                case ORDER_PHONE -> "phone_bidx";
-                case INVOICE_PROFILE_BANK_ACCOUNT -> "bank_account_bidx";
-                default -> null;
-            };
-            boolean checkBidx = bidxColumn != null && crypto.blindIndexHasher() != null;
+            BlindIndexSpec bidxSpec = BLIND_INDEX_SPECS.get(col);
+            boolean checkBidx = bidxSpec != null && crypto.blindIndexHasher() != null;
             String sql = "SELECT " + col.pkColumn() + ", " + col.encColumn()
-                    + (checkBidx ? ", " + bidxColumn : "")
+                    + (checkBidx ? ", " + bidxSpec.bidxColumn() : "")
                     + " FROM " + col.tableName()
                     + " WHERE " + col.encColumn() + " IS NOT NULL"
                     + " ORDER BY " + col.pkColumn() + " ASC";
@@ -495,13 +1064,11 @@ public final class RestoreIntegrityVerifier {
                         }
                         if (checkBidx) {
                             String storedBidx = rs.getString(3);
-                            BlindIndexScope scope = col == PiiEncryptedColumn.ORDER_PHONE
-                                    ? BlindIndexScope.PHONE
-                                    : BlindIndexScope.BANK_ACCOUNT;
-                            String expectedBidx = crypto.blindIndexHasher().hashNullable(scope, plaintext);
+                            String expectedBidx = crypto.blindIndexHasher().hashNullable(bidxSpec.scope(), plaintext);
                             if (!Objects.equals(expectedBidx, storedBidx)) {
                                 throw new IllegalStateException(
-                                        "Blind index mismatch in " + col.tableName() + "." + bidxColumn + " id=" + pk);
+                                        "Blind index mismatch in " + col.tableName() + "."
+                                                + bidxSpec.bidxColumn() + " id=" + pk);
                             }
                         }
                     }
@@ -509,16 +1076,23 @@ public final class RestoreIntegrityVerifier {
             }
         }
 
-        String orphanBidxSql = "SELECT id FROM invoice_profile "
-                + "WHERE bank_account_enc IS NULL AND bank_account_bidx IS NOT NULL LIMIT 1";
-        try (PreparedStatement ps = conn.prepareStatement(
-                orphanBidxSql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
-                ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                String pk = rs.getString(1);
-                throw new IllegalStateException(
-                        "Anomalous invoice_profile row has bank_account_enc IS NULL and bank_account_bidx IS NOT NULL id="
-                                + pk);
+        for (var entry : BLIND_INDEX_SPECS.entrySet()) {
+            PiiEncryptedColumn col = entry.getKey();
+            BlindIndexSpec bidxSpec = entry.getValue();
+            if (!bidxSpec.checkOrphanWhenEncNull()) {
+                continue;
+            }
+            String orphanBidxSql = "SELECT " + col.pkColumn() + " FROM " + col.tableName()
+                    + " WHERE " + col.encColumn() + " IS NULL AND " + bidxSpec.bidxColumn() + " IS NOT NULL LIMIT 1";
+            try (PreparedStatement ps = conn.prepareStatement(
+                    orphanBidxSql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+                    ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    String pk = rs.getString(1);
+                    throw new IllegalStateException(
+                            "Anomalous " + col.tableName() + " row has " + col.encColumn()
+                                    + " IS NULL and " + bidxSpec.bidxColumn() + " IS NOT NULL id=" + pk);
+                }
             }
         }
 
@@ -839,6 +1413,7 @@ public final class RestoreIntegrityVerifier {
         String dbUser = null;
         String dbPassword = null;
         Path evidenceDir = null;
+        Path migrationsDir = null;
         String storageBackend = System.getenv("STORAGE_BACKEND");
         Long expectedEvidenceCount = null;
         String expectedCatalogSha256 = null;
@@ -851,6 +1426,7 @@ public final class RestoreIntegrityVerifier {
                 case "--user" -> dbUser = args[flagIndex + 1];
                 case "--password-env" -> dbPassword = System.getenv(args[flagIndex + 1]);
                 case "--evidence-dir" -> evidenceDir = Path.of(args[flagIndex + 1]);
+                case "--migrations-dir" -> migrationsDir = Path.of(args[flagIndex + 1]);
                 case "--storage-backend" -> storageBackend = args[flagIndex + 1];
                 case "--expected-evidence-count" -> expectedEvidenceCount = Long.parseLong(args[flagIndex + 1]);
                 case "--expected-catalog-sha256" -> expectedCatalogSha256 = args[flagIndex + 1];
@@ -861,6 +1437,7 @@ public final class RestoreIntegrityVerifier {
             throw new IllegalArgumentException(
                     "Usage: RestoreIntegrityVerifier --jdbc-url <url> --user <user> "
                             + "[--password-env <ENV>] [--storage-backend local|s3] [--evidence-dir <dir>] "
+                            + "[--migrations-dir <dir>] "
                             + "[--expected-evidence-count <n>] [--expected-catalog-sha256 <hex>]");
         }
         if (dbPassword == null) {
@@ -875,6 +1452,7 @@ public final class RestoreIntegrityVerifier {
                 storageBackend,
                 expectedEvidenceCount,
                 expectedCatalogSha256,
+                migrationsDir,
                 System.getenv());
         System.out.println(encodeReportJson(report));
     }
