@@ -3,6 +3,7 @@ package com.yifulu.market.infrastructure.mybatis.identity;
 import com.yifulu.market.domain.identity.adapter.repository.UserAccountRelationalRepository;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
+import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
@@ -26,31 +27,35 @@ import org.apache.ibatis.session.SqlSessionFactory;
  */
 public final class MyBatisUserAccountRelationalRepository implements UserAccountRelationalRepository {
     private static final int MAX_PAGE_SIZE = 200;
+    private static final String TABLE_NAME = "user_account";
+    private static final String PHONE_COLUMN = "phone_enc";
 
     private final SpringMyBatisTx tx;
+    private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
 
     public MyBatisUserAccountRelationalRepository(SqlSessionFactory sessionFactory, Clock clock) {
-        this(SpringMyBatisTx.of(sessionFactory), clock);
+        this(SpringMyBatisTx.of(sessionFactory), null, clock);
     }
 
     public MyBatisUserAccountRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport,
             Clock clock) {
-        this(SpringMyBatisTx.of(sessionFactory), clock);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, clock);
     }
 
     public MyBatisUserAccountRelationalRepository(SpringMyBatisTx tx, Clock clock) {
-        this.tx = Objects.requireNonNull(tx, "tx");
-        this.clock = Objects.requireNonNull(clock, "clock");
+        this(tx, null, clock);
     }
 
     public MyBatisUserAccountRelationalRepository(
             SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport,
             Clock clock) {
-        this(tx, clock);
+        this.tx = Objects.requireNonNull(tx, "tx");
+        this.cryptoSupport = cryptoSupport;
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     @Override
@@ -59,7 +64,7 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         try {
             return tx.inSingleRead(session -> {
                 UserAccountRow row = session.getMapper(UserAccountMapper.class).selectById(normalizedUserId);
-                return Optional.ofNullable(row).map(MyBatisUserAccountRelationalRepository::toDomain);
+                return Optional.ofNullable(row).map(r -> toDomain(r, cryptoSupport));
             });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
@@ -72,7 +77,7 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         try {
             return tx.inSingleRead(session -> {
                 UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByLogin(normalizedLogin);
-                return Optional.ofNullable(row).map(MyBatisUserAccountRelationalRepository::toDomain);
+                return Optional.ofNullable(row).map(r -> toDomain(r, cryptoSupport));
             });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
@@ -85,7 +90,7 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         try {
             return tx.inSingleRead(session -> {
                 UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByOpenId(normalizedOpenId);
-                return Optional.ofNullable(row).map(MyBatisUserAccountRelationalRepository::toDomain);
+                return Optional.ofNullable(row).map(r -> toDomain(r, cryptoSupport));
             });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
@@ -108,7 +113,7 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
                         .selectByEnabledPage(enabled, limit, offset);
                 var accounts = new ArrayList<UserAccount>(rows.size());
                 for (UserAccountRow row : rows) {
-                    accounts.add(toDomain(row));
+                    accounts.add(toDomain(row, cryptoSupport));
                 }
                 return List.copyOf(accounts);
             });
@@ -123,6 +128,9 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         String login = normalizeLogin(account.login());
         String passwordHash = normalizePasswordHash(account.passwordHash());
         String openId = normalizeNullableOpenId(account.openId());
+        String phone = normalizeNullablePhone(account.phone());
+        String phoneEnc = encryptPhone(account.id(), phone);
+        String phoneBidx = blindIndexPhone(phone);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
         try {
             return tx.inWriteTransaction(session -> {
@@ -132,6 +140,8 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
                         login,
                         passwordHash,
                         openId,
+                        phoneEnc,
+                        phoneBidx,
                         account.enabled(),
                         now,
                         now);
@@ -141,6 +151,7 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
                         login,
                         passwordHash,
                         normalizeOpenIdForDomain(openId),
+                        phone == null ? "" : phone,
                         Set.of(),
                         account.enabled());
             });
@@ -155,6 +166,9 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         String login = normalizeLogin(account.login());
         String passwordHash = normalizePasswordHash(account.passwordHash());
         String openId = normalizeNullableOpenId(account.openId());
+        String phone = normalizeNullablePhone(account.phone());
+        String phoneEnc = encryptPhone(account.id(), phone);
+        String phoneBidx = blindIndexPhone(phone);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
         try {
             return tx.inWriteTransaction(session -> {
@@ -163,6 +177,8 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
                         login,
                         passwordHash,
                         openId,
+                        phoneEnc,
+                        phoneBidx,
                         account.enabled(),
                         now,
                         expectedVersion);
@@ -175,6 +191,7 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
                         login,
                         passwordHash,
                         normalizeOpenIdForDomain(openId),
+                        phone == null ? "" : phone,
                         Set.of(),
                         account.enabled());
             });
@@ -186,14 +203,57 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
     }
 
     public static UserAccount toDomain(UserAccountRow row) {
+        return toDomain(row, null);
+    }
+
+    public static UserAccount toDomain(UserAccountRow row, FieldCryptoSupport cryptoSupport) {
+        String phone = decryptPhone(row.id(), row.phoneEnc(), cryptoSupport);
         return new UserAccount(
                 row.id(),
                 row.version(),
                 row.login(),
                 normalizePasswordHash(row.passwordHash()),
                 normalizeOpenIdForDomain(row.openId()),
+                phone,
                 Set.of(),
                 row.enabled());
+    }
+
+    private String encryptPhone(String userId, String phone) {
+        if (phone == null) {
+            return null;
+        }
+        if (cryptoSupport == null) {
+            throw new IllegalStateException("FieldCryptoSupport is required to encrypt user_account.phone_enc");
+        }
+        return cryptoSupport.encryptField(TABLE_NAME, userId, PHONE_COLUMN, phone);
+    }
+
+    private String blindIndexPhone(String phone) {
+        if (phone == null) {
+            return null;
+        }
+        if (cryptoSupport == null) {
+            throw new IllegalStateException("FieldCryptoSupport is required to compute user_account.phone_bidx");
+        }
+        return cryptoSupport.blindIndex(BlindIndexScope.PHONE, phone);
+    }
+
+    private static String decryptPhone(String userId, String phoneEnc, FieldCryptoSupport cryptoSupport) {
+        if (phoneEnc == null || phoneEnc.isBlank()) {
+            return "";
+        }
+        if (cryptoSupport == null) {
+            throw new IllegalStateException("FieldCryptoSupport is required to decrypt user_account.phone_enc");
+        }
+        return cryptoSupport.decryptField(TABLE_NAME, userId, PHONE_COLUMN, phoneEnc);
+    }
+
+    private static String normalizeNullablePhone(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return null;
+        }
+        return Checks.text(phone, "PHONE", 32);
     }
 
     private static String normalizeLogin(String login) {

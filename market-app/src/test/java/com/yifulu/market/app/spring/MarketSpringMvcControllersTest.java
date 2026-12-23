@@ -97,6 +97,7 @@ class MarketSpringMvcControllersTest {
             "/api/auth/register",
             "/api/auth/login",
             "/api/auth/wechat",
+            "/api/auth/wechat-phone",
             "/api/auth/logout",
             "/api/auth/change-password",
             "/api/auth/bind-credentials",
@@ -258,16 +259,16 @@ class MarketSpringMvcControllersTest {
                 .collect(Collectors.toSet());
         assertEquals(88, expectedCommandPatterns.size(),
                 "Native command controllers must contain exactly 88 commands");
-        assertEquals(47, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 47");
+        assertEquals(48, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 48");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
         Set<String> expectedAll128 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
         expectedAll128.addAll(expectedCommandPatterns);
-        assertEquals(135, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 135");
+        assertEquals(136, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 136");
         assertEquals(expectedAll128, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 135 explicit endpoints");
+                "Registered Spring MVC /api/* patterns must exactly match the 136 explicit endpoints");
 
         // 3. 验证 18 个领域控制器全部注册且全部 91 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()

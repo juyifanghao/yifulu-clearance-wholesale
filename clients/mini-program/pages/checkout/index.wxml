@@ -116,7 +116,10 @@
           <input placeholder="姓名" value="{{receiver}}" data-field="receiver" maxlength="80" bindinput="input" bindblur="autoPreview"/>
         </view>
         <view class="contact-field">
-          <view class="label">联系电话</view>
+          <view class="row-between" style="align-items:center">
+            <view class="label" style="margin:0">联系电话</view>
+            <button class="wx-import-btn" style="margin:0;line-height:normal;font-weight:500" open-type="getPhoneNumber" bindgetphonenumber="onGetPhoneNumber" disabled="{{busy}}">微信手机填入</button>
+          </view>
           <input type="text" placeholder="手机号或固话（如 0571-88880011）" value="{{phone}}" data-field="phone" maxlength="40" bindinput="input" bindblur="autoPreview"/>
         </view>
       </view>

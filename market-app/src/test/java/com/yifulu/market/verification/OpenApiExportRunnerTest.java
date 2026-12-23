@@ -83,6 +83,7 @@ class OpenApiExportRunnerTest {
             "/api/auth/register",
             "/api/auth/login",
             "/api/auth/wechat",
+            "/api/auth/wechat-phone",
             "/api/auth/logout",
             "/api/auth/change-password",
             "/api/auth/bind-credentials",
@@ -246,12 +247,12 @@ class OpenApiExportRunnerTest {
             expectedCommandPaths.add("/api/commands/" + cmd.name());
         }
         assertEquals(88, expectedCommandPaths.size(), "11 个原生命令控制器必须注册 88 条写命令");
-        assertEquals(47, DEDICATED_API_PATHS.size(), "专用路由基线必须为 47 条");
+        assertEquals(48, DEDICATED_API_PATHS.size(), "专用路由基线必须为 48 条");
 
         Set<String> expectedAllPaths = new LinkedHashSet<>(expectedCommandPaths);
         expectedAllPaths.addAll(DEDICATED_API_PATHS);
-        assertEquals(135, expectedAllPaths.size(), "总路径基线必须为 135 条");
-        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 88 命令 + 47 专用 = 135 条路径完全一致");
+        assertEquals(136, expectedAllPaths.size(), "总路径基线必须为 136 条");
+        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 88 命令 + 48 专用 = 136 条路径完全一致");
 
         Set<String> commandEndpointPaths = resolveCommandEndpointPaths();
         assertEquals(91, commandEndpointPaths.size(), "必须识别全部 91 条 @CommandEndpoint 端点");

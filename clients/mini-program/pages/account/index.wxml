@@ -165,6 +165,15 @@
       <text class="settings-row-arrow">›</text>
     </view>
 
+    <button wx:if="{{current}}" class="settings-row settings-row-btn" open-type="getPhoneNumber" bindgetphonenumber="onGetPhoneNumber" disabled="{{busy}}">
+      <view class="settings-row-left">
+        <image class="settings-row-icon" src="/assets/icons/shield-check.png" mode="aspectFit"/>
+        <text class="settings-row-title">微信手机号快捷绑定</text>
+      </view>
+      <text class="settings-row-hint">{{boundPhoneMasked ? boundPhoneMasked + ' · 换绑' : '一键授权（可选）'}}</text>
+      <text class="settings-row-arrow">›</text>
+    </button>
+
     <view wx:if="{{current && !securityModalOpen}}" class="settings-row" bindtap="openSecurityModal">
       <view class="settings-row-left">
         <image class="settings-row-icon" src="/assets/icons/shield-check.png" mode="aspectFit"/>

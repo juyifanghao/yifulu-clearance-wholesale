@@ -3,6 +3,7 @@ const brand = require("../generated/brand");
 const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INVALID_LOGIN: "请正确填写登录账号",
   LOGIN_ALREADY_EXISTS: "该账号已被注册，请直接登录或更换用户名",
+  PHONE_ALREADY_BOUND: "该手机号已绑定其他账号，请更换手机号或联系客服处理",
   PAYMENT_ALREADY_CONFIRMED: "该笔款项已确认到账",
   INVALID_FILE_ENCODING: "图片文件无法解析，请重新选择本地 JPG、PNG 或 WebP 图片",
   INVALID_INVOICE_TITLE: "请正确填写发票抬头名称",

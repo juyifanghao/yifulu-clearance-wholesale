@@ -119,6 +119,11 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    public Optional<String> findUserIdByPhone(String phone) {
+        return identityMerchant.findUserIdByPhone(session, phone);
+    }
+
+    @Override
     public Optional<String> findPaymentOrderIdByWxOutTradeNo(String outTradeNo) {
         return tradePayment.findPaymentOrderIdByWxOutTradeNo(session, outTradeNo);
     }

@@ -89,7 +89,7 @@ class DedicatedHttpContractTest {
             var response = router.get("/api/me", user.token());
             var envelope = (Map<?, ?>) f.json.parse(response.bodyText());
             var data = (Map<?, ?>) envelope.get("data");
-            assertEquals(Set.of("id", "login", "workspaces", "platformRoles", "permissions",
+            assertEquals(Set.of("id", "login", "phone", "workspaces", "platformRoles", "permissions",
                     "platformRevision", "merchants", "suppliers"), data.keySet());
             var merchants = (List<?>) data.get("merchants");
             assertEquals(1, merchants.size());

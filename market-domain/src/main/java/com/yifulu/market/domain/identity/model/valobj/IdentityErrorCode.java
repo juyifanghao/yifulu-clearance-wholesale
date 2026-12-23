@@ -9,10 +9,11 @@ public enum IdentityErrorCode implements ErrorCode {
     ACCOUNT_HAS_ACTIVE_OBLIGATIONS(ErrorCategory.CONFLICT,
             true), ADMIN_CANNOT_BE_CHANGED_HERE, BOOTSTRAP_CONFIG_REQUIRED, INVALID_CONFIRMATION, INVALID_LOGIN, INVALID_PERMISSION_REVISION, INVALID_PLATFORM_ROLES, INVALID_ROLE_CODE, INVALID_ROLE_SCOPE, LAST_ADMIN_CANNOT_BE_REMOVED(
                     ErrorCategory.CONFLICT,
-                    true), LOGIN_ALREADY_EXISTS, PRESET_ROLE_IMMUTABLE, RESERVED_LOGIN, ROLE_CODE_CONFLICT(
-                            ErrorCategory.CONFLICT,
-                            true), ROLE_DISABLED, ROLE_PERMISSION_SCOPE_MISMATCH, ROLE_SCOPE_MISMATCH, TIMESTAMP_REQUIRED, UNKNOWN_PERMISSION_CODE, WECHAT_LOGIN_NOT_CONFIGURED(
-                                    ErrorCategory.SERVICE_UNAVAILABLE, true);
+                    true), LOGIN_ALREADY_EXISTS, PHONE_ALREADY_BOUND(ErrorCategory.CONFLICT,
+                            true), PRESET_ROLE_IMMUTABLE, RESERVED_LOGIN, ROLE_CODE_CONFLICT(
+                                    ErrorCategory.CONFLICT,
+                                    true), ROLE_DISABLED, ROLE_PERMISSION_SCOPE_MISMATCH, ROLE_SCOPE_MISMATCH, TIMESTAMP_REQUIRED, UNKNOWN_PERMISSION_CODE, WECHAT_LOGIN_NOT_CONFIGURED(
+                                            ErrorCategory.SERVICE_UNAVAILABLE, true);
 
     static {
         ErrorCodeRegistry.register(values());

@@ -316,6 +316,7 @@ public class IdentityCases {
                     user.login(),
                     newHash,
                     user.openId(),
+                    user.phone(),
                     user.platformRoles(),
                     user.enabled());
             tx.save(updated, user.version());
@@ -363,6 +364,7 @@ public class IdentityCases {
                         normalized,
                         hash,
                         user.openId(),
+                        user.phone(),
                         user.platformRoles(),
                         user.enabled());
                 try {
@@ -394,6 +396,60 @@ public class IdentityCases {
         }
     }
     @RetryOnDeadlock
+    public UserAccount bindWechatPhone(Actor actor, String phoneCode) {
+        Objects.requireNonNull(actor, "actor");
+        Checks.text(phoneCode, "WECHAT_CODE", 200);
+        // 严格在数据库写事务外完成微信官方 getuserphonenumber 外呼，避免占住数据库连接池
+        String resolvedPhone = Checks.text(wechat.exchangePhoneCode(phoneCode.strip()), "PHONE", 32);
+        try {
+            return runtime.uow().transact(tx -> {
+                var user = actorAuthorization.lockActiveUser(tx, actor);
+                require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+                if (resolvedPhone.equals(user.phone())) {
+                    return user;
+                }
+                var existingOwner = tx.findUserIdByPhone(resolvedPhone);
+                if (existingOwner.isPresent() && !existingOwner.get().equals(user.id())) {
+                    throw new BusinessException(IdentityErrorCode.PHONE_ALREADY_BOUND);
+                }
+                var updated = user.bindPhone(resolvedPhone);
+                try {
+                    tx.save(updated, user.version());
+                } catch (BusinessException conflict) {
+                    if (CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
+                            || CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                        throw new BusinessException(IdentityErrorCode.PHONE_ALREADY_BOUND);
+                    }
+                    throw conflict;
+                }
+                auditLogs.append(new AuditEntry(
+                        runtime.id("audit"),
+                        0,
+                        actor.userId(),
+                        "",
+                        "identity.bindWechatPhone",
+                        "UserAccount",
+                        user.id(),
+                        "maskedPhone=" + maskPhoneForAudit(resolvedPhone),
+                        runtime.now()));
+                return updated;
+            });
+        } catch (BusinessException conflict) {
+            if (CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                throw new BusinessException(IdentityErrorCode.PHONE_ALREADY_BOUND);
+            }
+            throw conflict;
+        }
+    }
+
+    private static String maskPhoneForAudit(String phone) {
+        if (phone == null || phone.length() < 7) {
+            return "***";
+        }
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+
+    @RetryOnDeadlock
     public UserAccount adminResetPassword(Actor actor, String targetUserId, String newPassword, String reason) {
         Objects.requireNonNull(actor, "actor");
         String normalizedTargetUserId = Checks.text(targetUserId, "USER_ID", 80);
@@ -423,6 +479,7 @@ public class IdentityCases {
                     user.login(),
                     newHash,
                     user.openId(),
+                    user.phone(),
                     user.platformRoles(),
                     user.enabled());
             tx.save(updated, user.version());

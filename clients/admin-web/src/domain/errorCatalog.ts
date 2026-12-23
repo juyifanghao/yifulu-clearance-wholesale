@@ -290,6 +290,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   LISTING_EXPIRED: "截止有效期必须晚于当前时间",
   LISTING_NOT_PUBLISHED: "商品尚未上架或已下架，暂不可购买",
   LOGIN_ALREADY_EXISTS: "该登录名已被注册，请直接登录或更换登录名",
+  PHONE_ALREADY_BOUND: "该手机号已绑定其他账号，请更换手机号或联系客服处理",
   LOGISTICS_PROVIDER_UNAVAILABLE: "外部物流查询服务暂时不可用，请稍后再试",
   LOGISTICS_TRACKING_NOT_CONFIGURED: "当前环境尚未配置外部物流轨迹查询服务",
   LOGISTICS_TRACKING_UNAVAILABLE: "物流轨迹查询服务暂时不可用，请稍后重试",

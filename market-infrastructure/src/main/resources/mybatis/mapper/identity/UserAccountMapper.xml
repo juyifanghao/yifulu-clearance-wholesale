@@ -5,7 +5,7 @@
 <mapper namespace="com.yifulu.market.infrastructure.mybatis.identity.UserAccountMapper">
 
     <sql id="UserAccountColumns">
-        id, version, login, password_hash, open_id, enabled
+        id, version, login, password_hash, open_id, phone_enc, phone_bidx, enabled
     </sql>
 
     <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
@@ -41,6 +41,12 @@
         WHERE open_id = #{openId}
     </select>
 
+    <select id="selectIdByPhoneBidx" resultType="java.lang.String">
+        SELECT id
+        FROM user_account
+        WHERE phone_bidx = #{phoneBidx}
+    </select>
+
     <select id="selectByEnabledPage" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
         SELECT
         <include refid="UserAccountColumns"/>
@@ -53,10 +59,10 @@
     <insert id="insert">
         INSERT INTO user_account (
             id, version, login, password_hash,
-            open_id, enabled, created_at, updated_at
+            open_id, phone_enc, phone_bidx, enabled, created_at, updated_at
         ) VALUES (
             #{id}, #{version}, #{login}, #{passwordHash},
-            #{openId}, #{enabled}, #{createdAt}, #{updatedAt}
+            #{openId}, #{phoneEnc}, #{phoneBidx}, #{enabled}, #{createdAt}, #{updatedAt}
         )
     </insert>
 
@@ -66,6 +72,8 @@
             login = #{login},
             password_hash = #{passwordHash},
             open_id = #{openId},
+            phone_enc = #{phoneEnc},
+            phone_bidx = #{phoneBidx},
             enabled = #{enabled},
             updated_at = #{updatedAt}
         WHERE id = #{id}

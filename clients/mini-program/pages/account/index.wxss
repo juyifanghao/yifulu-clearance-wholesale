@@ -397,6 +397,20 @@ button.hero-logout-btn:not([size="mini"]) {
   border-top: 1rpx solid var(--line);
 }
 
+.settings-row-btn {
+  margin: 0;
+  width: 100%;
+  background: transparent;
+  border-radius: 0;
+  font-weight: 400;
+  text-align: left;
+  line-height: normal;
+}
+
+.settings-row-btn::after {
+  border: none;
+}
+
 .settings-row-left {
   display: flex;
   align-items: center;

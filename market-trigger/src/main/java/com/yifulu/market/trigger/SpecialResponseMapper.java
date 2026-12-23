@@ -217,6 +217,7 @@ public final class SpecialResponseMapper {
         return new IdentityMeResponseDTO(
                 view.id(),
                 view.login(),
+                view.phone(),
                 view.workspaces(),
                 view.platformRoles(),
                 view.permissions(),

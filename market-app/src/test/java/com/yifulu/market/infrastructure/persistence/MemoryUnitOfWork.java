@@ -1210,6 +1210,20 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         @Override
+        public Optional<String> findUserIdByPhone(String phone) {
+            if (phone == null || phone.isBlank()) {
+                return Optional.empty();
+            }
+            String target = phone.strip().replace("-", "").replace(" ", "").toLowerCase(Locale.ROOT);
+            return allOf(UserAccount.class).stream()
+                    .filter(u -> u.phone() != null && !u.phone().isBlank()
+                            && target.equals(
+                                    u.phone().strip().replace("-", "").replace(" ", "").toLowerCase(Locale.ROOT)))
+                    .map(UserAccount::id)
+                    .findFirst();
+        }
+
+        @Override
         public Optional<String> findPaymentOrderIdByWxOutTradeNo(String outTradeNo) {
             if (outTradeNo == null || outTradeNo.isBlank()) {
                 return Optional.empty();

@@ -1474,6 +1474,7 @@ export interface IdentityMeResponseDTO {
   login: string;
   merchants: Array<IdentityMeResponseDTOMerchantScopeDTO>;
   permissions: Array<string>;
+  phone: string;
   platformRevision: number;
   platformRoles: Array<string>;
   suppliers: Array<IdentityMeResponseDTOSupplierScopeDTO>;
@@ -2511,6 +2512,7 @@ export interface UserAccountResponseDTO {
   enabled: boolean;
   id: string;
   login: string;
+  phone: string;
   platformRoles: Array<string>;
   version: number;
 }
@@ -2957,6 +2959,7 @@ export interface ApiPathResponses {
   "/api/auth/logout": LogoutResponseDTO;
   "/api/auth/register": LoginResultResponseDTO;
   "/api/auth/wechat": LoginResultResponseDTO;
+  "/api/auth/wechat-phone": UserAccountResponseDTO;
   "/api/buyer/addresses": Array<BuyerAddressResponseDTO>;
   "/api/buyer/checkout-context": BuyerCheckoutContextResponseDTO;
   "/api/buyer/favorites": BuyerFavoriteListResponseDTO;
@@ -3086,6 +3089,7 @@ export interface ApiPostPathRequests {
   "/api/auth/login": CredentialsRequestDTO;
   "/api/auth/register": CredentialsRequestDTO;
   "/api/auth/wechat": WechatCodeRequestDTO;
+  "/api/auth/wechat-phone": WechatCodeRequestDTO;
   "/api/buyer/checkout-context": BuyerCheckoutContextRequestDTO;
   "/api/pickup-code/lookup": PickupLookupRequestDTO;
   "/api/supplier-api/shipments": SupplierApiShipRequestDTO;

@@ -453,6 +453,8 @@ public final class RestoreIntegrityVerifier {
 
     private static Map<PiiEncryptedColumn, BlindIndexSpec> buildBlindIndexSpecs() {
         var specs = new EnumMap<PiiEncryptedColumn, BlindIndexSpec>(PiiEncryptedColumn.class);
+        specs.put(PiiEncryptedColumn.USER_ACCOUNT_PHONE,
+                new BlindIndexSpec("phone_bidx", BlindIndexScope.PHONE, true));
         specs.put(PiiEncryptedColumn.ORDER_PHONE,
                 new BlindIndexSpec("phone_bidx", BlindIndexScope.PHONE, false));
         specs.put(PiiEncryptedColumn.INVOICE_PROFILE_BANK_ACCOUNT,

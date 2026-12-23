@@ -32,6 +32,11 @@
       <text class="k">账号</text>
       <text class="v" style="font-weight:700">{{accountText || '买家'}}</text>
     </view>
+    <view class="kv">
+      <text class="k">手机号</text>
+      <text class="v">{{boundPhoneMasked || '未绑定（可选）'}}</text>
+    </view>
+    <button wx:if="{{wechatLogin && !boundPhoneMasked}}" class="secondary" style="margin-bottom:14rpx" open-type="getPhoneNumber" bindgetphonenumber="onGetPhoneNumber" disabled="{{busy}}">微信手机号一键绑定（可选）</button>
     <button class="primary" bindtap="goHome" disabled="{{busy}}">返回首页</button>
     <navigator class="btn btn-outline" style="margin-top:14rpx;display:flex;justify-content:center" url="/pages/account/index">账号安全与注销管理</navigator>
     <button class="subtle" bindtap="logout" disabled="{{busy}}">退出登录</button>

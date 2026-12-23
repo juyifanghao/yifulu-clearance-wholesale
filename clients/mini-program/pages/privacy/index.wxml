@@ -24,8 +24,8 @@
   <view class="card">
     <view class="card-title">一、我们如何收集与使用必要信息</view>
     <view class="privacy-item">
-      <text class="privacy-label">1. 账号登录识别：</text>
-      <text class="subtext">使用微信登录时获取小程序 OpenID 生成会话令牌，不默认读取微信昵称、头像或通讯录。</text>
+      <text class="privacy-label">1. 账号登录与可选手机号绑定：</text>
+      <text class="subtext">使用微信登录时获取小程序 OpenID 生成会话令牌，不默认读取微信昵称、头像、手机号或通讯录。仅在您主动点击「微信手机号一键绑定/填入」按钮并确认授权后，通过微信官方接口获取您的绑定手机号用于自动填充收货联系电话与跨端账号识别；手机号经应用层加密存储，注销账号时同步清除释放。</text>
     </view>
     <view class="privacy-item">
       <text class="privacy-label">2. 收货与门店自提履约：</text>

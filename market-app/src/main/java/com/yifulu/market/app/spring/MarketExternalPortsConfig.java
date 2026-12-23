@@ -5,6 +5,7 @@ import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatIdentityAdapter;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
@@ -18,9 +19,11 @@ import org.springframework.context.annotation.Configuration;
 public class MarketExternalPortsConfig {
 
     @Bean
-    WechatIdentityPort wechatIdentityPort(MarketEnvironment marketEnv, Codec codec) {
+    WechatIdentityPort wechatIdentityPort(
+            MarketEnvironment marketEnv, Codec codec, WechatAccessTokenManager tokenManager) {
         var env = marketEnv.env();
-        return new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec);
+        return new WechatIdentityAdapter(
+                env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec, tokenManager, null);
     }
 
     @Bean
