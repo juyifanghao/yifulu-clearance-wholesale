@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 微信资金红线：[微信接入与资金边界](../微信接入与资金边界.md) · Nginx 模板：[deploy/README.md](../../deploy/README.md)
 >
-> **对齐基线与上线阻断提示**：本文档主体对齐 `main @ 75c3c4c6`（含 `#612`–`#703`、`V1`–`V7` 迁移与第二轮商业化止血 Top1–10）；**状态更新**：第 5 节所列 P0 上线硬阻断已随 `#723`（`fix/p0-launch-blockers`）合入 `main`（`c66d1ed0`），上线前仍须完成第 5.3 节外部待验收与真实云端压测演练。
+> **对齐基线与上线阻断提示**：本文档对齐 `main @ 15b3d37f`（2026-12-23，含 `#612`–`#791`、`V1`–`V9` 44 表迁移、聚方好货品牌与正式 AppID、上线止血、统一 `GatewayHttpClients`/`WechatAccessTokenManager` 及动态 `RestoreIntegrityVerifier`）；第 5.1 节所列 P0 上线硬阻断已随 `#723`（`fix/p0-launch-blockers`，`c66d1ed0`）合入 `main`，上线前仍须完成第 5.3 节外部实境待验收清单与真实云端压测演练。
 
 ---
 
@@ -22,12 +22,11 @@
 终端（微信小程序 / PC 浏览器 / 管理后台）
   │ HTTPS (TLS 1.2+/1.3, HSTS, 严格 CSP)
   ▼
-Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，待按 §5 P0 对齐路由与单 CSP）
+Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，已对齐路由与单 CSP）
   ├── 公开商品图片 ──► CDN ──► OSS 公有桶（WebP 转换 + HTTPS CDN 源）
   └── /api/* & /console/* ──► compose.prod.yaml 生产应用容器 (127.0.0.1:8080, mysql-v2)
-                                ├── 托管 RDS MySQL 8.0/8.4（VPC 内网 + RDS TDE + 42 表 V1–V7）
-                                ├── 对象存储（目标 STORAGE_BACKEND=s3 公私双桶 + <=60s 预签名；
-                                │            注意：当前 main 的 compose.prod.yaml 尚未透传 S3_*）
+                                ├── 托管 RDS MySQL 8.0/8.4（VPC 内网 + RDS TDE + 44 表 V1–V9）
+                                ├── 对象存储（STORAGE_BACKEND=s3 公私双桶 + <=60s 预签名，compose.prod.yaml 已透传）
                                 └── 微信支付 APIv3（wechatpay-java）/ 通用 HTTP_JSON 物流网关
 ```
 
@@ -45,14 +44,14 @@ Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，待按 §5 P0 对齐路由与单 C
 | `LIVE_MODE` | 固定 `true`（强制禁用测试支付、微信支付/发货/订阅模拟器，开启严格校验） |
 | `JDBC_URL` | 生产独立 MySQL 8.0/8.4 连接串，必须启用 TLS（如 `sslMode=VERIFY_IDENTITY`）与 `serverTimezone=UTC` |
 | `DB_USER` / `DB_PASSWORD` | 最小权限业务库账号（仅授业务库 DML 及受控迁移权限，**严禁授予 `DROP` 权限**） |
-| `FLYWAY_ENABLED` | 默认 `true`；启动期由 `MarketFlywayMigrator` 执行 `classpath:db/migration-v2`（42 张业务表，当前包含 **`V1`～`V7`** 共 7 份脚本：`V1__baseline.sql` .. `V7__commercial_round2_top10.sql`） |
+| `FLYWAY_ENABLED` | 默认 `true`；启动期由 `MarketFlywayMigrator` 执行 `classpath:db/migration-v2`（44 张业务表，当前包含 **`V1`～`V9`** 共 9 份脚本：`V1__baseline.sql` .. `V9__catalog_ngram_fulltext_search.sql`） |
 | `TRUSTED_PROXY_CIDRS` | 必填；仅填写前置 TLS 反代实际连接容器的源 IP/CIDR（默认 `compose.prod.yaml` 桥接网关为 `172.30.0.1/32`），防止 `X-Forwarded-For` 伪造绕过限流 |
 
 > **落盘加密策略**：数据库整库静态落盘加密交由云 **RDS TDE** 承担；应用层不重复加密非敏感列。
 
 ### 2.2 应用层 3 类 PII 敏感字段密钥环与在线轮换（必填，Fail-Fast）
 
-应用层 AES-256-GCM 仅加密 3 类强敏感信息（5 张表 5 列：`trade_order.phone_enc`、`fulfillment_dispatch.phone_enc`、`invoice_profile.bank_account_enc`、`invoice_request.bank_account_enc`、`shipment.pickup_code_enc`）：
+应用层 AES-256-GCM 仅加密 3 类强敏感信息（6 张表 6 列：`trade_order.phone_enc`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`、`invoice_profile.bank_account_enc`、`invoice_request.bank_account_enc`、`shipment.pickup_code_enc`）：
 
 | 变量 | 说明与安全约束 |
 |---|---|
@@ -118,7 +117,7 @@ Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SD
 |---|---|---|---|
 | `OrderExpirationJob` | 30 秒（`market.jobs.delay:30000`） | 扫描超时未支付订单、到期库存预占与超时未自提包裹并释放/关单 | 走 `shipment` / `trade_order` / `stock_reservation` 复合索引分页；关注超时释放堆积与死锁重试日志 |
 | `WechatReconcileJob` | 30 秒（`market.jobs.wechat-reconcile-delay:30000`） | 补偿查询不确定状态的微信支付单与退款单，避免掉单或重复退款 | 走 `ix_payment_order_channel_state_id`、`ix_refund_order_state_id_payment` 索引；遇长期滞留 `CLOSING` / `ABNORMAL` 须人工向微信商户平台查单核实，**严禁直接改库放货** |
-| `WechatShippingSyncJob` | 30 秒（`market.jobs.wechat-shipping-delay:30000`） | 将已发货订单状态同步至微信支付发货信息管理接口并处理退避重试 | 关注 `wechat_shipping_sync` 失败重试计数与外部 API 限流/超时日志；`access_token` 缓存在单机 JVM 内存 |
+| `WechatShippingSyncJob` | 30 秒（`market.jobs.wechat-shipping-delay:30000`） | 将已发货订单状态同步至微信支付发货信息管理接口并处理退避重试 | 关注 `wechat_shipping_sync` 失败重试计数与外部 API 限流/超时日志；`access_token` 由统一 `WechatAccessTokenManager` 缓存在单机 JVM 内存 |
 | `RetentionCleanupJob` | 1 小时（`market.jobs.cleanup-delay:3600000`） | 租约 `job:retention.cleanup`；按 `LIMIT 500` 独立短事务循环清理过期 `user_session` 与超过 30 天的 `command_receipt`（单轮最多 100 批） | 关注结构化日志 `job.retention_cleanup.summary` 与 `job.retention_cleanup.lease_lost`；防止高频表无限增长 |
 | `SchedulerHeartbeat` | 随任务周期更新 | 隔离捕获单任务异常并维护调度存活心跳，向 `MarketHealthMonitor` 暴露调度健康状态 | 通过 `GET /api/health` 与 `/actuator/health/readiness` 持续监控 |
 
@@ -190,7 +189,7 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 - **支付、证书与对账**：PC 端已支持微信 Native 扫码付（暂无 H5 支付）；财务对账已支持平台级跨商家汇总对账（`merchantId: ""`）与单商家对账，仍无 `tradebill` / `fundflowbill` 自动拉取；微信平台证书依赖静态 PEM 配置，无 `/v3/certificates` 自动轮换；无收付通/自动分账；
 - **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；小程序 `wx.getPhoneNumber` 尚未接入；
 - **物流与面单**：仅提供通用 `HTTP_JSON` 协议适配器（无顺丰/中通/菜鸟/快递100 等主流快递公司原生适配器）；
-- **可选云托管 Redis 缓存与单机内存边界**：公开只读目录/店铺/详情/类目已支持通过 `REDIS_ENABLED=true` 接入云托管 Redis（Redisson `3.52.0` + Spring Cache，`MarketCacheConfig` 启用 `lazyInitialization=true`、有界 LRU 容量、严格白名单 JSON 编解码与 `CacheErrorHandler` Fail-Open 自动回源，并通过 Prometheus `market_health_cache` / `market_cache_degraded_total` 观测降级，不阻断 `readiness` 探针）；`LruRateLimiter` 与 `WechatShippingAdapter` `access_token` 缓存目前仍为单机 JVM 内存、`@EnableScheduling` 共用单线程池，当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待限流/Token 共享改造后再行对齐。
+- **可选云托管 Redis 缓存与单机内存边界**：公开只读目录/店铺/详情/类目已支持通过 `REDIS_ENABLED=true` 接入云托管 Redis（Redisson `3.52.0` + Spring Cache，`MarketCacheConfig` 启用 `lazyInitialization=true`、有界 LRU 容量、严格白名单 JSON 编解码与 `CacheErrorHandler` Fail-Open 自动回源，并通过 Prometheus `market_health_cache` / `market_cache_degraded_total` 观测降级，不阻断 `readiness` 探针）；`LruRateLimiter` 与 `WechatAccessTokenManager` `access_token` 缓存目前仍为单机 JVM 内存、`@EnableScheduling` 共用单线程池，当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待限流/Token 共享改造后再行对齐。
 
 ### 5.3 上线前外部待验收清单（诚实未验证边界）
 
