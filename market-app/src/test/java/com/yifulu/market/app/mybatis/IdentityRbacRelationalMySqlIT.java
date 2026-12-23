@@ -21,6 +21,7 @@ import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
+import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
@@ -135,8 +136,14 @@ class IdentityRbacRelationalMySqlIT {
                 // 1) 在 200 商家 / 60 供应商 / 300 用户 / 1,000 绑定规模下实测 /api/me SQL 预算与防泄漏
                 verifyLoadAccessContextSqlBudgetAndIsolation(countingDataSource, userRoleStore, anchors);
 
-                // 2) 全量 MyBatisExplainGate 零全表/全索引扫描门禁（全部 identity Mapper SELECT/UPDATE/DELETE）
-                verifyAllIdentityStatementsExplainGate(sessionFactory, rawPool, anchors);
+                // 2) 为目标种子用户加密绑定手机号，再跑全量 MyBatisExplainGate（全部 23 条 identity SQL）
+                UserAccount targetUser = userRepo.findById(anchors.targetUserId()).orElseThrow();
+                UserAccount targetWithPhone = userRepo.updateWithOptimisticLock(
+                        targetUser.bindPhone("13800138000"), targetUser.version());
+                assertEquals("13800138000", userRepo.findById(anchors.targetUserId()).orElseThrow().phone());
+                String seededPhoneBidx = crypto.blindIndex(BlindIndexScope.PHONE, "13800138000");
+                verifyAllIdentityStatementsExplainGate(
+                        sessionFactory, rawPool, anchors, seededPhoneBidx, targetWithPhone.version());
 
                 // 3) UserAccount 全量读写、唯一约束点查、分页、乐观锁
                 verifyUserAccountRoundTripOptimisticLockAndAad(rawPool, userRepo);
@@ -240,7 +247,9 @@ class IdentityRbacRelationalMySqlIT {
     private static void verifyAllIdentityStatementsExplainGate(
             SqlSessionFactory sessionFactory,
             DataSource rawDataSource,
-            IdentityRbacSeedHelper.SeedAnchors anchors) {
+            IdentityRbacSeedHelper.SeedAnchors anchors,
+            String seededPhoneBidx,
+            long targetVersion) {
         String userPrefix = UserAccountMapper.class.getName() + ".";
         String sessionPrefix = UserSessionMapper.class.getName() + ".";
         String rolePrefix = UserRoleMapper.class.getName() + ".";
@@ -251,7 +260,7 @@ class IdentityRbacRelationalMySqlIT {
         sampleParams.put(userPrefix + "selectIdByLogin", Map.of("login", anchors.targetLogin()));
         sampleParams.put(userPrefix + "selectByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
         sampleParams.put(userPrefix + "selectIdByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
-        sampleParams.put(userPrefix + "selectIdByPhoneBidx", Map.of("phoneBidx", "0".repeat(64)));
+        sampleParams.put(userPrefix + "selectIdByPhoneBidx", Map.of("phoneBidx", seededPhoneBidx));
         sampleParams.put(userPrefix + "selectByEnabledPage", Map.of("enabled", true, "limit", 20, "offset", 0));
         sampleParams.put(userPrefix + "updateOptimistic", Map.of(
                 "id", anchors.targetUserId(),
@@ -259,10 +268,10 @@ class IdentityRbacRelationalMySqlIT {
                 "passwordHash", "hash",
                 "openId", anchors.bgOpenIdBidx(),
                 "phoneEnc", "enc:v1:sample",
-                "phoneBidx", "0".repeat(64),
+                "phoneBidx", seededPhoneBidx,
                 "enabled", true,
                 "updatedAt", anchors.anchorTime(),
-                "expectedVersion", 0L));
+                "expectedVersion", targetVersion));
 
         sampleParams.put(sessionPrefix + "selectById", Map.of("id", anchors.sampleSessionId()));
         sampleParams.put(sessionPrefix + "revokeById", Map.of(
