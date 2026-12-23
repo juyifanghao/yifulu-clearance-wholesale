@@ -4,6 +4,8 @@ export const LISTING_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   "LISTING_NOT_PUBLISHED",
   "NOT_FOUND",
   "MERCHANT_NOT_ACTIVE",
+  "INVALID_LISTING_STATE",
+  "LISTING_EXPIRED",
 ]);
 
 function extractErrorCode(cause: unknown): string {
@@ -40,6 +42,9 @@ export function resolveListingUnavailableMessage(cause: unknown): string {
   }
   if (code === "MERCHANT_NOT_ACTIVE") {
     return "该商品所属店铺已暂停营业，暂不可购买";
+  }
+  if (code === "LISTING_EXPIRED") {
+    return "该清仓批次已过期，暂不可购买";
   }
   return "商品尚未上架或已下架，暂不可购买";
 }
