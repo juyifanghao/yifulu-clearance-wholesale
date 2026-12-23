@@ -1,10 +1,10 @@
-# 易富路 B2B 平台权威文档总索引（`docs/`）
+# 聚方好货（原易富路）B2B 平台权威文档总索引（`docs/`）
 
 > **阅读原则**：本仓库已以最新的**三页核心工程文档**（架构全景、本地开发与测试金字塔、生产部署与运维手册）作为技术权威单一事实源（Single Source of Truth），配合产品规划、领域基线及受自动化门禁锁定的 `docs/api/` 导出契约与 `docs/sdd/SDD-000`～`017` 专项规范。已被新版替代的早期架构/运维文档均在顶部加注 `历史快照 / 已被新版文档取代` 横幅并保留路径防断链，早期阶段归档位于 [docs/archive/](archive/README.md)。如旧文档与现行权威文档或源码冲突，一律以**本页列出的现行权威文档 + 实时源码与 OpenAPI 导出**为准。
 >
-> **当前实测基线**：七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4`）· `db/migration-v2/V1__baseline.sql` + `V2–V7`（**42 张业务表**，零新增表前向演进）· `docs/api/openapi.json`（**84 个写命令 / 124 条路径 / 219 个 Schema**）· `market-trigger/http/` **17 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件**（4 个 `@Scheduled` + 1 个心跳组件）· React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离 + 15 页原生微信小程序。
+> **当前实测基线（`main @ 15b3d37f`，2026-12-23）**：品牌已统一至**聚方好货**（单一事实源 [brand.config.json](../brand.config.json)，小程序正式 AppID `wxf04b0b4fd86b4a1c`）· 七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` 全 XML + `EXPLAIN` 门禁）· `db/migration-v2/V1__baseline.sql` + `V2–V9`（**44 张业务表**：V1 42 表 + V8 云端地址簿/收藏 2 表 + V9 `ngram FULLTEXT` 索引；3 类 6 表 6 列 PII 加密）· `docs/api/openapi.json`（**88 个写命令 / 135 条路径 / 238 个 Schema**）· `market-trigger/http/` **18 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件**（4 个 `@Scheduled` + 1 个心跳组件）· React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离 + 15 页原生微信小程序。
 >
-> **工程进度声明**：`#612`–`#703`（第二阶段市场能力、V2–V7 增量迁移与第二轮商业化止血 Top1–10）已合入 `main`。并行全栈代码审计识别的上线前 P0 阻断项（DR 备份恢复脚本 `mysql-v2` 对齐、生产 `compose.prod.yaml` S3/CDN 环境变量透传与 Nginx 路由/CSP 对齐、小程序 V7 重型清仓自提网点空列表边界与采购确认单、Prometheus/S3 探活超时与 Trivy 阻断门禁）已随 `#723`（`fix/p0-launch-blockers`）合入 `main`（`c66d1ed0`），随后推进 P1/P2 商业化与规模演进项。
+> **工程进度声明**：`#612`–`#703`（第二阶段市场能力、V2–V7 增量迁移与第二轮商业化止血 Top1–10）、`#723`（`fix/p0-launch-blockers` P0 上线硬阻断收口，合入 `c66d1ed0`）、P1 首轮能力（PC 微信 Native 扫码付、跨端账密绑定/改密、微信订阅通知真实网关、跨商家汇总对账）、`#776`–`#791`（MyBatis 全 XML 迁移、React Router 与云端地址簿/收藏 `V8`、目录 `ngram FULLTEXT` 全文检索 `V9`）、上线止血与品牌/基础设施收敛（聚方好货品牌与真实 AppID、`GatewayHttpClients`/`WechatAccessTokenManager`/动态 `RestoreIntegrityVerifier` 及 Web/小程序跨端对拍单测）均已合入 `main`。当前已具备进入**老板拍板（D1–D9）→ 云端部署 → 0.01 元实付验收与小程序提审**的工程条件。
 
 ---
 
@@ -13,10 +13,10 @@
 | 我想做什么 | 先看这 1～2 份权威文档 |
 |---|---|
 | **快速上手项目定位、模块结构与常用命令** | [仓库总览 README](../README.md) |
-| **理解七模块 DDD 架构、42 表基线（V1–V7）、真 CQRS、7 项 P0/P1 防线与三端前端架构** | [七模块 DDD 全景架构](architecture/01-ddd-7module-architecture.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
+| **理解七模块 DDD 架构、44 表基线（V1–V9）、真 CQRS、7 项 P0/P1 防线与三端前端架构** | [七模块 DDD 全景架构](architecture/01-ddd-7module-architecture.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
 | **配置本地环境、一键启动与执行三层测试金字塔 / OpenAPI 同步** | [本地开发与三层测试金字塔](development/01-local-dev-and-testing.md) |
 | **准备生产部署、环境变量核查、OSS 公私分桶、PII 轮换与日常运维** | [生产部署与运维手册](operations/01-production-deployment-and-runbook.md) + [微信接入与资金边界](微信接入与资金边界.md) |
-| **查询已上线的 84 个写命令与 124 条 HTTP 契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
+| **查询已上线的 88 个写命令与 135 条 HTTP 契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
 | **了解产品现状、未拍板边界、第一阶段试点与二/三阶段市场演进** | [产品现状与规划](product/00-产品现状与规划.md) → [老板需求确认清单](product/01-老板需求确认清单.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) → [第二阶段市场能力与差异化演进规划](product/03-第二阶段市场能力与差异化演进规划.md) |
 | **演示四端完整闭环** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) |
 
@@ -28,7 +28,7 @@
 
 | # | 文档 | 职责与核心内容 |
 |---:|---|---|
-| 1 | **[architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md)** | **七模块 DDD 全景架构**：七模块编译边界与 39 条 ArchUnit 强守卫、42 表 `V1__baseline.sql` 与 `V2–V7` 增量演化及 ER 概览、3 类强敏感字段加密（5 表 5 列）、真 CQRS 投影与六大子表真 Diff 更新、7 项 P0/P1 并发与稳定性防线、Web 双宿主隔离与 15 页小程序统一架构 |
+| 1 | **[architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md)** | **七模块 DDD 全景架构**：七模块编译边界与 39 条 ArchUnit 强守卫、44 表 `V1__baseline.sql` 与 `V2–V9` 增量演化及 ER 概览、3 类强敏感字段加密（6 表 6 列）、真 CQRS 投影与六大子表真 Diff 更新、7 项 P0/P1 并发与稳定性防线、Web 双宿主隔离与 15 页小程序统一架构 |
 | 2 | **[development/01-local-dev-and-testing.md](development/01-local-dev-and-testing.md)** | **本地开发与三层测试金字塔**：JDK 17 / Maven / MySQL 8.4 / Node / Python / Playwright 环境准备、`run_demo.py` / `run_local.py` / `compose.yaml` 一键启动、Layer 1–3 测试金字塔（含 5 条 Playwright 黄金主链路）、OpenAPI 导出与客户端契约同步、Git Worktree 与 `pre_pr_check.py` 协作流程 |
 | 3 | **[operations/01-production-deployment-and-runbook.md](operations/01-production-deployment-and-runbook.md)** | **生产部署与运维手册**：唯一生产 `Dockerfile` 与 `compose.prod.yaml`、数据库/RDS TDE 与 3 类 PII 在线轮换、OSS 公私双桶与严格 CSP 策略、微信 APIv3 与 PC 商城支付边界、5 个后台任务与租约围栏运维、`check_prod_env.py` 预检、加密备份恢复、应急回滚与外部待验收清单 |
 
@@ -59,7 +59,7 @@
 
 以下目录受仓库自动化脚本与 CI 门禁校验保护，严禁手工改写或破坏相对路径：
 
-- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)（84 个写命令 / 124 条路径 / 219 个 Schema）、[api/command-registry.json](api/command-registry.json)（84 个写命令）、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)。由 Maven `OpenApiExportRunnerTest` 自动导出，禁止手工编辑 JSON。
+- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)（88 个写命令 / 135 条路径 / 238 个 Schema）、[api/command-registry.json](api/command-registry.json)（88 个写命令）、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)。由 Maven `OpenApiExportRunnerTest` 自动导出，禁止手工编辑 JSON。
 - **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-017`）**：共 18 份连续编号规范。其中 `SDD-000`～`014` 为核心工程契约；[SDD-017](sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md) 的 Slice-2A～2D 已随 `#612`–`#703`（`V2–V7`）落地 `main`，而 [SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 及 Slice-3A 仍为后续阶段候选演进规范，须按拍板切片推进。
 - **只读引用保留的 vNext 候选设计（`docs/baseline/06`～`07`）**：[06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md) 因 `docs/api/README.md` 存在直接相对链接而原位保留，顶部已标注历史快照。
 
@@ -89,5 +89,5 @@
 | 合作代发供应商门户 | `/console/#supplier`，千牛橙 `#ff5000`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
 | 平台治理与财务后台 | `/console/#platform`，飞书蓝 `#2563eb`，面向平台审核、财务双人复核与系统巡检 |
 | PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`；`BuyerOrderCard` 已通过 `React.lazy` 懒加载 `OrderProcurementDocumentModal`，仅在查看《采购订单确认单》时按需拉入对应 chunk；已支持 PC 微信 Native 扫码支付、账密安全绑定/改密及整批清仓部分子资产退赔发起） |
-| 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，[db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql) + `V2–V7`（42 张业务表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 5 列应用层加密） |
+| 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，[db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql) + `V2–V9`（44 张业务表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 6 表 6 列应用层加密 + `ngram FULLTEXT` 检索） |
 | `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选设计，未签收前禁止擅自实现） |
