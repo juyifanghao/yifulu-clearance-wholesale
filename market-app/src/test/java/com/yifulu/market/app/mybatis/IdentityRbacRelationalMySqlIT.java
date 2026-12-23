@@ -108,8 +108,8 @@ class IdentityRbacRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(9, migrateResult.migrationsExecuted);
-                assertEquals("9", migrateResult.targetSchemaVersion);
+                assertEquals(10, migrateResult.migrationsExecuted);
+                assertEquals("10", migrateResult.targetSchemaVersion);
 
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
                         "k1:" + AES_KEY_1_HEX + ",k2:" + AES_KEY_2_HEX, "k2");
@@ -251,12 +251,15 @@ class IdentityRbacRelationalMySqlIT {
         sampleParams.put(userPrefix + "selectIdByLogin", Map.of("login", anchors.targetLogin()));
         sampleParams.put(userPrefix + "selectByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
         sampleParams.put(userPrefix + "selectIdByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
+        sampleParams.put(userPrefix + "selectIdByPhoneBidx", Map.of("phoneBidx", "0".repeat(64)));
         sampleParams.put(userPrefix + "selectByEnabledPage", Map.of("enabled", true, "limit", 20, "offset", 0));
         sampleParams.put(userPrefix + "updateOptimistic", Map.of(
                 "id", anchors.targetUserId(),
                 "login", anchors.targetLogin(),
                 "passwordHash", "hash",
                 "openId", anchors.bgOpenIdBidx(),
+                "phoneEnc", "enc:v1:sample",
+                "phoneBidx", "0".repeat(64),
                 "enabled", true,
                 "updatedAt", anchors.anchorTime(),
                 "expectedVersion", 0L));
@@ -301,8 +304,10 @@ class IdentityRbacRelationalMySqlIT {
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, rawDataSource, sampleParams);
-        assertEquals(22, report.statements().size(),
-                "identity 域全部 22 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(23, report.statements().size(),
+                "identity 域全部 23 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
+        assertTrue(report.requireStatement(userPrefix + "selectIdByPhoneBidx").tablePlans().stream()
+                .anyMatch(p -> "uk_user_account_phone_bidx".equals(p.key())));
         assertTrue(report.requireStatement(userPrefix + "selectByEnabledPage").tablePlans().stream()
                 .anyMatch(p -> "ix_user_account_enabled_updated".equals(p.key())));
         assertTrue(report.requireStatement(sessionPrefix + "revokeAllActiveAndExpiredByUserId").tablePlans().stream()
