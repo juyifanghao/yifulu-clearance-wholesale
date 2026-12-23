@@ -35,6 +35,10 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.port.wechat.ConfigurableWechatSubscriptionNotifier;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
+import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.trigger.http.PublicCatalogController;
 import com.yifulu.market.types.BusinessException;
@@ -269,6 +273,90 @@ class WechatSubscriptionAndReconciliationTest {
         assertFalse(exhausted.dispatched());
         assertEquals("GATEWAY_ERROR_42001", exhausted.status());
         assertEquals(4, alwaysExpiredCalls.get(), "2 token fetches + 2 subscribe/send attempts");
+    }
+
+    @Test
+    void sharedTokenManagerDeduplicatesTokenFetchAcrossShippingAndSubscriptionUnderConcurrency() throws Exception {
+        var clock = new MarketTestWorld.Time(Instant.parse("2026-12-23T06:00:00Z"));
+        var codec = new StrictJacksonJsonCodec();
+        var sharedTokenManager = new WechatAccessTokenManager(clock);
+        var tokenCalls = new AtomicInteger();
+        var releaseToken = new java.util.concurrent.CountDownLatch(1);
+        var firstArrived = new java.util.concurrent.CountDownLatch(1);
+
+        var shipping = new WechatShippingAdapter(
+                true, REAL_APP_ID, REAL_APP_SECRET, codec, clock, sharedTokenManager,
+                (method, url, headers, body) -> {
+                    if (url.contains("stable_token")) {
+                        tokenCalls.incrementAndGet();
+                        firstArrived.countDown();
+                        try {
+                            assertTrue(releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(e);
+                        }
+                        return new GatewayHttpResponse(200,
+                                "{\"access_token\":\"tok_cross_shared\",\"expires_in\":7200}");
+                    }
+                    assertTrue(url.endsWith("tok_cross_shared"));
+                    return new GatewayHttpResponse(200, "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_s\"}");
+                });
+
+        var notifier = ConfigurableWechatSubscriptionNotifier.fromEnvironment(
+                Map.of(
+                        "WECHAT_SUBSCRIBE_NOTIFY_ENABLED", "true",
+                        "WECHAT_APP_ID", REAL_APP_ID,
+                        "WECHAT_APP_SECRET", REAL_APP_SECRET,
+                        "WECHAT_TPL_SHIPMENT_CREATED", "tmpl_real_ship_02"),
+                true,
+                codec,
+                clock,
+                DiagnosticLogPort.NOOP,
+                sharedTokenManager,
+                (url, body) -> {
+                    if (url.contains("stable_token")) {
+                        tokenCalls.incrementAndGet();
+                        firstArrived.countDown();
+                        try {
+                            assertTrue(releaseToken.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(e);
+                        }
+                        return "{\"access_token\":\"tok_cross_shared\",\"expires_in\":7200}";
+                    }
+                    assertTrue(url.endsWith("tok_cross_shared"));
+                    return "{\"errcode\":0,\"errmsg\":\"ok\"}";
+                });
+
+        var startGate = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var f1 = pool.submit(() -> {
+                startGate.await();
+                return shipping.upload(new WechatShippingPort.UploadCommand(
+                        "ord_1", "shp_1", "wx_tx_1", "openid_buyer_001",
+                        1, "SF", "SF1001", "清仓商品", "138****8000", true, clock.instant()));
+            });
+            var f2 = pool.submit(() -> {
+                startGate.await();
+                return notifier.notifyEvent(
+                        "usr_buyer_1", "openid_buyer_001", "SHIPMENT_CREATED", "Shipment", "shp_1",
+                        Map.of("orderId", "ord_1"));
+            });
+            startGate.countDown();
+            assertTrue(firstArrived.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            Thread.sleep(60);
+            releaseToken.countDown();
+
+            assertTrue(f1.get(5, java.util.concurrent.TimeUnit.SECONDS).accepted());
+            assertTrue(f2.get(5, java.util.concurrent.TimeUnit.SECONDS).dispatched());
+            assertEquals(1, tokenCalls.get(),
+                    "Concurrent shipping + subscription calls sharing WechatAccessTokenManager must fetch token once");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test

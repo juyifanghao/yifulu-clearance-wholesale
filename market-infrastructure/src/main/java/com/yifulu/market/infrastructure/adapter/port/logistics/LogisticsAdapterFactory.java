@@ -2,18 +2,14 @@ package com.yifulu.market.infrastructure.adapter.port.logistics;
 
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayHttpClients;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 
@@ -134,17 +130,10 @@ public final class LogisticsAdapterFactory {
     }
 
     private static Wire defaultWire() {
-        var client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
         return (method, url, headers, body) -> {
             try {
-                var builder = HttpRequest.newBuilder(URI.create(url))
-                        .timeout(Duration.ofSeconds(10))
-                        .method(method, HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
-                headers.forEach(builder::header);
-                var response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+                var response = GatewayHttpClients.sendMethodUtf8(
+                        method, url, headers, body, GatewayHttpClients.DEFAULT_REQUEST_TIMEOUT);
                 return new GatewayHttpResponse(response.statusCode(), response.body());
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();

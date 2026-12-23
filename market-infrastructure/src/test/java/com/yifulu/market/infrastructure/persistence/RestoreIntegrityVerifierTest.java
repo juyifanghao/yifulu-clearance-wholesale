@@ -10,7 +10,10 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
+import com.yifulu.market.infrastructure.mybatis.pii.PiiEncryptedColumn;
 import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier.EvidenceCatalogRow;
+import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier.MigrationSchemaSpec;
+import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier.TableColumn;
 import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier.VerificationReport;
 import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
@@ -501,6 +504,135 @@ class RestoreIntegrityVerifierTest {
                         null, null, "s3", null, null,
                         RestoreIntegrityVerifier.resolveCrypto(devEnv)));
         assertTrue(devBidxMismatch.getMessage().contains("trade_order.phone_bidx"));
+    }
+
+    @Test
+    void migrationSchemaMatchesRealV1ToV9AndPiiMetadataWithoutHardcodedTableList() throws Exception {
+        MigrationSchemaSpec spec = RestoreIntegrityVerifier.loadDefaultMigrationSchema(Map.of());
+        assertEquals(Set.copyOf(ALL_42_V2_TABLES), spec.tables());
+        assertEquals(44, spec.tables().size());
+        assertEquals("9", spec.latestVersion());
+        assertEquals(6, spec.encryptedColumns().size());
+        assertEquals(Set.of(
+                new TableColumn("trade_order", "phone_enc"),
+                new TableColumn("fulfillment_dispatch", "phone_enc"),
+                new TableColumn("shipment", "pickup_code_enc"),
+                new TableColumn("invoice_profile", "bank_account_enc"),
+                new TableColumn("invoice_request", "bank_account_enc"),
+                new TableColumn("buyer_address", "phone_enc")), spec.encryptedColumns());
+        assertEquals(Set.of(
+                new TableColumn("trade_order", "phone_bidx"),
+                new TableColumn("invoice_profile", "bank_account_bidx")), spec.blindIndexColumns());
+        assertEquals(PiiEncryptedColumn.values().length, spec.encryptedColumns().size());
+        RestoreIntegrityVerifier.verifyPiiMetadataMatchesMigrations(spec);
+    }
+
+    @Test
+    void dynamicMigrationSchemaDetectsNewV10TableDropRenameAndNumericVersionOrder() throws Exception {
+        Path migDir = copyRealMigrationsToTemp("mig-v10-table");
+        Files.writeString(
+                migDir.resolve("V10__future_settlement_ledger.sql"),
+                """
+                        -- Comment mentioning CREATE TABLE ignored_comment_table (id VARCHAR(64));
+                        CREATE TABLE IF NOT EXISTS future_settlement_ledger (
+                            id VARCHAR(64) NOT NULL PRIMARY KEY COMMENT 'CREATE TABLE fake_quoted (secret_enc VARCHAR(64))',
+                            amount_cents BIGINT NOT NULL
+                        ) ENGINE=InnoDB;
+                        CREATE TEMPORARY TABLE temp_migration_helper (id VARCHAR(64)) ENGINE=InnoDB;
+                        """);
+
+        MigrationSchemaSpec v10Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("10", v10Spec.latestVersion(), "V10 must sort numerically after V9");
+        assertTrue(v10Spec.tables().contains("future_settlement_ledger"));
+        assertFalse(v10Spec.tables().contains("ignored_comment_table"));
+        assertFalse(v10Spec.tables().contains("fake_quoted"));
+        assertFalse(v10Spec.tables().contains("temp_migration_helper"));
+        assertEquals(45, v10Spec.tables().size());
+
+        Map<String, String> env = Map.of(
+                "LIVE_MODE", "true",
+                "PII_KEYS", "k1:" + KEY_1_HEX,
+                "PII_ALLOW_PLAINTEXT_READ", "false");
+        var crypto = RestoreIntegrityVerifier.resolveCrypto(env);
+
+        IllegalStateException missingNewTable = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), List.of()),
+                        null, null, "s3", null, null, crypto, v10Spec));
+        assertTrue(missingNewTable.getMessage().contains("future_settlement_ledger"));
+
+        List<String> tablesWithV10 = new ArrayList<>(ALL_42_V2_TABLES);
+        tablesWithV10.add("future_settlement_ledger");
+        VerificationReport okReport = RestoreIntegrityVerifier.verifyWithConnection(
+                mockConnection(tablesWithV10, 0L, null, emptyPiiRows(), List.of()),
+                null, null, "s3", null, null, crypto, v10Spec);
+        assertEquals(45, okReport.tableCount());
+
+        // Verify DROP TABLE and RENAME TABLE are applied in version order
+        Files.writeString(
+                migDir.resolve("V11__drop_and_rename.sql"),
+                """
+                        RENAME TABLE future_settlement_ledger TO settlement_ledger_v2;
+                        DROP TABLE IF EXISTS settlement_ledger_v2;
+                        """);
+        MigrationSchemaSpec v11Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("11", v11Spec.latestVersion());
+        assertFalse(v11Spec.tables().contains("future_settlement_ledger"));
+        assertFalse(v11Spec.tables().contains("settlement_ledger_v2"));
+        assertEquals(44, v11Spec.tables().size());
+    }
+
+    @Test
+    void dynamicMigrationSchemaFailsClosedOnUnregisteredEncOrBlindIndexColumn() throws Exception {
+        Map<String, String> env = Map.of(
+                "LIVE_MODE", "true",
+                "PII_KEYS", "k1:" + KEY_1_HEX,
+                "PII_ALLOW_PLAINTEXT_READ", "false");
+        var crypto = RestoreIntegrityVerifier.resolveCrypto(env);
+
+        Path encDriftDir = copyRealMigrationsToTemp("mig-enc-drift");
+        Files.writeString(
+                encDriftDir.resolve("V10__extra_pii.sql"),
+                "CREATE TABLE kyc_doc (id VARCHAR(64) PRIMARY KEY, id_card_enc VARCHAR(384) NOT NULL) ENGINE=InnoDB;");
+        MigrationSchemaSpec encDriftSpec = RestoreIntegrityVerifier.loadMigrationSchema(encDriftDir);
+        IllegalStateException encDrift = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), List.of()),
+                        null, null, "s3", null, null, crypto, encDriftSpec));
+        assertTrue(encDrift.getMessage().contains("unregistered encrypted (*_enc)"));
+        assertTrue(encDrift.getMessage().contains("kyc_doc.id_card_enc"));
+
+        Path bidxDriftDir = copyRealMigrationsToTemp("mig-bidx-drift");
+        Files.writeString(
+                bidxDriftDir.resolve("V10__extra_bidx.sql"),
+                "ALTER TABLE buyer_address ADD COLUMN phone_bidx CHAR(64) NULL;");
+        MigrationSchemaSpec bidxDriftSpec = RestoreIntegrityVerifier.loadMigrationSchema(bidxDriftDir);
+        IllegalStateException bidxDrift = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verifyWithConnection(
+                        mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), List.of()),
+                        null, null, "s3", null, null, crypto, bidxDriftSpec));
+        assertTrue(bidxDrift.getMessage().contains("unregistered blind-index (*_bidx)"));
+        assertTrue(bidxDrift.getMessage().contains("buyer_address.phone_bidx"));
+    }
+
+    private Path copyRealMigrationsToTemp(String folderName) throws IOException {
+        Path source = null;
+        for (Path candidate : List.of(
+                Path.of("db", "migration-v2"),
+                Path.of("..", "db", "migration-v2"))) {
+            if (Files.isDirectory(candidate)) {
+                source = candidate;
+                break;
+            }
+        }
+        assertTrue(source != null, "Expected db/migration-v2 directory to be present");
+        Path target = Files.createDirectories(tempDir.resolve(folderName));
+        try (var stream = Files.list(source)) {
+            for (Path file : stream.filter(p -> p.getFileName().toString().endsWith(".sql")).toList()) {
+                Files.copy(file, target.resolve(file.getFileName()));
+            }
+        }
+        return target;
     }
 
     private static Map<String, List<Object[]>> emptyPiiRows() {
