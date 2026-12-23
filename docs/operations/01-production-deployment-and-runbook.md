@@ -181,7 +181,7 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 3. **S3 并发快速健康探针、Prometheus 指标与阻断式 Trivy 门禁（已落地）**：
    - `S3ObjectStorageAdapter.healthy()` 已改为 2s 级超时并发双桶探针，匹配 `compose.prod.yaml` `HEALTHCHECK` 5s 窗口；
    - `application.yml` 已暴露 `prometheus` 指标并配齐自定义健康 Gauge；
-   - `.github/workflows/security-gate.yml` 中 Trivy 扫描已启用 `--exit-code 1` 阻断；`httpcore5` 通过排除无用 `aws-sdk:apache5-client` 并在根 `pom.xml` 锁定 `5.4.4` 修复 `CVE-2026-54399`/`CVE-2026-54428`；Spring Framework `6.2.19`（OSS 末版）不可达 CVE（`CVE-2026-47884` XsltView / `CVE-2026-47890` SSE 视图片段）通过 PURL+期限受控的 `.trivyignore.yaml` 配合 `--show-suppressed` 透明治理，待后续专项升级至 Spring Boot 4.x / Spring Framework 7.x 后移除。
+   - `.github/workflows/security-gate.yml` 中 Trivy 扫描已启用 `--exit-code 1` 阻断；`httpcore5` 通过排除无用 `aws-sdk:apache5-client` 并在根 `pom.xml` 锁定 `5.4.4` 修复 `CVE-2026-54399`/`CVE-2026-54428`；Spring Framework `6.2.19`（OSS 末版）不可达 CVE（`CVE-2026-47884` XsltView / `CVE-2026-47890` SSE 视图片段 / `CVE-2026-47889` WebFlux+Jetty Cookie SameSite）通过 PURL+期限受控的 `.trivyignore.yaml` 配合 `--show-suppressed` 透明治理，待后续专项升级至 Spring Boot 4.x / Spring Framework 7.x 后移除。
 
 ### 5.2 P1 / P2 已知能力边界（后续演进与审批约束）
 
