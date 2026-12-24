@@ -7,10 +7,10 @@
   />
 
   <view class="home-scroll-wrap" style="padding-top: {{navTotalHeight}}px;">
-    <!-- 沉浸式暖橙通顶区：搜索舱 + 建议浮层 + 4项信任条 -->
+    <!-- 沉浸式暖橙通顶区：搜索舱 + 建议浮层 + 3项信任条 -->
     <view class="home-top-orange">
       <view class="search-pill-box">
-        <image class="search-lens-icon" src="/assets/icons/search.png" mode="aspectFit" />
+        <t-icon name="search" size="34rpx" color="#8F959E" />
         <input
           class="search-pill-input"
           type="text"
@@ -28,18 +28,24 @@
           class="btn-reset search-clear-btn"
           catchtap="onClearSearch"
           aria-label="清空搜索"
-        >×</button>
+        >
+          <t-icon name="close-circle-filled" size="34rpx" color="#8F959E" />
+        </button>
         <button
           class="btn-reset camera-icon-btn"
+          hover-class="tap-scale"
+          hover-stay-time="70"
           catchtap="openSkuLookupSheet"
           aria-label="货号快查"
         >
-          <view class="cam-glyph">
-            <view class="cam-notch"></view>
-            <view class="cam-lens"></view>
-          </view>
+          <t-icon name="camera" size="38rpx" color="#59606C" />
         </button>
-        <button class="btn-reset search-submit-btn" catchtap="onSearchSubmit">搜索</button>
+        <button
+          class="btn-reset search-submit-btn"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          catchtap="onSearchSubmit"
+        >搜索</button>
       </view>
 
       <!-- 搜索建议浮层 -->
@@ -54,6 +60,8 @@
               wx:for="{{liveMatches}}"
               wx:key="id"
               class="ss-live-row"
+              hover-class="tap-fade"
+              hover-stay-time="70"
               data-id="{{item.id}}"
               catchtap="onOpenDetail"
             >
@@ -102,10 +110,15 @@
         </view>
       </view>
 
-      <!-- 4项信任胶囊条 -->
-      <view class="trust-pill-bar" bindtap="openTrustSheet">
+      <!-- 3 项精简信任胶囊条（适配 320px 小屏防溢出） -->
+      <view
+        class="trust-pill-bar"
+        hover-class="tap-fade"
+        hover-stay-time="70"
+        bindtap="openTrustSheet"
+      >
         <view class="trust-cell">
-          <image class="trust-icon" src="/assets/icons/shield-check.png" mode="aspectFit" />
+          <t-icon name="secured" size="26rpx" color="#F35B14" />
           <text>{{factorySellerEnabled ? '工厂直供·阶梯价' : '自营严选·阶梯价'}}</text>
         </view>
         <text class="trust-dot">·</text>
@@ -114,12 +127,8 @@
         </view>
         <text class="trust-dot">·</text>
         <view class="trust-cell">
-          <text>正品保障</text>
-        </view>
-        <text class="trust-dot">·</text>
-        <view class="trust-cell">
-          <image class="trust-icon" src="/assets/icons/invoice-badge.png" mode="aspectFit" />
-          <text>支持开票</text>
+          <t-icon name="bill" size="26rpx" color="#F35B14" />
+          <text>支持13%专票</text>
         </view>
       </view>
     </view>
@@ -154,6 +163,8 @@
           <swiper-item wx:for="{{banners}}" wx:key="id">
             <view
               class="hero-banner-card {{item.theme === 'wholesale' ? 'hero-theme-ws' : 'hero-theme-cl'}}"
+              hover-class="tap-scale"
+              hover-stay-time="70"
               data-index="{{index}}"
               bindtap="onTapBanner"
             >
@@ -165,7 +176,7 @@
                 <text class="hero-sub-line ellipsis-1">{{item.subtitle}}</text>
                 <view class="hero-action-btn">
                   <text>{{item.ctaText}}</text>
-                  <view class="hero-cta-chevron"></view>
+                  <t-icon name="chevron-right" size="26rpx" color="#FFFFFF" />
                 </view>
               </view>
             </view>
@@ -180,12 +191,14 @@
         </view>
       </view>
 
-      <!-- 2. 10宫格 3D 实物金刚区 -->
+      <!-- 2. 10 宫格 3D 实物金刚区 -->
       <view class="kingkong-card">
         <view
           wx:for="{{kingkongList}}"
           wx:key="code"
           class="kk-item"
+          hover-class="tap-scale"
+          hover-stay-time="70"
           data-code="{{item.code}}"
           data-name="{{item.name}}"
           bindtap="onTapKingkong"
@@ -197,95 +210,91 @@
         </view>
       </view>
 
-      <!-- 3. 双轨托盘分流双卡 -->
+      <!-- 3. 对称双轨托盘分流双卡 -->
       <view class="dual-channel-row kingkong-grid-2">
-        <view wx:if="{{wholesaleEnabled}}" class="channel-card channel-ws" bindtap="onChannelWholesale">
+        <view
+          wx:if="{{wholesaleEnabled}}"
+          class="channel-card channel-ws"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="onChannelWholesale"
+        >
           <view class="ch-copy">
             <text class="ch-title">源头好货</text>
             <text class="ch-sub">{{homeWholesalePill}}</text>
           </view>
           <view class="ch-bottom">
             <view class="ch-arrow ch-arrow-ws">
-              <view class="ch-chevron"></view>
+              <t-icon name="chevron-right" size="24rpx" color="#FFFFFF" />
             </view>
             <text wx:if="{{dualChannels.wholesaleCount > 0}}" class="ch-meta ch-meta-ws tnum">{{dualChannels.wholesaleCount}}款在售</text>
           </view>
           <image class="ch-pallet-img" src="/assets/flagship/channel-wholesale.webp" mode="aspectFit" />
         </view>
 
-        <view wx:if="{{clearanceEnabled}}" class="channel-card channel-cl" bindtap="onChannelClearance">
+        <view
+          wx:if="{{clearanceEnabled}}"
+          class="channel-card channel-cl"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="onChannelClearance"
+        >
           <view class="ch-copy">
             <text class="ch-title">企业清仓</text>
             <text class="ch-sub">尾货特卖 · 整批处置</text>
           </view>
           <view class="ch-bottom">
             <view class="ch-arrow ch-arrow-cl">
-              <view class="ch-chevron"></view>
+              <t-icon name="chevron-right" size="24rpx" color="#FFFFFF" />
             </view>
             <text wx:if="{{dualChannels.clearanceNegotiableCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceNegotiableCount}}批可议价</text>
             <text wx:elif="{{dualChannels.clearanceCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceCount}}批清仓</text>
           </view>
           <image class="ch-pallet-img" src="/assets/flagship/channel-clearance.webp" mode="aspectFit" />
         </view>
-
-        <view wx:if="{{wholesaleEnabled}}" class="kingkong-item {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">
-          <text class="ch-sub">跨款混批</text>
-        </view>
       </view>
 
-      <!-- 4. 限时特价 4列矩阵（禁止横向滚动溢出） -->
+      <!-- 4. 限时特价 横滑 216rpx 卡片 + 官方倒计时 -->
       <view wx:if="{{flashDeals.length > 0}}" class="flash-card">
         <view class="flash-header">
           <view class="flash-title-left">
-            <view class="flash-bolt"></view>
+            <t-icon name="discount" size="34rpx" color="#F35B14" />
             <text class="flash-h-text">限时特价</text>
             <view class="countdown-wrap tnum">
-              <text class="cd-box">{{countdownH}}</text>
-              <text class="cd-colon">:</text>
-              <text class="cd-box">{{countdownM}}</text>
-              <text class="cd-colon">:</text>
-              <text class="cd-box">{{countdownS}}</text>
+              <t-count-down time="{{flashRemainMs}}" theme="square" size="small" />
             </view>
           </view>
-          <view class="more-link" bindtap="onMoreFlashDeals">
+          <view class="more-link" hover-class="tap-fade" hover-stay-time="70" bindtap="onMoreFlashDeals">
             <text>更多特价</text>
-            <view class="mini-chevron"></view>
+            <t-icon name="chevron-right" size="26rpx" color="#8F959E" />
           </view>
         </view>
 
-        <view class="flash-grid-4">
-          <view
-            wx:for="{{flashDeals}}"
-            wx:key="listingId"
-            class="fp-item"
-            data-id="{{item.listingId}}"
-            bindtap="onOpenDetail"
-          >
-            <view class="fp-thumb">
-              <image class="fp-thumb-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
-            </view>
-            <text class="fp-name">{{item.title}}</text>
-            <text class="fp-tag ellipsis-1">{{item.promoTag}}</text>
-            <view class="fp-price-row tnum">
-              <text class="fp-price">¥{{item.priceText}}</text>
-              <text wx:if="{{item.showOriginalPrice}}" class="fp-old">¥{{item.originalPriceText}}</text>
-            </view>
-            <text class="fp-moq tnum ellipsis-1">起批:{{item.minOrderQty}}{{item.unitText}}</text>
-            <view class="fp-sold tnum">
-              <view class="flame-dot"></view>
-              <text class="ellipsis-1">已售{{item.soldCount}}</text>
-            </view>
+        <scroll-view class="flash-scroll" scroll-x="true" show-scrollbar="false">
+          <view class="flash-track">
+            <jf-product-card
+              wx:for="{{flashDeals}}"
+              wx:key="listingId"
+              mode="flash"
+              item="{{item}}"
+              bindopen="onCardOpen"
+            />
           </view>
-        </view>
+        </scroll-view>
       </view>
 
       <!-- 5. 热销榜单 & 快捷采购 双卡 -->
       <view class="bottom-dual-grid">
-        <view class="feature-box" bindtap="openHotRankSheet">
+        <view
+          class="feature-box"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="openHotRankSheet"
+        >
           <view class="fb-top">
             <text class="fb-title">热销榜单</text>
             <view class="fb-circle-next">
-              <view class="mini-chevron-orange"></view>
+              <t-icon name="chevron-right" size="24rpx" color="#D94608" />
             </view>
           </view>
           <text class="fb-sub ellipsis-1">企业采购人气 TOP 榜</text>
@@ -304,11 +313,16 @@
           </view>
         </view>
 
-        <view class="feature-box" bindtap="openQuickRebuySheet">
+        <view
+          class="feature-box"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="openQuickRebuySheet"
+        >
           <view class="fb-top">
             <text class="fb-title">快捷采购</text>
             <view class="fb-circle-next fb-circle-emerald">
-              <view class="mini-chevron-emerald"></view>
+              <t-icon name="chevron-right" size="24rpx" color="#059669" />
             </view>
           </view>
           <text class="fb-sub ellipsis-1">记忆实购箱数 · 一键复购</text>
@@ -321,7 +335,7 @@
               <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
               <text class="fb-mini-lbl fb-mini-rebuy tnum ellipsis-1">上次{{item.lastPurchasedQty}}{{item.unitText}}</text>
             </view>
-            <view wx:if="{{rebuyPreview.length === 0}}" class="fb-mini-empty fb-mini-empty-wide">
+            <view wx:if="{{rebuyPreview.length === 0}}" class="fb-mini-empty">
               <text class="fb-rebuy-hint">{{hasSession ? '下单后自动沉淀常购清单' : '登录后同步企业常购清单'}}</text>
             </view>
           </view>
@@ -340,7 +354,8 @@
               bindtap="onPickFeedTab"
             >{{item.label}}</button>
             <button
-              wx:if="{{wholesaleEnabled}}" class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}"
+              wx:if="{{wholesaleEnabled}}"
+              class="btn-reset feed-tab-pill {{mixedBatchOnly ? 'feed-tab-active' : ''}}"
               bindtap="toggleMixedBatchOnly"
             >可混批</button>
           </view>
@@ -358,51 +373,14 @@
       </view>
 
       <view wx:if="{{items.length > 0}}" class="b2b-feed-grid">
-        <view
+        <jf-product-card
           wx:for="{{items}}"
           wx:key="id"
-          class="b2b-card"
-          data-id="{{item.id}}"
-          bindtap="onOpenDetail"
-        >
-          <view class="b2b-img-wrap">
-            <text class="b2b-corner-tag {{item.isClearance ? 'b2b-corner-cl' : ''}}">{{item.cornerText}}</text>
-            <image class="b2b-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
-          </view>
-          <view class="b2b-info">
-            <text class="b2b-name ellipsis-2">{{item.title}}</text>
-            <view class="b2b-badges">
-              <text wx:if="{{item.isClearance}}" class="b2b-tag b2b-tag-indigo">实拍验货</text>
-              <text wx:if="{{item.isClearance}}" class="b2b-tag b2b-tag-green">可在线议价</text>
-              <text wx:if="{{!item.isClearance && item.moqBadge}}" class="b2b-tag b2b-tag-orange">{{item.minOrderQty || 1}}{{item.unitText}}起批</text>
-              <text wx:if="{{!item.isClearance && item.supportsMixedBatch}}" class="b2b-tag b2b-tag-orange">支持混批</text>
-            </view>
-            <view class="b2b-bottom">
-              <view class="b2b-price-box tnum">
-                <view class="jf-price">
-                  <text class="jf-price-sym">¥</text>
-                  <text class="jf-price-int b2b-price-int">{{item.priceInt}}</text>
-                  <text class="jf-price-dec">{{item.priceDec}}</text>
-                  <text class="jf-price-unit">/{{item.unitText}}</text>
-                </view>
-                <text class="b2b-stock-sub ellipsis-1">{{item.stockText}}</text>
-              </view>
-              <button
-                wx:if="{{item.isClearance}}"
-                class="btn-reset b2b-bid-btn"
-                data-id="{{item.id}}"
-                catchtap="onOpenDetail"
-              >议价</button>
-              <button
-                wx:if="{{!item.isClearance}}"
-                class="btn-reset add-cart-round"
-                data-id="{{item.id}}"
-                catchtap="onQuickAdd"
-                aria-label="加入购物车"
-              >+</button>
-            </view>
-          </view>
-        </view>
+          mode="grid"
+          item="{{item}}"
+          bindopen="onCardOpen"
+          bindadd="onCardAdd"
+        />
       </view>
 
       <view wx:if="{{feedLoaded && !feedLoading && items.length === 0 && !feedError}}" class="feed-empty-wrap">
@@ -420,15 +398,23 @@
     </view>
   </view>
 
-  <!-- 抽屉浮层：货号快查 -->
-  <view wx:if="{{sheetType === 'skuLookup'}}" class="sheet-mask" bindtap="closeSheet">
-    <view class="sheet-panel" catchtap="noop">
+  <!-- 统一底抽屉：货号快查 / 采购保障 / 热销榜 / 常购清单 -->
+  <t-popup
+    visible="{{sheetType !== ''}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onPopupVisibleChange"
+  >
+    <!-- 抽屉：货号快查 -->
+    <view wx:if="{{sheetType === 'skuLookup'}}" class="jf-popup-body">
       <view class="sheet-head">
         <view>
           <text class="sheet-title">货号 / 外箱唛头快查</text>
           <text class="sheet-subtitle">输入箱体货号或点选热销样图直达商品</text>
         </view>
-        <button class="btn-reset sheet-close-btn" bindtap="closeSheet">×</button>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
       </view>
       <view class="sku-input-row">
         <input
@@ -447,25 +433,33 @@
           wx:for="{{skuSamples}}"
           wx:key="listingId"
           class="sku-sample-card"
+          hover-class="tap-scale"
+          hover-stay-time="70"
           data-id="{{item.listingId}}"
           bindtap="onOpenDetail"
         >
           <image class="sku-sample-img" src="{{item.image}}" mode="aspectFill" />
           <view class="sku-sample-copy">
             <text class="sku-sample-title ellipsis-1">{{item.title}}</text>
-            <text class="sku-sample-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
+            <jf-price
+              intText="{{item.priceInt}}"
+              decText="{{item.priceDec}}"
+              cents="{{item.unitPriceCents}}"
+              unit="{{item.unitText}}"
+              size="sm"
+            />
           </view>
         </view>
       </view>
     </view>
-  </view>
 
-  <!-- 抽屉浮层：四大阳光采购保障 -->
-  <view wx:if="{{sheetType === 'trust'}}" class="sheet-mask" bindtap="closeSheet">
-    <view class="sheet-panel" catchtap="noop">
+    <!-- 抽屉：四大阳光采购保障 -->
+    <view wx:if="{{sheetType === 'trust'}}" class="jf-popup-body">
       <view class="sheet-head">
         <text class="sheet-title">聚方好货 · 企业自营四大阳光采购保障</text>
-        <button class="btn-reset sheet-close-btn" bindtap="closeSheet">×</button>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
       </view>
       <view class="trust-sheet-list">
         <view class="trust-sheet-item">
@@ -493,20 +487,22 @@
         <button class="btn-soft-orange btn-sm" bindtap="onCallSupport">拨打专线</button>
       </view>
     </view>
-  </view>
 
-  <!-- 抽屉浮层：企业采购热销 TOP 榜 -->
-  <view wx:if="{{sheetType === 'hotRank'}}" class="sheet-mask" bindtap="closeSheet">
-    <view class="sheet-panel" catchtap="noop">
+    <!-- 抽屉：企业采购热销 TOP 榜 -->
+    <view wx:if="{{sheetType === 'hotRank'}}" class="jf-popup-body">
       <view class="sheet-head">
         <text class="sheet-title">企业采购热销榜单 TOP</text>
-        <button class="btn-reset sheet-close-btn" bindtap="closeSheet">×</button>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
       </view>
       <scroll-view scroll-y="true" class="sheet-scroll-list">
         <view
           wx:for="{{hotRankings}}"
           wx:key="listingId"
           class="sheet-prod-row"
+          hover-class="tap-fade"
+          hover-stay-time="70"
           data-id="{{item.listingId}}"
           bindtap="onOpenDetail"
         >
@@ -515,17 +511,27 @@
           <view class="sheet-prod-copy">
             <text class="sheet-prod-title ellipsis-1">{{item.title}}</text>
             <text class="sheet-prod-meta tnum">累计已售 {{item.soldCount}} · 起批 {{item.minOrderQty}}{{item.unitText}}</text>
-            <text class="sheet-prod-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
+            <jf-price
+              intText="{{item.priceInt}}"
+              decText="{{item.priceDec}}"
+              cents="{{item.unitPriceCents}}"
+              unit="{{item.unitText}}"
+              size="sm"
+            />
           </view>
           <button
             class="btn-reset add-cart-round"
+            hover-class="tap-scale"
+            hover-stay-time="70"
             data-id="{{item.listingId}}"
             data-scene="{{item.scene}}"
             data-moq="{{item.minOrderQty}}"
             data-unit="{{item.unitText}}"
             catchtap="onSheetQuickAdd"
             aria-label="加购"
-          >+</button>
+          >
+            <t-icon name="add" size="30rpx" color="#FFFFFF" />
+          </button>
         </view>
         <state-panel
           wx:if="{{hotRankings.length === 0}}"
@@ -537,17 +543,17 @@
         />
       </scroll-view>
     </view>
-  </view>
 
-  <!-- 抽屉浮层：常购清单一键复购 -->
-  <view wx:if="{{sheetType === 'quickRebuy'}}" class="sheet-mask" bindtap="closeSheet">
-    <view class="sheet-panel" catchtap="noop">
+    <!-- 抽屉：常购清单一键复购 -->
+    <view wx:if="{{sheetType === 'quickRebuy'}}" class="jf-popup-body">
       <view class="sheet-head">
         <view>
           <text class="sheet-title">常购清单一键复购</text>
           <text class="sheet-subtitle sheet-subtitle-emerald">记忆贵司上次实购箱数，一键导入购物车</text>
         </view>
-        <button class="btn-reset sheet-close-btn" bindtap="closeSheet">×</button>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
       </view>
       <scroll-view scroll-y="true" class="sheet-scroll-list">
         <view
@@ -565,7 +571,13 @@
           <view class="sheet-prod-copy" data-id="{{item.listingId}}" bindtap="onOpenDetail">
             <text class="sheet-prod-title ellipsis-1">{{item.title}}</text>
             <text class="sheet-rebuy-qty tnum">上次实购：{{item.lastPurchasedQty}}{{item.unitText}}</text>
-            <text class="sheet-prod-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
+            <jf-price
+              intText="{{item.priceInt}}"
+              decText="{{item.priceDec}}"
+              cents="{{item.unitPriceCents}}"
+              unit="{{item.unitText}}"
+              size="sm"
+            />
           </view>
           <button
             class="btn-soft-orange btn-sm"
@@ -593,7 +605,7 @@
         />
       </scroll-view>
     </view>
-  </view>
+  </t-popup>
 
   <fly-cart-orb id="flyOrb" />
 </view>

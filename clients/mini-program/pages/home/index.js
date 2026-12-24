@@ -222,6 +222,8 @@ function decorateQuickRebuy(item) {
     title: (item && item.title) || "常购货源",
     unitPriceCents,
     priceText: parts.text,
+    priceInt: parts.int,
+    priceDec: parts.dec,
     unitText,
     lastPurchasedQty: lastQty,
     minOrderQty: Math.max(1, Number((item && item.minOrderQty) || 1)),
@@ -302,6 +304,7 @@ Page({
     countdownH: "07",
     countdownM: "59",
     countdownS: "59",
+    flashRemainMs: 0,
     flashDeals: [],
     hotRankings: [],
     hotPreview: [],
@@ -374,6 +377,8 @@ Page({
     });
     ui.refreshCartBadge();
     if (this._flashEndsAtEpochMs > 0) {
+      const syncedNow = Date.now() + this._clockOffsetMs;
+      this.setData({ flashRemainMs: Math.max(0, this._flashEndsAtEpochMs - syncedNow) });
       this.startCountdownTimer();
     }
   },
@@ -455,6 +460,7 @@ Page({
         const flashEnds = Number(home.flashEndsAtEpochMs) || 0;
         this._clockOffsetMs = serverNow - Date.now();
         this._flashEndsAtEpochMs = flashEnds;
+        const flashRemainMs = flashEnds > 0 ? Math.max(0, flashEnds - serverNow) : 0;
 
         const kingkongList = buildKingkongList(home.kingkongCategories);
         const banners = buildBannerList(home.banners);
@@ -485,6 +491,7 @@ Page({
             lowestWholesalePriceText: lowestCents > 0 ? ui.money(lowestCents) : "",
             clearanceNegotiableCount: Math.max(0, Number(rawChannels.clearanceNegotiableCount) || 0),
           },
+          flashRemainMs,
           flashDeals,
           hotRankings,
           hotPreview: hotRankings.slice(0, 2),
@@ -522,6 +529,9 @@ Page({
                 image: x.image,
                 scene: x.scene,
                 priceText: x.priceText,
+                priceInt: x.priceInt,
+                priceDec: x.priceDec,
+                unitPriceCents: x.priceCents,
                 unitText: x.unitText,
               }));
         this.setData({
@@ -865,6 +875,29 @@ Page({
     return ui.quickAddToCart(this, e);
   },
 
+  onCardOpen(e) {
+    const id = e && e.detail && e.detail.id;
+    if (!id) return;
+    ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+  },
+
+  onCardAdd(e) {
+    const detail = (e && e.detail) || {};
+    const id = detail.id || "";
+    if (!id) return;
+    const item = this.data.items.find((x) => x.id === id);
+    if (
+      item &&
+      item.scene === "WHOLESALE" &&
+      !item.soldOut &&
+      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      ui.api.session()
+    ) {
+      this.triggerFlyOrb(e);
+    }
+    return ui.quickAddToCart(this, { currentTarget: { dataset: { id } } });
+  },
+
   onOpenDetail(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     if (!id) return;
@@ -920,6 +953,12 @@ Page({
       searchFocused: false,
       hasSession: Boolean(ui.api.session()),
     });
+  },
+
+  onPopupVisibleChange(e) {
+    if (e && e.detail && e.detail.visible === false) {
+      this.setData({ sheetType: "" });
+    }
   },
 
   closeSheet() {
