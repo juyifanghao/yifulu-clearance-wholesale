@@ -1,0 +1,149 @@
+<!-- 1. 限时特价横滑卡（216rpx，无截断高价） -->
+<view
+  wx:if="{{mode === 'flash' && item}}"
+  class="jfpc-flash"
+  hover-class="tap-scale"
+  hover-stay-time="70"
+  bindtap="onTapCard"
+>
+  <view class="jfpc-flash-thumb">
+    <image
+      class="jfpc-img"
+      src="{{imgSrc}}"
+      mode="aspectFill"
+      lazy-load="true"
+      binderror="onImgError"
+    />
+    <text wx:if="{{item.promoTag}}" class="jfpc-flash-badge ellipsis-1">{{item.promoTag}}</text>
+  </view>
+  <text class="jfpc-flash-title ellipsis-1">{{item.title}}</text>
+  <view class="jfpc-flash-price">
+    <jf-price
+      intText="{{item.priceInt}}"
+      decText="{{item.priceDec}}"
+      cents="{{item.unitPriceCents || item.priceCents || -1}}"
+      size="sm"
+    />
+  </view>
+  <view class="jfpc-flash-sub tnum">
+    <text class="ellipsis-1">{{item.minOrderQty || 1}}{{item.unitText || '件'}}起</text>
+    <text wx:if="{{item.soldCount > 0}}" class="jfpc-flash-sold">售{{item.soldCount}}</text>
+  </view>
+</view>
+
+<!-- 2. 双栏分类横卡（严格封顶 2 个决策信息位 + 88rpx 加购热区） -->
+<view
+  wx:elif="{{mode === 'row' && item}}"
+  class="jfpc-row"
+  hover-class="tap-fade"
+  hover-stay-time="70"
+  bindtap="onTapCard"
+>
+  <view class="jfpc-row-thumb">
+    <text class="jfpc-corner {{item.isClearance ? 'jfpc-corner-cl' : ''}}">{{item.sceneBadgeText || item.cornerText || (item.isClearance ? '清仓' : '直供')}}</text>
+    <image
+      class="jfpc-img"
+      src="{{imgSrc}}"
+      mode="aspectFill"
+      lazy-load="true"
+      binderror="onImgError"
+    />
+  </view>
+  <view class="jfpc-row-info">
+    <text class="jfpc-row-title ellipsis-2">{{item.title}}</text>
+    <view class="jfpc-row-tags">
+      <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-indigo">实拍验货</text>
+      <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-emerald">可议价</text>
+      <text wx:if="{{!item.isClearance}}" class="jfpc-tag jfpc-tag-orange">{{item.minOrderQty || 1}}{{item.unitText || '件'}}起批</text>
+      <text wx:if="{{!item.isClearance && item.supportsSampleBuy}}" class="jfpc-tag jfpc-tag-emerald">可拿样</text>
+      <text wx:if="{{!item.isClearance && !item.supportsSampleBuy && item.supportsMixedBatch}}" class="jfpc-tag jfpc-tag-orange">可混批</text>
+    </view>
+    <text class="jfpc-stock {{item.soldOut ? 'jfpc-stock-out' : ''}} ellipsis-1">{{item.stockText}}</text>
+    <view class="jfpc-bottom">
+      <view class="jfpc-price-slot">
+        <jf-price
+          intText="{{item.priceInt}}"
+          decText="{{item.priceDec}}"
+          unit="{{item.unitText}}"
+          size="md"
+        />
+      </view>
+      <view
+        wx:if="{{item.isClearance}}"
+        class="jfpc-bid-hit"
+        catchtap="onTapCard"
+      >
+        <view class="jfpc-bid-btn">议价</view>
+      </view>
+      <view
+        wx:if="{{!item.isClearance}}"
+        class="jfpc-add-hit"
+        hover-class="tap-scale"
+        catchtap="onTapAdd"
+        aria-label="加入购物车"
+      >
+        <view class="jfpc-add-circle">
+          <t-icon name="add" size="30rpx" color="#FFFFFF" />
+        </view>
+      </view>
+    </view>
+  </view>
+</view>
+
+<!-- 3. 首页 / 店铺双列精选瀑布流卡 -->
+<view
+  wx:elif="{{item}}"
+  class="jfpc-grid"
+  hover-class="tap-scale"
+  hover-stay-time="70"
+  bindtap="onTapCard"
+>
+  <view class="jfpc-grid-thumb">
+    <text class="jfpc-corner {{item.isClearance ? 'jfpc-corner-cl' : ''}}">{{item.cornerText || (item.isClearance ? '企业清仓' : '源头直供')}}</text>
+    <image
+      class="jfpc-img"
+      src="{{imgSrc}}"
+      mode="aspectFill"
+      lazy-load="true"
+      binderror="onImgError"
+    />
+  </view>
+  <view class="jfpc-grid-info">
+    <text class="jfpc-grid-title ellipsis-2">{{item.title}}</text>
+    <view class="jfpc-row-tags">
+      <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-indigo">实拍验货</text>
+      <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-emerald">可议价</text>
+      <text wx:if="{{!item.isClearance}}" class="jfpc-tag jfpc-tag-orange">{{item.minOrderQty || 1}}{{item.unitText || '件'}}起批</text>
+      <text wx:if="{{!item.isClearance && item.supportsMixedBatch}}" class="jfpc-tag jfpc-tag-emerald">可混批</text>
+    </view>
+    <view class="jfpc-bottom">
+      <view class="jfpc-price-slot">
+        <jf-price
+          intText="{{item.priceInt}}"
+          decText="{{item.priceDec}}"
+          unit="{{item.unitText}}"
+          size="md"
+        />
+        <text wx:if="{{item.stockText}}" class="jfpc-stock-sub ellipsis-1">{{item.stockText}}</text>
+      </view>
+      <view
+        wx:if="{{item.isClearance}}"
+        class="jfpc-bid-hit"
+        catchtap="onTapCard"
+      >
+        <view class="jfpc-bid-btn">议价</view>
+      </view>
+      <view
+        wx:if="{{!item.isClearance}}"
+        class="jfpc-add-hit"
+        hover-class="tap-scale"
+        catchtap="onTapAdd"
+        aria-label="加入购物车"
+      >
+        <view class="jfpc-add-circle">
+          <t-icon name="add" size="30rpx" color="#FFFFFF" />
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

@@ -5,6 +5,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 统一原生按压反馈态（消灭“按死图”手感） */
+.tap-scale {
+  transform: scale(0.97);
+  opacity: 0.92;
+  transition: transform 0.08s ease, opacity 0.08s ease;
+}
+
+.tap-fade {
+  opacity: 0.72;
+  transition: opacity 0.08s ease;
+}
+
+/* 44px(88rpx) 拇指热区外扩容器 */
+.hit-44 {
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .page-shell {
   min-height: 100vh;
   background-color: var(--bg-page);

@@ -1,22 +1,27 @@
-.fly-cart-orb {
+.fly-x-track {
   position: fixed;
-  top: 0;
-  left: 0;
   z-index: 200;
   pointer-events: none;
-  will-change: transform, opacity;
+  margin-left: -14rpx;
+  margin-top: -14rpx;
+  will-change: transform;
 }
 
-.fly-cart-orb-core {
-  width: 44rpx;
-  height: 44rpx;
+.fly-x-active {
+  transition: transform 0.38s linear;
+}
+
+.fly-y-orb {
+  width: 28rpx;
+  height: 28rpx;
   border-radius: 50%;
-  background: linear-gradient(135deg, #FF7426 0%, #E84B09 100%);
-  color: #FFFFFF;
-  font-size: 20rpx;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 6rpx 16rpx rgba(232, 75, 9, 0.35);
+  background: radial-gradient(circle at 35% 35%, #FFE4D4 0%, #F35B14 68%);
+  box-shadow: 0 6rpx 18rpx rgba(243, 91, 20, 0.55);
+  will-change: transform, opacity;
+  opacity: 1;
+}
+
+.fly-y-active {
+  transition: transform 0.38s cubic-bezier(0.32, -0.45, 0.72, 1), opacity 0.38s ease-in;
+  opacity: 0.25;
 }

@@ -142,6 +142,8 @@ declare const wx: {
     delay?: number;
     transformOrigin?: string;
   }): any;
+  vibrateShort?(options?: { type?: "heavy" | "medium" | "light" } & WxCallbacks): void;
+  pageScrollTo?(options: { scrollTop?: number; selector?: string; duration?: number; offsetTop?: number } & WxCallbacks): void;
 };
 
 declare function Page<T extends Record<string, any>>(

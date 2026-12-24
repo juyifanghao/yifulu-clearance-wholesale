@@ -1,0 +1,89 @@
+.jfp-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  min-width: 0;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.jfp-theme-red {
+  color: var(--red-price);
+}
+
+.jfp-theme-white {
+  color: #FFFFFF;
+}
+
+.jfp-theme-dark {
+  color: var(--text-1);
+}
+
+.jfp-sym {
+  font-weight: 700;
+  margin-right: 2rpx;
+  flex-shrink: 0;
+}
+
+.jfp-int {
+  font-weight: 800;
+  letter-spacing: -0.5rpx;
+}
+
+.jfp-dec {
+  font-weight: 700;
+}
+
+.jfp-unit {
+  margin-left: 3rpx;
+  font-weight: 400;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.jfp-theme-white .jfp-unit {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.jfp-orig {
+  margin-left: 8rpx;
+  text-decoration: line-through;
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+/* Size: sm (flash / mini) */
+.jfp-size-sm .jfp-sym { font-size: 20rpx; }
+.jfp-size-sm .jfp-int { font-size: 28rpx; }
+.jfp-size-sm .jfp-dec { font-size: 20rpx; }
+.jfp-size-sm .jfp-unit { font-size: 19rpx; }
+.jfp-size-sm .jfp-orig { font-size: 19rpx; }
+.jfp-size-sm.jfp-long .jfp-int { font-size: 24rpx; }
+.jfp-size-sm.jfp-long .jfp-dec { font-size: 18rpx; }
+
+/* Size: md (cards / list) */
+.jfp-size-md .jfp-sym { font-size: 22rpx; }
+.jfp-size-md .jfp-int { font-size: 34rpx; }
+.jfp-size-md .jfp-dec { font-size: 22rpx; }
+.jfp-size-md .jfp-unit { font-size: 20rpx; }
+.jfp-size-md .jfp-orig { font-size: 20rpx; }
+.jfp-size-md.jfp-long .jfp-int { font-size: 27rpx; }
+.jfp-size-md.jfp-long .jfp-dec { font-size: 20rpx; }
+
+/* Size: lg (orders / cart dock) */
+.jfp-size-lg .jfp-sym { font-size: 24rpx; }
+.jfp-size-lg .jfp-int { font-size: 38rpx; }
+.jfp-size-lg .jfp-dec { font-size: 24rpx; }
+.jfp-size-lg .jfp-unit { font-size: 22rpx; }
+.jfp-size-lg .jfp-orig { font-size: 22rpx; }
+.jfp-size-lg.jfp-long .jfp-int { font-size: 31rpx; }
+
+/* Size: hero (detail banner) */
+.jfp-size-hero .jfp-sym { font-size: 30rpx; }
+.jfp-size-hero .jfp-int { font-size: 50rpx; }
+.jfp-size-hero .jfp-dec { font-size: 28rpx; }
+.jfp-size-hero .jfp-unit { font-size: 24rpx; }
+.jfp-size-hero .jfp-orig { font-size: 24rpx; }
+.jfp-size-hero.jfp-long .jfp-int { font-size: 38rpx; }
+.jfp-size-hero.jfp-long .jfp-dec { font-size: 24rpx; }

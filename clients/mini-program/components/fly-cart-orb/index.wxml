@@ -1,7 +1,10 @@
 <view
   wx:if="{{visible}}"
-  class="fly-cart-orb"
-  style="transform: translate3d({{x}}px, {{y}}px, 0) translate(-50%, -50%) scale({{scale}}); opacity: {{opacity}};"
+  class="fly-x-track {{flying ? 'fly-x-active' : ''}}"
+  style="left: {{startX}}px; top: {{startY}}px; transform: translate3d({{dx}}px, 0, 0);"
 >
-  <view class="fly-cart-orb-core">+1</view>
+  <view
+    class="fly-y-orb {{flying ? 'fly-y-active' : ''}}"
+    style="transform: translate3d(0, {{dy}}px, 0) scale({{flying ? 0.42 : 1}});"
+  ></view>
 </view>
