@@ -8,7 +8,7 @@
         id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
         negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
         disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-        disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
+        disclosure_policy_version, disclosure_ownership_declaration, images_json, flaw_hotspots_json, supports_ship,
         supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
         supplier_id, supplier_sku_code, supplier_cost_cents,
         state, review_reason, published_at,
@@ -16,7 +16,7 @@
     </sql>
 
     <sql id="ClearanceLotAssetColumns">
-        lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit
+        lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit, allocated_price_cents
     </sql>
 
     <select id="selectById" resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotRow">
@@ -52,7 +52,7 @@
             #{id}, #{version}, #{merchantId}, #{stockId}, #{title}, #{categoryCode}, #{saleMode}, #{unitOrLotPriceCents},
             #{negotiable}, #{disclosureCondition}, #{disclosureDefects}, #{disclosureManufactureYear},
             #{disclosurePublicLocation}, #{disclosureHandoverTerms}, #{disclosureAfterSalesTerms},
-            #{disclosurePolicyVersion}, #{disclosureOwnershipDeclaration}, #{imagesJson}, #{supportsShip},
+            #{disclosurePolicyVersion}, #{disclosureOwnershipDeclaration}, #{imagesJson}, #{flawHotspotsJson}, #{supportsShip},
             #{supportsPickup}, #{deliveryFeeCents}, #{expiresAt}, #{fulfillmentMode},
             #{supplierId}, #{supplierSkuCode}, #{supplierCostCents},
             #{state}, #{reviewReason}, #{publishedAt},
@@ -78,6 +78,7 @@
             disclosure_policy_version = #{disclosurePolicyVersion},
             disclosure_ownership_declaration = #{disclosureOwnershipDeclaration},
             images_json = #{imagesJson},
+            flaw_hotspots_json = #{flawHotspotsJson},
             supports_ship = #{supportsShip},
             supports_pickup = #{supportsPickup},
             delivery_fee_cents = #{deliveryFeeCents},
@@ -105,7 +106,8 @@
             asset_ref_norm = #{item.assetRefNorm},
             name = #{item.name},
             quantity = #{item.quantity},
-            unit = #{item.unit}
+            unit = #{item.unit},
+            allocated_price_cents = #{item.allocatedPriceCents}
         WHERE lot_id = #{item.lotId}
           AND seq_no = #{item.seqNo}
     </update>
@@ -122,7 +124,7 @@
         ) VALUES
         <foreach collection="assets" item="item" separator=",">
             (#{item.lotId}, #{item.merchantId}, #{item.seqNo}, #{item.assetRef}, #{item.assetRefNorm},
-             #{item.name}, #{item.quantity}, #{item.unit})
+             #{item.name}, #{item.quantity}, #{item.unit}, #{item.allocatedPriceCents})
         </foreach>
     </insert>
 

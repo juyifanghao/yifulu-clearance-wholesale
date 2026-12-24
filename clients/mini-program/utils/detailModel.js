@@ -467,6 +467,238 @@ function resolveAppointmentIso(visitAt, visitDate, visitTime) {
   return Number.isFinite(dt.getTime()) ? dt.toISOString() : "";
 }
 
+const HOTSPOT_GRADE_LABELS = {
+  A: "A级准新",
+  B: "B级良品",
+  C: "C级明显瑕疵",
+  D: "D级需整备",
+};
+
+/**
+ * 规范化瑕疵等级文案（兼容 A/B/C/D 或后端已给中文等级）。
+ * @param {string} rawGrade
+ * @returns {string}
+ */
+function formatHotspotGrade(rawGrade) {
+  const text = String(rawGrade || "").trim();
+  if (!text) return "实拍记录";
+  const upper = text.toUpperCase();
+  if (Object.prototype.hasOwnProperty.call(HOTSPOT_GRADE_LABELS, upper)) {
+    return HOTSPOT_GRADE_LABELS[upper];
+  }
+  return text.endsWith("级") ? text : text;
+}
+
+/**
+ * 归一化后端 V11 `disclosure.flawHotspots` 实拍瑕疵坐标锚点；
+ * 严格校验 `xPct`/`yPct` 落在 0..100 有限区间，绝不伪造假坐标。
+ * @param {any} disclosure
+ * @param {any} [rawItem]
+ */
+function normalizeFlawHotspots(disclosure, rawItem) {
+  const rawList =
+    disclosure && Array.isArray(disclosure.flawHotspots)
+      ? disclosure.flawHotspots
+      : [];
+  const listingId = rawItem && rawItem.id ? String(rawItem.id) : "";
+  const hotspots = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const h = rawList[i];
+    if (!h || typeof h !== "object") continue;
+    const xRaw = Number(h.xPct);
+    const yRaw = Number(h.yPct);
+    if (!Number.isFinite(xRaw) || !Number.isFinite(yRaw)) continue;
+    const xPct = Math.max(4, Math.min(96, Math.round(xRaw)));
+    const yPct = Math.max(6, Math.min(94, Math.round(yRaw)));
+    const id = String(h.id || i + 1).trim();
+    const part = String(h.part || "实拍部位").trim();
+    const grade = String(h.grade || "").trim();
+    const gradeText = formatHotspotGrade(grade);
+    const note = String(h.note || "").trim();
+    const evidenceId = String(h.evidenceId || "").trim();
+    let evidenceUrl = "";
+    if (evidenceId && listingId) {
+      if (/^https?:\/\//i.test(evidenceId)) {
+        evidenceUrl = evidenceId;
+      } else {
+        const apiRef = require("./api");
+        const path =
+          "/api/media/" +
+          encodeURIComponent(listingId) +
+          "/" +
+          encodeURIComponent(evidenceId);
+        evidenceUrl =
+          apiRef && typeof apiRef.url === "function" ? apiRef.url(path) : path;
+      }
+    }
+    hotspots.push({
+      index: hotspots.length,
+      id,
+      displayNum: hotspots.length + 1,
+      xPct,
+      yPct,
+      grade,
+      gradeText,
+      gradeTone:
+        grade.toUpperCase() === "A"
+          ? "emerald"
+          : grade.toUpperCase() === "B"
+            ? "orange"
+            : "red",
+      part,
+      note: note || "详见仓管实拍图核验",
+      evidenceId,
+      evidenceUrl,
+    });
+  }
+  const defectNotes = String(
+    (disclosure && (disclosure.defectNotes || disclosure.defects)) || "",
+  ).trim();
+  const defectLines = defectNotes
+    ? defectNotes
+        .split(/[\n；;。]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  return {
+    hotspots,
+    hasHotspots: hotspots.length > 0,
+    hotspotCount: hotspots.length,
+    defectSummary: defectNotes,
+    defectLines,
+  };
+}
+
+/**
+ * 构建清仓整批实物子资产清单与分摊净值视图（整数分计算与总价守恒校验）。
+ * @param {any[]} assets
+ * @param {number} listingPriceCents
+ */
+function buildAssetAllocationView(assets, listingPriceCents) {
+  const list = Array.isArray(assets) ? assets : [];
+  const listed = Math.max(0, Math.round(Number(listingPriceCents) || 0));
+  let allocatedCount = 0;
+  let totalAllocatedCents = 0;
+  const rows = list.map((asset, idx) => {
+    const qty = Math.max(1, Math.round(Number(asset && asset.quantity) || 1));
+    const unit = String((asset && asset.unit) || "件").trim() || "件";
+    const rawAlloc = asset && asset.allocatedPriceCents;
+    const hasAlloc =
+      rawAlloc !== null &&
+      rawAlloc !== undefined &&
+      Number.isFinite(Number(rawAlloc)) &&
+      Number(rawAlloc) > 0;
+    const allocCents = hasAlloc ? Math.round(Number(rawAlloc)) : 0;
+    if (hasAlloc) {
+      allocatedCount += 1;
+      totalAllocatedCents += allocCents;
+    }
+    return {
+      key: String((asset && asset.assetRef) || idx),
+      index: idx + 1,
+      name: String((asset && asset.name) || "实物子资产").trim(),
+      quantity: qty,
+      unit,
+      assetRef: String((asset && asset.assetRef) || "").trim(),
+      hasAllocatedPrice: hasAlloc,
+      allocatedPriceCents: allocCents,
+      allocatedPriceText: hasAlloc ? money(allocCents) : "",
+    };
+  });
+  const hasAllocation = allocatedCount > 0;
+  const allAllocated = rows.length > 0 && allocatedCount === rows.length;
+  const conserved =
+    allAllocated && listed > 0 && totalAllocatedCents === listed;
+  return {
+    rows,
+    assetCount: rows.length,
+    hasAllocation,
+    allAllocated,
+    totalAllocatedCents,
+    totalAllocatedText: hasAllocation ? money(totalAllocatedCents) : "",
+    conserved,
+  };
+}
+
+/**
+ * 计算清仓在线议价滑块整数分边界（75%..98% 挂牌价，默认 90%）。
+ * @param {number} listingPriceCents
+ */
+function computeBidBounds(listingPriceCents) {
+  const listed = Math.max(0, Math.round(Number(listingPriceCents) || 0));
+  if (listed <= 0) {
+    return { minCents: 0, maxCents: 0, stepCents: 100, defaultCents: 0 };
+  }
+  const minCents = Math.max(1, Math.round((listed * 75) / 100));
+  const maxCents = Math.max(minCents, Math.round((listed * 98) / 100));
+  let stepCents = 100;
+  if (listed >= 1000000) {
+    stepCents = 10000;
+  } else if (listed >= 100000) {
+    stepCents = 1000;
+  } else if (listed < 1000) {
+    stepCents = 10;
+  }
+  const rawDefault = Math.round((listed * 90) / 100);
+  const alignedDefault =
+    minCents +
+    Math.floor(Math.max(0, rawDefault - minCents) / stepCents) * stepCents;
+  const defaultCents = Math.max(minCents, Math.min(maxCents, alignedDefault));
+  return { minCents, maxCents, stepCents, defaultCents };
+}
+
+/**
+ * 严格校验中国大陆 11 位手机号。
+ * @param {string} raw
+ * @returns {boolean}
+ */
+function isValidMobilePhone(raw) {
+  return /^1\d{10}$/.test(String(raw || "").trim());
+}
+
+/**
+ * 计算清仓挂牌有效期倒计时提示（零 UTC 字符串切片）。
+ * @param {string | null | undefined} expiresAt
+ * @param {number} [nowMs]
+ */
+function buildClearanceCountdown(expiresAt, nowMs) {
+  if (!expiresAt) {
+    return { expired: false, text: "", urgent: false };
+  }
+  const targetMs = Date.parse(String(expiresAt).trim());
+  if (!Number.isFinite(targetMs)) {
+    return { expired: false, text: timeText(String(expiresAt)), urgent: false };
+  }
+  const now = typeof nowMs === "number" ? nowMs : Date.now();
+  const diffMs = targetMs - now;
+  if (diffMs <= 0) {
+    return { expired: true, text: "已过挂牌有效期", urgent: true };
+  }
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days >= 1) {
+    return {
+      expired: false,
+      text: "距结束 " + days + " 天 " + hours + " 小时",
+      urgent: days <= 1,
+    };
+  }
+  if (hours >= 1) {
+    return {
+      expired: false,
+      text: "距结束 " + hours + " 小时 " + minutes + " 分",
+      urgent: true,
+    };
+  }
+  return {
+    expired: false,
+    text: "距结束不足 " + Math.max(1, minutes) + " 分钟",
+    urgent: true,
+  };
+}
+
 module.exports = {
   INQUIRE_PILLS_TAKE_ALL,
   INQUIRE_PILLS_PIECE,
@@ -483,4 +715,10 @@ module.exports = {
   buildUnavailableState,
   isPrecheckSoldOut,
   resolveAppointmentIso,
+  formatHotspotGrade,
+  normalizeFlawHotspots,
+  buildAssetAllocationView,
+  computeBidBounds,
+  isValidMobilePhone,
+  buildClearanceCountdown,
 };

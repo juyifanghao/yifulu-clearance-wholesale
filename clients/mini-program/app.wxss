@@ -1,6 +1,4 @@
-/* 聚方好货 1688 风格商业级 B2B 设计系统入口（按原层叠顺序模块化引入，页面专属样式已下沉至各页面 index.wxss） */
-@import "./styles/01-base-cards-badges.wxss";
-@import "./styles/02-forms-buttons-feedback.wxss";
-@import "./styles/03-catalog-shelf.wxss";
-@import "./styles/04-shared-trade-widgets.wxss";
-@import "./styles/05-u4-interactive.wxss";
+/* 聚方好货 旗舰 B2B 设计系统入口 */
+@import "./styles/tokens.wxss";
+@import "./styles/primitives.wxss";
+@import "./styles/trade.wxss";

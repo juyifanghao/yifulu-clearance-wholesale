@@ -1,122 +1,223 @@
-<import src="/templates/state.wxml"/>
-<view class="page">
-  <view wx:if="{{userId}}" class="buyer-hub">
-    <view class="buyer-hub-top">
-      <view class="group-head-left">
-        <view class="buyer-avatar">{{accountInitial || '买'}}</view>
-        <view class="buyer-meta">
-          <view class="buyer-name">{{accountText}}</view>
-          <view class="buyer-sub">买家服务中枢 · 交易与票据一站管理</view>
-        </view>
-      </view>
-      <navigator class="buyer-hub-link" url="/pages/account/index">常购补货 ›</navigator>
-    </view>
-
-    <view class="service-grid {{clearanceEnabled ? '' : 'service-grid-3'}}">
-      <navigator wx:if="{{clearanceEnabled}}" class="service-cell" url="{{quoteTargetUrl}}">
-        <view class="service-icon-wrap">
-          <image class="service-cell-img orders-service-img" src="/assets/icons/srv-quote.png" mode="aspectFit"/>
-        </view>
-        <view class="service-cell-label">议价/看货</view>
-        <view wx:if="{{quoteBadge > 0}}" class="service-badge tabular-nums">{{quoteBadge}}</view>
-      </navigator>
-      <navigator class="service-cell" url="/pages/aftersales/index">
-        <view class="service-icon-wrap">
-          <image class="service-cell-img orders-service-img" src="/assets/icons/srv-aftersales.png" mode="aspectFit"/>
-        </view>
-        <view class="service-cell-label">售后/退款</view>
-        <view wx:if="{{aftersalesBadge > 0}}" class="service-badge tabular-nums">{{aftersalesBadge}}</view>
-      </navigator>
-      <navigator class="service-cell" url="/pages/invoices/index">
-        <view class="service-icon-wrap">
-          <image class="service-cell-img orders-service-img" src="/assets/icons/srv-invoice.png" mode="aspectFit"/>
-        </view>
-        <view class="service-cell-label">我的发票</view>
-      </navigator>
-      <navigator class="service-cell" url="/pages/account/index">
-        <view class="service-icon-wrap">
-          <image class="service-cell-img orders-service-img" src="/assets/icons/srv-account.png" mode="aspectFit"/>
-        </view>
-        <view class="service-cell-label">账号/常购</view>
-      </navigator>
-    </view>
-  </view>
-
-  <scroll-view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" scroll-x="true" enable-flex="true" show-scrollbar="{{false}}" class="orders-tabs-scroll">
-    <view class="orders-tabs-track">
-      <view wx:for="{{tabs}}" wx:key="code" class="orders-tab {{stateFilter === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickTab">
-        <text>{{item.name}}</text>
-        <text wx:if="{{item.code && tabCounts[item.code] > 0}}" class="tab-count tabular-nums">{{tabCounts[item.code]}}</text>
+<view class="page-shell orders-page">
+  <!-- 顶部 5 大筛选 Tab（scroll-x 防小屏挤爆折行） -->
+  <scroll-view scroll-x="true" enhanced="true" show-scrollbar="{{false}}" class="order-tabs-scroll">
+    <view class="order-tabs-bar">
+      <view
+        wx:for="{{tabs}}"
+        wx:key="key"
+        class="ord-tab-item {{activeTab === item.key ? 'ord-tab-active' : ''}}"
+        hover-class="tap-fade"
+        data-key="{{item.key}}"
+        bindtap="pickTab"
+      >
+        <text class="ord-tab-lbl">{{item.label}}</text>
+        <text wx:if="{{item.key === 'PENDING_PAYMENT' && tabCounts.PENDING_PAYMENT > 0}}" class="ord-tab-badge">{{tabCounts.PENDING_PAYMENT}}</text>
+        <text wx:if="{{item.key === 'ACTIVE' && tabCounts.ACTIVE > 0}}" class="ord-tab-badge">{{tabCounts.ACTIVE}}</text>
+        <text wx:if="{{item.key === 'QUOTES' && quoteBadge > 0}}" class="ord-tab-badge">{{quoteBadge}}</text>
       </view>
     </view>
   </scroll-view>
 
-  <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error && authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重新加载</view>
-
-  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty-panel">
-    <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
-    <view class="empty-panel-title">暂无相关订单记录</view>
-    <view class="empty-panel-desc">{{wholesaleEnabled && clearanceEnabled ? '浏览源头批发与清仓专场下单后，可在此实时追踪发货、核销与开票进度' : (wholesaleEnabled ? '浏览源头批发专场下单后，可在此实时追踪发货、核销与开票进度' : '浏览企业清仓专场下单后，可在此实时追踪发货、核销与开票进度')}}</view>
-    <view class="empty-panel-action">
-      <navigator wx:if="{{wholesaleEnabled}}" url="/pages/wholesale/index" open-type="switchTab" class="btn btn-primary">去逛源头批发</navigator>
-      <navigator wx:elif="{{clearanceEnabled}}" url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">去逛企业清仓</navigator>
-      <navigator wx:else="" url="/pages/home/index" open-type="switchTab" class="btn btn-primary">返回商城首页</navigator>
-    </view>
+  <view wx:if="{{!loggedIn}}" class="orders-state-wrap">
+    <state-panel
+      title="登录后查看采购订单"
+      desc="实时跟踪支付倒计时、8位自提核销码、子资产退差与13%专票"
+      actionText="微信一键登录"
+      bindaction="goLogin"
+    />
   </view>
 
-  <view wx:for="{{items}}" wx:key="id" class="order-card" data-id="{{item.id}}" bindtap="openOrder">
-    <view class="order-head">
-      <view class="row-inline order-head-left">
-        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneText}}</text>
-        <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-blue' : 'tag-gray'}}">{{item.deliveryText}}</text>
-        <text class="ref-no">订单 {{item.shortNo}}</text>
-      </view>
-      <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>
+  <view wx:elif="{{loading}}">
+    <page-skeleton variant="list" rows="{{4}}" />
+  </view>
+
+  <view wx:elif="{{loggedIn}}">
+    <view wx:if="{{error}}" class="jf-error-banner">
+      <text>{{error}}</text>
     </view>
 
-    <view wx:if="{{item.isPickup && item.pickupPointSummary}}" class="pickup-brief order-pickup-brief">
-      <image class="order-pickup-icon" src="/assets/icons/location.png" mode="aspectFit"/>
-      <text class="subtext order-pickup-text">自提门店：{{item.pickupPointSummary}}</text>
-    </view>
-
-    <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="order-line-row">
-      <image wx:if="{{line.thumb}}" class="order-thumb" src="{{line.thumb}}" mode="aspectFill" data-order-id="{{item.id}}" data-line-id="{{line.lineId}}" data-evidence-id="{{line.evidenceId}}" binderror="onThumbError"/>
-      <view wx:else="" class="order-thumb order-thumb-fallback">
-        <image class="order-thumb-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
-      </view>
-      <view class="line-body">
-        <view class="order-line-title">{{line.title}}</view>
-        <view class="row-between order-line-meta">
-          <text class="muted tabular-nums">数量 ×{{line.quantity}}</text>
-          <text class="order-line-price tabular-nums">¥{{line.goodsText}}</text>
+    <!-- 前 4 个订单列表 Tab -->
+    <view wx:if="{{activeTab !== 'QUOTES'}}" class="orders-list">
+      <view wx:if="{{orders.length === 0}}" class="orders-state-wrap">
+        <state-panel
+          title="暂无相关订单"
+          desc="{{clearanceEnabled ? '去首页挑选源头批发好货或企业清仓特价资产' : '去首页挑选源头批发好货'}}"
+          actionText="{{wholesaleEnabled ? '去首页逛逛' : '去逛企业清仓'}}"
+          bindaction="{{wholesaleEnabled ? 'goHome' : 'goClearance'}}"
+        />
+        <view class="service-grid-3">
+          <view wx:if="{{wholesaleEnabled}}" class="service-cell" hover-class="tap-fade" bindtap="goHome">
+            <text>源头批发</text>
+          </view>
+          <view wx:if="{{clearanceEnabled}}" class="service-cell" hover-class="tap-fade" bindtap="goClearance">
+            <text>去逛企业清仓</text>
+          </view>
+          <view wx:if="{{clearanceEnabled}}" class="service-cell" hover-class="tap-fade" bindtap="goQuotesCenter">
+            <text>议价与看货</text>
+          </view>
         </view>
       </view>
-    </view>
-    <view wx:if="{{item.moreLineCount}}" class="muted order-more-lines tabular-nums">等共 {{item.lines.length}} 款商品</view>
 
-    <view wx:if="{{item.isPaymentException}}" class="note order-notice">
-      付款异常：款项 ¥{{item.totalText}} 已收到，因原订单已超期关闭，订单暂停履约，无需再次付款。
-    </view>
-    <view wx:elif="{{item.isRefundedException}}" class="note order-notice">
-      异常收款已全额退回 ¥{{item.refundedText}}，原订单已关闭，无需再次付款。
-    </view>
+      <view wx:for="{{orders}}" wx:key="id" class="ord-card">
+        <view class="ord-card-head flex-between" hover-class="tap-fade" data-id="{{item.id}}" bindtap="goOrderDetail">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-indigo" wx:if="{{item.isClearance}}">清仓</text>
+            <text class="tag-orange" wx:if="{{!item.isClearance && item.sceneText}}">{{item.sceneText}}</text>
+            <text class="ord-no tnum">订单 {{item.shortNo}}</text>
+          </view>
+          <text class="ord-state">{{item.stateText}}</text>
+        </view>
 
-    <view class="row-between order-total-row">
-      <text class="muted tabular-nums">{{item.createdText || '近期下单'}}</text>
-      <view class="order-total-right">
-        <text class="muted tabular-nums">共 {{item.totalPieces}} 件 · {{item.paymentState === 'PAID' ? '实付' : (item.isPaymentException ? '异常实收' : (item.isRefundedException ? '已退回' : (item.state === 'CANCELLED' ? '合计' : '应付')))}} </text>
-        <text class="price order-total-price tabular-nums">¥{{item.isRefundedException ? item.refundedText : item.totalText}}</text>
+        <view class="ord-card-body flex-row" hover-class="tap-fade" data-id="{{item.id}}" bindtap="goOrderDetail">
+          <view class="ord-thumbs flex-row">
+            <image
+              wx:for="{{item.thumbs}}"
+              wx:key="lineId"
+              wx:for-item="th"
+              class="ord-thumb"
+              src="{{th.thumb}}"
+              mode="aspectFill"
+            />
+          </view>
+          <view class="flex-1 ord-meta">
+            <view class="ord-title ellipsis-2">{{item.title}}</view>
+            <view class="ord-sub tnum">{{item.createdText}} · 共 {{item.totalQty}} 件</view>
+          </view>
+        </view>
+
+        <!-- 待自提 8 位核销码高亮条 -->
+        <view wx:if="{{item.pickupCode}}" class="ord-pickup-bar flex-between">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-emerald">自提核销码</text>
+            <text class="ord-pickup-code tnum">{{item.pickupCodeDisplay}}</text>
+          </view>
+          <button
+            class="btn-reset ord-copy-btn"
+            data-code="{{item.pickupCode}}"
+            bindtap="copyPickupCode"
+          >复制</button>
+        </view>
+
+        <!-- 部分退款差价提示 -->
+        <view wx:if="{{item.refundedCents > 0}}" class="ord-refund-bar tnum">
+          已退差价 ¥{{item.refundedText}} · 可开票实付净额 ¥{{item.netText}}
+        </view>
+        <view wx:if="{{item.heldRefundCents > 0}}" class="ord-hold-bar tnum">
+          售后处理中（冻结退款 ¥{{item.heldRefundText}}）
+        </view>
+
+        <view class="ord-card-foot">
+          <view class="ord-amount-row">
+            <text class="ord-amount-lbl">{{item.refundedCents > 0 ? '实付净额' : '应付总额'}}</text>
+            <jf-price intText="{{item.netInt}}" decText="{{item.netDec}}" size="lg" />
+          </view>
+
+          <view wx:if="{{(item.isPendingPay && !item.payExpired) || item.isActive || item.canOpenPartialClaim || item.canOpenInvoice}}" class="ord-actions-row">
+            <button
+              wx:if="{{item.isPendingPay && !item.payExpired}}"
+              class="btn-primary-orange btn-sm"
+              hover-class="tap-scale"
+              data-id="{{item.id}}"
+              bindtap="goOrderDetail"
+            >去支付</button>
+            <button
+              wx:if="{{item.isActive}}"
+              class="btn-primary-orange btn-sm"
+              hover-class="tap-scale"
+              data-id="{{item.id}}"
+              bindtap="goOrderDetail"
+            >{{item.isPickup ? '查看提货码' : '确认签收'}}</button>
+            <button
+              wx:if="{{item.canOpenPartialClaim}}"
+              class="btn-soft-orange btn-sm"
+              hover-class="tap-scale"
+              data-id="{{item.id}}"
+              bindtap="goAfterSales"
+            >子资产退差</button>
+            <button
+              wx:if="{{item.canOpenInvoice}}"
+              class="btn-emerald btn-sm"
+              hover-class="tap-scale"
+              data-id="{{item.id}}"
+              bindtap="goInvoices"
+            >{{item.hasIssuedInvoice ? '查看专票' : '开13%专票'}}</button>
+          </view>
+        </view>
       </view>
+
+      <view wx:if="{{loadingMore}}" class="ord-more-tip">正在加载更多订单...</view>
+      <view wx:if="{{!hasMore && orders.length > 0}}" class="ord-more-tip">已展示全部订单</view>
     </view>
 
-    <view class="card-actions">
-      <view class="btn btn-sm {{item.isPrimaryHighlight ? 'btn-primary' : 'btn-outline'}}">
-        {{item.primaryAction}}
+    <!-- 第 5 个 Tab：议价 · 看货 -->
+    <view wx:if="{{activeTab === 'QUOTES'}}" class="orders-list">
+      <view wx:if="{{quotesEmpty}}" class="orders-state-wrap">
+        <state-panel
+          title="暂无议价或看货预约"
+          desc="在清仓批次详情页可发起在线议价或预约到仓实地看货"
+          actionText="前往议价中心"
+          bindaction="goQuotesCenter"
+        />
+      </view>
+
+      <view wx:if="{{quotes.length > 0}}" class="ord-section-label">清仓议价单 ({{quotes.length}})</view>
+      <view wx:for="{{quotes}}" wx:key="id" class="ord-card">
+        <view class="ord-card-head flex-between">
+          <text class="ord-no tnum">议价单 {{item.shortNo}}</text>
+          <text class="ord-state">{{item.stateText}}</text>
+        </view>
+        <view class="ord-quote-body">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-indigo">{{item.saleModeText}}</text>
+            <text class="text-2 tnum" style="font-size: 24rpx;">数量 {{item.quantity}}</text>
+          </view>
+          <view wx:if="{{item.message}}" class="ord-sub">{{item.message}}</view>
+          <view class="ord-sub tnum" wx:if="{{item.expiresText}}">有效期至 {{item.expiresText}}</view>
+        </view>
+        <view class="ord-card-foot">
+          <view class="ord-amount-row">
+            <text class="ord-amount-lbl">核准/出价</text>
+            <jf-price intText="{{item.totalInt}}" decText="{{item.totalDec}}" size="lg" />
+          </view>
+          <view wx:if="{{item.canAccept || item.orderId}}" class="ord-actions-row">
+            <button
+              wx:if="{{item.canAccept}}"
+              class="btn-primary-orange btn-sm"
+              hover-class="tap-scale"
+              disabled="{{busy}}"
+              data-id="{{item.id}}"
+              bindtap="acceptQuoteToOrder"
+            >按核准价转订单</button>
+            <button
+              wx:if="{{item.orderId}}"
+              class="btn-soft-orange btn-sm"
+              hover-class="tap-scale"
+              data-id="{{item.orderId}}"
+              bindtap="goOrderDetail"
+            >查看订单</button>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{appointments.length > 0}}" class="ord-section-label">到仓看货预约 ({{appointments.length}})</view>
+      <view wx:for="{{appointments}}" wx:key="id" class="ord-card">
+        <view class="ord-card-head flex-between">
+          <text class="ord-no tnum">预约单 {{item.shortNo}}</text>
+          <text class="{{item.isAccepted ? 'ord-state-ok' : 'ord-state'}}">{{item.stateText}}</text>
+        </view>
+        <view class="ord-quote-body">
+          <view class="ord-sub tnum">预约时间：{{item.requestedText || '待协商'}}</view>
+          <view wx:if="{{item.message}}" class="ord-sub">留言：{{item.message}}</view>
+          <view wx:if="{{item.reply}}" class="ord-pickup-bar" style="margin-top: 12rpx;">
+            <text class="text-emerald font-bold" style="font-size: 22rpx;">仓库回复：{{item.reply}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="ord-quotes-link flex-center" hover-class="tap-fade" bindtap="goQuotesCenter">
+        <text class="text-orange font-bold" style="font-size: 26rpx;">进入完整议价与看货中心</text>
+        <t-icon name="chevron-right" size="28rpx" color="#F35B14" />
       </view>
     </view>
   </view>
-
-  <view wx:if="{{busy}}" class="load-more">正在加载订单…</view>
-  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多订单</view>
 </view>

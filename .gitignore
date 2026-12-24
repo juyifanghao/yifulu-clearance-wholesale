@@ -29,6 +29,7 @@ market-app/src/main/resources/static/console/
 *.jks
 .DS_Store
 node_modules/
+clients/mini-program/miniprogram_npm/
 clients/mini-program/project.private.config.json
 verification/results/
 FILE_MANIFEST.json

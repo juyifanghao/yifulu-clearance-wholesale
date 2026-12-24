@@ -1,0 +1,7 @@
+<view class="jfp-wrap jfp-size-{{size}} jfp-theme-{{theme}} {{isLong ? 'jfp-long' : ''}} tnum">
+  <text class="jfp-sym">¥</text>
+  <text class="jfp-int">{{resolvedInt}}</text>
+  <text wx:if="{{resolvedDec}}" class="jfp-dec">{{resolvedDec}}</text>
+  <text wx:if="{{unit}}" class="jfp-unit">/{{unit}}</text>
+  <text wx:if="{{originalText}}" class="jfp-orig">¥{{originalText}}</text>
+</view>

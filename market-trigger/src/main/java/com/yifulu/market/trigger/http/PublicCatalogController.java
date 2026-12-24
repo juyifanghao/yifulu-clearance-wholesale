@@ -2,9 +2,11 @@ package com.yifulu.market.trigger.http;
 
 import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
 import com.yifulu.market.api.dto.catalog.CatalogItemResponseDTO;
+import com.yifulu.market.api.dto.catalog.PortalHomeResponseDTO;
 import com.yifulu.market.api.dto.operations.HealthResponseDTO;
 import com.yifulu.market.api.dto.common.PageResponseDTO;
 import com.yifulu.market.api.dto.merchant.ShopResponseDTO;
+import com.yifulu.market.cases.catalog.PortalHomeQueryService;
 import com.yifulu.market.cases.operations.EvidenceCases;
 import com.yifulu.market.cases.identity.IdentityCases;
 import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
@@ -14,6 +16,7 @@ import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.HttpStatusMapper;
@@ -45,6 +48,7 @@ public class PublicCatalogController {
     private final WechatShippingSyncCases wechatShipping;
     private final LogisticsQueryCases logistics;
     private volatile WechatSubscriptionNotifyPort wechatSubscriptionNotifier = WechatSubscriptionNotifyPort.NOOP;
+    private volatile PortalHomeQueryService portalHomeQueryService;
 
     public PublicCatalogController(
             ReadOnlyCaseRuntime runtime,
@@ -70,6 +74,42 @@ public class PublicCatalogController {
         this.wechatSubscriptionNotifier = wechatSubscriptionNotifier != null
                 ? wechatSubscriptionNotifier
                 : WechatSubscriptionNotifyPort.NOOP;
+    }
+
+    @Resource
+    public void setPortalHomeQueryService(PortalHomeQueryService portalHomeQueryService) {
+        this.portalHomeQueryService = portalHomeQueryService;
+    }
+
+    @GetMapping("/api/portal/home")
+    public PortalHomeResponseDTO portalHome(HttpServletRequest request) {
+        PortalHomeQueryService service = Objects.requireNonNull(portalHomeQueryService, "portalHomeQueryService");
+        return service.loadHome(resolveOptionalActor(request));
+    }
+
+    private Actor resolveOptionalActor(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        var cached = RequestContext.getActor(request);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            return null;
+        }
+        String token = authHeader.substring("Bearer ".length());
+        if (token.isBlank()) {
+            return null;
+        }
+        try {
+            Actor authenticated = identity.authenticate(token);
+            RequestContext.setActor(request, authenticated);
+            return authenticated;
+        } catch (BusinessException ex) {
+            return null;
+        }
     }
 
     @GetMapping("/api/health")

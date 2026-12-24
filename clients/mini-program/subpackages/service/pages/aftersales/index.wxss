@@ -1,0 +1,555 @@
+.af-page {
+  padding-bottom: calc(56rpx + env(safe-area-inset-bottom));
+}
+
+.af-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  background: #FFFFFF;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.af-tab {
+  flex: 1;
+  text-align: center;
+  padding: 24rpx 0;
+  font-size: 28rpx;
+  color: var(--text-2);
+  font-weight: 600;
+  position: relative;
+}
+
+.af-tab-active {
+  color: var(--orange-deep);
+  font-weight: 700;
+}
+
+.af-tab-active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 64rpx;
+  height: 6rpx;
+  border-radius: 999rpx;
+  background: var(--orange-main);
+}
+
+.af-body {
+  padding: 20rpx 24rpx;
+}
+
+.af-order-card,
+.af-card,
+.af-case-card {
+  margin-bottom: 20rpx;
+}
+
+.af-takeall-tip {
+  margin-top: 12rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  background: var(--indigo-light);
+  color: var(--indigo-cl);
+  font-size: 22rpx;
+}
+
+.af-card-head {
+  margin-bottom: 16rpx;
+}
+
+.af-card-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--text-1);
+  margin-bottom: 16rpx;
+}
+
+.af-mode-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.af-mode-chip {
+  flex: 1;
+  min-width: 200rpx;
+  padding: 16rpx 14rpx;
+  border-radius: 16rpx;
+  background: var(--bg-muted);
+  border: 2rpx solid var(--line);
+}
+
+.af-mode-active {
+  background: var(--orange-light);
+  border-color: var(--orange-main);
+}
+
+.af-mode-active-indigo {
+  background: var(--indigo-light);
+  border-color: var(--indigo-btn);
+}
+
+.af-mode-active-emerald {
+  background: var(--emerald-light);
+  border-color: var(--emerald);
+}
+
+.af-mode-name {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.af-mode-desc {
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: var(--text-3);
+}
+
+/* 子资产清单 */
+.af-asset-item {
+  padding: 18rpx;
+  border-radius: 16rpx;
+  background: var(--bg-muted);
+  border: 1rpx solid var(--line);
+  margin-bottom: 14rpx;
+}
+
+.af-asset-selected {
+  background: #EEF0FF;
+  border-color: #C7CCFA;
+}
+
+.af-asset-head {
+  gap: 14rpx;
+  align-items: center;
+}
+
+.af-check {
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 10rpx;
+  border: 2rpx solid #CBD5E1;
+  background: #FFFFFF;
+  color: #FFFFFF;
+  font-size: 24rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.af-check-on {
+  background: var(--emerald);
+  border-color: var(--emerald);
+}
+
+.af-asset-inputs {
+  display: flex;
+  gap: 14rpx;
+  margin-top: 14rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx dashed #C7CCFA;
+}
+
+.af-mini-field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  background: #FFFFFF;
+  border: 1rpx solid var(--line);
+  border-radius: 12rpx;
+  padding: 10rpx 14rpx;
+  gap: 8rpx;
+}
+
+.af-mini-label {
+  font-size: 22rpx;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.af-mini-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 26rpx;
+  font-weight: 700;
+  text-align: right;
+}
+
+.af-subtotal-row {
+  padding-top: 12rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.af-type-pills,
+.af-reason-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+}
+
+.af-pill,
+.af-reason-chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: var(--bg-muted);
+  border: 1rpx solid var(--line);
+  font-size: 24rpx;
+  color: var(--text-2);
+}
+
+.af-pill-active {
+  background: var(--orange-light);
+  border-color: var(--orange-main);
+  color: var(--orange-deep);
+  font-weight: 700;
+}
+
+.af-pill-disabled {
+  opacity: 0.45;
+}
+
+.af-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.af-picker-val {
+  font-size: 24rpx;
+  color: var(--orange-deep);
+  font-weight: 600;
+}
+
+.af-line-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.af-line-row:last-child {
+  border-bottom: none;
+}
+
+.af-line-thumb {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 12rpx;
+  background: var(--bg-muted);
+}
+
+.af-stepper {
+  display: flex;
+  align-items: center;
+  border: 1rpx solid var(--line);
+  border-radius: 12rpx;
+  overflow: hidden;
+}
+
+.af-step-btn {
+  width: 52rpx;
+  height: 52rpx;
+  line-height: 50rpx;
+  text-align: center;
+  background: var(--bg-muted);
+  font-size: 28rpx;
+  font-weight: 700;
+}
+
+.af-step-off {
+  opacity: 0.35;
+}
+
+.af-step-val {
+  min-width: 52rpx;
+  text-align: center;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.af-freight-row {
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.af-comp-input {
+  width: 176rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  background: var(--bg-muted);
+  border: 1rpx solid var(--line);
+  text-align: right;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+/* 账税守恒绿色卡片 */
+.af-tax-card {
+  margin-bottom: 20rpx;
+  padding: 22rpx 24rpx;
+  border-radius: 24rpx;
+  background: #ECFDF5;
+  border: 2rpx solid #A7F3D0;
+}
+
+.af-tax-title {
+  font-size: 26rpx;
+  font-weight: 800;
+  color: #065F46;
+}
+
+.af-tax-grid {
+  margin-top: 14rpx;
+}
+
+.af-tax-row {
+  font-size: 24rpx;
+  color: #047857;
+  margin-bottom: 8rpx;
+}
+
+.af-tax-divider {
+  border-top: 1rpx dashed #6EE7B7;
+  margin: 10rpx 0;
+}
+
+.af-tax-net {
+  font-size: 26rpx;
+  font-weight: 800;
+  color: #065F46;
+}
+
+.af-tax-net-val {
+  font-size: 36rpx;
+  color: #059669;
+}
+
+.af-tax-sub {
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: #047857;
+}
+
+.af-textarea {
+  width: 100%;
+  height: 150rpx;
+  padding: 16rpx;
+  border-radius: 16rpx;
+  background: var(--bg-muted);
+  border: 1rpx solid var(--line);
+  font-size: 26rpx;
+  box-sizing: border-box;
+}
+
+.af-ev-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+  margin-top: 18rpx;
+}
+
+.af-ev-thumb-wrap,
+.af-ev-add {
+  position: relative;
+  width: 136rpx;
+  height: 136rpx;
+  border-radius: 14rpx;
+  overflow: hidden;
+}
+
+.af-ev-thumb {
+  width: 100%;
+  height: 100%;
+}
+
+.af-ev-del {
+  position: absolute;
+  top: 4rpx;
+  right: 4rpx;
+  width: 34rpx;
+  height: 34rpx;
+  line-height: 30rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  background: rgba(15, 23, 42, 0.72);
+  color: #FFFFFF;
+  font-size: 24rpx;
+}
+
+.af-ev-add {
+  border: 2rpx dashed #CBD5E1;
+  background: var(--bg-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+}
+
+.af-ev-plus {
+  font-size: 44rpx;
+  line-height: 1;
+}
+
+.af-ev-tip {
+  font-size: 20rpx;
+  margin-top: 6rpx;
+}
+
+.af-submit-wrap {
+  margin-top: 8rpx;
+}
+
+/* 售后记录卡片 */
+.af-case-head {
+  margin-bottom: 12rpx;
+}
+
+.af-state-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.af-state-active {
+  background: var(--orange-light);
+  color: var(--orange-deep);
+}
+
+.af-state-done {
+  background: var(--emerald-light);
+  color: var(--emerald);
+}
+
+.af-state-muted {
+  background: var(--bg-muted);
+  color: var(--text-2);
+}
+
+.af-case-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 24rpx;
+  color: var(--text-2);
+  margin-bottom: 10rpx;
+}
+
+.af-claims-box {
+  padding: 12rpx 14rpx;
+  border-radius: 12rpx;
+  background: #EEF0FF;
+  margin-bottom: 10rpx;
+}
+
+.af-claim-line {
+  font-size: 22rpx;
+  color: var(--indigo-cl);
+  margin-bottom: 4rpx;
+}
+
+.af-claim-line:last-child {
+  margin-bottom: 0;
+}
+
+.af-counter-banner {
+  padding: 12rpx 14rpx;
+  border-radius: 12rpx;
+  background: #FEF3C7;
+  color: #92400E;
+  font-size: 23rpx;
+  margin-bottom: 10rpx;
+}
+
+.af-case-reason {
+  font-size: 24rpx;
+  color: var(--text-1);
+  line-height: 1.45;
+}
+
+.af-case-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10rpx;
+  margin-top: 16rpx;
+}
+
+button.af-act-btn {
+  width: auto;
+  margin: 0;
+  padding: 0 20rpx;
+}
+
+.af-timeline {
+  margin-top: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.af-tl-row {
+  display: flex;
+  gap: 14rpx;
+  margin-bottom: 14rpx;
+}
+
+.af-tl-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 999rpx;
+  background: #CBD5E1;
+  margin-top: 10rpx;
+  flex-shrink: 0;
+}
+
+.af-tl-dot-active {
+  background: var(--orange-main);
+}
+
+.af-sheet-head {
+  margin-bottom: 18rpx;
+}
+
+button.af-sheet-close {
+  margin: 0;
+  padding: 0;
+  width: 56rpx;
+  height: 56rpx;
+  line-height: 52rpx;
+  border-radius: 999rpx;
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-size: 36rpx;
+  border: none;
+}
+
+button.af-sheet-close::after {
+  border: none;
+}
+
+button.af-modal-btn {
+  width: 100%;
+  margin: 20rpx 0 0;
+}
+
+.af-modal-dual {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+button.af-dual-btn {
+  width: auto;
+  margin: 0;
+}

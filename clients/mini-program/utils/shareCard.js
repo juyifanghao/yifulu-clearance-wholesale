@@ -124,7 +124,7 @@ function buildProductSharePayload(detail, options) {
   const title = String(safe.title || `${brand.brandName}精选好货`).trim();
   const scene = String(safe.scene || "WHOLESALE").trim().toUpperCase();
   const path = id
-    ? "/pages/detail/index?id=" + encodeURIComponent(id)
+    ? "/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id)
     : "/pages/home/index";
   const imageUrl = pickFirstImageUrl(safe, apiBase);
 
@@ -169,7 +169,8 @@ function buildShopSharePayload(shop, options) {
   const merchantId = String(safe.merchantId || safe.id || "").trim();
   const shopName = String(safe.shopName || safe.merchantName || "源头好店").trim();
   const path = merchantId
-    ? "/pages/shop/index?merchantId=" + encodeURIComponent(merchantId)
+    ? "/subpackages/catalog/pages/shop/index?merchantId=" +
+      encodeURIComponent(merchantId)
     : "/pages/home/index";
 
   let imageUrl = "";
@@ -259,7 +260,8 @@ function buildCartSharePayload(groups) {
   return {
     title: `【采购清单】${previewNames}${suffix}${totalPart}`,
     path: singleId
-      ? "/pages/detail/index?id=" + encodeURIComponent(singleId)
+      ? "/subpackages/catalog/pages/detail/index?id=" +
+        encodeURIComponent(singleId)
       : "/pages/home/index",
     imageUrl: firstImage,
   };

@@ -1,0 +1,269 @@
+.jfpc-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background-color: var(--bg-muted);
+}
+
+.jfpc-corner {
+  position: absolute;
+  top: 10rpx;
+  left: 10rpx;
+  z-index: 2;
+  padding: 4rpx 10rpx;
+  border-radius: var(--radius-tag);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
+}
+
+.jfpc-corner-cl {
+  background: linear-gradient(135deg, var(--indigo-btn) 0%, var(--indigo-cl) 100%);
+}
+
+.jfpc-row-tags {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  gap: 8rpx;
+}
+
+.jfpc-tag {
+  font-size: 20rpx;
+  font-weight: 600;
+  padding: 2rpx 10rpx;
+  border-radius: var(--radius-tag);
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jfpc-tag-orange {
+  background-color: var(--orange-light);
+  color: var(--orange-deep);
+  border: 1rpx solid var(--orange-border);
+}
+
+.jfpc-tag-emerald {
+  background-color: var(--emerald-light);
+  color: var(--emerald);
+  border: 1rpx solid var(--emerald-border);
+}
+
+.jfpc-tag-indigo {
+  background-color: var(--indigo-light);
+  color: var(--indigo-cl);
+  border: 1rpx solid var(--indigo-border);
+}
+
+.jfpc-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+
+.jfpc-price-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.jfpc-stock-sub {
+  font-size: 20rpx;
+  color: var(--text-3);
+}
+
+/* 88rpx×88rpx 拇指热区外扩（视觉圆钮仍精致保持 52rpx） */
+.jfpc-add-hit {
+  width: 88rpx;
+  height: 88rpx;
+  margin: -18rpx -18rpx -18rpx 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.jfpc-add-circle {
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
+  box-shadow: var(--shadow-orange);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jfpc-bid-hit {
+  min-height: 80rpx;
+  margin: -16rpx -10rpx -16rpx 0;
+  padding: 0 10rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.jfpc-bid-btn {
+  height: 50rpx;
+  padding: 0 20rpx;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, var(--indigo-btn) 0%, var(--indigo-cl) 100%);
+  color: #FFFFFF;
+  font-size: 22rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Mode 1: Flash card (216rpx horizontal scroll) */
+.jfpc-flash {
+  width: 216rpx;
+  flex-shrink: 0;
+  background-color: #FFFFFF;
+  border: 1rpx solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.jfpc-flash-thumb {
+  position: relative;
+  width: 196rpx;
+  height: 156rpx;
+  border-radius: 10rpx;
+  overflow: hidden;
+  background-color: var(--bg-muted);
+}
+
+.jfpc-flash-badge {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  max-width: 100%;
+  padding: 3rpx 10rpx;
+  border-radius: 0 10rpx 0 0;
+  background-color: var(--red-tag-bg);
+  color: #FFFFFF;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.jfpc-flash-title {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--text-1);
+  line-height: 1.3;
+}
+
+.jfpc-flash-price {
+  margin-top: 6rpx;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.jfpc-flash-sub {
+  margin-top: 6rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6rpx;
+  font-size: 20rpx;
+  color: var(--text-2);
+}
+
+.jfpc-flash-sold {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+/* Mode 2: Row card (Category dual-pane) */
+.jfpc-row {
+  display: flex;
+  flex-direction: row;
+  gap: 16rpx;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.jfpc-row-thumb {
+  position: relative;
+  width: 148rpx;
+  height: 148rpx;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-muted);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.jfpc-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6rpx;
+}
+
+.jfpc-row-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.35;
+}
+
+.jfpc-stock {
+  font-size: 20rpx;
+  color: var(--emerald);
+}
+
+.jfpc-stock-out {
+  color: var(--text-3);
+}
+
+/* Mode 3: Grid card (Home / Shop feed) */
+.jfpc-grid {
+  background-color: #FFFFFF;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.jfpc-grid-thumb {
+  position: relative;
+  width: 100%;
+  height: 268rpx;
+  background-color: var(--bg-muted);
+  overflow: hidden;
+}
+
+.jfpc-grid-info {
+  padding: 16rpx 16rpx 18rpx;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+
+.jfpc-grid-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.38;
+  min-height: 70rpx;
+}

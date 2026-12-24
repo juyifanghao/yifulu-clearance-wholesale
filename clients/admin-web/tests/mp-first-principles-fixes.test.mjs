@@ -325,7 +325,7 @@ test("#604: orders, order, and aftersales prefetch authenticated order media and
 
   // Test pages/order/index.js prefetch backfill
   const { page: orderPage, restore: restoreOrder } = loadPageModule(
-    "pages/order/index.js",
+    "subpackages/trade/pages/order/index.js",
   );
   try {
     api.clearSession();
@@ -381,7 +381,7 @@ test("#604: orders, order, and aftersales prefetch authenticated order media and
 
   // Test pages/aftersales/index.js prefetch backfill
   const { page: afPage, restore: restoreAf } = loadPageModule(
-    "pages/aftersales/index.js",
+    "subpackages/service/pages/aftersales/index.js",
   );
   try {
     api.clearSession();
@@ -431,7 +431,7 @@ test("#604: orders, order, and aftersales prefetch authenticated order media and
 
   // Test pages/account/index.js frequent item purchasable=false omits /api/media/
   const { page: accountPage, restore: restoreAccount } = loadPageModule(
-    "pages/account/index.js",
+    "pages/mine/index.js",
   );
   try {
     api.clearSession();
@@ -517,7 +517,7 @@ test("#584 & #585: catalog.js and shop page never expose raw English codes; pull
 
   // Shop page integration (categories failure + pickup point natural sort)
   const { page: shopPage, restore: restoreShop } = loadPageModule(
-    "pages/shop/index.js",
+    "subpackages/catalog/pages/shop/index.js",
   );
   try {
     api.request = async (reqPath) => {
@@ -557,11 +557,11 @@ test("#584 & #585: catalog.js and shop page never expose raw English codes; pull
   for (const spec of [
     { rel: "pages/home/index.js", expectedPath: "/api/categories" },
     {
-      rel: "pages/wholesale/index.js",
+      rel: "pages/category/index.js",
       expectedPath: "/api/categories?scene=WHOLESALE",
     },
     {
-      rel: "pages/clearance/index.js",
+      rel: "subpackages/catalog/pages/clearance/index.js",
       expectedPath: "/api/categories?scene=CLEARANCE",
     },
   ]) {
@@ -673,7 +673,7 @@ test("#586: deployment capability pruning for pure-wholesale and self-operated-o
 
   // Account page hides clearance features and resets frequentScene=CLEARANCE
   const { page: accountPage, restore: restoreAccount } = loadPageModule(
-    "pages/account/index.js",
+    "pages/mine/index.js",
   );
   try {
     api.clearSession();
@@ -708,12 +708,12 @@ test("#586: deployment capability pruning for pure-wholesale and self-operated-o
   assert.ok(homeWxml.includes("factorySellerEnabled"));
 
   const accountWxml = fs.readFileSync(
-    path.join(mpRoot, "pages/account/index.wxml"),
+    path.join(mpRoot, "pages/mine/index.wxml"),
     "utf8",
   );
   assert.ok(
     accountWxml.includes(
-      'wx:if="{{clearanceEnabled}}" class="quick-tool-item" url="/pages/quotes/index"',
+      'wx:if="{{clearanceEnabled}}" class="quick-tool-item" url="/subpackages/service/pages/quotes/index"',
     ),
   );
   assert.ok(
@@ -832,7 +832,7 @@ test("#611: nextExpiryDelayMs multi-hop cap and order/quotes expiry clocks recom
   const origRequest = api.request;
   const origAll = api.all;
   const { page: orderPage, restore: restoreOrder } = loadPageModule(
-    "pages/order/index.js",
+    "subpackages/trade/pages/order/index.js",
   );
   try {
     api.clearSession();
@@ -901,7 +901,7 @@ test("#611: nextExpiryDelayMs multi-hop cap and order/quotes expiry clocks recom
 
   // Verify pages/quotes/index.js schedules expiry timer, flips expired quote & appointment, and clears on hide/unload
   const { page: quotesPage, restore: restoreQuotes } = loadPageModule(
-    "pages/quotes/index.js",
+    "subpackages/service/pages/quotes/index.js",
   );
   try {
     api.clearSession();

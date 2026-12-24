@@ -91,6 +91,7 @@ class MarketSpringMvcControllersTest {
             "/api/categories",
             "/api/catalog",
             "/api/catalog/{listingId}",
+            "/api/portal/home",
             "/api/shops/{merchantId}",
             "/api/shops/{merchantId}/logo",
             "/api/media/{listingId}/{evidenceId}",
@@ -109,6 +110,7 @@ class MarketSpringMvcControllersTest {
             "/api/buyer/addresses",
             "/api/buyer/favorites",
             "/api/buyer/checkout-context",
+            "/api/buyer/approval-sheet",
             "/api/command-receipts",
             "/api/query",
             "/api/reports/supplier-reconciliation",
@@ -259,16 +261,16 @@ class MarketSpringMvcControllersTest {
                 .collect(Collectors.toSet());
         assertEquals(88, expectedCommandPatterns.size(),
                 "Native command controllers must contain exactly 88 commands");
-        assertEquals(48, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 48");
+        assertEquals(50, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 50");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
         Set<String> expectedAll128 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
         expectedAll128.addAll(expectedCommandPatterns);
-        assertEquals(136, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 136");
+        assertEquals(138, expectedAll128.size(), "Total expected explicit /api/* endpoints must be 138");
         assertEquals(expectedAll128, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 136 explicit endpoints");
+                "Registered Spring MVC /api/* patterns must exactly match the 138 explicit endpoints");
 
         // 3. 验证 18 个领域控制器全部注册且全部 91 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()

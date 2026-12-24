@@ -1,0 +1,119 @@
+/* 聚方好货 旗舰 Design Tokens & TDesign MiniProgram 暖橙主题单一真源 */
+page,
+.page {
+  /* 品牌暖橙 3 阶 + 商业语义色（严禁业务页面硬编码游离橙色） */
+  --orange-deep: #D94608;
+  --orange-main: #F35B14;
+  --orange-bright: #FF7426;
+  --orange-light: #FFF3EB;
+  --orange-border: #FFD7BF;
+
+  --red-price: #E1251B;
+  --red-tag-bg: #E1251B;
+
+  --indigo-cl: #252E62;
+  --indigo-btn: #4B44E0;
+  --indigo-light: #EEF0FF;
+  --indigo-border: #C7CCFA;
+
+  --emerald: #059669;
+  --emerald-light: #ECFDF5;
+  --emerald-border: #A7F3D0;
+
+  --bg-page: #F5F6F8;
+  --bg-card: #FFFFFF;
+  --bg-muted: #F7F8FA;
+  --bg-input: #F2F3F5;
+
+  --text-1: #1F2329;
+  --text-2: #59606C;
+  --text-3: #8F959E;
+  --line: #ECEEF2;
+
+  /* 收敛为 4 级圆角体系：标签 8 / 控件 14 / 卡片 24 / 抽屉 32 */
+  --radius-tag: 8rpx;
+  --radius-sm: 14rpx;
+  --radius-md: 14rpx;
+  --radius-lg: 24rpx;
+  --radius-sheet: 32rpx;
+  --radius-pill: 999rpx;
+
+  --shadow-card: 0 4rpx 20rpx rgba(15, 23, 42, 0.04);
+  --shadow-float: 0 12rpx 36rpx rgba(15, 23, 42, 0.12);
+  --shadow-orange: 0 8rpx 20rpx rgba(243, 91, 20, 0.24);
+  --shadow-indigo: 0 8rpx 20rpx rgba(75, 68, 224, 0.24);
+
+  /* TDesign MiniProgram 全站主题覆盖（彻底消除官方默认蓝 #0052d9） */
+  --td-brand-color-1: #FFF3EB;
+  --td-brand-color-2: #FFE2CE;
+  --td-brand-color-3: #FFC7A3;
+  --td-brand-color-4: #FFA26B;
+  --td-brand-color-5: #FF7D38;
+  --td-brand-color-6: #F35B14;
+  --td-brand-color-7: #F35B14;
+  --td-brand-color-8: #D94608;
+  --td-brand-color-9: #B33705;
+  --td-brand-color-10: #7A2302;
+  --td-brand-color: #F35B14;
+  --td-brand-color-active: #D94608;
+  --td-brand-color-light: #FFF3EB;
+  --td-brand-color-focus: #FFF3EB;
+  --td-primary-color-1: #FFF3EB;
+  --td-primary-color-7: #F35B14;
+  --td-primary-color-8: #D94608;
+  --td-error-color: #E1251B;
+  --td-error-color-6: #E1251B;
+  --td-success-color: #059669;
+  --td-success-color-5: #059669;
+  --td-text-color-primary: #1F2329;
+  --td-text-color-secondary: #59606C;
+  --td-text-color-placeholder: #8F959E;
+  --td-text-color-brand: #F35B14;
+  --td-text-color-link: #F35B14;
+  --td-bg-color-page: #F5F6F8;
+  --td-bg-color-container: #FFFFFF;
+  --td-border-level-1-color: #ECEEF2;
+  --td-radius-small: 8rpx;
+  --td-radius-default: 14rpx;
+  --td-radius-large: 24rpx;
+  --td-radius-extra-large: 32rpx;
+  --td-popup-border-radius: 32rpx;
+  --td-tab-track-color: #F35B14;
+  --td-tab-item-active-color: #F35B14;
+  --td-side-bar-active-color: #F35B14;
+  --td-side-bar-bg-color: #F5F6F8;
+  --td-side-bar-width: 176rpx;
+  --td-checkbox-icon-checked-color: #F35B14;
+  --td-count-down-bg-color: #D92D20;
+  --td-stepper-border-radius: 12rpx;
+
+  background-color: var(--bg-page);
+  color: var(--text-1);
+  font-size: 28rpx;
+  line-height: 1.45;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: light) {
+  page,
+  .page {
+    --td-brand-color: #F35B14;
+    --td-brand-color-active: #D94608;
+    --td-brand-color-light: #FFF3EB;
+    --td-error-color: #E1251B;
+    --td-success-color: #059669;
+  }
+}
+
+view,
+text,
+scroll-view,
+image,
+input,
+textarea,
+button,
+navigator {
+  box-sizing: border-box;
+}

@@ -808,6 +808,12 @@ public class ApiInputBoundaryMatrixTest {
                             true,
                             false,
                             com.yifulu.market.api.dto.trade.BuyerCheckoutContextRequestDTO.class));
+                    case "/api/buyer/approval-sheet" -> targets.add(new DedicatedPostTarget(
+                            path,
+                            Map.of("authorization", buyerBearer),
+                            true,
+                            false,
+                            com.yifulu.market.api.dto.trade.BuyerApprovalSheetRequestDTO.class));
                     case "/api/supplier-api/shipments" -> targets.add(new DedicatedPostTarget(
                             path,
                             Map.of("x-supplier-id", supplierId, "x-supplier-key", supplierApiKey),

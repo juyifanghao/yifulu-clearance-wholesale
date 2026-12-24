@@ -7,9 +7,9 @@
   font-size: 19rpx;
   font-weight: 600;
   line-height: 26rpx;
-  border-radius: 6rpx;
+  border-radius: 8rpx;
   color: #FFFFFF;
-  background: linear-gradient(135deg, #FF6A00 0%, #FF5000 100%);
+  background: linear-gradient(135deg, #FF7426 0%, #F35B14 100%);
   vertical-align: middle;
   white-space: nowrap;
   flex-shrink: 0;
@@ -17,17 +17,18 @@
 
 .seller-badge-self {
   color: #FFFFFF;
-  background: linear-gradient(135deg, #FF6A00 0%, #FF5000 100%);
-  box-shadow: 0 2rpx 6rpx rgba(255, 80, 0, 0.2);
+  background: linear-gradient(135deg, #FF7426 0%, #E84B09 100%);
+  box-shadow: 0 2rpx 8rpx rgba(243, 91, 20, 0.22);
 }
 
 .seller-badge-factory {
   color: #FFFFFF;
-  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  background: linear-gradient(135deg, #5B54EE 0%, #4B44E0 65%, #252E62 100%);
+  box-shadow: 0 2rpx 8rpx rgba(75, 68, 224, 0.22);
 }
 
 .seller-badge-merchant {
-  background: #FFF4EE;
-  color: #D93800;
-  border: 1rpx solid #FFC7AD;
+  background-color: #FFF3EB;
+  color: #E84B09;
+  border: 1rpx solid #FFD7BF;
 }

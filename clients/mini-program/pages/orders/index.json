@@ -1,4 +1,10 @@
 {
   "navigationBarTitleText": "我的订单",
-  "enablePullDownRefresh": true
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index",
+    "jf-price": "/components/jf-price/index",
+    "t-icon": "tdesign-miniprogram/icon/icon"
+  }
 }

@@ -1,105 +1,230 @@
-<import src="/templates/state.wxml"/>
-<view class="page">
-  <template is="pageState" data="{{authState, error, errorRef}}"/>
-
-  <view wx:if="{{loaded && !busy && !groups.length && authState !== 'LOGIN_REQUIRED'}}" class="empty-panel">
-    <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
-    <view class="empty-panel-title">进货车还是空的</view>
-    <view class="empty-panel-desc">挑选心仪批发货源或企业清仓批次，享同店混批与阶梯批价</view>
-    <view class="empty-panel-action">
-      <view class="btn btn-primary" bindtap="goBrowse">去逛源头批发</view>
+<view class="page-shell cart-page">
+  <view wx:if="{{!loggedIn}}">
+    <view class="cart-guest-wrap">
+      <state-panel
+        title="登录后同步企业进货车"
+        desc="跨端保存采购清单、实时核算阶梯价与跨款混批满减"
+        actionText="微信一键登录"
+        bindaction="goLogin"
+      />
     </view>
   </view>
 
-  <view wx:for="{{groups}}" wx:for-item="group" wx:key="merchantId" class="cart-group">
-    <view class="group-head">
-      <view class="group-head-left">
-        <view class="check-hit" data-id="{{group.merchantId}}" bindtap="toggleGroup">
-          <view class="check-box {{group.allSelected ? 'on' : ''}}">
-            <view wx:if="{{group.allSelected}}" class="check-tick"></view>
+  <view wx:elif="{{loading}}">
+    <page-skeleton variant="list" rows="{{4}}" />
+  </view>
+
+  <view wx:elif="{{loggedIn}}">
+    <view wx:if="{{error}}" class="jf-error-banner">
+      <text>{{error}}</text>
+    </view>
+
+    <view wx:if="{{isEmpty}}" class="cart-empty-wrap">
+      <state-panel
+        title="采购车空空如也"
+        desc="去首页限时特价或全部分类挑选源头直供好货"
+        actionText="去首页逛逛"
+        bindaction="goHome"
+      />
+    </view>
+
+    <view wx:if="{{!isEmpty}}" class="cart-body">
+      <!-- 跨款混批满减进度条卡 -->
+      <view wx:if="{{hasMixedBanner}}" class="cart-promo-card">
+        <view class="flex-between">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-orange">混批引擎</text>
+            <text class="cart-promo-title">{{primaryMixedBanner.merchantName || '跨品类混批门槛'}}</text>
+          </view>
+          <text class="cart-promo-ratio tnum">{{primaryMixedBanner.curText}} / {{primaryMixedBanner.minText}}</text>
+        </view>
+        <view class="cart-promo-track">
+          <view class="cart-promo-fill {{primaryMixedBanner.satisfied ? 'cart-promo-fill-done' : ''}}" style="width: {{primaryMixedBanner.percent}}%;"></view>
+        </view>
+        <view class="flex-between cart-promo-foot">
+          <text class="text-2 flex-1 ellipsis-1" style="font-size: 22rpx;">{{primaryMixedBanner.descText}}</text>
+          <text wx:if="{{primaryMixedBanner.satisfied}}" class="text-emerald font-bold shrink-0" style="font-size: 22rpx; margin-left: 12rpx;">已达标</text>
+          <view
+            wx:elif="{{primaryMixedBanner.merchantId}}"
+            class="cart-promo-go flex-row shrink-0"
+            hover-class="tap-fade"
+            data-merchant-id="{{primaryMixedBanner.merchantId}}"
+            bindtap="goShop"
+          >
+            <text>去凑单</text>
+            <t-icon name="chevron-right" size="24rpx" color="#F35B14" />
           </view>
         </view>
-        <view class="group-shop-row" bindtap="openShop" data-merchant-id="{{group.merchantId}}">
-          <image class="group-shop-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
-          <text class="group-name">{{group.merchantName}}</text>
-          <text class="group-chevron">›</text>
-          <seller-badge source="{{group}}"/>
-        </view>
-      </view>
-      <text wx:if="{{!group.merchantActive}}" class="tag tag-gray">暂停接单</text>
-    </view>
-
-    <view wx:for="{{group.mixedViews}}" wx:for-item="mix" wx:key="id" class="mixed-bar {{mix.satisfied ? 'ok' : 'short'}}">
-      <view class="mixed-bar-head">
-        <text class="mixed-pill">{{mix.satisfied ? '已享混批' : '混批凑单'}}</text>
-        <text class="mixed-text">{{mix.text}}</text>
-      </view>
-      <view wx:if="{{!mix.unitConflict}}" class="mixed-track">
-        <view class="mixed-fill" style="width: {{mix.percent}}%"></view>
-      </view>
-    </view>
-
-    <view wx:for="{{group.lines}}" wx:key="listingId" class="cart-line {{!item.openable ? 'cart-line-muted' : ''}}">
-      <view class="check" data-id="{{item.listingId}}" bindtap="toggle">
-        <view class="check-box {{item.selected ? 'on' : ''}} {{!item.openable && !item.selected ? 'disabled' : ''}}">
-          <view wx:if="{{item.selected}}" class="check-tick"></view>
-        </view>
       </view>
 
-      <view class="cart-thumb-wrap" data-id="{{item.listingId}}" bindtap="openDetail">
-        <image wx:if="{{item.thumb}}" class="cart-thumb" src="{{item.thumb}}" mode="aspectFill"/>
-        <view wx:else="" class="cart-thumb cart-thumb-fallback">
-          <image class="cart-thumb-placeholder-icon" src="/assets/icons/bar-shop.png" mode="aspectFit"/>
-          <text class="cart-thumb-placeholder-text">源头货品</text>
-        </view>
-      </view>
-
-      <view class="line-body">
-        <view class="line-title-row">
-          <view class="cart-item-title" data-id="{{item.listingId}}" bindtap="openDetail">{{item.title}}</view>
-          <text class="link-btn" data-id="{{item.listingId}}" bindtap="remove">删除</text>
-        </view>
-        <view wx:if="{{item.specSummary}}" class="cart-spec-row">
-          <text class="tag tag-gray">{{item.specSummary}}</text>
-        </view>
-        <view wx:if="{{item.ruleText}}" class="muted cart-rule-text">{{item.ruleText}}</view>
-        <view wx:if="{{item.versionChanged}}" class="hint">价格已更新</view>
-        <view wx:if="{{item.statusText}}" class="quick-fix-row">
-          <text class="line-status">{{item.statusText}}</text>
-          <text wx:if="{{item.fixQty}}" class="quick-fix-pill" data-id="{{item.listingId}}" data-qty="{{item.fixQty}}" bindtap="quickFix">{{item.fixLabel}}</text>
-        </view>
-
-        <view class="line-foot">
-          <view class="cart-price-block">
-            <view wx:if="{{item.hasPrice}}" class="price-row">
-              <text class="price-symbol">¥</text>
-              <text class="price-num cart-unit-price">{{item.unitPriceText}}</text>
-              <text class="price-unit">/{{item.unit}}</text>
+      <!-- 商家分组进货单卡片 -->
+      <view wx:for="{{groups}}" wx:key="merchantId" wx:for-item="group" class="cart-group-card">
+        <view class="cart-group-head flex-between">
+          <view class="flex-row flex-1" style="gap: 14rpx;">
+            <view
+              class="chk-circle {{group.allSelected ? 'chk-circle-checked' : ''}}"
+              data-merchant-id="{{group.merchantId}}"
+              bindtap="toggleGroupSelect"
+            >
+              <t-icon wx:if="{{group.allSelected}}" name="check" size="24rpx" color="#FFFFFF" />
             </view>
-            <view wx:if="{{item.hasPrice}}" class="muted tabular-nums">小计 ¥{{item.subtotalText}}</view>
+            <view class="flex-row flex-1" style="gap: 10rpx;" hover-class="tap-fade" data-merchant-id="{{group.merchantId}}" bindtap="goShop">
+              <t-icon name="shop" size="30rpx" color="#F35B14" />
+              <text class="cart-shop-name ellipsis-1">{{group.merchantName}}</text>
+              <seller-badge source="{{group}}" />
+              <t-icon name="chevron-right" size="26rpx" color="#8F959E" />
+            </view>
           </view>
-          <view class="stepper cart-stepper">
-            <view class="step-btn {{item.canMinus ? '' : 'off'}}" data-id="{{item.listingId}}" data-delta="-1" bindtap="step">-</view>
-            <input type="number" value="{{item.quantity}}" data-id="{{item.listingId}}" bindblur="edit" confirm-type="done" bindconfirm="edit" disabled="{{busy}}"/>
-            <view class="step-btn {{item.canPlus ? '' : 'off'}}" data-id="{{item.listingId}}" data-delta="1" bindtap="step">+</view>
+          <text class="cart-group-sum tnum" wx:if="{{group.selectedCount > 0}}">已选 ¥{{group.selectedGoodsText}}</text>
+        </view>
+
+        <!-- 组内混批进度 -->
+        <view wx:for="{{group.mixedProgress}}" wx:key="mixedGroupId" wx:for-item="mp" class="cart-group-mixed">
+          <text class="tag-emerald" wx:if="{{mp.satisfied}}">已满足混批</text>
+          <text class="tag-orange" wx:if="{{!mp.satisfied}}">混批凑单</text>
+          <text class="cart-group-mixed-txt flex-1 ellipsis-1">{{mp.descText}}</text>
+        </view>
+
+        <!-- 商家内商品行（左滑删除，防步进器误触） -->
+        <view class="cart-swipe-list">
+          <t-swipe-cell
+            wx:for="{{group.lines}}"
+            wx:key="listingId"
+            wx:for-item="line"
+            class="cart-swipe-cell"
+          >
+            <view class="cart-item-row">
+              <view
+                class="cart-chk-hit"
+                data-id="{{line.listingId}}"
+                bindtap="toggleLineSelect"
+              >
+                <view class="chk-circle {{line.selected ? 'chk-circle-checked' : ''}}">
+                  <t-icon wx:if="{{line.selected}}" name="check" size="24rpx" color="#FFFFFF" />
+                </view>
+              </view>
+              <image
+                class="cart-item-img"
+                src="{{line.thumb}}"
+                mode="aspectFill"
+                data-id="{{line.listingId}}"
+                binderror="onLineImgError"
+                bindtap="openDetail"
+              />
+              <view class="cart-item-info flex-1">
+                <view class="cart-item-title ellipsis-2" hover-class="tap-fade" data-id="{{line.listingId}}" bindtap="openDetail">{{line.title}}</view>
+                <view class="cart-item-meta flex-row">
+                  <text class="tag-outline" wx:if="{{line.specText}}">{{line.specText}}</text>
+                  <text class="tag-orange">{{line.tierBadgeText}}</text>
+                  <text class="cart-stock-warn" wx:if="{{line.lowStock}}">仅剩{{line.available}}{{line.unitText}}</text>
+                </view>
+                <view class="cart-status-warn" wx:if="{{line.statusText}}">{{line.statusText}}</view>
+                <view class="cart-item-foot flex-between">
+                  <jf-price intText="{{line.subtotalInt}}" decText="{{line.subtotalDec}}" size="md" />
+                  <view class="cart-item-ops flex-row">
+                    <view class="qty-stepper">
+                      <view
+                        class="qty-btn {{line.qtyMinusDisabled ? 'qty-btn-disabled' : ''}}"
+                        hover-class="tap-scale"
+                        data-id="{{line.listingId}}"
+                        data-dir="-1"
+                        bindtap="stepLineQty"
+                      >-</view>
+                      <text class="qty-num tnum">{{line.quantity}}</text>
+                      <view
+                        class="qty-btn"
+                        hover-class="tap-scale"
+                        data-id="{{line.listingId}}"
+                        data-dir="1"
+                        bindtap="stepLineQty"
+                      >+</view>
+                    </view>
+                  </view>
+                </view>
+                <view class="cart-unit-sub tnum">单价 ¥{{line.unitPriceText}}/{{line.unitText}} · 每次加减 {{line.stepQty}}{{line.unitText}}</view>
+              </view>
+            </view>
+            <view
+              slot="right"
+              class="cart-swipe-del"
+              hover-class="tap-fade"
+              data-id="{{line.listingId}}"
+              bindtap="removeLine"
+            >
+              <t-icon name="delete" size="34rpx" color="#FFFFFF" />
+              <text>删除</text>
+            </view>
+          </t-swipe-cell>
+        </view>
+      </view>
+
+      <!-- 失效 / 售罄商品归组 -->
+      <view wx:if="{{invalidLines.length > 0}}" class="cart-group-card cart-invalid-card">
+        <view class="cart-group-head flex-between">
+          <text class="font-bold text-2" style="font-size: 26rpx;">失效或售罄商品 ({{invalidLines.length}})</text>
+          <button class="btn-ghost btn-sm" bindtap="clearInvalidLines">一键清理</button>
+        </view>
+        <view wx:for="{{invalidLines}}" wx:key="listingId" wx:for-item="item" class="cart-item-row cart-item-invalid">
+          <text class="tag-outline">失效</text>
+          <image
+            class="cart-item-img cart-item-img-dim"
+            src="{{item.thumb}}"
+            mode="aspectFill"
+            data-id="{{item.listingId}}"
+            binderror="onLineImgError"
+          />
+          <view class="cart-item-info flex-1">
+            <view class="cart-item-title text-3 ellipsis-2">{{item.title}}</view>
+            <view class="flex-between" style="margin-top: 10rpx;">
+              <text class="text-3" style="font-size: 22rpx;">{{item.statusText || '当前不可采购'}}</text>
+              <button class="btn-ghost btn-sm" data-id="{{item.listingId}}" bindtap="removeLine">移除</button>
+            </view>
           </view>
         </view>
       </view>
     </view>
 
-    <view class="group-foot">
-      <view class="group-foot-summary">
-        <view class="group-subtotal-row">
-          <text class="muted">已选 {{group.selectedCount}} 款 · 店铺小计</text>
-          <text class="group-subtotal-price tabular-nums">¥{{group.selectedGoodsText}}</text>
+    <!-- 底部双操作结算栏 -->
+    <view wx:if="{{!isEmpty}}" class="cart-dock">
+      <view class="cart-approval-strip flex-between" bindtap="goApprovalSheet">
+        <view class="flex-row" style="gap: 10rpx;">
+          <text class="tag-indigo">内审</text>
+          <text class="cart-approval-txt">生成《企业采购预算报批单》转发老板签批</text>
         </view>
-        <view wx:if="{{group.checkoutHint}}" class="hint group-hint">{{group.checkoutHint}}</view>
+        <view class="flex-row" style="gap: 8rpx;">
+          <button class="btn-reset cart-share-link" open-type="share" catchtap="noop">分享</button>
+          <text class="text-indigo font-bold" style="font-size: 22rpx;">预览 ›</text>
+        </view>
       </view>
-      <view class="btn cart-checkout-btn {{group.canCheckout && !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
-        去结算 ({{group.selectedCount}})
+
+      <view wx:if="{{checkoutBlockedHint && selectedCount > 0 && !canSubmitCheckout}}" class="cart-hint-bar">
+        {{checkoutBlockedHint}}
+      </view>
+
+      <view class="cart-bar flex-between">
+        <view class="flex-row" style="gap: 12rpx;" hover-class="tap-fade" bindtap="toggleAllSelect">
+          <view class="chk-circle {{allChecked ? 'chk-circle-checked' : ''}}">
+            <t-icon wx:if="{{allChecked}}" name="check" size="24rpx" color="#FFFFFF" />
+          </view>
+          <text class="text-1 font-medium" style="font-size: 26rpx;">全选</text>
+        </view>
+
+        <view class="flex-row" style="gap: 18rpx;">
+          <view class="flex-col" style="align-items: flex-end;">
+            <view class="flex-row" style="gap: 6rpx;">
+              <text class="text-2" style="font-size: 22rpx;">合计:</text>
+              <jf-price intText="{{selectedGoodsInt}}" decText="{{selectedGoodsDec}}" size="lg" />
+            </view>
+            <text class="text-3" style="font-size: 20rpx;">不含运费，以结算页试算为准</text>
+          </view>
+          <button
+            class="btn-primary-orange cart-submit-btn"
+            hover-class="tap-scale"
+            disabled="{{busy || !canSubmitCheckout}}"
+            bindtap="goCheckout"
+          >去结算({{selectedCount}})</button>
+        </view>
       </view>
     </view>
   </view>
-
-  <view wx:if="{{busy}}" class="load-more">正在同步进货车…</view>
 </view>

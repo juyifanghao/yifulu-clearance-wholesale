@@ -1,0 +1,123 @@
+function toInt(val) {
+  var num = parseFloat(val);
+  if (isNaN(num) || !isFinite(num)) {
+    return 0;
+  }
+  return Math.floor(num);
+}
+
+function formatYuan(cents) {
+  var c = toInt(cents);
+  var neg = c < 0;
+  var abs = neg ? -c : c;
+  var yuan = Math.floor(abs / 100);
+  var fen = abs % 100;
+  var fenStr = fen < 10 ? "0" + fen : "" + fen;
+  return (neg ? "-" : "") + yuan + "." + fenStr;
+}
+
+function normalizeTiers(tiers) {
+  var out = [];
+  if (!tiers || !tiers.length) {
+    return out;
+  }
+  for (var i = 0; i < tiers.length; i++) {
+    var t = tiers[i];
+    if (!t) continue;
+    var threshold = toInt(t.threshold !== undefined ? t.threshold : t.minQty);
+    var price = toInt(t.unitPriceCents !== undefined ? t.unitPriceCents : t.priceCents);
+    if (threshold < 1) threshold = 1;
+    out.push({ threshold: threshold, unitPriceCents: price > 0 ? price : 0 });
+  }
+  out.sort(function (a, b) {
+    return a.threshold - b.threshold;
+  });
+  return out;
+}
+
+function matchTierIndex(tiers, qty) {
+  var list = normalizeTiers(tiers);
+  if (list.length === 0) {
+    return -1;
+  }
+  var q = Math.max(1, toInt(qty));
+  var active = 0;
+  for (var i = 0; i < list.length; i++) {
+    if (q >= list[i].threshold) {
+      active = i;
+    }
+  }
+  return active;
+}
+
+function calcTierSummary(tiers, qty, baseUnitCents, unit) {
+  var list = normalizeTiers(tiers);
+  var q = Math.max(1, toInt(qty));
+  var unitLabel = unit ? "" + unit : "件";
+  var fallbackBase = Math.max(0, toInt(baseUnitCents));
+  var basePrice = list.length > 0 && list[0].unitPriceCents > 0
+    ? list[0].unitPriceCents
+    : fallbackBase;
+  if (fallbackBase > basePrice && basePrice > 0) {
+    basePrice = fallbackBase;
+  }
+
+  var activeIndex = -1;
+  var unitPriceCents = fallbackBase;
+  if (list.length > 0) {
+    activeIndex = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (q >= list[i].threshold) {
+        activeIndex = i;
+      }
+    }
+    unitPriceCents = list[activeIndex].unitPriceCents || fallbackBase;
+  }
+
+  var totalCents = unitPriceCents * q;
+  var baselineTotal = basePrice * q;
+  var savedCents = baselineTotal > totalCents ? baselineTotal - totalCents : 0;
+
+  var isMaxTier = list.length === 0 || activeIndex >= list.length - 1;
+  var nextNeedQty = 0;
+  var nextUnitPriceCents = unitPriceCents;
+  var nextUnitPriceText = formatYuan(unitPriceCents);
+  var nextSaveText = "0.00";
+  var progressHint = "";
+
+  if (!isMaxTier) {
+    var nextTier = list[activeIndex + 1];
+    nextNeedQty = Math.max(0, nextTier.threshold - q);
+    nextUnitPriceCents = nextTier.unitPriceCents;
+    nextUnitPriceText = formatYuan(nextUnitPriceCents);
+    var nextDiffPerUnit = unitPriceCents > nextUnitPriceCents ? unitPriceCents - nextUnitPriceCents : 0;
+    var nextTotalSave = nextDiffPerUnit * nextTier.threshold;
+    nextSaveText = formatYuan(nextTotalSave);
+    progressHint = "再加 " + nextNeedQty + unitLabel + "，单价降至 ¥" + nextUnitPriceText + "/" + unitLabel;
+  } else if (list.length > 1) {
+    progressHint = "已解锁最低阶梯单价 ¥" + formatYuan(unitPriceCents) + "/" + unitLabel;
+  } else {
+    progressHint = "当前单价 ¥" + formatYuan(unitPriceCents) + "/" + unitLabel;
+  }
+
+  return {
+    activeIndex: activeIndex,
+    unitPriceCents: unitPriceCents,
+    unitPriceText: formatYuan(unitPriceCents),
+    totalCents: totalCents,
+    totalText: formatYuan(totalCents),
+    savedCents: savedCents,
+    savedText: formatYuan(savedCents),
+    isMaxTier: isMaxTier,
+    nextNeedQty: nextNeedQty,
+    nextUnitPriceText: nextUnitPriceText,
+    nextSaveText: nextSaveText,
+    progressHint: progressHint
+  };
+}
+
+module.exports = {
+  formatYuan: formatYuan,
+  matchTierIndex: matchTierIndex,
+  calcTierSummary: calcTierSummary
+};

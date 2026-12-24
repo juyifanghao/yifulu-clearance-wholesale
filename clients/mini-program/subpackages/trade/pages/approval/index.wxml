@@ -1,0 +1,153 @@
+<view class="page-shell ap-page">
+  <view wx:if="{{!loggedIn}}" class="ap-state-wrap">
+    <state-panel
+      title="登录后生成采购报批单"
+      desc="未锁库只读试算，支持导出含13%专票税额明细转发内审"
+      actionText="微信一键登录"
+      bindaction="goLogin"
+    />
+  </view>
+
+  <view wx:elif="{{loading}}">
+    <page-skeleton variant="list" rows="{{4}}" />
+  </view>
+
+  <view wx:elif="{{loggedIn}}" class="ap-body">
+    <view wx:if="{{error}}" class="jf-error-banner">
+      <text>{{error}}</text>
+    </view>
+
+    <!-- 报批单参数配置栏 -->
+    <view class="jf-card ap-config-card">
+      <view class="ap-method-bar">
+        <view
+          class="ap-method-tab {{deliveryMethod === 'SHIP' ? 'ap-method-active' : ''}}"
+          data-method="SHIP"
+          bindtap="pickDeliveryMethod"
+        >物流配送</view>
+        <view
+          class="ap-method-tab {{deliveryMethod === 'PICKUP' ? 'ap-method-active' : ''}}"
+          data-method="PICKUP"
+          bindtap="pickDeliveryMethod"
+        >自营仓自提 (免运费)</view>
+      </view>
+      <view class="flex-row ap-org-row">
+        <text class="ap-org-lbl">采购单位</text>
+        <input
+          class="ap-org-input flex-1"
+          placeholder="填写贵司抬头（用于报批单落款）"
+          value="{{buyerOrgName}}"
+          bindinput="onOrgNameInput"
+        />
+        <button class="btn-soft-orange btn-sm" disabled="{{busy || loading}}" bindtap="refreshSheet">重算</button>
+      </view>
+    </view>
+
+    <!-- 纸质报批单主体卡 -->
+    <view wx:if="{{sheet}}" class="ap-paper tnum">
+      <view class="ap-stamp">未锁库试算</view>
+      <view class="ap-paper-title">《企业采购预算报批单》</view>
+      <view class="ap-paper-sub">单号：{{sheet.sheetNo}}</view>
+
+      <view class="ap-meta-box">
+        <view class="ap-meta-row flex-between">
+          <text class="text-3">供货主体</text>
+          <text class="text-1 font-medium">{{sheet.supplierLegalName}}</text>
+        </view>
+        <view class="ap-meta-row flex-between" wx:if="{{sheet.buyerOrgName}}">
+          <text class="text-3">采购单位</text>
+          <text class="text-1 font-medium">{{sheet.buyerOrgName}}</text>
+        </view>
+        <view class="ap-meta-row flex-between">
+          <text class="text-3">交付方式</text>
+          <text class="text-1">{{sheet.deliveryText}}</text>
+        </view>
+        <view class="ap-meta-row flex-between">
+          <text class="text-3">生成时间</text>
+          <text class="text-2">{{sheet.generatedText}}</text>
+        </view>
+      </view>
+
+      <!-- 明细表 -->
+      <view class="ap-table">
+        <view class="ap-th flex-row">
+          <text class="ap-col-name">货品名称 / 货号</text>
+          <text class="ap-col-qty">数量</text>
+          <text class="ap-col-price">单价</text>
+          <text class="ap-col-sub">小计</text>
+        </view>
+        <view wx:for="{{sheet.lines}}" wx:key="listingId" class="ap-tr">
+          <view class="flex-row">
+            <view class="ap-col-name">
+              <view class="font-medium ellipsis-2">{{item.title}}</view>
+              <text class="text-3" style="font-size: 20rpx;" wx:if="{{item.skuCode}}">{{item.skuCode}}</text>
+            </view>
+            <text class="ap-col-qty">{{item.quantity}}{{item.unit}}</text>
+            <text class="ap-col-price">¥{{item.unitPriceText}}</text>
+            <text class="ap-col-sub font-bold">¥{{item.lineGoodsText}}</text>
+          </view>
+          <view wx:if="{{item.lineSavedCents > 0}}" class="ap-line-save">
+            本行阶梯已省 ¥{{item.lineSavedText}}
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{sheet.mixedBatchNote}}" class="ap-mixed-note">
+        {{sheet.mixedBatchNote}}
+      </view>
+
+      <!-- 账税严格守恒汇总区 -->
+      <view class="ap-summary">
+        <view class="ap-sum-row flex-between">
+          <text class="text-2">商品货款</text>
+          <text>¥{{sheet.goodsText}}</text>
+        </view>
+        <view wx:if="{{sheet.discountCents > 0}}" class="ap-sum-row flex-between">
+          <text class="text-orange">跨款混批立减</text>
+          <text class="text-orange font-bold">-¥{{sheet.discountText}}</text>
+        </view>
+        <view class="ap-sum-row flex-between">
+          <text class="text-2">线上运费</text>
+          <text>+¥{{sheet.freightText}}</text>
+        </view>
+        <view wx:if="{{sheet.tierSavedCents > 0}}" class="ap-sum-row flex-between">
+          <text class="text-emerald font-bold">阶梯总省钱额</text>
+          <text class="text-emerald font-bold">省 ¥{{sheet.tierSavedText}}</text>
+        </view>
+        <view class="ap-tax-box">
+          <view class="flex-between" style="font-size: 22rpx;">
+            <text class="text-2">不含税金额</text>
+            <text>¥{{sheet.exTaxText}}</text>
+          </view>
+          <view class="flex-between" style="font-size: 22rpx; margin-top: 6rpx;">
+            <text class="text-2">增值税额（{{sheet.taxRatePercent}}%）</text>
+            <text>¥{{sheet.taxText}}</text>
+          </view>
+        </view>
+        <view class="ap-total-row flex-between">
+          <text class="font-bold text-1">申请批复含税总额</text>
+          <jf-price intText="{{sheet.payableInt}}" decText="{{sheet.payableDec}}" size="lg" />
+        </view>
+      </view>
+
+      <view class="ap-disclaimer">
+        注：本单据为只读未锁库预算试算，不预占库存与锁定成交价，最终金额以正式提交订单时服务端权威结算为准。
+      </view>
+    </view>
+
+    <view wx:if="{{!sheet && !loading}}" class="ap-state-wrap">
+      <state-panel
+        title="暂无可预览的报批单"
+        desc="请返回购物车勾选需要报批的商品"
+        actionText="返回购物车"
+        bindaction="goCart"
+      />
+    </view>
+
+    <!-- 吸底双按钮 -->
+    <view wx:if="{{sheet}}" class="fixed-bottom-bar flex-between">
+      <button class="btn-soft-orange flex-1" hover-class="tap-scale" bindtap="copySummary">一键复制报批摘要</button>
+      <button class="btn-primary-orange flex-1" hover-class="tap-scale" open-type="share">转发微信给老板签批</button>
+    </view>
+  </view>
+</view>

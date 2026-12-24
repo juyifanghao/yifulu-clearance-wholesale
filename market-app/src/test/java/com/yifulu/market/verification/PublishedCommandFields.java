@@ -95,12 +95,20 @@ final class PublishedCommandFields {
                 if (fields != null) {
                     var actual = new TreeSet<String>();
                     var expected = new TreeSet<String>();
+                    var required = new TreeSet<String>();
                     value.fieldNames().forEachRemaining(actual::add);
                     fields.fieldNames().forEachRemaining(expected::add);
-                    assertEquals(expected, actual, path);
-                    fields.fields().forEachRemaining(
-                            e -> verifySchemaValue(rootApi, e.getValue(), value.get(e.getKey()),
-                                    path + "." + e.getKey()));
+                    if (schema.has("required")) {
+                        schema.get("required").forEach(node -> required.add(node.asText()));
+                    } else {
+                        required.addAll(expected);
+                    }
+                    assertTrue(expected.containsAll(actual),
+                            () -> path + " contains undeclared fields: " + actual + " not in " + expected);
+                    assertTrue(actual.containsAll(required),
+                            () -> path + " missing required fields: " + required + " vs actual " + actual);
+                    actual.forEach(key -> verifySchemaValue(rootApi, fields.get(key), value.get(key),
+                            path + "." + key));
                 } else {
                     var type = schema.required("additionalProperties");
                     value.elements().forEachRemaining(entry -> verifySchemaValue(rootApi, type, entry, path + "{}"));

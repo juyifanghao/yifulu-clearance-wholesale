@@ -1,0 +1,76 @@
+<view class="page-shell lg-page">
+  <view class="lg-hero">
+    <view class="lg-hero-glow"></view>
+    <image class="lg-logo" src="/assets/flagship/brand-cube.png" mode="aspectFill" />
+    <view class="lg-brand">{{brandName}}</view>
+    <view class="lg-tagline">{{loginSubtitle}}</view>
+    <view class="lg-entity">{{legalEntityName}}</view>
+  </view>
+
+  <view class="jf-card lg-card">
+    <view wx:if="{{error}}" class="lg-err">{{error}}</view>
+
+    <button
+      class="btn-primary-orange btn-block lg-wx-btn"
+      hover-class="tap-scale"
+      disabled="{{busy}}"
+      bindtap="onWechatLogin"
+    >微信一键登录</button>
+
+    <view class="lg-privacy-row" bindtap="onTogglePrivacy">
+      <view class="lg-check {{agreedPrivacy ? 'lg-check-on' : ''}}">
+        <t-icon wx:if="{{agreedPrivacy}}" name="check" size="22rpx" color="#FFFFFF" />
+      </view>
+      <view class="lg-privacy-text">
+        我已阅读并同意
+        <text class="lg-privacy-link" catchtap="onOpenPrivacy">《{{brandName}}隐私保护指引》</text>
+        与企业采购服务协议
+      </view>
+    </view>
+
+    <view class="lg-divider-row" bindtap="onTogglePasswordMode">
+      <view class="lg-line"></view>
+      <text class="lg-toggle-txt">{{showPasswordForm ? '收起 PC 账密登录' : '使用 PC 账号密码登录'}}</text>
+      <view class="lg-line"></view>
+    </view>
+
+    <view wx:if="{{showPasswordForm}}" class="lg-pwd-box">
+      <view class="jf-form-row">
+        <text class="jf-form-label">采购账号</text>
+        <input
+          class="jf-form-input"
+          placeholder="请输入 PC 登录账号"
+          data-field="login"
+          value="{{login}}"
+          bindinput="onFormInput"
+        />
+      </view>
+      <view class="jf-form-row">
+        <text class="jf-form-label">登录密码</text>
+        <input
+          class="jf-form-input"
+          password="true"
+          placeholder="请输入登录密码"
+          data-field="password"
+          value="{{password}}"
+          bindinput="onFormInput"
+        />
+      </view>
+      <button
+        class="btn-soft-orange btn-block lg-pwd-btn"
+        hover-class="tap-scale"
+        disabled="{{busy}}"
+        bindtap="onPasswordLogin"
+      >账号密码登录</button>
+    </view>
+
+    <view class="lg-guest-row">
+      <button class="btn-ghost btn-sm lg-guest-btn" hover-class="tap-scale" bindtap="onGoHome">先逛逛首页</button>
+    </view>
+  </view>
+
+  <view class="lg-safe-note">
+    <view>· 微信登录仅用于同步您的采购订单、常购清单与电子发票</view>
+    <view>· 手机号授权完全可选，不授权不影响正常浏览与下单</view>
+  </view>
+</view>

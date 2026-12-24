@@ -1,0 +1,12 @@
+{
+  "navigationBarTitleText": "源头旗舰店铺",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "t-icon": "tdesign-miniprogram/icon/icon",
+    "jf-product-card": "/components/jf-product-card/index",
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index",
+    "seller-badge": "/components/seller-badge/index",
+    "fly-cart-orb": "/components/fly-cart-orb/index"
+  }
+}

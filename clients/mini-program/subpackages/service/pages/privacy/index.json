@@ -1,0 +1,11 @@
+{
+  "navigationBarTitleText": "隐私保护指引",
+  "navigationBarBackgroundColor": "#FFFFFF",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F5F6F8",
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index",
+    "t-icon": "tdesign-miniprogram/icon/icon"
+  }
+}

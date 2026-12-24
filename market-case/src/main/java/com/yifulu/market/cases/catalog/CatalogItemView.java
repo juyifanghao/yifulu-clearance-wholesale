@@ -89,7 +89,11 @@ public sealed interface CatalogItemView
 
     CatalogItemView withPausedAvailability();
 
-    record PublicAssetView(String name, int quantity, String unit) {}
+    record PublicAssetView(String name, int quantity, String unit, String assetRef, Long allocatedPriceCents) {
+        public PublicAssetView(String name, int quantity, String unit) {
+            this(name, quantity, unit, "", null);
+        }
+    }
 
     record SiblingSkuView(
             String listingId,

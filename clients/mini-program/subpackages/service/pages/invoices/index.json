@@ -1,0 +1,13 @@
+{
+  "navigationBarTitleText": "13% 数电专票中心",
+  "navigationBarBackgroundColor": "#FFFFFF",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F5F6F8",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index",
+    "t-icon": "tdesign-miniprogram/icon/icon",
+    "t-popup": "tdesign-miniprogram/popup/popup"
+  }
+}

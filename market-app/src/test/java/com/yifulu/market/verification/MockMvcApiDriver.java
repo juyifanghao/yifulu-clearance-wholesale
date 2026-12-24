@@ -38,6 +38,8 @@ import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import com.yifulu.market.cases.catalog.BulkCatalogImportCases;
+import com.yifulu.market.cases.catalog.PortalHomeQueryService;
+import com.yifulu.market.cases.commerce.BuyerApprovalSheetService;
 import com.yifulu.market.cases.commerce.BuyerCheckoutContextService;
 import com.yifulu.market.cases.commerce.BuyerPreferenceCases;
 import com.yifulu.market.cases.commerce.FrequentPurchaseQueryService;
@@ -393,19 +395,26 @@ public final class MockMvcApiDriver {
                 ? proxyResolver
                 : TrustedProxyResolver.fromEnvironment(Map.of());
 
+        PublicCatalogController publicCatalogController = new PublicCatalogController(
+                runtime,
+                identity,
+                evidence,
+                query,
+                Optional.ofNullable(healthProbe),
+                Optional.ofNullable(wechat),
+                Optional.ofNullable(wechatShipping),
+                Optional.ofNullable(logistics));
+        publicCatalogController.setPortalHomeQueryService(
+                new PortalHomeQueryService(query, runtime, frequentPurchases));
+
         Object[] controllers = new Object[]{
                 new AuthController(runtime, identity, rateLimiters),
                 new BuyerFrequentItemsController(frequentPurchases),
-                new BuyerPreferenceController(buyerPreferences, buyerCheckoutContext),
-                new PublicCatalogController(
-                        runtime,
-                        identity,
-                        evidence,
-                        query,
-                        Optional.ofNullable(healthProbe),
-                        Optional.ofNullable(wechat),
-                        Optional.ofNullable(wechatShipping),
-                        Optional.ofNullable(logistics)),
+                new BuyerPreferenceController(
+                        buyerPreferences,
+                        buyerCheckoutContext,
+                        new BuyerApprovalSheetService(authorization, runtime)),
+                publicCatalogController,
                 new QueryResourceController(runtime, evidence, query, rateLimiters),
                 new OrderDocumentController(new OrderProcurementDocumentQueryService(authorization, runtime)),
                 new WechatLogisticsController(

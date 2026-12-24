@@ -1,0 +1,10 @@
+<view
+  wx:if="{{visible}}"
+  class="fly-x-track {{flying ? 'fly-x-active' : ''}}"
+  style="left: {{startX}}px; top: {{startY}}px; transform: translate3d({{dx}}px, 0, 0);"
+>
+  <view
+    class="fly-y-orb {{flying ? 'fly-y-active' : ''}}"
+    style="transform: translate3d(0, {{dy}}px, 0) scale({{flying ? 0.42 : 1}});"
+  ></view>
+</view>

@@ -1,140 +1,611 @@
-<import src="/templates/state.wxml"/>
-<import src="/templates/goods.wxml"/>
-<view class="page-flush home-page">
-  <view wx:if="{{siteNotice && dismissedSiteNotice !== siteNotice}}" class="site-notice-bar">
-    <text class="site-notice-text">公告：{{siteNotice}}</text>
-    <text class="site-notice-close" bindtap="dismissSiteNotice">关闭</text>
-  </view>
-  <view class="home-hero-canvas">
-    <view class="brand-bar">
-      <view class="brand-ident">
-        <view class="brand-mark">{{brandLogoMark}}</view>
-        <view class="brand-copy">
-          <view class="brand-name">{{brandName}}</view>
-          <view class="brand-sub">{{homeBrandSub}}</view>
-        </view>
-      </view>
-      <view class="brand-links">
-        <navigator wx:if="{{clearanceEnabled}}" class="hero-pill" url="/pages/quotes/index">议价</navigator>
-        <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '我的') : '登录'}}</navigator>
-      </view>
-    </view>
+<view class="page-shell home-page">
+  <custom-navbar
+    variant="home"
+    title="聚方好货"
+    subtitle="企业采购 · 批发进货 · 库存清仓"
+    bindready="onNavbarReady"
+  />
 
-    <view class="search-bar home-search-bar">
-      <image class="search-bar-icon" src="/assets/icons/search.png" mode="aspectFit"/>
-      <input value="{{q}}" maxlength="80" placeholder="{{wholesaleEnabled && clearanceEnabled ? '搜批发商品、清仓设备、耗材' : (wholesaleEnabled ? '搜批发商品、耗材、规格' : '搜清仓设备、尾货资产、品类')}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
-      <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
-      <view class="search-btn" bindtap="search">搜索</view>
-    </view>
+  <view class="home-scroll-wrap" style="padding-top: {{navTotalHeight}}px;">
+    <!-- 沉浸式暖橙通顶区：搜索舱 + 建议浮层 + 3项信任条 -->
+    <view class="home-top-orange">
+      <view class="search-pill-box">
+        <t-icon name="search" size="34rpx" color="#8F959E" />
+        <input
+          class="search-pill-input"
+          type="text"
+          value="{{q}}"
+          confirm-type="search"
+          placeholder="搜索商品、品牌、货号"
+          placeholder-class="search-placeholder"
+          bindfocus="onSearchFocus"
+          bindblur="onSearchBlur"
+          bindinput="onSearchInput"
+          bindconfirm="onSearchSubmit"
+        />
+        <button
+          wx:if="{{q}}"
+          class="btn-reset search-clear-btn"
+          catchtap="onClearSearch"
+          aria-label="清空搜索"
+        >
+          <t-icon name="close-circle-filled" size="34rpx" color="#8F959E" />
+        </button>
+        <button
+          class="btn-reset camera-icon-btn"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          catchtap="openSkuLookupSheet"
+          aria-label="货号快查"
+        >
+          <t-icon name="camera" size="38rpx" color="#59606C" />
+        </button>
+        <button
+          class="btn-reset search-submit-btn"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          catchtap="onSearchSubmit"
+        >搜索</button>
+      </view>
 
-    <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar home-history-bar">
-      <view class="history-head">
-        <text>最近搜索</text>
-        <text bindtap="clearHistory">清空</text>
-      </view>
-      <view class="history-list">
-        <text wx:for="{{searchHistory}}" wx:key="*this" class="history-chip" data-q="{{item}}" bindtap="pickHistory">{{item}}</text>
-      </view>
-    </view>
-
-    <view class="trust-strip home-trust-strip">
-      <image class="trust-strip-icon" src="/assets/icons/shield-check.png" mode="aspectFit"/>
-      <text class="home-trust-text">{{wholesaleEnabled ? '阶梯批价透明 · 支持混批 · 自提免邮 · 企采开票' : '实拍瑕疵披露 · 整批议价/约看货 · 自提免邮 · 企采开票'}}</text>
-    </view>
-
-    <view class="entries-compact">
-      <view wx:if="{{wholesaleEnabled}}" class="entry-compact entry-wholesale" bindtap="openWholesale">
-        <view class="entry-compact-body">
-          <view class="entry-pill entry-pill-wholesale">{{factorySellerEnabled ? '工厂直供·阶梯价' : '自营严选·阶梯价'}}</view>
-          <view class="entry-compact-title">源头批发</view>
-          <view class="entry-compact-sub">满量立减 · 店铺混批</view>
-        </view>
-        <view class="entry-arrow-pill">›</view>
-      </view>
-      <view wx:if="{{clearanceEnabled}}" class="entry-compact entry-clearance" bindtap="openClearance">
-        <view class="entry-compact-body">
-          <view class="entry-pill entry-pill-clearance">整批议价·实拍验货</view>
-          <view class="entry-compact-title">企业清仓</view>
-          <view class="entry-compact-sub">整批买断 · 预约看货</view>
-        </view>
-        <view class="entry-arrow-pill">›</view>
-      </view>
-    </view>
-
-    <view class="kingkong-grid {{wholesaleEnabled && clearanceEnabled ? 'kingkong-grid-3' : 'kingkong-grid-2'}}">
-      <view class="kingkong-item {{singleUnitOnly ? 'kingkong-active' : ''}}" bindtap="toggleSingleUnit">
-        <image class="kingkong-icon" src="/assets/icons/kk-single.png" mode="aspectFit"/>
-        <text class="kingkong-label">一件起购</text>
-        <text class="kingkong-sub">小单试采</text>
-      </view>
-      <view wx:if="{{wholesaleEnabled}}" class="kingkong-item {{mixedBatchOnly ? 'kingkong-active' : ''}}" bindtap="toggleMixedBatchOnly">
-        <image class="kingkong-icon" src="/assets/icons/kk-mixed.png" mode="aspectFit"/>
-        <text class="kingkong-label">可混批</text>
-        <text class="kingkong-sub">跨款凑单</text>
-      </view>
-      <view wx:if="{{clearanceEnabled}}" class="kingkong-item {{inspectionOnly ? 'kingkong-active' : ''}}" bindtap="toggleInspectionOnly">
-        <image class="kingkong-icon" src="/assets/icons/kk-inspect.png" mode="aspectFit"/>
-        <text class="kingkong-label">同城看货</text>
-        <text class="kingkong-sub">预约验货</text>
-      </view>
-    </view>
-  </view>
-
-  <view class="container">
-    <view class="sticky-filter-wrap home-sticky-wrap">
-      <scroll-view scroll-x="{{true}}" class="chips home-chips">
-        <view class="home-chips-inner">
-          <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
-          <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
-        </view>
-      </scroll-view>
-
-      <view class="filter-bar">
-        <view class="filter-group">
-          <view class="filter-item {{sortBy === 'DEFAULT' ? 'active' : ''}}" bindtap="resetSort">综合</view>
-          <view class="filter-item {{sortBy === 'PRICE_ASC' || sortBy === 'PRICE_DESC' ? 'active' : ''}}" bindtap="togglePriceSort">
-            <text>价格</text>
-            <text>{{sortBy === 'PRICE_ASC' ? '↑' : (sortBy === 'PRICE_DESC' ? '↓' : '↕')}}</text>
+      <!-- 搜索建议浮层 -->
+      <view wx:if="{{searchFocused}}" class="search-suggest-panel">
+        <block wx:if="{{q && liveMatches.length > 0}}">
+          <view class="ss-head">
+            <text class="ss-head-title">实时匹配货源</text>
+            <button class="btn-reset ss-link-btn" catchtap="onCloseSearchSuggest">收起</button>
           </view>
-          <view class="filter-toggle filter-toggle-sm {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
+          <view class="ss-live-list">
+            <view
+              wx:for="{{liveMatches}}"
+              wx:key="id"
+              class="ss-live-row"
+              hover-class="tap-fade"
+              hover-stay-time="70"
+              data-id="{{item.id}}"
+              catchtap="onOpenDetail"
+            >
+              <image class="ss-live-thumb" src="{{item.image}}" mode="aspectFill" />
+              <view class="ss-live-copy">
+                <text class="ss-live-title ellipsis-1">{{item.title}}</text>
+                <view class="ss-live-meta">
+                  <text class="ss-live-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
+                  <text class="ss-live-scene">{{item.sceneText}}</text>
+                </view>
+              </view>
+            </view>
+          </view>
+        </block>
+
+        <view wx:if="{{q && searchingLive}}" class="ss-loading-tip">正在检索实时货源...</view>
+
+        <block wx:if="{{searchHistory.length > 0}}">
+          <view class="ss-head ss-head-gap">
+            <text class="ss-head-title">最近搜索</text>
+            <button class="btn-reset ss-link-btn" catchtap="onClearHistory">清空</button>
+          </view>
+          <view class="ss-chips">
+            <button
+              wx:for="{{searchHistory}}"
+              wx:key="*this"
+              class="btn-reset ss-chip"
+              data-kw="{{item}}"
+              catchtap="onPickKeyword"
+            >{{item}}</button>
+          </view>
+        </block>
+
+        <view class="ss-head {{searchHistory.length > 0 || (q && liveMatches.length > 0) ? 'ss-head-gap' : ''}}">
+          <text class="ss-head-title">企业高频搜索 / 货号直达</text>
+          <button wx:if="{{!(q && liveMatches.length > 0)}}" class="btn-reset ss-link-btn" catchtap="onCloseSearchSuggest">收起</button>
         </view>
-        <view wx:if="{{wholesaleEnabled && clearanceEnabled}}" class="scene-switch">
-          <text class="scene-pill {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部</text>
-          <text class="scene-pill {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
-          <text class="scene-pill {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>
+        <view class="ss-chips">
+          <button
+            wx:for="{{hotKeywords}}"
+            wx:key="*this"
+            class="btn-reset ss-chip"
+            data-kw="{{item}}"
+            catchtap="onPickKeyword"
+          >{{item}}</button>
         </view>
       </view>
 
-      <view class="capability-bar home-capability-bar">
-        <view class="filter-toggle {{singleUnitOnly ? 'active' : ''}}" bindtap="toggleSingleUnit">一件起购</view>
-        <view wx:if="{{wholesaleEnabled}}" class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">可混批</view>
-        <view wx:if="{{clearanceEnabled}}" class="filter-toggle {{inspectionOnly ? 'active' : ''}}" bindtap="toggleInspectionOnly">可看货</view>
+      <!-- 3 项精简信任胶囊条（适配 320px 小屏防溢出） -->
+      <view
+        class="trust-pill-bar"
+        hover-class="tap-fade"
+        hover-stay-time="70"
+        bindtap="openTrustSheet"
+      >
+        <view class="trust-cell">
+          <t-icon name="secured" size="26rpx" color="#F35B14" />
+          <text>{{factorySellerEnabled ? '工厂直供·阶梯价' : '自营严选·阶梯价'}}</text>
+        </view>
+        <text class="trust-dot">·</text>
+        <view class="trust-cell">
+          <text>批量更优惠</text>
+        </view>
+        <text class="trust-dot">·</text>
+        <view class="trust-cell">
+          <t-icon name="bill" size="26rpx" color="#F35B14" />
+          <text>支持13%专票</text>
+        </view>
       </view>
     </view>
 
-    <template is="pageState" data="{{authState, error, errorRef}}"/>
-    <view wx:if="{{error}}" class="load-more" bindtap="search">点击重新加载</view>
+    <!-- 骨架屏 / 首屏错误重试 -->
+    <page-skeleton wx:if="{{loading && !loaded}}" variant="home" />
+    <view wx:if="{{!loading && !loaded && error}}" class="page-pad">
+      <state-panel
+        icon="/assets/icons/empty-box.png"
+        title="首页加载失败"
+        desc="{{error}}"
+        actionText="重新加载"
+        bindaction="onRetry"
+      />
+    </view>
 
-    <block wx:if="{{busy && !items.length}}">
-      <template is="goodsSkeleton"/>
-    </block>
-    <view wx:elif="{{loaded && !busy && !items.length}}" class="empty-panel">
-      <image class="empty-panel-icon" src="/assets/icons/empty-box.png" mode="aspectFit"/>
-      <view class="empty-panel-title">暂无符合筛选条件的在售货源</view>
-      <view class="empty-panel-desc">试试切换其他类目、取消部分筛选标签或更换搜索关键词</view>
-      <view wx:if="{{q}}" class="empty-panel-action">
-        <view class="btn btn-sm btn-ghost" bindtap="clearSearch">清空搜索词</view>
+    <!-- 主体内容区 -->
+    <view wx:if="{{!loading && loaded}}" class="home-sections">
+      <view wx:if="{{error}}" class="jf-error-banner home-inline-err">{{error}}</view>
+
+      <!-- 1. 主视觉轮播 -->
+      <view class="hero-swiper-wrap">
+        <swiper
+          class="hero-swiper"
+          circular="true"
+          autoplay="{{banners.length > 1}}"
+          interval="4500"
+          duration="420"
+          current="{{bannerIndex}}"
+          bindchange="onBannerChange"
+        >
+          <swiper-item wx:for="{{banners}}" wx:key="id">
+            <view
+              class="hero-banner-card {{item.theme === 'wholesale' ? 'hero-theme-ws' : 'hero-theme-cl'}}"
+              hover-class="tap-scale"
+              hover-stay-time="70"
+              data-index="{{index}}"
+              bindtap="onTapBanner"
+            >
+              <image class="hero-bg-img" src="{{item.image}}" mode="aspectFill" />
+              <view class="hero-left-mask {{item.theme === 'wholesale' ? 'hero-mask-ws' : 'hero-mask-cl'}}"></view>
+              <view class="hero-ribbon-tag">{{item.tag}}</view>
+              <view class="hero-text-content">
+                <text class="hero-main-title">{{item.title}}</text>
+                <text class="hero-sub-line ellipsis-1">{{item.subtitle}}</text>
+                <view class="hero-action-btn">
+                  <text>{{item.ctaText}}</text>
+                  <t-icon name="chevron-right" size="26rpx" color="#FFFFFF" />
+                </view>
+              </view>
+            </view>
+          </swiper-item>
+        </swiper>
+        <view wx:if="{{banners.length > 1}}" class="hero-dots">
+          <view
+            wx:for="{{banners}}"
+            wx:key="id"
+            class="hero-dot {{index === bannerIndex ? 'hero-dot-active' : ''}}"
+          ></view>
+        </view>
       </view>
-    </view>
 
-    <view wx:if="{{items.length}}" class="goods-grid">
-      <block wx:for="{{items}}" wx:key="id">
-        <template is="goodsCard" data="{{item}}"/>
-      </block>
-    </view>
+      <!-- 2. 10 宫格 3D 实物金刚区 -->
+      <view class="kingkong-card">
+        <view
+          wx:for="{{kingkongList}}"
+          wx:key="code"
+          class="kk-item"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          data-code="{{item.code}}"
+          data-name="{{item.name}}"
+          bindtap="onTapKingkong"
+        >
+          <view class="kk-icon-wrap">
+            <image class="kk-icon-img" src="{{item.icon}}" mode="aspectFit" />
+          </view>
+          <text class="kk-label ellipsis-1">{{item.name}}</text>
+        </view>
+      </view>
 
-    <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
-    <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
-    <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
+      <!-- 3. 对称双轨托盘分流双卡 -->
+      <view class="dual-channel-row kingkong-grid-2">
+        <view
+          wx:if="{{wholesaleEnabled}}"
+          class="channel-card channel-ws"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="onChannelWholesale"
+        >
+          <view class="ch-copy">
+            <text class="ch-title">源头好货</text>
+            <text class="ch-sub">{{homeWholesalePill}}</text>
+          </view>
+          <view class="ch-bottom">
+            <view class="ch-arrow ch-arrow-ws">
+              <t-icon name="chevron-right" size="24rpx" color="#FFFFFF" />
+            </view>
+            <text wx:if="{{dualChannels.wholesaleCount > 0}}" class="ch-meta ch-meta-ws tnum">{{dualChannels.wholesaleCount}}款在售</text>
+          </view>
+          <image class="ch-pallet-img" src="/assets/flagship/channel-wholesale.webp" mode="aspectFit" />
+        </view>
+
+        <view
+          wx:if="{{clearanceEnabled}}"
+          class="channel-card channel-cl"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="onChannelClearance"
+        >
+          <view class="ch-copy">
+            <text class="ch-title">企业清仓</text>
+            <text class="ch-sub">尾货特卖 · 整批处置</text>
+          </view>
+          <view class="ch-bottom">
+            <view class="ch-arrow ch-arrow-cl">
+              <t-icon name="chevron-right" size="24rpx" color="#FFFFFF" />
+            </view>
+            <text wx:if="{{dualChannels.clearanceNegotiableCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceNegotiableCount}}批可议价</text>
+            <text wx:elif="{{dualChannels.clearanceCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceCount}}批清仓</text>
+          </view>
+          <image class="ch-pallet-img" src="/assets/flagship/channel-clearance.webp" mode="aspectFit" />
+        </view>
+      </view>
+
+      <!-- 4. 限时特价 横滑 216rpx 卡片 + 官方倒计时 -->
+      <view wx:if="{{flashDeals.length > 0}}" class="flash-card">
+        <view class="flash-header">
+          <view class="flash-title-left">
+            <t-icon name="discount" size="34rpx" color="#F35B14" />
+            <text class="flash-h-text">限时特价</text>
+            <view class="countdown-wrap tnum">
+              <t-count-down time="{{flashRemainMs}}" theme="square" size="small" />
+            </view>
+          </view>
+          <view class="more-link" hover-class="tap-fade" hover-stay-time="70" bindtap="onMoreFlashDeals">
+            <text>更多特价</text>
+            <t-icon name="chevron-right" size="26rpx" color="#8F959E" />
+          </view>
+        </view>
+
+        <scroll-view class="flash-scroll" scroll-x="true" show-scrollbar="false">
+          <view class="flash-track">
+            <jf-product-card
+              wx:for="{{flashDeals}}"
+              wx:key="listingId"
+              mode="flash"
+              item="{{item}}"
+              bindopen="onCardOpen"
+            />
+          </view>
+        </scroll-view>
+      </view>
+
+      <!-- 5. 热销榜单 & 快捷采购 双卡 -->
+      <view class="bottom-dual-grid">
+        <view
+          class="feature-box"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="openHotRankSheet"
+        >
+          <view class="fb-top">
+            <text class="fb-title">热销榜单</text>
+            <view class="fb-circle-next">
+              <t-icon name="chevron-right" size="24rpx" color="#D94608" />
+            </view>
+          </view>
+          <text class="fb-sub ellipsis-1">企业采购人气 TOP 榜</text>
+          <view class="fb-mini-thumbs">
+            <view
+              wx:for="{{hotPreview}}"
+              wx:key="listingId"
+              class="fb-mini-card"
+            >
+              <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
+              <text class="fb-mini-lbl tnum ellipsis-1">¥{{item.priceText}}</text>
+            </view>
+            <view wx:if="{{hotPreview.length === 0}}" class="fb-mini-empty">
+              <text>榜单更新中</text>
+            </view>
+          </view>
+        </view>
+
+        <view
+          class="feature-box"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          bindtap="openQuickRebuySheet"
+        >
+          <view class="fb-top">
+            <text class="fb-title">快捷采购</text>
+            <view class="fb-circle-next fb-circle-emerald">
+              <t-icon name="chevron-right" size="24rpx" color="#059669" />
+            </view>
+          </view>
+          <text class="fb-sub ellipsis-1">记忆实购箱数 · 一键复购</text>
+          <view class="fb-mini-thumbs">
+            <view
+              wx:for="{{rebuyPreview}}"
+              wx:key="listingId"
+              class="fb-mini-card"
+            >
+              <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
+              <text class="fb-mini-lbl fb-mini-rebuy tnum ellipsis-1">上次{{item.lastPurchasedQty}}{{item.unitText}}</text>
+            </view>
+            <view wx:if="{{rebuyPreview.length === 0}}" class="fb-mini-empty">
+              <text class="fb-rebuy-hint">{{hasSession ? '下单后自动沉淀常购清单' : '登录后同步企业常购清单'}}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 6. 吸顶筛选精选流 -->
+      <view id="homeFeedAnchor" class="feed-sticky-wrap" style="top: {{navTotalHeight}}px;">
+        <scroll-view scroll-x="true" class="feed-filter-scroll" show-scrollbar="false">
+          <view class="feed-filter-bar">
+            <button
+              wx:for="{{feedTabs}}"
+              wx:key="key"
+              class="btn-reset feed-tab-pill {{activeFeedTab === item.key ? 'feed-tab-active' : ''}}"
+              data-key="{{item.key}}"
+              bindtap="onPickFeedTab"
+            >{{item.label}}</button>
+            <button
+              wx:if="{{wholesaleEnabled}}"
+              class="btn-reset feed-tab-pill {{mixedBatchOnly ? 'feed-tab-active' : ''}}"
+              bindtap="toggleMixedBatchOnly"
+            >可混批</button>
+          </view>
+        </scroll-view>
+      </view>
+
+      <view wx:if="{{q}}" class="feed-active-kw">
+        <text class="feed-kw-text ellipsis-1">当前搜索：{{q}}</text>
+        <button class="btn-reset feed-kw-clear" bindtap="onClearSearch">清除</button>
+      </view>
+
+      <view wx:if="{{feedError}}" class="jf-error-banner home-inline-err">
+        <text>{{feedError}}</text>
+        <button class="btn-reset feed-retry-link" bindtap="onRetryFeed">重试</button>
+      </view>
+
+      <view wx:if="{{items.length > 0}}" class="b2b-feed-grid">
+        <jf-product-card
+          wx:for="{{items}}"
+          wx:key="id"
+          mode="grid"
+          item="{{item}}"
+          bindopen="onCardOpen"
+          bindadd="onCardAdd"
+        />
+      </view>
+
+      <view wx:if="{{feedLoaded && !feedLoading && items.length === 0 && !feedError}}" class="feed-empty-wrap">
+        <state-panel
+          icon="/assets/icons/empty-box.png"
+          title="暂无匹配货源"
+          desc="试试切换筛选标签或清除关键词"
+          actionText="查看全部货源"
+          bindaction="onClearSearch"
+        />
+      </view>
+
+      <view wx:if="{{feedLoading}}" class="feed-footer-tip">正在加载更多精选货源...</view>
+      <view wx:elif="{{feedLoaded && items.length > 0 && !cursor}}" class="feed-footer-tip">已展示全部精选货源</view>
+    </view>
   </view>
+
+  <!-- 统一底抽屉：货号快查 / 采购保障 / 热销榜 / 常购清单 -->
+  <t-popup
+    visible="{{sheetType !== ''}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onPopupVisibleChange"
+  >
+    <!-- 抽屉：货号快查 -->
+    <view wx:if="{{sheetType === 'skuLookup'}}" class="jf-popup-body">
+      <view class="sheet-head">
+        <view>
+          <text class="sheet-title">货号 / 外箱唛头快查</text>
+          <text class="sheet-subtitle">输入箱体货号或点选热销样图直达商品</text>
+        </view>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
+      </view>
+      <view class="sku-input-row">
+        <input
+          class="sku-input"
+          type="text"
+          value="{{skuQuery}}"
+          confirm-type="search"
+          placeholder="请输入商品货号、品牌或型号"
+          bindinput="onSkuInput"
+          bindconfirm="onSubmitSkuLookup"
+        />
+        <button class="btn-primary-orange btn-sm" bindtap="onSubmitSkuLookup">查询</button>
+      </view>
+      <view wx:if="{{skuSamples.length > 0}}" class="sku-sample-grid">
+        <view
+          wx:for="{{skuSamples}}"
+          wx:key="listingId"
+          class="sku-sample-card"
+          hover-class="tap-scale"
+          hover-stay-time="70"
+          data-id="{{item.listingId}}"
+          bindtap="onOpenDetail"
+        >
+          <image class="sku-sample-img" src="{{item.image}}" mode="aspectFill" />
+          <view class="sku-sample-copy">
+            <text class="sku-sample-title ellipsis-1">{{item.title}}</text>
+            <jf-price
+              intText="{{item.priceInt}}"
+              decText="{{item.priceDec}}"
+              cents="{{item.unitPriceCents}}"
+              unit="{{item.unitText}}"
+              size="sm"
+            />
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 抽屉：四大阳光采购保障 -->
+    <view wx:if="{{sheetType === 'trust'}}" class="jf-popup-body">
+      <view class="sheet-head">
+        <text class="sheet-title">聚方好货 · 企业自营四大阳光采购保障</text>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
+      </view>
+      <view class="trust-sheet-list">
+        <view class="trust-sheet-item">
+          <text class="trust-sheet-label">1. 源头自营直供：</text>
+          <text class="trust-sheet-desc">运营主体为 {{legalEntityName}}，自营仓库现货直发，全程链路可溯源。</text>
+        </view>
+        <view class="trust-sheet-item">
+          <text class="trust-sheet-label">2. 批量阶梯更优惠：</text>
+          <text class="trust-sheet-desc">批发货源按起批量直采，达阶梯门槛立享直降与店铺跨款混批门槛豁免。</text>
+        </view>
+        <view class="trust-sheet-item">
+          <text class="trust-sheet-label">3. 正品保障与实拍验货：</text>
+          <text class="trust-sheet-desc">清仓资产逐台实拍披露成色瑕疵，签收异常支持平台售后仲裁与折价赔付。</text>
+        </view>
+        <view class="trust-sheet-item">
+          <text class="trust-sheet-label">4. 13% 增值税专票承诺：</text>
+          <text class="trust-sheet-desc">支持微信支付与企业对公转账，按实付净额直开 13% 增值税专用发票（数电专票）。</text>
+        </view>
+      </view>
+      <view class="trust-hotline-bar">
+        <view class="trust-hotline-copy">
+          <text class="trust-hotline-entity">{{legalEntityName}}</text>
+          <text class="trust-hotline-phone tnum">采购专线：{{supportPhone}}</text>
+        </view>
+        <button class="btn-soft-orange btn-sm" bindtap="onCallSupport">拨打专线</button>
+      </view>
+    </view>
+
+    <!-- 抽屉：企业采购热销 TOP 榜 -->
+    <view wx:if="{{sheetType === 'hotRank'}}" class="jf-popup-body">
+      <view class="sheet-head">
+        <text class="sheet-title">企业采购热销榜单 TOP</text>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
+      </view>
+      <scroll-view scroll-y="true" class="sheet-scroll-list">
+        <view
+          wx:for="{{hotRankings}}"
+          wx:key="listingId"
+          class="sheet-prod-row"
+          hover-class="tap-fade"
+          hover-stay-time="70"
+          data-id="{{item.listingId}}"
+          bindtap="onOpenDetail"
+        >
+          <text class="rank-badge tnum {{index < 2 ? 'rank-badge-hot' : ''}}">{{item.rank}}</text>
+          <image class="sheet-prod-img" src="{{item.image}}" mode="aspectFill" />
+          <view class="sheet-prod-copy">
+            <text class="sheet-prod-title ellipsis-1">{{item.title}}</text>
+            <text class="sheet-prod-meta tnum">累计已售 {{item.soldCount}} · 起批 {{item.minOrderQty}}{{item.unitText}}</text>
+            <jf-price
+              intText="{{item.priceInt}}"
+              decText="{{item.priceDec}}"
+              cents="{{item.unitPriceCents}}"
+              unit="{{item.unitText}}"
+              size="sm"
+            />
+          </view>
+          <button
+            class="btn-reset add-cart-round"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            data-id="{{item.listingId}}"
+            data-scene="{{item.scene}}"
+            data-moq="{{item.minOrderQty}}"
+            data-unit="{{item.unitText}}"
+            catchtap="onSheetQuickAdd"
+            aria-label="加购"
+          >
+            <t-icon name="add" size="30rpx" color="#FFFFFF" />
+          </button>
+        </view>
+        <state-panel
+          wx:if="{{hotRankings.length === 0}}"
+          icon="/assets/icons/empty-box.png"
+          title="热销榜单更新中"
+          desc="前往分类页浏览全部现货"
+          actionText="逛全部分类"
+          bindaction="onBrowseCategory"
+        />
+      </scroll-view>
+    </view>
+
+    <!-- 抽屉：常购清单一键复购 -->
+    <view wx:if="{{sheetType === 'quickRebuy'}}" class="jf-popup-body">
+      <view class="sheet-head">
+        <view>
+          <text class="sheet-title">常购清单一键复购</text>
+          <text class="sheet-subtitle sheet-subtitle-emerald">记忆贵司上次实购箱数，一键导入购物车</text>
+        </view>
+        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </button>
+      </view>
+      <scroll-view scroll-y="true" class="sheet-scroll-list">
+        <view
+          wx:for="{{quickRebuy}}"
+          wx:key="listingId"
+          class="sheet-prod-row"
+        >
+          <image
+            class="sheet-prod-img"
+            src="{{item.image}}"
+            mode="aspectFill"
+            data-id="{{item.listingId}}"
+            bindtap="onOpenDetail"
+          />
+          <view class="sheet-prod-copy" data-id="{{item.listingId}}" bindtap="onOpenDetail">
+            <text class="sheet-prod-title ellipsis-1">{{item.title}}</text>
+            <text class="sheet-rebuy-qty tnum">上次实购：{{item.lastPurchasedQty}}{{item.unitText}}</text>
+            <jf-price
+              intText="{{item.priceInt}}"
+              decText="{{item.priceDec}}"
+              cents="{{item.unitPriceCents}}"
+              unit="{{item.unitText}}"
+              size="sm"
+            />
+          </view>
+          <button
+            class="btn-soft-orange btn-sm"
+            data-id="{{item.listingId}}"
+            data-qty="{{item.lastPurchasedQty}}"
+            data-unit="{{item.unitText}}"
+            catchtap="onQuickRebuyOne"
+          >一键复购</button>
+        </view>
+        <state-panel
+          wx:if="{{quickRebuy.length === 0 && !hasSession}}"
+          icon="/assets/icons/empty-box.png"
+          title="登录后解锁常购清单"
+          desc="自动记忆企业历史实购箱数，复购快人一步"
+          actionText="立即登录"
+          bindaction="onGoLogin"
+        />
+        <state-panel
+          wx:if="{{quickRebuy.length === 0 && hasSession}}"
+          icon="/assets/icons/empty-box.png"
+          title="暂无常购记录"
+          desc="完成首次采购后将自动沉淀快捷复购清单"
+          actionText="去选品采购"
+          bindaction="onBrowseCategory"
+        />
+      </scroll-view>
+    </view>
+  </t-popup>
+
+  <fly-cart-orb id="flyOrb" />
 </view>

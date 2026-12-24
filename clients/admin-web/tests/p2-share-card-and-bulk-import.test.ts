@@ -48,7 +48,7 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
     expect(payload.title).toBe(
       "【企业清仓·二手设备】食品厂搬迁商用双门冷柜 ¥2800.00/台",
     );
-    expect(payload.path).toBe("/pages/detail/index?id=lot_abc%2F01");
+    expect(payload.path).toBe("/subpackages/catalog/pages/detail/index?id=lot_abc%2F01");
     expect(payload.imageUrl).toBe(
       "https://mall.yifulu.example/api/media/lot_abc%2F01/ev_img_01",
     );
@@ -70,7 +70,7 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
     });
 
     expect(payload.title).toBe("【10箱起批 ¥9.80/箱】五层加厚瓦楞打包纸箱");
-    expect(payload.path).toBe("/pages/detail/index?id=off_9001");
+    expect(payload.path).toBe("/subpackages/catalog/pages/detail/index?id=off_9001");
     expect(payload.imageUrl).toBe("https://cdn.yifulu.example/box-cover.jpg");
   });
 
@@ -85,7 +85,7 @@ describe("Slice-2E: 小程序分享卡片构建与商品批量导入解析", () 
     );
 
     expect(payload.title).toBe("【聚方好货源头店铺】江南包装源头厂 · 在售好货直供");
-    expect(payload.path).toBe("/pages/shop/index?merchantId=mer_factory_88");
+    expect(payload.path).toBe("/subpackages/catalog/pages/shop/index?merchantId=mer_factory_88");
     expect(payload.imageUrl).toBe(
       "https://mall.yifulu.example/api/shops/mer_factory_88/logo",
     );

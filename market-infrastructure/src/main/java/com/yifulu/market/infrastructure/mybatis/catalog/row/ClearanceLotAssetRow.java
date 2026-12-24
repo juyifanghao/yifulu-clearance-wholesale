@@ -9,4 +9,5 @@ public record ClearanceLotAssetRow(
         String assetRefNorm,
         String name,
         int quantity,
-        String unit) {}
+        String unit,
+        Long allocatedPriceCents) {}

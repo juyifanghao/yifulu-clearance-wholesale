@@ -1,0 +1,307 @@
+<view class="page-shell inv-page">
+  <view class="inv-tabs">
+    <view
+      class="inv-tab {{activeTab === 'invoices' ? 'inv-tab-active' : ''}}"
+      data-tab="invoices"
+      bindtap="onSwitchTab"
+    >我的发票</view>
+    <view
+      class="inv-tab {{activeTab === 'profiles' ? 'inv-tab-active' : ''}}"
+      data-tab="profiles"
+      bindtap="onSwitchTab"
+    >企业开票抬头</view>
+  </view>
+
+  <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
+
+  <!-- 带 orderId 进入且符合开票资格时的快捷栏 -->
+  <view wx:if="{{orderId && eligibility && eligibility.eligible}}" class="inv-order-banner">
+    <view class="flex-1">
+      <view class="font-bold" style="color: #92400E;">当前订单支持线上申请数电发票</view>
+      <view class="text-2" style="font-size: 22rpx; margin-top: 4rpx;">{{eligibility.taxPolicySummary}}</view>
+    </view>
+    <button class="btn-primary-orange btn-sm shrink-0 inv-apply-btn" bindtap="onOpenRequestSheet">立即申请</button>
+  </view>
+
+  <!-- 我的发票 Tab -->
+  <view wx:if="{{activeTab === 'invoices'}}" class="inv-body">
+    <state-panel
+      wx:if="{{!loading && !invoices.length}}"
+      title="暂无电子发票记录"
+      desc="订单支付完成后可在订单详情或本页申请 13% 数电专票/普票"
+    />
+
+    <view wx:for="{{invoices}}" wx:key="id" class="jf-card inv-card">
+      <view class="flex-between inv-card-head">
+        <view class="flex-row" style="gap: 8rpx;">
+          <text class="inv-type-badge {{item.invoiceType === 'SPECIAL' ? 'inv-type-special' : 'inv-type-normal'}}">
+            {{item.invoiceType === 'SPECIAL' ? '13% 专票' : '电子普票'}}
+          </text>
+          <text class="text-2 tnum" style="font-size: 24rpx;">订单 {{item.orderShortNo}}</text>
+        </view>
+        <text class="inv-state {{item.stateClass}}">{{item.stateText}}</text>
+      </view>
+
+      <view class="inv-card-title">{{item.title}}</view>
+      <view class="flex-between inv-card-mid tnum">
+        <view>
+          <text class="text-3" style="font-size: 22rpx;">价税合计（实付净额）</text>
+          <view class="inv-amount">¥{{item.amountText}}</view>
+        </view>
+        <view class="inv-meta-right">
+          <view wx:if="{{item.invoiceNo}}" class="text-2" style="font-size: 22rpx;">票号 {{item.invoiceNo}}</view>
+          <view class="text-3" style="font-size: 20rpx; margin-top: 4rpx;">{{item.issuedText || item.updatedText}}</view>
+        </view>
+      </view>
+
+      <view wx:if="{{item.rejectReasonText}}" class="inv-warn-line">驳回原因：{{item.rejectReasonText}}</view>
+      <view wx:if="{{item.redFlushReasonText}}" class="inv-warn-line">红冲说明：{{item.redFlushReasonText}}</view>
+
+      <view class="inv-card-actions">
+        <button class="btn-ghost btn-sm inv-btn" hover-class="tap-scale" data-order-id="{{item.orderId}}" bindtap="onGoOrderDetail">查看订单</button>
+        <button class="btn-soft-orange btn-sm inv-btn" hover-class="tap-scale" data-id="{{item.id}}" bindtap="onOpenPreview">数电票面预览</button>
+        <button
+          wx:if="{{item.evidenceId}}"
+          class="btn-emerald btn-sm inv-btn"
+          hover-class="tap-scale"
+          data-evidence-id="{{item.evidenceId}}"
+          bindtap="onDownloadPdf"
+        >下载 PDF</button>
+      </view>
+    </view>
+
+    <view wx:if="{{nextCursor}}" class="inv-more-wrap">
+      <button class="btn-ghost btn-block inv-more-btn" disabled="{{loadingMore}}" bindtap="onLoadMoreInvoices">
+        {{loadingMore ? '加载中…' : '加载更多发票记录'}}
+      </button>
+    </view>
+  </view>
+
+  <!-- 企业开票抬头 Tab -->
+  <view wx:elif="{{activeTab === 'profiles'}}" class="inv-body">
+    <view class="inv-prof-toolbar">
+      <button class="btn-primary-orange flex-1 inv-tb-btn" bindtap="onOpenNewProfile">新增企业/个人抬头</button>
+      <button class="btn-soft-orange inv-tb-btn shrink-0" bindtap="onImportWechatTitle">微信导入</button>
+    </view>
+
+    <state-panel
+      wx:if="{{!loading && !profiles.length}}"
+      title="暂未保存开票抬头"
+      desc="提前保存企业税号与开户行信息，下单后一键申请 13% 数电专票"
+    />
+
+    <view wx:for="{{profiles}}" wx:key="id" class="jf-card inv-prof-card">
+      <view class="flex-between">
+        <text class="font-bold text-1">{{item.title}}</text>
+        <text class="inv-type-badge {{item.invoiceType === 'SPECIAL' ? 'inv-type-special' : 'inv-type-normal'}}">
+          {{item.invoiceTypeText}}
+        </text>
+      </view>
+      <view class="text-2 tnum" style="font-size: 24rpx; margin-top: 8rpx;">
+        {{item.buyerKindText}}
+        <text wx:if="{{item.taxId}}"> · 税号 {{item.taxId}}</text>
+      </view>
+      <view wx:if="{{item.bankName}}" class="text-3 tnum" style="font-size: 22rpx; margin-top: 6rpx;">
+        {{item.bankName}} {{item.bankAccount}}
+      </view>
+      <view wx:if="{{item.email}}" class="text-3" style="font-size: 22rpx; margin-top: 6rpx;">收票邮箱 {{item.email}}</view>
+      <view class="inv-card-actions">
+        <button class="btn-ghost btn-sm inv-btn" data-id="{{item.id}}" bindtap="onEditProfile">编辑</button>
+        <button class="btn-ghost btn-sm inv-btn inv-del-btn" data-id="{{item.id}}" bindtap="onDeleteProfile">删除</button>
+      </view>
+    </view>
+  </view>
+
+  <!-- 旗舰 13% 数电增值税专用发票高保真预览抽屉（TDesign t-popup） -->
+  <t-popup
+    visible="{{previewOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onPreviewVisibleChange"
+  >
+    <view wx:if="{{preview}}" class="inv-popup-sheet">
+      <view class="flex-between inv-sheet-head">
+        <text class="jf-section-title">13% 数电发票高保真预览</text>
+        <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onClosePreview">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
+      </view>
+
+      <view class="vat-ticket tnum">
+        <view class="vat-header">{{preview.invoiceTitle}}</view>
+        <view class="vat-meta flex-between">
+          <text>发票号码：{{preview.invoiceNo}}</text>
+          <text>日期：{{preview.issuedDate}}</text>
+        </view>
+
+        <view class="vat-party-box">
+          <view class="vat-party-line">
+            <text class="vat-party-lbl">购买方：</text>
+            <text class="font-bold">{{preview.title}}</text>
+          </view>
+          <view wx:if="{{preview.taxId}}" class="vat-party-line">
+            <text class="vat-party-lbl">税号：</text>
+            <text>{{preview.taxId}}</text>
+          </view>
+          <view class="vat-party-line" style="margin-top: 6rpx;">
+            <text class="vat-party-lbl">销售方：</text>
+            <text class="font-bold">{{preview.sellerName}}</text>
+          </view>
+        </view>
+
+        <view wx:if="{{preview.refundedCents > 0}}" class="vat-refund-note">
+          * 已自动扣减退款 -¥{{preview.refundedText}}，按实付净额开票，账税严格守恒
+        </view>
+
+        <view class="vat-split-row flex-between">
+          <text>不含税：¥{{preview.exTaxText}}</text>
+          <text>税率：13%</text>
+          <text>税额：¥{{preview.taxText}}</text>
+        </view>
+
+        <view class="vat-total-row flex-between">
+          <text class="font-bold">价税合计（实付净额）：</text>
+          <text class="vat-total-val">¥{{preview.netText}}</text>
+        </view>
+      </view>
+
+      <button
+        wx:if="{{preview.evidenceId}}"
+        class="btn-primary-orange btn-block inv-modal-submit"
+        hover-class="tap-scale"
+        disabled="{{busy}}"
+        data-evidence-id="{{preview.evidenceId}}"
+        bindtap="onDownloadPdf"
+      >预览 / 下载 PDF 电子发票原件</button>
+      <view wx:elif="{{!preview.evidenceId}}" class="text-3" style="text-align: center; font-size: 24rpx; margin-top: 20rpx;">
+        发票核发完成后将在此提供 PDF 原件预览与下载
+      </view>
+    </view>
+  </t-popup>
+
+  <!-- 新增/编辑开票抬头抽屉（TDesign t-popup） -->
+  <t-popup
+    visible="{{profileSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onProfileSheetVisibleChange"
+  >
+    <scroll-view scroll-y="true" class="inv-popup-sheet">
+      <view class="flex-between inv-sheet-head">
+        <text class="jf-section-title">{{editingProfileId ? '编辑开票抬头' : '新增开票抬头'}}</text>
+        <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseProfileSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
+      </view>
+
+      <view class="inv-chip-row">
+        <text class="inv-chip {{form.invoiceType === 'NORMAL' ? 'inv-chip-active' : ''}}" data-val="NORMAL" bindtap="onFormTypeTap">增值税普票</text>
+        <text class="inv-chip {{form.invoiceType === 'SPECIAL' ? 'inv-chip-active' : ''}}" data-val="SPECIAL" bindtap="onFormTypeTap">13% 增值税专票</text>
+      </view>
+      <view class="inv-chip-row">
+        <text class="inv-chip {{form.buyerKind === 'ENTERPRISE' ? 'inv-chip-active' : ''}}" data-val="ENTERPRISE" bindtap="onFormKindTap">企业单位</text>
+        <text class="inv-chip {{form.buyerKind === 'PERSONAL' ? 'inv-chip-active' : ''}}" data-val="PERSONAL" bindtap="onFormKindTap">个人</text>
+      </view>
+
+      <view class="jf-form-row">
+        <text class="jf-form-label">抬头名称</text>
+        <input class="jf-form-input" placeholder="企业全称或个人姓名" data-field="title" value="{{form.title}}" bindinput="onFormFieldInput" />
+      </view>
+      <view class="jf-form-row">
+        <text class="jf-form-label">税号</text>
+        <input class="jf-form-input tnum" placeholder="15-20位纳税人识别号" data-field="taxId" value="{{form.taxId}}" bindinput="onFormFieldInput" />
+      </view>
+      <view class="jf-form-row">
+        <text class="jf-form-label">收票邮箱</text>
+        <input class="jf-form-input" placeholder="选填，用于接收电子票" data-field="email" value="{{form.email}}" bindinput="onFormFieldInput" />
+      </view>
+      <view wx:if="{{form.invoiceType === 'SPECIAL'}}">
+        <view class="jf-form-row">
+          <text class="jf-form-label">开户银行</text>
+          <input class="jf-form-input" placeholder="必填" data-field="bankName" value="{{form.bankName}}" bindinput="onFormFieldInput" />
+        </view>
+        <view class="jf-form-row">
+          <text class="jf-form-label">银行账号</text>
+          <input class="jf-form-input tnum" placeholder="必填" data-field="bankAccount" value="{{form.bankAccount}}" bindinput="onFormFieldInput" />
+        </view>
+        <view class="jf-form-row">
+          <text class="jf-form-label">注册地址</text>
+          <input class="jf-form-input" placeholder="必填" data-field="registerAddress" value="{{form.registerAddress}}" bindinput="onFormFieldInput" />
+        </view>
+        <view class="jf-form-row">
+          <text class="jf-form-label">注册电话</text>
+          <input class="jf-form-input tnum" placeholder="必填" data-field="registerPhone" value="{{form.registerPhone}}" bindinput="onFormFieldInput" />
+        </view>
+      </view>
+
+      <view wx:if="{{formError}}" class="inv-inline-err">{{formError}}</view>
+      <button class="btn-primary-orange btn-block inv-modal-submit" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSaveProfile">保存开票抬头</button>
+    </scroll-view>
+  </t-popup>
+
+  <!-- 发起订单开票抽屉（TDesign t-popup） -->
+  <t-popup
+    visible="{{requestSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onRequestSheetVisibleChange"
+  >
+    <scroll-view scroll-y="true" class="inv-popup-sheet">
+      <view class="flex-between inv-sheet-head">
+        <text class="jf-section-title">申请开具电子发票</text>
+        <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseRequestSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
+      </view>
+
+      <view class="inv-profile-pick">
+        <view
+          wx:for="{{sheetProfiles}}"
+          wx:key="id"
+          class="inv-pick-item {{requestProfileId === item.id ? 'inv-pick-active' : ''}} {{!item.compatible ? 'inv-pick-disabled' : ''}}"
+          data-id="{{item.id}}"
+          bindtap="onSelectRequestProfile"
+        >
+          <view class="flex-between">
+            <text class="font-bold">{{item.title}}</text>
+            <text wx:if="{{!item.compatible}}" class="tag-outline">卖家不支持</text>
+          </view>
+          <view class="text-3 tnum" style="font-size: 22rpx;">{{item.invoiceTypeText}} · {{item.taxId}}</view>
+        </view>
+        <view
+          class="inv-pick-item {{requestProfileId === '__INLINE__' ? 'inv-pick-active' : ''}}"
+          data-id="__INLINE__"
+          bindtap="onSelectRequestProfile"
+        >
+          <view class="font-bold">临时填写开票抬头</view>
+        </view>
+      </view>
+
+      <view wx:if="{{requestProfileId === '__INLINE__'}}">
+        <view class="inv-chip-row">
+          <text wx:if="{{requestOrder.supportsNormal}}" class="inv-chip {{requestForm.invoiceType === 'NORMAL' ? 'inv-chip-active' : ''}}" data-val="NORMAL" bindtap="onRequestTypeTap">增值税普票</text>
+          <text wx:if="{{requestOrder.supportsSpecial}}" class="inv-chip {{requestForm.invoiceType === 'SPECIAL' ? 'inv-chip-active' : ''}}" data-val="SPECIAL" bindtap="onRequestTypeTap">13% 增值税专票</text>
+        </view>
+        <view class="jf-form-row">
+          <text class="jf-form-label">抬头名称</text>
+          <input class="jf-form-input" data-field="title" value="{{requestForm.title}}" bindinput="onRequestFieldInput" />
+        </view>
+        <view class="jf-form-row">
+          <text class="jf-form-label">税号</text>
+          <input class="jf-form-input tnum" data-field="taxId" value="{{requestForm.taxId}}" bindinput="onRequestFieldInput" />
+        </view>
+        <view class="jf-form-row">
+          <text class="jf-form-label">收票邮箱</text>
+          <input class="jf-form-input" data-field="email" value="{{requestForm.email}}" bindinput="onRequestFieldInput" />
+        </view>
+      </view>
+
+      <view wx:if="{{sheetError}}" class="inv-inline-err">{{sheetError}}</view>
+      <view wx:if="{{requestError}}" class="inv-inline-err">{{requestError}}</view>
+      <button class="btn-primary-orange btn-block inv-modal-submit" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitInvoiceRequest">提交开票申请</button>
+    </scroll-view>
+  </t-popup>
+</view>

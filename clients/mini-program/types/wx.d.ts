@@ -109,6 +109,41 @@ declare const wx: {
   stopPullDownRefresh(): void;
   setNavigationBarTitle(options: { title: string }): void;
   makePhoneCall(options: { phoneNumber: string } & WxCallbacks): void;
+  getMenuButtonBoundingClientRect?(): {
+    width: number;
+    height: number;
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  };
+  getWindowInfo?(): {
+    windowWidth: number;
+    windowHeight: number;
+    statusBarHeight: number;
+    screenWidth?: number;
+    screenHeight?: number;
+    pixelRatio?: number;
+    safeArea?: { top: number; bottom: number; left: number; right: number; width: number; height: number };
+  };
+  getSystemInfoSync?(): {
+    windowWidth: number;
+    windowHeight: number;
+    statusBarHeight: number;
+    screenWidth?: number;
+    screenHeight?: number;
+    pixelRatio?: number;
+    platform?: string;
+    safeArea?: { top: number; bottom: number; left: number; right: number; width: number; height: number };
+  };
+  createAnimation?(options?: {
+    duration?: number;
+    timingFunction?: string;
+    delay?: number;
+    transformOrigin?: string;
+  }): any;
+  vibrateShort?(options?: { type?: "heavy" | "medium" | "light" } & WxCallbacks): void;
+  pageScrollTo?(options: { scrollTop?: number; selector?: string; duration?: number; offsetTop?: number } & WxCallbacks): void;
 };
 
 declare function Page<T extends Record<string, any>>(

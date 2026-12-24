@@ -1,7 +1,0 @@
-{
-  "navigationBarTitleText": "企业尾货清仓",
-  "enablePullDownRefresh": true,
-  "usingComponents": {
-    "seller-badge": "/components/seller-badge/index"
-  }
-}

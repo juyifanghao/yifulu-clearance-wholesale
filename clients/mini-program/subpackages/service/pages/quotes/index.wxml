@@ -1,0 +1,147 @@
+<view class="page-shell qt-page">
+  <view class="qt-tabs">
+    <view
+      class="qt-tab {{activeTab === 'quotes' ? 'qt-tab-active' : ''}}"
+      data-tab="quotes"
+      bindtap="onSwitchTab"
+    >清仓议价单({{quotes.length}})</view>
+    <view
+      class="qt-tab {{activeTab === 'appointments' ? 'qt-tab-active' : ''}}"
+      data-tab="appointments"
+      bindtap="onSwitchTab"
+    >到仓看货预约({{appointments.length}})</view>
+  </view>
+
+  <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
+
+  <!-- 清仓议价单 -->
+  <view wx:if="{{activeTab === 'quotes'}}" class="qt-body">
+    <state-panel
+      wx:if="{{!loading && !quotes.length}}"
+      title="暂无清仓议价单"
+      desc="浏览企业清仓整批资产，可发起目标出价或预约到仓看货"
+      actionText="去逛企业清仓"
+      bindaction="onGoClearance"
+    />
+
+    <view wx:for="{{quotes}}" wx:key="id" class="jf-card qt-card">
+      <view class="flex-between qt-head">
+        <view class="flex-row" style="gap: 10rpx;">
+          <text class="tag-indigo">{{item.saleModeText}}</text>
+          <text class="text-2 tnum" style="font-size: 23rpx;">议价 {{item.shortNo}}</text>
+        </view>
+        <text class="qt-state qt-state-{{item.stateTone}}">{{item.stateText}}</text>
+      </view>
+
+      <view class="qt-title ellipsis-2">{{item.lotTitle}}</view>
+
+      <view class="qt-price-box tnum">
+        <view class="flex-between qt-price-line">
+          <text class="text-2">数量与批次</text>
+          <text>{{item.quantity}} 件 · {{item.lotShortNo}}</text>
+        </view>
+        <view wx:if="{{item.listPriceText}}" class="flex-between qt-price-line">
+          <text class="text-2">挂牌参考价</text>
+          <text class="text-3" style="text-decoration: line-through;">¥{{item.listPriceText}}</text>
+        </view>
+        <view wx:if="{{item.targetPriceText}}" class="flex-between qt-price-line">
+          <text class="text-2">我的目标出价</text>
+          <text>¥{{item.targetPriceText}}</text>
+        </view>
+        <view class="flex-between qt-price-line">
+          <text class="font-bold text-1">{{item.effectiveState === 'REQUESTED' ? '当前申请总额' : '当前有效报价'}}</text>
+          <text class="font-bold text-price" style="font-size: 32rpx;">¥{{item.totalText}}</text>
+        </view>
+      </view>
+
+      <view wx:if="{{item.expiresText}}" class="qt-expiry tnum">
+        <text>有效期至：{{item.expiresText}}</text>
+        <text wx:if="{{item.countdownText}}" class="qt-countdown">{{item.countdownText}}</text>
+      </view>
+
+      <view wx:if="{{item.invalidHint}}" class="qt-invalid-hint">{{item.invalidHint}}</view>
+      <view wx:if="{{item.message}}" class="text-2" style="font-size: 23rpx; margin-top: 8rpx;">备注：{{item.message}}</view>
+
+      <view class="qt-actions">
+        <button
+          wx:if="{{item.orderId}}"
+          class="btn-ghost btn-sm qt-btn"
+          hover-class="tap-scale"
+          data-order-id="{{item.orderId}}"
+          bindtap="onOpenOrder"
+        >查看关联订单</button>
+        <button
+          wx:if="{{item.canWithdraw}}"
+          class="btn-ghost btn-sm qt-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          data-id="{{item.id}}"
+          bindtap="onWithdrawQuote"
+        >撤回议价</button>
+        <button
+          wx:if="{{item.canAcceptAndBuy || item.canBuy}}"
+          class="btn-indigo btn-sm qt-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          data-id="{{item.id}}"
+          bindtap="onAcceptQuote"
+        >{{item.canAcceptAndBuy ? '接受报价转下单' : '去结算下单'}}</button>
+      </view>
+    </view>
+  </view>
+
+  <!-- 到仓看货预约 -->
+  <view wx:elif="{{activeTab === 'appointments'}}" class="qt-body">
+    <state-panel
+      wx:if="{{!loading && !appointments.length}}"
+      title="暂无到仓看货预约"
+      desc="可在清仓批次详情页预约实地验货试机"
+      actionText="浏览清仓批次"
+      bindaction="onGoClearance"
+    />
+
+    <view wx:for="{{appointments}}" wx:key="id" class="jf-card qt-card">
+      <view class="flex-between qt-head">
+        <text class="tag-indigo">到仓验货</text>
+        <text class="qt-state qt-state-{{item.stateTone}}">{{item.stateText}}</text>
+      </view>
+
+      <view class="qt-title ellipsis-2">{{item.lotTitle}}</view>
+
+      <view class="qt-appt-grid tnum">
+        <view class="flex-between qt-price-line">
+          <text class="text-2">预约仓点</text>
+          <text class="ellipsis-1" style="max-width: 420rpx;">{{item.warehouseText}}</text>
+        </view>
+        <view class="flex-between qt-price-line">
+          <text class="text-2">预约时间</text>
+          <text class="font-bold">{{item.requestedText}}</text>
+        </view>
+        <view class="flex-between qt-price-line">
+          <text class="text-2">入园核销码</text>
+          <text class="qt-pass-code">{{item.passCode}}</text>
+        </view>
+      </view>
+
+      <view wx:if="{{item.reply}}" class="qt-reply-box">商家回复：{{item.reply}}</view>
+      <view wx:if="{{item.message}}" class="text-3" style="font-size: 22rpx; margin-top: 8rpx;">留言：{{item.message}}</view>
+
+      <view class="qt-actions">
+        <button
+          class="btn-soft-orange btn-sm qt-btn"
+          hover-class="tap-scale"
+          data-phone="{{item.contactPhone}}"
+          bindtap="onCallWarehouse"
+        >联系仓管</button>
+        <button
+          wx:if="{{item.canCancel}}"
+          class="btn-ghost btn-sm qt-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          data-id="{{item.id}}"
+          bindtap="onCancelAppointment"
+        >取消预约</button>
+      </view>
+    </view>
+  </view>
+</view>

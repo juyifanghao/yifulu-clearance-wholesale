@@ -1,7 +1,24 @@
 const ui = require("../../utils/ui");
-const ordersHub = require("../../utils/ordersHub");
+const routes = require("../../utils/routes");
 const capabilities = require("../../utils/capabilities");
-const { api, money, state } = ui;
+const ordersHub = require("../../utils/ordersHub");
+const {
+  calcOrderRefundedCents,
+  calcOrderHeldRefundCents,
+  isOrderPaymentExpired,
+} = require("../../utils/orderView");
+const {
+  CHECKOUT_SELECTIONS_KEY,
+  CHECKOUT_FROM_CART_KEY,
+} = require("../../utils/checkoutContext");
+
+const ORDER_TABS = [
+  { key: "ALL", code: "", label: "全部", stateFilter: "" },
+  { key: "PENDING_PAYMENT", code: "PENDING_PAYMENT", label: "待付款", stateFilter: "PENDING_PAYMENT" },
+  { key: "ACTIVE", code: "ACTIVE", label: "待收提", stateFilter: "ACTIVE" },
+  { key: "COMPLETED", code: "COMPLETED", label: "已完成", stateFilter: "COMPLETED" },
+  { key: "QUOTES", code: "QUOTES", label: "议价", stateFilter: "" },
+];
 
 /** @type {WeakMap<object, ReturnType<typeof ordersHub.createOrdersLoadGuard>>} */
 const pageGuards = new WeakMap();
@@ -15,142 +32,241 @@ function ensureGuard(page) {
   return guard;
 }
 
-const STATUS_TABS = [
-  { code: "", name: "全部" },
-  { code: "PENDING_PAYMENT", name: "待付款" },
-  { code: "ACTIVE", name: "进行中" },
-  { code: "COMPLETED", name: "已完成" },
-  { code: "CANCELLED", name: "已取消" },
-];
+function formatPickupCodeDisplay(raw) {
+  const code = String(raw || "").trim();
+  if (/^\d{8}$/.test(code)) {
+    return code.slice(0, 4) + "-" + code.slice(4);
+  }
+  return code;
+}
 
-function decorateOrder(x) {
-  const lines = (x.lines || []).map((l) =>
-    Object.assign({}, l, {
-      goodsText: money(l.goodsCents),
-      evidenceId: ui.snapshotImageId(l),
-      thumb: ui.snapshotThumb(l, x.id),
+function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
+  const o = raw || {};
+  const lines = Array.isArray(o.lines) ? o.lines : [];
+  const firstLine = lines[0] || null;
+  const previewLines = lines.slice(0, 3).map((ln) => {
+    const evidenceId = ui.snapshotImageId(ln);
+    const thumb = ui.snapshotThumb(ln, o.id);
+    return {
+      lineId: ln.lineId || "",
+      orderId: o.id || "",
+      evidenceId,
+      thumb: thumb || "",
+      title: ln.title || "采购商品",
+      quantity: Number(ln.quantity || 0),
+      goodsText: ui.money(ln.goodsCents),
+    };
+  });
+  const thumbEntries = previewLines.map((ln) =>
+    Object.assign({}, ln, {
+      thumb:
+        ln.thumb ||
+        routes.resolveFallbackProductImage(
+          { title: ln.title, scene: o.scene },
+          o.scene,
+        ),
     }),
   );
-  const totalPieces = lines.reduce((sum, l) => sum + (l.quantity || 0), 0);
-  const refinedActive = x.state === "ACTIVE" ? ui.orderStateText(x) : "";
-  const d = x.delivery || {};
-  const isPickup = d.method === "PICKUP";
-  const pickupPointSummary = isPickup
-    ? d.pickupPointName
-      ? d.pickupPointName + (d.address ? " · " + d.address : "")
-      : d.address || ""
-    : "";
-  const rb = (x && x.refundBudget) || {};
+  const totalQty = lines.reduce(
+    (sum, ln) => sum + Math.max(0, Number((ln && ln.quantity) || 0)),
+    0,
+  );
+  const refundedCents = calcOrderRefundedCents(o);
+  const rb = (o && o.refundBudget) || {};
   const heldFromMap =
     Object.keys(rb.heldCents || {}).reduce(
       (s, k) => s + Number(rb.heldCents[k] || 0),
       0,
     ) + Number(rb.freightHeld || 0);
-  const refundHeldCents = Math.max(
+  const heldRefundCents = Math.max(
     0,
+    calcOrderHeldRefundCents(o),
     Number(rb.held || 0) || 0,
-    Number((x && x.refundHeldCents) || 0) || 0,
+    Number((o && o.refundHeldCents) || 0) || 0,
     heldFromMap,
   );
-  const hasAfterSalesHold = refundHeldCents > 0;
+  const hasAfterSalesHold = heldRefundCents > 0;
+  const totalCents = Math.max(0, Number(o.totalCents || 0));
+  const netCents = Math.max(0, totalCents - refundedCents);
+  const netParts = ui.priceParts(netCents);
+  const invoice = (invoiceByOrderId && invoiceByOrderId[o.id]) || null;
+  const hasIssuedInvoice = Boolean(invoice && invoice.state === "ISSUED");
+  const isPickup = Boolean(o.delivery && o.delivery.method === "PICKUP");
+  const pickupInfo = (pickupByOrderId && pickupByOrderId[o.id]) || null;
+  const refinedActive = o.state === "ACTIVE" ? ui.orderStateText(o) : "";
+  const displayState =
+    o.state === "ACTIVE" ? refinedActive : ui.state(o.state);
+  const isPendingPay =
+    o.state === "PENDING_PAYMENT" ||
+    o.state === "AWAITING_FREIGHT_QUOTE" ||
+    o.state === "AWAITING_FREIGHT_CONFIRM";
+  const isClearance = o.scene === "CLEARANCE";
+  const payExpired = isOrderPaymentExpired(o);
   const canShowPickupCodeShortcut =
-    x.state === "ACTIVE" &&
+    o.state === "ACTIVE" &&
     isPickup &&
     refinedActive === "待自提" &&
     !hasAfterSalesHold;
   const primaryAction =
-    x.state === "AWAITING_FREIGHT_CONFIRM"
+    o.state === "AWAITING_FREIGHT_CONFIRM"
       ? "确认运费"
-      : x.state === "PENDING_PAYMENT"
+      : o.state === "PENDING_PAYMENT"
         ? "去支付"
         : canShowPickupCodeShortcut
           ? "查看提货码"
-          : x.state === "ACTIVE" && refinedActive === "待收货"
+          : o.state === "ACTIVE" && refinedActive === "待收货"
             ? "确认收货"
             : "查看详情";
   const isPrimaryHighlight =
-    x.state === "AWAITING_FREIGHT_CONFIRM" ||
-    x.state === "PENDING_PAYMENT" ||
+    o.state === "AWAITING_FREIGHT_CONFIRM" ||
+    o.state === "PENDING_PAYMENT" ||
     canShowPickupCodeShortcut ||
-    (x.state === "ACTIVE" && refinedActive === "待收货");
-  const refundedCents =
-    typeof rb.refunded === "number"
-      ? rb.refunded
-      : Object.keys(rb.paidCents || {}).reduce((s, k) => s + Number(rb.paidCents[k] || 0), 0) +
-        Number(rb.freightPaid || 0);
-  const isPaymentException =
-    x.state === "PAYMENT_EXCEPTION" || x.paymentState === "CAPTURED_EXCEPTION";
-  const isRefundedException =
-    x.state === "CANCELLED" && x.paymentState === "REFUNDED_EXCEPTION";
-  const refundedText =
-    isRefundedException
-      ? money(refundedCents > 0 ? refundedCents : x.totalCents)
-      : refundedCents > 0
-        ? money(refundedCents)
-        : "";
-  const stateTone =
-    x.state === "COMPLETED"
-      ? "done"
-      : x.state === "CANCELLED" || x.state === "CLOSED"
-        ? "muted"
-        : "active";
-  return Object.assign({}, x, {
-    shortNo: "#" + ui.shortId(x.id),
-    lines,
-    previewLines: lines.slice(0, 3),
-    moreLineCount: lines.length > 3 ? lines.length - 3 : 0,
-    totalPieces,
-    goodsText: money(x.goodsCents),
-    freightText: money(x.freightCents),
-    totalText: money(x.totalCents),
-    refundedText,
-    hasAfterSalesHold,
-    isPaymentException,
-    isRefundedException,
-    stateText: isRefundedException
-      ? "已取消 · 异常款已退回"
-      : x.state === "ACTIVE"
-        ? refinedActive
-        : state(x.state),
+    (o.state === "ACTIVE" && refinedActive === "待收货");
+
+  return {
+    id: o.id || "",
+    shortNo: "#" + ui.shortId(o.id),
+    scene: o.scene || "",
+    sceneText: o.scene ? ui.label("sceneShort", o.scene) : "",
+    state: o.state || "",
+    stateText:
+      hasIssuedInvoice && o.state === "COMPLETED"
+        ? "已签收 · 已开专票"
+        : displayState,
     subStatusText: refinedActive,
-    stateTone,
     primaryAction,
     isPrimaryHighlight,
-    paymentStateText: state(x.paymentState),
-    sceneText: ui.label("sceneShort", x.scene),
+    hasAfterSalesHold,
+    isPendingPay,
+    payExpired,
+    isActive: o.state === "ACTIVE",
+    isCompleted: o.state === "COMPLETED",
     isPickup,
-    deliveryText: isPickup
-      ? "门店自提"
-      : d.method
-        ? ui.label("delivery", d.method)
+    isClearance,
+    hasIssuedInvoice,
+    title: firstLine
+      ? firstLine.title + (lines.length > 1 ? " 等" + lines.length + "款" : "")
+      : "采购订单",
+    totalQty,
+    lineCount: lines.length,
+    lines,
+    previewLines,
+    thumbs: thumbEntries,
+    createdText: ui.timeText(o.createdAt),
+    totalCents,
+    refundedCents,
+    refundedText: refundedCents > 0 ? ui.money(refundedCents) : "",
+    heldRefundCents,
+    heldRefundText: heldRefundCents > 0 ? ui.money(heldRefundCents) : "",
+    netCents,
+    netText: netParts.text,
+    netInt: netParts.int,
+    netDec: netParts.dec,
+    pickupCode: hasAfterSalesHold ? "" : pickupInfo ? pickupInfo.code : "",
+    pickupCodeDisplay: hasAfterSalesHold
+      ? ""
+      : pickupInfo
+        ? formatPickupCodeDisplay(pickupInfo.code)
         : "",
-    pickupPointSummary,
-    createdText: ui.timeText(x.createdAt),
-  });
+    pickupPointName: (o.delivery && o.delivery.pickupPointName) || "",
+    canOpenInvoice:
+      o.paymentState === "PAID" &&
+      (o.state === "COMPLETED" || (o.state === "ACTIVE" && netCents > 0)),
+    canOpenPartialClaim:
+      o.state === "COMPLETED" &&
+      isClearance &&
+      heldRefundCents === 0 &&
+      netCents > 0,
+  };
+}
+
+function decorateQuoteRow(q) {
+  const safe = q || {};
+  const totalParts = ui.priceParts(safe.goodsTotalCents || 0);
+  const canAccept = safe.state === "QUOTED" || safe.state === "ISSUED";
+  return {
+    id: safe.id || "",
+    shortNo: "#" + ui.shortId(safe.id),
+    lotId: safe.lotId || "",
+    quantity: Number(safe.quantity || 0),
+    saleMode: safe.saleMode || "",
+    saleModeText: ui.label("saleMode", safe.saleMode) || "清仓",
+    goodsTotalCents: Number(safe.goodsTotalCents || 0),
+    totalInt: totalParts.int,
+    totalDec: totalParts.dec,
+    totalText: totalParts.text,
+    state: safe.state || "",
+    stateText: ui.state(safe.state),
+    message: safe.message || "",
+    orderId: safe.orderId || "",
+    createdText: ui.timeText(safe.createdAt),
+    expiresText: ui.timeText(safe.expiresAt),
+    canAccept,
+  };
+}
+
+function decorateAppointmentRow(a) {
+  const safe = a || {};
+  return {
+    id: safe.id || "",
+    shortNo: "#" + ui.shortId(safe.id),
+    lotId: safe.lotId || "",
+    state: safe.state || "",
+    stateText: ui.label("appointmentState", safe.state) || ui.state(safe.state),
+    requestedText: ui.timeText(safe.requestedAt),
+    message: safe.message || "",
+    reply: safe.reply || "",
+    isAccepted: safe.state === "ACCEPTED",
+  };
+}
+
+function mapIntentToTabKey(params) {
+  if (!params || typeof params !== "object") return "";
+  const raw = String(params.tab || params.state || "").toUpperCase();
+  if (!raw) return "";
+  if (raw === "QUOTES" || raw === "APPOINTMENTS" || raw === "QUOTE") return "QUOTES";
+  if (raw === "PENDING_PAYMENT" || raw === "PENDING" || raw === "UNPAID") return "PENDING_PAYMENT";
+  if (raw === "ACTIVE" || raw === "SHIPPING" || raw === "PICKUP" || raw === "RECEIVE") return "ACTIVE";
+  if (raw === "COMPLETED" || raw === "DONE" || raw === "INVOICE") return "COMPLETED";
+  if (raw === "ALL") return "ALL";
+  return "";
 }
 
 Page({
+  _guard: null,
+  _invoiceMap: null,
+  _pickupMap: null,
+
   data: {
-    tabs: STATUS_TABS,
-    tabCounts: {},
-    quoteBadge: 0,
-    quoteTargetUrl: "/pages/quotes/index",
-    aftersalesBadge: 0,
-    stateFilter: "",
-    wholesaleEnabled: true,
-    clearanceEnabled: true,
-    healthChecked: false,
-    items: [],
-    cursor: "",
+    loggedIn: false,
+    loading: false,
+    loadingMore: false,
     loaded: false,
-    userId: "",
-    accountText: "",
-    accountInitial: "买",
     busy: false,
     error: "",
     errorRef: "",
     authState: "",
+    userId: "",
+    wholesaleEnabled: true,
+    clearanceEnabled: true,
+    healthChecked: false,
+    tabs: ORDER_TABS,
+    activeTab: "ALL",
+    stateFilter: "",
+    tabCounts: {},
+    quoteBadge: 0,
+    quoteTargetUrl: "/pages/quotes/index",
+    aftersalesBadge: 0,
+    orders: [],
+    items: [],
+    cursor: "",
+    nextCursor: "",
+    hasMore: false,
+    quotes: [],
+    appointments: [],
+    quotesEmpty: false,
   },
+
   applyCapabilities(caps, markChecked) {
     if (!caps) return;
     /** @type {Record<string, unknown>} */
@@ -161,8 +277,10 @@ Page({
     if (markChecked) patch.healthChecked = true;
     this.setData(patch);
   },
+
   syncCapabilities(force) {
     if (!force && this.data.healthChecked) return Promise.resolve();
+    const api = ui.api;
     if (!api || typeof api.request !== "function") return Promise.resolve();
     let req;
     try {
@@ -181,81 +299,143 @@ Page({
       })
       .catch(() => {});
   },
+
   onLoad() {
-    pageGuards.set(this, ordersHub.createOrdersLoadGuard());
+    const guard = ordersHub.createOrdersLoadGuard();
+    this._guard = guard;
+    pageGuards.set(this, guard);
+    this._invoiceMap = Object.create(null);
+    this._pickupMap = Object.create(null);
     const cachedCaps = capabilities.readCachedCapabilities();
     if (cachedCaps) {
       this.applyCapabilities(cachedCaps, false);
     }
     this.syncCapabilities(false);
   },
+
   onShow() {
     const cachedCaps = capabilities.readCachedCapabilities();
     if (cachedCaps) {
       this.applyCapabilities(cachedCaps, false);
     }
-    const guard = ensureGuard(this);
-    const s = api.session();
+    const guard = this._guard || ensureGuard(this);
+    this._guard = guard;
+    const intent =
+      typeof ui.consumeTabIntent === "function"
+        ? ui.consumeTabIntent(routes.ROUTES.ORDERS)
+        : null;
+    const mappedTab = mapIntentToTabKey(intent);
+    if (mappedTab && mappedTab !== this.data.activeTab) {
+      const meta = ORDER_TABS.find((t) => t.key === mappedTab);
+      this.setData({
+        activeTab: mappedTab,
+        stateFilter: meta ? meta.stateFilter : "",
+      });
+    }
+
+    const s = ui.api.session();
     if (!s || !s.userId) {
       guard.invalidateAll("");
-      ui.refreshCartBadge();
+      if (typeof ui.refreshCartBadge === "function") ui.refreshCartBadge();
       this.setData(
         Object.assign(
           {
-            userId: "",
-            accountText: "",
-            accountInitial: "买",
-            stateFilter: "",
-            items: [],
-            cursor: "",
+            loggedIn: false,
+            loading: false,
             loaded: false,
             busy: false,
-            authState: "LOGIN_REQUIRED",
+            userId: "",
+            stateFilter: "",
+            activeTab: "ALL",
+            orders: [],
+            items: [],
+            quotes: [],
+            appointments: [],
+            cursor: "",
+            nextCursor: "",
+            hasMore: false,
             error: "",
             errorRef: "",
+            authState: "LOGIN_REQUIRED",
           },
           ordersHub.emptyOrdersHubPatch(),
         ),
       );
       return;
     }
+
     const uid = s.userId || "";
     const switchedAccount =
       guard.syncActor(uid) || Boolean(this.data.userId && this.data.userId !== uid);
-    const label = ui.accountLabel(uid);
     const patch = {
+      loggedIn: true,
       userId: uid,
-      accountText: label,
-      accountInitial: String(label || "买").slice(0, 1),
+      error: "",
+      errorRef: "",
+      authState: "",
     };
     if (switchedAccount) {
+      this._invoiceMap = Object.create(null);
+      this._pickupMap = Object.create(null);
       Object.assign(
         patch,
         {
           stateFilter: "",
+          activeTab: "ALL",
+          orders: [],
           items: [],
+          quotes: [],
+          appointments: [],
           cursor: "",
+          nextCursor: "",
+          hasMore: false,
           loaded: false,
           busy: false,
-          authState: "",
-          error: "",
-          errorRef: "",
         },
         ordersHub.emptyOrdersHubPatch(),
       );
     }
     this.setData(patch);
-    ui.refreshCartBadge();
+    if (typeof ui.refreshCartBadge === "function") ui.refreshCartBadge();
     this.loadHubBadges();
-    this.load(false);
+    if (this.data.activeTab === "QUOTES") {
+      this.loadQuotesAndAppointments();
+    } else {
+      this.load(false);
+    }
   },
+
+  onPullDownRefresh() {
+    this.loadHubBadges();
+    const task =
+      this.data.activeTab === "QUOTES"
+        ? this.loadQuotesAndAppointments()
+        : this.load(false);
+    return Promise.resolve(task).finally(() => {
+      if (typeof wx !== "undefined" && typeof wx.stopPullDownRefresh === "function") {
+        wx.stopPullDownRefresh();
+      }
+    });
+  },
+
+  onReachBottom() {
+    if (this.data.activeTab === "QUOTES") return;
+    if (!this.data.cursor && !this.data.nextCursor) return;
+    this.load(true);
+  },
+
+  loadSummary() {
+    return this.loadHubBadges();
+  },
+
   loadHubBadges() {
+    const api = ui.api;
     const s = api && typeof api.session === "function" ? api.session() : null;
     const uid = (s && s.userId) || "";
     if (!uid || !api || typeof api.request !== "function") {
       return Promise.resolve();
     }
-    const guard = ensureGuard(this);
+    const guard = this._guard || ensureGuard(this);
     const token = guard.beginSummaryLoad(uid);
     if (!token) return Promise.resolve();
     return ordersHub
@@ -273,86 +453,119 @@ Page({
       })
       .catch(() => {});
   },
-  onPullDownRefresh() {
-    if (!api.session()) {
-      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
-      return Promise.resolve();
-    }
-    return Promise.all([this.loadHubBadges(), this.load(false)]).finally(() => {
-      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
-    });
-  },
-  onReachBottom() {
-    if (this.data.cursor && api.session()) {
-      return this.load(true);
-    }
-    return Promise.resolve();
-  },
+
   pickTab(e) {
-    const code =
-      (e &&
-        e.currentTarget &&
-        e.currentTarget.dataset &&
-        e.currentTarget.dataset.code) ||
-      "";
-    ensureGuard(this).invalidateList();
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    let tabMeta = null;
+    if (ds.key) {
+      tabMeta = ORDER_TABS.find((t) => t.key === ds.key) || ORDER_TABS[0];
+    } else if (ds.code !== undefined) {
+      const code = String(ds.code || "");
+      tabMeta =
+        ORDER_TABS.find((t) => t.code === code || t.stateFilter === code) ||
+        ORDER_TABS[0];
+    } else {
+      tabMeta = ORDER_TABS[0];
+    }
+    const guard = this._guard || ensureGuard(this);
+    this._guard = guard;
+    guard.invalidateList();
     this.setData({
-      stateFilter: code,
-      items: [],
-      cursor: "",
-      loaded: false,
-      busy: false,
+      activeTab: tabMeta.key,
+      stateFilter: tabMeta.stateFilter,
       error: "",
       errorRef: "",
+      cursor: "",
+      nextCursor: "",
+      hasMore: false,
+      orders: [],
+      items: [],
     });
-    if (!api.session()) return Promise.resolve();
+    if (tabMeta.key === "QUOTES") {
+      return this.loadQuotesAndAppointments();
+    }
     return this.load(false);
   },
+
+  refresh() {
+    return this.load(false);
+  },
+
+  more() {
+    return this.load(true);
+  },
+
+  loadOrders(more) {
+    return this.load(more);
+  },
+
   async load(more) {
-    const s = api && typeof api.session === "function" ? api.session() : null;
-    const uid = (s && s.userId) || "";
-    if (!uid) return;
-    const guard = ensureGuard(this);
-    const isMore = Boolean(more);
+    const api = ui.api;
+    const s = api.session();
+    if (!s || !s.userId) {
+      this.setData({
+        loggedIn: false,
+        loading: false,
+        busy: false,
+        authState: "LOGIN_REQUIRED",
+      });
+      return;
+    }
+    const guard = this._guard || ensureGuard(this);
+    this._guard = guard;
+    const stateFilter =
+      this.data.stateFilter !== undefined ? this.data.stateFilter : "";
+    const curCursor = more ? this.data.cursor || this.data.nextCursor || "" : "";
     const token = guard.beginListLoad({
-      userId: uid,
-      stateFilter: this.data.stateFilter,
-      more: isMore,
-      cursor: isMore ? this.data.cursor : "",
+      userId: s.userId,
+      stateFilter,
+      more: Boolean(more),
+      cursor: curCursor,
     });
     if (!token) return;
-    this.setData({ busy: true, error: "", errorRef: "", authState: "" });
+
+    this.setData(
+      token.more
+        ? { loadingMore: true, busy: true, error: "", errorRef: "" }
+        : {
+            loading: !this.data.items.length,
+            busy: true,
+            error: "",
+            errorRef: "",
+          },
+    );
+
     try {
       let p;
-      let rawList = [];
-      if (token.stateFilter === "PENDING_PAYMENT" && !token.more) {
-        const [pendingRes, freightConfirmRes, freightQuoteRes] = await Promise.all([
-          api.request(
-            "/api/query?" +
-              ui.query({
-                view: "orders",
-                scope: "buyer",
-                state: "PENDING_PAYMENT",
-                cursor: "",
-              }),
-          ),
-          api.request(
-            "/api/query?" +
-              ui.query({
-                view: "orders",
-                scope: "buyer",
-                state: "AWAITING_FREIGHT_CONFIRM",
-              }),
-          ),
-          api.request(
-            "/api/query?" +
-              ui.query({
-                view: "orders",
-                scope: "buyer",
-                state: "AWAITING_FREIGHT_QUOTE",
-              }),
-          ),
-        ]);
+      let rawList;
+      if (!token.more && token.stateFilter === "PENDING_PAYMENT") {
+        const [pendingRes, freightConfirmRes, freightQuoteRes] =
+          await Promise.all([
+            api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "PENDING_PAYMENT",
+                }),
+            ),
+            api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "AWAITING_FREIGHT_CONFIRM",
+                }),
+            ),
+            api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "AWAITING_FREIGHT_QUOTE",
+                }),
+            ),
+          ]);
         p = pendingRes;
         rawList = ordersHub.appendUniqueOrders(
           (pendingRes && pendingRes.items) || [],
@@ -368,17 +581,16 @@ Page({
           return tb - ta;
         });
       } else {
-        p = await api.request(
-          "/api/query?" +
-            ui.query({
-              view: "orders",
-              scope: "buyer",
-              state: token.stateFilter,
-              cursor: token.cursor,
-            }),
-        );
-        rawList = (p && p.items) || [];
+        const params = {
+          view: "orders",
+          scope: "buyer",
+        };
+        if (token.stateFilter) params.state = token.stateFilter;
+        if (token.cursor) params.cursor = token.cursor;
+        p = await api.request("/api/query?" + ui.query(params));
+        rawList = (p && Array.isArray(p.items) && p.items) || [];
       }
+
       const live = api.session();
       if (
         !guard.isCurrentList(token) ||
@@ -388,118 +600,186 @@ Page({
         return;
       }
       guard.finishListLoad(token);
-      const decorated = rawList.map(decorateOrder);
-      const nextItems = token.more
+      const decorated = rawList.map((row) =>
+        decorateOrderRow(row, this._invoiceMap || {}, this._pickupMap || {}),
+      );
+      const merged = token.more
         ? ordersHub.appendUniqueOrders(this.data.items, decorated)
         : decorated;
+      const nextCursor = (p && p.nextCursor) || "";
       this.setData({
-        items: nextItems,
-        cursor: (p && p.nextCursor) || "",
+        loading: false,
+        loadingMore: false,
+        busy: false,
         loaded: true,
-        busy: false,
+        orders: merged,
+        items: merged,
+        cursor: nextCursor,
+        nextCursor,
+        hasMore: Boolean(nextCursor),
       });
-      this.prefetchOrderThumbs(decorated, token);
+      this.prefetchMediaForOrders(decorated, token);
     } catch (e) {
-      if (!guard.isCurrentList(token)) {
-        return;
-      }
+      if (!guard.isCurrentList(token)) return;
       const live = api.session();
-      if (live && (live.userId || "") !== token.userId) {
-        return;
-      }
-      if (!live && !(e && e.loginRequired)) {
-        guard.finishListLoad(token);
-        this.setData({ busy: false });
-        return;
-      }
+      if (live && (live.userId || "") !== token.userId) return;
       guard.finishListLoad(token);
+      const loginReq = Boolean(e && e.loginRequired);
       this.setData({
+        loading: false,
+        loadingMore: false,
         busy: false,
-        error: (e && (e.message || e.errMsg)) || "操作失败",
+        loggedIn: !loginReq,
+        error: loginReq
+          ? ""
+          : (e && (e.message || e.errMsg)) || "订单加载失败，请重试",
         errorRef: (e && e.ref) || "",
-        authState:
-          e && e.loginRequired
-            ? "LOGIN_REQUIRED"
-            : e && e.forbidden
-              ? "FORBIDDEN"
-              : "",
+        authState: loginReq
+          ? "LOGIN_REQUIRED"
+          : e && e.forbidden
+            ? "FORBIDDEN"
+            : "",
       });
     }
   },
-  refresh() {
-    return this.load(false);
-  },
-  more() {
-    return this.load(true);
-  },
-  openOrder(e) {
-    ui.go(
-      "/pages/order/index?id=" +
-        encodeURIComponent(e.currentTarget.dataset.id),
-    );
-  },
-  prefetchOrderThumbs(orders, token) {
+
+  async prefetchMediaForOrders(orders, token) {
     /** @type {Array<{orderId: string, evidenceId: string}>} */
     const entries = [];
-    for (const ord of orders || []) {
-      if (!ord || !ord.id) continue;
-      for (const ln of ord.previewLines || []) {
-        if (ln && ln.evidenceId && !ln.thumb) {
-          entries.push({ orderId: ord.id, evidenceId: ln.evidenceId });
+    for (const o of orders || []) {
+      for (const ln of o.previewLines || []) {
+        if (ln.orderId && ln.evidenceId) {
+          entries.push({ orderId: ln.orderId, evidenceId: ln.evidenceId });
         }
       }
     }
-    if (!entries.length) return Promise.resolve();
-    return ui.prefetchOrderMedia(entries).then((resolved) => {
-      if (!resolved || !Object.keys(resolved).length) return;
-      const live = api.session && api.session();
-      if (
-        !live ||
-        (live.userId || "") !== token.userId ||
-        this.data.stateFilter !== token.stateFilter
-      ) {
-        return;
-      }
-      let changed = false;
-      const nextItems = (this.data.items || []).map((ord) => {
-        if (!ord || !ord.id) return ord;
-        let ordChanged = false;
-        const mapLine = (ln) => {
-          if (!ln || ln.thumb || !ln.evidenceId) return ln;
-          const hit = resolved[ord.id + ":" + ln.evidenceId];
-          if (!hit) return ln;
-          ordChanged = true;
+    if (!entries.length || typeof ui.prefetchOrderMedia !== "function") return;
+    const resolved = await ui.prefetchOrderMedia(entries);
+    if (!resolved || !Object.keys(resolved).length) return;
+    const guard = this._guard || ensureGuard(this);
+    const live = ui.api.session && ui.api.session();
+    if (!live || (live.userId || "") !== token.userId) return;
+    if (this.data.stateFilter !== token.stateFilter) return;
+    let changed = false;
+    const mapRow = (o) => {
+      let rowChanged = false;
+      const nextPreview = (o.previewLines || []).map((ln) => {
+        const key = ln.orderId + ":" + ln.evidenceId;
+        if (resolved[key] && resolved[key] !== ln.thumb) {
+          rowChanged = true;
           changed = true;
-          return Object.assign({}, ln, { thumb: hit });
-        };
-        const nextLines = (ord.lines || []).map(mapLine);
-        const nextPreviewLines = (ord.previewLines || []).map(mapLine);
-        return ordChanged
-          ? Object.assign({}, ord, {
-              lines: nextLines,
-              previewLines: nextPreviewLines,
-            })
-          : ord;
+          return Object.assign({}, ln, { thumb: resolved[key] });
+        }
+        return ln;
       });
-      if (changed) {
-        this.setData({ items: nextItems });
-      }
+      const nextThumbs = (o.thumbs || []).map((th) => {
+        const key = th.orderId + ":" + th.evidenceId;
+        if (resolved[key] && resolved[key] !== th.thumb) {
+          rowChanged = true;
+          changed = true;
+          return Object.assign({}, th, { thumb: resolved[key] });
+        }
+        return th;
+      });
+      return rowChanged
+        ? Object.assign({}, o, { previewLines: nextPreview, thumbs: nextThumbs })
+        : o;
+    };
+    const nextOrders = (this.data.orders || []).map(mapRow);
+    const nextItems = (this.data.items || []).map(mapRow);
+    if (changed && guard.isCurrentList(token)) {
+      this.setData({ orders: nextOrders, items: nextItems });
+    }
+  },
+
+  async loadQuotesAndAppointments() {
+    this.setData({ loading: true, error: "" });
+    try {
+      const [qRes, aRes] = await Promise.allSettled([
+        ui.api.all("quotes", { enrich: "true" }),
+        ui.api.all("appointments", { enrich: "true" }),
+      ]);
+      const quotes =
+        qRes.status === "fulfilled" && Array.isArray(qRes.value)
+          ? qRes.value.map(decorateQuoteRow)
+          : [];
+      const appointments =
+        aRes.status === "fulfilled" && Array.isArray(aRes.value)
+          ? aRes.value.map(decorateAppointmentRow)
+          : [];
+      this.setData({
+        loading: false,
+        quotes,
+        appointments,
+        quotesEmpty: quotes.length === 0 && appointments.length === 0,
+      });
+    } catch (e) {
+      this.setData({
+        loading: false,
+        error: (e && e.message) || "议价与看货记录加载失败",
+      });
+    }
+  },
+
+  acceptQuoteToOrder(e) {
+    const id = e.currentTarget.dataset.id || "";
+    const quote = (this.data.quotes || []).find((q) => q.id === id);
+    if (!quote) return;
+    if (!quote.canAccept) {
+      wx.showToast({ title: "当前议价单不可转单", icon: "none" });
+      return;
+    }
+    return ui.run(this, async () => {
+      await ui.api.command("quotation.accept", { quotationId: id });
+      wx.setStorageSync(CHECKOUT_SELECTIONS_KEY, [
+        {
+          listingId: quote.lotId,
+          quantity: quote.quantity,
+          quotationId: id,
+        },
+      ]);
+      wx.setStorageSync(CHECKOUT_FROM_CART_KEY, false);
+      ui.go(routes.ROUTES.CHECKOUT);
     });
   },
-  onThumbError(e) {
-    return ui.fallbackOrderThumb(e, (orderId, _evId, tempPath, lineId) => {
-      const nextItems = (this.data.items || []).map((ord) => {
-        if (ord.id !== orderId) return ord;
-        const mapLine = (ln) =>
-          ln.lineId === lineId && !ln._thumbRetried
-            ? Object.assign({}, ln, { thumb: tempPath, _thumbRetried: true })
-            : ln;
-        return Object.assign({}, ord, {
-          lines: (ord.lines || []).map(mapLine),
-          previewLines: (ord.previewLines || []).map(mapLine),
-        });
-      });
-      this.setData({ items: nextItems });
-    });
+
+  copyPickupCode(e) {
+    const code = e.currentTarget.dataset.code || "";
+    if (!code) return;
+    ui.copyText(code, "已复制8位自提核销码");
+  },
+
+  goLogin() {
+    ui.go(routes.ROUTES.LOGIN + "?redirect=" + encodeURIComponent(routes.ROUTES.ORDERS));
+  },
+
+  goHome() {
+    ui.go(routes.ROUTES.HOME);
+  },
+
+  goClearance() {
+    ui.go(routes.ROUTES.CLEARANCE);
+  },
+
+  goOrderDetail(e) {
+    const id = e.currentTarget.dataset.id || "";
+    if (!id) return;
+    ui.go(routes.ROUTES.ORDER + "?id=" + encodeURIComponent(id));
+  },
+
+  goAfterSales(e) {
+    const id = e.currentTarget.dataset.id || "";
+    if (!id) return;
+    ui.go(routes.ROUTES.AFTERSALES + "?orderId=" + encodeURIComponent(id));
+  },
+
+  goInvoices(e) {
+    const id = e.currentTarget.dataset.id || "";
+    if (!id) return;
+    ui.go(routes.ROUTES.INVOICES + "?orderId=" + encodeURIComponent(id));
+  },
+
+  goQuotesCenter() {
+    ui.go(routes.ROUTES.QUOTES);
   },
 });

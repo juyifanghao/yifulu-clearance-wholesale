@@ -414,7 +414,7 @@ describe("Issue #564: Whitespace-only registration rejection & password space pr
 
   it("Mini-program login page passwordLogin() preserves password spaces verbatim while trimming login", async () => {
     const mpRoot = path.resolve(__dirname, "../../mini-program");
-    const loginPagePath = path.join(mpRoot, "pages/login/index.js");
+    const loginPagePath = path.join(mpRoot, "subpackages/service/pages/login/index.js");
     const uiPath = path.join(mpRoot, "utils/ui.js");
 
     const prevPageDescriptor = Object.getOwnPropertyDescriptor(

@@ -1,14 +1,6 @@
 const ui = require("../../utils/ui");
 const brand = require("../../generated/brand");
 const capabilities = require("../../utils/capabilities");
-const {
-  createCatalogListHandlers,
-  searchHandlers,
-  loadCatalogPage,
-} = require("../../utils/catalogPager");
-const { api, run } = ui;
-
-const baseListHandlers = createCatalogListHandlers();
 
 function resolveHomeBrandSub(caps) {
   if (caps && !caps.wholesaleEnabled && caps.clearanceEnabled) {
@@ -17,91 +9,599 @@ function resolveHomeBrandSub(caps) {
   return (caps && caps.homeBrandSub) || "源头批发 · 企业清仓";
 }
 
-function resolveHomeShareTitle(wholesaleEnabled, clearanceEnabled) {
-  if (!wholesaleEnabled && clearanceEnabled) {
-    return `${brand.brandName} · 企业清仓与工业尾货`;
+const FLASH_INTERVAL_MS = 1000;
+const SEARCH_DEBOUNCE_MS = 260;
+
+const FLAGSHIP_KINGKONG = Object.freeze([
+  { code: "OFFICE", name: "办公耗材", icon: "/assets/flagship/kk-office.webp", keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"] },
+  { code: "DIGITAL", name: "数码设备", icon: "/assets/flagship/kk-digital.webp", keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "设备", "复合机"] },
+  { code: "SAFETY", name: "劳保安防", icon: "/assets/flagship/kk-safety.webp", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
+  { code: "HARDWARE", name: "五金机电", icon: "/assets/flagship/kk-hardware.webp", keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承"] },
+  { code: "CLEAN", name: "清洁用品", icon: "/assets/flagship/kk-clean.webp", keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"] },
+  { code: "LOGISTICS", name: "仓储物流", icon: "/assets/flagship/kk-logistics.webp", keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"] },
+  { code: "PACKAGING", name: "包装材料", icon: "/assets/flagship/kk-packaging.webp", keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
+  { code: "FURNITURE", name: "办公家具", icon: "/assets/flagship/kk-furniture.webp", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
+  { code: "APPLIANCE", name: "家用电器", icon: "/assets/flagship/kk-appliance.webp", keywords: ["家电", "饮水", "空调", "微波", "日用", "电器"] },
+  { code: "ALL", name: "全部分类", icon: "/assets/flagship/kk-all.png", keywords: [] },
+]);
+
+const HOT_KEYWORDS = Object.freeze([
+  "A4复印纸",
+  "硒鼓",
+  "劳保手套",
+  "口罩",
+  "货架",
+  "复合机",
+  "纸箱",
+  "工学椅",
+]);
+
+const FEED_TABS = Object.freeze([
+  { key: "ALL", label: "全部推荐" },
+  { key: "WHOLESALE", label: "源头批发" },
+  { key: "CLEARANCE", label: "企业清仓" },
+  { key: "INVOICE", label: "可开专票" },
+]);
+
+const DEFAULT_BANNERS = Object.freeze([
+  {
+    id: "bnr_clearance_default",
+    tag: "限时清仓",
+    title: "企业清仓专场",
+    subtitle: "库存尾货 · 整批特卖 · 限时直降",
+    ctaText: "立即抢购",
+    targetScene: "CLEARANCE",
+    targetCategory: "",
+    listingId: "",
+    image: "/assets/flagship/hero-clearance.webp",
+    theme: "clearance",
+  },
+  {
+    id: "bnr_wholesale_default",
+    tag: "源头直供",
+    title: "企业批采直降",
+    subtitle: "厂家一手货源 · 阶梯起批 · 混批更省",
+    ctaText: "逛批发专场",
+    targetScene: "WHOLESALE",
+    targetCategory: "",
+    listingId: "",
+    image: "/assets/flagship/hero-clearance.webp",
+    theme: "wholesale",
+  },
+]);
+
+function pad2(n) {
+  const num = Math.max(0, Math.floor(Number(n) || 0));
+  return num < 10 ? "0" + num : String(num);
+}
+
+function resolveImg(rawImg, itemOrTitle, scene) {
+  const val = typeof rawImg === "string" ? rawImg.trim() : "";
+  if (val && (/^https?:\/\//i.test(val) || val.startsWith("/assets/"))) {
+    return val;
   }
-  return clearanceEnabled
-    ? `${brand.brandName} · 批发直采与企业清仓`
-    : `${brand.brandName} · 源头阶梯批发`;
+  if (val && itemOrTitle && typeof itemOrTitle === "object" && (itemOrTitle.listingId || itemOrTitle.id)) {
+    return ui.mediaUrl(itemOrTitle.listingId || itemOrTitle.id, val);
+  }
+  return ui.resolveFallbackProductImage(itemOrTitle, scene);
+}
+
+function buildKingkongList(backendList) {
+  const fallbackList =
+    ui.routes && Array.isArray(ui.routes.KINGKONG_CATEGORIES)
+      ? ui.routes.KINGKONG_CATEGORIES
+      : FLAGSHIP_KINGKONG;
+  const serverItems = Array.isArray(backendList) ? backendList : [];
+  const usedServerCodes = new Set();
+
+  return FLAGSHIP_KINGKONG.map((slot) => {
+    if (slot.code === "ALL") {
+      return {
+        code: "ALL",
+        name: slot.name,
+        icon: slot.icon,
+        listingCount: 0,
+      };
+    }
+    const routeFallback = fallbackList.find((r) => r.code === slot.code);
+    let matched = serverItems.find(
+      (s) => s && String(s.code || "").toUpperCase() === slot.code && !usedServerCodes.has(s.code),
+    );
+    if (!matched) {
+      matched = serverItems.find((s) => {
+        if (!s || !s.code || usedServerCodes.has(s.code)) return false;
+        const name = String(s.name || "");
+        return slot.keywords.some((kw) => name.includes(kw));
+      });
+    }
+    if (matched) {
+      usedServerCodes.add(matched.code);
+    }
+    return {
+      code: matched ? String(matched.code) : slot.code,
+      name: slot.name,
+      icon: (routeFallback && routeFallback.icon) || slot.icon,
+      listingCount: matched ? Math.max(0, Number(matched.listingCount) || 0) : 0,
+    };
+  });
+}
+
+function buildBannerList(serverBanners) {
+  const list = Array.isArray(serverBanners) ? serverBanners : [];
+  if (!list.length) {
+    return DEFAULT_BANNERS.map((b) => Object.assign({}, b));
+  }
+  const normalized = list.map((b, idx) => {
+    const isClearance = String((b && b.targetScene) || "").toUpperCase() === "CLEARANCE";
+    return {
+      id: (b && b.id) || "bnr_" + idx,
+      tag: (b && b.tag) || (isClearance ? "限时清仓" : "源头直供"),
+      title: (b && b.title) || (isClearance ? "企业清仓专场" : "源头批采专场"),
+      subtitle: (b && b.subtitle) || (isClearance ? "库存尾货 · 整批特卖 · 限时直降" : "厂家一手货源 · 阶梯起批更省"),
+      ctaText: (b && b.ctaText) || (isClearance ? "立即抢购" : "逛批发频道"),
+      targetScene: (b && b.targetScene) || (isClearance ? "CLEARANCE" : "WHOLESALE"),
+      targetCategory: (b && b.targetCategory) || "",
+      listingId: (b && b.listingId) || "",
+      image: "/assets/flagship/hero-clearance.webp",
+      theme: isClearance ? "clearance" : "wholesale",
+    };
+  });
+  normalized.sort((a, b) => {
+    if (a.targetScene === "CLEARANCE" && b.targetScene !== "CLEARANCE") return -1;
+    if (a.targetScene !== "CLEARANCE" && b.targetScene === "CLEARANCE") return 1;
+    return 0;
+  });
+  return normalized;
+}
+
+function decorateFlashDeal(deal) {
+  const scene = String((deal && deal.scene) || "WHOLESALE").toUpperCase();
+  const unitPriceCents = Math.max(0, Number((deal && deal.unitPriceCents) || 0));
+  const originalPriceCents = Math.max(0, Number((deal && deal.originalPriceCents) || 0));
+  const parts = ui.priceParts(unitPriceCents);
+  const unitText = (deal && deal.unit) || (scene === "CLEARANCE" ? "批" : "件");
+  return {
+    listingId: String((deal && deal.listingId) || ""),
+    scene,
+    title: (deal && deal.title) || "精选货源",
+    promoTag: (deal && deal.promoTag) || "限时抢购",
+    unitPriceCents,
+    priceText: parts.text,
+    priceInt: parts.int,
+    priceDec: parts.dec,
+    originalPriceCents,
+    originalPriceText: originalPriceCents > unitPriceCents ? ui.money(originalPriceCents) : "",
+    showOriginalPrice: originalPriceCents > unitPriceCents,
+    minOrderQty: Math.max(1, Number((deal && deal.minOrderQty) || 1)),
+    unitText,
+    soldCount: Math.max(0, Number((deal && deal.soldCount) || 0)),
+    image: resolveImg(deal && deal.image, deal, scene),
+    merchantId: (deal && deal.merchantId) || "",
+    merchantName: (deal && deal.merchantName) || "",
+  };
+}
+
+function decorateHotRanking(item, idx) {
+  const scene = String((item && item.scene) || "WHOLESALE").toUpperCase();
+  const unitPriceCents = Math.max(0, Number((item && item.unitPriceCents) || 0));
+  const parts = ui.priceParts(unitPriceCents);
+  return {
+    rank: Number((item && item.rank) || idx + 1),
+    listingId: String((item && item.listingId) || ""),
+    id: String((item && item.listingId) || ""),
+    scene,
+    title: (item && item.title) || "热销商品",
+    unitPriceCents,
+    priceText: parts.text,
+    priceInt: parts.int,
+    priceDec: parts.dec,
+    unitText: (item && item.unit) || "件",
+    minOrderQty: Math.max(1, Number((item && item.minOrderQty) || 1)),
+    soldCount: Math.max(0, Number((item && item.soldCount) || 0)),
+    image: resolveImg(item && item.image, item, scene),
+    merchantName: (item && item.merchantName) || "",
+  };
+}
+
+function decorateQuickRebuy(item) {
+  const scene = String((item && item.scene) || "WHOLESALE").toUpperCase();
+  const unitPriceCents = Math.max(
+    0,
+    Number((item && (item.currentUnitPriceCents || item.unitPriceCents || item.priceCents)) || 0),
+  );
+  const parts = ui.priceParts(unitPriceCents);
+  const lastQty = Math.max(
+    1,
+    Number((item && (item.lastPurchasedQty || item.suggestedQty || item.minOrderQty)) || 1),
+  );
+  const unitText = (item && item.unit) || "件";
+  const imgRaw = item && (item.image || item.thumb || item.thumbnail);
+  return {
+    listingId: String((item && (item.listingId || item.id)) || ""),
+    scene,
+    title: (item && item.title) || "常购货源",
+    unitPriceCents,
+    priceText: parts.text,
+    priceInt: parts.int,
+    priceDec: parts.dec,
+    unitText,
+    lastPurchasedQty: lastQty,
+    minOrderQty: Math.max(1, Number((item && item.minOrderQty) || 1)),
+    image: resolveImg(imgRaw, item, scene),
+    merchantName: (item && item.merchantName) || "",
+  };
+}
+
+function decorateFeedItem(raw, categoryMap) {
+  const d = ui.decorateListing(raw, categoryMap);
+  const image = d.thumb || ui.resolveFallbackProductImage(d, d.scene);
+  return Object.assign({}, d, {
+    image,
+    cornerText: d.scene === "CLEARANCE" ? "企业清仓" : "源头直供",
+    isClearance: d.scene === "CLEARANCE",
+    supportsInvoice: raw && typeof raw.supportsInvoice === "boolean" ? raw.supportsInvoice : true,
+  });
+}
+
+function extractTouchPoint(e) {
+  if (e && e.touches && e.touches[0]) {
+    return { x: Number(e.touches[0].clientX) || 0, y: Number(e.touches[0].clientY) || 0 };
+  }
+  if (e && e.changedTouches && e.changedTouches[0]) {
+    return { x: Number(e.changedTouches[0].clientX) || 0, y: Number(e.changedTouches[0].clientY) || 0 };
+  }
+  if (e && e.detail && typeof e.detail.x === "number") {
+    return { x: Number(e.detail.x) || 0, y: Number(e.detail.y) || 0 };
+  }
+  return { x: 260, y: 420 };
 }
 
 Page({
-  ...baseListHandlers,
-  ...searchHandlers,
   data: {
-    brandName: brand.brandName,
-    brandLogoMark: brand.logoMark,
-    rawItems: [],
-    items: [],
-    categories: [],
-    names: {},
-    scene: "",
-    category: "",
-    q: "",
-    sortBy: "DEFAULT",
-    onlyInStock: false,
-    singleUnitOnly: false,
-    sampleOnly: false,
-    mixedBatchOnly: false,
-    inspectionOnly: false,
-    searchFocused: false,
-    searchHistory: [],
-    cursor: "",
+    navTotalHeight: 64,
+    loading: true,
     loaded: false,
+    busy: false,
+    error: "",
+    errorRef: "",
+    authState: "",
+    feedError: "",
+    hasSession: false,
+
+    brandName: brand.brandName,
+    legalEntityName: brand.legalEntityName,
+    supportPhone: brand.supportPhone,
+    siteNotice: "",
+
     wholesaleEnabled: true,
     clearanceEnabled: true,
     factorySellerEnabled: true,
     homeWholesalePill: "工厂直供·阶梯价",
     homeBrandSub: "源头批发 · 企业清仓",
-    siteNotice: "",
-    dismissedSiteNotice: "",
-    healthChecked: false,
-    loggedIn: false,
-    userId: "",
-    accountText: "",
-    busy: false,
-    error: "",
-    errorRef: "",
-    authState: "",
+    categories: [],
+    category: "",
+    sampleOnly: false,
+    mixedBatchOnly: false,
+
+    q: "",
+    searchFocused: false,
+    hotKeywords: HOT_KEYWORDS,
+    searchHistory: [],
+    liveMatches: [],
+    searchingLive: false,
+
+    bannerIndex: 0,
+    banners: DEFAULT_BANNERS.map((b) => Object.assign({}, b)),
+    kingkongList: buildKingkongList([]),
+
+    dualChannels: {
+      wholesaleCount: 0,
+      clearanceCount: 0,
+      lowestWholesalePriceText: "",
+      clearanceNegotiableCount: 0,
+    },
+
+    countdownH: "07",
+    countdownM: "59",
+    countdownS: "59",
+    flashRemainMs: 0,
+    flashDeals: [],
+    hotRankings: [],
+    hotPreview: [],
+    quickRebuy: [],
+    rebuyPreview: [],
+
+    feedTabs: FEED_TABS,
+    activeFeedTab: "ALL",
+    feedScrollTarget: "",
+    items: [],
+    rawItems: [],
+    cursor: "",
+    feedLoading: false,
+    feedLoaded: false,
+    names: {},
+
+    sheetType: "",
+    skuQuery: "",
+    skuSamples: [],
   },
+
+  /** @type {number | null} */
+  _flashTimer: null,
+  /** @type {number} */
+  _flashEndsAtEpochMs: 0,
+  /** @type {number} */
+  _clockOffsetMs: 0,
+  /** @type {number | null} */
+  _searchTimer: null,
+
+  onNavbarReady(e) {
+    const h = e && e.detail && Number(e.detail.totalHeight);
+    if (h > 0) {
+      this.setData({ navTotalHeight: h });
+    }
+  },
+
+  applyCapabilities(caps) {
+    if (!caps) return;
+    const patch = {
+      wholesaleEnabled: caps.wholesaleEnabled,
+      clearanceEnabled: caps.clearanceEnabled,
+      factorySellerEnabled: caps.factorySellerEnabled,
+      homeWholesalePill: caps.homeWholesalePill,
+      homeBrandSub: resolveHomeBrandSub(caps),
+    };
+    if (!caps.wholesaleEnabled) {
+      patch.sampleOnly = false;
+      patch.mixedBatchOnly = false;
+    }
+    this.setData(patch);
+  },
+
   onLoad() {
     const cachedCaps = capabilities.readCachedCapabilities();
-    const initPatch = { searchHistory: ui.getSearchHistory() };
     if (cachedCaps) {
-      Object.assign(initPatch, {
-        wholesaleEnabled: cachedCaps.wholesaleEnabled,
-        clearanceEnabled: cachedCaps.clearanceEnabled,
-        factorySellerEnabled: cachedCaps.factorySellerEnabled,
-        homeWholesalePill: cachedCaps.homeWholesalePill,
-        homeBrandSub: resolveHomeBrandSub(cachedCaps),
-      });
-      if (!cachedCaps.wholesaleEnabled) {
-        initPatch.sampleOnly = false;
-        initPatch.mixedBatchOnly = false;
-      }
-      if (!cachedCaps.clearanceEnabled) {
-        initPatch.inspectionOnly = false;
-      }
+      this.applyCapabilities(cachedCaps);
     }
-    this.setData(initPatch);
-    this.search();
-  },
-  onShow() {
-    const s = api.session();
-    const uid = (s && s.userId) || "";
     this.setData({
-      loggedIn: !!s,
-      userId: uid,
-      accountText: uid ? ui.accountLabel(uid) : "",
+      searchHistory: ui.getSearchHistory(),
+      hasSession: Boolean(ui.api.session()),
+    });
+    this.loadHomeData(false);
+  },
+
+  onShow() {
+    this.setData({
+      hasSession: Boolean(ui.api.session()),
       searchHistory: ui.getSearchHistory(),
     });
     ui.refreshCartBadge();
+    if (this._flashEndsAtEpochMs > 0) {
+      const syncedNow = Date.now() + this._clockOffsetMs;
+      this.setData({ flashRemainMs: Math.max(0, this._flashEndsAtEpochMs - syncedNow) });
+      this.startCountdownTimer();
+    }
   },
-  pickScene(e) {
-    this.setData({ scene: e.currentTarget.dataset.scene || "" });
-    return this.search();
+
+  onHide() {
+    this.clearTimers();
   },
+
+  onUnload() {
+    this.clearTimers();
+  },
+
+  clearTimers() {
+    if (typeof this._flashTimer === "number") {
+      clearTimeout(this._flashTimer);
+      this._flashTimer = null;
+    }
+    if (typeof this._searchTimer === "number") {
+      clearTimeout(this._searchTimer);
+      this._searchTimer = null;
+    }
+  },
+
+  onPullDownRefresh() {
+    return this.loadHomeData(true).finally(() => {
+      if (typeof wx.stopPullDownRefresh === "function") {
+        wx.stopPullDownRefresh();
+      }
+    });
+  },
+
+  onReachBottom() {
+    if (this.data.cursor && !this.data.feedLoading) {
+      this.loadCatalogFeed(this.data.cursor);
+    }
+  },
+
+  onRetry() {
+    return this.loadHomeData(true);
+  },
+
+  loadHomeData(isRefresh) {
+    if (!this.data.loaded || isRefresh) {
+      this.setData({ loading: !this.data.loaded, error: "", feedError: "" });
+    }
+    const healthTask = ui.api
+      .request("/api/health")
+      .then((health) => {
+        if (health && typeof health === "object") {
+          capabilities.persistHealthCapabilities(health);
+          this.applyCapabilities(capabilities.resolveDeploymentCapabilities(health));
+        }
+      })
+      .catch(() => {});
+    const catsTask = ui.api
+      .request("/api/categories")
+      .then((cats) => {
+        const list = Array.isArray(cats) ? cats : [];
+        const currentCategory = this.data.category || "";
+        const stillValid =
+          !currentCategory || list.some((c) => c && c.code === currentCategory);
+        this.setData({
+          categories: list,
+          names: ui.categoryNames(list),
+          category: stillValid ? currentCategory : "",
+        });
+      })
+      .catch(() => {});
+    const homeTask = ui.api.portalHome();
+    const catTask = ui.api.request("/api/catalog?limit=12");
+
+    return Promise.allSettled([healthTask, catsTask, homeTask, catTask]).then((results) => {
+      const homeRes = results[2];
+      const catRes = results[3];
+
+      if (homeRes.status === "fulfilled" && homeRes.value) {
+        const home = homeRes.value;
+        const serverNow = Number(home.serverNowEpochMs) || Date.now();
+        const flashEnds = Number(home.flashEndsAtEpochMs) || 0;
+        this._clockOffsetMs = serverNow - Date.now();
+        this._flashEndsAtEpochMs = flashEnds;
+        const flashRemainMs = flashEnds > 0 ? Math.max(0, flashEnds - serverNow) : 0;
+
+        const kingkongList = buildKingkongList(home.kingkongCategories);
+        const banners = buildBannerList(home.banners);
+        const rawChannels = home.dualChannels || {};
+        const lowestCents = Number(rawChannels.lowestWholesalePriceCents) || 0;
+        const flashDeals = (Array.isArray(home.flashDeals) ? home.flashDeals : [])
+          .slice(0, 4)
+          .map(decorateFlashDeal);
+        const hotRankings = (Array.isArray(home.hotRankings) ? home.hotRankings : []).map(
+          decorateHotRanking,
+        );
+        const quickRebuy = (Array.isArray(home.quickRebuy) ? home.quickRebuy : []).map(
+          decorateQuickRebuy,
+        );
+        const names = ui.categoryNames(home.kingkongCategories || []);
+
+        this.setData({
+          loading: false,
+          loaded: true,
+          error: "",
+          siteNotice: home.siteNotice || "",
+          banners,
+          bannerIndex: 0,
+          kingkongList,
+          dualChannels: {
+            wholesaleCount: Math.max(0, Number(rawChannels.wholesaleCount) || 0),
+            clearanceCount: Math.max(0, Number(rawChannels.clearanceCount) || 0),
+            lowestWholesalePriceText: lowestCents > 0 ? ui.money(lowestCents) : "",
+            clearanceNegotiableCount: Math.max(0, Number(rawChannels.clearanceNegotiableCount) || 0),
+          },
+          flashRemainMs,
+          flashDeals,
+          hotRankings,
+          hotPreview: hotRankings.slice(0, 2),
+          quickRebuy,
+          rebuyPreview: quickRebuy.slice(0, 2),
+          names,
+          skuSamples: flashDeals.slice(0, 4),
+        });
+        this.startCountdownTimer();
+      } else if (catRes.status === "rejected") {
+        const err = homeRes.status === "rejected" ? homeRes.reason : null;
+        this.setData({
+          loading: false,
+          error: (err && err.message) || "网络异常，请稍后重试",
+        });
+      } else {
+        this.setData({
+          loading: false,
+          loaded: true,
+          error: "",
+        });
+      }
+
+      if (catRes.status === "fulfilled" && catRes.value) {
+        const payload = catRes.value;
+        const list = (Array.isArray(payload.items) ? payload.items : []).map((row) =>
+          decorateFeedItem(row, this.data.names),
+        );
+        const skuSamples =
+          this.data.skuSamples && this.data.skuSamples.length
+            ? this.data.skuSamples
+            : list.slice(0, 4).map((x) => ({
+                listingId: x.id,
+                title: x.title,
+                image: x.image,
+                scene: x.scene,
+                priceText: x.priceText,
+                priceInt: x.priceInt,
+                priceDec: x.priceDec,
+                unitPriceCents: x.priceCents,
+                unitText: x.unitText,
+              }));
+        this.setData({
+          rawItems: list,
+          items: this.applyFeedFilter(list, this.data.activeFeedTab),
+          cursor: payload.nextCursor || "",
+          feedLoaded: true,
+          feedLoading: false,
+          feedError: "",
+          skuSamples,
+        });
+      } else {
+        const catErr = catRes.status === "rejected" ? catRes.reason : null;
+        this.setData({
+          feedLoading: false,
+          feedLoaded: true,
+          feedError: (catErr && catErr.message) || "精选货源加载失败",
+        });
+      }
+    });
+  },
+
+  startCountdownTimer() {
+    if (typeof this._flashTimer === "number") {
+      clearTimeout(this._flashTimer);
+      this._flashTimer = null;
+    }
+    const loop = () => {
+      const alive = this.tickCountdown();
+      if (alive) {
+        this._flashTimer = setTimeout(loop, FLASH_INTERVAL_MS);
+      } else {
+        this._flashTimer = null;
+      }
+    };
+    const alive = this.tickCountdown();
+    if (alive) {
+      this._flashTimer = setTimeout(loop, FLASH_INTERVAL_MS);
+    }
+  },
+
+  tickCountdown() {
+    const endsAt = this._flashEndsAtEpochMs;
+    if (!endsAt || endsAt <= 0) return false;
+    const syncedNow = Date.now() + this._clockOffsetMs;
+    let diffSec = Math.max(0, Math.floor((endsAt - syncedNow) / 1000));
+    if (diffSec <= 0) {
+      this.setData({ countdownH: "00", countdownM: "00", countdownS: "00" });
+      return false;
+    }
+    const h = Math.floor(diffSec / 3600);
+    diffSec -= h * 3600;
+    const m = Math.floor(diffSec / 60);
+    const s = diffSec - m * 60;
+    this.setData({
+      countdownH: pad2(h),
+      countdownM: pad2(m),
+      countdownS: pad2(s),
+    });
+    return true;
+  },
+
+  applyFeedFilter(list, tabKey) {
+    if (!Array.isArray(list)) return [];
+    if (tabKey === "INVOICE") {
+      return list.filter((x) => x && x.supportsInvoice !== false);
+    }
+    return list;
+  },
+
   toggleSampleOnly() {
     if (!this.data.wholesaleEnabled) {
       if (this.data.sampleOnly) {
@@ -109,8 +609,10 @@ Page({
       }
       return Promise.resolve();
     }
-    return baseListHandlers.toggleSampleOnly.call(this);
+    this.setData({ sampleOnly: !this.data.sampleOnly, rawItems: [], items: [], cursor: "" });
+    return this.loadCatalogFeed("");
   },
+
   toggleMixedBatchOnly() {
     if (!this.data.wholesaleEnabled) {
       if (this.data.mixedBatchOnly) {
@@ -118,131 +620,415 @@ Page({
       }
       return Promise.resolve();
     }
-    return baseListHandlers.toggleMixedBatchOnly.call(this);
+    this.setData({ mixedBatchOnly: !this.data.mixedBatchOnly, rawItems: [], items: [], cursor: "" });
+    return this.loadCatalogFeed("");
   },
-  toggleInspectionOnly() {
-    if (!this.data.clearanceEnabled) {
-      if (this.data.inspectionOnly) {
-        this.setData({ inspectionOnly: false });
-      }
-      return Promise.resolve();
+
+  loadCatalogFeed(cursor) {
+    if (this.data.feedLoading) return Promise.resolve();
+    const tabKey = this.data.activeFeedTab;
+    /** @type {Record<string, any>} */
+    const params = { limit: 12 };
+    if (cursor) params.cursor = cursor;
+    if (this.data.q && String(this.data.q).trim()) {
+      params.q = String(this.data.q).trim();
     }
-    return baseListHandlers.toggleInspectionOnly.call(this);
-  },
-  load(cursor, opts) {
-    const forceRefresh = Boolean(opts && opts.forceRefresh === true);
-    return run(this, async () => {
-      if (!this.data.healthChecked || (!cursor && forceRefresh)) {
-        const h = await Promise.resolve()
-          .then(() => api.request("/api/health"))
-          .catch(() => null);
-        capabilities.persistHealthCapabilities(h);
-        const caps = capabilities.resolveDeploymentCapabilities(h);
-        /** @type {Record<string, unknown>} */
-        const patch = {
-          healthChecked: true,
-          wholesaleEnabled: caps.wholesaleEnabled,
-          clearanceEnabled: caps.clearanceEnabled,
-          factorySellerEnabled: caps.factorySellerEnabled,
-          homeWholesalePill: caps.homeWholesalePill,
-          homeBrandSub: resolveHomeBrandSub(caps),
-        };
-        if (h && typeof h === "object") {
-          patch.siteNotice =
-            typeof h.siteNotice === "string" ? h.siteNotice.trim() : "";
-        }
-        if (
-          (!caps.clearanceEnabled && this.data.scene === "CLEARANCE") ||
-          (!caps.wholesaleEnabled && this.data.scene === "WHOLESALE")
-        ) {
-          patch.scene = "";
-        }
-        if (!caps.wholesaleEnabled) {
-          if (this.data.sampleOnly) patch.sampleOnly = false;
-          if (this.data.mixedBatchOnly) patch.mixedBatchOnly = false;
-        }
-        if (!caps.clearanceEnabled && this.data.inspectionOnly) {
-          patch.inspectionOnly = false;
-        }
-        this.setData(patch);
-      }
-      let activeCategory = this.data.category;
-      if (!this.data.categories.length || (!cursor && forceRefresh)) {
-        const categories = await api.request("/api/categories");
-        const names = ui.categoryNames(categories);
-        /** @type {Record<string, unknown>} */
-        const catPatch = { categories, names };
-        if (
-          activeCategory &&
-          Array.isArray(categories) &&
-          !categories.some((c) => c && c.code === activeCategory)
-        ) {
-          activeCategory = "";
-          catPatch.category = "";
-        }
-        this.setData(catPatch);
-      }
-      const effectiveScene =
-        (!this.data.clearanceEnabled && this.data.scene === "CLEARANCE") ||
-        (!this.data.wholesaleEnabled && this.data.scene === "WHOLESALE")
-          ? ""
-          : this.data.scene;
-      await loadCatalogPage(this, {
-        scene: effectiveScene,
-        q: this.data.q,
-        category: activeCategory,
-        sortBy: this.data.sortBy !== "DEFAULT" ? this.data.sortBy : "",
-        inStockOnly: this.data.onlyInStock ? true : "",
-        singleUnitOnly: this.data.singleUnitOnly ? true : "",
-        sampleOnly:
-          this.data.wholesaleEnabled && this.data.sampleOnly ? true : "",
-        mixedBatchOnly:
-          this.data.wholesaleEnabled && this.data.mixedBatchOnly ? true : "",
-        inspectionOnly:
-          this.data.clearanceEnabled && this.data.inspectionOnly ? true : "",
-        cursor,
+    if (tabKey === "WHOLESALE") {
+      params.scene = "WHOLESALE";
+    } else if (tabKey === "CLEARANCE") {
+      params.scene = "CLEARANCE";
+    } else if (this.data.wholesaleEnabled && this.data.sampleOnly) {
+      params.sampleOnly = true;
+    }
+    if (this.data.wholesaleEnabled && this.data.mixedBatchOnly) {
+      params.mixedBatchOnly = true;
+    }
+
+    this.setData({ feedLoading: true, feedError: "" });
+    return ui.api
+      .request("/api/catalog?" + ui.query(params))
+      .then((res) => {
+        const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
+          decorateFeedItem(row, this.data.names),
+        );
+        const rawItems = cursor ? this.data.rawItems.concat(rows) : rows;
+        this.setData({
+          rawItems,
+          items: this.applyFeedFilter(rawItems, tabKey),
+          cursor: (res && res.nextCursor) || "",
+          feedLoading: false,
+          feedLoaded: true,
+        });
+      })
+      .catch((err) => {
+        this.setData({
+          feedLoading: false,
+          feedLoaded: true,
+          feedError: (err && err.message) || "加载货源失败，请重试",
+        });
       });
+  },
+
+  /* ---------- Search ---------- */
+  onSearchFocus() {
+    this.setData({
+      searchFocused: true,
+      searchHistory: ui.getSearchHistory(),
     });
   },
-  openClearance() {
-    if (this.data.q) {
-      wx.setStorageSync("market.pending.search", {
-        scene: "CLEARANCE",
-        q: this.data.q,
+
+  onSearchBlur() {
+    setTimeout(() => {
+      if (this.data.searchFocused) {
+        this.setData({ searchFocused: false });
+      }
+    }, 180);
+  },
+
+  onSearchInput(e) {
+    const val = (e && e.detail && e.detail.value) || "";
+    this.setData({ q: val });
+    if (typeof this._searchTimer === "number") {
+      clearTimeout(this._searchTimer);
+      this._searchTimer = null;
+    }
+    const kw = String(val).trim();
+    if (!kw) {
+      this.setData({ liveMatches: [], searchingLive: false });
+      return;
+    }
+    this.setData({ searchingLive: true });
+    this._searchTimer = setTimeout(() => {
+      ui.api
+        .request("/api/catalog?" + ui.query({ q: kw, limit: 5 }))
+        .then((res) => {
+          if (String(this.data.q || "").trim() !== kw) return;
+          const matches = (res && Array.isArray(res.items) ? res.items : []).map((row) => {
+            const d = decorateFeedItem(row, this.data.names);
+            return {
+              id: d.id,
+              title: String((row && row.title) || ""),
+              sceneText: d.sceneText,
+              priceText: d.priceText,
+              unitText: d.unitText,
+              image: d.image,
+            };
+          });
+          this.setData({ liveMatches: matches, searchingLive: false });
+        })
+        .catch(() => {
+          this.setData({ liveMatches: [], searchingLive: false });
+        });
+    }, SEARCH_DEBOUNCE_MS);
+  },
+
+  onCloseSearchSuggest() {
+    this.setData({ searchFocused: false });
+  },
+
+  onClearSearch() {
+    this.setData({ q: "", liveMatches: [], searchingLive: false });
+    this.loadCatalogFeed("");
+  },
+
+  onPickKeyword(e) {
+    const kw = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.kw) || "";
+    if (!kw) return;
+    this.setData({
+      q: kw,
+      searchFocused: false,
+      searchHistory: ui.saveSearchHistory(kw),
+    });
+    this.loadCatalogFeed("");
+    this.scrollToFeed();
+  },
+
+  onClearHistory() {
+    this.setData({ searchHistory: ui.clearSearchHistory() });
+  },
+
+  onSearchSubmit() {
+    const kw = String(this.data.q || "").trim();
+    this.setData({ searchFocused: false });
+    if (kw) {
+      this.setData({ searchHistory: ui.saveSearchHistory(kw) });
+    }
+    this.loadCatalogFeed("");
+    this.scrollToFeed();
+  },
+
+  /* ---------- Banner & Kingkong & Dual Channels ---------- */
+  onBannerChange(e) {
+    const idx = Number(e && e.detail && e.detail.current) || 0;
+    this.setData({ bannerIndex: idx });
+  },
+
+  onTapBanner(e) {
+    const idx =
+      e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.index !== undefined
+        ? Number(e.currentTarget.dataset.index)
+        : this.data.bannerIndex;
+    const banner = this.data.banners[idx];
+    if (!banner) return;
+    if (banner.targetScene === "CLEARANCE") {
+      ui.go("/subpackages/catalog/pages/clearance/index");
+      return;
+    }
+    if (banner.listingId && !banner.targetCategory) {
+      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(banner.listingId));
+      return;
+    }
+    if (banner.targetCategory) {
+      ui.setTabIntent("/pages/category/index", {
+        categoryCode: banner.targetCategory,
+        scene: banner.targetScene || "WHOLESALE",
       });
+      wx.switchTab({ url: "/pages/category/index" });
+      return;
     }
-    ui.go("/pages/clearance/index");
+    this.onChannelWholesale();
   },
-  openWholesale() {
-    if (this.data.q) {
-      wx.setStorageSync("market.pending.search", {
-        scene: "WHOLESALE",
-        q: this.data.q,
+
+  onTapKingkong(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const code = ds.code || "ALL";
+    const name = ds.name || "全部分类";
+    ui.setTabIntent("/pages/category/index", {
+      categoryCode: code,
+      categoryName: name,
+    });
+    if (typeof wx !== "undefined" && typeof wx.switchTab === "function") {
+      wx.switchTab({ url: "/pages/category/index" });
+    } else {
+      ui.go("/pages/category/index");
+    }
+  },
+
+  onChannelWholesale() {
+    this.setData({ activeFeedTab: "WHOLESALE", rawItems: [], items: [], cursor: "" });
+    this.loadCatalogFeed("");
+    this.scrollToFeed();
+  },
+
+  onChannelClearance() {
+    ui.go("/subpackages/catalog/pages/clearance/index");
+  },
+
+  onMoreFlashDeals() {
+    this.setData({ activeFeedTab: "ALL", rawItems: [], items: [], cursor: "" });
+    this.loadCatalogFeed("");
+    this.scrollToFeed();
+  },
+
+  /* ---------- Feed Filter & Cart Orb ---------- */
+  onPickFeedTab(e) {
+    const key = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) || "ALL";
+    if (key === this.data.activeFeedTab) return;
+    this.setData({ activeFeedTab: key, rawItems: [], items: [], cursor: "" });
+    this.loadCatalogFeed("");
+  },
+
+  scrollToFeed() {
+    const wxAny = /** @type {any} */ (typeof wx !== "undefined" ? wx : null);
+    if (wxAny && typeof wxAny.pageScrollTo === "function" && typeof wxAny.createSelectorQuery === "function") {
+      wxAny
+        .createSelectorQuery()
+        .select("#homeFeedAnchor")
+        .boundingClientRect()
+        .selectViewport()
+        .scrollOffset()
+        .exec((res) => {
+          const rect = res && res[0];
+          const vp = res && res[1];
+          if (rect && typeof rect.top === "number") {
+            const currentScrollTop = vp && typeof vp.scrollTop === "number" ? vp.scrollTop : 0;
+            wxAny.pageScrollTo({
+              scrollTop: Math.max(0, rect.top + currentScrollTop - this.data.navTotalHeight),
+              duration: 280,
+            });
+          }
+        });
+    }
+  },
+
+  triggerFlyOrb(e) {
+    const self = /** @type {any} */ (this);
+    const orb = typeof self.selectComponent === "function" ? self.selectComponent("#flyOrb") : null;
+    if (orb && typeof orb.fly === "function") {
+      const pt = extractTouchPoint(e);
+      orb.fly(pt.x, pt.y);
+    }
+  },
+
+  onQuickAdd(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    const item = this.data.items.find((x) => x.id === id);
+    if (
+      item &&
+      item.scene === "WHOLESALE" &&
+      !item.soldOut &&
+      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      ui.api.session()
+    ) {
+      this.triggerFlyOrb(e);
+    }
+    return ui.quickAddToCart(this, e);
+  },
+
+  onCardOpen(e) {
+    const id = e && e.detail && e.detail.id;
+    if (!id) return;
+    ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+  },
+
+  onCardAdd(e) {
+    const detail = (e && e.detail) || {};
+    const id = detail.id || "";
+    if (!id) return;
+    const item = this.data.items.find((x) => x.id === id);
+    if (
+      item &&
+      item.scene === "WHOLESALE" &&
+      !item.soldOut &&
+      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      ui.api.session()
+    ) {
+      this.triggerFlyOrb(e);
+    }
+    return ui.quickAddToCart(this, { currentTarget: { dataset: { id } } });
+  },
+
+  onOpenDetail(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    if (!id) return;
+    ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+  },
+
+  onRetryFeed() {
+    this.loadCatalogFeed("");
+  },
+
+  /* ---------- Bottom Sheets ---------- */
+  openSkuLookupSheet() {
+    this.setData({ sheetType: "skuLookup", searchFocused: false, skuQuery: "" });
+  },
+
+  onSkuInput(e) {
+    this.setData({ skuQuery: (e && e.detail && e.detail.value) || "" });
+  },
+
+  onSubmitSkuLookup() {
+    const kw = String(this.data.skuQuery || "").trim();
+    if (!kw) return;
+    this.setData({
+      q: kw,
+      sheetType: "",
+      searchHistory: ui.saveSearchHistory(kw),
+    });
+    this.loadCatalogFeed("");
+    this.scrollToFeed();
+  },
+
+  openTrustSheet() {
+    this.setData({ sheetType: "trust", searchFocused: false });
+  },
+
+  onCallSupport() {
+    const phone = String(this.data.supportPhone || "").trim();
+    if (!phone) return;
+    if (typeof wx !== "undefined" && typeof wx.makePhoneCall === "function") {
+      wx.makePhoneCall({ phoneNumber: phone });
+    } else {
+      ui.copyText(phone, "已复制客服电话");
+    }
+  },
+
+  openHotRankSheet() {
+    this.setData({ sheetType: "hotRank", searchFocused: false });
+  },
+
+  openQuickRebuySheet() {
+    this.setData({
+      sheetType: "quickRebuy",
+      searchFocused: false,
+      hasSession: Boolean(ui.api.session()),
+    });
+  },
+
+  onPopupVisibleChange(e) {
+    if (e && e.detail && e.detail.visible === false) {
+      this.setData({ sheetType: "" });
+    }
+  },
+
+  closeSheet() {
+    this.setData({ sheetType: "" });
+  },
+
+  noop() {},
+
+  onSheetQuickAdd(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const id = ds.id || "";
+    const scene = String(ds.scene || "WHOLESALE").toUpperCase();
+    if (!id) return;
+    if (scene !== "WHOLESALE") {
+      this.setData({ sheetType: "" });
+      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+      return;
+    }
+    if (this.data.items.some((x) => x.id === id)) {
+      if (ui.api.session()) {
+        this.triggerFlyOrb(e);
+      }
+      return ui.quickAddToCart(this, e);
+    }
+    if (!ui.api.requireLogin()) return;
+    this.triggerFlyOrb(e);
+    const minQty = Math.max(1, Number(ds.moq) || 1);
+    const unit = ds.unit || "件";
+    return ui.run(this, async () => {
+      const nextCart = await ui.api.command("cart.batchChange", {
+        items: [{ listingId: id, delta: minQty, selected: true }],
       });
+      ui.syncCartBadge(nextCart);
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "已加购 +" + minQty + unit, icon: "success" });
+      }
+    });
+  },
+
+  onQuickRebuyOne(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const id = ds.id || "";
+    const qty = Math.max(1, Number(ds.qty) || 1);
+    const unit = ds.unit || "件";
+    if (!id) return;
+    if (!ui.api.requireLogin()) return;
+    return ui.run(this, async () => {
+      const nextCart = await ui.api.command("cart.batchChange", {
+        items: [{ listingId: id, delta: qty, selected: true }],
+      });
+      ui.syncCartBadge(nextCart);
+      this.setData({ sheetType: "" });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "已导入 " + qty + unit + " 至购物车", icon: "success" });
+      }
+      if (typeof wx !== "undefined" && typeof wx.switchTab === "function") {
+        wx.switchTab({ url: "/pages/cart/index" });
+      }
+    });
+  },
+
+  onGoLogin() {
+    this.setData({ sheetType: "" });
+    ui.go("/subpackages/service/pages/login/index");
+  },
+
+  onBrowseCategory() {
+    this.setData({ sheetType: "" });
+    if (typeof wx !== "undefined" && typeof wx.switchTab === "function") {
+      wx.switchTab({ url: "/pages/category/index" });
     }
-    ui.go("/pages/wholesale/index");
-  },
-  dismissSiteNotice() {
-    if (this.data.siteNotice) {
-      this.setData({ dismissedSiteNotice: this.data.siteNotice });
-    }
-  },
-  onShareAppMessage() {
-    return {
-      title: resolveHomeShareTitle(
-        this.data.wholesaleEnabled,
-        this.data.clearanceEnabled,
-      ),
-      path: "/pages/home/index",
-    };
-  },
-  onShareTimeline() {
-    return {
-      title: resolveHomeShareTitle(
-        this.data.wholesaleEnabled,
-        this.data.clearanceEnabled,
-      ),
-      query: "",
-    };
   },
 });

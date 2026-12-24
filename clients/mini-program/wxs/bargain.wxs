@@ -1,0 +1,84 @@
+function toInt(val) {
+  var num = parseFloat(val);
+  if (isNaN(num) || !isFinite(num)) {
+    return 0;
+  }
+  return Math.floor(num);
+}
+
+function formatYuan(cents) {
+  var c = toInt(cents);
+  var neg = c < 0;
+  var abs = neg ? -c : c;
+  var yuan = Math.floor(abs / 100);
+  var fen = abs % 100;
+  var fenStr = fen < 10 ? "0" + fen : "" + fen;
+  return (neg ? "-" : "") + yuan + "." + fenStr;
+}
+
+function calcBidMetrics(listedCents, bidCents) {
+  var listed = Math.max(0, toInt(listedCents));
+  var bid = Math.max(0, toInt(bidCents));
+
+  if (listed <= 0) {
+    return {
+      discountText: "10.0折",
+      savedCents: 0,
+      savedText: "0.00",
+      probPct: 22,
+      probLevel: "low",
+      probLabel: "待核价"
+    };
+  }
+
+  var clampedBid = bid > listed ? listed : bid;
+  var savedCents = listed > clampedBid ? listed - clampedBid : 0;
+
+  // 整数计算折扣（保留 1 位小数，如 89 -> "8.9折"）
+  var discountTenths = Math.round((clampedBid * 100) / listed);
+  if (discountTenths < 10) discountTenths = 10;
+  if (discountTenths > 100) discountTenths = 100;
+  var zheInt = Math.floor(discountTenths / 10);
+  var zheDec = discountTenths % 10;
+  var discountText = discountTenths >= 100 ? "原价" : zheInt + "." + zheDec + "折";
+
+  // 成交率曲线：出价越接近挂牌价越高，区间严格限制在 22..97
+  var ratioPct = Math.round((clampedBid * 100) / listed);
+  var probPct = 22;
+  if (ratioPct >= 95) {
+    probPct = 97;
+  } else if (ratioPct >= 88) {
+    probPct = 78 + Math.round(((ratioPct - 88) * 19) / 7);
+  } else if (ratioPct >= 75) {
+    probPct = 48 + Math.round(((ratioPct - 75) * 30) / 13);
+  } else if (ratioPct >= 60) {
+    probPct = 22 + Math.round(((ratioPct - 60) * 26) / 15);
+  } else {
+    probPct = 22;
+  }
+  if (probPct < 22) probPct = 22;
+  if (probPct > 97) probPct = 97;
+
+  var probLevel = "low";
+  var probLabel = "议价难度较高";
+  if (probPct >= 78) {
+    probLevel = "high";
+    probLabel = "商家极易接受";
+  } else if (probPct >= 50) {
+    probLevel = "mid";
+    probLabel = "成交机会适中";
+  }
+
+  return {
+    discountText: discountText,
+    savedCents: savedCents,
+    savedText: formatYuan(savedCents),
+    probPct: probPct,
+    probLevel: probLevel,
+    probLabel: probLabel
+  };
+}
+
+module.exports = {
+  calcBidMetrics: calcBidMetrics
+};

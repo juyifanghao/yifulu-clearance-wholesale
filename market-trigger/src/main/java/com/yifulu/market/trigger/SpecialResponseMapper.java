@@ -73,7 +73,8 @@ public final class SpecialResponseMapper {
                 : view.pickupPoints().stream().map(SpecialResponseMapper::toPickupPoint).toList();
         if (view instanceof CatalogItemView.ClearanceView clearance) {
             List<CatalogItemResponseDTO.PublicAssetDTO> assets = clearance.assets().stream()
-                    .map(a -> new CatalogItemResponseDTO.PublicAssetDTO(a.name(), a.quantity(), a.unit()))
+                    .map(a -> new CatalogItemResponseDTO.PublicAssetDTO(
+                            a.name(), a.quantity(), a.unit(), a.assetRef(), a.allocatedPriceCents()))
                     .toList();
             return new CatalogItemResponseDTO(
                     clearance.id(),

@@ -10,7 +10,7 @@ if hasattr(sys.stderr, 'reconfigure'):
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 R = Path(__file__).resolve().parents[1]
-EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'dist', 'console'}
+EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'miniprogram_npm', 'dist', 'console'}
 EXCLUDED_FILES = {'project.private.config.json', 'FILE_MANIFEST.json'}
 results = []
 

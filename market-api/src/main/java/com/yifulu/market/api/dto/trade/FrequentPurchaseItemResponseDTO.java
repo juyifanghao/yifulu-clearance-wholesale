@@ -22,7 +22,51 @@ public record FrequentPurchaseItemResponseDTO(
         int minOrderQty,
         int purchaseStep,
         int effectiveMinQty,
-        boolean mixedWaivable) implements HttpData {
+        boolean mixedWaivable,
+        int lastPurchasedQty,
+        String specSummary) implements HttpData {
+    public FrequentPurchaseItemResponseDTO(
+            String listingId,
+            String scene,
+            String title,
+            String merchantId,
+            String merchantName,
+            String image,
+            String unit,
+            int orderCount,
+            int totalPurchasedQty,
+            long lastUnitPriceCents,
+            Instant lastPurchasedAt,
+            boolean purchasable,
+            int available,
+            long currentPriceCents,
+            int minOrderQty,
+            int purchaseStep,
+            int effectiveMinQty,
+            boolean mixedWaivable) {
+        this(
+                listingId,
+                scene,
+                title,
+                merchantId,
+                merchantName,
+                image,
+                unit,
+                orderCount,
+                totalPurchasedQty,
+                lastUnitPriceCents,
+                lastPurchasedAt,
+                purchasable,
+                available,
+                currentPriceCents,
+                minOrderQty,
+                purchaseStep,
+                effectiveMinQty,
+                mixedWaivable,
+                Math.max(1, totalPurchasedQty),
+                "");
+    }
+
     public FrequentPurchaseItemResponseDTO(
             String listingId,
             String scene,
@@ -58,6 +102,8 @@ public record FrequentPurchaseItemResponseDTO(
                 minOrderQty,
                 purchaseStep,
                 Math.max(1, minOrderQty),
-                false);
+                false,
+                Math.max(1, totalPurchasedQty),
+                "");
     }
 }

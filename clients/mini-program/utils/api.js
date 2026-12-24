@@ -2,14 +2,9 @@ const config = require("../config");
 const commands = require("../generated/commands");
 const errors = require("./errors");
 const { clearOrderPlaceHandle } = require("./txRecovery");
+const routes = require("./routes");
 const SESSION = "market.session.v2";
-const TAB_PAGES = [
-  "/pages/home/index",
-  "/pages/clearance/index",
-  "/pages/wholesale/index",
-  "/pages/cart/index",
-  "/pages/orders/index",
-];
+const TAB_PAGES = routes.TAB_PAGES;
 
 /** @typedef {{token: string, userId: string}} Session */
 /** @typedef {Error & {code?: string, status?: number, ref?: string, loginRequired?: boolean, network?: boolean, txOutcome?: "COMMITTED"|"REJECTED"|"UNKNOWN"}} MiniApiError */
@@ -94,22 +89,29 @@ function url(path) {
   return config.apiBase.replace(/\/$/, "") + path;
 }
 function isTabPage(targetUrl) {
-  const clean = String(targetUrl || "").split("?")[0];
+  const normalized = routes.normalizeRoute(targetUrl);
+  const clean = normalized.split("?")[0];
   return TAB_PAGES.includes(clean);
 }
-/* 微信小程序跳转到 tabBar 页面必须使用 wx.switchTab，不能调用 navigateTo / redirectTo。 */
+/* 微信小程序跳转到 tabBar 页面必须使用 wx.switchTab，不能调用 navigateTo / redirectTo；携带 query 时通过 tabIntent 总线透传。 */
 function go(targetUrl, options = {}) {
-  const clean = String(targetUrl || "").split("?")[0];
-  if (isTabPage(clean)) {
+  const normalized = routes.normalizeRoute(targetUrl);
+  const qIndex = normalized.indexOf("?");
+  const clean = qIndex >= 0 ? normalized.slice(0, qIndex) : normalized;
+  const queryStr = qIndex >= 0 ? normalized.slice(qIndex + 1) : "";
+  if (TAB_PAGES.includes(clean)) {
+    if (queryStr) {
+      routes.setTabIntent(clean, routes.parseQueryString(queryStr));
+    }
     if (typeof wx.switchTab === "function") {
       return wx.switchTab({ url: clean });
     }
     return wx.navigateTo({ url: clean });
   }
   if (options.redirect && typeof wx.redirectTo === "function") {
-    return wx.redirectTo({ url: targetUrl });
+    return wx.redirectTo({ url: normalized });
   }
-  return wx.navigateTo({ url: targetUrl });
+  return wx.navigateTo({ url: normalized });
 }
 
 function maybeClearSessionOn401(capturedToken, capturedEpoch) {
@@ -314,9 +316,27 @@ function command(name, body, scope = name, explicitKey) {
       throw e;
     });
 }
-function requireLogin() {
+function requireLogin(redirectUrl) {
   if (session()) return true;
-  go("/pages/login/index");
+  let target = redirectUrl || "";
+  if (!target && typeof getCurrentPages === "function") {
+    try {
+      const pages = getCurrentPages();
+      const top = pages && pages.length ? pages[pages.length - 1] : null;
+      if (top && top.route) {
+        const opts = top.options || {};
+        const qs = Object.keys(opts)
+          .filter((k) => opts[k] !== undefined && opts[k] !== null && opts[k] !== "")
+          .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(opts[k])))
+          .join("&");
+        target = "/" + top.route + (qs ? "?" + qs : "");
+      }
+    } catch (ignored) {}
+  }
+  const loginUrl = target
+    ? routes.ROUTES.LOGIN + "?redirect=" + encodeURIComponent(target)
+    : routes.ROUTES.LOGIN;
+  go(loginUrl);
   return false;
 }
 async function all(view, extra = {}) {
@@ -670,6 +690,53 @@ async function openEvidencePdf(evidenceId) {
   );
   return downloaded.tempFilePath;
 }
+function portalHome() {
+  return request("/api/portal/home");
+}
+function approvalSheet(payload) {
+  return request("/api/buyer/approval-sheet", "POST", payload);
+}
+function checkoutContext(payload) {
+  return request("/api/buyer/checkout-context", "POST", payload || {});
+}
+function buyerDashboard(window = "all") {
+  return request(
+    "/api/dashboard?scope=buyer&window=" + encodeURIComponent(window),
+  );
+}
+function listAddresses() {
+  return request("/api/buyer/addresses");
+}
+function saveAddress(payload) {
+  return command("buyer.addressSave", payload);
+}
+function deleteAddress(addressId) {
+  return command("buyer.addressDelete", { addressId });
+}
+function listFavorites() {
+  return request("/api/buyer/favorites");
+}
+function toggleFavorite(listingId) {
+  return command("buyer.favoriteToggle", { listingId });
+}
+function clearStaleFavorites() {
+  return command("buyer.favoriteClearStale", {});
+}
+function frequentItems() {
+  return request("/api/frequent-items");
+}
+function queryPage(path, cursor, limit) {
+  const sep = String(path).includes("?") ? "&" : "?";
+  const parts = [];
+  if (cursor !== undefined && cursor !== null && cursor !== "") {
+    parts.push("cursor=" + encodeURIComponent(String(cursor)));
+  }
+  if (limit !== undefined && limit !== null && limit !== "") {
+    parts.push("limit=" + encodeURIComponent(String(limit)));
+  }
+  const urlPath = parts.length ? path + sep + parts.join("&") : path;
+  return request(urlPath);
+}
 const apiExports = {
   TAB_PAGES,
   isTabPage,
@@ -694,5 +761,17 @@ const apiExports = {
   shipmentTracking,
   orderDocument,
   openEvidencePdf,
+  portalHome,
+  approvalSheet,
+  checkoutContext,
+  buyerDashboard,
+  listAddresses,
+  saveAddress,
+  deleteAddress,
+  listFavorites,
+  toggleFavorite,
+  clearStaleFavorites,
+  frequentItems,
+  queryPage,
 };
 module.exports = apiExports;

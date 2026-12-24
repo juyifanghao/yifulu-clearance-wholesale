@@ -120,7 +120,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
     ];
 
     for (const tc of cases) {
-      const { page, restore } = loadPageModule("pages/login/index.js");
+      const { page, restore } = loadPageModule("subpackages/service/pages/login/index.js");
       try {
         api.request = async (reqPath: string) => {
           if (reqPath === "/api/health") {
@@ -148,7 +148,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
 
     // 预加载缓存命中时同步刷新副标题，无闪烁
     const { page: cachedPage, storage, restore: restoreCached } =
-      loadPageModule("pages/login/index.js");
+      loadPageModule("subpackages/service/pages/login/index.js");
     try {
       storage.set("market.enabledScenes", ["WHOLESALE"]);
       api.request = async () => new Promise(() => {});
@@ -160,7 +160,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
     }
 
     const loginWxml = fs.readFileSync(
-      path.join(mpRoot, "pages/login/index.wxml"),
+      path.join(mpRoot, "subpackages/service/pages/login/index.wxml"),
       "utf8",
     );
     expect(loginWxml).toContain("{{loginSubtitle}}");
@@ -169,7 +169,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
 
   it("#648: 隐私协议页移除底层 wx API 名称并统一「获取微信地址」，errors.js 图片提示包含 WebP", () => {
     const privacyWxml = fs.readFileSync(
-      path.join(mpRoot, "pages/privacy/index.wxml"),
+      path.join(mpRoot, "subpackages/service/pages/privacy/index.wxml"),
       "utf8",
     );
     expect(privacyWxml).not.toContain("wx.chooseAddress");
@@ -194,7 +194,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
 
     // 1. 三方商家默认未开通线上开票
     {
-      const { page, restore } = loadPageModule("pages/detail/index.js");
+      const { page, restore } = loadPageModule("subpackages/catalog/pages/detail/index.js");
       try {
         api.request = async (reqPath: string) => {
           if (reqPath === "/api/categories") return [];
@@ -243,7 +243,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
 
     // 2. 开通普票/专票且报价不含税、运费不计入开票、5个工作日开具
     {
-      const { page, restore } = loadPageModule("pages/detail/index.js");
+      const { page, restore } = loadPageModule("subpackages/catalog/pages/detail/index.js");
       try {
         api.request = async (reqPath: string) => {
           if (reqPath === "/api/categories") return [];
@@ -296,7 +296,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
 
     // 3. 店铺接口失败不阻断商品详情主流程
     {
-      const { page, restore } = loadPageModule("pages/detail/index.js");
+      const { page, restore } = loadPageModule("subpackages/catalog/pages/detail/index.js");
       try {
         api.request = async (reqPath: string) => {
           if (reqPath === "/api/categories") return [];
@@ -333,7 +333,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
     }
 
     const detailWxml = fs.readFileSync(
-      path.join(mpRoot, "pages/detail/index.wxml"),
+      path.join(mpRoot, "subpackages/catalog/pages/detail/index.wxml"),
       "utf8",
     );
     expect(detailWxml).toContain('wx:if="{{taxPolicySummary}}"');
@@ -391,7 +391,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
       resolveFrequentEffectiveMin,
       computeFrequentCartAddPlan,
       planFrequentBatchCartAdd,
-    } = require(path.join(mpRoot, "pages/account/frequentCart.js"));
+    } = require(path.join(mpRoot, "pages/mine/frequentCart.js"));
 
     // #678: 后端下发 mixedWaivable=true, effectiveMinQty=1，库存 5 < minOrderQty 10
     const mixedLowStock = {
@@ -515,7 +515,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
     const origRequest = api.request;
     const origCommand = api.command;
     const { page, storage, toasts, restore } = loadPageModule(
-      "pages/account/index.js",
+      "pages/mine/index.js",
     );
 
     const commands: Array<{ name: string; payload: any }> = [];
@@ -718,24 +718,21 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
       }
     }
 
-    // 2. 首页 WXML 对保留的批发混批金刚区与能力筛选条均加 wx:if="{{wholesaleEnabled}}"，且已清理无实操链路的“支持拿样”入口
+    // 2. 首页 WXML 对保留的批发双轨入口与混批筛选按钮均加 wx:if="{{wholesaleEnabled}}"，且已清理无实操链路的“支持拿样”入口
     const homeWxml = fs.readFileSync(
       path.join(mpRoot, "pages/home/index.wxml"),
       "utf8",
     );
     expect(homeWxml).not.toContain("支持拿样");
-    expect(homeWxml).toContain(
-      'wx:if="{{wholesaleEnabled}}" class="kingkong-item {{mixedBatchOnly',
-    );
-    expect(homeWxml).toContain(
-      'wx:if="{{wholesaleEnabled}}" class="filter-toggle {{mixedBatchOnly',
+    expect(homeWxml).toMatch(
+      /wx:if="\{\{wholesaleEnabled\}\}"[\s\S]*?bindtap="toggleMixedBatchOnly"/,
     );
     expect(homeWxml).toContain("kingkong-grid-2");
 
     // 3. 我的页常购空态在纯清仓下跳转 /pages/clearance/index「去逛企业清仓」
     {
       const { page: accountPage, restore } = loadPageModule(
-        "pages/account/index.js",
+        "pages/mine/index.js",
       );
       try {
         api.clearSession();
@@ -749,7 +746,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
         await flushPromises();
         expect(accountPage.data.wholesaleEnabled).toBe(false);
         expect(accountPage.data.clearanceEnabled).toBe(true);
-        expect(accountPage.data.emptyBrowseUrl).toBe("/pages/clearance/index");
+        expect(accountPage.data.emptyBrowseUrl).toBe("/subpackages/catalog/pages/clearance/index");
         expect(accountPage.data.emptyBrowseText).toBe("去逛企业清仓");
       } finally {
         api.request = origRequest;
@@ -758,7 +755,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
     }
 
     const accountWxml = fs.readFileSync(
-      path.join(mpRoot, "pages/account/index.wxml"),
+      path.join(mpRoot, "pages/mine/index.wxml"),
       "utf8",
     );
     expect(accountWxml).toContain('url="{{emptyBrowseUrl}}"');

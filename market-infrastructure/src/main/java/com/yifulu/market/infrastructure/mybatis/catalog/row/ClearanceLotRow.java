@@ -22,6 +22,7 @@ public record ClearanceLotRow(
         String disclosurePolicyVersion,
         String disclosureOwnershipDeclaration,
         String imagesJson,
+        String flawHotspotsJson,
         boolean supportsShip,
         boolean supportsPickup,
         long deliveryFeeCents,

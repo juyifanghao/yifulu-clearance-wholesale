@@ -1,0 +1,12 @@
+{
+  "name": "jufang-mini-program",
+  "version": "2.0.0",
+  "private": true,
+  "description": "聚方好货企业采购微信小程序（微信原生 + TDesign MiniProgram）",
+  "scripts": {
+    "build:npm": "node scripts/build-npm.mjs"
+  },
+  "dependencies": {
+    "tdesign-miniprogram": "1.9.4"
+  }
+}

@@ -65,6 +65,12 @@ function createInitialCheckoutData(canChooseAddress) {
     receiver: "",
     phone: "",
     address: "",
+    savedAddresses: [],
+    selectedAddressId: "",
+    selectedAddress: null,
+    taxPolicy: null,
+    taxPolicySummary: "",
+    buyerRemark: "",
     purchasePurpose: "ENTERPRISE_PROCUREMENT",
     purchasePurposeOptions: [
       { value: "ENTERPRISE_PROCUREMENT", label: "企业采购" },
@@ -1046,6 +1052,179 @@ function projectServerPreviewPatch({
   return patch;
 }
 
+/**
+ * 格式化云端收货地址为完整展示文本。
+ * @param {any} addr
+ * @returns {string}
+ */
+function formatCloudAddressText(addr) {
+  if (!addr || typeof addr !== "object") return "";
+  if (typeof addr.address === "string" && addr.address.trim()) {
+    return addr.address.trim();
+  }
+  return [addr.province, addr.city, addr.district, addr.detail]
+    .filter((part) => typeof part === "string" && part.trim())
+    .map((part) => part.trim())
+    .join("");
+}
+
+/**
+ * 从云端地址簿中选取默认地址（优先 isDefault，其次第一条有效地址）。
+ * @param {any[]} rawList
+ * @param {string} [preferredId]
+ * @returns {{ list: any[], selected: any | null, selectedId: string }}
+ */
+function pickDefaultCloudAddress(rawList, preferredId) {
+  const list = (Array.isArray(rawList) ? rawList : [])
+    .filter((item) => item && item.id)
+    .map((item) =>
+      Object.assign({}, item, {
+        receiver: String(item.receiver || "").trim(),
+        phone: String(item.phone || "").trim(),
+        address: formatCloudAddressText(item),
+        isDefault: Boolean(item.isDefault),
+      }),
+    );
+  const preferred = preferredId
+    ? list.find((item) => item.id === preferredId)
+    : null;
+  const fallback = list.find((item) => item.isDefault) || list[0] || null;
+  const selected = preferred || fallback || null;
+  return {
+    list,
+    selected,
+    selectedId: selected ? selected.id : "",
+  };
+}
+
+/**
+ * 将 `POST /api/buyer/checkout-context` 响应归一化为结算页数据补丁（零本地造价）。
+ * @param {any} ctx
+ * @param {any} currentData
+ * @param {{ money: Function, label: Function }} uiHelper
+ * @returns {Record<string, any>}
+ */
+function applyCloudCheckoutContext(ctx, currentData, uiHelper) {
+  const safeCtx = ctx && typeof ctx === "object" ? ctx : {};
+  const money = uiHelper && typeof uiHelper.money === "function" ? uiHelper.money : (v) => String(v || 0);
+  const rawLines = Array.isArray(safeCtx.lines) ? safeCtx.lines : [];
+  const rawSelections = Array.isArray(currentData && currentData.selections)
+    ? currentData.selections
+    : [];
+  const quoteByListing = Object.create(null);
+  for (const sel of rawSelections) {
+    if (sel && sel.listingId && sel.quotationId) {
+      quoteByListing[sel.listingId] = sel.quotationId;
+    }
+  }
+  const previewItems = rawLines.map((line) => ({
+    listingId: line.listingId || "",
+    title: line.title || "",
+    thumb: line.firstImage || "",
+    specSummary: "",
+    quantity: Number(line.quantity || 0),
+    unit: line.unit || "件",
+    unitPriceCents: Number(line.unitPriceCents || 0),
+    lineGoodsCents: Number(line.lineGoodsCents || 0),
+    unitPriceText: money(line.unitPriceCents || 0),
+    lineEstText: money(line.lineGoodsCents || 0),
+    availability: line.availability || "",
+    available: line.available !== false,
+    disclosureSummary: line.disclosureSummary || "",
+    negotiated: Boolean(quoteByListing[line.listingId]),
+    explain: "",
+  }));
+
+  const rawPoints = Array.isArray(safeCtx.availablePickupPoints)
+    ? safeCtx.availablePickupPoints
+    : Array.isArray(safeCtx.pickupPoints)
+      ? safeCtx.pickupPoints
+      : [];
+  const normalizedPoints = normalizePickupPoints(
+    rawPoints,
+    (currentData && currentData.pickupPointId) || "",
+  );
+
+  const allowShip = Boolean(safeCtx.allowShip);
+  const allowPickup = Boolean(safeCtx.allowPickup);
+  const deliveryMethods = [];
+  if (allowShip) deliveryMethods.push("SHIP");
+  if (allowPickup) deliveryMethods.push("PICKUP");
+  const deliveryConflict = Boolean(safeCtx.deliveryConflict);
+  const currentMethod = (currentData && currentData.method) || "";
+  let method = safeCtx.defaultMethod || "";
+  if (deliveryConflict) {
+    method = "";
+  } else if (currentMethod && deliveryMethods.includes(currentMethod)) {
+    method = currentMethod;
+  } else if (!method || !deliveryMethods.includes(method)) {
+    method = deliveryMethods[0] || "";
+  }
+
+  const pickedAddr = pickDefaultCloudAddress(
+    safeCtx.savedAddresses,
+    (currentData && currentData.selectedAddressId) || "",
+  );
+  const clearanceDisclosures = rawLines
+    .filter((line) => line && line.disclosureSummary)
+    .map((line) => ({
+      title: String(line.title || "").trim(),
+      conditionText: "",
+      defects: String(line.disclosureSummary || "").trim(),
+      handoverTerms: "",
+      afterSalesTerms: "",
+    }));
+
+  const patch = {
+    contextLoading: false,
+    contextLoadFailed: false,
+    detailLoadError: "",
+    listingUnavailable: false,
+    blockedReason: safeCtx.blockedReason || "",
+    pickupUnavailable: Boolean(!allowPickup && safeCtx.pickupUnavailableReason),
+    pickupUnavailableReason: safeCtx.pickupUnavailableReason || "",
+    pickupPointsRestricted: Boolean(safeCtx.pickupPointsRestricted),
+    isTakeAllClearance: Boolean(safeCtx.isTakeAllClearance),
+    shopHasActivePickupPoints: Boolean(safeCtx.shopHasActivePickupPoints),
+    pickupBlocked: Boolean(deliveryConflict || (!allowShip && !allowPickup)),
+    shopName: safeCtx.shopName || "",
+    shopLegalName: safeCtx.legalName || "",
+    sellerType: safeCtx.sellerType || "",
+    shopPhone: safeCtx.servicePhone || "",
+    shopPickupAddress: safeCtx.pickupAddress || "",
+    scene: safeCtx.scene || "",
+    taxPolicy: safeCtx.taxPolicy || null,
+    previewItems,
+    clearanceDisclosures,
+    hasNegotiated: rawSelections.some((s) => Boolean(s && s.quotationId)),
+    pickupPoints: normalizedPoints.list,
+    pickupPointId: normalizedPoints.chosenId,
+    selectedPickupPoint: normalizedPoints.selected,
+    allowShip,
+    allowPickup,
+    deliveryMethods,
+    deliveryConflict,
+    method,
+    savedAddresses: pickedAddr.list,
+    selectedAddressId: pickedAddr.selectedId,
+    selectedAddress: pickedAddr.selected,
+    receiver:
+      pickedAddr.selected
+        ? pickedAddr.selected.receiver
+        : (currentData && currentData.receiver) || "",
+    phone:
+      pickedAddr.selected
+        ? pickedAddr.selected.phone
+        : (currentData && currentData.phone) || "",
+    address:
+      pickedAddr.selected
+        ? pickedAddr.selected.address
+        : (currentData && currentData.address) || "",
+    quoteRequiresAckHint: Boolean(safeCtx.requiresDisclosureAck),
+  };
+  return patch;
+}
+
 module.exports = {
   CHECKOUT_SELECTIONS_KEY,
   CHECKOUT_FROM_CART_KEY,
@@ -1071,4 +1250,7 @@ module.exports = {
   buildCheckoutPreviewPayload,
   buildPlaceOrderPayload,
   projectServerPreviewPatch,
+  formatCloudAddressText,
+  pickDefaultCloudAddress,
+  applyCloudCheckoutContext,
 };

@@ -18,8 +18,8 @@ const MP_MODULES = [
   "utils/storage.js",
   "utils/capabilities.js",
   "utils/ui.js",
-  "pages/account/frequentCart.js",
-  "pages/account/index.js",
+  "pages/mine/frequentCart.js",
+  "pages/mine/index.js",
 ].map((rel) => path.join(MP_ROOT, rel));
 
 function purgeMpCache(): void {
@@ -87,7 +87,7 @@ function createRealApiHarness(
   config.apiBase = "https://mock.yifulu.test";
 
   const api = requireCjs(path.join(MP_ROOT, "utils/api.js"));
-  requireCjs(path.join(MP_ROOT, "pages/account/index.js"));
+  requireCjs(path.join(MP_ROOT, "pages/mine/index.js"));
   if (!capturedPageDef) {
     throw new Error("Account Page definition was not captured");
   }
@@ -262,7 +262,7 @@ describe("P1-2 Mini-Program security & api.js 401 session preservation fixes", (
     try {
       // Verify WXML renders securityLoadError + retry button before form block, with zero inline styles
       const accountWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/account/index.wxml"),
+        path.join(MP_ROOT, "pages/mine/index.wxml"),
         "utf8",
       );
       expect(accountWxml).not.toMatch(/\sstyle\s*=/);

@@ -1,0 +1,13 @@
+{
+  "navigationBarTitleText": "商品详情",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "t-icon": "tdesign-miniprogram/icon/icon",
+    "t-popup": "tdesign-miniprogram/popup/popup",
+    "jf-price": "/components/jf-price/index",
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index",
+    "seller-badge": "/components/seller-badge/index",
+    "fly-cart-orb": "/components/fly-cart-orb/index"
+  }
+}

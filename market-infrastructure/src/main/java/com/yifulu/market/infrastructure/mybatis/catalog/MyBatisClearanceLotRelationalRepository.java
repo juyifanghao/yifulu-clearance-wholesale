@@ -1,9 +1,11 @@
 package com.yifulu.market.infrastructure.mybatis.catalog;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.yifulu.market.domain.catalog.adapter.repository.ClearanceLotRelationalRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.FlawHotspot;
 import com.yifulu.market.domain.catalog.model.valobj.PackagingRule;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
@@ -27,6 +29,12 @@ import org.apache.ibatis.session.SqlSession;
 
 /** 清仓批次及物理资产子表关系型 MyBatis 仓储实现（图片已内聚为 {@code images_json}，审核发布状态已合并至主表）。 */
 public final class MyBatisClearanceLotRelationalRepository implements ClearanceLotRelationalRepository {
+    private static final TypeReference<List<FlawHotspotJson>> FLAW_HOTSPOT_LIST_TYPE = new TypeReference<>() {
+    };
+
+    private record FlawHotspotJson(
+            String id, int xPct, int yPct, String grade, String part, String note, String evidenceId) {}
+
     private final ClearanceLotMapper mapper;
 
     public MyBatisClearanceLotRelationalRepository(SqlSession sqlSession) {
@@ -73,6 +81,7 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     disclosure.policyVersion(),
                     disclosure.ownershipDeclaration(),
                     MyBatisJson.writeStringList(disclosure.images()),
+                    encodeFlawHotspots(disclosure.flawHotspots()),
                     UtcDateTimeCodec.toTinyInt(lot.deliveryMethods().contains(DeliveryMethod.SHIP)),
                     UtcDateTimeCodec.toTinyInt(lot.deliveryMethods().contains(DeliveryMethod.PICKUP)),
                     lot.deliveryFeeCents(),
@@ -120,6 +129,7 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     disclosure.policyVersion(),
                     disclosure.ownershipDeclaration(),
                     MyBatisJson.writeStringList(disclosure.images()),
+                    encodeFlawHotspots(disclosure.flawHotspots()),
                     UtcDateTimeCodec.toTinyInt(lot.deliveryMethods().contains(DeliveryMethod.SHIP)),
                     UtcDateTimeCodec.toTinyInt(lot.deliveryMethods().contains(DeliveryMethod.PICKUP)),
                     lot.deliveryFeeCents(),
@@ -153,9 +163,11 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
 
     public static ClearanceLot toDomain(ClearanceLotRow row, List<ClearanceLotAssetRow> assetRows) {
         List<ClearanceLot.AssetLine> assets = assetRows.stream()
-                .map(item -> new ClearanceLot.AssetLine(item.assetRef(), item.name(), item.quantity(), item.unit()))
+                .map(item -> new ClearanceLot.AssetLine(
+                        item.assetRef(), item.name(), item.quantity(), item.unit(), item.allocatedPriceCents()))
                 .toList();
         List<String> images = MyBatisJson.readStringList(row.imagesJson());
+        List<FlawHotspot> flawHotspots = decodeFlawHotspots(row.flawHotspotsJson());
         var disclosure = new Disclosure(
                 row.disclosureCondition(),
                 row.disclosureDefects(),
@@ -165,7 +177,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 row.disclosureHandoverTerms(),
                 row.disclosureAfterSalesTerms(),
                 row.disclosurePolicyVersion(),
-                row.disclosureOwnershipDeclaration());
+                row.disclosureOwnershipDeclaration(),
+                flawHotspots);
         ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(row.saleMode());
         String saleUnit = ClearanceLot.resolveSaleUnit(parsedSaleMode, assets);
         PackagingRule packagingRule = decodePackagingRule(saleUnit, row.baseUnit(), row.unitsPerPackage());
@@ -193,6 +206,30 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                 row.stockId(),
                 packagingRule,
                 decodeAllowedPickupPoints(row.allowedPickupPointIdsJson()));
+    }
+
+    private static String encodeFlawHotspots(List<FlawHotspot> hotspots) {
+        if (hotspots == null || hotspots.isEmpty()) {
+            return null;
+        }
+        List<FlawHotspotJson> payload = hotspots.stream()
+                .map(h -> new FlawHotspotJson(h.id(), h.xPct(), h.yPct(), h.grade(), h.part(), h.note(),
+                        h.evidenceId()))
+                .toList();
+        return MyBatisJson.writeValue(payload);
+    }
+
+    private static List<FlawHotspot> decodeFlawHotspots(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        List<FlawHotspotJson> rows = MyBatisJson.readValue(json, FLAW_HOTSPOT_LIST_TYPE);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream()
+                .map(r -> new FlawHotspot(r.id(), r.xPct(), r.yPct(), r.grade(), r.part(), r.note(), r.evidenceId()))
+                .toList();
     }
 
     private static String encodeAllowedPickupPoints(List<String> ids) {
@@ -324,7 +361,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
                     asset.assetRef().strip().toUpperCase(Locale.ROOT),
                     asset.name(),
                     asset.quantity(),
-                    asset.unit()));
+                    asset.unit(),
+                    asset.allocatedPriceCents()));
         }
         return rows;
     }

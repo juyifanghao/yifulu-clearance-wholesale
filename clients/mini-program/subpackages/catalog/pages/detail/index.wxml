@@ -1,0 +1,634 @@
+<wxs src="../../../../wxs/pricing.wxs" module="pricing" />
+<wxs src="../../../../wxs/bargain.wxs" module="bargain" />
+
+<view class="page-shell detail-page">
+  <page-skeleton wx:if="{{loading}}" variant="detail" />
+
+  <view wx:elif="{{listingUnavailable}}" class="state-wrap">
+    <state-panel
+      title="商品暂不可售"
+      desc="{{unavailableReason}}"
+      actionText="返回首页逛逛"
+      bindaction="goHome"
+    />
+  </view>
+
+  <view wx:elif="{{error && !item}}" class="state-wrap">
+    <state-panel
+      title="加载失败"
+      desc="{{error}}"
+      actionText="重新加载"
+      bindaction="retryLoad"
+    />
+  </view>
+
+  <block wx:elif="{{item}}">
+    <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
+
+    <!-- ============ 源头批发模式 WHOLESALE ============ -->
+    <block wx:if="{{isWholesale}}">
+      <!-- 沉浸画廊 -->
+      <view class="gallery-wrap">
+        <swiper
+          class="gallery-swiper"
+          current="{{swiperIndex}}"
+          circular="{{images.length > 1}}"
+          bindchange="onSwiperChange"
+        >
+          <swiper-item wx:for="{{images}}" wx:key="*this">
+            <image
+              class="gallery-img"
+              src="{{item}}"
+              mode="aspectFill"
+              data-index="{{index}}"
+              bindtap="previewGallery"
+              binderror="onGalleryImgError"
+            />
+          </swiper-item>
+        </swiper>
+        <view class="gallery-badge-row">
+          <view class="float-badge float-badge-emerald">13% 增值税专票</view>
+          <view class="float-badge float-badge-dark">源头直供</view>
+        </view>
+        <view class="gallery-counter tnum">{{swiperIndex + 1}} / {{images.length}}</view>
+      </view>
+
+      <!-- 红色批价横幅卡 -->
+      <view class="ws-price-banner">
+        <view class="flex-between">
+          <view class="ws-price-main tnum">
+            <text class="ws-sym">¥</text>
+            <text class="ws-num {{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).unitPriceText.length >= 8 ? 'ws-num-long' : ''}}">{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).unitPriceText}}</text>
+            <text class="ws-unit">/{{unitText}}</text>
+          </view>
+          <button
+            class="btn-reset fav-btn {{isFavorite ? 'fav-btn-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="toggleFavorite"
+          >
+            <t-icon name="{{isFavorite ? 'star-filled' : 'star'}}" size="28rpx" color="{{isFavorite ? '#B45309' : '#FFFFFF'}}" />
+            <text class="fav-text">{{isFavorite ? '已收藏' : '收藏'}}</text>
+          </button>
+        </view>
+        <view class="ws-banner-tags">
+          <text wx:if="{{item.moqBadge}}" class="banner-pill">{{item.moqBadge}}</text>
+          <text wx:if="{{sampleText}}" class="banner-pill banner-pill-gold">{{sampleText}}</text>
+          <text wx:if="{{packagingText}}" class="banner-pill">{{packagingText}}</text>
+        </view>
+      </view>
+
+      <!-- 标题卡 -->
+      <view class="jf-card detail-card">
+        <view class="detail-title-row">
+          <text class="tag-orange">源头批发</text>
+          <text wx:if="{{mixedText}}" class="tag-emerald">支持混批</text>
+        </view>
+        <view class="detail-title">{{item.title}}</view>
+        <view wx:if="{{mixedText}}" class="mixed-strip">
+          <text class="mixed-dot">●</text>
+          <text class="flex-1">{{mixedText}}</text>
+        </view>
+      </view>
+
+      <!-- 60fps WXS 阶梯批价拖拽解锁引擎 -->
+      <view class="jf-card detail-card tier-engine-card">
+        <view class="flex-between" style="margin-bottom: 14rpx;">
+          <text class="jf-section-title" style="font-size: 30rpx;">阶梯批发价（拖滑块实时解锁）</text>
+          <text class="text-emerald" style="font-size: 22rpx; font-weight: 600;">含税直供</text>
+        </view>
+
+        <view wx:if="{{tierList.length > 0}}" class="tier-grid">
+          <view
+            wx:for="{{tierList}}"
+            wx:key="threshold"
+            class="tier-box {{pricing.matchTierIndex(tierList, sliderQty) === index ? 'tier-box-active' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            data-qty="{{item.threshold}}"
+            bindtap="pickTierBox"
+          >
+            <view class="tier-box-qty tnum">≥{{item.threshold}}{{unitText}}</view>
+            <view class="tier-box-price tnum">¥{{item.priceText}}</view>
+          </view>
+        </view>
+
+        <view class="tier-progress-bar {{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).isMaxTier ? 'tier-progress-max' : ''}}">
+          <block wx:if="{{!pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).isMaxTier}}">
+            <text class="tnum">再加 {{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).nextNeedQty}}{{unitText}} 立享 ¥{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).nextUnitPriceText}}/{{unitText}}，整单立省 ¥{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).nextSaveText}}</text>
+          </block>
+          <block wx:elif="{{tierList.length > 1}}">
+            <text class="tnum">已解锁源头大宗封顶底价！本单直省 ¥{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).savedText}}</text>
+          </block>
+          <block wx:elif="{{tierList.length <= 1}}">
+            <text class="tnum">{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).progressHint}}</text>
+          </block>
+        </view>
+
+        <view class="flex-between" style="margin-top: 18rpx; margin-bottom: 6rpx;">
+          <text class="text-2" style="font-size: 24rpx; font-weight: 600;">采购数量（{{item.stockText}}）</text>
+          <view class="qty-stepper">
+            <button
+              class="btn-reset qty-btn {{!canMinus ? 'qty-btn-disabled' : ''}}"
+              bindtap="stepMinus"
+            >-</button>
+            <input
+              class="qty-input tnum"
+              type="number"
+              value="{{qty}}"
+              bindinput="onQtyInput"
+              bindblur="onQtyBlur"
+            />
+            <button
+              class="btn-reset qty-btn {{!canPlus ? 'qty-btn-disabled' : ''}}"
+              bindtap="stepPlus"
+            >+</button>
+          </view>
+        </view>
+
+        <slider
+          wx:if="{{sliderMax > sliderMin}}"
+          class="orange-slider"
+          min="{{sliderMin}}"
+          max="{{sliderMax}}"
+          step="{{sliderStep}}"
+          value="{{sliderQty}}"
+          activeColor="#F35B14"
+          backgroundColor="#ECEEF2"
+          block-color="#F35B14"
+          block-size="22"
+          bindchanging="onQtySliderChanging"
+          bindchange="onQtySliderChange"
+        />
+
+        <view wx:if="{{quickChips.length > 0}}" class="quick-chip-row">
+          <view
+            wx:for="{{quickChips}}"
+            wx:key="kind"
+            class="quick-chip tnum {{sliderQty === item.qty ? 'quick-chip-active' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            data-qty="{{item.qty}}"
+            bindtap="pickQuickChip"
+          >{{item.label}}</view>
+        </view>
+
+        <view wx:if="{{qtyHint}}" class="qty-hint">{{qtyHint}}</view>
+
+        <view class="est-total-row tnum">
+          <text class="text-2" style="font-size: 24rpx;">预估货款总计</text>
+          <text class="est-total-val">¥{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).totalText}}</text>
+        </view>
+      </view>
+
+      <!-- 多规格 SKU 切换条 -->
+      <view wx:if="{{hasMultiSku}}" class="jf-card detail-card">
+        <view class="jf-section-head" style="margin-bottom: 14rpx;">
+          <text class="jf-section-title" style="font-size: 28rpx;">规格选择</text>
+          <text class="text-3" style="font-size: 22rpx;">共 {{siblingList.length}} 个规格</text>
+        </view>
+        <view class="sku-grid">
+          <view
+            wx:for="{{siblingList}}"
+            wx:key="listingId"
+            class="sku-chip {{item.selected ? 'sku-chip-active' : ''}} {{item.soldOut ? 'sku-chip-soldout' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            data-id="{{item.listingId}}"
+            bindtap="switchSku"
+          >
+            <view class="sku-chip-label ellipsis-1">{{item.label}}</view>
+            <view class="sku-chip-sub tnum">
+              <text>¥{{item.priceText}}</text>
+              <text wx:if="{{item.soldOut}}" class="sku-soldout-tag">售罄</text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </block>
+
+    <!-- ============ 企业清仓模式 CLEARANCE ============ -->
+    <block wx:elif="{{isClearance}}">
+      <!-- 实拍瑕疵坐标点位锚点画布 -->
+      <view class="hotspot-canvas">
+        <image
+          class="hotspot-img"
+          src="{{images[swiperIndex] || fallbackImage}}"
+          mode="aspectFill"
+          data-index="{{swiperIndex}}"
+          bindtap="previewGallery"
+          binderror="onGalleryImgError"
+        />
+        <block wx:if="{{hasHotspots}}">
+          <view
+            wx:for="{{hotspots}}"
+            wx:key="id"
+            class="flaw-pin {{activeHotspotIndex === index ? 'flaw-pin-active' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            style="left: {{item.displayXPct}}%; top: {{item.displayYPct}}%;"
+            data-index="{{index}}"
+            catchtap="selectHotspot"
+          >{{item.displayNum}}</view>
+          <view class="hotspot-tip">点击红色编号锚点核验实拍成色</view>
+        </block>
+        <block wx:elif="{{!hasHotspots}}">
+          <view class="hotspot-tip">实拍图已归档（点击查看大图）</view>
+        </block>
+        <view class="gallery-counter tnum">{{swiperIndex + 1}} / {{images.length}}</view>
+      </view>
+
+      <!-- 多图缩略条 -->
+      <scroll-view wx:if="{{images.length > 1}}" scroll-x="{{true}}" class="thumb-strip">
+        <view class="thumb-row">
+          <image
+            wx:for="{{images}}"
+            wx:key="*this"
+            class="thumb-item {{swiperIndex === index ? 'thumb-item-active' : ''}}"
+            src="{{item}}"
+            mode="aspectFill"
+            data-index="{{index}}"
+            bindtap="onThumbTap"
+            binderror="onGalleryImgError"
+          />
+        </view>
+      </scroll-view>
+
+      <!-- 成色质检卡（锚点联动） -->
+      <view wx:if="{{hasHotspots && activeHotspot}}" class="flaw-inspect-card">
+        <view class="flex-between">
+          <text class="flaw-inspect-title">点位 #{{activeHotspot.displayNum}} · {{activeHotspot.part}}（{{activeHotspot.gradeText}}）</text>
+          <text
+            wx:if="{{activeHotspot.evidenceUrl}}"
+            class="flaw-evidence-link"
+            data-url="{{activeHotspot.evidenceUrl}}"
+            bindtap="previewFlawEvidence"
+          >查看原图</text>
+        </view>
+        <view class="flaw-inspect-note">{{activeHotspot.note}}</view>
+      </view>
+      <view wx:elif="{{defectSummary}}" class="flaw-inspect-card">
+        <view class="flaw-inspect-title">实拍瑕疵与成色披露说明</view>
+        <view wx:for="{{defectLines}}" wx:key="*this" class="flaw-inspect-note">· {{item}}</view>
+      </view>
+
+      <!-- 清仓核心信息卡 -->
+      <view class="jf-card detail-card cl-info-card">
+        <view class="flex-between">
+          <view class="cl-price-slot">
+            <jf-price intText="{{item.priceInt}}" decText="{{item.priceDec}}" unit="{{unitText}}" size="hero" />
+          </view>
+          <button
+            class="btn-reset fav-btn fav-btn-light {{isFavorite ? 'fav-btn-light-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="toggleFavorite"
+          >
+            <t-icon name="{{isFavorite ? 'star-filled' : 'star'}}" size="28rpx" color="{{isFavorite ? '#D94608' : '#59606C'}}" />
+            <text class="fav-text">{{isFavorite ? '已收藏' : '收藏'}}</text>
+          </button>
+        </view>
+
+        <view class="cl-tags">
+          <text class="tag-indigo">{{item.saleModeText || '企业清仓'}}</text>
+          <text wx:if="{{item.conditionText}}" class="tag-orange">{{item.conditionText}}</text>
+          <text wx:if="{{item.negotiable !== false}}" class="tag-emerald">支持在线议价</text>
+          <text wx:if="{{item.supportsInspection !== false}}" class="tag-outline">支持预约看货</text>
+        </view>
+
+        <view class="detail-title" style="margin-top: 14rpx;">{{item.title}}</view>
+
+        <view class="cl-meta-grid">
+          <view wx:if="{{item.location}}" class="cl-meta-item">
+            <text class="cl-meta-k">公开仓点</text>
+            <text class="cl-meta-v">{{item.location}}</text>
+          </view>
+          <view class="cl-meta-item">
+            <text class="cl-meta-k">当前库存</text>
+            <text class="cl-meta-v tnum">{{item.stockText}}</text>
+          </view>
+          <view wx:if="{{countdownText}}" class="cl-meta-item">
+            <text class="cl-meta-k">有效期</text>
+            <text class="cl-meta-v tnum {{countdownUrgent ? 'text-price font-bold' : ''}}">{{countdownText}}</text>
+          </view>
+        </view>
+
+        <!-- 快捷打开议价/看货抽屉入口 -->
+        <view class="cl-action-pills">
+          <button
+            class="btn-reset cl-action-pill cl-pill-bid"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            data-tab="bid"
+            bindtap="openClearanceSheet"
+          >发起整批议价</button>
+          <button
+            class="btn-reset cl-action-pill cl-pill-visit"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            data-tab="visit"
+            bindtap="openClearanceSheet"
+          >预约到仓看货</button>
+        </view>
+      </view>
+
+      <!-- 整批实物子资产清单卡 -->
+      <view wx:if="{{assetCount > 0}}" class="jf-card detail-card">
+        <view class="flex-between" style="margin-bottom: 12rpx;">
+          <text class="jf-section-title" style="font-size: 28rpx;">实物子资产清单（共 {{assetCount}} 项）</text>
+          <text wx:if="{{assetConserved}}" class="tag-emerald">总价守恒校验通过</text>
+        </view>
+        <view class="asset-list">
+          <view wx:for="{{assetRows}}" wx:key="key" class="asset-row">
+            <view class="flex-1">
+              <view class="asset-name">{{item.index}}. {{item.name}}</view>
+              <view class="asset-sub tnum">
+                <text>数量 {{item.quantity}}{{item.unit}}</text>
+                <text wx:if="{{item.assetRef}}"> · 编号 {{item.assetRef}}</text>
+              </view>
+            </view>
+            <view wx:if="{{item.hasAllocatedPrice}}" class="asset-alloc tnum">
+              <text class="asset-alloc-label">分摊净值</text>
+              <text class="asset-alloc-val">¥{{item.allocatedPriceText}}</text>
+            </view>
+          </view>
+        </view>
+        <view wx:if="{{hasAssetAllocation}}" class="asset-total-bar tnum">
+          <text>子资产分摊合计</text>
+          <text class="font-bold">¥{{totalAllocatedText}}</text>
+        </view>
+        <view class="asset-note">签收后支持单台子资产部分退差，免退整车。</view>
+      </view>
+    </block>
+
+    <!-- ============ 共用：参数、物流运费与店铺卡 ============ -->
+    <view wx:if="{{paramRows.length > 0}}" class="jf-card detail-card">
+      <view class="jf-section-head" style="margin-bottom: 8rpx;">
+        <text class="jf-section-title" style="font-size: 28rpx;">商品参数与履约说明</text>
+      </view>
+      <view wx:for="{{paramRows}}" wx:key="label" class="param-row">
+        <text class="param-k">{{item.label}}</text>
+        <text class="param-v flex-1">{{item.value}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{pickupPoints.length > 0}}" class="jf-card detail-card">
+      <view class="jf-section-head" style="margin-bottom: 10rpx;">
+        <text class="jf-section-title" style="font-size: 28rpx;">支持自提仓点（{{pickupPoints.length}}）</text>
+      </view>
+      <view wx:for="{{pickupPoints}}" wx:key="id" class="pickup-item">
+        <view class="pickup-name">{{item.name}}</view>
+        <view wx:if="{{item.address}}" class="pickup-addr">{{item.address}}</view>
+        <view wx:if="{{item.businessHours}}" class="pickup-hours">{{item.businessHours}}</view>
+      </view>
+    </view>
+
+    <view class="jf-card detail-card shop-entry-card" hover-class="tap-fade" hover-stay-time="70" bindtap="openShop">
+      <view class="shop-avatar">{{item.merchantName ? item.merchantName[0] : '店'}}</view>
+      <view class="flex-1">
+        <view class="flex-row" style="gap: 10rpx;">
+          <text class="shop-name ellipsis-1">{{item.merchantName || '源头旗舰店'}}</text>
+          <seller-badge source="{{item}}" />
+        </view>
+        <view wx:if="{{taxPolicySummary}}" class="shop-sub">税票政策：{{taxPolicySummary}}</view>
+        <view wx:elif="{{!taxPolicySummary}}" class="shop-sub">点击进店逛全店好货 · 13% 增值税合规开票</view>
+      </view>
+      <view class="shop-arrow-wrap">
+        <text class="shop-arrow">进店</text>
+        <t-icon name="chevron-right" size="30rpx" color="#F35B14" />
+      </view>
+    </view>
+
+    <view class="bottom-spacer"></view>
+
+    <!-- ============ 吸底转化栏 ============ -->
+    <view wx:if="{{isWholesale}}" class="fixed-bottom-bar detail-bottom-bar">
+      <view class="bar-icons">
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="openShop">
+          <t-icon name="shop" size="40rpx" color="#59606C" />
+          <text class="bar-txt">店铺</text>
+        </view>
+        <view class="bar-icon-btn bar-cart-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="goCart">
+          <t-icon name="cart" size="40rpx" color="#59606C" />
+          <text class="bar-txt">购物车</text>
+          <view wx:if="{{cartCount > 0}}" class="bar-badge tnum">{{cartCount > 99 ? '99+' : cartCount}}</view>
+        </view>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="toggleFavorite">
+          <t-icon name="{{isFavorite ? 'star-filled' : 'star'}}" size="40rpx" color="{{isFavorite ? '#F35B14' : '#59606C'}}" />
+          <text class="bar-txt {{isFavorite ? 'text-orange' : ''}}">{{isFavorite ? '已藏' : '收藏'}}</text>
+        </view>
+      </view>
+      <view class="bar-actions">
+        <button
+          class="btn-soft-orange bar-btn"
+          disabled="{{busy || !canAddToCart}}"
+          bindtap="addToCart"
+        >加入购物车</button>
+        <button
+          class="btn-primary-orange bar-btn"
+          disabled="{{busy || !canSubmit}}"
+          bindtap="buyNow"
+        >立即采购</button>
+      </view>
+    </view>
+
+    <view wx:elif="{{isClearance}}" class="fixed-bottom-bar detail-bottom-bar">
+      <view class="bar-icons">
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="openShop">
+          <t-icon name="shop" size="40rpx" color="#59606C" />
+          <text class="bar-txt">店铺</text>
+        </view>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="bid" bindtap="openClearanceSheet">
+          <t-icon name="chat-bubble" size="40rpx" color="#4B44E0" />
+          <text class="bar-txt">议价</text>
+        </view>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="visit" bindtap="openClearanceSheet">
+          <t-icon name="calendar" size="40rpx" color="#059669" />
+          <text class="bar-txt">看货</text>
+        </view>
+      </view>
+      <view class="bar-actions">
+        <button
+          class="btn-indigo bar-btn flex-1"
+          disabled="{{busy || !canSubmit || clearanceActionDisabled}}"
+          bindtap="buyNow"
+        >{{clearanceActionDisabled ? '暂不可锁单' : isTakeAll ? '整批立即锁单' : '立即采购'}}</button>
+      </view>
+    </view>
+
+    <!-- ============ 清仓议价 & 到仓看货双 Tab 抽屉 (TDesign t-popup) ============ -->
+    <t-popup
+      visible="{{clearanceSheetOpen}}"
+      placement="bottom"
+      prevent-scroll-through="{{true}}"
+      bindvisible-change="onClearancePopupVisibleChange"
+    >
+      <view class="cl-sheet-panel">
+        <view class="flex-between" style="margin-bottom: 18rpx;">
+          <view class="flex-1">
+            <view class="sheet-title">{{clearanceTab === 'bid' ? '在线整批议价' : '预约到仓看货'}}</view>
+            <view class="sheet-sub ellipsis-1">{{item.title}}</view>
+          </view>
+          <button
+            class="btn-reset sheet-close-btn"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="closeClearanceSheet"
+          >
+            <t-icon name="close" size="34rpx" color="#59606C" />
+          </button>
+        </view>
+
+        <view class="seg-tabs">
+          <view
+            class="seg-tab {{clearanceTab === 'bid' ? 'seg-tab-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            data-tab="bid"
+            bindtap="switchClearanceTab"
+          >在线整批议价</view>
+          <view
+            class="seg-tab {{clearanceTab === 'visit' ? 'seg-tab-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            data-tab="visit"
+            bindtap="switchClearanceTab"
+          >预约到仓看货</view>
+        </view>
+
+        <view wx:if="{{sheetError}}" class="sheet-error">{{sheetError}}</view>
+
+        <!-- Tab 1: 在线整批议价 (WXS 驱动) -->
+        <block wx:if="{{clearanceTab === 'bid'}}">
+          <view wx:if="{{bidResult}}" class="result-card">
+            <view class="result-title">议价申请已提交</view>
+            <view class="result-row tnum">议价单号：{{bidResult.shortId}}</view>
+            <view class="result-row tnum">目标出价：¥{{bidResult.targetText}}（{{bidResult.zheText}}）</view>
+            <button class="btn-primary-orange btn-block" style="margin-top: 18rpx;" bindtap="goQuotes">前往我的议价单</button>
+          </view>
+          <block wx:elif="{{!bidResult}}">
+            <view class="bargain-box tnum">
+              <view class="flex-between">
+                <text class="text-2" style="font-size: 24rpx;">挂牌 ¥{{item.priceText}} → 目标出价</text>
+                <text class="bargain-bid-val">¥{{bargain.calcBidMetrics(item.priceCents, bidCents).savedCents >= 0 ? pricing.formatYuan(bidCents) : item.priceText}}</text>
+              </view>
+              <slider
+                wx:if="{{bidMaxCents > bidMinCents}}"
+                class="orange-slider"
+                min="{{bidMinCents}}"
+                max="{{bidMaxCents}}"
+                step="{{bidStepCents}}"
+                value="{{bidCents}}"
+                activeColor="#4B44E0"
+                backgroundColor="#E2E8F0"
+                block-color="#4B44E0"
+                block-size="22"
+                bindchanging="onBidSliderChanging"
+                bindchange="onBidSliderChange"
+              />
+              <view class="flex-between bargain-metrics">
+                <text class="text-2">{{bargain.calcBidMetrics(item.priceCents, bidCents).discountText}} · 直省 ¥{{bargain.calcBidMetrics(item.priceCents, bidCents).savedText}}</text>
+                <text class="prob-pill prob-{{bargain.calcBidMetrics(item.priceCents, bidCents).probLevel}}">成交率 {{bargain.calcBidMetrics(item.priceCents, bidCents).probPct}}% · {{bargain.calcBidMetrics(item.priceCents, bidCents).probLabel}}</text>
+              </view>
+            </view>
+
+            <view class="pill-row">
+              <view
+                wx:for="{{bidPills}}"
+                wx:key="*this"
+                class="note-pill"
+                hover-class="tap-scale"
+                hover-stay-time="70"
+                data-text="{{item}}"
+                bindtap="pickBidPill"
+              >{{item}}</view>
+            </view>
+
+            <textarea
+              class="sheet-textarea"
+              placeholder="可补充付款周期、自提安排或期望交付说明"
+              maxlength="1000"
+              value="{{bidNote}}"
+              bindinput="onBidNoteInput"
+            />
+
+            <button
+              class="btn-indigo btn-block"
+              disabled="{{busy}}"
+              bindtap="submitBid"
+            >{{busy ? '提交中...' : '提交正式议价单'}}</button>
+          </block>
+        </block>
+
+        <!-- Tab 2: 预约到仓看货 -->
+        <block wx:elif="{{clearanceTab === 'visit'}}">
+          <view wx:if="{{visitResult}}" class="result-card result-card-emerald">
+            <view class="result-title">预约到仓看货已受理</view>
+            <view class="result-row tnum">预约单号 / 通行码：{{visitResult.shortId}}</view>
+            <view class="result-row tnum">预约时间：{{visitResult.requestedText}}</view>
+            <view class="result-row tnum">联系电话：{{visitResult.phone}}</view>
+            <button class="btn-emerald btn-block" style="margin-top: 18rpx;" bindtap="goQuotes">查看预约与通行状态</button>
+          </view>
+          <block wx:elif="{{!visitResult}}">
+            <view class="visit-info-box">
+              <view class="visit-loc">验货仓点：{{item.location || '请联系商家确认仓点地址'}}</view>
+              <view class="visit-sub">支持现场核验实拍成色、通电试机及叉车装卸对接</view>
+            </view>
+
+            <view class="jf-form-row">
+              <text class="jf-form-label">预约日期</text>
+              <picker mode="date" value="{{visitDate}}" bindchange="onVisitDateChange">
+                <view class="picker-val tnum">{{visitDate || '请选择日期'}} ›</view>
+              </picker>
+            </view>
+            <view class="jf-form-row">
+              <text class="jf-form-label">到仓时段</text>
+              <picker mode="time" value="{{visitTime}}" bindchange="onVisitTimeChange">
+                <view class="picker-val tnum">{{visitTime || '10:00'}} ›</view>
+              </picker>
+            </view>
+            <view class="jf-form-row">
+              <text class="jf-form-label">联系手机 *</text>
+              <input
+                class="jf-form-input tnum"
+                type="number"
+                maxlength="11"
+                placeholder="必填 11 位手机号"
+                value="{{visitPhone}}"
+                bindinput="onVisitPhoneInput"
+              />
+            </view>
+
+            <view class="pill-row">
+              <view
+                wx:for="{{visitPills}}"
+                wx:key="*this"
+                class="note-pill"
+                hover-class="tap-scale"
+                hover-stay-time="70"
+                data-text="{{item}}"
+                bindtap="pickVisitPill"
+              >{{item}}</view>
+            </view>
+
+            <textarea
+              class="sheet-textarea"
+              placeholder="预约备注（如到场人数、试机需求）"
+              maxlength="1000"
+              value="{{visitNote}}"
+              bindinput="onVisitNoteInput"
+            />
+
+            <button
+              class="btn-emerald btn-block"
+              disabled="{{busy}}"
+              bindtap="submitVisit"
+            >{{busy ? '提交中...' : '提交到仓看货预约'}}</button>
+          </block>
+        </block>
+      </view>
+    </t-popup>
+
+    <fly-cart-orb id="flyCartOrb" />
+  </block>
+</view>

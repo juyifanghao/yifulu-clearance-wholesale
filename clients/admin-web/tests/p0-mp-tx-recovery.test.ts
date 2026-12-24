@@ -21,7 +21,7 @@ const MP_MODULE_PATHS = [
   "utils/checkoutCartSync.js",
   "utils/checkoutContext.js",
   "utils/checkoutOrderSubmit.js",
-  "pages/checkout/index.js",
+  "subpackages/trade/pages/checkout/index.js",
 ].map((rel) => path.join(MP_ROOT, rel));
 
 interface WxRequestOptions {
@@ -131,7 +131,7 @@ function createWxHarness(
     const listingAvailability = require(
       path.join(MP_ROOT, "utils/listingAvailability.js"),
     );
-    require(path.join(MP_ROOT, "pages/checkout/index.js"));
+    require(path.join(MP_ROOT, "subpackages/trade/pages/checkout/index.js"));
     return {
       txRecovery,
       api,
@@ -423,7 +423,7 @@ describe("P0-03 & P0-01: Mini-Program order.place persistent recovery & checkout
       expect(harness.navigations).toEqual([
         {
           mode: "redirectTo",
-          url: "/pages/order/index?id=ord_committed_901",
+          url: "/subpackages/trade/pages/order/index?id=ord_committed_901",
         },
       ]);
 
@@ -459,7 +459,7 @@ describe("P0-03 & P0-01: Mini-Program order.place persistent recovery & checkout
       expect(harness.navigations).toEqual([
         {
           mode: "redirectTo",
-          url: "/pages/order/index?id=ord_committed_901",
+          url: "/subpackages/trade/pages/order/index?id=ord_committed_901",
         },
       ]);
     } finally {
@@ -542,7 +542,7 @@ describe("P0-03 & P0-01: Mini-Program order.place persistent recovery & checkout
       expect(harness.navigations).toEqual([
         {
           mode: "redirectTo",
-          url: "/pages/order/index?id=ord_not_found_recovered_1",
+          url: "/subpackages/trade/pages/order/index?id=ord_not_found_recovered_1",
         },
       ]);
 
@@ -772,7 +772,7 @@ describe("P0-03 & P0-01: Mini-Program order.place persistent recovery & checkout
       expect(harness.navigations).toEqual([
         {
           mode: "redirectTo",
-          url: "/pages/order/index?id=ord_after_reconfirm_1",
+          url: "/subpackages/trade/pages/order/index?id=ord_after_reconfirm_1",
         },
       ]);
     } finally {
@@ -869,7 +869,7 @@ describe("P0-03 & P0-01: Mini-Program order.place persistent recovery & checkout
       expect(harness.navigations).toEqual([
         {
           mode: "redirectTo",
-          url: "/pages/order/index?id=ord_price_changed_ok",
+          url: "/subpackages/trade/pages/order/index?id=ord_price_changed_ok",
         },
       ]);
     } finally {
@@ -973,7 +973,7 @@ describe("P0-03 & P0-01: Mini-Program order.place persistent recovery & checkout
       ).toBe(false);
       expect(harness.navigations).toContainEqual({
         mode: "redirectTo",
-        url: "/pages/order/index?id=ord_onshow_recovered_77",
+        url: "/subpackages/trade/pages/order/index?id=ord_onshow_recovered_77",
       });
     } finally {
       harness.restore();
