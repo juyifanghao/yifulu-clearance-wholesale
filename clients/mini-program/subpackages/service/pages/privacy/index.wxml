@@ -1,0 +1,6 @@
+<view class="page-shell page-pad">
+  <view class="jf-card">
+    <text class="jf-section-title">{{title}}</text>
+    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+  </view>
+</view>

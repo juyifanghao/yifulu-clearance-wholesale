@@ -1,7 +1,7 @@
 {
-  "navigationBarTitleText": "进货车",
-  "enablePullDownRefresh": true,
+  "navigationBarTitleText": "购物车",
   "usingComponents": {
-    "seller-badge": "/components/seller-badge/index"
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index"
   }
 }

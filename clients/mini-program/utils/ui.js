@@ -1,4 +1,5 @@
 const api = require("./api");
+const routes = require("./routes");
 const format = require("./format");
 const catalog = require("./catalog");
 const cartBadge = require("./cartBadge");
@@ -32,21 +33,16 @@ function go(targetUrl, options) {
   if (api && typeof api.go === "function") {
     return api.go(targetUrl, options);
   }
-  const clean = String(targetUrl || "").split("?")[0];
-  const tabs = (api && api.TAB_PAGES) || [
-    "/pages/home/index",
-    "/pages/clearance/index",
-    "/pages/wholesale/index",
-    "/pages/cart/index",
-    "/pages/orders/index",
-  ];
+  const normalized = routes.normalizeRoute(targetUrl);
+  const clean = normalized.split("?")[0];
+  const tabs = (api && api.TAB_PAGES) || routes.TAB_PAGES;
   if (tabs.includes(clean) && typeof wx.switchTab === "function") {
     return wx.switchTab({ url: clean });
   }
   if (options && options.redirect && typeof wx.redirectTo === "function") {
-    return wx.redirectTo({ url: targetUrl });
+    return wx.redirectTo({ url: normalized });
   }
-  return wx.navigateTo({ url: targetUrl });
+  return wx.navigateTo({ url: normalized });
 }
 
 function quickAddToCart(page, e) {
@@ -64,6 +60,11 @@ module.exports = {
   state: format.state,
   orderStateText: format.orderStateText,
   api,
+  routes,
+  normalizeRoute: routes.normalizeRoute,
+  setTabIntent: routes.setTabIntent,
+  consumeTabIntent: routes.consumeTabIntent,
+  resolveFallbackProductImage: routes.resolveFallbackProductImage,
   go,
   label: format.label,
   mediaUrl: format.mediaUrl,

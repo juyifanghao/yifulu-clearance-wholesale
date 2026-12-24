@@ -1,20 +1,43 @@
 {
   "pages": [
     "pages/home/index",
-    "pages/clearance/index",
-    "pages/wholesale/index",
-    "pages/detail/index",
-    "pages/shop/index",
-    "pages/login/index",
+    "pages/category/index",
     "pages/cart/index",
-    "pages/checkout/index",
     "pages/orders/index",
-    "pages/order/index",
-    "pages/aftersales/index",
-    "pages/quotes/index",
-    "pages/invoices/index",
-    "pages/account/index",
-    "pages/privacy/index"
+    "pages/mine/index"
+  ],
+  "lazyCodeLoading": "requiredComponents",
+  "subpackages": [
+    {
+      "root": "subpackages/catalog",
+      "name": "catalog",
+      "pages": [
+        "pages/detail/index",
+        "pages/clearance/index",
+        "pages/shop/index"
+      ]
+    },
+    {
+      "root": "subpackages/trade",
+      "name": "trade",
+      "pages": [
+        "pages/checkout/index",
+        "pages/order/index",
+        "pages/approval/index"
+      ]
+    },
+    {
+      "root": "subpackages/service",
+      "name": "service",
+      "pages": [
+        "pages/aftersales/index",
+        "pages/invoices/index",
+        "pages/quotes/index",
+        "pages/addresses/index",
+        "pages/login/index",
+        "pages/privacy/index"
+      ]
+    }
   ],
   "window": {
     "navigationBarTitleText": "聚方好货",
@@ -23,8 +46,8 @@
     "backgroundColor": "#F5F6F8"
   },
   "tabBar": {
-    "color": "#64748B",
-    "selectedColor": "#FF5000",
+    "color": "#59606C",
+    "selectedColor": "#F35B14",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "black",
     "list": [
@@ -35,20 +58,14 @@
         "selectedIconPath": "assets/tabbar/home-active.png"
       },
       {
-        "pagePath": "pages/clearance/index",
-        "text": "清仓",
-        "iconPath": "assets/tabbar/clearance.png",
-        "selectedIconPath": "assets/tabbar/clearance-active.png"
-      },
-      {
-        "pagePath": "pages/wholesale/index",
-        "text": "批发",
-        "iconPath": "assets/tabbar/wholesale.png",
-        "selectedIconPath": "assets/tabbar/wholesale-active.png"
+        "pagePath": "pages/category/index",
+        "text": "分类",
+        "iconPath": "assets/tabbar/category.png",
+        "selectedIconPath": "assets/tabbar/category-active.png"
       },
       {
         "pagePath": "pages/cart/index",
-        "text": "进货车",
+        "text": "购物车",
         "iconPath": "assets/tabbar/cart.png",
         "selectedIconPath": "assets/tabbar/cart-active.png"
       },
@@ -57,6 +74,12 @@
         "text": "订单",
         "iconPath": "assets/tabbar/orders.png",
         "selectedIconPath": "assets/tabbar/orders-active.png"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "我的",
+        "iconPath": "assets/tabbar/mine.png",
+        "selectedIconPath": "assets/tabbar/mine-active.png"
       }
     ]
   },

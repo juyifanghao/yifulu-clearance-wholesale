@@ -1,0 +1,30 @@
+<view
+  class="jf-navbar {{variant === 'home' ? 'jf-navbar-home' : 'jf-navbar-page'}}"
+  style="height: {{totalHeight}}px; {{bgColor ? 'background: ' + bgColor + ';' : ''}}"
+>
+  <view style="height: {{statusBarHeight}}px;"></view>
+  <view
+    class="jf-navbar-row"
+    style="height: {{navBarHeight}}px; padding-right: {{navRightPadding}}px;"
+  >
+    <block wx:if="{{variant === 'home'}}">
+      <view class="jf-home-brand">
+        <image class="jf-home-cube" src="/assets/flagship/brand-cube.png" mode="aspectFit" />
+        <view class="jf-home-copy">
+          <text class="jf-home-title">{{title}}</text>
+          <text wx:if="{{subtitle}}" class="jf-home-sub ellipsis-1">{{subtitle}}</text>
+        </view>
+      </view>
+    </block>
+    <block wx:if="{{variant !== 'home'}}">
+      <view wx:if="{{showBack}}" class="jf-back-btn" bindtap="onTapBack" aria-label="返回">
+        <view class="jf-back-arrow"></view>
+      </view>
+      <view class="jf-page-copy">
+        <text class="jf-page-title ellipsis-1">{{title}}</text>
+        <text wx:if="{{subtitle && subtitle !== '企业采购 · 批发进货 · 库存清仓'}}" class="jf-page-sub ellipsis-1">{{subtitle}}</text>
+      </view>
+      <slot name="right"></slot>
+    </block>
+  </view>
+</view>

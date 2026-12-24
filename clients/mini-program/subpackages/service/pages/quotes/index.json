@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "询价与预约",
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index"
+  }
+}

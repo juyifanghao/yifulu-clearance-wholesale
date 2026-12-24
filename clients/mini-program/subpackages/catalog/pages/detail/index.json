@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "商品详情",
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index"
+  }
+}

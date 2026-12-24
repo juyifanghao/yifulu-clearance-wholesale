@@ -1,0 +1,106 @@
+.jf-navbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.jf-navbar-home {
+  background: linear-gradient(180deg, #EC520D 0%, #F3641C 100%);
+  color: #FFFFFF;
+}
+
+.jf-navbar-page {
+  background-color: #FFFFFF;
+  color: #1F2329;
+  border-bottom: 1rpx solid #ECEEF2;
+}
+
+.jf-navbar-row {
+  display: flex;
+  align-items: center;
+  padding-left: 24rpx;
+  box-sizing: border-box;
+}
+
+.jf-home-brand {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.jf-home-cube {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 14rpx;
+  flex-shrink: 0;
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.jf-home-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.jf-home-title {
+  font-size: 34rpx;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #FFFFFF;
+  letter-spacing: 1rpx;
+}
+
+.jf-home-sub {
+  font-size: 20rpx;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.9);
+  margin-top: 2rpx;
+}
+
+.jf-back-btn {
+  width: 60rpx;
+  height: 60rpx;
+  margin-left: -12rpx;
+  margin-right: 4rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.jf-back-arrow {
+  width: 18rpx;
+  height: 18rpx;
+  border-left: 4rpx solid #1F2329;
+  border-bottom: 4rpx solid #1F2329;
+  transform: rotate(45deg);
+}
+
+.jf-page-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.jf-page-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #1F2329;
+}
+
+.jf-page-sub {
+  font-size: 20rpx;
+  color: #8F959E;
+  line-height: 1.2;
+  margin-top: 2rpx;
+}

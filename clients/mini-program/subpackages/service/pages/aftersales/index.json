@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "售后服务",
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index"
+  }
+}

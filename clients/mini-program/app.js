@@ -3,6 +3,7 @@ App({
     pendingPrivacyResolvers: [],
     privacyListener: null,
     privacyOpen: false,
+    tabIntent: null,
   },
   onLaunch() {
     /* source只用于后续统计，绝不当作登录凭证。*/
@@ -25,7 +26,7 @@ App({
           this.globalData.privacyOpen = true;
           wx.navigateTo({
             url:
-              "/pages/privacy/index?pending=1&referrer=" +
+              "/subpackages/service/pages/privacy/index?pending=1&referrer=" +
               encodeURIComponent(referrer),
             fail: () => {
               this.globalData.privacyOpen = false;

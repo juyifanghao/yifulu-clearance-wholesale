@@ -1,0 +1,59 @@
+/* 聚方好货 旗舰 Design Tokens */
+page {
+  --orange-deep: #E84B09;
+  --orange-main: #F35B14;
+  --orange-bright: #FF7426;
+  --orange-light: #FFF3EB;
+  --orange-border: #FFD7BF;
+
+  --red-price: #E1251B;
+  --red-tag-bg: #EF4423;
+
+  --indigo-cl: #252E62;
+  --indigo-btn: #4B44E0;
+  --indigo-light: #EEF0FF;
+  --indigo-border: #C7CCFA;
+
+  --emerald: #059669;
+  --emerald-light: #ECFDF5;
+  --emerald-border: #A7F3D0;
+
+  --bg-page: #F5F6F8;
+  --bg-card: #FFFFFF;
+  --bg-muted: #F8F9FB;
+  --bg-input: #F2F3F5;
+
+  --text-1: #1F2329;
+  --text-2: #59606C;
+  --text-3: #8F959E;
+  --line: #ECEEF2;
+
+  --radius-sm: 12rpx;
+  --radius-md: 20rpx;
+  --radius-lg: 28rpx;
+  --radius-pill: 999rpx;
+
+  --shadow-card: 0 4rpx 20rpx rgba(15, 23, 42, 0.035);
+  --shadow-float: 0 12rpx 36rpx rgba(15, 23, 42, 0.12);
+  --shadow-orange: 0 8rpx 20rpx rgba(243, 91, 20, 0.24);
+  --shadow-indigo: 0 8rpx 20rpx rgba(75, 68, 224, 0.24);
+
+  background-color: var(--bg-page);
+  color: var(--text-1);
+  font-size: 28rpx;
+  line-height: 1.45;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+view,
+text,
+scroll-view,
+image,
+input,
+textarea,
+button,
+navigator {
+  box-sizing: border-box;
+}

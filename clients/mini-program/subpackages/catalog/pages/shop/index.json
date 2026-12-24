@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "源头店铺",
+  "usingComponents": {
+    "state-panel": "/components/state-panel/index",
+    "page-skeleton": "/components/page-skeleton/index"
+  }
+}

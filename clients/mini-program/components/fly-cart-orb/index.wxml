@@ -1,0 +1,7 @@
+<view
+  wx:if="{{visible}}"
+  class="fly-cart-orb"
+  style="transform: translate3d({{x}}px, {{y}}px, 0) translate(-50%, -50%) scale({{scale}}); opacity: {{opacity}};"
+>
+  <view class="fly-cart-orb-core">+1</view>
+</view>

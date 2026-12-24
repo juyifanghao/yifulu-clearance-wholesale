@@ -2,10 +2,11 @@
  * Cart badge cache, tab updates and single-listing cart changes.
  */
 const api = require("./api");
+const routes = require("./routes");
 const { stepQuantity, resolveCartAddDelta } = require("./catalog");
 
 const CART_BADGE_KEY = "market.cart.badge";
-const CART_TAB_INDEX = 3;
+const CART_TAB_INDEX = 2;
 
 /* TabBar 进货车角标与缓存计数 */
 function applyTabBarBadge(count) {
@@ -102,7 +103,7 @@ function quickAddToCart(page, e, run, go) {
   const list = (page && page.data && page.data.items) || [];
   const item = list.find((x) => x.id === id);
   if (!item) {
-    go("/pages/detail/index?id=" + encodeURIComponent(id));
+    go(routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(id));
     return Promise.resolve();
   }
   const minQty = Math.max(1, Number(item.minOrderQty) || 1);
@@ -114,7 +115,7 @@ function quickAddToCart(page, e, run, go) {
     multiSku ||
     (item.available !== undefined && item.available !== null && item.available < minQty)
   ) {
-    go("/pages/detail/index?id=" + encodeURIComponent(id));
+    go(routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(id));
     return Promise.resolve();
   }
   if (api && typeof api.requireLogin === "function" && !api.requireLogin()) {
