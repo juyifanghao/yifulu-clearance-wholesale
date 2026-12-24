@@ -1,7 +1,10 @@
 {
-  "navigationBarTitleText": "商品分类",
+  "navigationBarTitleText": "全部分类",
+  "enablePullDownRefresh": false,
   "usingComponents": {
+    "fly-cart-orb": "/components/fly-cart-orb/index",
+    "page-skeleton": "/components/page-skeleton/index",
     "state-panel": "/components/state-panel/index",
-    "page-skeleton": "/components/page-skeleton/index"
+    "seller-badge": "/components/seller-badge/index"
   }
 }
