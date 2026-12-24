@@ -230,8 +230,8 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(10, migrateResult.migrationsExecuted);
-            assertEquals("10", migrateResult.targetSchemaVersion);
+            assertEquals(11, migrateResult.migrationsExecuted);
+            assertEquals("11", migrateResult.targetSchemaVersion);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
             try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {
@@ -540,13 +540,13 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(10, migrateResult.migrationsExecuted);
-            assertEquals("10", migrateResult.targetSchemaVersion);
-            // 模拟应用重启：库已处于 V10 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
+            assertEquals(11, migrateResult.migrationsExecuted);
+            assertEquals("11", migrateResult.targetSchemaVersion);
+            // 模拟应用重启：库已处于 V11 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
             MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(repeatMigrate);
             assertEquals(0, repeatMigrate.migrationsExecuted);
-            assertEquals("10", repeatMigrate.initialSchemaVersion);
+            assertEquals("11", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
@@ -892,7 +892,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, baseEnv, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(10, migrateResult.migrationsExecuted);
+            assertEquals(11, migrateResult.migrationsExecuted);
 
             // 1) MUST-FIX #1A: LIVE_MODE=true 缺 PII_BLIND_INDEX_KEY / 全常量弱密钥 / 与 BACKUP_ENCRYPTION_KEY 重合必须 fail-closed
             Map<String, String> liveMissingBidx = new LinkedHashMap<>(baseEnv);
@@ -1049,7 +1049,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(10, migrateResult.migrationsExecuted);
+            assertEquals(11, migrateResult.migrationsExecuted);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
             try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {

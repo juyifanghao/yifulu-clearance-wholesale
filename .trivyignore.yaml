@@ -18,3 +18,15 @@ vulnerabilities:
       - "pkg:maven/org.springframework/spring-web@6.2.19"
     statement: "Unreachable: application runs on Spring MVC with embedded Tomcat and Bearer token authentication; zero Spring WebFlux, Jetty, or ResponseCookie dependencies/usage exist anywhere in the repository. Spring Framework 6.2.19 (Spring Boot 3.5.16) is the final OSS 6.2 release; fixed OSS version 7.0.9+ requires dedicated Spring Boot 4.x major migration."
     expired_at: 2027-03-31
+
+  - id: CVE-2026-59282
+    purls:
+      - "pkg:maven/org.springframework/spring-beans@6.2.19"
+    statement: "Unreachable: application uses zero @ModelAttribute/WebDataBinder command-object or collection/array form/query binding across all 18 @RestController endpoints and ConsoleController; every @RequestParam is a scalar String/Integer/Boolean and all complex payloads use Jackson @RequestBody into immutable Java records. Spring Framework 6.2.19 (Spring Boot 3.5.16) is the final OSS 6.2 release; fixed OSS version 7.0.9+ requires dedicated Spring Boot 4.x major migration."
+    expired_at: 2027-03-31
+
+  - id: CVE-2026-59313
+    purls:
+      - "pkg:maven/org.springframework/spring-webmvc@6.2.19"
+    statement: "Unreachable: application uses zero SseEmitter, TEXT_EVENT_STREAM, or Server-Sent Events (SSE) endpoints anywhere in the repository. Spring Framework 6.2.19 (Spring Boot 3.5.16) is the final OSS 6.2 release; fixed OSS version 7.0.9+ requires dedicated Spring Boot 4.x major migration."
+    expired_at: 2027-03-31
