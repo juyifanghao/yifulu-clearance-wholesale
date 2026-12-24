@@ -224,9 +224,10 @@ Component({
   },
   lifetimes: {
     attached() {
+      const props = /** @type {any} */ (this.data);
       this.setData({
-        src: resolveIconSrc(this.data.name, this.data.color),
-        sizeStyle: normalizeSize(this.data.size),
+        src: resolveIconSrc(props.name, props.color),
+        sizeStyle: normalizeSize(props.size),
       });
     },
   },

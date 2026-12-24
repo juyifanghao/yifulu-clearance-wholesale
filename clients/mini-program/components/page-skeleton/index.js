@@ -29,7 +29,8 @@ Component({
   },
   lifetimes: {
     attached() {
-      this.setData({ rowItems: buildRowItems(this.data.rows) });
+      const props = /** @type {any} */ (this.data);
+      this.setData({ rowItems: buildRowItems(props.rows) });
     },
   },
 });

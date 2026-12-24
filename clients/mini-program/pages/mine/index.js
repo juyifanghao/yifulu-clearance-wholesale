@@ -250,6 +250,13 @@ Page({
     deleteError: "",
   },
 
+  /** @type {boolean} */
+  _hidden: false,
+  /** @type {boolean} */
+  _unloaded: false,
+  /** @type {number | null} */
+  _navTimer: null,
+
   onLoad() {
     this._hidden = false;
     this._unloaded = false;

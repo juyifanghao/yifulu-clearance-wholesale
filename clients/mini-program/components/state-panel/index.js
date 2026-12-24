@@ -4,6 +4,7 @@ Component({
   options: {
     addGlobalClass: true,
   },
+  _fallbackTried: false,
   properties: {
     icon: {
       type: String,
@@ -31,7 +32,7 @@ Component({
   },
   lifetimes: {
     attached() {
-      const initial = this.data.icon;
+      const initial = /** @type {any} */ (this.data).icon;
       if (initial !== this.data.imgSrc) {
         this._fallbackTried = false;
         this.setData({ imgSrc: initial || "" });
