@@ -312,7 +312,8 @@ button.mine-unfav-btn,
 button.mine-clear-stale-btn {
   width: auto;
   margin: 0;
-  padding: 0 18rpx;
+  padding-left: 18rpx;
+  padding-right: 18rpx;
   font-size: 22rpx;
 }
 

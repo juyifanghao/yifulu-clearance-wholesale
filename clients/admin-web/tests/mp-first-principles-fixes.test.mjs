@@ -596,20 +596,46 @@ test("#584 & #585: catalog.js and shop page never expose raw English codes; pull
       page.onLoad({});
       await flushPromises();
       assert.equal(catFetches, 1);
-      page.setData({ category: "OLD_CAT" });
+      const isCategorySidebar = spec.rel === "pages/category/index.js";
+      if (isCategorySidebar) {
+        page.setData({
+          activeCategoryCode: "OLD_CAT",
+          activeCategoryName: "旧类目",
+          activeSideScrollId: "cat_side_OLD_CAT",
+        });
+      } else {
+        page.setData({ category: "OLD_CAT" });
+      }
 
       await page.onPullDownRefresh();
       await flushPromises();
       assert.equal(catFetches, 2, `${spec.rel} should refresh categories on pull-down`);
-      assert.deepEqual(
-        page.data.categories.map((c) => c.code),
-        ["HARDWARE", "NEW_CAT"],
-      );
-      assert.equal(
-        page.data.category,
-        "",
-        `${spec.rel} should reset removed selected category on refresh`,
-      );
+      if (isCategorySidebar) {
+        const codes = page.data.categories.map((c) => c.code);
+        assert.ok(codes.includes("HARDWARE") && codes.includes("NEW_CAT"));
+        assert.ok(!codes.includes("OLD_CAT"));
+        assert.ok(
+          page.data.categories.every((c) => typeof c.domId === "string" && c.domId.length > 0),
+          "category sidebar items must retain domId for WXML wx:key",
+        );
+        assert.equal(
+          page.data.activeCategoryCode,
+          "",
+          `${spec.rel} should reset removed selected category on refresh`,
+        );
+        assert.equal(page.data.activeCategoryName, "全部好货");
+        assert.equal(page.data.activeSideScrollId, "cat_side_ALL");
+      } else {
+        assert.deepEqual(
+          page.data.categories.map((c) => c.code),
+          ["HARDWARE", "NEW_CAT"],
+        );
+        assert.equal(
+          page.data.category,
+          "",
+          `${spec.rel} should reset removed selected category on refresh`,
+        );
+      }
     } finally {
       api.request = origRequest;
       restore();

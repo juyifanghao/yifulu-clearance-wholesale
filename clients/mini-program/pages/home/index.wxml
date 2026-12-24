@@ -254,7 +254,7 @@
         </view>
       </view>
 
-      <!-- 4. 限时特价 横滑 216rpx 卡片 + 官方倒计时 -->
+      <!-- 4. 限时特价 横滑 244rpx 卡片 + 官方倒计时 -->
       <view wx:if="{{flashDeals.length > 0}}" class="flash-card">
         <view class="flash-header">
           <view class="flash-title-left">

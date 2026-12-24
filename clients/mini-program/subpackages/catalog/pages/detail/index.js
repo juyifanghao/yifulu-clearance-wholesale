@@ -85,6 +85,13 @@ function buildQuickChips(raw, decorated) {
   return chips;
 }
 
+// 原生 <slider> 的 bindchanging 触发在逻辑层 JS 线程，非纯 WXS 视图层直驱；
+// 此处仅做 JS 节流以降低低端安卓 setData 桥接频率，松手 bindchange 无节流精准落盘。
+// applyQty 仅更新标量与小字段（已剥离 qtyState.item），取 100ms 节流（峰值 10.0 次/秒，较 60ms 约 16.7 次/秒降 40%）；
+// bidCents 仅单字段取 80ms（峰值 12.5 次/秒，较 60ms 降 25%）。
+const QTY_SLIDER_THROTTLE_MS = 100;
+const BID_SLIDER_THROTTLE_MS = 80;
+
 Page({
   _qtySlideAt: 0,
   _bidSlideAt: 0,
@@ -478,14 +485,33 @@ Page({
       this.data.sliderMin,
       Math.min(this.data.sliderMax, num),
     );
-    this.setData(Object.assign({}, qtyState, { sliderQty: clampedSlider }));
+    this.setData({
+      qty: qtyState.qty,
+      qtyHint: qtyState.qtyHint,
+      cartHint: qtyState.cartHint,
+      unitText: qtyState.unitText,
+      nextTier: qtyState.nextTier,
+      tierDiff: qtyState.tierDiff,
+      nextTierPrice: qtyState.nextTierPrice,
+      nextTierThreshold: qtyState.nextTierThreshold,
+      atBestTier: qtyState.atBestTier,
+      canMinus: qtyState.canMinus,
+      canPlus: qtyState.canPlus,
+      canSubmit: qtyState.canSubmit,
+      canAddToCart: qtyState.canAddToCart,
+      clearanceActionDisabled: qtyState.clearanceActionDisabled,
+      activeUnitPriceText: qtyState.activeUnitPriceText,
+      estSubtotalText: qtyState.estSubtotalText,
+      sliderQty: clampedSlider,
+    });
   },
 
   onQtySliderChanging(e) {
     const now = Date.now();
-    if (now - (this._qtySlideAt || 0) < 60) return;
-    this._qtySlideAt = now;
+    if (now - (this._qtySlideAt || 0) < QTY_SLIDER_THROTTLE_MS) return;
     const val = Number((e && e.detail && e.detail.value) || this.data.sliderMin);
+    if (val === this.data.sliderQty && Number(this.data.qty) === val) return;
+    this._qtySlideAt = now;
     this.applyQty(val);
   },
 
@@ -759,9 +785,10 @@ Page({
 
   onBidSliderChanging(e) {
     const now = Date.now();
-    if (now - (this._bidSlideAt || 0) < 60) return;
-    this._bidSlideAt = now;
+    if (now - (this._bidSlideAt || 0) < BID_SLIDER_THROTTLE_MS) return;
     const val = Math.round(Number((e && e.detail && e.detail.value) || this.data.bidCents));
+    if (val === this.data.bidCents) return;
+    this._bidSlideAt = now;
     this.setData({ bidCents: val });
   },
 

@@ -1,7 +1,7 @@
 /**
  * GPU 合成层双轴贝塞尔抛物线飞入购物车组件。
  * 外层负责水平线性位移（translateX），内层负责垂直抛物曲线（cubic-bezier），
- * 共触发 3 次 setData（定位起点 + 起飞 + 落地隐藏），零 20fps JS 轮询桥接开销，低端安卓稳跑 60fps。
+ * 使用双轴 CSS transform 过渡，共触发 3 次 setData（定位起点 + 起飞 + 落地隐藏），无 JS 帧轮询桥接。
  */
 /** @type {WeakMap<object, number[]>} */
 const timerMap = new WeakMap();
@@ -56,14 +56,29 @@ Component({
             ? wx.getSystemInfoSync()
             : { windowWidth: 375, windowHeight: 667 };
       const winW = Number((winInfo && winInfo.windowWidth) || 375);
-      const winH = Number((winInfo && winInfo.windowHeight) || 667);
+      const rawWinH = Number((winInfo && winInfo.windowHeight) || 667);
+      const winH = Number.isFinite(rawWinH) && rawWinH > 0 ? rawWinH : 667;
+      const safeArea = winInfo && "safeArea" in winInfo ? winInfo.safeArea : null;
+      const screenH = Number(winInfo && "screenHeight" in winInfo ? winInfo.screenHeight : 0);
+      const safeBottom = Number(safeArea && safeArea.bottom);
+      const rawInset =
+        Number.isFinite(screenH) && screenH > 0 && Number.isFinite(safeBottom) && safeBottom > 0
+          ? screenH - safeBottom
+          : 0;
+      const maxBottomOffset = Math.max(0, winH - 24);
+      // 注：原生 tabBar 页的 windowHeight 若已扣除底栏安全区，可能存在重复扣减差异，待真机核验。
+      const bottomInset = Math.max(0, Math.min(rawInset, maxBottomOffset));
+      const defaultTargetY = Math.max(
+        0,
+        Math.min(maxBottomOffset, Math.round(winH - 24 - bottomInset)),
+      );
 
       const x0 = Math.round(Number(startX) || winW * 0.72);
       const y0 = Math.round(Number(startY) || winH * 0.5);
       const tx = Number(targetX);
       const ty = Number(targetY);
       const x2 = Number.isFinite(tx) && tx >= 0 ? Math.round(tx) : Math.round(winW * 0.5);
-      const y2 = Number.isFinite(ty) && ty >= 0 ? Math.round(ty) : Math.round(winH - 24);
+      const y2 = Number.isFinite(ty) && ty >= 0 ? Math.round(ty) : defaultTargetY;
 
       if (typeof wx !== "undefined" && typeof wx.vibrateShort === "function") {
         try {

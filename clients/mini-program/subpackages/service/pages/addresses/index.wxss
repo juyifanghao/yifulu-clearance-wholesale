@@ -99,7 +99,8 @@ button.addr-tb-btn {
 button.addr-act-btn {
   width: auto;
   margin: 0;
-  padding: 0 22rpx;
+  padding-left: 22rpx;
+  padding-right: 22rpx;
 }
 
 button.addr-del-btn {
