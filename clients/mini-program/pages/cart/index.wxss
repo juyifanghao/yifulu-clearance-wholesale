@@ -1,5 +1,5 @@
 .cart-page {
-  padding-bottom: 240rpx;
+  padding-bottom: calc(264rpx + env(safe-area-inset-bottom));
 }
 
 .cart-guest-wrap,
@@ -56,6 +56,14 @@
 
 .cart-promo-foot {
   margin-top: 10rpx;
+  gap: 12rpx;
+}
+
+.cart-promo-go {
+  gap: 2rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+  color: var(--orange-main);
 }
 
 /* 商家分组卡 */
@@ -99,36 +107,49 @@
   color: var(--text-2);
 }
 
-/* 商品行 */
-.cart-item-row {
+/* 商品行 & 左滑删除槽 */
+.cart-swipe-list {
   display: flex;
-  align-items: flex-start;
-  gap: 16rpx;
-  padding: 20rpx 0;
+  flex-direction: column;
+}
+
+.cart-swipe-cell {
   border-bottom: 1rpx solid var(--line);
 }
 
-.cart-item-row:last-child {
+.cart-swipe-cell:last-child {
   border-bottom: none;
-  padding-bottom: 4rpx;
+}
+
+.cart-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 16rpx;
+  padding: 20rpx 0;
+  background-color: var(--bg-card);
+}
+
+.cart-chk-hit {
+  width: 72rpx;
+  align-self: stretch;
+  margin-left: -16rpx;
+  margin-right: -8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .chk-circle {
-  width: 38rpx;
-  height: 38rpx;
+  width: 40rpx;
+  height: 40rpx;
   border-radius: 50%;
   border: 2rpx solid #C5CAD3;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  margin-top: 44rpx;
   background-color: #FFFFFF;
-}
-
-.cart-group-head .chk-circle,
-.cart-bar .chk-circle {
-  margin-top: 0;
 }
 
 .chk-circle-checked {
@@ -136,11 +157,18 @@
   border-color: var(--orange-main);
 }
 
-.chk-tick {
+.cart-swipe-del {
+  height: 100%;
+  width: 132rpx;
+  background-color: var(--red-price);
   color: #FFFFFF;
-  font-size: 22rpx;
-  font-weight: 800;
-  line-height: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  font-size: 24rpx;
+  font-weight: 600;
 }
 
 .cart-item-img {
@@ -209,13 +237,13 @@
 }
 
 .qty-btn {
-  width: 48rpx;
-  height: 48rpx;
+  width: 64rpx;
+  height: 60rpx;
   background-color: #F7F8FA;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: 700;
   color: var(--text-1);
 }
@@ -225,24 +253,12 @@
 }
 
 .qty-num {
-  min-width: 60rpx;
+  min-width: 72rpx;
   padding: 0 8rpx;
   text-align: center;
-  font-size: 24rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--text-1);
-}
-
-.cart-del-btn {
-  width: 48rpx;
-  height: 48rpx;
-  border-radius: 12rpx;
-  background-color: var(--bg-muted);
-  color: var(--text-3);
-  font-size: 22rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .cart-unit-sub {
@@ -257,6 +273,11 @@
 
 .cart-item-invalid {
   align-items: center;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.cart-item-invalid:last-child {
+  border-bottom: none;
 }
 
 /* 底部结算与报批双操作栏 */

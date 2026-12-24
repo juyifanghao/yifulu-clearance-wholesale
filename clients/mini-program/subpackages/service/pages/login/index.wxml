@@ -12,12 +12,15 @@
 
     <button
       class="btn-primary-orange btn-block lg-wx-btn"
+      hover-class="tap-scale"
       disabled="{{busy}}"
       bindtap="onWechatLogin"
     >微信一键登录</button>
 
     <view class="lg-privacy-row" bindtap="onTogglePrivacy">
-      <view class="lg-check {{agreedPrivacy ? 'lg-check-on' : ''}}">{{agreedPrivacy ? '✓' : ''}}</view>
+      <view class="lg-check {{agreedPrivacy ? 'lg-check-on' : ''}}">
+        <t-icon wx:if="{{agreedPrivacy}}" name="check" size="22rpx" color="#FFFFFF" />
+      </view>
       <view class="lg-privacy-text">
         我已阅读并同意
         <text class="lg-privacy-link" catchtap="onOpenPrivacy">《{{brandName}}隐私保护指引》</text>
@@ -55,13 +58,14 @@
       </view>
       <button
         class="btn-soft-orange btn-block lg-pwd-btn"
+        hover-class="tap-scale"
         disabled="{{busy}}"
         bindtap="onPasswordLogin"
       >账号密码登录</button>
     </view>
 
     <view class="lg-guest-row">
-      <button class="btn-ghost btn-sm lg-guest-btn" bindtap="onGoHome">先逛逛首页</button>
+      <button class="btn-ghost btn-sm lg-guest-btn" hover-class="tap-scale" bindtap="onGoHome">先逛逛首页</button>
     </view>
   </view>
 

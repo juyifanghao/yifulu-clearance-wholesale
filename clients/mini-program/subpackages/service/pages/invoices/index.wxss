@@ -243,25 +243,22 @@ button.inv-tb-btn {
   color: #B45309;
 }
 
+.inv-popup-sheet {
+  padding: 28rpx 28rpx 32rpx;
+  background-color: #FFFFFF;
+  max-height: 82vh;
+  overflow-y: auto;
+}
+
 .inv-sheet-head {
   margin-bottom: 18rpx;
 }
 
-button.inv-sheet-close {
-  margin: 0;
-  padding: 0;
+.inv-sheet-close {
   width: 56rpx;
   height: 56rpx;
-  line-height: 52rpx;
   border-radius: 999rpx;
   background: var(--bg-muted);
-  color: var(--text-2);
-  font-size: 36rpx;
-  border: none;
-}
-
-button.inv-sheet-close::after {
-  border: none;
 }
 
 .inv-chip-row {

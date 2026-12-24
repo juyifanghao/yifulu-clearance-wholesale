@@ -295,31 +295,19 @@ button.mine-guest-cta {
   margin-top: 8rpx;
 }
 
-.mine-price-sym {
-  font-size: 20rpx;
-  font-weight: 700;
-  color: var(--red-price);
-}
-
-.mine-price-val {
-  font-size: 28rpx;
-  font-weight: 800;
-  color: var(--red-price);
-}
-
-.mine-price-unit {
-  font-size: 20rpx;
-  color: var(--text-3);
+.mine-price-row {
+  gap: 8rpx;
+  flex-wrap: wrap;
 }
 
 .mine-last-qty {
-  margin-left: 10rpx;
   font-size: 20rpx;
   color: var(--orange-deep);
   background: var(--orange-light);
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .mine-fav-price {
@@ -362,10 +350,30 @@ button.mine-clear-stale-btn {
   border-bottom: none;
 }
 
-.mine-menu-icon {
-  width: 44rpx;
-  height: 44rpx;
+.mine-menu-icon-box {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+}
+
+.icon-box-orange {
+  background-color: #FFF3EB;
+}
+
+.icon-box-emerald {
+  background-color: #ECFDF5;
+}
+
+.icon-box-indigo {
+  background-color: #EEF0FF;
+}
+
+.icon-box-slate {
+  background-color: #F2F3F5;
 }
 
 .mine-menu-label {
@@ -419,21 +427,22 @@ button.mine-logout-btn {
 }
 
 /* 账号安全抽屉 */
+.mine-popup-sheet {
+  padding: 28rpx 28rpx 32rpx;
+  background-color: #FFFFFF;
+  max-height: 82vh;
+  overflow-y: auto;
+}
+
 .mine-sheet-head {
   margin-bottom: 18rpx;
 }
 
-button.mine-sheet-close {
-  margin: 0;
-  padding: 0;
+.mine-sheet-close {
   width: 56rpx;
   height: 56rpx;
-  line-height: 52rpx;
   border-radius: 999rpx;
   background: var(--bg-muted);
-  color: var(--text-2);
-  font-size: 36rpx;
-  border: none;
 }
 
 .mine-sec-tabs {

@@ -2,6 +2,7 @@
   "navigationBarTitleText": "采购预算报批单",
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
-    "page-skeleton": "/components/page-skeleton/index"
+    "page-skeleton": "/components/page-skeleton/index",
+    "jf-price": "/components/jf-price/index"
   }
 }

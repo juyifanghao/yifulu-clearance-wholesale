@@ -1,5 +1,5 @@
 .co-page {
-  padding-bottom: 160rpx;
+  padding-bottom: calc(188rpx + env(safe-area-inset-bottom));
 }
 
 .co-state-wrap {
@@ -180,6 +180,12 @@
 .co-disc-card {
   border: 1rpx solid var(--orange-border);
   background-color: #FFFBF7;
+  transition: box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.co-disc-highlight {
+  border: 2rpx solid var(--red-price);
+  box-shadow: 0 0 0 6rpx rgba(225, 37, 27, 0.14);
 }
 
 .co-disc-title {
@@ -268,6 +274,19 @@
 .co-sum-row {
   padding: 10rpx 0;
   font-size: 26rpx;
+  align-items: flex-start;
+  gap: 20rpx;
+}
+
+.co-sum-val {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  word-break: break-word;
+}
+
+.co-dock-placeholder {
+  font-size: 38rpx;
 }
 
 .co-sum-total {

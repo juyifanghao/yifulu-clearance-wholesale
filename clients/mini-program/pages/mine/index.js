@@ -891,7 +891,14 @@ Page({
   },
 
   onCloseSecurity() {
-    this.setData({ securitySheetOpen: false });
+    this.setData({ securitySheetOpen: false, securityModalOpen: false });
+  },
+
+  onSecurityVisibleChange(e) {
+    const visible = Boolean(e && e.detail && e.detail.visible);
+    if (!visible) {
+      this.setData({ securitySheetOpen: false, securityModalOpen: false });
+    }
   },
 
   onSwitchSecurityTab(e) {

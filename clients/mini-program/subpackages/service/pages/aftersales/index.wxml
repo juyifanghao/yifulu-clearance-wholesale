@@ -238,7 +238,7 @@
     </view>
 
     <view class="af-submit-wrap">
-      <button class="btn-primary-orange btn-block" disabled="{{busy}}" bindtap="onSubmitOpen">
+      <button class="btn-primary-orange btn-block" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitOpen">
         提交售后申请并同步专票净额
       </button>
     </view>
@@ -283,30 +283,34 @@
       <view class="text-3 tnum">申请时间 {{item.createdText}}</view>
 
       <view class="af-case-actions">
-        <button class="btn-ghost btn-sm af-act-btn" data-id="{{item.id}}" bindtap="onToggleCaseTimeline">
+        <button class="btn-ghost btn-sm af-act-btn" hover-class="tap-scale" data-id="{{item.id}}" bindtap="onToggleCaseTimeline">
           {{expandedCaseId === item.id ? '收起进度' : '进度详情'}}
         </button>
         <button
           wx:if="{{item.state === 'RETURN_REQUIRED' || item.state === 'APPROVED'}}"
           class="btn-primary-orange btn-sm af-act-btn"
+          hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onOpenReturnModal"
         >填写回寄单号</button>
         <button
           wx:if="{{item.state === 'COUNTER_OFFERED'}}"
           class="btn-emerald btn-sm af-act-btn"
+          hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onOpenCounterModal"
         >确认协商方案</button>
         <button
           wx:if="{{item.state === 'REJECTED' || item.state === 'COUNTER_OFFERED'}}"
           class="btn-soft-orange btn-sm af-act-btn"
+          hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onOpenDisputeModal"
         >平台介入</button>
         <button
           wx:if="{{item.canWithdraw}}"
           class="btn-ghost btn-sm af-act-btn"
+          hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onWithdrawCase"
         >撤回</button>
@@ -351,7 +355,7 @@
         <text class="jf-form-label">物流单号</text>
         <input class="jf-form-input tnum" placeholder="请输入运单号" data-field="trackingNo" maxlength="100" value="{{returnTrackingNo}}" bindinput="onFormInput" />
       </view>
-      <button class="btn-primary-orange btn-block af-modal-btn" disabled="{{busy}}" bindtap="onSubmitReturn">确认提交回寄信息</button>
+      <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitReturn">确认提交回寄信息</button>
     </view>
   </view>
 
@@ -374,8 +378,8 @@
         <input class="jf-form-input" placeholder="选填" data-field="counterNote" value="{{counterNote}}" bindinput="onFormInput" />
       </view>
       <view class="af-modal-dual">
-        <button class="btn-ghost flex-1 af-dual-btn" disabled="{{busy}}" data-accept="0" bindtap="onConfirmCounter">拒绝方案</button>
-        <button class="btn-emerald flex-1 af-dual-btn" disabled="{{busy}}" data-accept="1" bindtap="onConfirmCounter">接受并确认</button>
+        <button class="btn-ghost flex-1 af-dual-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="0" bindtap="onConfirmCounter">拒绝方案</button>
+        <button class="btn-emerald flex-1 af-dual-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="1" bindtap="onConfirmCounter">接受并确认</button>
       </view>
     </view>
   </view>
@@ -395,7 +399,7 @@
         value="{{disputeReason}}"
         bindinput="onFormInput"
       />
-      <button class="btn-primary-orange btn-block af-modal-btn" disabled="{{busy}}" bindtap="onSubmitDispute">提交介入申请</button>
+      <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitDispute">提交介入申请</button>
     </view>
   </view>
 </view>

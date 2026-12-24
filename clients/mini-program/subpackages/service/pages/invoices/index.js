@@ -290,6 +290,12 @@ Page({
     this.setData({ previewOpen: false });
   },
 
+  onPreviewVisibleChange(e) {
+    if (!e || !e.detail || !e.detail.visible) {
+      this.setData({ previewOpen: false });
+    }
+  },
+
   async onDownloadPdf(e) {
     const evidenceId =
       (e && e.currentTarget && e.currentTarget.dataset.evidenceId) ||
@@ -337,6 +343,12 @@ Page({
 
   onCloseProfileSheet() {
     this.setData({ profileSheetOpen: false });
+  },
+
+  onProfileSheetVisibleChange(e) {
+    if (!e || !e.detail || !e.detail.visible) {
+      this.setData({ profileSheetOpen: false });
+    }
   },
 
   onImportWechatTitle() {
@@ -598,6 +610,12 @@ Page({
 
   onCloseRequestSheet() {
     this.setData({ requestSheetOpen: false });
+  },
+
+  onRequestSheetVisibleChange(e) {
+    if (!e || !e.detail || !e.detail.visible) {
+      this.setData({ requestSheetOpen: false });
+    }
   },
 
   onSelectRequestProfile(e) {

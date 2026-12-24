@@ -1,5 +1,5 @@
 .ap-page {
-  padding-bottom: 160rpx;
+  padding-bottom: calc(188rpx + env(safe-area-inset-bottom));
 }
 
 .ap-state-wrap {

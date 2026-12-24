@@ -1,5 +1,5 @@
 .od-page {
-  padding-bottom: 160rpx;
+  padding-bottom: calc(188rpx + env(safe-area-inset-bottom));
 }
 
 .od-state-wrap {

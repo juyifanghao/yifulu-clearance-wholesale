@@ -4,6 +4,9 @@
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index",
-    "seller-badge": "/components/seller-badge/index"
+    "seller-badge": "/components/seller-badge/index",
+    "jf-price": "/components/jf-price/index",
+    "t-icon": "tdesign-miniprogram/icon/icon",
+    "t-swipe-cell": "tdesign-miniprogram/swipe-cell/swipe-cell"
   }
 }

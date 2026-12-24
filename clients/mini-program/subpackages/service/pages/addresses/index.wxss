@@ -110,21 +110,11 @@ button.addr-del-btn {
   margin-bottom: 16rpx;
 }
 
-button.addr-sheet-close {
-  margin: 0;
-  padding: 0;
+.addr-sheet-close {
   width: 56rpx;
   height: 56rpx;
-  line-height: 52rpx;
   border-radius: 999rpx;
   background: var(--bg-muted);
-  color: var(--text-2);
-  font-size: 36rpx;
-  border: none;
-}
-
-button.addr-sheet-close::after {
-  border: none;
 }
 
 .addr-region-val {

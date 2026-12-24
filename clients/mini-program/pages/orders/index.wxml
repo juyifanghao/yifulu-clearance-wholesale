@@ -1,19 +1,22 @@
 <view class="page-shell orders-page">
-  <!-- 顶部 5 大筛选 Tab -->
-  <view class="order-tabs-bar">
-    <view
-      wx:for="{{tabs}}"
-      wx:key="key"
-      class="ord-tab-item {{activeTab === item.key ? 'ord-tab-active' : ''}}"
-      data-key="{{item.key}}"
-      bindtap="pickTab"
-    >
-      <text class="ord-tab-lbl">{{item.label}}</text>
-      <text wx:if="{{item.key === 'PENDING_PAYMENT' && tabCounts.PENDING_PAYMENT > 0}}" class="ord-tab-badge">{{tabCounts.PENDING_PAYMENT}}</text>
-      <text wx:if="{{item.key === 'ACTIVE' && tabCounts.ACTIVE > 0}}" class="ord-tab-badge">{{tabCounts.ACTIVE}}</text>
-      <text wx:if="{{item.key === 'QUOTES' && quoteBadge > 0}}" class="ord-tab-badge">{{quoteBadge}}</text>
+  <!-- 顶部 5 大筛选 Tab（scroll-x 防小屏挤爆折行） -->
+  <scroll-view scroll-x="true" enhanced="true" show-scrollbar="{{false}}" class="order-tabs-scroll">
+    <view class="order-tabs-bar">
+      <view
+        wx:for="{{tabs}}"
+        wx:key="key"
+        class="ord-tab-item {{activeTab === item.key ? 'ord-tab-active' : ''}}"
+        hover-class="tap-fade"
+        data-key="{{item.key}}"
+        bindtap="pickTab"
+      >
+        <text class="ord-tab-lbl">{{item.label}}</text>
+        <text wx:if="{{item.key === 'PENDING_PAYMENT' && tabCounts.PENDING_PAYMENT > 0}}" class="ord-tab-badge">{{tabCounts.PENDING_PAYMENT}}</text>
+        <text wx:if="{{item.key === 'ACTIVE' && tabCounts.ACTIVE > 0}}" class="ord-tab-badge">{{tabCounts.ACTIVE}}</text>
+        <text wx:if="{{item.key === 'QUOTES' && quoteBadge > 0}}" class="ord-tab-badge">{{quoteBadge}}</text>
+      </view>
     </view>
-  </view>
+  </scroll-view>
 
   <view wx:if="{{!loggedIn}}" class="orders-state-wrap">
     <state-panel
@@ -25,7 +28,7 @@
   </view>
 
   <view wx:elif="{{loading}}">
-    <page-skeleton rows="{{4}}" />
+    <page-skeleton variant="list" rows="{{4}}" />
   </view>
 
   <view wx:elif="{{loggedIn}}">
@@ -43,20 +46,20 @@
           bindaction="{{wholesaleEnabled ? 'goHome' : 'goClearance'}}"
         />
         <view class="service-grid-3">
-          <view wx:if="{{wholesaleEnabled}}" class="service-cell" bindtap="goHome">
+          <view wx:if="{{wholesaleEnabled}}" class="service-cell" hover-class="tap-fade" bindtap="goHome">
             <text>源头批发</text>
           </view>
-          <view wx:if="{{clearanceEnabled}}" class="service-cell" bindtap="goClearance">
+          <view wx:if="{{clearanceEnabled}}" class="service-cell" hover-class="tap-fade" bindtap="goClearance">
             <text>去逛企业清仓</text>
           </view>
-          <view wx:if="{{clearanceEnabled}}" class="service-cell" bindtap="goQuotesCenter">
+          <view wx:if="{{clearanceEnabled}}" class="service-cell" hover-class="tap-fade" bindtap="goQuotesCenter">
             <text>议价与看货</text>
           </view>
         </view>
       </view>
 
       <view wx:for="{{orders}}" wx:key="id" class="ord-card">
-        <view class="ord-card-head flex-between" data-id="{{item.id}}" bindtap="goOrderDetail">
+        <view class="ord-card-head flex-between" hover-class="tap-fade" data-id="{{item.id}}" bindtap="goOrderDetail">
           <view class="flex-row" style="gap: 10rpx;">
             <text class="tag-indigo" wx:if="{{item.isClearance}}">清仓</text>
             <text class="tag-orange" wx:if="{{!item.isClearance && item.sceneText}}">{{item.sceneText}}</text>
@@ -65,7 +68,7 @@
           <text class="ord-state">{{item.stateText}}</text>
         </view>
 
-        <view class="ord-card-body flex-row" data-id="{{item.id}}" bindtap="goOrderDetail">
+        <view class="ord-card-body flex-row" hover-class="tap-fade" data-id="{{item.id}}" bindtap="goOrderDetail">
           <view class="ord-thumbs flex-row">
             <image
               wx:for="{{item.thumbs}}"
@@ -103,38 +106,38 @@
           售后处理中（冻结退款 ¥{{item.heldRefundText}}）
         </view>
 
-        <view class="ord-card-foot flex-between">
-          <view class="flex-row" style="gap: 6rpx;">
-            <text class="text-2" style="font-size: 22rpx;">{{item.refundedCents > 0 ? '实付净额' : '应付总额'}}</text>
-            <view class="jf-price">
-              <text class="jf-price-sym">¥</text>
-              <text class="jf-price-int ord-price-int">{{item.netInt}}</text>
-              <text class="jf-price-dec">{{item.netDec}}</text>
-            </view>
+        <view class="ord-card-foot">
+          <view class="ord-amount-row">
+            <text class="ord-amount-lbl">{{item.refundedCents > 0 ? '实付净额' : '应付总额'}}</text>
+            <jf-price intText="{{item.netInt}}" decText="{{item.netDec}}" size="lg" />
           </view>
 
-          <view class="ord-actions flex-row">
+          <view wx:if="{{(item.isPendingPay && !item.payExpired) || item.isActive || item.canOpenPartialClaim || item.canOpenInvoice}}" class="ord-actions-row">
             <button
               wx:if="{{item.isPendingPay && !item.payExpired}}"
               class="btn-primary-orange btn-sm"
+              hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goOrderDetail"
             >去支付</button>
             <button
               wx:if="{{item.isActive}}"
               class="btn-primary-orange btn-sm"
+              hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goOrderDetail"
             >{{item.isPickup ? '查看提货码' : '确认签收'}}</button>
             <button
               wx:if="{{item.canOpenPartialClaim}}"
               class="btn-soft-orange btn-sm"
+              hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goAfterSales"
             >子资产退差</button>
             <button
               wx:if="{{item.canOpenInvoice}}"
               class="btn-emerald btn-sm"
+              hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goInvoices"
             >{{item.hasIssuedInvoice ? '查看专票' : '开13%专票'}}</button>
@@ -171,19 +174,16 @@
           <view wx:if="{{item.message}}" class="ord-sub">{{item.message}}</view>
           <view class="ord-sub tnum" wx:if="{{item.expiresText}}">有效期至 {{item.expiresText}}</view>
         </view>
-        <view class="ord-card-foot flex-between">
-          <view class="flex-row" style="gap: 6rpx;">
-            <text class="text-2" style="font-size: 22rpx;">核准/出价</text>
-            <view class="jf-price">
-              <text class="jf-price-sym">¥</text>
-              <text class="jf-price-int ord-price-int">{{item.totalInt}}</text>
-              <text class="jf-price-dec">{{item.totalDec}}</text>
-            </view>
+        <view class="ord-card-foot">
+          <view class="ord-amount-row">
+            <text class="ord-amount-lbl">核准/出价</text>
+            <jf-price intText="{{item.totalInt}}" decText="{{item.totalDec}}" size="lg" />
           </view>
-          <view class="ord-actions flex-row">
+          <view wx:if="{{item.canAccept || item.orderId}}" class="ord-actions-row">
             <button
               wx:if="{{item.canAccept}}"
               class="btn-primary-orange btn-sm"
+              hover-class="tap-scale"
               disabled="{{busy}}"
               data-id="{{item.id}}"
               bindtap="acceptQuoteToOrder"
@@ -191,6 +191,7 @@
             <button
               wx:if="{{item.orderId}}"
               class="btn-soft-orange btn-sm"
+              hover-class="tap-scale"
               data-id="{{item.orderId}}"
               bindtap="goOrderDetail"
             >查看订单</button>
@@ -213,8 +214,9 @@
         </view>
       </view>
 
-      <view class="ord-quotes-link" bindtap="goQuotesCenter">
-        <text class="text-orange font-bold" style="font-size: 26rpx;">进入完整议价与看货中心 ›</text>
+      <view class="ord-quotes-link flex-center" hover-class="tap-fade" bindtap="goQuotesCenter">
+        <text class="text-orange font-bold" style="font-size: 26rpx;">进入完整议价与看货中心</text>
+        <t-icon name="chevron-right" size="28rpx" color="#F35B14" />
       </view>
     </view>
   </view>

@@ -72,6 +72,7 @@ Page({
       selectedInvoiceProfileId: "",
       selectedInvoiceTitle: "",
       buyerRemark: "",
+      disclosureHighlight: false,
       quoteRequiresAckHint: false,
       discountText: "0.00",
       totalPartsInt: "0",
@@ -440,9 +441,25 @@ Page({
     this.setData({ buyerRemark: e.detail.value });
   },
 
+  onItemImgError(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    if (!id) return;
+    const fallback =
+      this.data.scene === "CLEARANCE"
+        ? "/assets/flagship/prod-rack.webp"
+        : "/assets/flagship/prod-box.webp";
+    const previewItems = (this.data.previewItems || []).map((it) =>
+      it.listingId === id && it.thumb !== fallback
+        ? Object.assign({}, it, { thumb: fallback })
+        : it,
+    );
+    this.setData({ previewItems });
+  },
+
   toggleDisclosureAck() {
     this.setData({
       disclosureAcknowledged: !this.data.disclosureAcknowledged,
+      disclosureHighlight: false,
       error: "",
     });
   },
@@ -461,6 +478,22 @@ Page({
   },
 
   submitOrder() {
+    // 清仓瑕疵未确认时滚动定位并高亮提示，绝不发起下单或订阅授权
+    if (
+      this.data.quote &&
+      this.data.quote.requiresDisclosureAck &&
+      !this.data.disclosureAcknowledged
+    ) {
+      const tip = "请先勾选确认清仓成色与瑕疵条款";
+      this.setData({ disclosureHighlight: true, error: tip });
+      if (typeof wx !== "undefined" && typeof wx.pageScrollTo === "function") {
+        wx.pageScrollTo({ selector: "#coDiscCard", duration: 260 });
+      }
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: tip, icon: "none" });
+      }
+      return Promise.resolve();
+    }
     // 必须在点击事件同步入口请求订阅授权，避免 await 丢失手势上下文
     if (
       this.data.quote &&
