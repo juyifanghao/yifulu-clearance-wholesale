@@ -14,7 +14,40 @@
         }
     },
     "packOptions": {
-        "ignore": [],
+        "ignore": [
+            {
+                "value": "scripts",
+                "type": "folder"
+            },
+            {
+                "value": "integration",
+                "type": "folder"
+            },
+            {
+                "value": "types",
+                "type": "folder"
+            },
+            {
+                "value": "README.md",
+                "type": "file"
+            },
+            {
+                "value": "jsconfig.json",
+                "type": "file"
+            },
+            {
+                "value": "package.json",
+                "type": "file"
+            },
+            {
+                "value": "package-lock.json",
+                "type": "file"
+            },
+            {
+                "value": "**/*.key",
+                "type": "glob"
+            }
+        ],
         "include": []
     },
     "condition": {},

@@ -29,7 +29,7 @@
     </view>
   </block>
   <block wx:if="{{variant !== 'home' && variant !== 'detail'}}">
-    <view wx:for="{{[1,2,3,4]}}" wx:key="*this" class="sk-list-row">
+    <view wx:for="{{rowItems}}" wx:key="*this" class="sk-list-row">
       <view class="sk-block sk-thumb"></view>
       <view class="sk-list-copy">
         <view class="sk-block sk-line-full"></view>

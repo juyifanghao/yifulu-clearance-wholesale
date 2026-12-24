@@ -203,6 +203,7 @@ Page({
     phone: "",
     maskedPhone: "",
     hasPcLogin: false,
+    brandImgHidden: false,
 
     wholesaleEnabled: true,
     clearanceEnabled: true,
@@ -249,15 +250,41 @@ Page({
     deleteError: "",
   },
 
+  /** @type {boolean} */
+  _hidden: false,
+  /** @type {boolean} */
+  _unloaded: false,
+  /** @type {number | null} */
+  _navTimer: null,
+
   onLoad() {
+    this._hidden = false;
+    this._unloaded = false;
     this.applyCaps(capabilities.readCachedCapabilities());
     this.syncSessionSnapshot();
   },
 
   onShow() {
+    this._hidden = false;
     ui.refreshCartBadge();
     this.syncSessionSnapshot();
     this.refreshHealthAndData();
+  },
+
+  onHide() {
+    this._hidden = true;
+    if (this._navTimer) {
+      clearTimeout(this._navTimer);
+      this._navTimer = null;
+    }
+  },
+
+  onUnload() {
+    this._unloaded = true;
+    if (this._navTimer) {
+      clearTimeout(this._navTimer);
+      this._navTimer = null;
+    }
   },
 
   async onPullDownRefresh() {
@@ -502,6 +529,12 @@ Page({
     });
   },
 
+  onBrandImgError() {
+    if (!this.data.brandImgHidden) {
+      this.setData({ brandImgHidden: true });
+    }
+  },
+
   onFrequentImgError(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
     if (!id) return;
@@ -541,8 +574,12 @@ Page({
         title: "已按上次量加购 " + qty + item.unitText,
         icon: "success",
       });
-      setTimeout(() => {
-        ui.go(ROUTES.CART);
+      if (this._navTimer) clearTimeout(this._navTimer);
+      this._navTimer = setTimeout(() => {
+        this._navTimer = null;
+        if (!this._unloaded && !this._hidden) {
+          ui.go(ROUTES.CART);
+        }
       }, 300);
     });
   },
@@ -961,8 +998,8 @@ Page({
         currentPassword: cleanCurrent,
         newPassword: cleanNew,
       });
-      if (res && res.token && res.user && res.user.id) {
-        api.setSession({ token: res.token, userId: res.user.id });
+      if (res && res.token && res.userId) {
+        api.setSession({ token: res.token, userId: res.userId });
       }
       this.setData({
         pwdCurrent: "",

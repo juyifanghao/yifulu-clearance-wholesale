@@ -1,5 +1,5 @@
 <view class="state-panel">
-  <image wx:if="{{icon}}" class="state-panel-icon" src="{{icon}}" mode="aspectFit" />
+  <image wx:if="{{imgSrc}}" class="state-panel-icon" src="{{imgSrc}}" mode="aspectFit" binderror="onImgError" />
   <text class="state-panel-title">{{title}}</text>
   <text wx:if="{{desc}}" class="state-panel-desc">{{desc}}</text>
   <button wx:if="{{actionText}}" class="btn-primary-orange btn-sm state-panel-btn" bindtap="onAction">{{actionText}}</button>

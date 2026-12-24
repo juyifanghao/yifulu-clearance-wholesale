@@ -66,10 +66,10 @@
 }
 
 .jf-back-btn {
-  width: 60rpx;
-  height: 60rpx;
-  margin-left: -12rpx;
-  margin-right: 4rpx;
+  width: 88rpx;
+  height: 88rpx;
+  margin-left: -24rpx;
+  margin-right: 0;
   display: flex;
   align-items: center;
   justify-content: center;

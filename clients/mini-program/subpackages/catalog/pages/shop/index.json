@@ -2,7 +2,7 @@
   "navigationBarTitleText": "源头旗舰店铺",
   "enablePullDownRefresh": true,
   "usingComponents": {
-    "t-icon": "tdesign-miniprogram/icon/icon",
+    "t-icon": "/components/jf-icon/index",
     "jf-product-card": "/components/jf-product-card/index",
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index",

@@ -452,6 +452,7 @@ describe("Issue #564: Whitespace-only registration rejection & password space pr
           navigateBack: () => {
             navigateBackCalls += 1;
           },
+          showToast: () => undefined,
           getStorageSync: () => "",
           setStorageSync: () => undefined,
           removeStorageSync: () => undefined,
@@ -471,7 +472,7 @@ describe("Issue #564: Whitespace-only registration rejection & password space pr
           method: String(method),
           body,
         });
-        return { userId: "usr_mp_buyer01" };
+        return { token: "tok_564", userId: "usr_mp_buyer01", platformRoles: [] };
       };
       ui.api.setSession = (session: unknown) => {
         sessions.push(session);
@@ -493,6 +494,7 @@ describe("Issue #564: Whitespace-only registration rejection & password space pr
         data: {
           ...def.data,
           dev: true,
+          agreedPrivacy: true,
           login: "  buyer01  ",
           password: "  Abc9!xyz12  ",
         },

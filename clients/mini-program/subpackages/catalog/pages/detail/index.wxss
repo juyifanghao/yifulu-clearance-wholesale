@@ -188,7 +188,7 @@
 }
 
 .mixed-dot {
-  font-size: 16rpx;
+  font-size: 20rpx;
 }
 
 /* Tier pricing drag engine */
@@ -257,12 +257,24 @@
 }
 
 .qty-btn {
-  width: 56rpx;
-  height: 54rpx;
+  width: 76rpx;
+  height: 72rpx;
   font-size: 30rpx;
   font-weight: 700;
   color: var(--text-1);
   background-color: var(--bg-muted);
+}
+
+button.qty-btn {
+  width: 76rpx;
+  height: 72rpx;
+  border-radius: 0;
+  background-color: var(--bg-muted);
+  color: var(--text-1);
+}
+
+button.qty-btn.qty-btn-disabled {
+  color: #CBD5E1;
 }
 
 .qty-btn-disabled {
@@ -271,7 +283,9 @@
 
 .qty-input {
   width: 88rpx;
-  height: 54rpx;
+  height: 72rpx;
+  border-left: 1rpx solid var(--line);
+  border-right: 1rpx solid var(--line);
   text-align: center;
   font-size: 28rpx;
   font-weight: 700;
@@ -368,7 +382,7 @@
 }
 
 .sku-soldout-tag {
-  font-size: 18rpx;
+  font-size: 20rpx;
   padding: 2rpx 8rpx;
   border-radius: 6rpx;
   background-color: #E2E8F0;
@@ -781,13 +795,13 @@
   position: absolute;
   top: 2rpx;
   right: 6rpx;
-  min-width: 30rpx;
-  height: 30rpx;
+  min-width: 32rpx;
+  height: 32rpx;
   padding: 0 8rpx;
   border-radius: 999rpx;
   background-color: var(--red-price);
   color: #FFFFFF;
-  font-size: 18rpx;
+  font-size: 20rpx;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -804,7 +818,7 @@
 }
 
 button.bar-btn {
-  height: 78rpx;
+  height: 88rpx;
   padding: 0 18rpx;
   font-size: 26rpx;
   white-space: nowrap;
@@ -836,13 +850,21 @@ button.bar-btn {
 }
 
 .sheet-close-btn {
-  width: 64rpx;
-  height: 64rpx;
+  width: 88rpx;
+  height: 88rpx;
   border-radius: 50%;
   background-color: var(--bg-input);
   color: var(--text-2);
   font-size: 26rpx;
   flex-shrink: 0;
+}
+
+button.sheet-close-btn {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  background-color: var(--bg-input);
+  color: var(--text-2);
 }
 
 .seg-tabs {

@@ -6,7 +6,7 @@
     "page-skeleton": "/components/page-skeleton/index",
     "state-panel": "/components/state-panel/index",
     "seller-badge": "/components/seller-badge/index",
-    "t-icon": "tdesign-miniprogram/icon/icon",
+    "t-icon": "/components/jf-icon/index",
     "jf-product-card": "/components/jf-product-card/index"
   }
 }

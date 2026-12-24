@@ -77,6 +77,9 @@
               class="ord-thumb"
               src="{{th.thumb}}"
               mode="aspectFill"
+              data-order-id="{{item.id}}"
+              data-index="{{index}}"
+              binderror="onOrderThumbError"
             />
           </view>
           <view class="flex-1 ord-meta">

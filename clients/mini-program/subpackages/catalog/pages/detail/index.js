@@ -86,6 +86,9 @@ function buildQuickChips(raw, decorated) {
 }
 
 Page({
+  _qtySlideAt: 0,
+  _bidSlideAt: 0,
+
   data: {
     id: "",
     loading: true,
@@ -479,11 +482,15 @@ Page({
   },
 
   onQtySliderChanging(e) {
+    const now = Date.now();
+    if (now - (this._qtySlideAt || 0) < 60) return;
+    this._qtySlideAt = now;
     const val = Number((e && e.detail && e.detail.value) || this.data.sliderMin);
     this.applyQty(val);
   },
 
   onQtySliderChange(e) {
+    this._qtySlideAt = Date.now();
     const val = Number((e && e.detail && e.detail.value) || this.data.sliderMin);
     this.applyQty(val);
   },
@@ -751,11 +758,15 @@ Page({
   noop() {},
 
   onBidSliderChanging(e) {
+    const now = Date.now();
+    if (now - (this._bidSlideAt || 0) < 60) return;
+    this._bidSlideAt = now;
     const val = Math.round(Number((e && e.detail && e.detail.value) || this.data.bidCents));
     this.setData({ bidCents: val });
   },
 
   onBidSliderChange(e) {
+    this._bidSlideAt = Date.now();
     const val = Math.round(Number((e && e.detail && e.detail.value) || this.data.bidCents));
     this.setData({ bidCents: val });
   },

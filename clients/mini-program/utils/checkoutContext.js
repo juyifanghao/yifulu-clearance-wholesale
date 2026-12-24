@@ -1101,7 +1101,7 @@ function pickDefaultCloudAddress(rawList, preferredId) {
  * 将 `POST /api/buyer/checkout-context` 响应归一化为结算页数据补丁（零本地造价）。
  * @param {any} ctx
  * @param {any} currentData
- * @param {{ money: Function, label: Function }} uiHelper
+ * @param {{ money: Function, label: Function, mediaUrl?: Function }} uiHelper
  * @returns {Record<string, any>}
  */
 function applyCloudCheckoutContext(ctx, currentData, uiHelper) {
@@ -1120,7 +1120,10 @@ function applyCloudCheckoutContext(ctx, currentData, uiHelper) {
   const previewItems = rawLines.map((line) => ({
     listingId: line.listingId || "",
     title: line.title || "",
-    thumb: line.firstImage || "",
+    thumb:
+      line.firstImage && uiHelper && typeof uiHelper.mediaUrl === "function"
+        ? uiHelper.mediaUrl(line.listingId, line.firstImage)
+        : line.firstImage || "",
     specSummary: "",
     quantity: Number(line.quantity || 0),
     unit: line.unit || "件",

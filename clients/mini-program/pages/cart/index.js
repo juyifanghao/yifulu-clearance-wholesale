@@ -363,6 +363,19 @@ Page({
     return (this.data.invalidLines || []).find((l) => l.listingId === listingId) || null;
   },
 
+  async hydrateCartView(nextCart) {
+    let viewCart = nextCart;
+    // cart.change / cart.batchChange 返回 CartResponseDTO（不含 merchantGroups 富视图），需补拉一次 /api/cart 避免列表被清空
+    if (!viewCart || !Array.isArray(viewCart.merchantGroups)) {
+      viewCart = await ui.api.request("/api/cart");
+    }
+    if (viewCart) {
+      cartBadge.syncCartBadge(viewCart);
+      this.setData(buildCartViewState(viewCart));
+    }
+    return viewCart;
+  },
+
   async applyCartChange(listingId, quantity, selected) {
     return ui.run(this, async () => {
       const nextCart = await ui.api.command("cart.change", {
@@ -371,8 +384,7 @@ Page({
         expectedVersion: this.data.cartVersion,
         selected,
       });
-      cartBadge.syncCartBadge(nextCart);
-      this.setData(buildCartViewState(nextCart));
+      await this.hydrateCartView(nextCart);
     });
   },
 
@@ -388,22 +400,19 @@ Page({
     const group = (this.data.groups || []).find((g) => g.merchantId === merchantId);
     if (!group || !group.lines.length) return;
     const nextSelected = !group.allSelected;
+    const targets = group.lines.filter((line) => Boolean(line.selected) !== nextSelected);
+    if (!targets.length) return;
     return ui.run(this, async () => {
-      let version = this.data.cartVersion;
-      let latest = null;
-      for (const line of group.lines) {
-        if (Boolean(line.selected) === nextSelected) continue;
-        latest = await api.command("cart.change", {
+      const latest = await api.command("cart.batchChange", {
+        expectedVersion: this.data.cartVersion,
+        items: targets.map((line) => ({
           listingId: line.listingId,
           quantity: line.quantity,
-          expectedVersion: version,
           selected: nextSelected,
-        });
-        version = Number((latest && latest.version) || version);
-      }
+        })),
+      });
       if (latest) {
-        cartBadge.syncCartBadge(latest);
-        this.setData(buildCartViewState(latest));
+        await this.hydrateCartView(latest);
       }
     });
   },
@@ -412,24 +421,25 @@ Page({
     const groups = this.data.groups || [];
     if (!groups.length) return;
     const nextSelected = !this.data.allChecked;
-    return ui.run(this, async () => {
-      let version = this.data.cartVersion;
-      let latest = null;
-      for (const g of groups) {
-        for (const line of g.lines || []) {
-          if (Boolean(line.selected) === nextSelected) continue;
-          latest = await api.command("cart.change", {
-            listingId: line.listingId,
-            quantity: line.quantity,
-            expectedVersion: version,
-            selected: nextSelected,
-          });
-          version = Number((latest && latest.version) || version);
-        }
+    const items = [];
+    for (const g of groups) {
+      for (const line of g.lines || []) {
+        if (Boolean(line.selected) === nextSelected) continue;
+        items.push({
+          listingId: line.listingId,
+          quantity: line.quantity,
+          selected: nextSelected,
+        });
       }
+    }
+    if (!items.length) return;
+    return ui.run(this, async () => {
+      const latest = await api.command("cart.batchChange", {
+        expectedVersion: this.data.cartVersion,
+        items,
+      });
       if (latest) {
-        cartBadge.syncCartBadge(latest);
-        this.setData(buildCartViewState(latest));
+        await this.hydrateCartView(latest);
       }
     });
   },
@@ -493,20 +503,16 @@ Page({
       success: (res) => {
         if (!res || !res.confirm) return;
         ui.run(this, async () => {
-          let version = this.data.cartVersion;
-          let latest = null;
-          for (const line of invalid) {
-            latest = await api.command("cart.change", {
+          const latest = await api.command("cart.batchChange", {
+            expectedVersion: this.data.cartVersion,
+            items: invalid.map((line) => ({
               listingId: line.listingId,
               quantity: 0,
-              expectedVersion: version,
               selected: false,
-            });
-            version = Number((latest && latest.version) || version);
-          }
+            })),
+          });
           if (latest) {
-            cartBadge.syncCartBadge(latest);
-            this.setData(buildCartViewState(latest));
+            await this.hydrateCartView(latest);
             wx.showToast({ title: "已清理失效商品", icon: "success" });
           }
         });

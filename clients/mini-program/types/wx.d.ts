@@ -109,6 +109,7 @@ declare const wx: {
   stopPullDownRefresh(): void;
   setNavigationBarTitle(options: { title: string }): void;
   makePhoneCall(options: { phoneNumber: string } & WxCallbacks): void;
+  nextTick?(callback: () => void): void;
   getMenuButtonBoundingClientRect?(): {
     width: number;
     height: number;

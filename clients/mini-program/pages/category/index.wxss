@@ -23,7 +23,7 @@
   height: 70rpx;
   border-radius: var(--radius-pill);
   background-color: var(--bg-input);
-  padding: 6rpx 8rpx 6rpx 22rpx;
+  padding: 3rpx 8rpx 3rpx 22rpx;
   display: flex;
   align-items: center;
   gap: 10rpx;
@@ -42,14 +42,14 @@
 }
 
 button.cat-clear-btn {
-  width: 52rpx;
-  height: 52rpx;
+  width: 64rpx;
+  height: 64rpx;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
 button.cat-search-btn {
-  height: 56rpx;
+  height: 60rpx;
   padding: 0 28rpx;
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
@@ -146,7 +146,7 @@ button.cat-scene-active {
   border-radius: var(--radius-pill);
   background-color: rgba(143, 149, 158, 0.16);
   color: var(--text-3);
-  font-size: 18rpx;
+  font-size: 20rpx;
   font-weight: 600;
 }
 
@@ -167,7 +167,7 @@ button.cat-scene-active {
 
 .cat-sort-bar {
   flex-shrink: 0;
-  min-height: 76rpx;
+  min-height: 88rpx;
   padding: 0 18rpx;
   border-bottom: 1rpx solid var(--line);
   display: flex;
@@ -184,7 +184,7 @@ button.cat-scene-active {
 }
 
 button.cat-sort-btn {
-  min-height: 76rpx;
+  min-height: 88rpx;
   font-size: 24rpx;
   font-weight: 500;
   color: var(--text-2);

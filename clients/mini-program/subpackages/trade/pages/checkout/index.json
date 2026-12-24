@@ -5,6 +5,6 @@
     "page-skeleton": "/components/page-skeleton/index",
     "seller-badge": "/components/seller-badge/index",
     "jf-price": "/components/jf-price/index",
-    "t-icon": "tdesign-miniprogram/icon/icon"
+    "t-icon": "/components/jf-icon/index"
   }
 }

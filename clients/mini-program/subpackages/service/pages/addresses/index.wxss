@@ -111,8 +111,8 @@ button.addr-del-btn {
 }
 
 .addr-sheet-close {
-  width: 56rpx;
-  height: 56rpx;
+  width: 88rpx;
+  height: 88rpx;
   border-radius: 999rpx;
   background: var(--bg-muted);
 }

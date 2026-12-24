@@ -57,10 +57,10 @@
 .jfp-size-sm .jfp-sym { font-size: 20rpx; }
 .jfp-size-sm .jfp-int { font-size: 28rpx; }
 .jfp-size-sm .jfp-dec { font-size: 20rpx; }
-.jfp-size-sm .jfp-unit { font-size: 19rpx; }
-.jfp-size-sm .jfp-orig { font-size: 19rpx; }
+.jfp-size-sm .jfp-unit { font-size: 20rpx; }
+.jfp-size-sm .jfp-orig { font-size: 20rpx; }
 .jfp-size-sm.jfp-long .jfp-int { font-size: 24rpx; }
-.jfp-size-sm.jfp-long .jfp-dec { font-size: 18rpx; }
+.jfp-size-sm.jfp-long .jfp-dec { font-size: 20rpx; }
 
 /* Size: md (cards / list) */
 .jfp-size-md .jfp-sym { font-size: 22rpx; }

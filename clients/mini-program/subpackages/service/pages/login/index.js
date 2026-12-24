@@ -87,10 +87,10 @@ Page({
   },
 
   finishLogin(res) {
-    if (!res || !res.token || !res.user || !res.user.id) {
+    if (!res || !res.token || !res.userId) {
       throw new Error("登录响应缺少有效会话凭证");
     }
-    api.setSession({ token: res.token, userId: res.user.id });
+    api.setSession({ token: res.token, userId: res.userId });
     ui.refreshCartBadge();
     wx.showToast({ title: "登录成功", icon: "success" });
 
@@ -138,35 +138,41 @@ Page({
   },
 
   async passwordLogin() {
+    if (!this.ensurePrivacyAgreed()) return;
     const login = String(this.data.login || "").trim();
     const password = String(this.data.password || "");
     if (!login || !password) {
       this.setData({ error: "请输入 PC 采购账号与登录密码" });
       return;
     }
-    const res = await ui.api.request("/api/auth/login", "POST", { login, password });
-    ui.api.setSession(res);
-    this.setData({ password: "" });
-    ui.refreshCartBadge();
-    if (this.data.redirectUrl) {
-      const target = ui.normalizeRoute(this.data.redirectUrl);
-      if (api.isTabPage(target)) {
-        const clean = target.split("?")[0];
-        if (target.includes("?")) {
-          ui.setTabIntent(clean, ui.routes.parseQueryString(target.split("?")[1]));
-        }
-        wx.switchTab({ url: clean });
-      } else {
-        wx.redirectTo({
-          url: target,
-          fail: () => wx.switchTab({ url: ROUTES.MINE }),
-        });
+    await ui.run(this, async () => {
+      const res = await ui.api.request("/api/auth/login", "POST", { login, password });
+      if (!res || !res.token || !res.userId) {
+        throw new Error("登录响应缺少有效会话凭证");
       }
-    } else if (typeof wx.navigateBack === "function") {
-      wx.navigateBack();
-    } else {
-      wx.switchTab({ url: ROUTES.MINE });
-    }
+      ui.api.setSession({ token: res.token, userId: res.userId });
+      this.setData({ password: "" });
+      ui.refreshCartBadge();
+      if (this.data.redirectUrl) {
+        const target = ui.normalizeRoute(this.data.redirectUrl);
+        if (api.isTabPage(target)) {
+          const clean = target.split("?")[0];
+          if (target.includes("?")) {
+            ui.setTabIntent(clean, ui.routes.parseQueryString(target.split("?")[1]));
+          }
+          wx.switchTab({ url: clean });
+        } else {
+          wx.redirectTo({
+            url: target,
+            fail: () => wx.switchTab({ url: ROUTES.MINE }),
+          });
+        }
+      } else if (typeof wx.navigateBack === "function") {
+        wx.navigateBack();
+      } else {
+        wx.switchTab({ url: ROUTES.MINE });
+      }
+    });
   },
 
   async onPasswordLogin() {

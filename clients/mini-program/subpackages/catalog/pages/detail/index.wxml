@@ -91,7 +91,7 @@
         </view>
       </view>
 
-      <!-- 60fps WXS 阶梯批价拖拽解锁引擎 -->
+      <!-- 节流 JS 滑块 + WXS 公式实时核算阶梯批价 -->
       <view class="jf-card detail-card tier-engine-card">
         <view class="flex-between" style="margin-bottom: 14rpx;">
           <text class="jf-section-title" style="font-size: 30rpx;">阶梯批发价（拖滑块实时解锁）</text>
@@ -498,7 +498,7 @@
 
         <view wx:if="{{sheetError}}" class="sheet-error">{{sheetError}}</view>
 
-        <!-- Tab 1: 在线整批议价 (WXS 驱动) -->
+        <!-- Tab 1: 在线整批议价 (节流 JS 滑块 + WXS 公式格式化) -->
         <block wx:if="{{clearanceTab === 'bid'}}">
           <view wx:if="{{bidResult}}" class="result-card">
             <view class="result-title">议价申请已提交</view>

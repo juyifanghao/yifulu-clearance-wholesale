@@ -1,0 +1,9 @@
+<view class="jf-icon t-class" bindtap="onClick">
+  <image
+    wx:if="{{src}}"
+    class="jf-icon-img"
+    src="{{src}}"
+    mode="aspectFit"
+    style="width: {{sizeStyle}}; height: {{sizeStyle}}; {{customStyle}}"
+  />
+</view>

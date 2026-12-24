@@ -300,7 +300,7 @@
 }
 
 button.co-submit-btn {
-  height: 80rpx;
+  height: 88rpx;
   padding: 0 42rpx;
   font-size: 28rpx;
   flex-shrink: 0;

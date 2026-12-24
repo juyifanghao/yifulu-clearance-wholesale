@@ -138,7 +138,7 @@
 
       <view class="af-rows">
         <view wx:for="{{rows}}" wx:key="id" class="af-line-row">
-          <image wx:if="{{item.thumb}}" class="af-line-thumb shrink-0" src="{{item.thumb}}" mode="aspectFill" />
+          <image wx:if="{{item.thumb}}" class="af-line-thumb shrink-0" src="{{item.thumb}}" mode="aspectFill" data-index="{{index}}" binderror="onRowThumbError" />
           <view class="flex-1">
             <view class="font-bold ellipsis-1">{{item.title}}</view>
             <view class="text-3 tnum">{{item.capCaption || ('最多可退 ' + item.currentMax + ' 件')}}</view>
@@ -227,8 +227,10 @@
       />
       <view class="af-ev-grid">
         <view wx:for="{{evidencePreviews}}" wx:key="id" class="af-ev-thumb-wrap">
-          <image class="af-ev-thumb" src="{{item.url}}" mode="aspectFill" data-url="{{item.url}}" bindtap="onPreviewEvidence" />
-          <view class="af-ev-del" data-id="{{item.id}}" catchtap="onRemoveEvidence">×</view>
+          <image class="af-ev-thumb" src="{{item.url}}" mode="aspectFill" data-id="{{item.id}}" data-url="{{item.url}}" bindtap="onPreviewEvidence" binderror="onEvidenceImgError" />
+          <view class="af-ev-del" data-id="{{item.id}}" catchtap="onRemoveEvidence">
+            <text class="af-ev-del-dot">×</text>
+          </view>
         </view>
         <view wx:if="{{evidencePreviews.length < 6}}" class="af-ev-add" bindtap="onUploadEvidence">
           <text class="af-ev-plus">+</text>

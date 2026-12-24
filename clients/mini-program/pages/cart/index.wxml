@@ -3,7 +3,7 @@
     <view class="cart-guest-wrap">
       <state-panel
         title="登录后同步企业进货车"
-        desc="跨端保存采购清单、实时核算阶梯价与跨款混批满减"
+        desc="跨端同步采购清单，实时核算阶梯价与混批满减"
         actionText="微信一键登录"
         bindaction="goLogin"
       />
@@ -62,11 +62,13 @@
         <view class="cart-group-head flex-between">
           <view class="flex-row flex-1" style="gap: 14rpx;">
             <view
-              class="chk-circle {{group.allSelected ? 'chk-circle-checked' : ''}}"
+              class="cart-head-chk-hit"
               data-merchant-id="{{group.merchantId}}"
               bindtap="toggleGroupSelect"
             >
-              <t-icon wx:if="{{group.allSelected}}" name="check" size="24rpx" color="#FFFFFF" />
+              <view class="chk-circle {{group.allSelected ? 'chk-circle-checked' : ''}}">
+                <t-icon wx:if="{{group.allSelected}}" name="check" size="24rpx" color="#FFFFFF" />
+              </view>
             </view>
             <view class="flex-row flex-1" style="gap: 10rpx;" hover-class="tap-fade" data-merchant-id="{{group.merchantId}}" bindtap="goShop">
               <t-icon name="shop" size="30rpx" color="#F35B14" />
@@ -202,7 +204,7 @@
       </view>
 
       <view class="cart-bar flex-between">
-        <view class="flex-row" style="gap: 12rpx;" hover-class="tap-fade" bindtap="toggleAllSelect">
+        <view class="flex-row" style="gap: 12rpx; min-height: 88rpx; min-width: 88rpx; padding-right: 12rpx;" hover-class="tap-fade" bindtap="toggleAllSelect">
           <view class="chk-circle {{allChecked ? 'chk-circle-checked' : ''}}">
             <t-icon wx:if="{{allChecked}}" name="check" size="24rpx" color="#FFFFFF" />
           </view>
