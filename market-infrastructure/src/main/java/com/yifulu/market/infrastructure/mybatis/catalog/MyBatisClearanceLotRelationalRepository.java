@@ -213,7 +213,8 @@ public final class MyBatisClearanceLotRelationalRepository implements ClearanceL
             return null;
         }
         List<FlawHotspotJson> payload = hotspots.stream()
-                .map(h -> new FlawHotspotJson(h.id(), h.xPct(), h.yPct(), h.grade(), h.part(), h.note(), h.evidenceId()))
+                .map(h -> new FlawHotspotJson(h.id(), h.xPct(), h.yPct(), h.grade(), h.part(), h.note(),
+                        h.evidenceId()))
                 .toList();
         return MyBatisJson.writeValue(payload);
     }

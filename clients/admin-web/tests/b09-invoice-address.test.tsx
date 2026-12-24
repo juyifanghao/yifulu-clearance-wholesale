@@ -941,7 +941,7 @@ describe("B09 #472 #478 #481: 小程序发票邮箱校验、红冲状态枚举�
       removeStorageSync: () => undefined,
     };
     try {
-      const pagePath = path.join(mpRoot, "pages/invoices/index.js");
+      const pagePath = path.join(mpRoot, "subpackages/service/pages/invoices/index.js");
       delete require.cache[require.resolve(pagePath)];
       require(pagePath);
     } finally {

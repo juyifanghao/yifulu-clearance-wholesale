@@ -76,8 +76,12 @@ public class PortalHomeQueryService {
         boolean wholesaleEnabled = settings.isSceneEnabled(MarketScene.WHOLESALE);
         boolean clearanceEnabled = settings.isSceneEnabled(MarketScene.CLEARANCE);
 
-        List<CatalogItemView> wholesaleItems = wholesaleEnabled ? fetchSceneItems(MarketScene.WHOLESALE.name()) : List.of();
-        List<CatalogItemView> clearanceItems = clearanceEnabled ? fetchSceneItems(MarketScene.CLEARANCE.name()) : List.of();
+        List<CatalogItemView> wholesaleItems = wholesaleEnabled
+                ? fetchSceneItems(MarketScene.WHOLESALE.name())
+                : List.of();
+        List<CatalogItemView> clearanceItems = clearanceEnabled
+                ? fetchSceneItems(MarketScene.CLEARANCE.name())
+                : List.of();
 
         var allItems = new ArrayList<CatalogItemView>(wholesaleItems.size() + clearanceItems.size());
         allItems.addAll(wholesaleItems);

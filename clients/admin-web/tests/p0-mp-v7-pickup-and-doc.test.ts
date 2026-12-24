@@ -308,7 +308,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
     });
 
     it("keeps empty pickupPoints: [] for restricted clearance lot instead of resurrecting shop.pickupPoints, and preserves wholesale points", async () => {
-      const h = createPageHarness("pages/checkout/index.js", {
+      const h = createPageHarness("subpackages/trade/pages/checkout/index.js", {
         apiBase: "https://mock.yifulu.test",
       });
       try {
@@ -329,6 +329,35 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
 
         // Case 1: Clearance lot detail returned pickupPoints: [] (no eligible heavy warehouse)
         vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
+          if (url === "/api/buyer/checkout-context") {
+            return {
+              scene: "CLEARANCE",
+              shopName: "工业装备清仓处",
+              sellerType: "SELF_OPERATED",
+              pickupAddress: "下沙总仓A区",
+              allowShip: true,
+              allowPickup: false,
+              defaultMethod: "SHIP",
+              deliveryConflict: false,
+              pickupPointsRestricted: true,
+              isTakeAllClearance: true,
+              shopHasActivePickupPoints: true,
+              pickupUnavailableReason: "当前重型清仓无符合条件的自提仓库，请改选快递物流",
+              availablePickupPoints: [],
+              pickupPoints: [],
+              lines: [
+                {
+                  listingId: "lot_empty_pp",
+                  title: "5吨注塑机整批清仓",
+                  quantity: 1,
+                  unit: "批",
+                  unitPriceCents: 100000,
+                  lineGoodsCents: 100000,
+                },
+              ],
+              savedAddresses: [],
+            };
+          }
           if (url === "/api/catalog/lot_empty_pp") {
             return {
               id: "lot_empty_pp",
@@ -392,6 +421,33 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
 
         // Case 2: Clearance lot with restricted filtered subset [heavyPoint] must NOT re-add officeOnly from /api/shops
         vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
+          if (url === "/api/buyer/checkout-context") {
+            return {
+              scene: "CLEARANCE",
+              shopName: "工业装备清仓处",
+              sellerType: "SELF_OPERATED",
+              allowShip: false,
+              allowPickup: true,
+              defaultMethod: "PICKUP",
+              deliveryConflict: false,
+              pickupPointsRestricted: true,
+              isTakeAllClearance: false,
+              shopHasActivePickupPoints: true,
+              availablePickupPoints: [heavyPoint],
+              pickupPoints: [heavyPoint],
+              lines: [
+                {
+                  listingId: "lot_piece_restricted",
+                  title: "清仓机床配件",
+                  quantity: 2,
+                  unit: "件",
+                  unitPriceCents: 5000,
+                  lineGoodsCents: 10000,
+                },
+              ],
+              savedAddresses: [],
+            };
+          }
           if (url === "/api/catalog/lot_piece_restricted") {
             return {
               id: "lot_piece_restricted",
@@ -430,6 +486,33 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
 
         // Case 3: Wholesale order loads all enabled shop.pickupPoints normally
         vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
+          if (url === "/api/buyer/checkout-context") {
+            return {
+              scene: "WHOLESALE",
+              shopName: "工业装备清仓处",
+              sellerType: "SELF_OPERATED",
+              allowShip: true,
+              allowPickup: true,
+              defaultMethod: "SHIP",
+              deliveryConflict: false,
+              pickupPointsRestricted: false,
+              isTakeAllClearance: false,
+              shopHasActivePickupPoints: true,
+              availablePickupPoints: [heavyPoint, officeOnly],
+              pickupPoints: [heavyPoint, officeOnly],
+              lines: [
+                {
+                  listingId: "off_wholesale_1",
+                  title: "标准包装纸箱",
+                  quantity: 10,
+                  unit: "箱",
+                  unitPriceCents: 1000,
+                  lineGoodsCents: 10000,
+                },
+              ],
+              savedAddresses: [],
+            };
+          }
           if (url === "/api/catalog/off_wholesale_1") {
             return {
               id: "off_wholesale_1",
@@ -464,7 +547,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       }
 
       const checkoutWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/checkout/index.wxml"),
+        path.join(MP_ROOT, "subpackages/trade/pages/checkout/index.wxml"),
         "utf8",
       );
       expect(checkoutWxml).toContain("item.supportsHeavyClearance");
@@ -478,7 +561,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
     });
 
     it("blocks preview and submit when allowShip=false on TAKE_ALL or whitelisted clearance with 0 eligible warehouses", async () => {
-      const h = createPageHarness("pages/checkout/index.js", {
+      const h = createPageHarness("subpackages/trade/pages/checkout/index.js", {
         apiBase: "https://mock.yifulu.test",
       });
       try {
@@ -492,6 +575,36 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
         const cmdSpy = vi.spyOn(h.api, "command");
 
         vi.spyOn(h.api, "request").mockImplementation(async (url: string) => {
+          if (url === "/api/buyer/checkout-context") {
+            return {
+              scene: "CLEARANCE",
+              shopName: "工业重货清仓仓",
+              sellerType: "SELF_OPERATED",
+              pickupAddress: "写字楼办公室301",
+              allowShip: false,
+              allowPickup: false,
+              defaultMethod: "",
+              deliveryConflict: true,
+              blockedReason: "当前商品仅支持自提且暂无符合条件的自提仓库",
+              pickupPointsRestricted: true,
+              isTakeAllClearance: true,
+              shopHasActivePickupPoints: true,
+              pickupUnavailableReason: "当前商品仅支持自提且暂无符合条件的自提仓库",
+              availablePickupPoints: [],
+              pickupPoints: [],
+              lines: [
+                {
+                  listingId: "lot_pickup_only_empty",
+                  title: "重型龙门铣床（仅自提）",
+                  quantity: 1,
+                  unit: "批",
+                  unitPriceCents: 200000,
+                  lineGoodsCents: 200000,
+                },
+              ],
+              savedAddresses: [],
+            };
+          }
           if (url === "/api/catalog/lot_pickup_only_empty") {
             return {
               id: "lot_pickup_only_empty",
@@ -739,7 +852,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
     });
 
     it("opens procurement document drawer on pages/order, handles errors, and copies summary via wx.setClipboardData", async () => {
-      const h = createPageHarness("pages/order/index.js", {
+      const h = createPageHarness("subpackages/trade/pages/order/index.js", {
         apiBase: "https://mock.yifulu.test",
       });
       try {
@@ -842,7 +955,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       }
 
       const orderWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/order/index.wxml"),
+        path.join(MP_ROOT, "subpackages/trade/pages/order/index.wxml"),
         "utf8",
       );
       expect(orderWxml).toContain("采购确认单");
@@ -993,7 +1106,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
 
   describe("3. #703 ¥2,000 mobile BANK floor vs existing BANK payment edge case", () => {
     it("blocks new BANK transfer on < ¥2,000 order without existing BANK payment", async () => {
-      const h = createPageHarness("pages/order/index.js", {
+      const h = createPageHarness("subpackages/trade/pages/order/index.js", {
         apiBase: "https://mock.yifulu.test",
       });
       try {
@@ -1042,7 +1155,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
     });
 
     it("preserves bank=true, bankPayee, and voucher upload on < ¥2,000 order that ALREADY has payment.channel === BANK", async () => {
-      const h = createPageHarness("pages/order/index.js", {
+      const h = createPageHarness("subpackages/trade/pages/order/index.js", {
         apiBase: "https://mock.yifulu.test",
       });
       try {
@@ -1125,7 +1238,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       }
 
       const orderWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/order/index.wxml"),
+        path.join(MP_ROOT, "subpackages/trade/pages/order/index.wxml"),
         "utf8",
       );
       expect(orderWxml).toContain(
@@ -1139,7 +1252,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
 
   describe("4. Placeholder config.apiBase fail-fast guard (utils/api.js)", () => {
     it("immediately rejects with API_BASE_UNCONFIGURED without issuing wx.request / wx.uploadFile / wx.downloadFile when config.apiBase contains REPLACE_WITH_YOUR_API_DOMAIN", async () => {
-      const h = createPageHarness("pages/order/index.js");
+      const h = createPageHarness("subpackages/trade/pages/order/index.js");
       try {
         expect(h.config.apiBase).toContain("REPLACE_WITH_YOUR_API_DOMAIN");
 
@@ -1173,7 +1286,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
     });
 
     it("issues wx.request normally once config.apiBase is configured to a real domain", async () => {
-      const h = createPageHarness("pages/order/index.js", {
+      const h = createPageHarness("subpackages/trade/pages/order/index.js", {
         apiBase: "https://api.yifulu.example",
         wxOverrides: {
           request(opts: Record<string, any>) {

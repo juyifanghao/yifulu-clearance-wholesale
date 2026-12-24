@@ -1,11 +1,7 @@
-const api = require("../../utils/api");
 const ui = require("../../utils/ui");
 const routes = require("../../utils/routes");
-const {
-  createOrdersLoadGuard,
-  appendUniqueOrders,
-  fetchBuyerOrdersHubSummary,
-} = require("../../utils/ordersHub");
+const capabilities = require("../../utils/capabilities");
+const ordersHub = require("../../utils/ordersHub");
 const {
   calcOrderRefundedCents,
   calcOrderHeldRefundCents,
@@ -17,12 +13,24 @@ const {
 } = require("../../utils/checkoutContext");
 
 const ORDER_TABS = [
-  { key: "ALL", label: "全部", stateFilter: "" },
-  { key: "PENDING_PAYMENT", label: "待付款", stateFilter: "PENDING_PAYMENT" },
-  { key: "ACTIVE", label: "待自提·收货", stateFilter: "ACTIVE" },
-  { key: "COMPLETED", label: "已完成·开票", stateFilter: "COMPLETED" },
-  { key: "QUOTES", label: "议价·看货", stateFilter: "" },
+  { key: "ALL", code: "", label: "全部", stateFilter: "" },
+  { key: "PENDING_PAYMENT", code: "PENDING_PAYMENT", label: "待付款", stateFilter: "PENDING_PAYMENT" },
+  { key: "ACTIVE", code: "ACTIVE", label: "待自提·收货", stateFilter: "ACTIVE" },
+  { key: "COMPLETED", code: "COMPLETED", label: "已完成·开票", stateFilter: "COMPLETED" },
+  { key: "QUOTES", code: "QUOTES", label: "议价·看货", stateFilter: "" },
 ];
+
+/** @type {WeakMap<object, ReturnType<typeof ordersHub.createOrdersLoadGuard>>} */
+const pageGuards = new WeakMap();
+
+function ensureGuard(page) {
+  let guard = pageGuards.get(page);
+  if (!guard) {
+    guard = ordersHub.createOrdersLoadGuard();
+    pageGuards.set(page, guard);
+  }
+  return guard;
+}
 
 function formatPickupCodeDisplay(raw) {
   const code = String(raw || "").trim();
@@ -36,41 +44,84 @@ function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
   const o = raw || {};
   const lines = Array.isArray(o.lines) ? o.lines : [];
   const firstLine = lines[0] || null;
-  const thumbEntries = lines.slice(0, 3).map((ln) => {
+  const previewLines = lines.slice(0, 3).map((ln) => {
     const evidenceId = ui.snapshotImageId(ln);
     const thumb = ui.snapshotThumb(ln, o.id);
     return {
       lineId: ln.lineId || "",
       orderId: o.id || "",
       evidenceId,
+      thumb: thumb || "",
+      title: ln.title || "采购商品",
+      quantity: Number(ln.quantity || 0),
+      goodsText: ui.money(ln.goodsCents),
+    };
+  });
+  const thumbEntries = previewLines.map((ln) =>
+    Object.assign({}, ln, {
       thumb:
-        thumb ||
+        ln.thumb ||
         routes.resolveFallbackProductImage(
           { title: ln.title, scene: o.scene },
           o.scene,
         ),
-      title: ln.title || "采购商品",
-      quantity: Number(ln.quantity || 0),
-    };
-  });
-  const totalQty = lines.reduce((sum, ln) => sum + Math.max(0, Number((ln && ln.quantity) || 0)), 0);
+    }),
+  );
+  const totalQty = lines.reduce(
+    (sum, ln) => sum + Math.max(0, Number((ln && ln.quantity) || 0)),
+    0,
+  );
   const refundedCents = calcOrderRefundedCents(o);
-  const heldRefundCents = calcOrderHeldRefundCents(o);
+  const rb = (o && o.refundBudget) || {};
+  const heldFromMap =
+    Object.keys(rb.heldCents || {}).reduce(
+      (s, k) => s + Number(rb.heldCents[k] || 0),
+      0,
+    ) + Number(rb.freightHeld || 0);
+  const heldRefundCents = Math.max(
+    0,
+    calcOrderHeldRefundCents(o),
+    Number(rb.held || 0) || 0,
+    Number((o && o.refundHeldCents) || 0) || 0,
+    heldFromMap,
+  );
+  const hasAfterSalesHold = heldRefundCents > 0;
   const totalCents = Math.max(0, Number(o.totalCents || 0));
   const netCents = Math.max(0, totalCents - refundedCents);
   const netParts = ui.priceParts(netCents);
-  const invoice = invoiceByOrderId[o.id] || null;
+  const invoice = (invoiceByOrderId && invoiceByOrderId[o.id]) || null;
   const hasIssuedInvoice = Boolean(invoice && invoice.state === "ISSUED");
   const isPickup = Boolean(o.delivery && o.delivery.method === "PICKUP");
-  const pickupInfo = pickupByOrderId[o.id] || null;
+  const pickupInfo = (pickupByOrderId && pickupByOrderId[o.id]) || null;
+  const refinedActive = o.state === "ACTIVE" ? ui.orderStateText(o) : "";
   const displayState =
-    o.state === "ACTIVE" ? ui.orderStateText(o) : ui.state(o.state);
+    o.state === "ACTIVE" ? refinedActive : ui.state(o.state);
   const isPendingPay =
     o.state === "PENDING_PAYMENT" ||
     o.state === "AWAITING_FREIGHT_QUOTE" ||
     o.state === "AWAITING_FREIGHT_CONFIRM";
   const isClearance = o.scene === "CLEARANCE";
   const payExpired = isOrderPaymentExpired(o);
+  const canShowPickupCodeShortcut =
+    o.state === "ACTIVE" &&
+    isPickup &&
+    refinedActive === "待自提" &&
+    !hasAfterSalesHold;
+  const primaryAction =
+    o.state === "AWAITING_FREIGHT_CONFIRM"
+      ? "确认运费"
+      : o.state === "PENDING_PAYMENT"
+        ? "去支付"
+        : canShowPickupCodeShortcut
+          ? "查看提货码"
+          : o.state === "ACTIVE" && refinedActive === "待收货"
+            ? "确认收货"
+            : "查看详情";
+  const isPrimaryHighlight =
+    o.state === "AWAITING_FREIGHT_CONFIRM" ||
+    o.state === "PENDING_PAYMENT" ||
+    canShowPickupCodeShortcut ||
+    (o.state === "ACTIVE" && refinedActive === "待收货");
 
   return {
     id: o.id || "",
@@ -78,7 +129,14 @@ function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
     scene: o.scene || "",
     sceneText: o.scene ? ui.label("sceneShort", o.scene) : "",
     state: o.state || "",
-    stateText: hasIssuedInvoice && o.state === "COMPLETED" ? "已签收 · 已开专票" : displayState,
+    stateText:
+      hasIssuedInvoice && o.state === "COMPLETED"
+        ? "已签收 · 已开专票"
+        : displayState,
+    subStatusText: refinedActive,
+    primaryAction,
+    isPrimaryHighlight,
+    hasAfterSalesHold,
     isPendingPay,
     payExpired,
     isActive: o.state === "ACTIVE",
@@ -91,6 +149,8 @@ function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
       : "采购订单",
     totalQty,
     lineCount: lines.length,
+    lines,
+    previewLines,
     thumbs: thumbEntries,
     createdText: ui.timeText(o.createdAt),
     totalCents,
@@ -102,19 +162,21 @@ function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
     netText: netParts.text,
     netInt: netParts.int,
     netDec: netParts.dec,
-    pickupCode: heldRefundCents > 0 ? "" : pickupInfo ? pickupInfo.code : "",
-    pickupCodeDisplay:
-      heldRefundCents > 0
-        ? ""
-        : pickupInfo
-          ? formatPickupCodeDisplay(pickupInfo.code)
-          : "",
+    pickupCode: hasAfterSalesHold ? "" : pickupInfo ? pickupInfo.code : "",
+    pickupCodeDisplay: hasAfterSalesHold
+      ? ""
+      : pickupInfo
+        ? formatPickupCodeDisplay(pickupInfo.code)
+        : "",
     pickupPointName: (o.delivery && o.delivery.pickupPointName) || "",
     canOpenInvoice:
       o.paymentState === "PAID" &&
       (o.state === "COMPLETED" || (o.state === "ACTIVE" && netCents > 0)),
     canOpenPartialClaim:
-      o.state === "COMPLETED" && isClearance && heldRefundCents === 0 && netCents > 0,
+      o.state === "COMPLETED" &&
+      isClearance &&
+      heldRefundCents === 0 &&
+      netCents > 0,
   };
 }
 
@@ -179,16 +241,25 @@ Page({
     loggedIn: false,
     loading: false,
     loadingMore: false,
+    loaded: false,
     busy: false,
     error: "",
     errorRef: "",
     authState: "",
+    userId: "",
+    wholesaleEnabled: true,
+    clearanceEnabled: true,
+    healthChecked: false,
     tabs: ORDER_TABS,
     activeTab: "ALL",
+    stateFilter: "",
     tabCounts: {},
     quoteBadge: 0,
+    quoteTargetUrl: "/pages/quotes/index",
     aftersalesBadge: 0,
     orders: [],
+    items: [],
+    cursor: "",
     nextCursor: "",
     hasMore: false,
     quotes: [],
@@ -196,27 +267,152 @@ Page({
     quotesEmpty: false,
   },
 
+  applyCapabilities(caps, markChecked) {
+    if (!caps) return;
+    /** @type {Record<string, unknown>} */
+    const patch = {
+      wholesaleEnabled: caps.wholesaleEnabled,
+      clearanceEnabled: caps.clearanceEnabled,
+    };
+    if (markChecked) patch.healthChecked = true;
+    this.setData(patch);
+  },
+
+  syncCapabilities(force) {
+    if (!force && this.data.healthChecked) return Promise.resolve();
+    const api = ui.api;
+    if (!api || typeof api.request !== "function") return Promise.resolve();
+    let req;
+    try {
+      req = api.request("/api/health");
+    } catch (ignored) {
+      return Promise.resolve();
+    }
+    return Promise.resolve(req)
+      .then((h) => {
+        if (!h || typeof h !== "object") return;
+        capabilities.persistHealthCapabilities(h);
+        this.applyCapabilities(
+          capabilities.resolveDeploymentCapabilities(h),
+          true,
+        );
+      })
+      .catch(() => {});
+  },
+
   onLoad() {
-    this._guard = createOrdersLoadGuard();
+    const guard = ordersHub.createOrdersLoadGuard();
+    this._guard = guard;
+    pageGuards.set(this, guard);
     this._invoiceMap = Object.create(null);
     this._pickupMap = Object.create(null);
+    const cachedCaps = capabilities.readCachedCapabilities();
+    if (cachedCaps) {
+      this.applyCapabilities(cachedCaps, false);
+    }
+    this.syncCapabilities(false);
   },
 
   onShow() {
-    if (!this._guard) {
-      this._guard = createOrdersLoadGuard();
+    const cachedCaps = capabilities.readCachedCapabilities();
+    if (cachedCaps) {
+      this.applyCapabilities(cachedCaps, false);
     }
-    const intent = ui.consumeTabIntent(routes.ROUTES.ORDERS);
+    const guard = this._guard || ensureGuard(this);
+    this._guard = guard;
+    const intent =
+      typeof ui.consumeTabIntent === "function"
+        ? ui.consumeTabIntent(routes.ROUTES.ORDERS)
+        : null;
     const mappedTab = mapIntentToTabKey(intent);
     if (mappedTab && mappedTab !== this.data.activeTab) {
-      this.setData({ activeTab: mappedTab });
+      const meta = ORDER_TABS.find((t) => t.key === mappedTab);
+      this.setData({
+        activeTab: mappedTab,
+        stateFilter: meta ? meta.stateFilter : "",
+      });
     }
-    this.refreshAll();
+
+    const s = ui.api.session();
+    if (!s || !s.userId) {
+      guard.invalidateAll("");
+      if (typeof ui.refreshCartBadge === "function") ui.refreshCartBadge();
+      this.setData(
+        Object.assign(
+          {
+            loggedIn: false,
+            loading: false,
+            loaded: false,
+            busy: false,
+            userId: "",
+            stateFilter: "",
+            activeTab: "ALL",
+            orders: [],
+            items: [],
+            quotes: [],
+            appointments: [],
+            cursor: "",
+            nextCursor: "",
+            hasMore: false,
+            error: "",
+            errorRef: "",
+            authState: "LOGIN_REQUIRED",
+          },
+          ordersHub.emptyOrdersHubPatch(),
+        ),
+      );
+      return;
+    }
+
+    const uid = s.userId || "";
+    const switchedAccount =
+      guard.syncActor(uid) || Boolean(this.data.userId && this.data.userId !== uid);
+    const patch = {
+      loggedIn: true,
+      userId: uid,
+      error: "",
+      errorRef: "",
+      authState: "",
+    };
+    if (switchedAccount) {
+      this._invoiceMap = Object.create(null);
+      this._pickupMap = Object.create(null);
+      Object.assign(
+        patch,
+        {
+          stateFilter: "",
+          activeTab: "ALL",
+          orders: [],
+          items: [],
+          quotes: [],
+          appointments: [],
+          cursor: "",
+          nextCursor: "",
+          hasMore: false,
+          loaded: false,
+          busy: false,
+        },
+        ordersHub.emptyOrdersHubPatch(),
+      );
+    }
+    this.setData(patch);
+    if (typeof ui.refreshCartBadge === "function") ui.refreshCartBadge();
+    this.loadHubBadges();
+    if (this.data.activeTab === "QUOTES") {
+      this.loadQuotesAndAppointments();
+    } else {
+      this.load(false);
+    }
   },
 
   onPullDownRefresh() {
-    this.refreshAll().finally(() => {
-      if (typeof wx.stopPullDownRefresh === "function") {
+    this.loadHubBadges();
+    const task =
+      this.data.activeTab === "QUOTES"
+        ? this.loadQuotesAndAppointments()
+        : this.load(false);
+    return Promise.resolve(task).finally(() => {
+      if (typeof wx !== "undefined" && typeof wx.stopPullDownRefresh === "function") {
         wx.stopPullDownRefresh();
       }
     });
@@ -224,167 +420,258 @@ Page({
 
   onReachBottom() {
     if (this.data.activeTab === "QUOTES") return;
-    if (!this.data.hasMore || this.data.loadingMore || !this.data.nextCursor) return;
-    this.loadOrders(true);
+    if (!this.data.cursor && !this.data.nextCursor) return;
+    this.load(true);
   },
 
-  async refreshAll() {
-    const s = api.session();
-    if (!s || !s.token || !s.userId) {
-      this._guard.invalidateAll("");
-      this.setData({
-        loggedIn: false,
-        loading: false,
-        orders: [],
-        quotes: [],
-        appointments: [],
-        nextCursor: "",
-        hasMore: false,
-        error: "",
-      });
-      return;
-    }
-    const switched = this._guard.syncActor(s.userId);
-    if (switched) {
-      this._invoiceMap = Object.create(null);
-      this._pickupMap = Object.create(null);
-      this.setData({ orders: [], quotes: [], appointments: [], nextCursor: "", hasMore: false });
-    }
-    this.setData({ loggedIn: true, error: "", authState: "" });
-    this.loadSummary();
-    if (this.data.activeTab === "QUOTES") {
-      await this.loadQuotesAndAppointments();
-    } else {
-      await this.loadOrders(false);
-    }
+  loadSummary() {
+    return this.loadHubBadges();
   },
 
-  async loadSummary() {
-    const s = api.session();
-    if (!s || !s.userId) return;
-    const token = this._guard.beginSummaryLoad(s.userId);
-    if (!token) return;
-    try {
-      const patch = await fetchBuyerOrdersHubSummary(api);
-      if (!this._guard.isCurrentSummary(token)) return;
-      this.setData({
-        tabCounts: patch.tabCounts || {},
-        quoteBadge: patch.quoteBadge || 0,
-        aftersalesBadge: patch.aftersalesBadge || 0,
-      });
-    } catch (ignored) {}
+  loadHubBadges() {
+    const api = ui.api;
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    const uid = (s && s.userId) || "";
+    if (!uid || !api || typeof api.request !== "function") {
+      return Promise.resolve();
+    }
+    const guard = this._guard || ensureGuard(this);
+    const token = guard.beginSummaryLoad(uid);
+    if (!token) return Promise.resolve();
+    return ordersHub
+      .fetchBuyerOrdersHubSummary(api)
+      .then((hubPatch) => {
+        const live = api.session();
+        if (
+          !guard.isCurrentSummary(token) ||
+          !live ||
+          (live.userId || "") !== token.userId
+        ) {
+          return;
+        }
+        this.setData(hubPatch);
+      })
+      .catch(() => {});
   },
 
   pickTab(e) {
-    const key = e.currentTarget.dataset.key || "ALL";
-    if (key === this.data.activeTab) return;
-    this._guard.invalidateList();
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    let tabMeta = null;
+    if (ds.key) {
+      tabMeta = ORDER_TABS.find((t) => t.key === ds.key) || ORDER_TABS[0];
+    } else if (ds.code !== undefined) {
+      const code = String(ds.code || "");
+      tabMeta =
+        ORDER_TABS.find((t) => t.code === code || t.stateFilter === code) ||
+        ORDER_TABS[0];
+    } else {
+      tabMeta = ORDER_TABS[0];
+    }
+    const guard = this._guard || ensureGuard(this);
+    this._guard = guard;
+    guard.invalidateList();
     this.setData({
-      activeTab: key,
+      activeTab: tabMeta.key,
+      stateFilter: tabMeta.stateFilter,
       error: "",
+      errorRef: "",
+      cursor: "",
       nextCursor: "",
       hasMore: false,
+      orders: [],
+      items: [],
     });
-    if (!this.data.loggedIn) return;
-    if (key === "QUOTES") {
-      this.loadQuotesAndAppointments();
-    } else {
-      this.setData({ orders: [] });
-      this.loadOrders(false);
+    if (tabMeta.key === "QUOTES") {
+      return this.loadQuotesAndAppointments();
     }
+    return this.load(false);
   },
 
-  async loadOrders(more) {
+  refresh() {
+    return this.load(false);
+  },
+
+  more() {
+    return this.load(true);
+  },
+
+  loadOrders(more) {
+    return this.load(more);
+  },
+
+  async load(more) {
+    const api = ui.api;
     const s = api.session();
-    if (!s || !s.userId) return;
-    const tabMeta = ORDER_TABS.find((t) => t.key === this.data.activeTab) || ORDER_TABS[0];
-    const token = this._guard.beginListLoad({
+    if (!s || !s.userId) {
+      this.setData({
+        loggedIn: false,
+        loading: false,
+        busy: false,
+        authState: "LOGIN_REQUIRED",
+      });
+      return;
+    }
+    const guard = this._guard || ensureGuard(this);
+    this._guard = guard;
+    const stateFilter =
+      this.data.stateFilter !== undefined ? this.data.stateFilter : "";
+    const curCursor = more ? this.data.cursor || this.data.nextCursor || "" : "";
+    const token = guard.beginListLoad({
       userId: s.userId,
-      stateFilter: tabMeta.stateFilter,
-      more,
-      cursor: more ? this.data.nextCursor : "",
+      stateFilter,
+      more: Boolean(more),
+      cursor: curCursor,
     });
     if (!token) return;
 
     this.setData(
-      more
-        ? { loadingMore: true, error: "" }
-        : { loading: !this.data.orders.length, error: "" },
+      token.more
+        ? { loadingMore: true, busy: true, error: "", errorRef: "" }
+        : {
+            loading: !this.data.items.length,
+            busy: true,
+            error: "",
+            errorRef: "",
+          },
     );
 
     try {
-      const params = {
-        view: "orders",
-        scope: "buyer",
-      };
-      if (tabMeta.stateFilter) params.state = tabMeta.stateFilter;
-      if (more && token.cursor) params.cursor = token.cursor;
-
-      const page = await api.request("/api/query?" + ui.query(params));
-      if (!this._guard.isCurrentList(token)) return;
-      const rawItems = (page && Array.isArray(page.items) && page.items) || [];
-      const nextCursor = (page && page.nextCursor) || "";
-
-      if (!more) {
-        try {
-          const invList = await api.all("invoices");
-          const invMap = Object.create(null);
-          for (const inv of invList || []) {
-            if (inv && inv.orderId) invMap[inv.orderId] = inv;
-          }
-          this._invoiceMap = invMap;
-        } catch (ignored) {}
+      let p;
+      let rawList;
+      if (!token.more && token.stateFilter === "PENDING_PAYMENT") {
+        const [pendingRes, freightConfirmRes, freightQuoteRes] =
+          await Promise.all([
+            api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "PENDING_PAYMENT",
+                }),
+            ),
+            api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "AWAITING_FREIGHT_CONFIRM",
+                }),
+            ),
+            api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "AWAITING_FREIGHT_QUOTE",
+                }),
+            ),
+          ]);
+        p = pendingRes;
+        rawList = ordersHub.appendUniqueOrders(
+          (pendingRes && pendingRes.items) || [],
+          (freightConfirmRes && freightConfirmRes.items) || [],
+        );
+        rawList = ordersHub.appendUniqueOrders(
+          rawList,
+          (freightQuoteRes && freightQuoteRes.items) || [],
+        );
+        rawList.sort((a, b) => {
+          const ta = Date.parse(String((a && a.createdAt) || "")) || 0;
+          const tb = Date.parse(String((b && b.createdAt) || "")) || 0;
+          return tb - ta;
+        });
+      } else {
+        const params = {
+          view: "orders",
+          scope: "buyer",
+        };
+        if (token.stateFilter) params.state = token.stateFilter;
+        if (token.cursor) params.cursor = token.cursor;
+        p = await api.request("/api/query?" + ui.query(params));
+        rawList = (p && Array.isArray(p.items) && p.items) || [];
       }
 
-      if (!this._guard.isCurrentList(token)) return;
-      const decoratedBatch = rawItems.map((row) =>
-        decorateOrderRow(row, this._invoiceMap, this._pickupMap),
+      const live = api.session();
+      if (
+        !guard.isCurrentList(token) ||
+        !live ||
+        (live.userId || "") !== token.userId
+      ) {
+        return;
+      }
+      guard.finishListLoad(token);
+      const decorated = rawList.map((row) =>
+        decorateOrderRow(row, this._invoiceMap || {}, this._pickupMap || {}),
       );
-      const merged = more
-        ? appendUniqueOrders(this.data.orders, decoratedBatch)
-        : decoratedBatch;
-
+      const merged = token.more
+        ? ordersHub.appendUniqueOrders(this.data.items, decorated)
+        : decorated;
+      const nextCursor = (p && p.nextCursor) || "";
       this.setData({
         loading: false,
         loadingMore: false,
+        busy: false,
+        loaded: true,
         orders: merged,
+        items: merged,
+        cursor: nextCursor,
         nextCursor,
         hasMore: Boolean(nextCursor),
       });
-
-      this.prefetchMediaForOrders(decoratedBatch, token);
-      this.prefetchPickupCodes(rawItems, token);
+      this.prefetchMediaForOrders(decorated, token);
     } catch (e) {
-      if (!this._guard.isCurrentList(token)) return;
+      if (!guard.isCurrentList(token)) return;
+      const live = api.session();
+      if (live && (live.userId || "") !== token.userId) return;
+      guard.finishListLoad(token);
       const loginReq = Boolean(e && e.loginRequired);
       this.setData({
         loading: false,
         loadingMore: false,
+        busy: false,
         loggedIn: !loginReq,
-        error: loginReq ? "" : (e && e.message) || "订单加载失败，请重试",
+        error: loginReq
+          ? ""
+          : (e && (e.message || e.errMsg)) || "订单加载失败，请重试",
         errorRef: (e && e.ref) || "",
-        authState: loginReq ? "LOGIN_REQUIRED" : "",
+        authState: loginReq
+          ? "LOGIN_REQUIRED"
+          : e && e.forbidden
+            ? "FORBIDDEN"
+            : "",
       });
-    } finally {
-      this._guard.finishListLoad(token);
     }
   },
 
   async prefetchMediaForOrders(orders, token) {
+    /** @type {Array<{orderId: string, evidenceId: string}>} */
     const entries = [];
     for (const o of orders || []) {
-      for (const th of o.thumbs || []) {
-        if (th.orderId && th.evidenceId) {
-          entries.push({ orderId: th.orderId, evidenceId: th.evidenceId });
+      for (const ln of o.previewLines || []) {
+        if (ln.orderId && ln.evidenceId) {
+          entries.push({ orderId: ln.orderId, evidenceId: ln.evidenceId });
         }
       }
     }
-    if (!entries.length) return;
+    if (!entries.length || typeof ui.prefetchOrderMedia !== "function") return;
     const resolved = await ui.prefetchOrderMedia(entries);
-    if (!this._guard.isCurrentList(token) || !resolved) return;
+    if (!resolved || !Object.keys(resolved).length) return;
+    const guard = this._guard || ensureGuard(this);
+    const live = ui.api.session && ui.api.session();
+    if (!live || (live.userId || "") !== token.userId) return;
+    if (this.data.stateFilter !== token.stateFilter) return;
     let changed = false;
-    const nextOrders = (this.data.orders || []).map((o) => {
+    const mapRow = (o) => {
       let rowChanged = false;
+      const nextPreview = (o.previewLines || []).map((ln) => {
+        const key = ln.orderId + ":" + ln.evidenceId;
+        if (resolved[key] && resolved[key] !== ln.thumb) {
+          rowChanged = true;
+          changed = true;
+          return Object.assign({}, ln, { thumb: resolved[key] });
+        }
+        return ln;
+      });
       const nextThumbs = (o.thumbs || []).map((th) => {
         const key = th.orderId + ":" + th.evidenceId;
         if (resolved[key] && resolved[key] !== th.thumb) {
@@ -394,70 +681,23 @@ Page({
         }
         return th;
       });
-      return rowChanged ? Object.assign({}, o, { thumbs: nextThumbs }) : o;
-    });
-    if (changed) {
-      this.setData({ orders: nextOrders });
+      return rowChanged
+        ? Object.assign({}, o, { previewLines: nextPreview, thumbs: nextThumbs })
+        : o;
+    };
+    const nextOrders = (this.data.orders || []).map(mapRow);
+    const nextItems = (this.data.items || []).map(mapRow);
+    if (changed && guard.isCurrentList(token)) {
+      this.setData({ orders: nextOrders, items: nextItems });
     }
-  },
-
-  async prefetchPickupCodes(rawOrders, token) {
-    const pickupOrderIds = (rawOrders || [])
-      .filter((o) => o && o.state === "ACTIVE" && o.delivery && o.delivery.method === "PICKUP")
-      .map((o) => o.id)
-      .filter((id) => id && !this._pickupMap[id]);
-    if (!pickupOrderIds.length) return;
-    try {
-      const shipments = await api.all("shipments");
-      if (!this._guard.isCurrentList(token)) return;
-      const readyByOrder = Object.create(null);
-      for (const sh of shipments || []) {
-        if (
-          sh &&
-          sh.method === "PICKUP" &&
-          sh.state === "READY" &&
-          pickupOrderIds.includes(sh.orderId) &&
-          !readyByOrder[sh.orderId]
-        ) {
-          readyByOrder[sh.orderId] = sh;
-        }
-      }
-      const entries = Object.entries(readyByOrder);
-      if (!entries.length) return;
-      const settled = await Promise.allSettled(
-        entries.map(async ([orderId, sh]) => {
-          const res = await api.request("/api/pickup-code/" + encodeURIComponent(sh.id));
-          return { orderId, code: (res && res.code) || "" };
-        }),
-      );
-      if (!this._guard.isCurrentList(token)) return;
-      let changed = false;
-      for (const r of settled) {
-        if (r.status === "fulfilled" && r.value && r.value.code) {
-          this._pickupMap[r.value.orderId] = { code: r.value.code };
-          changed = true;
-        }
-      }
-      if (!changed) return;
-      const nextOrders = (this.data.orders || []).map((o) => {
-        if (Number(o.heldRefundCents || 0) > 0) return o;
-        const hit = this._pickupMap[o.id];
-        if (!hit || !hit.code) return o;
-        return Object.assign({}, o, {
-          pickupCode: hit.code,
-          pickupCodeDisplay: formatPickupCodeDisplay(hit.code),
-        });
-      });
-      this.setData({ orders: nextOrders });
-    } catch (ignored) {}
   },
 
   async loadQuotesAndAppointments() {
     this.setData({ loading: true, error: "" });
     try {
       const [qRes, aRes] = await Promise.allSettled([
-        api.all("quotes"),
-        api.all("appointments"),
+        ui.api.all("quotes", { enrich: "true" }),
+        ui.api.all("appointments", { enrich: "true" }),
       ]);
       const quotes =
         qRes.status === "fulfilled" && Array.isArray(qRes.value)
@@ -490,7 +730,7 @@ Page({
       return;
     }
     return ui.run(this, async () => {
-      await api.command("quotation.accept", { quotationId: id });
+      await ui.api.command("quotation.accept", { quotationId: id });
       wx.setStorageSync(CHECKOUT_SELECTIONS_KEY, [
         {
           listingId: quote.lotId,
@@ -515,6 +755,10 @@ Page({
 
   goHome() {
     ui.go(routes.ROUTES.HOME);
+  },
+
+  goClearance() {
+    ui.go(routes.ROUTES.CLEARANCE);
   },
 
   goOrderDetail(e) {

@@ -236,6 +236,7 @@ async function addDetailListingToCart(item, requestedQty) {
 }
 
 module.exports = {
+  CART_TAB_INDEX,
   getCartBadgeCount,
   syncCartBadge,
   refreshCartBadge,

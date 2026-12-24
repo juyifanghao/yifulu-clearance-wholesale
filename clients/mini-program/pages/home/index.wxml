@@ -106,7 +106,7 @@
       <view class="trust-pill-bar" bindtap="openTrustSheet">
         <view class="trust-cell">
           <image class="trust-icon" src="/assets/icons/shield-check.png" mode="aspectFit" />
-          <text>源头直供</text>
+          <text>{{factorySellerEnabled ? '工厂直供·阶梯价' : '自营严选·阶梯价'}}</text>
         </view>
         <text class="trust-dot">·</text>
         <view class="trust-cell">
@@ -198,11 +198,11 @@
       </view>
 
       <!-- 3. 双轨托盘分流双卡 -->
-      <view class="dual-channel-row">
-        <view class="channel-card channel-ws" bindtap="onChannelWholesale">
+      <view class="dual-channel-row kingkong-grid-2">
+        <view wx:if="{{wholesaleEnabled}}" class="channel-card channel-ws" bindtap="onChannelWholesale">
           <view class="ch-copy">
             <text class="ch-title">源头好货</text>
-            <text class="ch-sub">厂家直供 · 量大价优</text>
+            <text class="ch-sub">{{homeWholesalePill}}</text>
           </view>
           <view class="ch-bottom">
             <view class="ch-arrow ch-arrow-ws">
@@ -213,7 +213,7 @@
           <image class="ch-pallet-img" src="/assets/flagship/channel-wholesale.webp" mode="aspectFit" />
         </view>
 
-        <view class="channel-card channel-cl" bindtap="onChannelClearance">
+        <view wx:if="{{clearanceEnabled}}" class="channel-card channel-cl" bindtap="onChannelClearance">
           <view class="ch-copy">
             <text class="ch-title">企业清仓</text>
             <text class="ch-sub">尾货特卖 · 整批处置</text>
@@ -226,6 +226,10 @@
             <text wx:elif="{{dualChannels.clearanceCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceCount}}批清仓</text>
           </view>
           <image class="ch-pallet-img" src="/assets/flagship/channel-clearance.webp" mode="aspectFit" />
+        </view>
+
+        <view wx:if="{{wholesaleEnabled}}" class="kingkong-item {{mixedBatchOnly ? 'active' : ''}}" bindtap="toggleMixedBatchOnly">
+          <text class="ch-sub">跨款混批</text>
         </view>
       </view>
 
@@ -335,6 +339,10 @@
               data-key="{{item.key}}"
               bindtap="onPickFeedTab"
             >{{item.label}}</button>
+            <button
+              wx:if="{{wholesaleEnabled}}" class="filter-toggle {{mixedBatchOnly ? 'active' : ''}}"
+              bindtap="toggleMixedBatchOnly"
+            >可混批</button>
           </view>
         </scroll-view>
       </view>
@@ -367,8 +375,7 @@
               <text wx:if="{{item.isClearance}}" class="b2b-tag b2b-tag-indigo">实拍验货</text>
               <text wx:if="{{item.isClearance}}" class="b2b-tag b2b-tag-green">可在线议价</text>
               <text wx:if="{{!item.isClearance && item.moqBadge}}" class="b2b-tag b2b-tag-orange">{{item.minOrderQty || 1}}{{item.unitText}}起批</text>
-              <text wx:if="{{!item.isClearance && item.supportsSampleBuy}}" class="b2b-tag b2b-tag-green">支持拿样</text>
-              <text wx:if="{{!item.isClearance && !item.supportsSampleBuy && item.supportsMixedBatch}}" class="b2b-tag b2b-tag-orange">支持混批</text>
+              <text wx:if="{{!item.isClearance && item.supportsMixedBatch}}" class="b2b-tag b2b-tag-orange">支持混批</text>
             </view>
             <view class="b2b-bottom">
               <view class="b2b-price-box tnum">
@@ -467,7 +474,7 @@
         </view>
         <view class="trust-sheet-item">
           <text class="trust-sheet-label">2. 批量阶梯更优惠：</text>
-          <text class="trust-sheet-desc">批发货源支持拿样试采，达起批量立享阶梯直降与店铺跨款混批门槛豁免。</text>
+          <text class="trust-sheet-desc">批发货源按起批量直采，达阶梯门槛立享直降与店铺跨款混批门槛豁免。</text>
         </view>
         <view class="trust-sheet-item">
           <text class="trust-sheet-label">3. 正品保障与实拍验货：</text>

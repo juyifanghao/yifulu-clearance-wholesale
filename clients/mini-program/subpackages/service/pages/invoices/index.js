@@ -41,6 +41,7 @@ Page({
     legalEntityName: brand.legalEntityName,
 
     loading: false,
+    loaded: false,
     busy: false,
     error: "",
     errorRef: "",
@@ -51,13 +52,20 @@ Page({
     loadingMore: false,
 
     profiles: [],
+    sheetProfiles: [],
+    eligibleOrders: [],
     selectedProfileId: "__INLINE__",
+    requestOrder: null,
+    sheetError: "",
+    sheetErrorRef: "",
 
     previewOpen: false,
     preview: null,
 
     profileSheetOpen: false,
+    formOpen: false,
     editingProfileId: "",
+    editingId: "",
     form: invoiceUtil.emptyInvoiceForm(),
     formError: "",
 
@@ -91,6 +99,97 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") {
         wx.stopPullDownRefresh();
       }
+    }
+  },
+
+  async load() {
+    const apiRef = ui.api;
+    this.setData({ loading: true, error: "", errorRef: "" });
+    try {
+      const [orders, invoices, profiles] = await Promise.all([
+        apiRef.all("orders"),
+        apiRef.all("invoices"),
+        apiRef.all("invoiceProfiles"),
+      ]);
+      const invArr = Array.isArray(invoices) ? invoices : [];
+      const profArr = (Array.isArray(profiles) ? profiles : []).map(invoiceUtil.decorateProfile);
+      const ordArr = Array.isArray(orders) ? orders : [];
+      const invByOrder = Object.create(null);
+      for (const inv of invArr) {
+        if (inv && inv.orderId && inv.state !== "REJECTED") {
+          invByOrder[inv.orderId] = inv;
+        }
+      }
+      const eligibleOrders = [];
+      for (const o of ordArr) {
+        if (!o || o.paymentState !== "PAID" || (o.state !== "COMPLETED" && o.state !== "ACTIVE")) {
+          continue;
+        }
+        if (invByOrder[o.id]) continue;
+        const snap = o.taxPolicySnapshot || null;
+        const types = snap && Array.isArray(snap.supportedInvoiceTypes)
+          ? snap.supportedInvoiceTypes
+          : o.sellerType === "SELF_OPERATED"
+            ? ["NORMAL", "SPECIAL"]
+            : ["NORMAL"];
+        const supportsNormal = types.includes("NORMAL");
+        const supportsSpecial = types.includes("SPECIAL");
+        const rb = o.refundBudget || {};
+        const total = Math.max(0, Number(o.totalCents || 0));
+        const refunded = Math.max(0, Number(rb.refunded || 0));
+        const freight = Math.max(0, Number(o.freightCents || 0));
+        const freightRefunded = Math.max(0, Number(rb.freightPaid || 0));
+        const excludedFreight = snap && snap.freightInvoicable === false
+          ? Math.max(0, freight - freightRefunded)
+          : 0;
+        const netPaidCents = Math.max(0, total - refunded - excludedFreight);
+        if (netPaidCents <= 0) continue;
+        eligibleOrders.push(
+          Object.assign({}, o, {
+            netPaidCents,
+            netPaidText: ui.money(netPaidCents),
+            excludedFreightCents: excludedFreight,
+            excludedFreightText: excludedFreight > 0 ? ui.money(excludedFreight) : "",
+            supportsNormal,
+            supportsSpecial,
+          }),
+        );
+      }
+      let requestOrder = null;
+      if (this.data.orderId) {
+        requestOrder = eligibleOrders.find((o) => o && o.id === this.data.orderId) || null;
+      }
+      const sheetProfiles = profArr.map((p) => {
+        const supported = requestOrder
+          ? p.invoiceType === "SPECIAL"
+            ? requestOrder.supportsSpecial
+            : requestOrder.supportsNormal
+          : true;
+        return Object.assign({}, p, {
+          supported,
+          compatible: supported,
+          incompatibleLabel: supported ? "" : "卖家不支持",
+        });
+      });
+      this.setData({
+        invoices: invArr.map(invoiceUtil.decorateInvoiceRecord),
+        profiles: profArr,
+        sheetProfiles,
+        eligibleOrders,
+        requestOrder,
+        loaded: true,
+        error: "",
+        errorRef: "",
+      });
+    } catch (e) {
+      this.setData({
+        loaded: false,
+        error: (e && (e.message || e.errMsg)) || "发票信息加载失败",
+        errorRef: (e && e.ref) || "",
+        authState: e && e.loginRequired ? "LOGIN_REQUIRED" : "",
+      });
+    } finally {
+      this.setData({ loading: false });
     }
   },
 
@@ -266,13 +365,25 @@ Page({
     });
   },
 
-  onFormTypeTap(e) {
-    const val = (e && e.currentTarget && e.currentTarget.dataset.val) || "NORMAL";
+  pickInvoiceType(e) {
+    const val = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.val) ||
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.value) ||
+      "NORMAL";
     const next = Object.assign({}, this.data.form, {
       invoiceType: val,
       buyerKind: val === "SPECIAL" ? "ENTERPRISE" : this.data.form.buyerKind,
     });
-    this.setData({ form: next });
+    if (val === "NORMAL") {
+      next.bankName = "";
+      next.bankAccount = "";
+      next.registerAddress = "";
+      next.registerPhone = "";
+    }
+    this.setData({ form: next, error: "", formError: "", requestError: "" });
+  },
+
+  onFormTypeTap(e) {
+    return this.pickInvoiceType(e);
   },
 
   onFormKindTap(e) {
@@ -317,23 +428,167 @@ Page({
     });
   },
 
-  onDeleteProfile(e) {
+  deleteProfile(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
-    if (!id) return;
-    wx.showModal({
-      title: "删除开票抬头",
-      content: "确定删除该常用开票抬头吗？",
-      confirmText: "删除",
-      confirmColor: "#DC2626",
-      success: async (res) => {
-        if (!res || !res.confirm) return;
-        await ui.run(this, async () => {
-          await api.command("invoice.profileDelete", { profileId: id });
+    if (!id) return Promise.resolve();
+    const doDelete = async () => {
+      await ui.run(this, async () => {
+        await ui.api.command("invoice.profileDelete", { profileId: id });
+        const patch = {};
+        if (this.data.editingProfileId === id || this.data.editingId === id) {
+          patch.editingProfileId = "";
+          patch.editingId = "";
+          patch.form = invoiceUtil.emptyInvoiceForm();
+          patch.profileSheetOpen = false;
+          patch.formOpen = false;
+        }
+        if (this.data.selectedProfileId === id) {
+          patch.selectedProfileId = "__INLINE__";
+        }
+        if (this.data.requestProfileId === id) {
+          patch.requestProfileId = "__INLINE__";
+        }
+        this.setData(patch);
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
           wx.showToast({ title: "已删除", icon: "none" });
-          await this.loadProfiles();
+        }
+        await this.loadProfiles();
+      });
+    };
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      return new Promise((resolve) => {
+        wx.showModal({
+          title: "删除开票抬头",
+          content: "确定删除该常用开票抬头吗？",
+          confirmText: "删除",
+          confirmColor: "#DC2626",
+          success: async (res) => {
+            if (res && res.confirm) await doDelete();
+            resolve(undefined);
+          },
+          fail: () => resolve(undefined),
         });
-      },
+      });
+    }
+    return doDelete();
+  },
+
+  onDeleteProfile(e) {
+    return this.deleteProfile(e);
+  },
+
+  openOrderInvoiceSheet(e) {
+    const orderId =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.orderId) ||
+      this.data.orderId ||
+      "";
+    const order = (this.data.eligibleOrders || []).find((o) => o && o.id === orderId) || null;
+    if (!order) return;
+    const sheetProfiles = (this.data.profiles || []).map((p) => {
+      const supported =
+        p.invoiceType === "SPECIAL" ? order.supportsSpecial : order.supportsNormal;
+      return Object.assign({}, p, {
+        supported,
+        compatible: supported,
+        incompatibleLabel: supported ? "" : "卖家不支持",
+      });
     });
+    const firstSupported = sheetProfiles.find((p) => p.supported);
+    const selectedProfileId = firstSupported ? firstSupported.id : "__INLINE__";
+    this.setData({
+      orderId,
+      requestOrder: order,
+      sheetProfiles,
+      selectedProfileId,
+      requestProfileId: selectedProfileId,
+      requestSheetOpen: true,
+      requestForm: invoiceUtil.emptyInvoiceForm(),
+      sheetError: "",
+      sheetErrorRef: "",
+      requestError: "",
+    });
+  },
+
+  pickRequestProfile(e) {
+    const id =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
+      "__INLINE__";
+    if (id !== "__INLINE__") {
+      const prof = (this.data.sheetProfiles || []).find((p) => p && p.id === id);
+      if (prof && prof.supported === false) {
+        this.setData({
+          sheetError: "卖家不支持该发票类型，请选择其他抬头或临时填写",
+          sheetErrorRef: "",
+        });
+        return;
+      }
+    }
+    this.setData({
+      selectedProfileId: id,
+      requestProfileId: id,
+      sheetError: "",
+      sheetErrorRef: "",
+      requestError: "",
+    });
+  },
+
+  onRequestField(e) {
+    return this.onRequestFieldInput(e);
+  },
+
+  async submitOrderInvoiceRequest() {
+    const order = this.data.requestOrder;
+    const orderId = (order && order.id) || this.data.orderId;
+    if (!orderId) return;
+    const selected = this.data.selectedProfileId || this.data.requestProfileId || "__INLINE__";
+    let payload;
+    if (selected !== "__INLINE__") {
+      const prof = (this.data.sheetProfiles || []).find((p) => p && p.id === selected);
+      if (prof && prof.supported === false) {
+        this.setData({
+          sheetError: "卖家不支持该发票类型，请选择其他抬头",
+          sheetErrorRef: "",
+        });
+        return;
+      }
+      payload = { orderId, profileId: selected };
+    } else {
+      const err = invoiceUtil.validateInvoiceHeader(this.data.requestForm);
+      if (err) {
+        this.setData({ sheetError: err, sheetErrorRef: "", requestError: err });
+        return;
+      }
+      const f = this.data.requestForm;
+      payload = {
+        orderId,
+        profileId: "",
+        invoiceType: f.invoiceType,
+        buyerKind: f.buyerKind,
+        title: String(f.title || "").trim(),
+        taxId: String(f.taxId || "").trim(),
+        email: String(f.email || "").trim(),
+        bankName: String(f.bankName || "").trim(),
+        bankAccount: String(f.bankAccount || "").trim(),
+        registerAddress: String(f.registerAddress || "").trim(),
+        registerPhone: String(f.registerPhone || "").trim(),
+      };
+    }
+    this.setData({ busy: true, sheetError: "", sheetErrorRef: "", requestError: "" });
+    try {
+      await ui.api.command("invoice.request", payload);
+      this.setData({
+        requestSheetOpen: false,
+        activeTab: "invoices",
+      });
+      await this.load();
+    } catch (e) {
+      this.setData({
+        sheetError: (e && (e.message || e.errMsg)) || "开票申请失败",
+        sheetErrorRef: (e && e.ref) || "",
+      });
+    } finally {
+      this.setData({ busy: false });
+    }
   },
 
   onOpenRequestSheet() {

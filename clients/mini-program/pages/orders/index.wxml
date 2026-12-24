@@ -38,10 +38,21 @@
       <view wx:if="{{orders.length === 0}}" class="orders-state-wrap">
         <state-panel
           title="暂无相关订单"
-          desc="去首页挑选源头批发好货或企业清仓特价资产"
-          actionText="去首页逛逛"
-          bindaction="goHome"
+          desc="{{clearanceEnabled ? '去首页挑选源头批发好货或企业清仓特价资产' : '去首页挑选源头批发好货'}}"
+          actionText="{{wholesaleEnabled ? '去首页逛逛' : '去逛企业清仓'}}"
+          bindaction="{{wholesaleEnabled ? 'goHome' : 'goClearance'}}"
         />
+        <view class="service-grid-3">
+          <view wx:if="{{wholesaleEnabled}}" class="service-cell" bindtap="goHome">
+            <text>源头批发</text>
+          </view>
+          <view wx:if="{{clearanceEnabled}}" class="service-cell" bindtap="goClearance">
+            <text>去逛企业清仓</text>
+          </view>
+          <view wx:if="{{clearanceEnabled}}" class="service-cell" bindtap="goQuotesCenter">
+            <text>议价与看货</text>
+          </view>
+        </view>
       </view>
 
       <view wx:for="{{orders}}" wx:key="id" class="ord-card">

@@ -501,3 +501,63 @@ button.mine-danger-btn {
   font-weight: 700;
   border: none;
 }
+
+.mine-guest-title {
+  font-size: 30rpx;
+}
+
+.mine-guest-sub {
+  font-size: 24rpx;
+  margin-top: 6rpx;
+}
+
+.mine-inline-msg {
+  font-size: 24rpx;
+  padding: 12rpx 0;
+}
+
+.mine-inline-loading {
+  font-size: 24rpx;
+  padding: 20rpx 0;
+  text-align: center;
+}
+
+.mine-fav-head-row {
+  gap: 10rpx;
+}
+
+.mine-fav-meta-row {
+  gap: 12rpx;
+  margin-top: 8rpx;
+}
+
+.mine-fav-shop {
+  font-size: 22rpx;
+}
+
+.mine-danger-title {
+  color: #B91C1C;
+  margin-bottom: 8rpx;
+}
+
+.mine-danger-desc {
+  font-size: 24rpx;
+  color: #7F1D1D;
+  line-height: 1.55;
+}
+
+.mine-sec-load-err {
+  padding: 16rpx 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.mine-empty-link {
+  display: inline-block;
+  margin-top: 10rpx;
+  color: var(--orange-main);
+  font-size: 26rpx;
+  font-weight: 600;
+}

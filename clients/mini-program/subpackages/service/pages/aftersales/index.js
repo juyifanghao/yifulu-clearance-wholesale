@@ -1,6 +1,7 @@
 const ui = require("../../../../utils/ui");
 const api = require("../../../../utils/api");
 const afterSalesView = require("../../../../utils/afterSalesView");
+const subscribeNotify = require("../../../../utils/subscribeNotify");
 const { calcOrderRefundedCents } = require("../../../../utils/orderView");
 
 function computeTaxConservation(order, requestedCents) {
@@ -158,6 +159,9 @@ Page({
 
     evidenceIds: [],
     evidencePreviews: [],
+    remoteEvidenceThumbs: {},
+    id: "",
+    item: null,
     taxCalc: computeTaxConservation(null, 0),
 
     cases: [],
@@ -184,6 +188,7 @@ Page({
       orderId,
       activeTab: orderId ? "apply" : "list",
     });
+    subscribeNotify.prefetchSubscribeHealth(this, ui.api);
   },
 
   onShow() {
@@ -208,6 +213,7 @@ Page({
   },
 
   async load() {
+    const apiRef = ui.api;
     this.setData({ loading: true, error: "" });
     try {
       const tasks = [this.loadCases()];
@@ -221,8 +227,9 @@ Page({
   },
 
   async loadCases() {
+    const apiRef = ui.api;
     try {
-      const list = await api.all("aftersales");
+      const list = await apiRef.all("aftersales");
       const decorated = (list || []).map(afterSalesView.decorateCase);
       this.setData({ cases: decorated });
     } catch (e) {
@@ -231,12 +238,13 @@ Page({
   },
 
   async loadOrderForApply(orderId) {
+    const apiRef = ui.api;
     try {
-      const order = await api.request("/api/resources/orders/" + encodeURIComponent(orderId));
+      const order = await apiRef.request("/api/resources/orders/" + encodeURIComponent(orderId));
       if (!order) return;
       const [poolsRes, shipsRes] = await Promise.allSettled([
-        api.request("/api/orders/" + encodeURIComponent(orderId) + "/aftersales-pools"),
-        api.all("shipments", { orderId }),
+        apiRef.request("/api/orders/" + encodeURIComponent(orderId) + "/aftersales-pools"),
+        apiRef.all("shipments", { orderId }),
       ]);
       const pools = poolsRes.status === "fulfilled" ? poolsRes.value : null;
       const shipments =
@@ -445,26 +453,89 @@ Page({
     this.setData(ui.form(e));
   },
 
+  upload() {
+    return this.onUploadEvidence();
+  },
+
   async onUploadEvidence() {
     if (this.data.evidenceIds.length >= 6) {
-      wx.showToast({ title: "最多上传 6 张凭证图片", icon: "none" });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "最多上传 6 张凭证图片", icon: "none" });
+      }
       return;
     }
-    await ui.run(this, async () => {
-      const picked = await api.pickImage();
-      if (!picked || !picked.tempFilePath) return;
-      const uploaded = await api.upload("AFTERSALES", picked);
+    try {
+      const uploaded = await ui.api.upload("AFTERSALES");
+      if (!uploaded) return;
       const id = (uploaded && uploaded.id) || (typeof uploaded === "string" ? uploaded : "");
       if (!id) throw new Error("凭证上传未返回有效编号");
+      const url = (uploaded && (uploaded.publicUrl || uploaded.tempFilePath)) || "";
       this.setData({
         evidenceIds: this.data.evidenceIds.concat(id),
-        evidencePreviews: this.data.evidencePreviews.concat({
-          id,
-          url: picked.tempFilePath,
-        }),
+        evidencePreviews: this.data.evidencePreviews.concat({ id, url }),
       });
-      wx.showToast({ title: "凭证已上传", icon: "success" });
-    });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "凭证已上传", icon: "success" });
+      }
+    } catch (err) {
+      const msg = String((err && (err.errMsg || err.message)) || "");
+      if (msg.includes("cancel")) return;
+      this.setData({ error: (err && err.message) || "上传失败，请重试" });
+    }
+  },
+
+  async hydrateRemoteEvidence(evidenceIds) {
+    const ids = Array.isArray(evidenceIds) ? evidenceIds.filter(Boolean) : [];
+    const nextThumbs = Object.assign({}, this.data.remoteEvidenceThumbs || {});
+    for (const id of ids) {
+      try {
+        const tempPath = await ui.api.downloadOrderMedia(this.data.orderId || "ord", id);
+        if (tempPath) nextThumbs[id] = tempPath;
+      } catch (err) {
+        if (err && err.loginRequired) {
+          this.setData({
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+          });
+          return;
+        }
+      }
+      if (typeof ui.api.session === "function" && !ui.api.session()) {
+        this.setData({
+          authState: "LOGIN_REQUIRED",
+          error: "登录已失效，请重新登录",
+        });
+        return;
+      }
+    }
+    this.setData({ remoteEvidenceThumbs: nextThumbs });
+  },
+
+  async previewRemoteEvidence(e) {
+    const id =
+      (e && e.currentTarget && e.currentTarget.dataset && (e.currentTarget.dataset.id || e.currentTarget.dataset.evidenceId)) ||
+      "";
+    if (!id) return;
+    try {
+      const tempPath = await ui.api.downloadOrderMedia(this.data.orderId || "ord", id);
+      if (typeof ui.api.session === "function" && !ui.api.session()) {
+        this.setData({
+          authState: "LOGIN_REQUIRED",
+          error: "登录已失效，请重新登录",
+        });
+        return;
+      }
+      if (tempPath && typeof wx !== "undefined" && typeof wx.previewImage === "function") {
+        wx.previewImage({ current: tempPath, urls: [tempPath] });
+      }
+    } catch (err) {
+      if (err && err.loginRequired) {
+        this.setData({
+          authState: "LOGIN_REQUIRED",
+          error: err.message || "登录已失效，请重新登录",
+        });
+      }
+    }
   },
 
   onRemoveEvidence(e) {
@@ -484,16 +555,27 @@ Page({
     });
   },
 
+  submit() {
+    return this.onSubmitOpen();
+  },
+
   async onSubmitOpen() {
     const built = afterSalesView.validateAndBuildOpenPayload(this.data);
     if (!built.ok) {
-      wx.showToast({ title: built.error || "请检查售后表单", icon: "none" });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: built.error || "请检查售后表单", icon: "none" });
+      }
       this.setData({ error: built.error || "" });
       return;
     }
+    subscribeNotify.requestSubscribeFromTap(this, ui.api, [
+      "AFTERSALES_RESULT",
+    ]);
     await ui.run(this, async () => {
-      await api.command("aftersales.open", built.payload);
-      wx.showToast({ title: "售后申请已提交", icon: "success" });
+      await ui.api.command("aftersales.open", built.payload);
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "售后申请已提交", icon: "success" });
+      }
       this.setData({
         activeTab: "list",
         reason: "",
@@ -549,22 +631,126 @@ Page({
     });
   },
 
-  onWithdrawCase(e) {
-    const id = e && e.currentTarget && e.currentTarget.dataset.id;
-    if (!id) return;
-    wx.showModal({
-      title: "撤回售后申请",
-      content: "撤回后本单将关闭，如仍有问题可重新申请（在剩余可退额度内）。",
-      confirmText: "确认撤回",
-      success: async (res) => {
-        if (!res || !res.confirm) return;
-        await ui.run(this, async () => {
-          await api.command("aftersales.withdraw", { afterSalesId: id });
-          wx.showToast({ title: "已撤回", icon: "none" });
-          await this.load();
+  withdraw(e) {
+    const id =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
+      this.data.id ||
+      "";
+    if (!id) return Promise.resolve();
+    const doWithdraw = async () => {
+      await ui.run(this, async () => {
+        await ui.api.command("aftersales.withdraw", { afterSalesId: id });
+        this.setData({
+          reason: "",
+          carrier: "",
+          trackingNo: "",
+          disputeReason: "",
+          returnCarrier: "",
+          returnTrackingNo: "",
+          returnModalOpen: false,
+          disputeModalOpen: false,
         });
-      },
-    });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "已撤回", icon: "none" });
+        }
+        await this.load();
+      });
+    };
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      return new Promise((resolve) => {
+        wx.showModal({
+          title: "撤回售后申请",
+          content: "撤回后本单将关闭，如仍有问题可重新申请（在剩余可退额度内）。",
+          confirmText: "确认撤回",
+          success: async (res) => {
+            if (res && res.confirm) await doWithdraw();
+            resolve(undefined);
+          },
+          fail: () => resolve(undefined),
+        });
+      });
+    }
+    return doWithdraw();
+  },
+
+  onWithdrawCase(e) {
+    return this.withdraw(e);
+  },
+
+  acceptCounter(e) {
+    const id =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
+      this.data.id ||
+      this.data.counterCaseId ||
+      "";
+    if (!id) return Promise.resolve();
+    const amountText =
+      (this.data.item && this.data.item.counterAmountText) ||
+      this.data.counterAmountText ||
+      "0.00";
+    const doAccept = () =>
+      ui.run(this, async () => {
+        await ui.api.command("aftersales.confirmCounter", {
+          caseId: id,
+          accept: true,
+          note: String(this.data.counterNote || "").trim() || "买家确认接受商家协商赔偿方案",
+        });
+        this.setData({ counterModalOpen: false });
+        await this.load();
+      });
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      return new Promise((resolve) => {
+        wx.showModal({
+          title: "接受商家协商方案？",
+          content: "确认接受商家协商赔付 ¥" + amountText + " 吗？",
+          confirmText: "确认接受",
+          success: async (res) => {
+            if (res && res.confirm) await doAccept();
+            resolve(undefined);
+          },
+          fail: () => resolve(undefined),
+        });
+      });
+    }
+    return doAccept();
+  },
+
+  rejectCounter(e) {
+    const id =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
+      this.data.id ||
+      this.data.counterCaseId ||
+      "";
+    if (!id) return Promise.resolve();
+    const amountText =
+      (this.data.item && this.data.item.counterAmountText) ||
+      this.data.counterAmountText ||
+      "0.00";
+    const doReject = () =>
+      ui.run(this, async () => {
+        await ui.api.command("aftersales.confirmCounter", {
+          caseId: id,
+          accept: false,
+          note: String(this.data.counterNote || "").trim() || "买家拒绝商家协商方案",
+        });
+        this.setData({ counterModalOpen: false });
+        await this.load();
+      });
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      return new Promise((resolve) => {
+        wx.showModal({
+          title: "拒绝商家协商方案？",
+          content: "确认拒绝商家当前反报价 ¥" + amountText + " 吗？",
+          confirmText: "确认拒绝",
+          success: async (res) => {
+            if (res && res.confirm) await doReject();
+            resolve(undefined);
+          },
+          fail: () => resolve(undefined),
+        });
+      });
+    }
+    return doReject();
   },
 
   onOpenCounterModal(e) {

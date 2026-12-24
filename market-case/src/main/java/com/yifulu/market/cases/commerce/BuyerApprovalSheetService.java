@@ -119,7 +119,8 @@ public class BuyerApprovalSheetService {
                     ? MarketScene.CLEARANCE
                     : MarketScene.WHOLESALE;
             require(targets.stream()
-                    .allMatch(t -> (t instanceof ClearanceLot ? MarketScene.CLEARANCE : MarketScene.WHOLESALE) == scene),
+                    .allMatch(
+                            t -> (t instanceof ClearanceLot ? MarketScene.CLEARANCE : MarketScene.WHOLESALE) == scene),
                     TradeErrorCode.ONE_SCENE_PER_ORDER);
 
             CommandValidation validation = runtime.validation();

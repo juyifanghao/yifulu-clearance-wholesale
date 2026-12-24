@@ -56,7 +56,7 @@ function loadMiniProgramDetailModel() {
 function loadMiniProgramDetailPage() {
   const detailPagePath = path.resolve(
     __dirname,
-    "../../mini-program/pages/detail/index.js",
+    "../../mini-program/subpackages/catalog/pages/detail/index.js",
   );
   const detailModelPath = path.resolve(
     __dirname,

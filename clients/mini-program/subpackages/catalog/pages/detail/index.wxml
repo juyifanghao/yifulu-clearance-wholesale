@@ -368,7 +368,8 @@
           <text class="shop-name ellipsis-1">{{item.merchantName || '源头旗舰店'}}</text>
           <seller-badge source="{{item}}" />
         </view>
-        <view class="shop-sub">点击进店逛全店好货 · 13% 增值税合规开票</view>
+        <view wx:if="{{taxPolicySummary}}" class="shop-sub">税票政策：{{taxPolicySummary}}</view>
+        <view wx:elif="{{!taxPolicySummary}}" class="shop-sub">点击进店逛全店好货 · 13% 增值税合规开票</view>
       </view>
       <text class="shop-arrow">进店 ›</text>
     </view>
@@ -503,7 +504,7 @@
             <textarea
               class="sheet-textarea"
               placeholder="可补充付款周期、自提安排或期望交付说明"
-              maxlength="200"
+              maxlength="1000"
               value="{{bidNote}}"
               bindinput="onBidNoteInput"
             />
@@ -565,10 +566,10 @@
               >{{item}}</view>
             </view>
 
-            <input
-              class="sheet-input"
+            <textarea
+              class="sheet-textarea"
               placeholder="预约备注（如到场人数、试机需求）"
-              maxlength="120"
+              maxlength="1000"
               value="{{visitNote}}"
               bindinput="onVisitNoteInput"
             />

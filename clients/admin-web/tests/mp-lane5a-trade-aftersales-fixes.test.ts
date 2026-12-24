@@ -429,7 +429,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
 
   describe("#644, #668, #674, #649(order): Order detail invoice net calc, closed gates, supported types, and mixed freight", () => {
     it("hides invoice & aftersales entry on fully-refunded CLOSED order (#644)", async () => {
-      const mp = loadMiniProgramPage("pages/order/index.js");
+      const mp = loadMiniProgramPage("subpackages/trade/pages/order/index.js");
       try {
         mp.instance.onLoad({ id: "ord_closed_refunded" });
         vi.spyOn(mp.api, "all").mockResolvedValue([]);
@@ -467,7 +467,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
       }
 
       const orderWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/order/index.wxml"),
+        path.join(MP_ROOT, "subpackages/trade/pages/order/index.wxml"),
         "utf8",
       );
       expect(orderWxml).toContain("订单已全额退款，无可开票金额");
@@ -476,7 +476,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
     });
 
     it("excludes unrefunded freight when freightInvoicable=false (#668) and enforces supportedInvoiceTypes (#674) + mixed freight (#649)", async () => {
-      const mp = loadMiniProgramPage("pages/order/index.js");
+      const mp = loadMiniProgramPage("subpackages/trade/pages/order/index.js");
       try {
         mp.instance.onLoad({ id: "ord_tax_1" });
         vi.spyOn(mp.api, "all").mockImplementation(async (view: string) => {
@@ -587,7 +587,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
       }
 
       const orderWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/order/index.wxml"),
+        path.join(MP_ROOT, "subpackages/trade/pages/order/index.wxml"),
         "utf8",
       );
       expect(orderWxml).toContain(
@@ -599,7 +599,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
 
   describe("#645: AfterSales photo upload cancel is silently ignored", () => {
     it("ignores chooseMedia:fail cancel without setting error, while showing genuine errors", async () => {
-      const mp = loadMiniProgramPage("pages/aftersales/index.js");
+      const mp = loadMiniProgramPage("subpackages/service/pages/aftersales/index.js");
       try {
         vi.spyOn(mp.api, "upload").mockRejectedValueOnce({
           errMsg: "chooseMedia:fail cancel",
@@ -622,7 +622,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
   describe("#647: wx.downloadFile 401 session cleanup across PDF & media downloads", () => {
     it("clears session and throws loginRequired on 401 in openEvidencePdf, downloadOrderMedia, order.historyImage, and aftersales remote evidence", async () => {
       // 1. openEvidencePdf + downloadOrderMedia
-      const mpOrder = loadMiniProgramPage("pages/order/index.js", {
+      const mpOrder = loadMiniProgramPage("subpackages/trade/pages/order/index.js", {
         token: "tok_expired_1",
         userId: "u_exp_1",
       });
@@ -657,7 +657,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
       }
 
       // 4. pages/aftersales hydrateRemoteEvidence & previewRemoteEvidence
-      const mpAf = loadMiniProgramPage("pages/aftersales/index.js", {
+      const mpAf = loadMiniProgramPage("subpackages/service/pages/aftersales/index.js", {
         token: "tok_expired_4",
         userId: "u_exp_4",
       });
@@ -797,7 +797,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
       expect(pureCollectPatch.quote.isMixedFreightCollect).toBe(false);
 
       const checkoutWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/checkout/index.wxml"),
+        path.join(MP_ROOT, "subpackages/trade/pages/checkout/index.wxml"),
         "utf8",
       );
       expect(checkoutWxml).toContain('type="text"');
@@ -845,7 +845,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
       }
 
       const afWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/aftersales/index.wxml"),
+        path.join(MP_ROOT, "subpackages/service/pages/aftersales/index.wxml"),
         "utf8",
       );
       expect(afWxml).toContain(
@@ -903,7 +903,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
     });
 
     it("requires wx.showModal confirmation before acceptCounter and rejectCounter (#667)", async () => {
-      const mp = loadMiniProgramPage("pages/aftersales/index.js");
+      const mp = loadMiniProgramPage("subpackages/service/pages/aftersales/index.js");
       try {
         mp.instance.setData({
           id: "as_counter_1",

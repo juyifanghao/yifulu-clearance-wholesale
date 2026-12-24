@@ -13,6 +13,7 @@ const {
   buildWechatAddressDraft,
   buildFallbackToListingPatch,
   applyCloudCheckoutContext,
+  formatCloudAddressText,
   pickDefaultCloudAddress,
   clearCheckoutDraftStorage,
 } = require("../../../../utils/checkoutContext");
@@ -163,12 +164,11 @@ Page({
     return { selections, fromCart };
   },
 
-  consumePickedAddress() {
-    const app = typeof getApp === "function" ? getApp() : null;
-    const picked = app && app.globalData ? app.globalData.pickedAddress : null;
+  onAddressSelected(picked) {
     if (!picked || !picked.id) return;
-    app.globalData.pickedAddress = null;
-    const addressText = String(picked.address || "").trim();
+    const addressText = String(
+      picked.address || formatCloudAddressText(picked) || "",
+    ).trim();
     const receiver = String(picked.receiver || "").trim();
     const phone = String(picked.phone || "").trim();
     if (!receiver || !phone) return;
@@ -183,6 +183,18 @@ Page({
       }),
     );
     this.scheduleAutoPreview();
+  },
+
+  consumePickedAddress() {
+    const app = typeof getApp === "function" ? getApp() : null;
+    const picked =
+      app && app.globalData
+        ? app.globalData.pickedAddress || app.globalData.selectedAddress
+        : null;
+    if (!picked || !picked.id) return;
+    app.globalData.pickedAddress = null;
+    app.globalData.selectedAddress = null;
+    this.onAddressSelected(picked);
   },
 
   reconcileBeforeContext() {
@@ -211,9 +223,15 @@ Page({
       });
   },
 
-  async loadContext() {
-    const selections = this.data.selections || [];
+  async loadContext(explicitSelections) {
+    const selections =
+      Array.isArray(explicitSelections) && explicitSelections.length
+        ? explicitSelections
+        : this.data.selections || [];
     if (!selections.length) return;
+    if (Array.isArray(explicitSelections) && explicitSelections.length) {
+      this.setData({ selections });
+    }
     const seq = (this._contextSeq || 0) + 1;
     this._contextSeq = seq;
     this.setData({
@@ -231,7 +249,7 @@ Page({
         }),
         fromCart: Boolean(this.data.fromCart),
       };
-      const ctx = await api.request("/api/buyer/checkout-context", "POST", payload);
+      const ctx = await ui.api.request("/api/buyer/checkout-context", "POST", payload);
       if (this._unloaded || seq !== this._contextSeq) return;
       const patch = applyCloudCheckoutContext(ctx, this.data, ui);
       patch.taxPolicySummary = summarizeTaxPolicy(patch.taxPolicy, patch.sellerType);
@@ -438,15 +456,25 @@ Page({
     this.preview();
   },
 
+  submit() {
+    return this.submitOrder();
+  },
+
   submitOrder() {
     // 必须在点击事件同步入口请求订阅授权，避免 await 丢失手势上下文
-    requestSubscribeFromTap(this, api, [
-      "ORDER_PAID",
-      "SHIPMENT_SHIPPED",
-      "PICKUP_READY",
-    ]);
+    if (
+      this.data.quote &&
+      !this.data.quoteDirty &&
+      canAutoPreviewCheckout(this.data) &&
+      (!this.data.quote.requiresDisclosureAck || this.data.disclosureAcknowledged)
+    ) {
+      requestSubscribeFromTap(this, ui.api, [
+        "SHIPMENT_CREATED",
+        "PICKUP_PREPARED",
+      ]);
+    }
     return runCheckoutSubmit(this, {
-      api,
+      api: ui.api,
       ui,
       run: ui.run,
     });

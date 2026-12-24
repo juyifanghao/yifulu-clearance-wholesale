@@ -863,7 +863,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
   it("builds and validates Mini-Program PARTIAL_ASSET_RETURN payload and keeps WXML free of inline styles", () => {
     const afterSalesView = require(path.join(mpRoot, "utils/afterSalesView.js"));
     const wxml = fs.readFileSync(
-      path.join(mpRoot, "pages/aftersales/index.wxml"),
+      path.join(mpRoot, "subpackages/service/pages/aftersales/index.wxml"),
       "utf8",
     );
     expect(wxml).not.toMatch(/\bstyle\s*=/);

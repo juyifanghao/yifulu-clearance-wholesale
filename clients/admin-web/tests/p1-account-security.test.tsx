@@ -132,7 +132,7 @@ function withMiniProgramAccountPage(
   }) => Promise<void>,
 ): Promise<void> {
   const mpRoot = path.resolve(__dirname, "../../mini-program");
-  const accountPagePath = path.join(mpRoot, "pages/account/index.js");
+  const accountPagePath = path.join(mpRoot, "pages/mine/index.js");
   const uiPath = path.join(mpRoot, "utils/ui.js");
 
   const prevPageDesc = Object.getOwnPropertyDescriptor(globalThis, "Page");
@@ -903,7 +903,7 @@ describe("P1-B: Mini-Program pages/account credential binding & password change"
   it("WXML uses zero inline style= attributes", () => {
     const wxmlPath = path.resolve(
       __dirname,
-      "../../mini-program/pages/account/index.wxml",
+      "../../mini-program/pages/mine/index.wxml",
     );
     const wxml = fs.readFileSync(wxmlPath, "utf8");
     expect(wxml).not.toMatch(/\sstyle\s*=/);

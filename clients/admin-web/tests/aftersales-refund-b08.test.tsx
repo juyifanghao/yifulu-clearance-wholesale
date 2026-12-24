@@ -831,7 +831,7 @@ describe("B08 #464: WeChat Mini-Program unshipped partial refund freight guard &
 
   it("declares explicit maxlength on mini-program aftersales WXML textareas and inputs", () => {
     const wxml = fs.readFileSync(
-      path.join(mpRoot, "pages/aftersales/index.wxml"),
+      path.join(mpRoot, "subpackages/service/pages/aftersales/index.wxml"),
       "utf8",
     );
     const textareaMatches = wxml.match(/<textarea\b[^>]*maxlength="1000"/g) ?? [];

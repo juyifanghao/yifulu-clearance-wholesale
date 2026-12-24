@@ -101,7 +101,7 @@
         </view>
 
         <!-- 对公收款户与水单上传 -->
-        <view wx:if="{{showBankPanel && bank && !bankFloorBlocked}}" class="od-bank-box">
+        <view wx:if="{{showBankPanel && bank && (order.totalCents >= 200000 || (payment && payment.channel === 'BANK')) && (!payment || payment.channel === 'BANK') && bankPayee}}" class="od-bank-box">
           <view wx:if="{{bankPayee}}" class="od-payee-info tnum">
             <view class="font-bold">户名：{{bankPayee.accountName}}</view>
             <view class="text-2">开户行：{{bankPayee.bankBranch}}</view>
@@ -189,7 +189,8 @@
         </view>
         <view class="od-sum-row flex-between">
           <text class="text-2">线上运费</text>
-          <text>+¥{{order.freightText}}</text>
+          <text wx:if="{{order.isMixedFreightCollect}}">线上运费 ¥{{order.freightText}} + 部分商品专线到付（线下结算）</text>
+          <text wx:elif="{{!order.isMixedFreightCollect}}">+¥{{order.freightText}}</text>
         </view>
         <view class="od-sum-row flex-between">
           <text class="text-2">订单总额</text>
@@ -199,6 +200,9 @@
           <text class="text-price">已退金额 / 子资产退差</text>
           <text class="text-price font-bold">-¥{{order.refundedText}}</text>
         </view>
+        <view wx:if="{{order.state === 'CLOSED' && order.netInvoiceableCents <= 0}}" class="jf-notice-bar">
+          <text>订单已全额退款，无可开票金额</text>
+        </view>
         <view class="od-sum-total flex-between">
           <text class="font-bold">可开票实付净额</text>
           <text class="text-price font-bold" style="font-size: 36rpx;">¥{{order.netInvoiceableText}}</text>
@@ -206,6 +210,7 @@
         <view class="od-meta-rows">
           <view class="text-3" style="font-size: 22rpx;">下单时间：{{order.createdText}}</view>
           <view class="text-3" style="font-size: 22rpx;" wx:if="{{order.purchasePurposeText}}">采购用途：{{order.purchasePurposeText}}</view>
+          <view class="text-3" style="font-size: 22rpx;" wx:if="{{supportedInvoiceTypesHint}}">{{supportedInvoiceTypesHint}}</view>
           <view class="text-3" style="font-size: 22rpx;" wx:if="{{taxPolicySummary}}">税票规则：{{taxPolicySummary}}</view>
         </view>
       </view>
@@ -220,7 +225,7 @@
         bindtap="cancelOrder"
       >取消订单</button>
       <button
-        wx:if="{{order.paymentState === 'PAID'}}"
+        wx:if="{{canApplyAfterSales}}"
         class="btn-soft-orange flex-1"
         bindtap="goAfterSales"
       >申请售后 / 子资产退差</button>
@@ -232,20 +237,23 @@
     </view>
   </view>
 
-  <!-- 采购单据预览抽屉 -->
-  <view wx:if="{{docVisible}}" class="sheet-mask" bindtap="closeDocumentDrawer">
+  <!-- 采购确认单预览抽屉 -->
+  <view wx:if="{{orderDocOpen || docVisible}}" class="sheet-mask" bindtap="closeOrderDocument">
     <view class="sheet-panel" catchtap="noop">
       <view class="flex-between" style="margin-bottom: 18rpx;">
-        <text class="font-bold" style="font-size: 30rpx;">《采购订单确认单》</text>
-        <button class="btn-ghost btn-sm" bindtap="closeDocumentDrawer">关闭</button>
+        <text class="font-bold" style="font-size: 30rpx;">《采购确认单》</text>
+        <button class="btn-ghost btn-sm" bindtap="closeOrderDocument">关闭</button>
       </view>
-      <view wx:if="{{docLoading}}" class="text-3" style="padding: 40rpx 0; text-align: center;">正在生成单据...</view>
-      <scroll-view wx:if="{{docData && !docLoading}}" scroll-y="true" class="od-doc-scroll tnum">
-        <view class="od-doc-meta">单号：{{docData.documentNo}}</view>
-        <view class="od-doc-meta">卖方：{{docData.sellerLegalName}}</view>
-        <view class="od-doc-meta">状态：{{docData.orderStateText}} / {{docData.paymentStateText}}</view>
-        <view class="od-doc-meta">交付：{{docData.deliveryMethodText}} · {{docData.freightSummaryText}}</view>
-        <view class="od-doc-meta">税票：{{docData.taxPromiseSummary}}</view>
+      <view wx:if="{{orderDocLoading || docLoading}}" class="text-3" style="padding: 40rpx 0; text-align: center;">正在生成单据...</view>
+      <view wx:if="{{orderDocError}}" class="jf-error-banner">{{orderDocError}}</view>
+      <scroll-view wx:if="{{(orderDoc || docData) && !docLoading && !orderDocLoading}}" scroll-y="true" class="od-doc-scroll tnum">
+        <view class="od-doc-meta">单号：{{orderDoc.documentNo || docData.documentNo}}</view>
+        <view class="od-doc-meta">卖方：{{orderDoc.sellerLegalName || docData.sellerLegalName}}</view>
+        <view class="od-doc-meta">状态：{{orderDoc.orderStateText || docData.orderStateText}} / {{orderDoc.paymentStateText || docData.paymentStateText}}</view>
+        <view class="od-doc-meta">交付：{{orderDoc.deliveryMethodText || docData.deliveryMethodText}} · {{orderDoc.freightSummaryText || docData.freightSummaryText}}</view>
+        <view class="od-doc-meta">税票：{{orderDoc.taxPromiseSummary || docData.taxPromiseSummary}}</view>
+        <view wx:if="{{orderDoc.disclosureAckDigest}}" class="od-doc-meta">瑕疵知情确认留痕：{{orderDoc.disclosureAckDigest}}</view>
+        <view wx:if="{{orderDoc.antiCounterfeitSha256}}" class="od-doc-meta">防伪核验摘要（SHA-256）：{{orderDoc.antiCounterfeitSha256}}</view>
         <view class="divider" style="margin: 14rpx 0;"></view>
         <view wx:for="{{docData.lines}}" wx:key="lineId" class="od-doc-line flex-between">
           <text class="flex-1 ellipsis-1">{{item.title}} ×{{item.quantity}}</text>
@@ -261,7 +269,7 @@
           <text class="text-emerald font-bold">¥{{docData.netPaidText}}</text>
         </view>
       </scroll-view>
-      <button wx:if="{{docData}}" class="btn-primary-orange btn-block" style="margin-top: 20rpx;" bindtap="copyDocumentText">一键复制确认单摘要</button>
+      <button wx:if="{{orderDoc || docData}}" class="btn-primary-orange btn-block" style="margin-top: 20rpx;" bindtap="copyOrderDocumentSummary">复制确认单摘要</button>
     </view>
   </view>
 </view>

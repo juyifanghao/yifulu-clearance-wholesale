@@ -725,7 +725,7 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     const req = createRequire(import.meta.url);
     const uiPath = req.resolve("../../mini-program/utils/ui.js");
     const quotesPagePath = req.resolve(
-      "../../mini-program/pages/quotes/index.js",
+      "../../mini-program/subpackages/service/pages/quotes/index.js",
     );
     const originalUiCache = req.cache[uiPath];
     delete req.cache[quotesPagePath];
@@ -815,13 +815,13 @@ describe("B07 Buyer Inquiry Stats Parity & Real-Time Appointment Expiry (#627, #
     const req = createRequire(import.meta.url);
     const uiPath = req.resolve("../../mini-program/utils/ui.js");
     const aftersalesPagePath = req.resolve(
-      "../../mini-program/pages/aftersales/index.js",
+      "../../mini-program/subpackages/service/pages/aftersales/index.js",
     );
     const invoicesPagePath = req.resolve(
-      "../../mini-program/pages/invoices/index.js",
+      "../../mini-program/subpackages/service/pages/invoices/index.js",
     );
     const orderPagePath = req.resolve(
-      "../../mini-program/pages/order/index.js",
+      "../../mini-program/subpackages/trade/pages/order/index.js",
     );
     const originalUiCache = req.cache[uiPath];
     const g = globalThis as Record<string, unknown>;

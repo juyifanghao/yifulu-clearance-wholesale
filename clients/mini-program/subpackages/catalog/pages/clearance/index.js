@@ -64,6 +64,8 @@ Page({
     activeFilter: "ALL",
     activeSort: "DEFAULT",
     names: {},
+    categories: [],
+    category: "",
     rawItems: [],
     items: [],
     cursor: "",
@@ -75,7 +77,7 @@ Page({
   },
 
   onPullDownRefresh() {
-    this.load("").finally(() => {
+    this.bootstrap().finally(() => {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
@@ -88,9 +90,17 @@ Page({
 
   async bootstrap() {
     try {
-      const categories = await ui.api.request("/api/categories").catch(() => []);
+      const categories = await ui.api
+        .request("/api/categories?scene=CLEARANCE")
+        .catch(() => []);
+      const list = Array.isArray(categories) ? categories : [];
+      const currentCategory = this.data.category || "";
+      const stillValid =
+        !currentCategory || list.some((c) => c && c.code === currentCategory);
       this.setData({
-        names: ui.categoryNames(Array.isArray(categories) ? categories : []),
+        categories: list,
+        names: ui.categoryNames(list),
+        category: stillValid ? currentCategory : "",
       });
     } catch (ignored) {}
     return this.load("");

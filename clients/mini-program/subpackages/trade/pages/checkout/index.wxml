@@ -90,6 +90,7 @@
             >
               <view class="flex-between">
                 <text class="co-pp-name">{{item.name}}</text>
+                <text wx:if="{{item.supportsHeavyClearance}}" class="tag-indigo">支持重货</text>
                 <text class="tag-emerald" wx:if="{{item.selected}}">已选</text>
               </view>
               <view class="co-pp-info">{{item.address}}</view>
@@ -98,10 +99,16 @@
               </view>
             </view>
           </view>
-          <view wx:if="{{pickupPoints.length === 0 && shopPickupAddress}}" class="co-pp-card co-pp-selected">
+          <view wx:if="{{pickupPoints.length === 0 && shopPickupAddress && !isTakeAllClearance && !pickupPointsRestricted && !pickupUnavailable}}" class="co-pp-card co-pp-selected">
             <view class="co-pp-name">{{shopName || '自营仓库'}}自提点</view>
             <view class="co-pp-info">{{shopPickupAddress}}</view>
             <view class="co-pp-info tnum" wx:if="{{shopPhone}}">联系电话：{{shopPhone}}</view>
+          </view>
+          <view wx:elif="{{pickupBlocked}}" class="jf-error-banner">
+            <text>{{pickupUnavailableReason || '当前商品暂无符合条件的自提仓库，请返回更换或联系商家'}}</text>
+          </view>
+          <view wx:elif="{{pickupPoints.length === 0 && (isTakeAllClearance || pickupPointsRestricted)}}" class="jf-notice-bar">
+            <text>{{pickupUnavailableReason || '暂无支持重型清仓的自提仓库，请改选快递物流'}}</text>
           </view>
 
           <view class="jf-form-row">
@@ -119,7 +126,7 @@
             <input
               class="jf-form-input tnum"
               type="text"
-              placeholder="用于接收8位自提核销码"
+              placeholder="手机号或固话（如 0571-88880011）"
               value="{{phone}}"
               data-field="phone"
               bindinput="onContactInput"
@@ -157,9 +164,9 @@
         <view wx:for="{{clearanceDisclosures}}" wx:key="title" class="co-disc-item">
           <view class="font-bold" style="font-size: 24rpx;" wx:if="{{item.title}}">{{item.title}}</view>
           <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.conditionText}}">成色：{{item.conditionText}}</view>
-          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.defects}}">瑕疵/说明：{{item.defects}}</view>
-          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.handoverTerms}}">交接：{{item.handoverTerms}}</view>
-          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.afterSalesTerms}}">售后：{{item.afterSalesTerms}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.defects}}">瑕疵说明：{{item.defects}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.handoverTerms}}">交接说明：{{item.handoverTerms}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.afterSalesTerms}}">售后/质保条款：{{item.afterSalesTerms}}</view>
         </view>
         <view wx:if="{{quote && quote.requiresDisclosureAck}}" class="co-ack-row flex-row" bindtap="toggleDisclosureAck">
           <view class="co-ack-box {{disclosureAcknowledged ? 'co-ack-checked' : ''}}">
@@ -229,7 +236,8 @@
           </view>
           <view class="co-sum-row flex-between">
             <text class="text-2">线上运费（{{quote.deliveryText}}）</text>
-            <text class="text-1 font-medium">+¥{{quote.freightText}}</text>
+            <text wx:if="{{quote.isMixedFreightCollect}}" class="text-1 font-medium">线上运费 ¥{{quote.freightText}} + 部分商品专线到付（线下结算）</text>
+            <text wx:elif="{{!quote.isMixedFreightCollect}}" class="text-1 font-medium">+¥{{quote.freightText}}</text>
           </view>
           <view wx:if="{{quote.estimatedFreightRangeText}}" class="co-sub-hint">{{quote.estimatedFreightRangeText}}</view>
           <view class="co-sum-total flex-between">

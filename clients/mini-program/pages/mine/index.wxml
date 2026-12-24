@@ -62,8 +62,8 @@
   <view wx:if="{{!loggedIn}}" class="jf-card mine-guest-card">
     <view class="flex-between">
       <view class="flex-1">
-        <view class="font-bold text-1" style="font-size: 30rpx;">登录后同步企业采购工作台</view>
-        <view class="text-2" style="font-size: 24rpx; margin-top: 6rpx;">查看常购清单一键复购、云端收藏、13% 数电专票与对公地址簿</view>
+        <view class="font-bold text-1 mine-guest-title">登录后同步企业采购工作台</view>
+        <view class="text-2 mine-guest-sub">快速复购与电子发票</view>
       </view>
       <button class="btn-primary-orange btn-sm shrink-0 mine-guest-cta" bindtap="onGoLogin">立即登录</button>
     </view>
@@ -88,17 +88,18 @@
           bindtap="onFrequentSceneTap"
         >批发</text>
         <text
-          class="mine-pill {{frequentScene === 'CLEARANCE' ? 'mine-pill-active' : ''}}"
+          wx:if="{{clearanceEnabled}}" class="frequent-tab mine-pill {{frequentScene === 'CLEARANCE' ? 'mine-pill-active' : ''}}"
           data-scene="CLEARANCE"
           bindtap="onFrequentSceneTap"
         >清仓</text>
       </view>
     </view>
 
-    <view wx:if="{{frequentError}}" class="text-3" style="font-size: 24rpx; padding: 12rpx 0;">{{frequentError}}</view>
-    <view wx:elif="{{frequentLoading && !frequentItems.length}}" class="text-3" style="font-size: 24rpx; padding: 20rpx 0; text-align: center;">常购清单加载中…</view>
+    <view wx:if="{{frequentError}}" class="text-3 mine-inline-msg">{{frequentError}}</view>
+    <view wx:elif="{{frequentLoading && !frequentItems.length}}" class="text-3 mine-inline-loading">常购清单加载中…</view>
     <view wx:elif="{{!frequentItems.length}}" class="mine-empty-inline">
       <text class="text-3">下单完成后将自动沉淀常购商品与上次实购箱数</text>
+      <navigator class="mine-empty-link" url="{{emptyBrowseUrl}}">{{emptyBrowseText}}</navigator>
     </view>
 
     <view wx:elif="{{frequentItems.length}}" class="mine-freq-list">
@@ -139,7 +140,7 @@
   <!-- 我的云端收藏模块 -->
   <view wx:if="{{loggedIn}}" class="jf-card mine-section-card">
     <view class="jf-section-head">
-      <view class="flex-row" style="gap: 10rpx;">
+      <view class="flex-row mine-fav-head-row">
         <text class="jf-section-title">云端收藏</text>
         <text class="tag-outline tnum">{{favoriteItems.length}}</text>
       </view>
@@ -151,8 +152,8 @@
       >清理失效({{favoriteStaleCount}})</button>
     </view>
 
-    <view wx:if="{{favoriteError}}" class="text-3" style="font-size: 24rpx; padding: 12rpx 0;">{{favoriteError}}</view>
-    <view wx:elif="{{favoriteLoading && !favoriteItems.length}}" class="text-3" style="font-size: 24rpx; padding: 20rpx 0; text-align: center;">收藏列表加载中…</view>
+    <view wx:if="{{favoriteError}}" class="text-3 mine-inline-msg">{{favoriteError}}</view>
+    <view wx:elif="{{favoriteLoading && !favoriteItems.length}}" class="text-3 mine-inline-loading">收藏列表加载中…</view>
     <view wx:elif="{{!favoriteItems.length}}" class="mine-empty-inline">
       <text class="text-3">暂无云端收藏，浏览商品时点击星标即可跨端同步</text>
     </view>
@@ -172,10 +173,10 @@
             <text class="{{item.sceneClass}}">{{item.sceneText}}</text>
             <text class="mine-item-title ellipsis-1 flex-1">{{item.title}}</text>
           </view>
-          <view class="flex-row" style="gap: 12rpx; margin-top: 8rpx;">
+          <view class="flex-row mine-fav-meta-row">
             <text wx:if="{{item.available && item.priceText}}" class="mine-fav-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
             <text wx:elif="{{!item.available}}" class="tag-outline">已失效/下架</text>
-            <text wx:if="{{item.shopName}}" class="text-3 ellipsis-1" style="font-size: 22rpx;">{{item.shopName}}</text>
+            <text wx:if="{{item.shopName}}" class="text-3 ellipsis-1 mine-fav-shop">{{item.shopName}}</text>
           </view>
         </view>
         <button
@@ -219,14 +220,16 @@
       <text class="mine-menu-arrow">›</text>
     </view>
 
-    <view wx:if="{{clearanceEnabled}}" class="mine-menu-row" data-url="/subpackages/service/pages/quotes/index" data-auth="1" bindtap="onNavService">
-      <image class="mine-menu-icon" src="/assets/icons/srv-quote.png" mode="aspectFit" />
-      <view class="flex-1">
-        <view class="mine-menu-label">我的清仓议价与到仓看货</view>
-        <view class="mine-menu-desc">实时跟进目标出价、还价有效期与看货预约</view>
+    <navigator wx:if="{{clearanceEnabled}}" class="quick-tool-item" url="/subpackages/service/pages/quotes/index">
+      <view class="mine-menu-row">
+        <image class="mine-menu-icon" src="/assets/icons/srv-quote.png" mode="aspectFit" />
+        <view class="flex-1">
+          <view class="mine-menu-label">我的清仓议价与到仓看货</view>
+          <view class="mine-menu-desc">实时跟进目标出价、还价有效期与看货预约</view>
+        </view>
+        <text class="mine-menu-arrow">›</text>
       </view>
-      <text class="mine-menu-arrow">›</text>
-    </view>
+    </navigator>
 
     <view class="mine-menu-row" data-url="/subpackages/service/pages/aftersales/index" data-auth="1" bindtap="onNavService">
       <image class="mine-menu-icon" src="/assets/icons/srv-aftersales.png" mode="aspectFit" />
@@ -237,10 +240,10 @@
       <text class="mine-menu-arrow">›</text>
     </view>
 
-    <view class="mine-menu-row" bindtap="onOpenSecurity">
+    <view class="mine-menu-row" bindtap="openSecurityModal">
       <image class="mine-menu-icon" src="/assets/icons/srv-account.png" mode="aspectFit" />
       <view class="flex-1">
-        <view class="mine-menu-label">账号安全与 PC 登录凭证</view>
+        <view class="mine-menu-label">PC端账号绑定 / 修改密码</view>
         <view class="mine-menu-desc">{{hasPcLogin ? '已设置 PC 账密，可修改密码或注销' : '设置 PC 登录账号密码、注销账号'}}</view>
       </view>
       <text class="mine-menu-arrow">›</text>
@@ -296,6 +299,12 @@
       </view>
 
       <view wx:if="{{securityTab === 'password'}}" class="mine-sec-body">
+        <view wx:if="{{securityLoading}}" class="mine-inline-loading">正在核对账号信息…</view>
+        <view wx:elif="{{securityLoadError}}" class="mine-sec-load-err">
+          <view class="mine-inline-err">{{securityLoadError}}</view>
+          <button class="btn-soft-orange btn-sm" bindtap="openSecurityModal">重新加载</button>
+        </view>
+        <block wx:else="">
         <view wx:if="{{pwdMode === 'bind'}}" class="jf-form-row">
           <text class="jf-form-label">PC 登录名</text>
           <input
@@ -339,18 +348,19 @@
             bindinput="onFormInput"
           />
         </view>
-        <view wx:if="{{pwdError}}" class="mine-inline-err">{{pwdError}}</view>
+        <view wx:if="{{pwdError || securityError}}" class="mine-inline-err">{{pwdError || securityError}}</view>
         <button
           class="btn-primary-orange btn-block mine-sheet-submit"
           disabled="{{busy}}"
           bindtap="onSubmitPassword"
         >{{pwdMode === 'change' ? '保存新密码' : '绑定 PC 登录凭证'}}</button>
+        </block>
       </view>
 
       <view wx:elif="{{securityTab === 'delete'}}" class="mine-sec-body">
         <view class="mine-danger-box">
-          <view class="font-bold" style="color: #B91C1C; margin-bottom: 8rpx;">注销不可逆，请谨慎操作</view>
-          <view style="font-size: 24rpx; color: #7F1D1D; line-height: 1.55;">
+          <view class="font-bold mine-danger-title">注销不可逆，请谨慎操作</view>
+          <view class="mine-danger-desc">
             注销后账号与登录凭证将永久失效。如仍有未完结订单、进行中售后或待红冲发票，系统将阻止注销以保障账税安全。
           </view>
         </view>

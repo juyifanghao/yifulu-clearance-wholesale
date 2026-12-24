@@ -271,7 +271,7 @@ describe("Triage Mini-Program Fixes (#704, #705, #706, #726, #727)", () => {
     });
 
     it("annotates profile compatibility and isolates sheetError from page-level error in pages/invoices/index.js", async () => {
-      const mp = loadMiniProgramPage("pages/invoices/index.js");
+      const mp = loadMiniProgramPage("subpackages/service/pages/invoices/index.js");
       try {
         const commandCalls: Array<{ name: string; payload: unknown }> = [];
         vi.spyOn(mp.api, "all").mockImplementation(async (view: string) => {
@@ -396,7 +396,7 @@ describe("Triage Mini-Program Fixes (#704, #705, #706, #726, #727)", () => {
       }
 
       const wxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/invoices/index.wxml"),
+        path.join(MP_ROOT, "subpackages/service/pages/invoices/index.wxml"),
         "utf8",
       );
       expect(wxml).toContain('wx:if="{{sheetError}}"');
@@ -407,7 +407,7 @@ describe("Triage Mini-Program Fixes (#704, #705, #706, #726, #727)", () => {
     });
 
     it("#726: pages/invoices/index.js propagates HTTP 500 from orders fetch instead of showing fake empty list", async () => {
-      const mp = loadMiniProgramPage("pages/invoices/index.js");
+      const mp = loadMiniProgramPage("subpackages/service/pages/invoices/index.js");
       try {
         vi.spyOn(mp.api, "all").mockImplementation(async (view: string) => {
           if (view === "orders") {

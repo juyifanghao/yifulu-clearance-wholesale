@@ -44,6 +44,7 @@ function formatCountdown(deadlineIso) {
 Page({
   _unloaded: false,
   _timer: null,
+  _expiryTimer: null,
 
   data: {
     loggedIn: false,
@@ -74,12 +75,28 @@ Page({
     wechat: false,
     countdownText: "",
     pickupCodes: {},
+    pickup: "",
+    pickupParcel: "",
     primaryPickupCode: "",
     primaryPickupCodeDisplay: "",
     trackingMap: {},
     bankNote: "",
+    payerNote: "",
     showBankPanel: false,
+    invoiceFormOpen: false,
+    invoiceForm: { invoiceType: "NORMAL" },
+    supportsNormalInvoice: true,
+    supportsSpecialInvoice: false,
+    supportedInvoiceTypesHint: "",
+    canRequestInvoice: false,
+    canApplyAfterSales: false,
     docVisible: false,
+    docOpen: false,
+    orderDocOpen: false,
+    orderDocLoading: false,
+    orderDocError: "",
+    orderDoc: null,
+    orderDocCopyText: "",
     docLoading: false,
     docData: null,
     docCopyText: "",
@@ -133,41 +150,118 @@ Page({
     });
   },
 
+  clearExpiryTimer() {
+    this.clearCountdownTimer();
+  },
+
   clearCountdownTimer() {
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
     }
+    if (this._expiryTimer) {
+      clearTimeout(this._expiryTimer);
+      this._expiryTimer = null;
+    }
+  },
+
+  scheduleExpiryRefresh(nowMs) {
+    this.clearCountdownTimer();
+    const o = this.data.order;
+    if (!o) return;
+    const now = typeof nowMs === "number" ? nowMs : Date.now();
+    const deadlines = [];
+    const payDeadline = o.payDeadline || o.paymentExpiresAt || o.expiresAt || "";
+    if (payDeadline && o.state === "PENDING_PAYMENT") deadlines.push(payDeadline);
+    for (const sh of this.data.shipments || []) {
+      if (sh && sh.method === "PICKUP" && sh.pickupExpiresAt) {
+        deadlines.push(sh.pickupExpiresAt);
+      }
+    }
+    const { nextExpiryDelayMs } = require("../../../../utils/clearanceValidity");
+    const delay = nextExpiryDelayMs(deadlines, now);
+    if (delay !== null && delay > 0) {
+      this._expiryTimer = setTimeout(() => {
+        this._expiryTimer = null;
+        this.refreshExpiryView(Date.now());
+      }, delay);
+      this._timer = this._expiryTimer;
+    }
+  },
+
+  refreshExpiryView(nowMs) {
+    const o = this.data.order;
+    if (!o) return;
+    const now = typeof nowMs === "number" ? nowMs : Date.now();
+    const deadline = o.payDeadline || o.paymentExpiresAt || o.expiresAt || "";
+    const ms = deadline ? Date.parse(String(deadline).trim()) : NaN;
+    const payExpired = Number.isFinite(ms) && ms <= now;
+    let nextOrder = o;
+    if (payExpired && o.state === "PENDING_PAYMENT") {
+      nextOrder = Object.assign({}, o, { payExpired: true });
+    }
+    let anyPickupExpired = false;
+    const nextShipments = (this.data.shipments || []).map((sh) => {
+      if (!sh || sh.method !== "PICKUP" || !sh.pickupExpiresAt) return sh;
+      const pMs = Date.parse(String(sh.pickupExpiresAt).trim());
+      if (Number.isFinite(pMs) && pMs <= now) {
+        anyPickupExpired = true;
+        return Object.assign({}, sh, {
+          pickupExpired: true,
+          stateText: "自提已过期",
+        });
+      }
+      return sh;
+    });
+    const patch = {
+      order: nextOrder,
+      shipments: nextShipments,
+    };
+    if (payExpired) {
+      patch.countdownText = "已超过支付时限";
+      patch.payExpired = true;
+    }
+    if (anyPickupExpired) {
+      patch.pickup = "";
+      patch.primaryPickupCode = "";
+      patch.primaryPickupCodeDisplay = "";
+    }
+    this.setData(patch);
+    if (payExpired && !this.data.shipments.length) {
+      this.clearCountdownTimer();
+    }
   },
 
   startCountdownTimer() {
-    this.clearCountdownTimer();
+    this.scheduleExpiryRefresh(Date.now());
     const o = this.data.order;
     if (!o || o.state !== "PENDING_PAYMENT") {
       this.setData({ countdownText: "" });
       return;
     }
-    const deadline = o.payDeadline || o.expiresAt || "";
+    const deadline = o.payDeadline || o.paymentExpiresAt || o.expiresAt || "";
     if (!deadline) return;
-    const tick = () => {
-      if (this._unloaded) return;
-      const text = formatCountdown(deadline);
-      this.setData({ countdownText: text });
-      if (text === "已超过支付时限") {
-        this.clearCountdownTimer();
-        return;
-      }
-      this._timer = setTimeout(tick, 1000);
-    };
-    tick();
+    const text = formatCountdown(deadline);
+    this.setData({ countdownText: text });
+    if (!this._expiryTimer && text !== "已超过支付时限") {
+      this._timer = setTimeout(() => {
+        if (!this._unloaded) this.startCountdownTimer();
+      }, 1000);
+      this._expiryTimer = this._timer;
+    }
+  },
+
+  load() {
+    return this.loadOrder();
   },
 
   async loadOrder() {
+    const apiRef = ui.api;
     const id = this.data.orderId;
     if (!id) return;
     this.setData({ loading: !this.data.order, error: "", authState: "" });
     try {
-      const order = await api.request("/api/resources/orders/" + encodeURIComponent(id));
+      const order = await apiRef.request("/api/resources/orders/" + encodeURIComponent(id));
       if (this._unloaded) return;
       const [
         healthRes,
@@ -179,15 +273,15 @@ Page({
         vouchRes,
         shopRes,
       ] = await Promise.allSettled([
-        api.request("/api/health"),
-        api.all("shipments", { orderId: id }),
-        api.all("payments", { orderId: id }),
-        api.all("aftersales", { orderId: id }),
-        api.all("invoices", { orderId: id }),
-        api.all("invoiceProfiles"),
-        api.all("vouchers"),
+        apiRef.request("/api/health"),
+        apiRef.all("shipments", { orderId: id }),
+        apiRef.all("payments", { orderId: id }),
+        apiRef.all("aftersales", { orderId: id }),
+        apiRef.all("invoices", { orderId: id }),
+        apiRef.all("invoiceProfiles"),
+        apiRef.all("vouchers"),
         order && order.merchantId
-          ? api.request("/api/shops/" + encodeURIComponent(order.merchantId))
+          ? apiRef.request("/api/shops/" + encodeURIComponent(order.merchantId))
           : Promise.resolve(null),
       ]);
       if (this._unloaded) return;
@@ -220,23 +314,84 @@ Page({
 
       const rawPayment = (payments || []).find((x) => x && x.orderId === order.id) || null;
       const bankFloorBlocked = isMobileBankFloorBlocked(order, rawPayment);
+      // #668/#674/#649: exclude unrefunded freight when freightInvoicable=false & annotate supported invoice types
+      const snap = (order && order.taxPolicySnapshot) || (shop && shop.taxPolicy) || null;
+      const supportedTypes = snap && Array.isArray(snap.supportedInvoiceTypes)
+        ? snap.supportedInvoiceTypes
+        : order && order.sellerType === "SELF_OPERATED"
+          ? ["NORMAL", "SPECIAL"]
+          : ["NORMAL"];
+      const supportsNormalInvoice = supportedTypes.includes("NORMAL");
+      const supportsSpecialInvoice = supportedTypes.includes("SPECIAL");
+      const supportedInvoiceTypesHint =
+        supportsNormalInvoice && supportsSpecialInvoice
+          ? "支持开具增值税普通发票 / 专用发票"
+          : supportsNormalInvoice
+            ? "仅支持开具增值税普通发票"
+            : supportsSpecialInvoice
+              ? "仅支持开具增值税专用发票"
+              : "暂不支持线上电子开票";
+      if (statePatch.order) {
+        const isMixedFreightCollect = Boolean(
+          order && order.freightMode === "FREIGHT_COLLECT" && Number(order.freightCents || 0) > 0,
+        );
+        const orderPatch = { isMixedFreightCollect };
+        if (snap && snap.freightInvoicable === false) {
+          const total = Math.max(0, Number(order.totalCents || 0));
+          const rb = (order && order.refundBudget) || {};
+          const refundedTotal = Math.max(0, Number(rb.refunded || 0));
+          const freightCents = Math.max(0, Number(order.freightCents || 0));
+          const freightRefunded = Math.max(0, Number(rb.freightPaid || 0));
+          const unrefundedFreight = Math.max(0, freightCents - freightRefunded);
+          const adjustedNet = Math.max(0, total - refundedTotal - unrefundedFreight);
+          orderPatch.netInvoiceableCents = adjustedNet;
+          orderPatch.netInvoiceableText = ui.money(adjustedNet);
+          orderPatch.excludedFreightCents = unrefundedFreight;
+          orderPatch.excludedFreightText = unrefundedFreight > 0 ? ui.money(unrefundedFreight) : "";
+        }
+        statePatch.order = Object.assign({}, statePatch.order, orderPatch);
+      }
+      if (Array.isArray(statePatch.invoiceProfiles)) {
+        statePatch.invoiceProfiles = statePatch.invoiceProfiles.map((p) => {
+          const supported =
+            p && p.invoiceType === "SPECIAL"
+              ? supportsSpecialInvoice
+              : supportsNormalInvoice;
+          return Object.assign({}, p, { supported });
+        });
+      }
+      const netInv = Number(
+        (statePatch.order && statePatch.order.netInvoiceableCents) || 0,
+      );
+      const isClosedZero =
+        order && order.state === "CLOSED" && netInv <= 0;
+      const canRequestInvoice =
+        Boolean(statePatch.canRequestOnlineInvoice) && !isClosedZero && netInv > 0;
+      const canApplyAfterSales =
+        Boolean(order && order.paymentState === "PAID") && !isClosedZero;
 
-      // 填充兜底商品缩略图
+      // 填充兜底商品缩略图（仅保留缓存/直链，未命中时交由 prefetchOrderLineThumbs 拉取认证订单媒体）
       if (statePatch.order && Array.isArray(statePatch.order.lines)) {
         statePatch.order.lines = statePatch.order.lines.map((ln) =>
           Object.assign({}, ln, {
-            thumb:
-              ln.thumb ||
-              routes.resolveFallbackProductImage(
-                { title: ln.title, scene: statePatch.order.scene },
-                statePatch.order.scene,
-              ),
+            thumb: ln.thumb || "",
           }),
         );
       }
 
       this.setData(
-        Object.assign({ loading: false, bankFloorBlocked }, statePatch),
+        Object.assign(
+          {
+            loading: false,
+            bankFloorBlocked,
+            canRequestInvoice,
+            canApplyAfterSales,
+            supportsNormalInvoice,
+            supportsSpecialInvoice,
+            supportedInvoiceTypesHint,
+          },
+          statePatch,
+        ),
       );
       this.startCountdownTimer();
       this.prefetchOrderLineThumbs(statePatch.order);
@@ -276,6 +431,40 @@ Page({
         order: Object.assign({}, this.data.order, { lines: nextLines }),
       });
     }
+  },
+
+  async code(e) {
+    const o = this.data.order;
+    if (
+      this.data.busy ||
+      (o && (o.hasAfterSalesHold || Number(o.heldRefundCents || 0) > 0))
+    ) {
+      return;
+    }
+    const shipmentId =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
+      "";
+    if (shipmentId) {
+      try {
+        const res = await ui.api.request(
+          "/api/pickup-code/" + encodeURIComponent(shipmentId),
+        );
+        const code = (res && res.code) || "";
+        if (code) {
+          const nextCodes = Object.assign({}, this.data.pickupCodes, {
+            [shipmentId]: code,
+          });
+          this.setData({
+            pickupCodes: nextCodes,
+            pickup: code,
+            primaryPickupCode: code,
+            primaryPickupCodeDisplay: formatPickupCodeDisplay(code),
+          });
+        }
+      } catch (ignored) {}
+      return;
+    }
+    return this.loadPickupCodesForShipments(this.data.shipments || []);
   },
 
   async loadPickupCodesForShipments(shipments) {
@@ -422,29 +611,78 @@ Page({
     this.setData({ bankNote: e.detail.value });
   },
 
+  async historyImage(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const orderId = ds.orderId || this.data.orderId;
+    const evidenceId = ds.id || ds.evidenceId || "";
+    if (!orderId || !evidenceId) return;
+    try {
+      const tempPath = await ui.api.downloadOrderMedia(orderId, evidenceId);
+      if (typeof ui.api.session === "function" && !ui.api.session()) {
+        this.setData({
+          error: "登录已失效，请重新登录",
+          authState: "LOGIN_REQUIRED",
+        });
+        return;
+      }
+      if (tempPath && typeof wx !== "undefined" && typeof wx.previewImage === "function") {
+        wx.previewImage({ current: tempPath, urls: [tempPath] });
+      }
+    } catch (err) {
+      this.setData({
+        error: (err && err.message) || "图片加载失败",
+        errorRef: (err && err.ref) || "",
+        authState: err && err.loginRequired ? "LOGIN_REQUIRED" : this.data.authState,
+      });
+    }
+  },
+
+  voucher() {
+    return this.uploadBankVoucher();
+  },
+
   uploadBankVoucher() {
     const o = this.data.order;
-    if (!o) return;
-    const check = validateBankVoucherSubmission(this.data.bankNote, this.data.payment);
+    if (!o) return Promise.resolve();
+    if (this.data.bankFloorBlocked) {
+      this.setData({ error: "¥2,000 以下订单请使用微信支付，暂不支持对公转账" });
+      return Promise.resolve();
+    }
+    const check = validateBankVoucherSubmission(
+      this.data.payerNote !== undefined ? this.data.payerNote : this.data.bankNote,
+      this.data.payment,
+    );
     if (!check.ok) {
-      wx.showToast({ title: check.error || "请检查水单备注", icon: "none" });
-      return;
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: check.error || "请检查水单备注", icon: "none" });
+      }
+      return Promise.resolve();
     }
     return ui.run(this, async () => {
-      const uploaded = await api.upload("PAYMENT_VOUCHER");
+      let picked = null;
+      if (typeof ui.api.pickImage === "function") {
+        picked = await ui.api.pickImage();
+        if (!picked) return;
+      }
+      const uploaded = await ui.api.upload("PAYMENT_VOUCHER", picked);
+      const evidenceId =
+        (uploaded && uploaded.id) ||
+        (typeof uploaded === "string" ? uploaded : "");
       let payment = this.data.payment;
       if (!payment) {
-        payment = await api.command("payment.create", {
+        payment = await ui.api.command("payment.create", {
           orderId: o.id,
           channel: "BANK",
         });
       }
-      await api.command("payment.voucher", {
+      await ui.api.command("payment.voucher", {
         paymentId: payment.id,
-        evidenceIds: [uploaded.id],
+        evidenceIds: evidenceId ? [evidenceId] : [],
         payerNote: check.note || "",
       });
-      wx.showToast({ title: "回单已提交待审核", icon: "success" });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "回单已提交待审核", icon: "success" });
+      }
       this.setData({ bankNote: "", showBankPanel: false });
       await this.loadOrder();
     });
@@ -529,26 +767,121 @@ Page({
     });
   },
 
+  openInvoiceForm() {
+    if (!this.data.canRequestInvoice) return;
+    const firstSupported = (this.data.invoiceProfiles || []).find(
+      (p) => p && p.supported !== false,
+    );
+    const defaultType = firstSupported
+      ? firstSupported.invoiceType
+      : this.data.supportsNormalInvoice
+        ? "NORMAL"
+        : "SPECIAL";
+    this.setData({
+      invoiceFormOpen: true,
+      selectedProfileId: firstSupported ? firstSupported.id : "__INLINE__",
+      invoiceForm: Object.assign({}, this.data.invoiceForm || {}, {
+        invoiceType: defaultType,
+      }),
+    });
+  },
+
+  pickInvoiceProfile(e) {
+    const id =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
+      "__INLINE__";
+    if (id !== "__INLINE__") {
+      const prof = (this.data.invoiceProfiles || []).find((p) => p && p.id === id);
+      if (prof && prof.supported === false) return;
+    }
+    this.setData({ selectedProfileId: id });
+  },
+
+  pickInvoiceType(e) {
+    const val =
+      (e && e.currentTarget && e.currentTarget.dataset && (e.currentTarget.dataset.value || e.currentTarget.dataset.val)) ||
+      "NORMAL";
+    if (val === "SPECIAL" && !this.data.supportsSpecialInvoice) return;
+    if (val === "NORMAL" && !this.data.supportsNormalInvoice) return;
+    this.setData({
+      invoiceForm: Object.assign({}, this.data.invoiceForm || {}, {
+        invoiceType: val,
+      }),
+    });
+  },
+
+  openOrderDocument() {
+    return this.openDocumentDrawer();
+  },
+
+  copyOrderDocumentSummary() {
+    const text = this.data.orderDocCopyText || this.data.docCopyText || "";
+    if (!text) return;
+    if (typeof wx !== "undefined" && typeof wx.setClipboardData === "function") {
+      wx.setClipboardData({
+        data: text,
+        success: () => {
+          if (typeof wx.showToast === "function") {
+            wx.showToast({ title: "采购确认单摘要已复制", icon: "success" });
+          }
+        },
+      });
+    } else {
+      ui.copyText(text, "采购确认单摘要已复制");
+    }
+  },
+
+  closeOrderDocument() {
+    this.closeDocumentDrawer();
+  },
+
   async openDocumentDrawer() {
     if (!this.data.orderId) return;
-    this.setData({ docVisible: true, docLoading: true, docData: null });
+    this.setData({
+      docVisible: true,
+      docOpen: true,
+      orderDocOpen: true,
+      docLoading: true,
+      orderDocLoading: true,
+      orderDocError: "",
+      docData: null,
+      orderDoc: null,
+    });
     try {
-      const rawDoc = await api.orderDocument(this.data.orderId);
+      const rawDoc = await ui.api.request(
+        "/api/orders/" + encodeURIComponent(this.data.orderId) + "/document",
+        "GET",
+      );
       const doc = normalizeOrderDocument(rawDoc, this.data.order);
       const copyText = buildOrderDocumentCopyText(doc, this.data.order);
       this.setData({
         docLoading: false,
+        orderDocLoading: false,
         docData: doc,
+        orderDoc: doc,
         docCopyText: copyText,
+        orderDocCopyText: copyText,
       });
     } catch (e) {
-      this.setData({ docLoading: false });
-      wx.showToast({ title: (e && e.message) || "采购单据加载失败", icon: "none" });
+      const msg = (e && e.message) || "采购单据加载失败";
+      const loginReq = Boolean(e && e.loginRequired);
+      this.setData({
+        docLoading: false,
+        orderDocLoading: false,
+        orderDocError: msg,
+        docVisible: loginReq ? false : this.data.docVisible,
+        docOpen: loginReq ? false : this.data.docOpen,
+        orderDocOpen: loginReq ? false : this.data.orderDocOpen,
+        authState: loginReq ? "LOGIN_REQUIRED" : this.data.authState,
+      });
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: msg, icon: "none" });
+      }
     }
   },
 
   closeDocumentDrawer() {
-    this.setData({ docVisible: false });
+    this.setData({ docVisible: false, docOpen: false, orderDocOpen: false });
   },
 
   copyDocumentText() {

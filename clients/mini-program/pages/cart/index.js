@@ -78,6 +78,7 @@ function buildCartViewState(cart) {
     if (!g) continue;
     const rawLines = Array.isArray(g.lines) ? g.lines : [];
     const activeLines = [];
+    const displayLines = [];
     for (const line of rawLines) {
       if (!line || !line.listingId) continue;
       totalLineCount += 1;
@@ -100,6 +101,8 @@ function buildCartViewState(cart) {
           : unitPriceCents * Number(line.quantity || 0);
       const minQty = Math.max(1, Number(line.minOrderQty || 1));
       const stepQty = Math.max(1, Number(line.purchaseStep || 1));
+      const lineWaived = Boolean(line.waiveSkuMinimum);
+      const lineMinQty = lineWaived ? stepQty : minQty;
       const available =
         line.available !== undefined && line.available !== null ? Number(line.available) : null;
       const statusText = statusCode && statusCode !== "OK" ? ui.label("cartStatus", statusCode) : "";
@@ -107,6 +110,7 @@ function buildCartViewState(cart) {
       const specText = ui.specText(line.specs);
       const priceParts = ui.priceParts(unitPriceCents);
       const subtotalParts = ui.priceParts(subtotalCents);
+      const canMinus = Number(line.quantity || 0) > lineMinQty;
       const decorated = Object.assign({}, line, {
         merchantId: g.merchantId || line.merchantId || "",
         merchantName: g.merchantName || "",
@@ -114,9 +118,12 @@ function buildCartViewState(cart) {
         specText,
         unitText: line.unit || "件",
         minQty,
+        lineWaived,
+        lineMinQty,
         stepQty,
         available,
         lowStock,
+        statusCode,
         statusText,
         isInvalid,
         openable: !INVALID_STATUS_CODES.has(statusCode),
@@ -130,9 +137,11 @@ function buildCartViewState(cart) {
           line.matchedTierThreshold && Number(line.matchedTierThreshold) > 1
             ? "≥" + line.matchedTierThreshold + (line.unit || "件") + " 阶梯价"
             : minQty + (line.unit || "件") + "起批",
-        qtyMinusDisabled: Number(line.quantity || 0) <= minQty && !line.waiveSkuMinimum,
+        canMinus,
+        qtyMinusDisabled: !canMinus,
       });
 
+      displayLines.push(decorated);
       if (isInvalid) {
         invalidLines.push(decorated);
       } else {
@@ -158,6 +167,12 @@ function buildCartViewState(cart) {
     if (groupSelectedCount > 0) {
       totalSelectedGoodsCents += serverSelectedGoodsCents;
     }
+    const firstValidBlocking = activeLines.find(
+      (l) => l.selected && l.statusCode && l.statusCode !== "OK",
+    );
+    const checkoutHint = firstValidBlocking
+      ? ui.label("cartStatus", firstValidBlocking.statusCode)
+      : "";
     validGroups.push({
       merchantId: g.merchantId || "",
       merchantName: g.merchantName || "聚方自营仓",
@@ -170,6 +185,7 @@ function buildCartViewState(cart) {
       selectedGoodsCents: serverSelectedGoodsCents,
       selectedGoodsText: ui.money(serverSelectedGoodsCents),
       canCheckout: Boolean(g.canCheckout),
+      checkoutHint,
     });
   }
 
@@ -239,20 +255,8 @@ Page({
   },
 
   onShow() {
-    this.loadCart();
-  },
-
-  onPullDownRefresh() {
-    this.loadCart().finally(() => {
-      if (typeof wx.stopPullDownRefresh === "function") {
-        wx.stopPullDownRefresh();
-      }
-    });
-  },
-
-  async loadCart() {
-    const s = api.session();
-    if (!s || !s.token) {
+    const s = ui.api.session();
+    if (!s) {
       cartBadge.syncCartBadge(0);
       this.setData({
         loggedIn: false,
@@ -273,9 +277,25 @@ Page({
       });
       return;
     }
+    this.loadCart();
+  },
+
+  onPullDownRefresh() {
+    this.loadCart().finally(() => {
+      if (typeof wx.stopPullDownRefresh === "function") {
+        wx.stopPullDownRefresh();
+      }
+    });
+  },
+
+  load() {
+    return this.loadCart();
+  },
+
+  async loadCart() {
     this.setData({ loggedIn: true, loading: !this.data.groups.length, error: "", authState: "" });
     try {
-      const cart = await api.request("/api/cart");
+      const cart = await ui.api.request("/api/cart");
       cartBadge.syncCartBadge(cart);
       this.setData(Object.assign({ loading: false, error: "" }, buildCartViewState(cart)));
     } catch (e) {
@@ -320,7 +340,7 @@ Page({
 
   async applyCartChange(listingId, quantity, selected) {
     return ui.run(this, async () => {
-      const nextCart = await api.command("cart.change", {
+      const nextCart = await ui.api.command("cart.change", {
         listingId,
         quantity,
         expectedVersion: this.data.cartVersion,
@@ -389,15 +409,24 @@ Page({
     });
   },
 
+  step(e) {
+    const id = e.currentTarget.dataset.id || "";
+    const delta = Number(e.currentTarget.dataset.delta || 0);
+    return this.stepLineQty({
+      currentTarget: { dataset: { id, dir: delta } },
+    });
+  },
+
   stepLineQty(e) {
     const id = e.currentTarget.dataset.id || "";
     const dir = Number(e.currentTarget.dataset.dir || 0);
     const line = this.findLineById(id);
     if (!line || !dir) return;
+    const effectiveMin = line.lineMinQty || (line.waiveSkuMinimum ? line.stepQty : line.minQty);
     const nextQty = stepQuantity(
       line.quantity,
       dir,
-      line.waiveSkuMinimum ? 1 : line.minQty,
+      effectiveMin,
       line.stepQty,
       line.available,
     );
@@ -405,11 +434,11 @@ Page({
       if (dir > 0 && line.available !== null && nextQty >= line.available) {
         wx.showToast({ title: "已达最大可售库存", icon: "none" });
       } else if (dir < 0) {
-        wx.showToast({ title: "最小起订量为 " + line.minQty + line.unitText, icon: "none" });
+        wx.showToast({ title: "最小起订量为 " + effectiveMin + line.unitText, icon: "none" });
       }
       return;
     }
-    this.applyCartChange(id, nextQty, line.selected);
+    return this.applyCartChange(id, nextQty, line.selected);
   },
 
   removeLine(e) {
@@ -491,6 +520,24 @@ Page({
         "?selections=" +
         encodeURIComponent(JSON.stringify(selections)),
     );
+  },
+
+  checkout(e) {
+    const merchantId =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) || "";
+    const group = (this.data.groups || []).find((g) => g.merchantId === merchantId);
+    if (!group) return;
+    const selections = (group.lines || [])
+      .filter((l) => l && l.selected && !l.isInvalid && !INVALID_STATUS_CODES.has(l.statusCode))
+      .map((l) => ({
+        listingId: l.listingId,
+        quantity: Number(l.quantity),
+        quotationId: l.quotationId || "",
+      }));
+    if (!selections.length) return;
+    wx.setStorageSync(CHECKOUT_FROM_CART_KEY, true);
+    wx.setStorageSync(CHECKOUT_SELECTIONS_KEY, selections);
+    ui.go("/pages/checkout/index");
   },
 
   goCheckout() {

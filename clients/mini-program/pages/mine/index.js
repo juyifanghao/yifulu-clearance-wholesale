@@ -3,7 +3,85 @@ const ui = require("../../utils/ui");
 const api = require("../../utils/api");
 const capabilities = require("../../utils/capabilities");
 const wechatPhone = require("../../utils/wechatPhone");
+const {
+  resolveFrequentEffectiveMin,
+  computeFrequentCartAddPlan,
+  planFrequentBatchCartAdd,
+  resolveEmptyBrowseTarget,
+} = require("./frequentCart");
 const { ROUTES } = ui.routes;
+
+const RESERVED_LOGIN_NAMES = new Set(["admin", "market_admin", "root", "system"]);
+
+function isCyclicStepOne(value, baseCode, mod) {
+  let asc = true;
+  let desc = true;
+  for (let i = 1; i < value.length; i += 1) {
+    const prev = value.charCodeAt(i - 1) - baseCode;
+    const cur = value.charCodeAt(i) - baseCode;
+    if ((prev + 1) % mod !== cur) asc = false;
+    if ((prev + mod - 1) % mod !== cur) desc = false;
+  }
+  return asc || desc;
+}
+
+function isWeakPassword(raw) {
+  if (!raw || !raw.trim() || new Set(raw).size <= 1) return true;
+  let asciiAsc = true;
+  let asciiDesc = true;
+  for (let i = 1; i < raw.length; i += 1) {
+    const diff = raw.charCodeAt(i) - raw.charCodeAt(i - 1);
+    if (diff !== 1) asciiAsc = false;
+    if (diff !== -1) asciiDesc = false;
+  }
+  if (asciiAsc || asciiDesc) return true;
+  if (/^[0-9]+$/.test(raw) && isCyclicStepOne(raw, 48, 10)) return true;
+  const lower = raw.toLowerCase();
+  return /^[a-z]+$/.test(lower) && isCyclicStepOne(lower, 97, 26);
+}
+
+function validateStrongPassword(rawPassword) {
+  if (!rawPassword) return "请输入登录密码";
+  if (!rawPassword.trim()) return "密码不能全为空白字符";
+  if (rawPassword.length < 8) {
+    return "密码请至少设置 8 位字符（含字母、数字或符号至少两种组合）";
+  }
+  if (rawPassword.length > 200) return "密码不能为空且长度不能超过 200 位";
+  const classes = [
+    /[a-zA-Z]/.test(rawPassword),
+    /[0-9]/.test(rawPassword),
+    /[^a-zA-Z0-9]/.test(rawPassword),
+  ].filter(Boolean).length;
+  if (classes < 2) {
+    return "8 位以上密码请至少包含字母、数字、符号中的两种组合";
+  }
+  if (isWeakPassword(rawPassword)) {
+    return "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度";
+  }
+  return "";
+}
+
+function validateBindableLogin(rawLogin) {
+  const normalized = String(rawLogin || "").trim().toLowerCase();
+  if (!normalized) return { normalized, error: "请输入要绑定的登录账号名" };
+  if (
+    normalized.startsWith("wx_") ||
+    normalized.startsWith("deleted_") ||
+    RESERVED_LOGIN_NAMES.has(normalized)
+  ) {
+    return {
+      normalized,
+      error: "账号名不能使用 wx_、deleted_ 或系统保留名称，请更换",
+    };
+  }
+  if (!/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized)) {
+    return {
+      normalized,
+      error: "账号名请使用 3~80 位字母、数字、_、. 或 -（须以字母或数字开头）",
+    };
+  }
+  return { normalized, error: "" };
+}
 
 function formatSupportPhone(raw) {
   const digits = String(raw || "").replace(/\D/g, "");
@@ -23,28 +101,62 @@ function buildEmptyDashboard() {
 }
 
 function decorateFrequentItem(item) {
-  const unit = item.unit || "件";
-  const lastQty = Math.max(1, Number(item.lastPurchasedQty || item.minOrderQty || 1));
-  const minQty = Math.max(1, Number(item.minOrderQty || 1));
+  const meta = resolveFrequentEffectiveMin(item);
+  const unit = String(item.unit || "件").trim() || "件";
+  const lastQty = Math.max(1, Number(item.lastPurchasedQty || meta.effectiveMinQty || 1));
+  const minQty = meta.minOrderQty;
   const priceCents = Number(
     item.currentPriceCents > 0 ? item.currentPriceCents : item.lastUnitPriceCents || 0,
   );
   const purchasable = item.purchasable !== false;
   const fallbackImg = ui.resolveFallbackProductImage(item, item.scene);
-  const resolvedImg =
+  const imageSrc =
     purchasable && item.image
-      ? ui.mediaUrl(item.listingId, item.image) || fallbackImg
-      : fallbackImg;
+      ? ui.mediaUrl(item.listingId, item.image) || ""
+      : "";
+  const isMixedWaivedAdd =
+    item.scene === "WHOLESALE" &&
+    meta.mixedWaivable &&
+    meta.effectiveMinQty < minQty;
+  const canQuickCart =
+    purchasable &&
+    item.scene === "WHOLESALE" &&
+    (meta.available === null || meta.available >= meta.effectiveMinQty);
+  const statusSummaryText = !purchasable
+    ? "暂不可售或库存不足"
+    : isMixedWaivedAdd
+      ? "现货 " +
+        item.available +
+        unit +
+        " · 混批" +
+        meta.effectiveMinQty +
+        unit +
+        "起加（原" +
+        minQty +
+        unit +
+        "起批）"
+      : "现货 " + (item.available || 0) + unit + " · " + meta.effectiveMinQty + unit + "起批";
+  const quickAddLabel = isMixedWaivedAdd
+    ? "混批按" + meta.effectiveMinQty + unit + "加车"
+    : "按" + meta.effectiveMinQty + unit + "加车";
   return Object.assign({}, item, {
+    unit,
     unitText: unit,
     lastQty,
     minQty,
+    minOrderQty: minQty,
+    effectiveMinQty: meta.effectiveMinQty,
+    purchaseStep: meta.purchaseStep,
+    mixedWaivable: meta.mixedWaivable,
+    canQuickCart,
+    statusSummaryText,
+    quickAddLabel,
     priceText: ui.money(priceCents),
     priceParts: ui.priceParts(priceCents),
     sceneText: item.scene === "CLEARANCE" ? "清仓" : "批发",
     sceneClass: item.scene === "CLEARANCE" ? "tag-indigo" : "tag-orange",
-    specSummaryText: item.specSummary || ("起批 " + minQty + unit),
-    imageSrc: resolvedImg,
+    specSummaryText: item.specSummary || statusSummaryText,
+    imageSrc,
     fallbackImg,
     purchasable,
   });
@@ -96,6 +208,8 @@ Page({
     clearanceEnabled: true,
     factorySellerEnabled: true,
     accountGuestDesc: "同步常购清单、阶梯议价与电子发票",
+    emptyBrowseUrl: "/pages/category/index",
+    emptyBrowseText: "去逛源头批发",
 
     dashboard: buildEmptyDashboard(),
 
@@ -112,8 +226,19 @@ Page({
     favoriteError: "",
 
     securitySheetOpen: false,
+    securityModalOpen: false,
+    securityLoading: false,
+    securityLoadError: "",
     securityTab: "password",
     pwdMode: "bind",
+    accountLogin: "",
+    isWechatUnbound: false,
+    bindLogin: "",
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+    securityError: "",
+    securityNotice: "",
     pwdLogin: "",
     pwdCurrent: "",
     pwdNew: "",
@@ -147,11 +272,17 @@ Page({
 
   applyCaps(caps) {
     if (!caps) return;
+    const browseTarget = resolveEmptyBrowseTarget(
+      caps.wholesaleEnabled,
+      caps.clearanceEnabled,
+    );
     const patch = {
       wholesaleEnabled: caps.wholesaleEnabled,
       clearanceEnabled: caps.clearanceEnabled,
       factorySellerEnabled: caps.factorySellerEnabled,
       accountGuestDesc: caps.accountGuestDesc,
+      emptyBrowseUrl: browseTarget.emptyBrowseUrl,
+      emptyBrowseText: browseTarget.emptyBrowseText,
     };
     if (!caps.clearanceEnabled && this.data.frequentScene === "CLEARANCE") {
       patch.frequentScene = "";
@@ -190,7 +321,8 @@ Page({
   },
 
   async refreshHealthAndData() {
-    const healthTask = api
+    const apiRef = ui.api;
+    const healthTask = apiRef
       .request("/api/health")
       .then((health) => {
         capabilities.persistHealthCapabilities(health);
@@ -198,7 +330,7 @@ Page({
       })
       .catch(() => {});
 
-    const sess = api.session();
+    const sess = apiRef.session();
     if (!sess || !sess.token) {
       await healthTask;
       return;
@@ -263,7 +395,7 @@ Page({
   async loadFrequentItems() {
     this.setData({ frequentLoading: true, frequentError: "" });
     try {
-      const res = await api.frequentItems();
+      const res = await ui.api.request("/api/frequent-items?limit=20");
       const raw = res && Array.isArray(res.items) ? res.items : [];
       const decorated = raw.map(decorateFrequentItem);
       this.setData({
@@ -277,6 +409,84 @@ Page({
     } finally {
       this.setData({ frequentLoading: false });
     }
+  },
+
+  async quickAddFrequent(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const listingId = ds.listingId || ds.id;
+    if (!listingId) return;
+    const item = (this.data.frequentItems || []).find((x) => x.listingId === listingId);
+    if (!item || !item.purchasable) return;
+    if (!ui.api.requireLogin(ROUTES.MINE)) return;
+    let cart = null;
+    try {
+      cart = await ui.api.request("/api/cart");
+    } catch (ignored) {}
+    const plan = computeFrequentCartAddPlan(item, cart);
+    if (plan.status === "MAX_STOCK") {
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "已在进货车达最大可售库存", icon: "none" });
+      }
+      return;
+    }
+    if (plan.status !== "ADD" || plan.delta <= 0) {
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "当前库存不足", icon: "none" });
+      }
+      return;
+    }
+    const qty = plan.delta;
+    await ui.run(this, async () => {
+      const nextCart = await ui.api.command("cart.batchChange", {
+        items: [{ listingId, delta: qty }],
+      });
+      ui.syncCartBadge(nextCart);
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({ title: "已加购 " + qty + item.unitText, icon: "success" });
+      }
+    });
+  },
+
+  async quickAddAllFrequent() {
+    if (!ui.api.requireLogin(ROUTES.MINE)) return;
+    let cart = null;
+    try {
+      cart = await ui.api.request("/api/cart");
+    } catch (ignored) {}
+    const batch = planFrequentBatchCartAdd(this.data.frequentItems || [], cart);
+    if (!batch.mutations.length) {
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({
+          title:
+            batch.skippedMaxStockCount > 0
+              ? "所有可购商品均已达最大可售库存"
+              : "暂无可批量加购的商品",
+          icon: "none",
+        });
+      }
+      return;
+    }
+    await ui.run(this, async () => {
+      const nextCart = await ui.api.command("cart.batchChange", {
+        items: batch.mutations,
+      });
+      ui.syncCartBadge(nextCart);
+      if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+        wx.showToast({
+          title:
+            batch.skippedMaxStockCount > 0
+              ? "已加入 " + batch.mutations.length + " 款（" + batch.skippedMaxStockCount + " 款已达库存上限）"
+              : batch.skippedCount > 0
+                ? "已加入 " + batch.mutations.length + " 款，跳过 " + batch.skippedCount + " 款"
+                : "已加入 " + batch.mutations.length + " 款常购商品",
+          icon: "success",
+        });
+      }
+    });
+  },
+
+  async batchAddFrequent() {
+    return this.quickAddAllFrequent();
   },
 
   filterFrequent(list, scene) {
@@ -455,12 +665,23 @@ Page({
     wx.makePhoneCall({ phoneNumber: brand.supportPhone });
   },
 
-  onOpenSecurity() {
-    if (!api.requireLogin(ROUTES.MINE)) return;
+  openSecurityModal() {
+    const apiRef = ui.api;
+    if (!apiRef.session()) {
+      if (typeof apiRef.requireLogin === "function") apiRef.requireLogin(ROUTES.MINE);
+      return Promise.resolve();
+    }
     this.setData({
       securitySheetOpen: true,
+      securityModalOpen: true,
+      securityLoading: true,
+      securityLoadError: "",
+      securityError: "",
       securityTab: "password",
-      pwdMode: this.data.hasPcLogin ? "change" : "bind",
+      bindLogin: "",
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
       pwdCurrent: "",
       pwdNew: "",
       pwdConfirm: "",
@@ -468,6 +689,205 @@ Page({
       deleteConfirmText: "",
       deleteError: "",
     });
+    return Promise.resolve()
+      .then(() => apiRef.request("/api/me"))
+      .then((me) => {
+        const rawLogin = me && typeof me.login === "string" ? me.login.trim() : "";
+        const isWechatUnbound = rawLogin.startsWith("wx_");
+        this.setData({
+          securityLoading: false,
+          securityLoadError: "",
+          accountLogin: rawLogin,
+          rawLogin,
+          hasPcLogin: Boolean(rawLogin && !isWechatUnbound),
+          isWechatUnbound,
+          pwdMode: isWechatUnbound ? "bind" : "change",
+          pwdLogin: isWechatUnbound ? "" : rawLogin,
+        });
+      })
+      .catch((err) => {
+        if (err && err.loginRequired) {
+          this.setData({
+            securityLoading: false,
+            securityLoadError: "",
+            securitySheetOpen: false,
+            securityModalOpen: false,
+            loggedIn: false,
+            current: null,
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+            errorRef: err.ref || "",
+          });
+          return;
+        }
+        this.setData({
+          securityLoading: false,
+          securityLoadError: (err && err.message) || "账号信息加载失败，请重试",
+        });
+      });
+  },
+
+  closeSecurityModal() {
+    this.setData({
+      securitySheetOpen: false,
+      securityModalOpen: false,
+      securityLoadError: "",
+      securityError: "",
+    });
+  },
+
+  submitBindCredentials() {
+    const apiRef = ui.api;
+    if (this.data.busy) return Promise.resolve();
+    const loginCheck = validateBindableLogin(this.data.bindLogin || this.data.pwdLogin);
+    if (loginCheck.error) {
+      this.setData({ securityError: loginCheck.error, pwdError: loginCheck.error });
+      return Promise.resolve();
+    }
+    const newPassword = String(this.data.newPassword || this.data.pwdNew || "");
+    const confirmPassword = String(this.data.confirmPassword || this.data.pwdConfirm || "");
+    const passwordErr = validateStrongPassword(newPassword);
+    if (passwordErr) {
+      this.setData({ securityError: passwordErr, pwdError: passwordErr });
+      return Promise.resolve();
+    }
+    if (newPassword !== confirmPassword) {
+      const msg = "两次输入的新密码不一致，请核对后再试";
+      this.setData({ securityError: msg, pwdError: msg });
+      return Promise.resolve();
+    }
+    this.setData({ busy: true, securityError: "", pwdError: "" });
+    return Promise.resolve()
+      .then(() =>
+        apiRef.request("/api/auth/bind-credentials", "POST", {
+          login: loginCheck.normalized,
+          password: newPassword,
+        }),
+      )
+      .then((updated) => {
+        const finalLogin = (updated && updated.login) || loginCheck.normalized;
+        this.setData({
+          hasPcLogin: true,
+          isWechatUnbound: false,
+          accountLogin: finalLogin,
+          rawLogin: finalLogin,
+          accountText: ui.accountLabel(updated || { login: finalLogin }),
+          pwdMode: "change",
+          bindLogin: "",
+          newPassword: "",
+          confirmPassword: "",
+          pwdNew: "",
+          pwdConfirm: "",
+          securityError: "",
+          pwdError: "",
+          securitySheetOpen: false,
+          securityModalOpen: false,
+          securityNotice: "已成功绑定 PC 登录账号 " + finalLogin,
+        });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "PC 登录账号绑定成功", icon: "success" });
+        }
+      })
+      .catch((err) => {
+        if (err && err.loginRequired) {
+          this.setData({
+            securitySheetOpen: false,
+            securityModalOpen: false,
+            loggedIn: false,
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+          });
+          return;
+        }
+        const msg = (err && err.message) || "绑定失败，请核对后重试";
+        this.setData({ securityError: msg, pwdError: msg });
+      })
+      .finally(() => {
+        this.setData({ busy: false });
+      });
+  },
+
+  submitChangePassword() {
+    const apiRef = ui.api;
+    if (this.data.busy) return Promise.resolve();
+    const currentPassword = String(this.data.currentPassword || this.data.pwdCurrent || "");
+    const newPassword = String(this.data.newPassword || this.data.pwdNew || "");
+    const confirmPassword = String(this.data.confirmPassword || this.data.pwdConfirm || "");
+    if (!currentPassword) {
+      const msg = "请输入当前登录密码";
+      this.setData({ securityError: msg, pwdError: msg });
+      return Promise.resolve();
+    }
+    const passwordErr = validateStrongPassword(newPassword);
+    if (passwordErr) {
+      this.setData({ securityError: passwordErr, pwdError: passwordErr });
+      return Promise.resolve();
+    }
+    if (newPassword === currentPassword) {
+      const msg = "新密码不能与当前密码相同，请更换新密码";
+      this.setData({ securityError: msg, pwdError: msg });
+      return Promise.resolve();
+    }
+    if (newPassword !== confirmPassword) {
+      const msg = "两次输入的新密码不一致，请核对后再试";
+      this.setData({ securityError: msg, pwdError: msg });
+      return Promise.resolve();
+    }
+    this.setData({ busy: true, securityError: "", pwdError: "" });
+    return Promise.resolve()
+      .then(() =>
+        apiRef.request("/api/auth/change-password", "POST", {
+          currentPassword,
+          newPassword,
+        }),
+      )
+      .then((result) => {
+        if (result && result.token && typeof apiRef.setSession === "function") {
+          apiRef.setSession(result);
+        }
+        this.setData({
+          currentPassword: "",
+          newPassword: "",
+          confirmPassword: "",
+          pwdCurrent: "",
+          pwdNew: "",
+          pwdConfirm: "",
+          securityError: "",
+          pwdError: "",
+          securitySheetOpen: false,
+          securityModalOpen: false,
+          securityNotice: "登录密码已修改，其它设备登录已自动下线",
+        });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "登录密码已更新", icon: "success" });
+        }
+      })
+      .catch((err) => {
+        if (err && err.code === "INVALID_CREDENTIALS") {
+          const msg = "当前登录密码不正确，请核对后重试";
+          this.setData({ securityError: msg, pwdError: msg });
+          return;
+        }
+        if (err && err.loginRequired) {
+          this.setData({
+            securitySheetOpen: false,
+            securityModalOpen: false,
+            loggedIn: false,
+            authState: "LOGIN_REQUIRED",
+            error: err.message || "登录已失效，请重新登录",
+          });
+          return;
+        }
+        const msg = (err && err.message) || "修改密码失败，请核对后重试";
+        this.setData({ securityError: msg, pwdError: msg });
+      })
+      .finally(() => {
+        this.setData({ busy: false });
+      });
+  },
+
+  onOpenSecurity() {
+    return this.openSecurityModal();
   },
 
   onCloseSecurity() {

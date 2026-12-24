@@ -233,13 +233,16 @@
 
       <view class="inv-profile-pick">
         <view
-          wx:for="{{profiles}}"
+          wx:for="{{sheetProfiles}}"
           wx:key="id"
-          class="inv-pick-item {{requestProfileId === item.id ? 'inv-pick-active' : ''}}"
+          class="inv-pick-item {{requestProfileId === item.id ? 'inv-pick-active' : ''}} {{!item.compatible ? 'inv-pick-disabled' : ''}}"
           data-id="{{item.id}}"
           bindtap="onSelectRequestProfile"
         >
-          <view class="font-bold">{{item.title}}</view>
+          <view class="flex-between">
+            <text class="font-bold">{{item.title}}</text>
+            <text wx:if="{{!item.compatible}}" class="tag-outline">卖家不支持</text>
+          </view>
           <view class="text-3 tnum" style="font-size: 22rpx;">{{item.invoiceTypeText}} · {{item.taxId}}</view>
         </view>
         <view
@@ -253,8 +256,8 @@
 
       <view wx:if="{{requestProfileId === '__INLINE__'}}">
         <view class="inv-chip-row">
-          <text class="inv-chip {{requestForm.invoiceType === 'NORMAL' ? 'inv-chip-active' : ''}}" data-val="NORMAL" bindtap="onRequestTypeTap">增值税普票</text>
-          <text class="inv-chip {{requestForm.invoiceType === 'SPECIAL' ? 'inv-chip-active' : ''}}" data-val="SPECIAL" bindtap="onRequestTypeTap">13% 增值税专票</text>
+          <text wx:if="{{requestOrder.supportsNormal}}" class="inv-chip {{requestForm.invoiceType === 'NORMAL' ? 'inv-chip-active' : ''}}" data-val="NORMAL" bindtap="onRequestTypeTap">增值税普票</text>
+          <text wx:if="{{requestOrder.supportsSpecial}}" class="inv-chip {{requestForm.invoiceType === 'SPECIAL' ? 'inv-chip-active' : ''}}" data-val="SPECIAL" bindtap="onRequestTypeTap">13% 增值税专票</text>
         </view>
         <view class="jf-form-row">
           <text class="jf-form-label">抬头名称</text>
@@ -270,6 +273,7 @@
         </view>
       </view>
 
+      <view wx:if="{{sheetError}}" class="inv-inline-err">{{sheetError}}</view>
       <view wx:if="{{requestError}}" class="inv-inline-err">{{requestError}}</view>
       <button class="btn-primary-orange btn-block inv-modal-submit" disabled="{{busy}}" bindtap="onSubmitInvoiceRequest">提交开票申请</button>
     </scroll-view>

@@ -27,9 +27,9 @@ const MP_MODULES = [
   "utils/checkoutOrderSubmit.js",
   "utils/afterSalesPoolCap.js",
   "utils/afterSalesView.js",
-  "pages/detail/index.js",
-  "pages/checkout/index.js",
-  "pages/aftersales/index.js",
+  "subpackages/catalog/pages/detail/index.js",
+  "subpackages/trade/pages/checkout/index.js",
+  "subpackages/service/pages/aftersales/index.js",
 ].map((rel) => path.join(MP_ROOT, rel));
 
 function purgeMpCache(): void {
@@ -447,7 +447,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wi
     try {
       // A. Detail page: cold tap does NOT await /api/health before wx.requestSubscribeMessage;
       //    once onLoad/onShow prefetches /api/health, inquire() triggers wx.requestSubscribeMessage synchronously!
-      const detail = harness.loadPage("pages/detail/index.js", {
+      const detail = harness.loadPage("subpackages/catalog/pages/detail/index.js", {
         id: "lot_sub_1",
         qty: "2",
         canSubmit: true,
@@ -497,7 +497,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wi
       // B. Checkout page: onLoad prefetches health, submit() invokes wx.requestSubscribeMessage synchronously BEFORE order.place
       requestedBatches.length = 0;
       commandsSent.length = 0;
-      const checkout = harness.loadPage("pages/checkout/index.js", {
+      const checkout = harness.loadPage("subpackages/trade/pages/checkout/index.js", {
         selections: [{ listingId: "off_1", quantity: 2 }],
         previewItems: [
           { listingId: "off_1", title: "测试商品", quantity: 2, unit: "件" },
@@ -552,12 +552,12 @@ describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wi
       ]);
       expect(harness.gestureViolations).toEqual([]);
       expect(commandsSent.map((c) => c.name)).toEqual(["order.place"]);
-      expect(harness.navigations).toContain("/pages/order/index?id=ord_sub_1");
+      expect(harness.navigations).toContain("/subpackages/trade/pages/order/index?id=ord_sub_1");
 
       // C. Aftersales page: onLoad/onShow prefetches health, valid submit() invokes AFTERSALES_RESULT synchronously!
       requestedBatches.length = 0;
       commandsSent.length = 0;
-      const aftersales = harness.loadPage("pages/aftersales/index.js", {
+      const aftersales = harness.loadPage("subpackages/service/pages/aftersales/index.js", {
         orderId: "ord_af_1",
         type: "REFUND_ONLY",
         resolutionMode: "QUANTITY_REFUND",
@@ -629,7 +629,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wi
     });
 
     try {
-      const checkout = harness.loadPage("pages/checkout/index.js", {
+      const checkout = harness.loadPage("subpackages/trade/pages/checkout/index.js", {
         selections: [{ listingId: "off_1", quantity: 2 }],
         previewItems: [
           { listingId: "off_1", title: "测试商品", quantity: 2, unit: "件" },
@@ -712,7 +712,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wi
 
       // 5) Invalid aftersales payload -> no subscribe prompt
       const aftersales = harness.loadPage(
-        "pages/aftersales/index.js",
+        "subpackages/service/pages/aftersales/index.js",
         {
           orderId: "ord_af_invalid",
           type: "REFUND_ONLY",
@@ -729,7 +729,7 @@ describe("P1-C: Mini-Program subscribeNotify helper & synchronous tap-gesture wi
 
       // 6) WXML key regression: assetClaimsView uses wx:key="index", not wx:key="assetRef"
       const afWxml = fs.readFileSync(
-        path.join(MP_ROOT, "pages/aftersales/index.wxml"),
+        path.join(MP_ROOT, "subpackages/service/pages/aftersales/index.wxml"),
         "utf8",
       );
       expect(afWxml).toContain('wx:for="{{item.assetClaimsView}}"');

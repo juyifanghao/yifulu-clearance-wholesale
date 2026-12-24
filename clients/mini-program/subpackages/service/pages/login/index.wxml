@@ -3,7 +3,7 @@
     <view class="lg-hero-glow"></view>
     <image class="lg-logo" src="/assets/flagship/brand-cube.png" mode="aspectFill" />
     <view class="lg-brand">{{brandName}}</view>
-    <view class="lg-tagline">企业自营批采与清仓尾货平台 · 含 13% 数电专票</view>
+    <view class="lg-tagline">{{loginSubtitle}}</view>
     <view class="lg-entity">{{legalEntityName}}</view>
   </view>
 

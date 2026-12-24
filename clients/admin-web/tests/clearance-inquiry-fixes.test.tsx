@@ -484,7 +484,7 @@ describe("Clearance Inquiry & Viewing Appointments Fixes (#436-#447)", () => {
 
     const detailWxmlPath = path.resolve(
       __dirname,
-      "../../mini-program/pages/detail/index.wxml",
+      "../../mini-program/subpackages/catalog/pages/detail/index.wxml",
     );
     const detailWxml = fs.readFileSync(detailWxmlPath, "utf8");
     const textareaTags = detailWxml.match(/<textarea\b[^>]*>/g) ?? [];
@@ -724,7 +724,7 @@ describe("Clearance Inquiry & Viewing Appointments Fixes (#436-#447)", () => {
   it("#437 & #438 & #444: mini-program pages/quotes/index.js requests appointments with enrich=true, preserves _lotTitle, and disables OUT_OF_STOCK quotes", async () => {
     const req = createRequire(import.meta.url);
     const uiPath = req.resolve("../../mini-program/utils/ui.js");
-    const quotesPagePath = req.resolve("../../mini-program/pages/quotes/index.js");
+    const quotesPagePath = req.resolve("../../mini-program/subpackages/service/pages/quotes/index.js");
 
     const allCalls: Array<{ view: string; params?: Record<string, string> }> = [];
     const originalUiCache = req.cache[uiPath];

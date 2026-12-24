@@ -1,5 +1,6 @@
 const ui = require("../../../../utils/ui");
 const cartBadge = require("../../../../utils/cartBadge");
+const { summarizeTaxPolicy } = require("../../../../utils/invoice");
 const { buildShopSharePayload } = require("../../../../utils/shareCard");
 const config = require("../../../../config");
 
@@ -48,6 +49,7 @@ Page({
     shopLogoSrc: "",
     shopCategories: [],
     taxText: "",
+    taxPolicySummary: "",
     pickupPoints: [],
     names: {},
     sceneTabs: SCENE_TABS,
@@ -117,13 +119,15 @@ Page({
         shop && shop.logoRef
           ? ui.api.url("/api/shops/" + encodeURIComponent(merchantId) + "/logo")
           : "";
+      const taxPolicySummary = shop && shop.taxPolicy ? summarizeTaxPolicy(shop.taxPolicy) : "";
       this.setData({
         shop: shop || null,
         names,
         shopCategories,
         pickupPoints,
         shopLogoSrc,
-        taxText: buildTaxText(shop),
+        taxText: taxPolicySummary || buildTaxText(shop),
+        taxPolicySummary,
         loading: false,
       });
       if (shop && shop.shopName && typeof wx.setNavigationBarTitle === "function") {

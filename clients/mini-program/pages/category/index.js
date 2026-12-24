@@ -163,6 +163,7 @@ Page({
     sortTabs: SORT_TABS,
 
     categories: buildSidebarCategories([]),
+    category: "",
     activeCategoryCode: "",
     activeCategoryName: "全部好货",
     activeSideScrollId: "cat_side_ALL",
@@ -226,10 +227,43 @@ Page({
     }
   },
 
+  onPullDownRefresh() {
+    return this.refreshCategoriesAndCatalog().finally(() => {
+      if (typeof wx !== "undefined" && typeof wx.stopPullDownRefresh === "function") {
+        wx.stopPullDownRefresh();
+      }
+    });
+  },
+
+  refreshCategoriesAndCatalog() {
+    const targetScene = this.data.scene || "WHOLESALE";
+    const catUrl = targetScene
+      ? "/api/categories?scene=" + encodeURIComponent(targetScene)
+      : "/api/categories";
+    return ui.api
+      .request(catUrl)
+      .then((cats) => {
+        const list = Array.isArray(cats) ? cats : [];
+        const currentCategory = this.data.category || this.data.activeCategoryCode || "";
+        const stillExists = !currentCategory || list.some((c) => c && c.code === currentCategory);
+        const sidebar = buildSidebarCategories(list);
+        const names = ui.categoryNames(list);
+        this.setData({
+          categories: list,
+          sidebarCategories: sidebar,
+          names,
+          category: stillExists ? currentCategory : "",
+          activeCategoryCode: stillExists ? currentCategory : "",
+        });
+      })
+      .catch(() => {})
+      .then(() => this.loadCatalog("", true));
+  },
+
   loadMetaAndCatalog(pendingCode, pendingName) {
     this.setData({ loading: true, error: "" });
     const homeMeta = ui.api.portalHome();
-    const catMeta = ui.api.request("/api/categories");
+    const catMeta = ui.api.request("/api/categories?scene=WHOLESALE");
 
     return Promise.allSettled([homeMeta, catMeta]).then((results) => {
       const homeRes = results[0];

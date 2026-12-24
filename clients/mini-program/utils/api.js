@@ -696,8 +696,8 @@ function portalHome() {
 function approvalSheet(payload) {
   return request("/api/buyer/approval-sheet", "POST", payload);
 }
-function checkoutContext() {
-  return request("/api/checkout/context");
+function checkoutContext(payload) {
+  return request("/api/buyer/checkout-context", "POST", payload || {});
 }
 function buyerDashboard(window = "all") {
   return request(
@@ -705,7 +705,7 @@ function buyerDashboard(window = "all") {
   );
 }
 function listAddresses() {
-  return request("/api/addresses");
+  return request("/api/buyer/addresses");
 }
 function saveAddress(payload) {
   return command("buyer.addressSave", payload);
@@ -714,7 +714,7 @@ function deleteAddress(addressId) {
   return command("buyer.addressDelete", { addressId });
 }
 function listFavorites() {
-  return request("/api/favorites");
+  return request("/api/buyer/favorites");
 }
 function toggleFavorite(listingId) {
   return command("buyer.favoriteToggle", { listingId });

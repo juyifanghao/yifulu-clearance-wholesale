@@ -1,5 +1,13 @@
 const ui = require("../../utils/ui");
 const brand = require("../../generated/brand");
+const capabilities = require("../../utils/capabilities");
+
+function resolveHomeBrandSub(caps) {
+  if (caps && !caps.wholesaleEnabled && caps.clearanceEnabled) {
+    return "企业清仓 · 工业尾货";
+  }
+  return (caps && caps.homeBrandSub) || "源头批发 · 企业清仓";
+}
 
 const FLASH_INTERVAL_MS = 1000;
 const SEARCH_DEBOUNCE_MS = 260;
@@ -32,7 +40,6 @@ const FEED_TABS = Object.freeze([
   { key: "ALL", label: "全部推荐" },
   { key: "WHOLESALE", label: "源头批发" },
   { key: "CLEARANCE", label: "企业清仓" },
-  { key: "SAMPLE", label: "支持拿样" },
   { key: "INVOICE", label: "可开专票" },
 ]);
 
@@ -264,6 +271,16 @@ Page({
     supportPhone: brand.supportPhone,
     siteNotice: "",
 
+    wholesaleEnabled: true,
+    clearanceEnabled: true,
+    factorySellerEnabled: true,
+    homeWholesalePill: "工厂直供·阶梯价",
+    homeBrandSub: "源头批发 · 企业清仓",
+    categories: [],
+    category: "",
+    sampleOnly: false,
+    mixedBatchOnly: false,
+
     q: "",
     searchFocused: false,
     hotKeywords: HOT_KEYWORDS,
@@ -322,7 +339,27 @@ Page({
     }
   },
 
+  applyCapabilities(caps) {
+    if (!caps) return;
+    const patch = {
+      wholesaleEnabled: caps.wholesaleEnabled,
+      clearanceEnabled: caps.clearanceEnabled,
+      factorySellerEnabled: caps.factorySellerEnabled,
+      homeWholesalePill: caps.homeWholesalePill,
+      homeBrandSub: resolveHomeBrandSub(caps),
+    };
+    if (!caps.wholesaleEnabled) {
+      patch.sampleOnly = false;
+      patch.mixedBatchOnly = false;
+    }
+    this.setData(patch);
+  },
+
   onLoad() {
+    const cachedCaps = capabilities.readCachedCapabilities();
+    if (cachedCaps) {
+      this.applyCapabilities(cachedCaps);
+    }
     this.setData({
       searchHistory: ui.getSearchHistory(),
       hasSession: Boolean(ui.api.session()),
@@ -382,12 +419,35 @@ Page({
     if (!this.data.loaded || isRefresh) {
       this.setData({ loading: !this.data.loaded, error: "", feedError: "" });
     }
+    const healthTask = ui.api
+      .request("/api/health")
+      .then((health) => {
+        if (health && typeof health === "object") {
+          capabilities.persistHealthCapabilities(health);
+          this.applyCapabilities(capabilities.resolveDeploymentCapabilities(health));
+        }
+      })
+      .catch(() => {});
+    const catsTask = ui.api
+      .request("/api/categories")
+      .then((cats) => {
+        const list = Array.isArray(cats) ? cats : [];
+        const currentCategory = this.data.category || "";
+        const stillValid =
+          !currentCategory || list.some((c) => c && c.code === currentCategory);
+        this.setData({
+          categories: list,
+          names: ui.categoryNames(list),
+          category: stillValid ? currentCategory : "",
+        });
+      })
+      .catch(() => {});
     const homeTask = ui.api.portalHome();
     const catTask = ui.api.request("/api/catalog?limit=12");
 
-    return Promise.allSettled([homeTask, catTask]).then((results) => {
-      const homeRes = results[0];
-      const catRes = results[1];
+    return Promise.allSettled([healthTask, catsTask, homeTask, catTask]).then((results) => {
+      const homeRes = results[2];
+      const catRes = results[3];
 
       if (homeRes.status === "fulfilled" && homeRes.value) {
         const home = homeRes.value;
@@ -532,6 +592,28 @@ Page({
     return list;
   },
 
+  toggleSampleOnly() {
+    if (!this.data.wholesaleEnabled) {
+      if (this.data.sampleOnly) {
+        this.setData({ sampleOnly: false });
+      }
+      return Promise.resolve();
+    }
+    this.setData({ sampleOnly: !this.data.sampleOnly, rawItems: [], items: [], cursor: "" });
+    return this.loadCatalogFeed("");
+  },
+
+  toggleMixedBatchOnly() {
+    if (!this.data.wholesaleEnabled) {
+      if (this.data.mixedBatchOnly) {
+        this.setData({ mixedBatchOnly: false });
+      }
+      return Promise.resolve();
+    }
+    this.setData({ mixedBatchOnly: !this.data.mixedBatchOnly, rawItems: [], items: [], cursor: "" });
+    return this.loadCatalogFeed("");
+  },
+
   loadCatalogFeed(cursor) {
     if (this.data.feedLoading) return Promise.resolve();
     const tabKey = this.data.activeFeedTab;
@@ -545,8 +627,11 @@ Page({
       params.scene = "WHOLESALE";
     } else if (tabKey === "CLEARANCE") {
       params.scene = "CLEARANCE";
-    } else if (tabKey === "SAMPLE") {
+    } else if (this.data.wholesaleEnabled && this.data.sampleOnly) {
       params.sampleOnly = true;
+    }
+    if (this.data.wholesaleEnabled && this.data.mixedBatchOnly) {
+      params.mixedBatchOnly = true;
     }
 
     this.setData({ feedLoading: true, feedError: "" });

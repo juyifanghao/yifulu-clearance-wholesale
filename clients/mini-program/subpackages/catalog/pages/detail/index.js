@@ -7,6 +7,7 @@ const {
   isListingStatusUnavailable,
 } = require("../../../../utils/listingAvailability");
 const subscribeNotify = require("../../../../utils/subscribeNotify");
+const { summarizeTaxPolicy } = require("../../../../utils/invoice");
 const {
   clearCheckoutDraftStorage,
   CHECKOUT_SELECTIONS_KEY,
@@ -156,6 +157,7 @@ Page({
 
     // 自提与店铺
     pickupPoints: [],
+    taxPolicySummary: "",
     cartCount: 0,
     isFavorite: false,
     favBusy: false,
@@ -223,6 +225,10 @@ Page({
     });
   },
 
+  load(id) {
+    return this.loadDetail(id || this.data.id);
+  },
+
   async loadDetail(id) {
     this.setData({ loading: true, error: "", errorRef: "", authState: "" });
     try {
@@ -230,6 +236,17 @@ Page({
         ui.api.request("/api/catalog/" + encodeURIComponent(id)),
         ui.api.request("/api/categories").catch(() => []),
       ]);
+      let taxPolicySummary = "";
+      if (raw && raw.merchantId) {
+        try {
+          const shop = await ui.api.request(
+            "/api/shops/" + encodeURIComponent(String(raw.merchantId)),
+          );
+          if (shop && shop.taxPolicy) {
+            taxPolicySummary = summarizeTaxPolicy(shop.taxPolicy);
+          }
+        } catch (ignored) {}
+      }
       if (!raw || isListingStatusUnavailable(raw)) {
         this._rawItem = null;
         this.setData(
@@ -330,6 +347,7 @@ Page({
           bidResult: null,
           visitResult: null,
           sheetError: "",
+          taxPolicySummary,
         }),
       );
 
@@ -441,11 +459,21 @@ Page({
     this.applyQty(val);
   },
 
+  plus() {
+    return this.stepPlus();
+  },
+
+  minus() {
+    return this.stepMinus();
+  },
+
   stepMinus() {
     if (!this.data.item || !this.data.canMinus) return;
     const step = Math.max(1, Number(this.data.item.purchaseStep) || 1);
     const cur = Number(this.data.qty) || this.data.sliderMin;
-    const next = Math.max(this.data.sliderMin, cur - step);
+    const waived = detailModel.isSingleSkuMixedWaived(this.data.item);
+    const minFloor = waived ? step : Math.max(1, Number(this.data.item.minOrderQty) || 1);
+    const next = Math.max(minFloor, cur - step);
     this.applyQty(next);
   },
 
@@ -537,6 +565,16 @@ Page({
     ui.go(ui.routes.ROUTES.QUOTES);
   },
 
+  enterUnavailableState(err) {
+    this._rawItem = null;
+    this.setData(
+      Object.assign(
+        { loading: false, taxPolicySummary: "" },
+        detailModel.buildUnavailableState(err),
+      ),
+    );
+  },
+
   goHome() {
     ui.go(ui.routes.ROUTES.HOME);
   },
@@ -624,8 +662,8 @@ Page({
     }
     if (!ui.api.requireLogin()) return Promise.resolve();
     subscribeNotify.requestSubscribeFromTap(this, ui.api, [
-      "ORDER_STATUS",
-      "SHIPMENT_DISPATCHED",
+      "SHIPMENT_CREATED",
+      "PICKUP_PREPARED",
     ]);
     return ui.run(this, async () => {
       const ok = await this.precheckAvailability();
@@ -696,6 +734,38 @@ Page({
     this.setData({ bidNote: text });
   },
 
+  inquire() {
+    if (!this.data.item || this.data.busy) return Promise.resolve();
+    const blocked = detailModel.clearanceUnavailableToast(this.data.item);
+    if (blocked) {
+      this.setData({ sheetError: blocked });
+      return Promise.resolve();
+    }
+    if (!ui.api.requireLogin()) return Promise.resolve();
+    subscribeNotify.requestSubscribeFromTap(this, ui.api, ["QUOTATION_ISSUED"]);
+    const quantity = this.data.isTakeAll
+      ? 1
+      : Math.max(1, Number(this.data.qty) || 1);
+    const message = String(this.data.bidNote || "").trim() || "申请议价";
+    return ui.run(this, async () => {
+      const ok = await this.precheckAvailability();
+      if (!ok) return;
+      const res = await ui.api.command("quotation.request", {
+        lotId: this.data.id,
+        quantity,
+        message,
+      });
+      this.setData({
+        bidResult: {
+          id: (res && res.id) || "",
+          shortId: ui.shortId(res && res.id),
+          targetText: "",
+          zheText: "",
+        },
+      });
+    });
+  },
+
   async submitBid() {
     if (!this.data.item || this.data.busy) return;
     const blocked = detailModel.clearanceUnavailableToast(this.data.item);
@@ -704,7 +774,7 @@ Page({
       return;
     }
     if (!ui.api.requireLogin()) return;
-    subscribeNotify.requestSubscribeFromTap(this, ui.api, ["QUOTATION_REPLIED"]);
+    subscribeNotify.requestSubscribeFromTap(this, ui.api, ["QUOTATION_ISSUED"]);
     const listed = Math.round(Number(this.data.item.priceCents) || 0);
     const bid = Math.round(Number(this.data.bidCents) || listed);
     const saved = Math.max(0, listed - bid);

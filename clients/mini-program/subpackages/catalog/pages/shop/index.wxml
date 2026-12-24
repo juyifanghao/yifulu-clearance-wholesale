@@ -40,7 +40,7 @@
       <view class="shop-policy-card">
         <view class="policy-row">
           <text class="policy-k">税票政策</text>
-          <text class="policy-v flex-1">{{taxText}}</text>
+          <text class="policy-v flex-1">{{taxPolicySummary || taxText}}</text>
         </view>
         <view class="policy-row">
           <text class="policy-k">起批混批</text>
