@@ -1,6 +1,268 @@
-<view class="page-shell page-pad">
-  <view class="jf-card">
-    <text class="jf-section-title">{{title}}</text>
-    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+<view class="page-shell co-page">
+  <view wx:if="{{!loggedIn}}" class="co-state-wrap">
+    <state-panel
+      title="登录后确认结算"
+      desc="拉取云端收货地址、权威阶梯报价与13%专票抬头"
+      actionText="微信一键登录"
+      bindaction="goLogin"
+    />
+  </view>
+
+  <view wx:elif="{{contextLoading}}">
+    <page-skeleton rows="{{4}}" />
+  </view>
+
+  <view wx:elif="{{loggedIn}}">
+    <view wx:if="{{listingUnavailable || contextLoadFailed}}" class="co-state-wrap">
+      <state-panel
+        title="{{listingUnavailable ? '商品暂不可结算' : '结算信息加载失败'}}"
+        desc="{{blockedReason || detailLoadError || '请返回购物车重新核对商品状态'}}"
+        actionText="{{contextLoadFailed ? '重新加载' : '返回购物车'}}"
+        bindaction="{{contextLoadFailed ? 'loadContext' : 'backCart'}}"
+      />
+    </view>
+
+    <view wx:if="{{!listingUnavailable && !contextLoadFailed}}" class="co-body">
+      <view wx:if="{{error}}" class="jf-error-banner">
+        <text>{{error}}</text>
+      </view>
+      <view wx:if="{{blockedReason}}" class="jf-error-banner">
+        <text>{{blockedReason}}</text>
+      </view>
+      <view wx:if="{{negotiatedQuoteFailed}}" class="jf-notice-bar flex-between">
+        <text>议价单已失效或过期，可改按挂牌价试算</text>
+        <button class="btn-soft-orange btn-sm" bindtap="fallbackToListing">按挂牌价</button>
+      </view>
+      <view wx:if="{{cartChangeNotice}}" class="jf-notice-bar">
+        <text>{{cartChangeNotice.summaryText}}</text>
+      </view>
+      <view wx:if="{{priceDiffNotice}}" class="jf-notice-bar tnum">
+        <text>金额已更新：¥{{priceDiffNotice.prevTotalText}} → ¥{{priceDiffNotice.nextTotalText}}，请核对后提交</text>
+      </view>
+
+      <!-- 履约方式切换 -->
+      <view class="jf-card co-card">
+        <view class="co-method-bar">
+          <view
+            class="co-method-tab {{method === 'SHIP' ? 'co-method-active' : ''}} {{!allowShip ? 'co-method-disabled' : ''}}"
+            data-method="SHIP"
+            bindtap="pickMethod"
+          >物流送货上门</view>
+          <view
+            class="co-method-tab {{method === 'PICKUP' ? 'co-method-active' : ''}} {{!allowPickup ? 'co-method-disabled' : ''}}"
+            data-method="PICKUP"
+            bindtap="pickMethod"
+          >自营仓自提 (免运费)</view>
+        </view>
+        <view wx:if="{{pickupUnavailableReason && method !== 'PICKUP'}}" class="co-sub-hint">
+          {{pickupUnavailableReason}}
+        </view>
+
+        <!-- 云端地址卡片（快递物流） -->
+        <view wx:if="{{method === 'SHIP'}}" class="co-addr-block">
+          <view class="co-addr-card flex-between" bindtap="openAddressBook">
+            <view class="flex-1" style="min-width: 0;">
+              <view wx:if="{{receiver && phone}}" class="flex-row" style="gap: 10rpx;">
+                <text class="tag-orange" wx:if="{{selectedAddress && selectedAddress.isDefault}}">默认</text>
+                <text class="co-addr-name">{{receiver}}</text>
+                <text class="co-addr-phone tnum">{{phone}}</text>
+              </view>
+              <view wx:if="{{address}}" class="co-addr-detail">{{address}}</view>
+              <view wx:if="{{!receiver || !address}}" class="co-addr-empty">点击从云端地址簿选择或新增收货地址</view>
+            </view>
+            <text class="text-3" style="font-size: 32rpx; margin-left: 12rpx;">›</text>
+          </view>
+          <view class="flex-between co-addr-ops">
+            <text class="text-3" style="font-size: 22rpx;">地址云端加密存储，本机不落盘</text>
+            <button wx:if="{{canChooseAddress}}" class="btn-soft-orange btn-sm" bindtap="chooseWechatAddress">导入微信地址</button>
+          </view>
+        </view>
+
+        <!-- 自营仓自提点与提货人 -->
+        <view wx:if="{{method === 'PICKUP'}}" class="co-pickup-block">
+          <view wx:if="{{pickupPoints.length > 0}}" class="co-pp-list">
+            <view
+              wx:for="{{pickupPoints}}"
+              wx:key="id"
+              class="co-pp-card {{item.selected ? 'co-pp-selected' : ''}}"
+              data-id="{{item.id}}"
+              bindtap="pickPickupPoint"
+            >
+              <view class="flex-between">
+                <text class="co-pp-name">{{item.name}}</text>
+                <text class="tag-emerald" wx:if="{{item.selected}}">已选</text>
+              </view>
+              <view class="co-pp-info">{{item.address}}</view>
+              <view class="co-pp-info tnum" wx:if="{{item.businessHours || item.contactPhone}}">
+                {{item.businessHours}} {{item.contactPhone}}
+              </view>
+            </view>
+          </view>
+          <view wx:if="{{pickupPoints.length === 0 && shopPickupAddress}}" class="co-pp-card co-pp-selected">
+            <view class="co-pp-name">{{shopName || '自营仓库'}}自提点</view>
+            <view class="co-pp-info">{{shopPickupAddress}}</view>
+            <view class="co-pp-info tnum" wx:if="{{shopPhone}}">联系电话：{{shopPhone}}</view>
+          </view>
+
+          <view class="jf-form-row">
+            <text class="jf-form-label">提货联系人</text>
+            <input
+              class="jf-form-input"
+              placeholder="请填写提货人姓名"
+              value="{{receiver}}"
+              data-field="receiver"
+              bindinput="onContactInput"
+            />
+          </view>
+          <view class="jf-form-row">
+            <text class="jf-form-label">联系电话</text>
+            <input
+              class="jf-form-input tnum"
+              type="text"
+              placeholder="用于接收8位自提核销码"
+              value="{{phone}}"
+              data-field="phone"
+              bindinput="onContactInput"
+            />
+          </view>
+        </view>
+      </view>
+
+      <!-- 商品清单卡 -->
+      <view class="jf-card co-card">
+        <view class="co-shop-head flex-row" style="gap: 10rpx;">
+          <text class="co-shop-name">{{shopName || shopLegalName || '聚方自营仓'}}</text>
+          <seller-badge source="{{{ sellerType: sellerType }}}" />
+        </view>
+        <view wx:for="{{previewItems}}" wx:key="listingId" class="co-item-row flex-row">
+          <image class="co-item-img" src="{{item.thumb}}" mode="aspectFill" />
+          <view class="flex-1" style="min-width: 0;">
+            <view class="co-item-title ellipsis-2">{{item.title}}</view>
+            <view class="co-item-sub tnum">
+              <text wx:if="{{item.unitPriceText}}">单价 ¥{{item.unitPriceText}}/{{item.unit}}</text>
+              <text wx:if="{{item.negotiated}}" class="tag-indigo" style="margin-left: 8rpx;">议价锁价</text>
+            </view>
+            <view class="flex-between" style="margin-top: 8rpx;">
+              <text class="co-item-est tnum" wx:if="{{item.lineEstText}}">¥{{item.lineEstText}}</text>
+              <text class="text-2 tnum" style="font-size: 24rpx;">×{{item.quantity}}{{item.unit}}</text>
+            </view>
+            <view wx:if="{{item.explain}}" class="co-item-explain">{{item.explain}}</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 清仓瑕疵显式确认勾选 -->
+      <view wx:if="{{(quote && quote.requiresDisclosureAck) || clearanceDisclosures.length > 0}}" class="jf-card co-card co-disc-card">
+        <view class="co-disc-title">清仓商品成色与瑕疵披露</view>
+        <view wx:for="{{clearanceDisclosures}}" wx:key="title" class="co-disc-item">
+          <view class="font-bold" style="font-size: 24rpx;" wx:if="{{item.title}}">{{item.title}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.conditionText}}">成色：{{item.conditionText}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.defects}}">瑕疵/说明：{{item.defects}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.handoverTerms}}">交接：{{item.handoverTerms}}</view>
+          <view class="text-2" style="font-size: 22rpx;" wx:if="{{item.afterSalesTerms}}">售后：{{item.afterSalesTerms}}</view>
+        </view>
+        <view wx:if="{{quote && quote.requiresDisclosureAck}}" class="co-ack-row flex-row" bindtap="toggleDisclosureAck">
+          <view class="co-ack-box {{disclosureAcknowledged ? 'co-ack-checked' : ''}}">
+            <text wx:if="{{disclosureAcknowledged}}" class="co-ack-tick">✓</text>
+          </view>
+          <text class="co-ack-txt flex-1">我已知晓并确认上述清仓商品成色、瑕疵及交接售后条款</text>
+        </view>
+      </view>
+
+      <!-- 采购用途、备注与 13% 专票抬头预选 -->
+      <view class="jf-card co-card">
+        <view class="co-row-title">采购用途</view>
+        <view class="co-purpose-list flex-row">
+          <view
+            wx:for="{{purchasePurposeOptions}}"
+            wx:key="value"
+            class="co-chip {{purchasePurpose === item.value ? 'co-chip-active' : ''}}"
+            data-value="{{item.value}}"
+            bindtap="pickPurchasePurpose"
+          >{{item.label}}</view>
+        </view>
+
+        <view wx:if="{{invoiceProfiles.length > 0}}" class="co-inv-block">
+          <view class="flex-between">
+            <text class="co-row-title">常用 13% 专票抬头（下单后可一键开票）</text>
+          </view>
+          <view class="co-purpose-list flex-row" style="margin-top: 10rpx;">
+            <view
+              wx:for="{{invoiceProfiles}}"
+              wx:key="id"
+              class="co-chip {{selectedInvoiceProfileId === item.id ? 'co-chip-active' : ''}}"
+              data-id="{{item.id}}"
+              bindtap="pickInvoiceProfile"
+            >{{item.title}}</view>
+          </view>
+        </view>
+
+        <view class="jf-form-row" style="margin-top: 12rpx;">
+          <text class="jf-form-label">采购备注</text>
+          <input
+            class="jf-form-input"
+            placeholder="选填：如送货时间要求或仓管联系说明"
+            value="{{buyerRemark}}"
+            bindinput="onRemarkInput"
+          />
+        </view>
+        <view wx:if="{{taxPolicySummary}}" class="co-sub-hint">{{taxPolicySummary}}</view>
+      </view>
+
+      <!-- 服务端权威试算面板 -->
+      <view class="jf-card co-card tnum">
+        <view class="flex-between" style="margin-bottom: 14rpx;">
+          <text class="font-bold" style="font-size: 28rpx;">服务端权威结算试算</text>
+          <button class="btn-ghost btn-sm" disabled="{{busy}}" bindtap="refreshPreview">刷新试算</button>
+        </view>
+        <view wx:if="{{!quote}}" class="text-3" style="font-size: 24rpx; padding: 12rpx 0;">
+          完善收货地址或自提联系人后，系统将自动向服务端请求实时含税试算
+        </view>
+        <view wx:if="{{quote}}">
+          <view class="co-sum-row flex-between">
+            <text class="text-2">商品货款</text>
+            <text class="text-1 font-medium">¥{{quote.goodsText}}</text>
+          </view>
+          <view wx:if="{{quote.discountCents > 0}}" class="co-sum-row flex-between">
+            <text class="text-orange">满减 / 阶梯优惠</text>
+            <text class="text-orange font-bold">-¥{{discountText}}</text>
+          </view>
+          <view class="co-sum-row flex-between">
+            <text class="text-2">线上运费（{{quote.deliveryText}}）</text>
+            <text class="text-1 font-medium">+¥{{quote.freightText}}</text>
+          </view>
+          <view wx:if="{{quote.estimatedFreightRangeText}}" class="co-sub-hint">{{quote.estimatedFreightRangeText}}</view>
+          <view class="co-sum-total flex-between">
+            <text class="font-bold text-1">应付总额</text>
+            <view class="jf-price">
+              <text class="jf-price-sym">¥</text>
+              <text class="jf-price-int">{{totalPartsInt}}</text>
+              <text class="jf-price-dec">{{totalPartsDec}}</text>
+            </view>
+          </view>
+          <view wx:if="{{quote.expiresText}}" class="co-sub-hint">报价锁定期至 {{quote.expiresText}}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 底部提交栏 -->
+    <view wx:if="{{!listingUnavailable && !contextLoadFailed}}" class="fixed-bottom-bar flex-between">
+      <view class="flex-col">
+        <view class="flex-row" style="gap: 6rpx;">
+          <text class="text-2" style="font-size: 24rpx;">应付:</text>
+          <view class="jf-price">
+            <text class="jf-price-sym">¥</text>
+            <text class="jf-price-int co-dock-int">{{quote ? totalPartsInt : '--'}}</text>
+            <text class="jf-price-dec" wx:if="{{quote}}">{{totalPartsDec}}</text>
+          </view>
+        </view>
+        <text class="text-3" style="font-size: 20rpx;">账实同源 · 严守 expectedTotalCents</text>
+      </view>
+      <button
+        class="btn-primary-orange co-submit-btn"
+        disabled="{{busy || pickupBlocked || deliveryConflict || (quote && quote.requiresDisclosureAck && !disclosureAcknowledged)}}"
+        bindtap="submitOrder"
+      >{{quote ? '提交订单' : '刷新权威试算'}}</button>
+    </view>
   </view>
 </view>

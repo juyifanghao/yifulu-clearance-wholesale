@@ -1,5 +1,6 @@
 {
   "navigationBarTitleText": "我的订单",
+  "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index"

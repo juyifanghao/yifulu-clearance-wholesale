@@ -1,1 +1,227 @@
-/* 我的订单 页面样式（待 Wave B 全量替换） */
+.orders-page {
+  padding-bottom: 48rpx;
+}
+
+.order-tabs-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  background-color: #FFFFFF;
+  padding: 0 12rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.ord-tab-item {
+  flex: 1;
+  min-width: 0;
+  padding: 22rpx 4rpx;
+  text-align: center;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4rpx;
+}
+
+.ord-tab-lbl {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.ord-tab-active .ord-tab-lbl {
+  color: var(--orange-main);
+  font-weight: 700;
+}
+
+.ord-tab-active::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 20%;
+  right: 20%;
+  height: 5rpx;
+  border-radius: 4rpx;
+  background: linear-gradient(90deg, var(--orange-bright) 0%, var(--orange-main) 100%);
+}
+
+.ord-tab-badge {
+  min-width: 30rpx;
+  height: 30rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background-color: var(--red-price);
+  color: #FFFFFF;
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 30rpx;
+  text-align: center;
+}
+
+.orders-state-wrap {
+  padding: 60rpx 24rpx;
+}
+
+.orders-list {
+  padding: 18rpx 20rpx 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+.ord-section-label {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--text-2);
+  padding: 8rpx 4rpx 0;
+}
+
+.ord-card {
+  background-color: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 22rpx;
+  box-shadow: var(--shadow-card);
+}
+
+.ord-card-head {
+  padding-bottom: 14rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.ord-no {
+  font-size: 24rpx;
+  color: var(--text-3);
+}
+
+.ord-state {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--orange-main);
+}
+
+.ord-state-ok {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--emerald);
+}
+
+.ord-card-body {
+  padding: 18rpx 0;
+  gap: 18rpx;
+  align-items: flex-start;
+}
+
+.ord-thumbs {
+  gap: 10rpx;
+  flex-shrink: 0;
+}
+
+.ord-thumb {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-muted);
+}
+
+.ord-meta {
+  min-width: 0;
+}
+
+.ord-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-1);
+  line-height: 1.4;
+}
+
+.ord-sub {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: var(--text-3);
+}
+
+.ord-pickup-bar {
+  margin-top: 6rpx;
+  padding: 12rpx 16rpx;
+  border-radius: var(--radius-md);
+  background-color: var(--emerald-light);
+  border: 1rpx solid var(--emerald-border);
+}
+
+.ord-pickup-code {
+  font-size: 28rpx;
+  font-weight: 800;
+  color: var(--emerald);
+  letter-spacing: 2rpx;
+}
+
+.ord-copy-btn {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background-color: #FFFFFF;
+  color: var(--emerald);
+  font-size: 22rpx;
+  font-weight: 700;
+  border: 1rpx solid var(--emerald-border);
+}
+
+.ord-refund-bar {
+  margin-top: 10rpx;
+  padding: 10rpx 14rpx;
+  border-radius: var(--radius-sm);
+  background-color: #FEF2F2;
+  color: #DC2626;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.ord-hold-bar {
+  margin-top: 10rpx;
+  padding: 10rpx 14rpx;
+  border-radius: var(--radius-sm);
+  background-color: #FFFBEB;
+  color: #B45309;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.ord-card-foot {
+  margin-top: 14rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--line);
+  gap: 12rpx;
+}
+
+.ord-price-int {
+  font-size: 32rpx;
+}
+
+.ord-actions {
+  gap: 10rpx;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ord-quote-body {
+  padding: 14rpx 0 4rpx;
+}
+
+.ord-more-tip {
+  text-align: center;
+  padding: 20rpx 0 36rpx;
+  font-size: 22rpx;
+  color: var(--text-3);
+}
+
+.ord-quotes-link {
+  margin-top: 8rpx;
+  padding: 24rpx;
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-card);
+  text-align: center;
+  box-shadow: var(--shadow-card);
+}
